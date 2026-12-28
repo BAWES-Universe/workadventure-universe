@@ -29,6 +29,7 @@ import {
     type ToolIssueState,
 } from './ToolSignIn';
 import {
+    defaultKeyHeader,
     MAX_TOOLS_PER_SERVER,
     fingerprintTool,
     keptTools,
@@ -52,6 +53,10 @@ export interface McpServerConfig {
     authType: 'none' | 'bearer' | 'api-key' | 'oauth';
     authConfig?: string; // Decrypted auth value (plaintext at this point)
     headers?: Record<string, string>; // Extra headers
+    /** The header an API key is sent under, as Orbit holds it; when Orbit says nothing, the app's usual one */
+    keyHeader?: string | null;
+    /** Orbit's name for the key or sign-in it handed over, said back with what a call with it met */
+    credential?: string | null;
     enabled: boolean;
     /** An old server whose tools were never checked: it keeps working in text as it did (#738). */
     notCheckedYet?: boolean;
@@ -70,6 +75,8 @@ export interface McpServerConfig {
     /** When Orbit last saw this server's sign-in refused, or the server not answer (#1819); null when not */
     signInLostAt?: string | null;
     noAnswerAt?: string | null;
+    /** Orbit's mark is for a refusal met on a real call: a list that opens does not end it */
+    signInLostOnCall?: boolean;
     /** The jobs its owner lets other people ask this Brick for, with the inputs people may fill in and what may come back (#2006). Only an App on a person's connection has any. */
     shared?: { jobs: SharedJob[] };
 }
@@ -138,6 +145,9 @@ export interface ToolServerEntry {
     authType: string;
     authConfig?: string;
     headers?: Record<string, string>;
+    keyHeader?: string | null;
+    /** Orbit's name for the key or sign-in above */
+    credential?: string | null;
     /** The tool server's own readable name for the tool, when it gave one (shown in the steps line). */
     title?: string;
     /** The server's name in Orbit, for a card that says whose account a tool uses (#1656). */
@@ -216,8 +226,24 @@ interface SessionEntry {
 }
 const mcpSessionInitCache = new Map<string, SessionEntry>();
 
-function sessionCacheKey(serverUrl: string, authType: string, authConfig?: string, playerUuid?: string): string {
-    return `${serverUrl}|${authType}|${authConfig || ''}|${playerUuid || ''}`;
+/** When Orbit was last told that a real call worked, by bot, server and credentials */
+const workedToldAt = new Map<string, number>();
+const WORKED_TOLD_EVERY_MS = 60 * 60 * 1000;
+// A "it worked" report Orbit did not get is sent again by itself: until Orbit has it, its mark on the server keeps the tools left
+// out, so no further call may come to send it
+const WORKED_RETRY_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000];
+const workedRetries = new Map<string, ReturnType<typeof setTimeout>>();
+/** Drops the reports waiting to be sent again for the servers whose `botId:serverId` begins like this. */
+function stopWorkedRetries(prefix = ''): void {
+    for (const [id, timer] of workedRetries) {
+        if (!id.startsWith(prefix)) continue;
+        clearTimeout(timer);
+        workedRetries.delete(id);
+    }
+}
+
+function sessionCacheKey(serverUrl: string, authType: string, authConfig?: string, playerUuid?: string, keyHeader?: string | null): string {
+    return `${serverUrl}|${authType}|${authConfig || ''}|${playerUuid || ''}|${keyHeader || ''}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -232,13 +258,21 @@ export function unsendableHeader(headers: Record<string, string>): string | null
     return null;
 }
 
+/** Whether an extra header goes where the saved key or sign-in would, so that one is not what is sent. */
+function keyOverridden(server: { serverUrl: string; authType: string; headers?: Record<string, string>; keyHeader?: string | null }): boolean {
+    if (server.authType === 'none') return false;
+    const own = server.authType === 'api-key' ? (server.keyHeader || defaultKeyHeader(server.serverUrl)).toLowerCase() : 'authorization';
+    return Object.keys(server.headers ?? {}).some((name) => name.toLowerCase() === own);
+}
+
 /**
  * Build proper auth headers based on server config.
  */
 function buildAuthHeaders(
     authType: string,
-    authConfig?: string,
-    extraHeaders?: Record<string, string>
+    authConfig: string | undefined,
+    extraHeaders: Record<string, string> | undefined,
+    keyHeader: string
 ): Record<string, string> {
     const headers: Record<string, string> = {
         'Content-Type': 'application/json',
@@ -249,7 +283,9 @@ function buildAuthHeaders(
         if (authType === 'bearer') {
             headers['Authorization'] = `Bearer ${authConfig}`;
         } else if (authType === 'api-key') {
-            headers['X-API-Key'] = authConfig;
+            // An extra header of the same name is what gets sent: two spellings of one header would be joined into one value
+            const own = keyHeader.toLowerCase();
+            if (!Object.keys(extraHeaders ?? {}).some((name) => name.toLowerCase() === own)) headers[keyHeader] = authConfig;
         } else if (authType === 'oauth') {
             // OAuth authConfig is a JSON string with { accessToken, ... }
             try {
@@ -397,6 +433,10 @@ const SIGN_IN_EXPIRED_ERROR = 'Sign-in expired. Nothing ran';
 const SIGN_IN_EXPIRED_HINT =
     "The tool server turned this bot's sign-in away, so nothing was done. Do not call this tool again. Tell the person plainly " +
     'that its sign-in expired and that the people who manage you can sign in again, then help with what you can without it.';
+const KEY_REFUSED_ERROR = 'Key refused. Nothing ran';
+const KEY_REFUSED_HINT =
+    "The tool server refused this bot's key for it, so nothing was done. Do not call this tool again. Tell the person plainly " +
+    'that it refused the key and that the people who manage you can replace it, then help with what you can without it.';
 const NO_ANSWER_ERROR = 'No answer. May have finished';
 const EMPTY_ANSWER_ERROR = 'Empty answer. May have finished';
 const MAY_HAVE_RUN_HINT =
@@ -560,7 +600,9 @@ async function sendJsonRpc(
     signal?: AbortSignal,
     timeoutMs?: number,
     /** A ready-made App: the message goes through Orbit, not to `serverUrl` (#2001). */
-    link?: OrbitLink
+    link?: OrbitLink,
+    /** The header an API key is sent under, when the app has its own */
+    keyHeader?: string | null
 ): Promise<JsonRpcOutcome> {
     if (link) return sendViaOrbit(link, serverUrl, method, params, signal, timeoutMs);
     const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
@@ -573,7 +615,7 @@ async function sendJsonRpc(
         return { data: null, neverRan: true, retryable: urlCheck.unresolved === true };
     }
 
-    const baseHeaders = buildAuthHeaders(authType, authConfig, extraHeaders);
+    const baseHeaders = buildAuthHeaders(authType, authConfig, extraHeaders, keyHeader || defaultKeyHeader(serverUrl));
 
     // A header with a character above 255 (an em dash pasted into a key) cannot be sent: the request would fail inside the HTTP
     // client with an error that names nothing. Nothing is sent, and the log says which header it is.
@@ -596,7 +638,7 @@ async function sendJsonRpc(
     let initRefusal: number | undefined;
     const skipSessionCache = !playerUuid;
     if (method !== 'initialize') {
-        const cachedSession = mcpSessionInitCache.get(sessionCacheKey(serverUrl, authType, authConfig, playerUuid));
+        const cachedSession = mcpSessionInitCache.get(sessionCacheKey(serverUrl, authType, authConfig, playerUuid, keyHeader));
         if (cachedSession && Date.now() < cachedSession.initializedAt + SESSION_INIT_TTL) {
             // Reuse cached session without redundant init
             if (cachedSession.sessionId) {
@@ -655,7 +697,7 @@ async function sendJsonRpc(
                     }
                     // Cache the result so subsequent calls skip init revalidation
                     if (!skipSessionCache) {
-                        mcpSessionInitCache.set(sessionCacheKey(serverUrl, authType, authConfig, playerUuid), {
+                        mcpSessionInitCache.set(sessionCacheKey(serverUrl, authType, authConfig, playerUuid, keyHeader), {
                             sessionId: newSessionId || undefined,
                             initializedAt: Date.now(),
                         });
@@ -776,7 +818,7 @@ async function sendJsonRpc(
             // after bot respawn — without this, a dead session is retried for up
             // to 1 hour (SESSION_INIT_TTL).
             if (method !== 'initialize') {
-                mcpSessionInitCache.delete(sessionCacheKey(serverUrl, authType, authConfig, playerUuid));
+                mcpSessionInitCache.delete(sessionCacheKey(serverUrl, authType, authConfig, playerUuid, keyHeader));
             }
             const neverRan = requestNeverRan(error, sessionId !== undefined);
             return { data: null, neverRan, retryable: neverRan, ...(typeof status === 'number' ? { status } : {}) };
@@ -888,7 +930,8 @@ export class MCPConnector {
                 undefined,
                 undefined,
                 undefined,
-                server.readyMade === true && server.orbitUrl ? { orbitUrl: server.orbitUrl, botId: server.botId, serverId: server.id, forOwner: true } : undefined
+                server.readyMade === true && server.orbitUrl ? { orbitUrl: server.orbitUrl, botId: server.botId, serverId: server.id, forOwner: true } : undefined,
+                server.keyHeader
             );
             const response = outcome.data;
             if (!response || !response.result || !Array.isArray(response.result.tools)) {
@@ -998,6 +1041,8 @@ export class MCPConnector {
                 authType: server.authType,
                 authConfig: server.authConfig,
                 headers: server.headers,
+                ...(server.keyHeader ? { keyHeader: server.keyHeader } : {}),
+                ...(server.credential ? { credential: server.credential } : {}),
                 serverName: server.name,
                 ...(server.connectionId ? { connectionId: server.connectionId } : {}),
                 ...(server.readyMade === true && server.orbitUrl ? { readyMade: true, orbitUrl: server.orbitUrl } : {}),
@@ -1061,7 +1106,7 @@ export class MCPConnector {
             }
             const cached = toolListCache.get(cacheKey);
 
-            if (cached && Date.now() < cached.cachedAt + CACHE_TTL) {
+            if (cached && Date.now() < cached.cachedAt + CACHE_TTL && !MCPConnector.health.heldByCall(botId, server)) {
                 // A list in the cache was read from a server that answered: a mark taken from Orbit's list while its
                 // `ok` was still on the way is old
                 MCPConnector.health.ok(botId, server.id);
@@ -1087,10 +1132,15 @@ export class MCPConnector {
                     for (const toolDef of toolDefs) stageTool(toolDef, server, titles[toolDef.function.name], rawByName.get(toolDef.function.name));
                     return;
                 }
+                // Refused on a call: the list opening proves nothing, so the app stays off. Orbit is told again if it never heard.
+                if (MCPConnector.health.heldByCall(botId, server)) {
+                    MCPConnector.markFailed(botId, server, 'expired', orbit, undefined, true);
+                    return;
+                }
                 // It answers: any mark it had is gone, and Orbit is told
                 const told =
                     MCPConnector.health.ok(botId, server.id, credentials) || server.signInLostAt || server.noAnswerAt
-                        ? reportToolState(orbit, botId, server.id, 'ok', new Date().toISOString())
+                        ? reportToolState(orbit, botId, server.id, 'ok', new Date().toISOString(), undefined, { credential: server.credential })
                         : undefined;
 
                 // Cache the result
@@ -1179,14 +1229,16 @@ export class MCPConnector {
         server: SeenServer,
         state: ToolIssueState,
         orbit: { adminApiUrl: string; adminApiToken: string },
-        status?: number
+        status?: number,
+        fromCall = false,
+        seenAt?: string
     ): void {
-        if (!this.health.fail(botId, server, state)) return;
+        if (!this.health.fail(botId, server, state, fromCall)) return;
         const since = this.health.issuesFor(botId, new Set([server.id])).find((issue) => issue.serverId === server.id)?.since;
         // In the background: the reply does not wait for Orbit. A report that fails is sent again at the next failure.
         // Acknowledged for this observation only: a report that finishes after the state moved on says nothing of the new one
         const observation = this.health.observation(botId, server.id);
-        const sent = reportToolState(orbit, botId, server.id, state, since ?? new Date().toISOString(), status).then((told) => {
+        const sent = reportToolState(orbit, botId, server.id, state, seenAt ?? since ?? new Date().toISOString(), status, { onCall: this.health.onCall(botId, server.id), credential: server.credential }).then((told) => {
             if (told) this.health.reported(botId, server.id, observation);
         });
         this.health.track(botId, server.id, sent);
@@ -1194,19 +1246,79 @@ export class MCPConnector {
 
     /** A call came back refused while a reply was running (the sign-in ran out since the list was read): same as at the list. */
     static noteRefused(
-        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'authType' | 'authConfig' | 'headers' | 'connectionId' | 'readyMade'>,
+        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'authType' | 'authConfig' | 'headers' | 'keyHeader' | 'credential' | 'connectionId' | 'readyMade'>,
         orbit: { adminApiUrl: string; adminApiToken: string },
-        status: number
+        status: number,
+        calledAt = new Date().toISOString()
     ): void {
         if (!entry.botId) return;
         toolListCache.delete(`${entry.botId}:${entry.serverId}`);
+        // A call made with a key or sign-in that has been replaced since says nothing about the new one
+        if (this.health.isStale(entry.botId, entry.serverId, credentialsKey(entry))) return;
         this.markFailed(
             entry.botId,
-            { id: entry.serverId, name: entry.serverName ?? 'This tool', authType: entry.authType, authConfig: entry.authConfig, headers: entry.headers, connectionId: entry.connectionId, readyMade: entry.readyMade },
+            { id: entry.serverId, name: entry.serverName ?? 'This tool', authType: entry.authType, authConfig: entry.authConfig, headers: entry.headers, keyHeader: entry.keyHeader, credential: entry.credential, connectionId: entry.connectionId, readyMade: entry.readyMade },
             'expired',
             orbit,
-            status
+            status,
+            true,
+            // When the call began: a key replaced while it ran is newer than what it met
+            calledAt
         );
+        // What worked before this is no longer worth sending again
+        stopWorkedRetries(`${entry.botId}:${entry.serverId}`);
+        // The next call that works is news to Orbit, however soon it comes
+        for (const key of [...workedToldAt.keys()]) if (key.startsWith(`${entry.botId}:${entry.serverId}:`)) workedToldAt.delete(key);
+    }
+
+    /**
+     * A real call worked: that is what proves the key or sign-in, so Orbit is told (it shows "Working", and clears a mark).
+     * Told once an hour for each server and set of credentials.
+     */
+    static noteWorked(
+        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'serverUrl' | 'authType' | 'authConfig' | 'headers' | 'keyHeader' | 'credential' | 'connectionId' | 'readyMade'>,
+        orbit: { adminApiUrl: string; adminApiToken: string },
+        calledAt = new Date().toISOString()
+    ): void {
+        const { botId, serverId } = entry;
+        // A ready-made App is reached through Orbit, which sees its calls; an app that takes no sign-in has none to prove
+        if (!botId || entry.readyMade || (entry.authType === 'none' && !entry.headers)) return;
+        const credentials = credentialsKey(entry);
+        // As for a refusal: a call made with a replaced key says nothing about the new one
+        if (this.health.isStale(botId, serverId, credentials)) return;
+        const key = `${botId}:${serverId}:${credentials}:${entry.serverUrl}`;
+        const marked = this.health.ok(botId, serverId, credentials);
+        const now = Date.now();
+        // An extra header went in the key's place, so the saved key was not sent and nothing is shown about it. A mark met
+        // with that same header is still ended
+        if (!marked && keyOverridden(entry)) return;
+        if (!marked && now - (workedToldAt.get(key) ?? 0) < WORKED_TOLD_EVERY_MS) return;
+        workedToldAt.set(key, now);
+        const id = `${botId}:${serverId}`;
+        stopWorkedRetries(id);
+        // A refusal met after this call, or another key, is newer than what it showed
+        const outdated = () => this.health.isStale(botId, serverId, credentials) || this.health.failedSince(botId, serverId, Date.parse(calledAt));
+        const send = (attempt: number): Promise<void> =>
+            reportToolState(orbit, botId, serverId, 'ok', calledAt, undefined, { used: true, credential: entry.credential }).then((told) => {
+                if (told) {
+                    // A mark taken back from Orbit while the report was on its way ends with it
+                    if (attempt > 0 && !outdated()) {
+                        this.health.ok(botId, serverId, credentials);
+                        workedToldAt.set(key, Date.now());
+                    }
+                    return;
+                }
+                workedToldAt.delete(key);
+                const wait = WORKED_RETRY_MS[attempt];
+                if (wait === undefined || outdated()) return;
+                const timer = setTimeout(() => {
+                    workedRetries.delete(id);
+                    if (!outdated()) this.health.track(botId, serverId, send(attempt + 1));
+                }, wait);
+                timer.unref?.();
+                workedRetries.set(id, timer);
+            });
+        this.health.track(botId, serverId, send(0));
     }
 
     /** Saves one server's list to Orbit in the background. A failure is logged; Orbit keeps what it had. */
@@ -1256,11 +1368,13 @@ export class MCPConnector {
         if (this.health.isStale(botId, server.id, credentials)) {
             return { read: true, tools: read.tools.length, saved: { result: 'skipped', reason: 'Newer credentials were tried while this was read' } };
         }
-        // It answers: any mark it had is gone, and Orbit is told
-        const told =
-            this.health.ok(botId, server.id, credentials) || server.signInLostAt || server.noAnswerAt
-                ? reportToolState(orbit, botId, server.id, 'ok', new Date().toISOString())
-                : undefined;
+        // It answers: any mark it had is gone, and Orbit is told. Not a refusal met on a call: a list does not end that.
+        this.health.shouldSkip(botId, server);
+        const told = this.health.heldByCall(botId, server)
+            ? undefined
+            : this.health.ok(botId, server.id, credentials) || server.signInLostAt || server.noAnswerAt
+              ? reportToolState(orbit, botId, server.id, 'ok', new Date().toISOString(), undefined, { credential: server.credential })
+              : undefined;
         const raw = read.tools;
         const { tools, titles } = this.toDefinitions(raw);
         const cacheKey = `${botId}:${server.id}`;
@@ -1294,7 +1408,8 @@ export class MCPConnector {
         signal?: AbortSignal,
         timeoutMs?: number,
         /** A ready-made App: who is asking and which call this is, for Orbit's link route (#2001). */
-        link?: OrbitLink
+        link?: OrbitLink,
+        keyHeader?: string | null
     ): Promise<any> {
         // Patience covers the whole call, the retry below included
         const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
@@ -1308,7 +1423,8 @@ export class MCPConnector {
             playerUuid,
             signal,
             timeoutMs,
-            link
+            link,
+            keyHeader
         );
         let response = attempt.data;
         if (attempt.listChanged) MCPConnector.forgetServerList(serverId);
@@ -1333,7 +1449,8 @@ export class MCPConnector {
                 playerUuid,
                 signal,
                 retryTimeoutMs,
-                link
+                link,
+                keyHeader
                 );
                 response = attempt.data;
             }
@@ -1341,7 +1458,12 @@ export class MCPConnector {
 
         // The tool server turned the sign-in away (401 or 403): nothing ran, and trying again is no use (#1819)
         if (!response && isSignInRefusal(attempt.status)) {
-            const refusal = { error: SIGN_IN_EXPIRED_ERROR, outcome: 'failed' satisfies ToolCallOutcome, hint: SIGN_IN_EXPIRED_HINT };
+            const pastedKey = !link && (authType === 'api-key' || authType === 'bearer');
+            const refusal = {
+                error: pastedKey ? KEY_REFUSED_ERROR : SIGN_IN_EXPIRED_ERROR,
+                outcome: 'failed' satisfies ToolCallOutcome,
+                hint: pastedKey ? KEY_REFUSED_HINT : SIGN_IN_EXPIRED_HINT,
+            };
             // Only a 401 says the whole sign-in is gone. A 403 on one call can be a permission for that one thing or a firewall:
             // the call is told it did not run, but the server is not marked or kept from its other tools because of it.
             if (attempt.status === 401) signInRefusals.set(refusal, 401);
@@ -1432,6 +1554,10 @@ export class MCPConnector {
     static clearCache(botId?: string): void {
         // What was seen of the bot's tool servers goes too: Orbit's marks bring back whatever still holds (#1819)
         this.health.forgetBot(botId);
+        workedToldAt.clear();
+        // One bot's respawn keeps its reports that are waiting to be sent again: a report about a key or sign-in since
+        // replaced, or older than a new refusal, is dropped or turned away anyway
+        if (!botId) stopWorkedRetries();
         if (botId) {
             const prefix = `${botId}:`;
             for (const key of toolListCache.keys()) {

@@ -444,6 +444,42 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "Einen Raum suchen",
         searchPlaceholder: "Schreiben...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Schlüssel abgelehnt",
+                    keyRefusedAt: "Schlüssel um {time} abgelehnt",
+                    keyRefusedSince: "Schlüssel abgelehnt · seit {time}",
+                    keyWorking: "Funktioniert · kann {count} Sache{{n}}",
+                    keyWorkingNoList: "Funktioniert",
+                    keyNotChecked: "Aktionen verfügbar · Schlüssel nicht geprüft",
+                    keyPressTest: "Tippe auf „Testen“, um den Schlüssel zu prüfen.",
+                    keyCantTell:
+                        "{server} listet seine Aktionen auf, ohne den Schlüssel zu prüfen. Wir prüfen ihn, wenn {bot} eine Aktion nutzt, die ihn braucht.",
+                    untilKeyReplaced:
+                        "Bis der Schlüssel ersetzt ist, antwortet {bot} ohne {server} und sagt das allen, die danach fragen.",
+                    keyDidntWork:
+                        "{server} hat den neuen Schlüssel abgelehnt. Dein bisheriger Schlüssel ist noch gespeichert.",
+                    keyOnAppPage: "Öffne die App unter Apps und wähle „Schlüssel ersetzen“.",
+                    replaceKey: "Schlüssel ersetzen",
+                    testServer: "Testen",
+                    testingServer: "Wird getestet…",
+                    editServer: "Server bearbeiten",
+                    notSortedYet:
+                        "Die Tools von {server} sind noch nicht eingeordnet. Tippe auf „Testen“, um sie zu lesen.",
+                    asksForSignIn:
+                        "{server} verlangt jetzt eine Anmeldung. Tippe auf „Server bearbeiten“, um eine hinzuzufügen.",
+                    extraHeaderRejectedAt: "Zusätzlicher Header um {time} abgelehnt",
+                    extraHeaderRejectedSince: "Zusätzlicher Header abgelehnt · seit {time}",
+                    extraHeaderWhy:
+                        "{server} hat einen zusätzlichen Header abgelehnt. Tippe auf „Server bearbeiten“, um ihn zu ändern.",
+                    headersForNewAddress:
+                        "Die Adresse hat sich geändert. Gib die zusätzlichen Header erneut ein oder entferne sie.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

@@ -457,6 +457,41 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "Chercher une salle",
         searchPlaceholder: "Par nom ou description...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Clé refusée",
+                    keyRefusedAt: "Clé refusée à {time}",
+                    keyRefusedSince: "Clé refusée · depuis {time}",
+                    keyWorking: "Fonctionne · peut faire {count} chose{{s}}",
+                    keyWorkingNoList: "Fonctionne",
+                    keyNotChecked: "Actions disponibles · clé non vérifiée",
+                    keyPressTest: "Touchez « Tester » pour vérifier la clé.",
+                    keyCantTell:
+                        "{server} liste ses actions sans vérifier la clé. Nous la vérifierons quand {bot} utilisera une action qui en a besoin.",
+                    untilKeyReplaced:
+                        "Tant que la clé n’est pas remplacée, {bot} répond sans {server} et le dit à ceux qui le demandent.",
+                    keyDidntWork: "{server} a refusé la nouvelle clé. Votre ancienne clé est toujours enregistrée.",
+                    keyOnAppPage: "Ouvrez l’application dans Apps et choisissez « Remplacer la clé ».",
+                    replaceKey: "Remplacer la clé",
+                    testServer: "Tester",
+                    testingServer: "Test en cours…",
+                    editServer: "Modifier le serveur",
+                    notSortedYet:
+                        "Les outils de {server} ne sont pas encore classés. Touchez « Tester » pour les lire.",
+                    asksForSignIn:
+                        "{server} demande maintenant une connexion. Touchez « Modifier le serveur » pour l’ajouter.",
+                    extraHeaderRejectedAt: "En-tête supplémentaire refusé à {time}",
+                    extraHeaderRejectedSince: "En-tête supplémentaire refusé · depuis {time}",
+                    extraHeaderWhy:
+                        "{server} a refusé un en-tête supplémentaire. Touchez « Modifier le serveur » pour le changer.",
+                    headersForNewAddress:
+                        "L’adresse a changé : saisissez à nouveau les en-têtes supplémentaires, ou retirez-les.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;
