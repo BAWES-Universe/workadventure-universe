@@ -48,8 +48,8 @@ import { setLocale } from "../../../../i18n/i18n-svelte";
 import type { BotData } from "../types";
 import { readBotUsage } from "../usageModel";
 import { botPreviewsStore } from "../stores/BotEditorStore";
-import BotDetailView from "./BotDetailView.svelte";
 import { brickAnswersChanged } from "../../../Chat/Bots/BotAnswers";
+import BotDetailView from "./BotDetailView.svelte";
 
 const bot: BotData = {
     id: "b1",
