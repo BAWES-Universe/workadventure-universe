@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { pageCodeFile, showsPageAsCard } from "../../../src/front/Chat/Components/Room/MessageActions/messageActions";
+import {
+    pageCardStandsAlone,
+    pageCodeFile,
+    showsPageAsCard,
+} from "../../../src/front/Chat/Components/Room/MessageActions/messageActions";
 import type { ChatMessageContent } from "../../../src/front/Chat/Connection/ChatConnection";
 
 type Message = Parameters<typeof showsPageAsCard>[0];
@@ -44,5 +48,13 @@ describe("a web page file that is a card", () => {
         expect(pageCodeFile(from({ uuid: "sara" }), "file", file)).toBeUndefined();
         expect(pageCodeFile(brick, "file", { ...file, filename: "week.pdf", body: "week.pdf" })).toBeUndefined();
         expect(pageCodeFile(brick, "file", { ...file, url: undefined, mediaGone: true })).toBeUndefined();
+    });
+
+    it("has no bubble behind it when the card is the whole message", () => {
+        const brick = from({ isBot: true });
+        expect(pageCardStandsAlone(brick, "file", file)).toBe(true);
+        expect(pageCardStandsAlone(brick, "file", { ...file, body: "This week so far" })).toBe(false);
+        expect(pageCardStandsAlone(from({ uuid: "sara" }), "file", file)).toBe(false);
+        expect(pageCardStandsAlone(brick, "file", { ...file, url: undefined, mediaGone: true })).toBe(false);
     });
 });
