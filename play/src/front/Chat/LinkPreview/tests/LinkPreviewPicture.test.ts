@@ -6,6 +6,9 @@ import { Marked } from "marked";
 vi.mock("../../../Connection/ConnectionManager", () => ({
     connectionManager: { applications: [], youtubeToolActivated: true },
 }));
+// Room links have their own tests (LinkPreviewRoom); their card reads the game's stores
+vi.mock("../roomLinkOfChat", () => ({ roomLinkOfChat: () => undefined }));
+vi.mock("../RoomLinkCard.svelte", () => ({ default: class {} }));
 vi.mock("../../../Stores/CoWebsiteStore", () => ({
     coWebsites: { add: vi.fn() },
     openedByPersonCoWebsite: <T>(coWebsite: T) => coWebsite,

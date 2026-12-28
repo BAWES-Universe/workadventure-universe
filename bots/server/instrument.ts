@@ -1,5 +1,8 @@
 import * as Sentry from "@sentry/node";
+import { cleanSentryRequest } from "../../libs/shared-utils/src/SentryRequest";
+import { withProviderFrames, withoutProviderWords } from "../utils/sanitizedError";
 import { withoutConsoleBreadcrumbs } from "../utils/sentryBreadcrumbs";
+import { logWithoutCredentials, reportWithoutCredentials } from "./sentryLogs";
 
 const SENTRY_DSN = process.env.SENTRY_DSN_BOT;
 // "" must read as unset: the image default is ENV RELEASE_VERSION="", and an empty string
@@ -32,8 +35,19 @@ if (SENTRY_DSN) {
             beforeBreadcrumb: withoutConsoleBreadcrumbs,
             // Only capture warn/error logs to avoid spamming from debug logging
             enableLogs: true,
+            // A request goes to Sentry as its method, path and a few harmless headers; its body is never read. Credentials
+            // and emails go out of whatever else is written too.
+            // The AI spans are part of their transaction until after beforeSendTransaction, so it cleans them too
+            // A provider's error words can quote what was asked, so only its status is sent
+            beforeSend: (event) => withoutProviderWords(cleanSentryRequest(reportWithoutCredentials(event))),
+            beforeSendTransaction: (event) => withoutProviderWords(cleanSentryRequest(reportWithoutCredentials(event))),
+            beforeSendLog: (log) => {
+                const clean = logWithoutCredentials(log);
+                return clean && withProviderFrames(log, withoutProviderWords(cleanSentryRequest(clean)));
+            },
             integrations: [
                 Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
+                Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" }),
             ],
         };
 
