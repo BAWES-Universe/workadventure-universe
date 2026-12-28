@@ -70,8 +70,8 @@ export function parseDidPage(value: unknown): { runs: DidRun[]; next: string | n
     return { runs, next: text(page.next) };
 }
 
-/** The line under a run: when it ran, then what came of it. */
-export function sayRun(run: DidRun, now: number, ll: TranslationFunctions, locale?: string): string {
+/** What came of a run, in a line. */
+export function sayOutcome(run: DidRun, ll: TranslationFunctions): string {
     const g = ll.chat.brick.goals;
     let what: string;
     if (run.state === "failed") what = run.result ? g.runFailedWhy({ why: run.result }) : g.runFailed();
@@ -81,7 +81,13 @@ export function sayRun(run: DidRun, now: number, ll: TranslationFunctions, local
     else if (run.outcome === "spoke") what = g.runSpoke();
     else if (run.outcome === "waiting") what = g.runWaiting();
     else what = g.runQuiet();
-    return `${sayMoment(run.at, now, ll, locale)} · ${run.manual ? `${g.runAsked()} · ` : ""}${what}`;
+    return what;
+}
+
+/** The line under a run: when it ran, then what came of it. */
+export function sayRun(run: DidRun, now: number, ll: TranslationFunctions, locale?: string): string {
+    const asked = run.manual ? `${ll.chat.brick.goals.runAsked()} · ` : "";
+    return `${sayMoment(run.at, now, ll, locale)} · ${asked}${sayOutcome(run, ll)}`;
 }
 
 export type DidState = "loading" | "ready" | "failed";
@@ -99,8 +105,14 @@ export interface BrickDidList {
     loadMore(): Promise<boolean>;
 }
 
-/** One Brick's runs. A read that fails says so; it never shows a list it did not read. */
-export function brickDidList(brickId: string): BrickDidList {
+/** One Brick's runs, or one item's (a watch's history). A read that fails says so; it never shows a list it did not read. */
+export function brickDidList(brickId: string, itemId?: string): BrickDidList {
+    const read = (before?: string) =>
+        itemId
+            ? botApiService.getBrickDid(brickId, before, itemId)
+            : before
+            ? botApiService.getBrickDid(brickId, before)
+            : botApiService.getBrickDid(brickId);
     const runs = writable<DidRun[]>([]);
     const state = writable<DidState>("loading");
     const more = writable(false);
@@ -121,7 +133,7 @@ export function brickDidList(brickId: string): BrickDidList {
             const mine = ++reads;
             if (get(state) !== "ready") state.set("loading");
             try {
-                const page = parseDidPage(await botApiService.getBrickDid(brickId));
+                const page = parseDidPage(await read());
                 if (mine !== reads) return;
                 runs.set(page.runs);
                 keepNext(page.next);
@@ -137,7 +149,7 @@ export function brickDidList(brickId: string): BrickDidList {
             const mine = reads;
             loadingMore.set(true);
             try {
-                const page = parseDidPage(await botApiService.getBrickDid(brickId, after));
+                const page = parseDidPage(await read(after));
                 if (mine !== reads) return true;
                 const seen = new Set(get(runs).map((one) => one.runId));
                 runs.update((shown) => [...shown, ...page.runs.filter((one) => !seen.has(one.runId))]);

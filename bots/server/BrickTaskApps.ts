@@ -15,11 +15,11 @@
  */
 import { createHash } from 'crypto';
 import { SCRUBBED_LOOKUPS, asMayHaveRun, batchOf, batchParts, isBatchTool, isOffRow, ownCopyLine, ownCopyOf, ownerOfAction, whichAppLine, withoutOff } from '../mcp/AppActions';
-import { actionName } from '../mcp/AppBatch';
+import { actionName, batchCalls } from '../mcp/AppBatch';
 import { isJoinedLookup, joinLookupAnswers, lookupRequests, retryWithoutSession, SessionOwners, withoutSession } from '../mcp/AppLookups';
 import type { ToolServerEntry } from '../mcp/MCPConnector';
 import type { GateCall, GateDecision, ToolGate } from '../mcp/ToolGate';
-import { TASK_ALWAYS_ASK, type ProposeInput, type Proposed } from '../mcp/ToolApprovals';
+import { isDraftCall, TASK_ALWAYS_ASK, type ProposeInput, type Proposed } from '../mcp/ToolApprovals';
 import type { ToolHeading } from '../mcp/ToolCatalog';
 import type { DueRun } from './BrickRunner';
 import { FINISH_CHECK_TOOL, READ_PAGE_TOOL, type ToolDefinition } from './BrickTaskRun';
@@ -51,6 +51,10 @@ export interface TaskAppsSession {
     call(name: string, args: Record<string, unknown>, onSource?: (id: string) => void): Promise<string>;
     /** Whether a card for this check is waiting for the person's OK: the card is the message, and nothing else is done in the check. */
     waiting(): boolean;
+    /** Messages a woken check wrote that are still to be shown, each as a draft of its own. */
+    drafts(): number;
+    /** Puts each draft's card in the chat, after the check's words. `first` is what the first card's message also carries. */
+    showDrafts(first?: Record<string, unknown>): Promise<void>;
 }
 
 const asText = (value: unknown, mail: boolean): string => {
@@ -62,6 +66,28 @@ const asText = (value: unknown, mail: boolean): string => {
 };
 
 const HELD_BY_CARD = JSON.stringify({ error: "A card is already waiting for the person's OK in this check, so nothing else is done now. End the check with finish_check (nothing_new) and say nothing about the card." });
+
+/** What the model is told for a message a woken check wrote: it is shown when the check ends, and the check goes on to the next one. */
+export const DRAFT_KEPT = JSON.stringify({
+    status: 'waiting_for_ok',
+    message:
+        'Kept as a draft: it is shown to them right under your words, with Send, Edit and Skip, when the check ends. Nothing was sent. ' +
+        'Do not call this again for the same message. Go on with the next one that needs an answer, then end with finish_check.',
+});
+
+/** A message a woken check wrote, with what its card is made from. */
+interface Draft {
+    name: string;
+    entry: ToolServerEntry;
+    args: Record<string, unknown>;
+    decision: Extract<GateDecision, { kind: 'ask' }>;
+}
+
+/** What one check has done so far: whether a card holds it, and the drafts it wrote. */
+interface CheckState {
+    waiting: boolean;
+    drafts: Map<string, Draft>;
+}
 
 const refused = (line: string): string => JSON.stringify({ error: `${line} This was not done, and it cannot be done another way. Say so plainly if it matters.` });
 
@@ -112,13 +138,16 @@ export class TaskApps {
         );
         if (offered.length === 0) return null;
         offered.sort((a, b) => a.function.name.localeCompare(b.function.name));
-        // One card ends the check: a model that asks for more steps in the same round does not get them
-        const state = { waiting: false };
+        // One card ends the check: a model that asks for more steps in the same round does not get them. A woken check's drafts are
+        // the exception: each message gets its own, and they are shown together when the check ends
+        const state: CheckState = { waiting: false, drafts: new Map() };
         return {
             definitions: offered,
             has: (name) => servers.has(name),
             call: (name, args, onSource) => (state.waiting ? Promise.resolve(HELD_BY_CARD) : this.call(run, name, args, servers.get(name), state, onSource)),
             waiting: () => state.waiting,
+            drafts: () => state.drafts.size,
+            showDrafts: (first) => this.showDrafts(run, state, first),
         };
     }
 
@@ -173,7 +202,7 @@ export class TaskApps {
         return null;
     }
 
-    private async call(run: DueRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: { waiting: boolean }, onSource?: (id: string) => void): Promise<string> {
+    private async call(run: DueRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: CheckState, onSource?: (id: string) => void): Promise<string> {
         if (!entry) return JSON.stringify({ error: 'That is not something a check can do.' });
         // Every App under this name, for what the link's lookups answer, whichever App the step goes through
         const listed = entry;
@@ -234,7 +263,7 @@ export class TaskApps {
      * joined, oldest App first, with what is Off in any App taken out. An App that must ask first shows its card before anything is asked,
      * and the check ends with it.
      */
-    private async joinedLookup(run: DueRun, name: string, args: Record<string, unknown>, first: ToolServerEntry, state: { waiting: boolean }): Promise<string> {
+    private async joinedLookup(run: DueRun, name: string, args: Record<string, unknown>, first: ToolServerEntry, state: CheckState): Promise<string> {
         const apps = [first, ...(first.otherApps ?? [])];
         const readPolicy = this.deps.gate.appPolicy?.bind(this.deps.gate);
         const policies = readPolicy ? await Promise.all(apps.map((app) => readPolicy(run.brickId, app.serverId))) : apps.map(() => null);
@@ -318,30 +347,66 @@ export class TaskApps {
         return { app, args: app.readyMade && app.serverId !== from ? (withoutSession(batch) ?? batch) : batch };
     }
 
-    /** The card for this step, in the person's own chat: it waits there, and the run only ends. */
-    private async askFor(run: DueRun, name: string, entry: ToolServerEntry, args: Record<string, unknown>, decision: Extract<GateDecision, { kind: 'ask' }>, state: { waiting: boolean }): Promise<string> {
+    /** The card for this step, in the person's own chat: it waits there, and the run only ends. A woken check's message is kept as a draft. */
+    private async askFor(run: DueRun, name: string, entry: ToolServerEntry, args: Record<string, unknown>, decision: Extract<GateDecision, { kind: 'ask' }>, state: CheckState): Promise<string> {
         if (!run.matrixUserId) return refused('This needs the person\'s OK on a card, and they have no chat with you to show it in.');
         const room = await this.deps.room(run.brickId, run.matrixUserId);
         if ('reason' in room) {
             return refused(room.reason === 'unsure' ? 'The card asking for the person\'s OK could not be shown just now.' : 'This needs the person\'s OK on a card, and there is no chat with them to show it in.');
         }
-        const proposed = await this.deps.approvals.propose({
+        if (run.wake && decision.heading === 'deletesOrSends') {
+            const calls = batchCalls(args);
+            if (calls && calls.length > 1 && calls.every((call) => /REPLY|SEND/i.test(call.slug))) {
+                return JSON.stringify({ error: 'Nothing was done. Put each message in a call of its own, so each gets its own draft.' });
+            }
+            if (isDraftCall(entry, name, entry.title, args, decision.heading)) {
+                state.drafts.set(JSON.stringify([entry.serverId, name, args]), { name, entry, args, decision });
+                return DRAFT_KEPT;
+            }
+        }
+        const proposed = await this.propose(run, { name, entry, args, decision }, room.roomId);
+        // A card for a goal asks for this occurrence, so a remembered approval never says "run" here
+        if (proposed.kind === 'run') return refused('That could not be asked just now.');
+        // A card waits (or already waited): this check ends with it
+        if (proposed.kind === 'waiting') state.waiting = true;
+        return JSON.stringify(proposed.result);
+    }
+
+    private propose(run: DueRun, { name, entry, args, decision }: Draft, roomId: string, extra?: Record<string, unknown>): Promise<Proposed> {
+        return this.deps.approvals.propose({
             botId: run.brickId,
-            roomId: room.roomId,
-            person: { uuid: run.userId, matrixUserId: run.matrixUserId, isGuest: false },
+            roomId,
+            person: { uuid: run.userId, matrixUserId: run.matrixUserId!, isGuest: false },
             toolName: name,
             ...(entry.title ? { toolTitle: entry.title } : {}),
             entry,
             args,
             decision,
             task: { itemId: run.itemId },
+            // Woken by an App: something it would send shows as a draft to Send, Edit or Skip
+            ...(run.wake ? { draft: true } : {}),
+            ...(extra ? { extra } : {}),
             // The owner's own goal, in their own chat
             ownersCard: true,
         });
-        // A card for a goal asks for this occurrence, so a remembered approval never says "run" here
-        if (proposed.kind === 'run') return refused('That could not be asked just now.');
-        // A card waits (or already waited): this check ends with it
-        if (proposed.kind === 'waiting') state.waiting = true;
-        return JSON.stringify(proposed.result);
+    }
+
+    /** One card for each draft, oldest first. One that cannot be shown is left: nothing was sent, and the next is still shown. */
+    private async showDrafts(run: DueRun, state: CheckState, first?: Record<string, unknown>): Promise<void> {
+        const drafts = [...state.drafts.values()];
+        state.drafts.clear();
+        if (drafts.length === 0 || !run.matrixUserId) return;
+        const room = await this.deps.room(run.brickId, run.matrixUserId);
+        if ('reason' in room) {
+            console.warn(`[TaskApps] ${drafts.length} drafts of run ${run.runId} had no chat to be shown in (${room.reason})`);
+            return;
+        }
+        let carried = first;
+        for (const draft of drafts) {
+            // eslint-disable-next-line no-await-in-loop
+            const proposed = await this.propose(run, draft, room.roomId, carried);
+            if (proposed.kind !== 'waiting') console.warn(`[TaskApps] A draft of run ${run.runId} could not be shown`);
+            else if (!proposed.joined) carried = undefined;
+        }
     }
 }

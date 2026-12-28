@@ -10,7 +10,7 @@ import type { ToolHeading } from '../mcp/ToolCatalog';
 import type { PolicyTool, ServerPolicy, ToolSetting } from '../mcp/ToolPolicy';
 import type { DueRun } from '../server/BrickRunner';
 import { TaskApps, type TaskAppsDeps } from '../server/BrickTaskApps';
-import { ModelTaskRunner } from '../server/BrickTaskModel';
+import { ModelTaskRunner, namedInWords } from '../server/BrickTaskModel';
 import type { AIService } from '../ai/AIService';
 import { FINISH_CHECK_TOOL, READ_PAGE_TOOL, taskPrompt, type ToolDefinition } from '../server/BrickTaskRun';
 
@@ -317,6 +317,42 @@ describe('the model of a check with Apps', () => {
         expect(await runner.run(run({ kind: 'schedule' }), async () => true)).toMatchObject({ kind: 'result', result: { kind: 'tell' } });
     });
 
+    it('after reading an App in a woken run, opens only pages on a site the owner named', async () => {
+        const { apps } = setUp({ search: RUN('looksUp') });
+        const readPage = vi.fn(async () => ({ text: 'page' }));
+        const opened: string[] = [];
+        const ai = {
+            runBrickTask: vi.fn(async (opts: any) => {
+                const open = async (url: string) => opened.push(await opts.runTool(READ_PAGE_TOOL, { url }));
+                await open('https://anywhere.example/first');
+                await opts.runTool('search', {});
+                await open('https://evil.example/?secret=abc');
+                await open('https://status.shop.com/order/1');
+                await open('https://notshop.com/x');
+                await opts.runTool(FINISH_CHECK_TOOL, { result: 'nothing_new' });
+                return { ended: 'final' };
+            }),
+        };
+        const runner = new ModelTaskRunner({ ai: ai as never, brick: async () => brick, readPage, apps });
+        const wake = { app: 'Gmail', eventName: null, arrivedAt: null, away: null, restsUntil: null, maxPerDay: null };
+        await runner.run(run({ kind: 'watch', words: 'When a refund email lands, look the order up on www.shop.com.', wake }), async () => true);
+        expect(readPage.mock.calls.map((call: unknown[]) => call[1])).toEqual(['https://anywhere.example/first', 'https://status.shop.com/order/1']);
+        expect(opened[1]).toContain('only a page on a site named in their words');
+
+        // A check that no App woke reads the web as before
+        readPage.mockClear();
+        await runner.run(run({ kind: 'watch', words: 'Watch the news.' }), async () => true);
+        expect(readPage).toHaveBeenCalledTimes(4);
+    });
+
+    it('takes a site in other letters as named, and never the site of an email address', () => {
+        expect(namedInWords('https://متجر.السعودية/order', 'Look it up on متجر.السعودية please')).toBe(true);
+        expect(namedInWords('https://bücher.de/x', 'Check bücher.de')).toBe(true);
+        expect(namedInWords('https://gmail.com/x', 'Watch mail from bob@gmail.com')).toBe(false);
+        expect(namedInWords('https://status.shop.com/x', 'Mail bob@gmail.com when shop.com is down.')).toBe(true);
+        expect(namedInWords('https://medium.com/@bob', 'Watch medium.com/@bob for me')).toBe(true);
+    });
+
     it('speaks as usual when no card waits', async () => {
         const { apps } = setUp({ search: RUN('looksUp') });
         const ai = {
@@ -504,6 +540,40 @@ describe('a ready-made App’s batch of actions in a run', () => {
         await session.call(BATCH, actions('GMAIL_CREATE_EMAIL_DRAFT'));
         expect(call).not.toHaveBeenCalled();
         expect(propose).toHaveBeenCalledWith(expect.objectContaining({ decision: expect.objectContaining({ kind: 'ask', heading: 'makesNew' }) }));
+    });
+
+    const replies = (...to: string[]) => ({ tools: to.map((one) => ({ tool_slug: 'GMAIL_SEND_EMAIL', arguments: { recipient_email: `${one}@example.com`, subject: 'Your order', body: `Hi ${one}, yes of course.` } })), thought: 'x' });
+    const woken = () => run({ kind: 'watch', wake: { app: 'Gmail', eventName: 'New message', arrivedAt: '2026-12-07T06:05:00.000Z', away: null, restsUntil: null, maxPerDay: 20 } });
+
+    it('keeps one draft for every message a woken check writes, and shows them when it ends, the first with the caption', async () => {
+        const { apps, call, propose } = withGate(gmail);
+        const session = (await apps.open(woken()))!;
+        for (const one of ['lina', 'omar', 'omar', 'dana']) expect(JSON.parse(await session.call(BATCH, replies(one)))).toMatchObject({ status: 'waiting_for_ok' });
+        // The check goes on: nothing is shown or sent yet, and a lookup still runs
+        expect(await session.call(BATCH, actions('GMAIL_FETCH_EMAILS'))).toContain('Found 3 issues');
+        expect(propose).not.toHaveBeenCalled();
+        expect(session.waiting()).toBe(false);
+        expect(session.drafts()).toBe(3);
+        await session.showDrafts({ 'universe.wake': { v: 1 } });
+        expect(propose.mock.calls.map(([input]) => [(input.args as { tools: { arguments: { recipient_email: string } }[] }).tools[0].arguments.recipient_email, input.draft, input.extra])).toEqual([
+            ['lina@example.com', true, { 'universe.wake': { v: 1 } }],
+            ['omar@example.com', true, undefined],
+            ['dana@example.com', true, undefined],
+        ]);
+        expect(session.drafts()).toBe(0);
+        expect(call).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks for each message in a call of its own, and leaves a check nothing woke with one card', async () => {
+        const made = withGate(gmail);
+        const session = (await made.apps.open(woken()))!;
+        expect(await session.call(BATCH, replies('lina', 'omar'))).toContain('a call of its own');
+        expect(session.drafts()).toBe(0);
+        const plain = (await made.apps.open(run()))!;
+        await plain.call(BATCH, replies('lina'));
+        expect(plain.waiting()).toBe(true);
+        expect(await plain.call(BATCH, replies('omar'))).toContain('already waiting');
+        expect(made.propose).toHaveBeenCalledTimes(1);
     });
 
     it('offers and runs a link tool the Apps share through the first App that lets it be used', async () => {

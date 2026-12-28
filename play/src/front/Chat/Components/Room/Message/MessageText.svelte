@@ -186,6 +186,18 @@
             text-decoration: underline;
             opacity: 0.75;
         }
+        /* "Change the most" and "Check the rest" under a Brick's line are buttons, as approved */
+        .message-bubble a[href^="#wake-max="],
+        .message-bubble a[href^="#check-rest="] {
+            display: inline-block;
+            margin-top: 4px;
+            padding: 6px 14px;
+            border-radius: 999px;
+            background: rgba(255, 255, 255, 0.12);
+            font-weight: 600;
+            text-decoration: none;
+            opacity: 1;
+        }
         .message-bubble table {
             display: block;
             overflow-x: auto;

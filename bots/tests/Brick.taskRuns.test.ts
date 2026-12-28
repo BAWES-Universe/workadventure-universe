@@ -517,6 +517,15 @@ describe('what waits for usage is said once', () => {
         expect(api.keepHeldTold).toHaveBeenCalledWith('item-9', 'wait-1');
     });
 
+    it('puts the used-up line’s buttons on the App one: which allowance, and when it is back', async () => {
+        const notice = heldNotice({ apps: ['Gmail'], resumesAt: '2027-01-01T00:00:00.000Z' });
+        const { runner, say } = setUp([], result({ kind: 'unsure' }), { held: [notice] });
+        await runner.tick();
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(notice), 'brick-held:item-9:wait-1', {
+            usage: { product: 'apps', resumesAt: '2027-01-01T00:00:00.000Z' },
+        });
+    });
+
     it('says when it carries on, in the person’s own zone, and that nothing is lost and chat still works', () => {
         const text = heldText(heldNotice());
         expect(text).toContain('goals and tasks have used their part of your usage for now');
@@ -716,6 +725,21 @@ describe('each model call of a run is on the books, one row each, under the run�
         expect(seen[2][1].content).toContain('Only the first');
         expect(seen[2][1].content.startsWith('B'.repeat(100))).toBe(true);
         expect(seen[2][1].content.length).toBeLessThan(700);
+    });
+
+    it('leaves only the finish as a tool on the last step when asked to', async () => {
+        const finish = [{ content: '', done: false, toolCalls: [{ id: 'f', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] }, done(50)];
+        const search = [{ content: '', done: false, toolCalls: [{ id: 's', name: 'search', arguments: '{}' }] }, done(50)];
+        const { ai } = service([search, finish]);
+        const offered: string[][] = [];
+        const original = (ai as any).meteredStream;
+        (ai as any).meteredStream = function (...args: any[]) {
+            offered.push(args[5].map((tool: any) => tool.function.name));
+            return original.apply(this, args);
+        };
+        const tools = ['search', 'finish_check'].map((name) => ({ type: 'function', function: { name, description: name, parameters: {} } }));
+        expect(await ai.runBrickTask({ ...base, tools, maxSteps: 2, closeOnLast: () => true, permit: async () => true, runTool: async () => '{"ok":true}' })).toEqual({ ended: 'final' });
+        expect(offered).toEqual([['search', 'finish_check'], ['finish_check']]);
     });
 
     it('never takes more calls than a run has: a finish sent back on the last one ends the run there', async () => {

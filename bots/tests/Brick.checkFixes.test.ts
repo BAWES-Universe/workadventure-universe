@@ -213,7 +213,7 @@ describe('what a watch already told', () => {
 
     it('says it could not check, and does not fail, when the last round reports a bill it had not looked up again', async () => {
         const answers: string[] = [];
-        const apps = { open: async () => ({ has: (name: string) => name === 'mail', call: async (_name: string, _args: unknown, from: (id: string) => void) => { from('billing'); return JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'unpaid', date: '2026-12-20' }] }); }, waiting: () => false, definitions: [] }) };
+        const apps = { open: async () => ({ has: (name: string) => name === 'mail', call: async (_name: string, _args: unknown, from: (id: string) => void) => { from('billing'); return JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'unpaid', date: '2026-12-20' }] }); }, waiting: () => false, drafts: () => 0, showDrafts: async () => {}, definitions: [] }) };
         const runner = new ModelTaskRunner({
             ai: {
                 runBrickTask: vi.fn(async (opts: any) => {
@@ -229,6 +229,37 @@ describe('what a watch already told', () => {
         const outcome = await runner.run(run(), async () => true);
         expect(answers).toEqual(['{"ok":true}']);
         expect(outcome).toEqual({ kind: 'result', result: { kind: 'cannot', reason: INCOMPLETE } });
+    });
+
+    it('still shows the drafts of a look that ran out of steps before it finished', async () => {
+        const showDrafts = vi.fn(async () => {});
+        for (const ended of ['steps', 'no_tool']) {
+            const apps = { open: async () => ({ has: () => true, call: async () => '{}', waiting: () => false, drafts: () => 7, showDrafts, definitions: [] }) };
+            const runner = new ModelTaskRunner({ ai: { runBrickTask: vi.fn(async () => ({ ended })) } as never, brick: async () => brick, readPage: async () => ({}), apps: apps as never });
+            const outcome = await runner.run(run(), async () => true);
+            expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'nothing_new' } });
+            if (outcome.kind !== 'result') throw new Error('no result');
+            await outcome.drafts?.();
+        }
+        expect(showDrafts).toHaveBeenCalledTimes(2);
+    });
+
+    it('says there may be more when it could only finish on its last step with drafts written', async () => {
+        const apps = { open: async () => ({ has: () => true, call: async () => '{}', waiting: () => false, drafts: () => 7, showDrafts: async () => {}, definitions: [] }) };
+        const finishing = (last: boolean) => new ModelTaskRunner({
+            ai: { runBrickTask: vi.fn(async (opts: any) => {
+                expect(opts.closeOnLast()).toBe(true);
+                await opts.runTool('finish_check', { result: 'nothing_new', complete: true }, last);
+                return { ended: 'final' };
+            }) } as never,
+            brick: async () => brick, readPage: async () => ({}), apps: apps as never,
+        });
+        const cut = await finishing(true).run(run(), async () => true);
+        expect(cut).toMatchObject({ kind: 'result', more: true });
+        expect(JSON.stringify(cut)).not.toContain('"complete":true');
+        const whole = await finishing(false).run(run(), async () => true);
+        expect(whole).toMatchObject({ kind: 'result' });
+        expect(whole).not.toHaveProperty('more');
     });
 
     it('takes a payment marked as given back as refunded, whatever status it keeps', async () => {

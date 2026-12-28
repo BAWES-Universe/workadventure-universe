@@ -15,6 +15,7 @@ import {
     cardOptions,
     cardTitle,
     cardWords,
+    draftLines,
     outcomeOf,
     parseTap,
     rememberOffer,
@@ -399,6 +400,12 @@ describe('card words for a batch call', () => {
         }
         // No inputs at all is simply none
         expect(cardWords('COMPOSIO_MULTI_EXECUTE_TOOL', undefined, { tools: [{ tool_slug: 'GMAIL_LIST_LABELS' }] }, undefined, 'Gmail').lines).toEqual([]);
+    });
+
+    it('draws a message as a draft when the App’s name is two words, and nothing else that only sends later', () => {
+        const draft = (tool_slug: string) => draftLines('Multi Execute', { tools: [{ tool_slug, arguments: { text: 'On my way' } }] });
+        for (const slug of ['GMAIL_SEND_EMAIL', 'GOOGLE_CHAT_SEND_MESSAGE', 'MICROSOFT_TEAMS_SEND_MESSAGE', 'SLACK_SENDS_A_MESSAGE']) expect(draft(slug)).not.toBeNull();
+        for (const slug of ['SLACK_SCHEDULE_SEND_MESSAGE', 'SLACK_DELETE_MESSAGE', 'GMAIL_FETCH_EMAILS']) expect(draft(slug)).toBeNull();
     });
 
     it('counts the hidden details once for one action with many inputs and extras of its own', () => {

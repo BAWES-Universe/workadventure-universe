@@ -44,6 +44,8 @@ export interface BrickPageWay extends BrickDeleteAsk {
     openBrickApps?: () => void;
     /** Opens "Everything Brick did", the page of every run this Brick made by itself (game #2002). */
     openDid?: () => void;
+    /** Opens "What wakes <Brick>": what its Apps wake it for, each with its own switch (approved item 44). */
+    openWakes?: () => void;
 }
 
 export interface BotData {

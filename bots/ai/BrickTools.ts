@@ -9,6 +9,7 @@
  */
 import type { AdminApiService } from '../server/AdminApiService';
 import { BrickLimitReached } from './BrickLimit';
+import type { WakeOfferNote } from './WakeTools';
 
 export const MAKE_BRICK_TOOL = 'make_brick';
 export const SUGGEST_BRICK_TOOL = 'suggest_brick';
@@ -92,7 +93,7 @@ export interface ReportSentNote {
     sentAt: number;
 }
 
-export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote;
+export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote | WakeOfferNote;
 
 const NAME_MAX = 40;
 const LINE_MAX = 120;

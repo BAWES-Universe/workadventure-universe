@@ -1,3 +1,4 @@
+import { WAKE_START_EVENT, wakeStartContent, type WakeStart } from "@workadventure/shared-utils/src/WakeOffer";
 import type {
     IContent,
     IPushRule,
@@ -865,6 +866,7 @@ export class MatrixChatRoom
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
+                this.messages.get(event_id)?.modifyWakeOffer(event.getSender(), newContent);
                 // What a bot heard in a voice note: the notice that points at it is edited as the hearing goes
                 const notice = this.messages.get(event_id);
                 const heard = notice ? readNoteTranscript(event.getSender(), newContent) : undefined;
@@ -1102,6 +1104,15 @@ export class MatrixChatRoom
                 app: app.app,
                 name: app.name,
             } as never
+        );
+    }
+
+    /** "Start watching" on the card of what would wake a Brick: only the card and the person's own limit go. */
+    async startWake(start: WakeStart): Promise<void> {
+        await this.matrixRoom.client.sendEvent(
+            this.matrixRoom.roomId,
+            WAKE_START_EVENT as never,
+            wakeStartContent(start) as never
         );
     }
 
