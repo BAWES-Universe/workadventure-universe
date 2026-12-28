@@ -87,6 +87,13 @@ const FILE_NOT_ARTIFACT = (fileWith: boolean): string =>
           'use make_file instead: that sends a real file. Only an app, a page, a Doc or a drawing they asked you to build or make is made here. '
         : '';
 
+/** Words on a picture stay readable, in the page and on its card in chat, which pictures the top of the page. */
+const WORDS_ON_PICTURES =
+    'Never set words straight on a photo or picture: put a soft dark fade behind them (a gradient reaching about 70% black ' +
+    'where the words sit and clearing away from them) and write them in white, so they read on a light picture too. ' +
+    'If the person asks for another look, make that look and never refuse it, and keep the words readable in it, on the ' +
+    'page and in the small picture of its top on the card: with a solid backing, say, or by moving them off the photo. ';
+
 /** How a page uses media, in make_artifact's description (#1510). */
 const MEDIA_HELP =
     'To play a song or show an image or video from this turn (one the person sent, or one your tools just made), pass it in ' +
@@ -144,6 +151,7 @@ export function artifactToolDefinitions(
                     'it cannot use the camera, microphone or location, or reach the game. A link to another site opens in a new tab when ' +
                     'tapped: write it as <a href="https://..." target="_blank" rel="noopener">, so a "View booking" button really opens ' +
                     'that booking. Make it work on a phone too. ' +
+                    WORDS_ON_PICTURES +
                     MEDIA_HELP +
                     artifactLinkHelp(findWith === FIND_FILES_TOOL) +
                     'Call this tool silently, then say in one short line what you made.',

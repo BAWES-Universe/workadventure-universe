@@ -13,7 +13,7 @@
     import { ProximityChatMessage } from "../../Connection/Proximity/ProximityChatRoom";
     import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
     import ReplyCards from "../../Bots/ReplyCards/ReplyCards.svelte";
-    import { firstLinkIsInACard } from "../../Bots/ReplyCards/replyCardLinks";
+    import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
@@ -241,7 +241,12 @@
         !isQuotedMessage &&
         contentType === "text" &&
         $content?.body === cardsBody;
-    $: linkIsInACard = replyCards ? firstLinkIsInACard(replyCards.segments) : false;
+
+    // A card's words ask no outside site for anything (reply cards, F9): for a reply that carries cards, drawn or not, a
+    // preview comes only from the words around them. An edited one gets none.
+    $: previewBody =
+        message.wordsOutsideCards === undefined ? $content?.body : $isModified ? "" : message.wordsOutsideCards;
+    $: repeatsACard = replyCards ? previewRepeatsACard(previewBody, replyCards.segments) : false;
 
     // A text message with a link gets a card under it.
     // A bot's artifact is a card, not text: from the field of its direct message, or from the line it put in nearby chat.
@@ -253,7 +258,10 @@
     // changes: the message keeps its link for copying, replies and bots.
     // Some messages (images, files, deleted ones, some bots') come without a text body: they are shown as they are.
     const shownContent = derived(content, (value) =>
-        value && typeof value.body === "string" ? { ...value, body: bodyShownWithCard(value.body) } : value
+        // A reply with cards keeps every link in its words: the one at the end may be a card's, which gets no card below
+        value && typeof value.body === "string" && message.wordsOutsideCards === undefined
+            ? { ...value, body: bodyShownWithCard(value.body) }
+            : value
     );
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
 
@@ -345,10 +353,10 @@
             class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
-                    {!isMyMessage && !messageFromSystem && !$isDeleted && !isSteps && replyDepth === 0
+                    {!isMyMessage && !messageFromSystem && !$isDeleted && !isSteps && !artifactCard && replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
-                    {isMyMessage && !messageFromSystem && !$isDeleted && replyDepth === 0 && !notSent
+                    {isMyMessage && !messageFromSystem && !$isDeleted && !artifactCard && replyDepth === 0 && !notSent
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
@@ -394,7 +402,12 @@
                     {/if}
                     {#if artifactCard}
                         <div class="artifact-card-holder">
-                            <ArtifactCardView card={artifactCard} makerName={sender?.username} />
+                            <ArtifactCardView
+                                card={artifactCard}
+                                makerName={sender?.username}
+                                mine={isMyMessage}
+                                senderUuid={sender?.uuid}
+                            />
                         </div>
                     {:else if cardsDrawn && replyCards}
                         <ReplyCards
@@ -405,12 +418,14 @@
                             taps={cardTaps}
                             on:updateMessageBody={updateMessageBody}
                         />
-                        {#if !linkIsInACard}
+                        <!-- A link in the words around the cards, which a card may already show -->
+                        {#if !repeatsACard}
                             <LinkPreview
-                                body={$content?.body}
+                                body={previewBody}
                                 mine={isMyMessage}
                                 alone={false}
                                 brick={message.brickDirect === true}
+                                senderUuid={sender?.uuid}
                                 cardedRoomUrl={message.roomLink?.url}
                             />
                         {/if}
@@ -430,10 +445,11 @@
                             />
                         {/if}
                         <LinkPreview
-                            body={$content?.body}
+                            body={previewBody}
                             mine={isMyMessage}
                             alone={shownBody === ""}
                             brick={message.brickDirect === true}
+                            senderUuid={sender?.uuid}
                             cardedRoomUrl={message.roomLink?.url}
                             linkHidden={shownBody !== $content?.body?.trim()}
                         />
@@ -762,11 +778,10 @@
         min-width: 0;
     }
 
-    /* A bot's artifact card sits inside its message like a link's preview: as wide, with the same edge (game #1494). */
+    /* A bot's artifact card stands on its own, with no bubble behind it: its frame is its edge. */
     .artifact-card-holder {
-        width: 300px;
-        max-width: calc(100% - 16px);
-        margin: 8px;
+        width: 318px;
+        max-width: 100%;
     }
 
     .message {
