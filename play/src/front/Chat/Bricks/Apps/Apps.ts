@@ -283,6 +283,9 @@ export interface Sale {
     app?: string | null;
     /** Only a buyer who was told that the seller sees their name */
     buyer: SaleBuyer | null;
+    /** In the list of everything sold: the page it was sold from, and whether its service tells us about refunds */
+    page?: string;
+    reported?: boolean;
 }
 
 export interface SaleBuyer {
@@ -364,6 +367,8 @@ function parseSalesList(value: unknown): SalesList | undefined {
             contact: text(item.contact) ?? null,
             ...(lines ? { lines } : {}),
             number: count(item.number) ?? null,
+            ...(text(item.page) ? { page: text(item.page) } : {}),
+            ...(typeof item.reported === "boolean" ? { reported: item.reported } : {}),
             ref: text(item.ref) ?? null,
             app: text(item.app) ?? null,
             buyer: buyerName
@@ -425,6 +430,32 @@ export function parsePageSales(value: unknown): PageSales | undefined {
                 return id && name && amount ? { id, name, amount, soldOut: item.soldOut === true } : undefined;
             }) ?? [],
     };
+}
+
+/** `/api/me/apps/sales`: everything the person sold, which is no one page's. Undefined when it is not that. */
+export function parseAllSales(value: unknown): PageSales | undefined {
+    if (!isRaw(value)) return undefined;
+    const live = parseSalesList(value.live);
+    const test = parseSalesList(value.test);
+    if (!live || !test) return undefined;
+    return {
+        title: "",
+        active: false,
+        takesPayments: false,
+        live,
+        test,
+        refundsReported: value.refundsReported === true,
+        currency: "",
+        app: "",
+        stats: parseSalesStats(value.stats),
+        items: [],
+    };
+}
+
+/** `/api/me/apps/sales?summary=1`: whether the person has the "Sales" row, and how many orders wait to be sent. */
+export function parseSalesSummary(value: unknown): { sells: boolean; toSend: number } | undefined {
+    if (!isRaw(value) || typeof value.sells !== "boolean") return undefined;
+    return { sells: value.sells, toSend: count(value.toSend) ?? 0 };
 }
 
 /** `/api/me/apps`: the person's apps and the Bricks they have. Undefined when it is not that. */

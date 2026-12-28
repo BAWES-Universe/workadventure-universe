@@ -699,6 +699,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 markSoldOut: "وضع علامة نفد",
                 sells: "يبيع {count} من الأصناف عبر {app}",
                 title: "المبيعات",
+                toSendCount: "{count} للإرسال",
                 takingPayments: "تستقبل المدفوعات",
                 notTaking: "لا تستقبل المدفوعات",
                 stopped: "متوقفة",

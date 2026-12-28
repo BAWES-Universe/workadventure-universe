@@ -2443,6 +2443,7 @@ const chat: BaseTranslation = {
                 markSoldOut: "Mark sold out",
                 sells: "Sells {count:number} item{{s}} through {app:string}",
                 title: "Sales",
+                toSendCount: "{count:number} to send",
                 takingPayments: "Taking payments",
                 notTaking: "Not taking payments",
                 stopped: "Stopped",
