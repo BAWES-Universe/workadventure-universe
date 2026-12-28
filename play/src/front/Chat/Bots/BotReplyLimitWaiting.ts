@@ -44,3 +44,14 @@ export function isEveryMorning(item: GoalItem): boolean {
     const hour = Number(item.cadence.time.split(":")[0]);
     return hour >= 4 && hour < 12;
 }
+
+/** "Tue 29 Dec, 8:00 AM": the day by its name and date, so a card read later still says the right one. */
+export function sayDayAndTime(ms: number, locale: string): string {
+    const date = new Date(ms);
+    const weekday = date.toLocaleDateString(locale, { weekday: "short" });
+    const day = date.toLocaleDateString(locale.toLowerCase().startsWith("en") ? "en-GB" : locale, {
+        day: "numeric",
+        month: "short",
+    });
+    return `${weekday} ${day}, ${date.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" })}`;
+}

@@ -3,8 +3,14 @@
     import type { BotReplyLimit } from "../../Bots/BotReplyLimit";
     import { replyLimitCardKind, replyLimitTime } from "../../Bots/BotReplyLimit";
     import { askedBotMakers, askedForMoreReplies, switchedToOwnKey } from "../../Bots/BotReplyLimitAsks";
-    import { isEveryDay, isEveryMorning, readWaitingWork, type WaitingWork } from "../../Bots/BotReplyLimitWaiting";
-    import { sayNext, sayWhen } from "../../Bricks/BrickGoals";
+    import {
+        isEveryDay,
+        isEveryMorning,
+        readWaitingWork,
+        sayDayAndTime,
+        type WaitingWork,
+    } from "../../Bots/BotReplyLimitWaiting";
+    import { sayWhen } from "../../Bricks/BrickGoals";
     import { openBrickPage } from "../../Bricks/Templates/OpenBrick";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { sendLogin } from "../../Utils";
@@ -243,7 +249,7 @@
     /** Under a row: how far what stopped got, or when a job comes next, by day and time. */
     function rowLine({ item, started }: WaitingWork, ll: typeof $LL, lang: string): string {
         if (item.heldSince !== null) return item.statusLine ?? (started ? "" : ll.chat.replyLimit.notStarted());
-        const next = sayNext(item.nextDueAt, Date.now(), ll, lang);
+        const next = item.nextDueAt === null ? "" : sayDayAndTime(item.nextDueAt, lang);
         if (isEveryDay(item)) return next ? ll.chat.replyLimit.nextDaily({ when: next }) : "";
         const cadence = sayWhen({ ...item, snoozedUntil: null, nextDueAt: null }, Date.now(), ll, lang);
         return next && cadence ? ll.chat.replyLimit.nextOther({ cadence, when: next }) : next || cadence;

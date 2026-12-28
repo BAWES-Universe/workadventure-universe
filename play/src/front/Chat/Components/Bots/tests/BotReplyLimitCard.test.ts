@@ -255,7 +255,7 @@ describe("the reply limit card (approved 27 Dec)", () => {
         ).toEqual(["Three hotels\u00a0›", "Morning news\u00a0›"]);
         expect(rowLabels()).toEqual(["Resume this task", "Use my account every morning"]);
         expect(text()).toContain("Two found so far");
-        expect(text()).toContain("Every day. Next: tomorrow, ");
+        expect(text()).toMatch(/Every day\. Next: \w{3} \d{1,2} \w{3,4}, \d{1,2}:\d{2}/);
         expect(button("botReplyLimitJustChat")).toBe("Just use it for chat These two wait for you");
         // Orbit holds the job when the Brick moves
         game.getBrickItems.mockResolvedValue({
