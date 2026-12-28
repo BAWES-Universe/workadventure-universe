@@ -220,9 +220,9 @@ describe("AIService – a reply that leaves the person nothing (#1498)", () => {
         mockGenerateStream.mockImplementationOnce(toolCallStream).mockImplementation(followUpErrorStream);
         const admin = await run();
 
-        // The row Orbit keeps says why, and still counts as the reply it was counted as before
+        // The row Orbit keeps says why. The person got no answer, so it is not one of their replies (#2388)
         await vi.waitFor(() => expect(admin.trackAIUsage).toHaveBeenCalled());
-        expect(admin.trackAIUsage.mock.calls.at(-1)[0]).toMatchObject({ error: false, errorReason: "busy", model: "llama3" });
+        expect(admin.trackAIUsage.mock.calls.at(-1)[0]).toMatchObject({ error: true, errorReason: "busy", model: "llama3" });
 
         expect(warnings()).toEqual([
             "[AIService] Bot bot-1 did not answer in full on llama3 (test-provider): the provider failed (502) (kind not recognised)",
