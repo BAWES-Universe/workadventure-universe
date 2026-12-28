@@ -93,7 +93,9 @@ export function looksLikeLink(link: string): boolean {
     const trimmed = link.trim();
     if (!/^https?:\/\/[^\s/]+\S*$/i.test(trimmed)) return false;
     try {
-        return new URL(trimmed).hostname.includes(".");
+        // A name with a dot in it, or an IPv6 address written in its brackets
+        const host = new URL(trimmed).hostname;
+        return host.includes(".") || host.startsWith("[");
     } catch {
         return false;
     }
@@ -268,7 +270,7 @@ export function withScheme(typed: string): string {
 export function looksLikeAddress(typed: string): boolean {
     const address = withScheme(typed);
     if (!looksLikeLink(address) || /\s/.test(typed.trim())) return false;
-    return /\.([a-z]{2,}|xn--[a-z0-9-]{2,})\.?$|^[\d.]+$/i.test(new URL(address).hostname);
+    return /\.([a-z]{2,}|xn--[a-z0-9-]{2,})\.?$|^[\d.]+$|^\[[0-9a-f:.]+\]$/i.test(new URL(address).hostname);
 }
 
 /** What Orbit found for "App website or MCP link" (`POST /api/me/apps/find-link`). */

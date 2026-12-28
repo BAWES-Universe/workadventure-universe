@@ -198,6 +198,8 @@ describe("a website or link worth looking up", () => {
         "пример.рф",
         "https://mcp.example.com./mcp",
         "10.1.2.3",
+        "https://[2606:4700:4700::1111]/mcp",
+        "[2606:4700:4700::1111]",
     ])("takes %s", (typed) => {
         expect(looksLikeAddress(typed)).toBe(true);
     });
