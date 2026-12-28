@@ -1403,10 +1403,7 @@ const chat: BaseTranslation = {
             // The sign-in finished but Orbit could not be asked whether it counted: it may well be connected
             signInUnchecked:
                 "{name}'s sign-in finished, but we couldn't check it just now. Open Apps in a moment to see it.",
-            signInBlocked: "The sign-in window did not open. Allow pop-ups for this page and try again.",
-            couldNotLet: "{name} is connected, but this Brick could not be let use it. Choose it in Apps.",
             // Connected and this Brick may use it, but the Brick could not be told to carry on: they ask it again
-            couldNotResume: "{name} is connected and this Brick may use it. Ask it again to carry on.",
         },
         // The one button under an answer that says a computer job cannot be carried on (GPT's sixth answer, finding 6): starting it afresh.
         // The answer's own words already say why it cannot carry on, so the card says only what the button does.
@@ -2820,9 +2817,11 @@ const chat: BaseTranslation = {
         badgePage: "PAGE",
         badgeMarkdown: "DOC",
         badgeSvg: "SVG",
-        cardLine: "Version {version} · Tap to open",
-        linkCardLine: "By {maker} · Tap to open",
-        linkCardLineOpen: "By {maker} · Open",
+        cardVersion: "{kind} · Version {version}",
+        cardBy: "{kind} · By {maker}",
+        cardUpdated: "{kind} · Updated {when}",
+        cardUpdatedNow: "{kind} · Updated just now",
+        cardOpen: "Open",
         cardAria: "Open {title}, version {version}",
         by: "By {maker}",
         yours: "Your artifacts",
@@ -2938,6 +2937,11 @@ const chat: BaseTranslation = {
         codeCut: "Showing the first part of the file.",
         loadingVersions: "Loading the versions…",
         frameTitle: "{title}, by {maker}",
+        leftTitle: "This page tried to send you to another website",
+        leftNotPartOf: "It isn't part of {owner}'s page. Don't type a password there unless you know that website.",
+        leftNotPart: "It isn't part of this page. Don't type a password there unless you know that website.",
+        leftBack: "Back to the page",
+        leftOpen: "Open {site}'s homepage",
         // A page that takes payments (Keys for Apps, game #2044). The wording of the approved mock M1; Orbit's public page says the same.
         payChecking: "Checking your payment…",
         payCheckingSub: "Asking the payment service directly.",
