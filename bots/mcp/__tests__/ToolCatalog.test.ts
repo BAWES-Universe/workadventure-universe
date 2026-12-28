@@ -278,6 +278,15 @@ describe('saving the list to Orbit', () => {
         expect(await syncCatalog({ orbit: ORBIT, botId: 'bot1', serverId: 'app1', server: SERVER, raw })).not.toHaveProperty('ownedByOrbit');
     });
 
+    it('does not share a run with a save read under another extra header', async () => {
+        const raw = [tool('a')];
+        const save = (team: string) =>
+            syncCatalog({ orbit: ORBIT, botId: 'bot1', serverId: 'moved', server: { ...SERVER, headers: { 'X-Team': team } }, raw });
+        const [first, second] = [save('one'), save('two')];
+        expect(second).not.toBe(first);
+        await Promise.all([first, second]);
+    });
+
     it('shares one run between saves of the same server at once', async () => {
         http.get.mockResolvedValue({ data: { tools: [] } });
         http.put.mockResolvedValue(saved());

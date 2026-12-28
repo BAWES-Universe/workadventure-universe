@@ -702,7 +702,9 @@
 
     // ─── An App with a pasted key: what is known of the key itself ───────────────────────
 
-    const pastedKey = (server: McpServer) => server.authType === "api-key" || server.authType === "bearer";
+    /** The saved key is what gets sent: not when an extra header goes in its place, and then nothing here speaks of it */
+    const pastedKey = (server: McpServer) =>
+        (server.authType === "api-key" || server.authType === "bearer") && !server.headerStandsIn;
 
     /**
      * What is known of a pasted key, from the strongest and latest evidence: a real call beats a list that opens, as some
@@ -735,8 +737,12 @@
      * What the bot server last saw when it really used the server, not only the last Test. Null when it saw nothing wrong.
      * `head` is the longer line on the server's own page.
      */
-    /** Nothing is sent to sign in, only extra headers: what was refused is one of them, not a sign-in */
+    /**
+     * What was refused is an extra header, not a key or a sign-in: nothing else is sent to sign in, or one goes in the
+     * key's place
+     */
     function headerRefused(server: McpServer): boolean {
+        if (server.headerStandsIn) return true;
         return server.authType === "none" && (server.hasHeaders ?? Object.keys(server.headers ?? {}).length > 0);
     }
     function liveLine(server: McpServer, head: boolean): string | null {
@@ -911,7 +917,7 @@
                                   server: server.name,
                               })}
                     </p>
-                    {#if server.authType === "oauth" && !server.borrowed}
+                    {#if server.authType === "oauth" && !server.borrowed && !server.headerStandsIn}
                         <PageButton
                             go
                             tall

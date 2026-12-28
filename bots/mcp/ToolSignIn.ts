@@ -12,6 +12,7 @@
 
 import axios from 'axios';
 import { createHash } from 'crypto';
+import { keyOverridden } from './ToolCatalog';
 
 export type ToolIssueState = 'expired' | 'no-answer';
 export type ToolIssueKind = 'oauth' | 'key' | 'none';
@@ -25,6 +26,8 @@ export interface ToolIssue {
     since: string;
     /** How the sign-in is made again: the provider's window (oauth), a pasted key or token (key) */
     kind: ToolIssueKind;
+    /** What was turned away is an extra header, not a key or a sign-in */
+    header?: true;
     /** The App's connection when the server is one (#2001): its own Reconnect, the one the Apps page has, signs it in again. */
     connectionId?: string;
 }
@@ -57,13 +60,20 @@ export function issueKind(authType: string): ToolIssueKind {
     return authType === 'bearer' || authType === 'api-key' ? 'key' : 'none';
 }
 
+/** Whether what a refusal turns away is an extra header: there is nothing else sent, or one goes in the key's place. */
+export function refusesHeader(server: { serverUrl?: string; authType: string; headers?: Record<string, string>; keyHeader?: string | null }): boolean {
+    if (server.authType === 'none') return Object.keys(server.headers ?? {}).length > 0;
+    return keyOverridden({ ...server, serverUrl: server.serverUrl ?? '' });
+}
+
 /**
  * How a server's sign-in is made again. An App of a person's (a connection) is always signed in again through its own page,
  * whatever it stores: a ready-made App stores no sign-in method, and GitHub has its own window.
  */
-function kindOf(server: { authType: string; connectionId?: string | null; readyMade?: boolean }): ToolIssueKind {
-    if (server.connectionId && (server.readyMade === true || server.authType === 'oauth')) return 'oauth';
-    return issueKind(server.authType);
+function kindOf(server: { serverUrl?: string; authType: string; headers?: Record<string, string>; keyHeader?: string | null; connectionId?: string | null; readyMade?: boolean }): { kind: ToolIssueKind; header?: true } {
+    if (server.connectionId && (server.readyMade === true || server.authType === 'oauth')) return { kind: 'oauth' };
+    if (refusesHeader(server)) return { kind: 'none', header: true };
+    return { kind: issueKind(server.authType) };
 }
 
 /** A refusal by the tool server's own HTTP status: the sign-in is not accepted (not a server that is down). */
@@ -87,6 +97,8 @@ export function credentialsKey(server: { authType: string; authConfig?: string; 
 interface Entry {
     name: string;
     kind: ToolIssueKind;
+    /** What was turned away is an extra header, not a key or a sign-in */
+    header?: true;
     state: ToolIssueState;
     sinceMs: number;
     checkedMs: number;
@@ -107,6 +119,7 @@ interface Entry {
 export interface SeenServer {
     id: string;
     name: string;
+    serverUrl?: string;
     authType: string;
     authConfig?: string;
     headers?: Record<string, string>;
@@ -169,7 +182,7 @@ export class ToolHealth {
             if (Number.isNaN(lost) && Number.isNaN(quiet)) return false;
             entry = {
                 name: server.name,
-                kind: kindOf(server),
+                ...kindOf(server),
                 ...(server.connectionId ? { connectionId: server.connectionId } : {}),
                 state: Number.isNaN(lost) ? 'no-answer' : 'expired',
                 sinceMs: Number.isNaN(lost) ? quiet : lost,
@@ -275,7 +288,7 @@ export class ToolHealth {
         }
         this.entries.set(key, {
             name: server.name,
-            kind: kindOf(server),
+            ...kindOf(server),
             ...(server.connectionId ? { connectionId: server.connectionId } : {}),
             state,
             sinceMs: now,
@@ -379,6 +392,7 @@ export class ToolHealth {
                 state: entry.state,
                 since: new Date(entry.sinceMs).toISOString(),
                 kind: entry.kind,
+                ...(entry.header ? { header: entry.header } : {}),
                 ...(entry.connectionId ? { connectionId: entry.connectionId } : {}),
             });
         }
@@ -457,7 +471,8 @@ function oneLine(text: string): string {
 export function toolIssueNote(issues: readonly ToolIssue[]): string {
     if (issues.length === 0) return '';
     const listed = (match: (issue: ToolIssue) => boolean) => issues.filter(match).map((issue) => oneLine(issue.name));
-    const expired = listed((issue) => issue.state === 'expired' && issue.kind !== 'key');
+    const headers = listed((issue) => issue.state === 'expired' && issue.header === true);
+    const expired = listed((issue) => issue.state === 'expired' && issue.kind !== 'key' && !issue.header);
     const refused = listed((issue) => issue.state === 'expired' && issue.kind === 'key');
     const quiet = listed((issue) => issue.state === 'no-answer');
     const lines = ['Tools that are not working right now (you do not have their tools in this reply):'];
@@ -475,6 +490,13 @@ export function toolIssueNote(issues: readonly ToolIssue[]): string {
             line: `- ${names(refused)}: it refused your key. The people who manage you can replace the key.`,
             alone: 'say it refused your key and that the people who manage you can replace the key',
             beside: 'a tool that refused your key: that, and that the people who manage you can replace the key',
+        });
+    }
+    if (headers.length > 0) {
+        causes.push({
+            line: `- ${names(headers)}: it refused an extra header. The people who manage you can change it in its settings.`,
+            alone: 'say it refused an extra header and that the people who manage you can change it in its settings',
+            beside: 'a tool that refused an extra header: that, and that the people who manage you can change it in its settings',
         });
     }
     if (quiet.length > 0) {

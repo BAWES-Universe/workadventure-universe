@@ -23,6 +23,7 @@ import {
     type SeenServer,
     credentialsKey,
     isSignInRefusal,
+    refusesHeader,
     reportToolState,
     type ToolIssue,
     type ToolIssueState,
@@ -31,6 +32,7 @@ import {
     defaultKeyHeader,
     MAX_TOOLS_PER_SERVER,
     fingerprintTool,
+    keyOverridden,
     keptTools,
     syncCatalog,
     toRawTool,
@@ -257,13 +259,6 @@ export function unsendableHeader(headers: Record<string, string>): string | null
     return null;
 }
 
-/** Whether an extra header goes where the saved key or sign-in would, so that one is not what is sent. */
-function keyOverridden(server: { serverUrl: string; authType: string; headers?: Record<string, string>; keyHeader?: string | null }): boolean {
-    if (server.authType === 'none') return false;
-    const own = server.authType === 'api-key' ? (server.keyHeader || defaultKeyHeader(server.serverUrl)).toLowerCase() : 'authorization';
-    return Object.keys(server.headers ?? {}).some((name) => name.toLowerCase() === own);
-}
-
 /**
  * Build proper auth headers based on server config.
  */
@@ -436,6 +431,11 @@ const KEY_REFUSED_ERROR = 'Key refused. Nothing ran';
 const KEY_REFUSED_HINT =
     "The tool server refused this bot's key for it, so nothing was done. Do not call this tool again. Tell the person plainly " +
     'that it refused the key and that the people who manage you can replace it, then help with what you can without it.';
+const HEADER_REFUSED_ERROR = 'Extra header rejected. Nothing ran';
+const HEADER_REFUSED_HINT =
+    'The tool server refused an extra header this bot sends it, so nothing was done. Do not call this tool again. Tell the person ' +
+    "plainly that it refused an extra header and that the people who manage you can change it in the server's settings, then help with " +
+    'what you can without it.';
 const NO_ANSWER_ERROR = 'No answer. May have finished';
 const EMPTY_ANSWER_ERROR = 'Empty answer. May have finished';
 const MAY_HAVE_RUN_HINT =
@@ -1133,7 +1133,7 @@ export class MCPConnector {
                 }
                 // Refused on a call: the list opening proves nothing, so the app stays off. Orbit is told again if it never heard.
                 if (MCPConnector.health.heldByCall(botId, server)) {
-                    MCPConnector.markFailed(botId, server, 'expired', orbit, undefined, true);
+                    MCPConnector.tellAgain(botId, server, orbit);
                     return;
                 }
                 // It answers: any mark it had is gone, and Orbit is told
@@ -1233,6 +1233,23 @@ export class MCPConnector {
         seenAt?: string
     ): void {
         if (!this.health.fail(botId, server, state, fromCall)) return;
+        this.tell(botId, server, state, orbit, status, seenAt);
+    }
+
+    /** A refusal that still holds and Orbit never heard of: told again as it was seen. It is not met again, so its time stays. */
+    private static tellAgain(botId: string, server: SeenServer, orbit: { adminApiUrl: string; adminApiToken: string }): void {
+        this.health.touch(botId, server.id);
+        if (!this.health.isReported(botId, server.id)) this.tell(botId, server, 'expired', orbit);
+    }
+
+    private static tell(
+        botId: string,
+        server: SeenServer,
+        state: ToolIssueState,
+        orbit: { adminApiUrl: string; adminApiToken: string },
+        status?: number,
+        seenAt?: string
+    ): void {
         const since = this.health.issuesFor(botId, new Set([server.id])).find((issue) => issue.serverId === server.id)?.since;
         // In the background: the reply does not wait for Orbit. A report that fails is sent again at the next failure.
         // Acknowledged for this observation only: a report that finishes after the state moved on says nothing of the new one
@@ -1245,7 +1262,7 @@ export class MCPConnector {
 
     /** A call came back refused while a reply was running (the sign-in ran out since the list was read): same as at the list. */
     static noteRefused(
-        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'authType' | 'authConfig' | 'headers' | 'keyHeader' | 'credential' | 'connectionId' | 'readyMade'>,
+        entry: Pick<ToolServerEntry, 'botId' | 'serverId' | 'serverName' | 'authType' | 'authConfig' | 'headers' | 'keyHeader' | 'credential' | 'connectionId' | 'readyMade'> & { serverUrl?: string },
         orbit: { adminApiUrl: string; adminApiToken: string },
         status: number,
         calledAt = new Date().toISOString()
@@ -1256,7 +1273,7 @@ export class MCPConnector {
         if (this.health.isStale(entry.botId, entry.serverId, credentialsKey(entry))) return;
         this.markFailed(
             entry.botId,
-            { id: entry.serverId, name: entry.serverName ?? 'This tool', authType: entry.authType, authConfig: entry.authConfig, headers: entry.headers, keyHeader: entry.keyHeader, credential: entry.credential, connectionId: entry.connectionId, readyMade: entry.readyMade },
+            { id: entry.serverId, name: entry.serverName ?? 'This tool', serverUrl: entry.serverUrl, authType: entry.authType, authConfig: entry.authConfig, headers: entry.headers, keyHeader: entry.keyHeader, credential: entry.credential, connectionId: entry.connectionId, readyMade: entry.readyMade },
             'expired',
             orbit,
             status,
@@ -1293,7 +1310,10 @@ export class MCPConnector {
         const now = Date.now();
         // An extra header went in the key's place, so the saved key was not sent and nothing is shown about it. A mark met
         // with that same header is still ended
-        if (!marked && keyOverridden(entry)) return;
+        // With an extra header in the saved key's place the call says nothing of that key, so it is only told to end a mark.
+        // The credential names the whole way in (headers included): Orbit then speaks of the header, not the key, for this App
+        const keyNotSent = keyOverridden(entry);
+        if (!marked && keyNotSent) return;
         if (!marked && now - (workedToldAt.get(key) ?? 0) < WORKED_TOLD_EVERY_MS) return;
         workedToldAt.set(key, now);
         const id = `${botId}:${serverId}`;
@@ -1460,11 +1480,12 @@ export class MCPConnector {
 
         // The tool server turned the sign-in away (401 or 403): nothing ran, and trying again is no use (#1819)
         if (!response && isSignInRefusal(attempt.status)) {
-            const pastedKey = !link && (authType === 'api-key' || authType === 'bearer');
+            const header = !link && refusesHeader({ serverUrl, authType, headers: extraHeaders, keyHeader });
+            const pastedKey = !link && !header && (authType === 'api-key' || authType === 'bearer');
             const refusal = {
-                error: pastedKey ? KEY_REFUSED_ERROR : SIGN_IN_EXPIRED_ERROR,
+                error: header ? HEADER_REFUSED_ERROR : pastedKey ? KEY_REFUSED_ERROR : SIGN_IN_EXPIRED_ERROR,
                 outcome: 'failed' satisfies ToolCallOutcome,
-                hint: pastedKey ? KEY_REFUSED_HINT : SIGN_IN_EXPIRED_HINT,
+                hint: header ? HEADER_REFUSED_HINT : pastedKey ? KEY_REFUSED_HINT : SIGN_IN_EXPIRED_HINT,
             };
             // Only a 401 says the whole sign-in is gone. A 403 on one call can be a permission for that one thing or a firewall:
             // the call is told it did not run, but the server is not marked or kept from its other tools because of it.

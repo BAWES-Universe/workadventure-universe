@@ -112,6 +112,13 @@ export function defaultKeyHeader(serverUrl: string): string {
     return 'X-API-Key';
 }
 
+/** Whether an extra header goes where the saved key or sign-in would, so that one is not what is sent. */
+export function keyOverridden(server: { serverUrl: string; authType: string; headers?: Record<string, string>; keyHeader?: string | null }): boolean {
+    if (server.authType === 'none') return false;
+    const own = server.authType === 'api-key' ? (server.keyHeader || defaultKeyHeader(server.serverUrl)).toLowerCase() : 'authorization';
+    return Object.keys(server.headers ?? {}).some((name) => name.toLowerCase() === own);
+}
+
 /** The header a key is sent under, as far as it changes what was approved: none for X-API-Key, which every key went under before. */
 function presentedKeyHeader(server: ToolServerIdentity): string | null {
     if (server.authType !== 'api-key') return null;
@@ -441,7 +448,9 @@ export function syncCatalog(args: {
 }): Promise<SyncResult> {
     const key = `${args.botId}:${args.serverId}`;
     const cut = args.cut ?? null;
-    const list = JSON.stringify([args.raw, cut]);
+    // Who it is read as is part of it: the fingerprints differ with the address, the key and the header it goes under
+    const { serverUrl, authType, authConfig, headers, keyHeader } = args.server;
+    const list = JSON.stringify([args.raw, cut, serverUrl, authType, authConfig, headers, keyHeader]);
     const running = inFlight.get(key);
     // The same list already being saved is that save; a different one waits for it, then saves its own
     if (running && running.list === list) return running.run;

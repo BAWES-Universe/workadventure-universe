@@ -3563,6 +3563,8 @@ export interface McpServer {
     headers?: Record<string, string>;
     /** Sent by Orbit also where `headers` itself is not shown */
     hasHeaders?: boolean;
+    /** An extra header is sent in the saved key's or sign-in's place (Orbit says so), so a refusal is the header's */
+    headerStandsIn?: boolean;
     enabled: boolean;
     /** An old server whose tools nobody has checked yet: it works in text as it did (Orbit #738) */
     notCheckedYet?: boolean;

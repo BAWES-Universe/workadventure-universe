@@ -6,6 +6,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
 import { MCPConnector } from '../MCPConnector';
 import { toolIssueNote } from '../ToolSignIn';
+import { toolSignInCard } from '../ToolSignInCard';
 
 vi.mock('../../ai/encryption', () => ({ decryptApiKey: (val: string | null | undefined) => val || null }));
 vi.mock('dns/promises', () => ({ lookup: vi.fn().mockResolvedValue([{ address: '93.184.216.34', family: 4 }]) }));
@@ -173,6 +174,22 @@ describe('a key refused on a real call', () => {
         expect((await discover()).tools).toEqual([]);
     });
 
+    it('is told again without counting as met again, so a call already on its way can still end it', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const { entry } = await callOnce();
+        http.put.mockRejectedValueOnce(new Error('down'));
+        MCPConnector.noteRefused(entry, orbit, 401);
+        await flush();
+        vi.setSystemTime(Date.now() + 1_000);
+        const began = new Date().toISOString();
+        vi.setSystemTime(Date.now() + 31 * 60_000);
+        await discover();
+        await flush();
+        MCPConnector.noteWorked(entry, orbit, began);
+        await flush();
+        expect(reports.map((report) => report.state)).toEqual(['expired', 'ok']);
+    });
+
     it('is not taken up again after a call that worked, though Orbit never heard of that call', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         await refuse();
@@ -243,6 +260,19 @@ describe('an extra header sent in the key’s place', () => {
         MCPConnector.noteWorked(entry, orbit);
         await flush();
         expect(reports).toEqual([]);
+    });
+
+    it('says the header was refused, not the key, and offers no key to paste', async () => {
+        override();
+        const { entry, result } = await callOnce();
+        expect(result).toMatchObject({ error: 'Extra header rejected. Nothing ran' });
+        MCPConnector.noteRefused(entry, orbit, 401);
+        await flush();
+        const { issues } = await discover();
+        expect(issues).toEqual([expect.objectContaining({ kind: 'none', header: true })]);
+        expect(toolIssueNote(issues)).toContain('it refused an extra header');
+        expect(toolIssueNote(issues)).not.toMatch(/your key|sign-in/);
+        expect(toolSignInCard(issues)).toBeNull();
     });
 
     it('still ends the mark a call with that header met', async () => {

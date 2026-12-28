@@ -791,7 +791,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         titleKeyOne: "{name} ha rifiutato la chiave",
         titleKeyMany: "{count} app hanno rifiutato la chiave",
         titleMixedMany: "{count} app richiedono la tua attenzione",
-        lineKeyOne: "Dalle {time}. {bot} risponde senza {name} finché la chiave non viene sostituita.",
+        lineKeyOne: "Da: {time}. {bot} risponde senza {name} finché la chiave non viene sostituita.",
         lineKeyMany: "{bot} risponde senza di loro finché le chiavi non vengono sostituite.",
         lineMixedMany: "{bot} risponde senza di loro finché non vengono sistemate.",
         rowKeyBack: "{name} funziona di nuovo",

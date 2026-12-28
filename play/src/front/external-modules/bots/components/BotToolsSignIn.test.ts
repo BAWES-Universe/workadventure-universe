@@ -194,6 +194,21 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
         expect(head()).not.toContain("asks for a sign-in");
     });
 
+    it.each(["api-key", "bearer", "oauth"])(
+        "speaks of the extra header, not the key or sign-in, when one goes in its place (%s)",
+        async (authType) => {
+            mocks.getBotMcpServers.mockResolvedValue([
+                server({ authType, hasHeaders: true, headerStandsIn: true, signInLostAt: LOST_AT }),
+            ]);
+            await mountServer();
+            expect(head()).toContain("Extra header rejected at");
+            expect(head()).toContain("Tavily rejected an extra header. Tap Edit server to change it.");
+            expect(target.textContent).not.toMatch(/Key refused|Sign-in expired|Replace key/);
+            expect(byTestId("bot-reconnect")).toBeNull();
+            expect(byTestId("bot-save-key")).toBeNull();
+        }
+    );
+
     it.each(["oauth", "api-key"])(
         "tells a borrower to ask whoever shared the app, with no way offered to change or sign in (%s)",
         async (authType) => {

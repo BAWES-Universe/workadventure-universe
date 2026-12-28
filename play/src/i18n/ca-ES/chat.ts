@@ -480,7 +480,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         titleKeyOne: "{name} ha rebutjat la clau",
         titleKeyMany: "{count} aplicacions han rebutjat la clau",
         titleMixedMany: "{count} aplicacions necessiten la teva atenció",
-        lineKeyOne: "Des de les {time}. {bot} respon sense {name} fins que se substitueixi la clau.",
+        lineKeyOne: "Des de: {time}. {bot} respon sense {name} fins que se substitueixi la clau.",
         lineKeyMany: "{bot} respon sense elles fins que se substitueixin les claus.",
         lineMixedMany: "{bot} respon sense elles fins que s'arreglin.",
         rowKeyBack: "{name} torna a funcionar",
