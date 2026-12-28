@@ -12,6 +12,8 @@ export interface StoppedUpload {
     unsure: boolean;
 }
 
+const FILES_LISTED = 20;
+
 /** The plain-text answer to the person uploading. `downloadOf` gives the address that downloads a folder. */
 export function stoppedUploadMessage(upload: StoppedUpload, downloadOf: (folder: string) => string): string {
     // The names come from a ZIP or the store: none of them can start a line of its own.
@@ -21,6 +23,14 @@ export function stoppedUploadMessage(upload: StoppedUpload, downloadOf: (folder:
     const removed = [...upload.removed].sort();
     const stopped = upload.failed ? `Upload stopped. We couldn't save ${clean(upload.failed)}.` : "Upload stopped.";
     const unknown = "We couldn't confirm which files changed. Check the map before retrying.";
+    // Every room is named. A ZIP can hold hundreds of other files: the first few stand for them.
+    const listOf = (names: string[]) => {
+        const others = names.filter((name) => !name.endsWith(".wam"));
+        const shown = [...names.filter((name) => name.endsWith(".wam")), ...others.slice(0, FILES_LISTED)];
+        const listed = shown.map((name) => `- ${clean(name)}`);
+        if (others.length > FILES_LISTED) listed.push(`and ${others.length - FILES_LISTED} more`);
+        return listed;
+    };
 
     const lines: string[] = [];
     if (rooms.length) {
@@ -48,8 +58,8 @@ export function stoppedUploadMessage(upload: StoppedUpload, downloadOf: (folder:
     }
     if (changed.length) {
         lines.push("", rooms.length ? "Other files changed:" : "Files changed:");
-        lines.push(...changed.map((name) => `- ${clean(name)}`));
+        lines.push(...listOf(changed));
     }
-    if (removed.length) lines.push("", "Files removed:", ...removed.map((name) => `- ${clean(name)}`));
+    if (removed.length) lines.push("", "Files removed:", ...listOf(removed));
     return lines.join("\n");
 }

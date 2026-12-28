@@ -577,6 +577,11 @@ export class UploadController {
 
                     const answerStopped = (error: unknown) => {
                         console.error(`[${new Date().toISOString()}] ZIP upload stopped part way`, error);
+                        // The answer shortens long lists: the log keeps them whole.
+                        console.warn(
+                            `[${new Date().toISOString()}] What it had changed`,
+                            JSON.stringify({ changed: [...done.changed], removed: [...done.removed] })
+                        );
                         Sentry.captureException(error);
                         const downloadOf = (folder: string) =>
                             `${req.protocol}://${req.get("host")}${PATH_PREFIX ?? ""}/download?directory=` +
