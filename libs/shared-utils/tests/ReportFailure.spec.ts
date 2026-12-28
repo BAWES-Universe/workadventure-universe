@@ -62,5 +62,7 @@ describe("the report of one of our own failures", () => {
         expect(failureCode({ code: "ERR_BAD_REQUEST", response: { status: 404 } })).toBe("http_404");
         expect(failureCode({ name: "Agent37Unreached" })).toBe("Agent37Unreached");
         for (const code of ["42P01", "3D000", "2BP01", "0A000", "XX000"]) expect(failureCode({ code })).toBe(code);
+        expect(failureCode({ code: "hunter", name: "Error" })).toBe("Error");
+        for (const code of ["forbidden", "not_found"]) expect(failureCode({ code })).toBe(code);
     });
 });
