@@ -2,37 +2,47 @@
     import { readable } from "svelte/store";
     import LL from "../../../../i18n/i18n-svelte";
     import type { ChatMessage } from "../../Connection/ChatConnection";
+    import { removalStateOf } from "./KeyNoteRemovals";
 
     /**
      * Under a Brick's line about a key said in a voice message (game #2044): its sender takes the message out of the chat for
-     * everyone, the sound and its words. Nobody else sees the button.
+     * everyone, the sound and its words. Nobody else sees the button. It says so while the sound is still being removed, and
+     * when it could not be.
      */
     export let note: ChatMessage;
 
     $: isDeleted = note.isDeleted;
-    // A deletion on its way, or one that failed, is shown on the message itself
+    // A deletion of the message on its way, or one that failed, is shown on the message itself
     $: deleteState = note.deleteState ?? readable(undefined);
-    // The file goes first, which takes a moment: one tap is enough
-    let tapped = false;
+    $: removal = removalStateOf(note.id);
 
     function deleteForEveryone() {
-        tapped = true;
         if (note.removeWithFile) note.removeWithFile();
         else note.remove();
     }
 </script>
 
-{#if note.isMyMessage && !$isDeleted && $deleteState?.kind !== "deleting"}
-    <button
-        type="button"
-        class="kn"
-        data-testid="keyNoteDelete"
-        disabled={tapped && $deleteState === undefined}
-        on:click={deleteForEveryone}>{$LL.chat.brick.apps.keyDeleteForEveryone()}</button
-    >
+{#if note.isMyMessage}
+    {#if $removal === "removing"}
+        <p class="kn-line" role="status" data-testid="keyNoteRemoving">{$LL.chat.deleting()}</p>
+    {:else}
+        {#if $removal === "failed"}
+            <p class="kn-line" role="status" data-testid="keyNoteRemoveFailed">{$LL.chat.brick.files.deleteFailed()}</p>
+        {/if}
+        {#if $removal === "failed" || (!$isDeleted && $deleteState?.kind !== "deleting")}
+            <button type="button" class="kn" data-testid="keyNoteDelete" on:click={deleteForEveryone}
+                >{$LL.chat.brick.apps.keyDeleteForEveryone()}</button
+            >
+        {/if}
+    {/if}
 {/if}
 
 <style>
+    .kn-line {
+        margin: 4px 16px 4px;
+        font-size: 12px;
+        color: rgba(255, 255, 255, 0.7);
+    }
     .kn {
         display: block;
         width: calc(100% - 32px);

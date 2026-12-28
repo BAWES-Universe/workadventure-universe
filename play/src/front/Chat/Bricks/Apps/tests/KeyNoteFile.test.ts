@@ -7,7 +7,7 @@ import { removeSentFile } from "../KeyNoteFile";
 
 describe("removeSentFile", () => {
     const fetched = vi.fn();
-    const content = { url: "mxc://matrix.test/abc" };
+    const file = "mxc://matrix.test/abc";
     const token = () => "chat-token";
 
     beforeEach(() => {
@@ -23,24 +23,18 @@ describe("removeSentFile", () => {
 
     it("asks once when that works", async () => {
         const after = vi.fn();
-        await removeSentFile(content, token, after);
+        await removeSentFile(file, token, after);
         expect(fetched).toHaveBeenCalledTimes(1);
-        expect(JSON.parse(fetched.mock.calls[0][1].body as string)).toEqual({
-            matrixAccessToken: "chat-token",
-            file: "mxc://matrix.test/abc",
-        });
+        expect(JSON.parse(fetched.mock.calls[0][1].body as string)).toEqual({ matrixAccessToken: "chat-token", file });
         expect(after).toHaveBeenCalledTimes(1);
     });
 
-    it("lets the message go after the first try, and tries the file again until it is gone", async () => {
+    it("says after the first try, and tries the file again until it is gone", async () => {
         fetched.mockRejectedValueOnce(new Error("timed out")).mockResolvedValueOnce({ ok: false, status: 502 });
         const after = vi.fn();
-        const emptied: Record<string, unknown> = { ...content };
-        const done = removeSentFile(emptied, token, after);
+        const done = removeSentFile(file, token, after);
         await vi.advanceTimersByTimeAsync(0);
         expect(after).toHaveBeenCalledTimes(1);
-        // Deleting the message empties its content: the address was already read
-        delete emptied.url;
         await vi.runAllTimersAsync();
         await done;
         expect(fetched).toHaveBeenCalledTimes(3);
@@ -49,14 +43,9 @@ describe("removeSentFile", () => {
 
     it("gives up after a few tries and says so", async () => {
         fetched.mockResolvedValue({ ok: false, status: 502 });
-        const done = expect(removeSentFile(content, token, vi.fn())).rejects.toThrow("answered 502");
+        const done = expect(removeSentFile(file, token, vi.fn())).rejects.toThrow("answered 502");
         await vi.runAllTimersAsync();
         await done;
         expect(fetched).toHaveBeenCalledTimes(5);
-    });
-
-    it("finds the address of a file in an encrypted chat", async () => {
-        await removeSentFile({ file: { url: "mxc://matrix.test/enc" } }, token, vi.fn());
-        expect(JSON.parse(fetched.mock.calls[0][1].body as string).file).toBe("mxc://matrix.test/enc");
     });
 });

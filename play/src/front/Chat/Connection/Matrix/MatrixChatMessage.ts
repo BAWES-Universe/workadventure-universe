@@ -1,4 +1,3 @@
-import * as Sentry from "@sentry/svelte";
 import type { IContent, MatrixEvent, Room } from "matrix-js-sdk";
 import { Direction, EventStatus, EventType, MatrixEventEvent, MsgType, RelationType } from "matrix-js-sdk";
 import type { Readable, Writable } from "svelte/store";
@@ -51,6 +50,7 @@ import type {
 } from "../ChatConnection";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
+import { removeVoiceMessage } from "../../Bricks/Apps/KeyNoteRemovals";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
@@ -1014,25 +1014,18 @@ export class MatrixChatMessage implements ChatMessage {
         return "text";
     }
 
-    /** "Delete for everyone" on a voice message with a key (game #2044): its file goes too, and then the message. */
+    /** "Delete for everyone" on a voice message with a key (game #2044): the message goes, and its file too. */
     removeWithFile() {
-        // Copied now: deleting the message empties it, and the file's address is still needed after that
-        const content = { ...this.event.getOriginalContent() };
-        let takenBack = false;
-        // What people see must not wait for the file: the message goes after the first try, however that ended
-        const takeBack = () => {
-            if (takenBack) return;
-            takenBack = true;
-            this.remove();
-        };
-        // Loaded when tapped: it needs the page's own address and sign-in, which reading a message does not
-        import("../../Bricks/Apps/KeyNoteFile")
-            .then(({ removeSentFile }) => removeSentFile(content, () => this.room.client.getAccessToken(), takeBack))
-            .catch((error) => {
-                console.error(error);
-                Sentry.captureException(error);
-                takeBack();
-            });
+        removeVoiceMessage({
+            userId: this.room.client.getSafeUserId(),
+            roomId: this.room.roomId,
+            eventId: this.id,
+            content: this.event.getOriginalContent(),
+            accessToken: () => this.room.client.getAccessToken(),
+            deleteMessage: () => {
+                if (!get(this.isDeleted)) this.remove();
+            },
+        });
     }
 
     remove() {

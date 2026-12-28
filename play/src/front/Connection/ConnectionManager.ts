@@ -45,6 +45,7 @@ import { openChatRoom } from "../Chat/Utils";
 import { forgetSentRequestBlocks } from "../Chat/Services/UnsentRequestBlocks";
 import LL from "../../i18n/i18n-svelte";
 import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage";
+import { forgetFileRemovals } from "../Chat/Bricks/Apps/KeyNoteRemovals";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
@@ -235,6 +236,7 @@ class ConnectionManager {
         const tokenTmp = localUserStore.getAuthToken();
         // A message that was not sent does not stay on the device for the next person
         forgetNotSentMessages();
+        forgetFileRemovals();
         localUserStore.dropGuestTokenAside();
         // A chat a guest had with the Brick does not stay on the device for the next person
         localUserStore.dropGuestBrickChat();
