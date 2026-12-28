@@ -21,6 +21,7 @@
         keepsHours,
     } from "./BrickGoals";
     import BrickPicture from "./BrickPicture.svelte";
+    import { startedGoals, tappingGoals, tapMyGoal } from "./MyGoalTaps";
     import { IconChevronRight } from "@wa-icons";
     import "./BrickGroups.css";
 
@@ -45,11 +46,6 @@
 
     const { items, state } = myGoalsList;
     let allDone = false;
-    // The rows a tap is in flight for, so a second tap on the same row does nothing more
-    let busy = new Set<string>();
-    // The rows Run now just started: the row itself does not change, so its button says so for a moment
-    let started = new Set<string>();
-    const STARTED_FOR_MS = 4000;
 
     $: parts = groupGoalItems($items);
     $: shownDone = allDone ? parts.done : parts.done.slice(0, FIRST_DONE);
@@ -60,24 +56,12 @@
     });
 
     function tap(item: GoalItem, action: GoalTap) {
-        if (busy.has(item.id)) return;
-        busy = new Set([...busy, item.id]);
-        myGoalsList
-            .tap(item.id, action)
+        tapMyGoal(item.id, action)
             .then((result) => {
-                const problem = sayTapProblem(result, $LL);
+                const problem = result === undefined ? null : sayTapProblem(result, $LL);
                 if (problem !== null) warningMessageStore.addWarningMessage(problem);
-                if (result === "started") {
-                    started = new Set([...started, item.id]);
-                    setTimeout(() => {
-                        started = new Set([...started].filter((id) => id !== item.id));
-                    }, STARTED_FOR_MS);
-                }
             })
-            .catch((error) => console.error(error))
-            .finally(() => {
-                busy = new Set([...busy].filter((id) => id !== item.id));
-            });
+            .catch((error) => console.error(error));
     }
 
     function onRowKey(event: KeyboardEvent, item: GoalItem) {
@@ -158,30 +142,30 @@
                                     <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
                                     <span class="act" on:click|stopPropagation>
                                         <PageButton
-                                            disabled={busy.has(item.id) || started.has(item.id)}
+                                            disabled={$tappingGoals.has(item.id) || $startedGoals.has(item.id)}
                                             testId="goalsPageRun"
                                             on:click={() => tap(item, "run")}
-                                            >{started.has(item.id)
+                                            >{$startedGoals.has(item.id)
                                                 ? $LL.chat.brick.goals.runStarted()
                                                 : $LL.chat.brick.goals.runNow()}</PageButton
                                         >
                                         {#if item.state === "paused"}
                                             <PageButton
-                                                disabled={busy.has(item.id)}
+                                                disabled={$tappingGoals.has(item.id)}
                                                 testId="goalsPageResume"
                                                 on:click={() => tap(item, "resume")}
                                                 >{$LL.chat.brick.goals.resume()}</PageButton
                                             >
                                         {:else if item.kind === "reminder" && item.cadence.type === "once"}
                                             <PageButton
-                                                disabled={busy.has(item.id)}
+                                                disabled={$tappingGoals.has(item.id)}
                                                 testId="goalsPageSnooze"
                                                 on:click={() => tap(item, "snooze")}
                                                 >{$LL.chat.brick.goals.snooze()}</PageButton
                                             >
                                         {:else}
                                             <PageButton
-                                                disabled={busy.has(item.id)}
+                                                disabled={$tappingGoals.has(item.id)}
                                                 testId="goalsPagePause"
                                                 on:click={() => tap(item, "pause")}
                                                 >{$LL.chat.brick.goals.pause()}</PageButton

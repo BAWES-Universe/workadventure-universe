@@ -2016,11 +2016,42 @@ describe("the Bricks page (#1995)", () => {
             expect(words(byId("goalDetailWords"))).toBe("Passport renewed");
             expect(byId("goalDetailRun")?.hasAttribute("disabled")).toBe(false);
 
+            // Back on the first: its Run now is still on its way, so it is not offered again
+            await tap(byIds("goalsPageRow")[0]);
+            expect(byId("goalDetailRun")?.hasAttribute("disabled")).toBe(true);
+            await tap(byId("goalDetailRun"));
+            await tap(byIds("goalsPageRow")[1]);
+
             answer({});
             await settle();
             expect(words(byId("goalDetailRun"))).toBe(runFirst);
             expect(byId("goalDetailRun")?.hasAttribute("disabled")).toBe(false);
             expect(game.tapBrickItem.mock.calls.map((call) => call[1])).toEqual(["g1"]);
+
+            // The one that was run says so when chosen again
+            await tap(byIds("goalsPageRow")[0]);
+            expect(words(byId("goalDetailRun"))).not.toBe(runFirst);
+        });
+
+        it("holds a row's Run now while the same check's is on its way beside it", async () => {
+            const check = { ...goal, id: "s9", kind: "watch", words: "the front door", steps: [] };
+            game.getAllBrickItems.mockResolvedValue({ items: [check] });
+            let answer: (value: unknown) => void = () => undefined;
+            game.tapBrickItem.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
+            await openWide();
+            await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
+            await tap(byId("goalsPageRow"));
+
+            await tap(byId("goalDetailRun"));
+            expect(byId("goalsPageRun")?.hasAttribute("disabled")).toBe(true);
+            await tap(byId("goalsPageRun"));
+            expect(game.tapBrickItem).toHaveBeenCalledTimes(1);
+            answer({});
+            await settle();
         });
 
         it("gives a check that keeps to hours its Change button and line beside the list, as on the Brick's page", async () => {

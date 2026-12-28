@@ -9,7 +9,6 @@
         isHeld,
         isPausedWithGoal,
         keepsHours,
-        myGoalsList,
         nextCheckAt,
         sayAsked,
         sayDone,
@@ -21,6 +20,7 @@
         type GoalTap,
     } from "./BrickGoals";
     import BrickPicture from "./BrickPicture.svelte";
+    import { startedGoals, tappingGoals, tapMyGoal } from "./MyGoalTaps";
     import { IconCircle, IconCircleCheck, IconClock } from "@wa-icons";
 
     /**
@@ -38,10 +38,9 @@
     /** Opens the Brick's own page, on its Goals and tasks. */
     export let onOpenBrick: (brickId: string) => void;
 
-    const STARTED_FOR_MS = 4000;
-    let busy = false;
+    $: busy = $tappingGoals.has(item.id);
     // Run now changes nothing to see here, so its button says so for a moment
-    let started = false;
+    $: started = $startedGoals.has(item.id);
 
     $: held = isHeld(item, items);
     $: asking = item.group === "progress" && item.asking !== null && item.state === "on";
@@ -59,20 +58,12 @@
             : null;
 
     function tap(action: GoalTap) {
-        if (busy) return;
-        busy = true;
-        myGoalsList
-            .tap(item.id, action)
+        tapMyGoal(item.id, action)
             .then((result) => {
-                const problem = sayTapProblem(result, $LL);
+                const problem = result === undefined ? null : sayTapProblem(result, $LL);
                 if (problem !== null) warningMessageStore.addWarningMessage(problem);
-                if (result === "started") {
-                    started = true;
-                    setTimeout(() => (started = false), STARTED_FOR_MS);
-                }
             })
-            .catch((error) => console.error(error))
-            .finally(() => (busy = false));
+            .catch((error) => console.error(error));
     }
 
     /** "Change" opens this Brick's chat with the message begun: the person says what to change, and sends it themselves. */
