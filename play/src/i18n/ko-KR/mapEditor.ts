@@ -429,6 +429,41 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "방 검색",
         searchPlaceholder: "검색어를 입력하세요...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "키가 거부됨",
+                    keyRefusedAt: "{time}에 키가 거부됨",
+                    keyRefusedSince: "키가 거부됨 · {time}부터",
+                    keyWorking: "작동 중 · 할 수 있는 일 {count}개",
+                    keyWorkingNoList: "작동 중",
+                    keyNotChecked: "작업 사용 가능 · 키 확인 안 됨",
+                    keyPressTest: "‘테스트’를 눌러 키를 확인하세요.",
+                    keyCantTell:
+                        "{server}은(는) 키를 확인하지 않고 작업 목록을 보여 줍니다. {bot}이(가) 키가 필요한 작업을 사용할 때 확인합니다.",
+                    untilKeyReplaced:
+                        "키를 교체할 때까지 {bot}은(는) {server} 없이 답하고, 필요한 사람에게 그렇게 알립니다.",
+                    keyDidntWork: "{server}이(가) 새 키를 거부했습니다. 이전 키는 그대로 저장되어 있습니다.",
+                    keyOnAppPage: "Apps에서 앱을 열고 ‘키 교체’를 선택하세요.",
+                    replaceKey: "키 교체",
+                    testServer: "테스트",
+                    testingServer: "테스트 중…",
+                    editServer: "서버 편집",
+                    notSortedYet: "{server}의 도구가 아직 분류되지 않았습니다. ‘테스트’를 눌러 읽어 오세요.",
+                    asksForSignIn: "{server}에서 이제 로그인이 필요합니다. ‘서버 편집’을 눌러 추가하세요.",
+                    extraHeaderRejectedAt: "{time}에 추가 헤더가 거부됨",
+                    extraHeaderRejectedSince: "추가 헤더 거부됨 · {time}부터",
+                    extraHeaderWhy: "{server}이(가) 추가 헤더를 거부했습니다. ‘서버 편집’을 눌러 변경하세요.",
+                    borrowedReconnect:
+                        "{server}을(를) 다시 연결해야 합니다. 공유해 준 사람에게 Apps에서 다시 연결해 달라고 요청하세요.",
+                    borrowedHeader:
+                        "{server}이(가) 추가 헤더를 거부했습니다. 소유자에게 서버 설정을 업데이트해 달라고 요청하세요.",
+                    headersForNewAddress: "주소가 바뀌었으니 추가 헤더를 다시 입력하거나 삭제하세요.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

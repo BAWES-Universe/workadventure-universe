@@ -392,6 +392,41 @@ const mapEditor: BaseTranslation = {
         searchLabel: "Pesquisar uma sala",
         searchPlaceholder: "Digite palavras-chave...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Chave recusada",
+                    keyRefusedAt: "Chave recusada às {time}",
+                    keyRefusedSince: "Chave recusada · desde {time}",
+                    keyWorking: "Funcionando · pode fazer {count} coisa{{s}}",
+                    keyWorkingNoList: "Funcionando",
+                    keyNotChecked: "Ações disponíveis · chave não verificada",
+                    keyPressTest: "Toque em “Testar” para verificar a chave.",
+                    keyCantTell:
+                        "{server} lista as ações sem verificar a chave. Vamos verificar quando {bot} usar uma ação que precise dela.",
+                    untilKeyReplaced: "Até a chave ser trocada, {bot} responde sem {server} e avisa quem pedir.",
+                    keyDidntWork: "{server} recusou a nova chave. A chave anterior continua salva.",
+                    keyOnAppPage: "Abra o app em Apps e escolha “Trocar chave”.",
+                    replaceKey: "Trocar chave",
+                    testServer: "Testar",
+                    testingServer: "Testando…",
+                    editServer: "Editar servidor",
+                    notSortedYet:
+                        "As ferramentas de {server} ainda não foram classificadas. Toque em “Testar” para lê-las.",
+                    asksForSignIn: "{server} agora pede login. Toque em “Editar servidor” para adicionar.",
+                    extraHeaderRejectedAt: "Cabeçalho extra recusado às {time}",
+                    extraHeaderRejectedSince: "Cabeçalho extra recusado · desde {time}",
+                    extraHeaderWhy: "{server} recusou um cabeçalho extra. Toque em “Editar servidor” para alterá-lo.",
+                    borrowedReconnect:
+                        "{server} precisa ser reconectado. Peça a quem compartilhou o app com você para reconectá-lo em Apps.",
+                    borrowedHeader:
+                        "{server} recusou um cabeçalho extra. Peça ao proprietário para atualizar as configurações do servidor.",
+                    headersForNewAddress: "O endereço mudou: digite os cabeçalhos extras novamente ou remova-os.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;
