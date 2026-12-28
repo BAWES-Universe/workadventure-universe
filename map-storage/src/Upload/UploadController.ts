@@ -24,10 +24,15 @@ import axios from "axios";
 import { mapPath, mapPathUsingDomain, storageDomain } from "../Services/PathMapper";
 import { atOrBelow, editionLocks, withDirectoryChange } from "../Services/EditionLocks";
 import { hasS3Bucket } from "../Services/S3Client";
-import { ENTITY_COLLECTION_URLS, MAX_UNCOMPRESSED_SIZE, WAM_TEMPLATE_URL } from "../Enum/EnvironmentVariable";
+import {
+    ENTITY_COLLECTION_URLS,
+    MAX_UNCOMPRESSED_SIZE,
+    PATH_PREFIX,
+    WAM_TEMPLATE_URL,
+} from "../Enum/EnvironmentVariable";
 import { passportAuthenticator } from "../Services/Authentication";
 import { uploadDetector } from "../Services/UploadDetector";
-import type { MapListService } from "../Services/MapListService";
+import { MapListService } from "../Services/MapListService";
 import { mapsManager } from "../MapsManager";
 import { overlayWam } from "../Services/WamMerge";
 import { _axios } from "../Services/axiosInstance";
@@ -35,6 +40,9 @@ import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { FileNotFoundError } from "./FileNotFoundError";
 import { isRefusedOutright } from "./WriteConflict";
 import { isRecoveryCopy, recoveryCopyNamedByContent } from "./RecoveryCopy";
+import { DiskFileSystem } from "./DiskFileSystem";
+import { stoppedUploadMessage } from "./StoppedUpload";
+import type { StoppedUpload } from "./StoppedUpload";
 
 const limit = pLimit(10);
 
@@ -307,6 +315,23 @@ export class UploadController {
                         return content;
                     };
 
+                    // What this upload really does, for the answer if it stops part way.
+                    const done: StoppedUpload = { rooms: [], changed: new Set(), removed: new Set(), unsure: false };
+                    // A disk write lands whole or not at all. On S3 only an outright refusal proves it did not land.
+                    const atomic = this.fileSystem instanceof DiskFileSystem;
+                    const failedOn = (name: string, error: unknown) => {
+                        done.failed ??= name;
+                        if (!atomic && !isRefusedOutright(error)) done.unsure = true;
+                    };
+                    /** Writes one entry, and notes what became of it. `write` says false where it wrote nothing. */
+                    const noting = async (name: string, write: () => Promise<boolean>) => {
+                        try {
+                            if (await write()) done.changed.add(name);
+                        } catch (error) {
+                            failedOn(name, error);
+                            throw error;
+                        }
+                    };
                     // Files the folder does not have yet go in first: nothing names them until the rooms do. So a server
                     // that stops never leaves a room naming a file that is not there.
                     // A failed upload leaves them: on a shared store another upload can have written those names since.
@@ -319,14 +344,18 @@ export class UploadController {
                             const key = mapPath(path.join(directory, zipEntry.path), req);
                             if (path.extname(key) === ".wam" || isRecoveryCopy(key)) return;
                             if (existing.has(listedName(zipEntry.path))) return;
-                            try {
-                                await this.fileSystem.writeFile(zipEntry, key);
-                                added.add(key);
-                            } catch (error) {
-                                // Where an old file has the name of a new folder, it goes in once the old one is out.
-                                const code = (error as NodeJS.ErrnoException).code ?? "";
-                                if (!["ENOTDIR", "EEXIST", "EISDIR"].includes(code)) throw error;
-                            }
+                            await noting(listedName(zipEntry.path), async () => {
+                                try {
+                                    await this.fileSystem.writeFile(zipEntry, key);
+                                    added.add(key);
+                                    return true;
+                                } catch (error) {
+                                    // Where an old file has the name of a new folder, it goes in once the old one is out.
+                                    const code = (error as NodeJS.ErrnoException).code ?? "";
+                                    if (!["ENOTDIR", "EEXIST", "EISDIR"].includes(code)) throw error;
+                                    return false;
+                                }
+                            });
                         });
                         // Every write is over before the folder is let go.
                         const failed = (await Promise.allSettled(writes)).find(
@@ -338,10 +367,12 @@ export class UploadController {
                     // refuses one, because another map-storage changed the room meanwhile, leaves the folder as it was.
                     type Replaced = {
                         key: string;
+                        name: string;
                         wamUrl: string;
                         previous: string;
                         content: string;
                         unsure: boolean;
+                        copy: string;
                         dropCopy: () => Promise<void>;
                     };
                     const dropCopy = (room: Replaced) =>
@@ -349,6 +380,8 @@ export class UploadController {
                             console.warn(`[${new Date().toISOString()}] Could not remove a copy of ${room.key}`, error);
                         });
                     const replacedRooms: Replaced[] = [];
+                    // Whether putting a room back found this upload's write in the file. No entry: it could not look.
+                    const foundOurs = new Map<Replaced, boolean>();
                     const replaceRooms = async () => {
                         for (const zipEntry of zipEntries) {
                             const key = mapPath(path.join(directory, zipEntry.path), req);
@@ -376,8 +409,17 @@ export class UploadController {
                             // Kept in the store until the upload can no longer be undone: putting it back can fail,
                             // and the server can stop. Where it cannot be kept, the room is not replaced.
                             // eslint-disable-next-line no-await-in-loop
-                            const drop = await mapsManager.keepWhileReplacing(key, before);
-                            const room = { key, wamUrl, previous: before, content, unsure: false, dropCopy: drop };
+                            const kept = await mapsManager.keepWhileReplacing(key, before);
+                            const room: Replaced = {
+                                key,
+                                name: listedName(zipEntry.path),
+                                wamUrl,
+                                previous: before,
+                                content,
+                                unsure: false,
+                                copy: kept.copy,
+                                dropCopy: kept.drop,
+                            };
                             replacedRooms.push(room);
                             // eslint-disable-next-line no-await-in-loop
                             await this.writeWamReplacement(
@@ -389,6 +431,7 @@ export class UploadController {
                             ).catch(async (error: unknown) => {
                                 // A write refused at once is never in the file; any other failed one can have landed
                                 // or still land.
+                                done.failed ??= room.name;
                                 if (isRefusedOutright(error)) {
                                     replacedRooms.pop();
                                     await dropCopy(room);
@@ -399,11 +442,14 @@ export class UploadController {
                         }
                     };
                     /** Writes the earlier file back over our own write, and says whether it was there to write over. */
-                    const putBack = async ({ key, previous, content }: Replaced) => {
+                    const putBack = async (room: Replaced) => {
+                        const { key, previous, content } = room;
                         const version: FileVersion = {};
                         try {
                             // Only over our own write: what someone else put there since stays.
-                            if ((await this.fileSystem.readFileAsString(key, version)) !== content) return false;
+                            const ours = (await this.fileSystem.readFileAsString(key, version)) === content;
+                            foundOurs.set(room, ours);
+                            if (!ours) return false;
                             await this.fileSystem.writeStringAsFile(key, previous, version);
                             mapsManager.clearAfterUpload(key);
                             return true;
@@ -422,6 +468,12 @@ export class UploadController {
                             const back = await putBack(room);
                             // eslint-disable-next-line no-await-in-loop
                             if (back) await dropCopy(room);
+                            else {
+                                const found = foundOurs.get(room);
+                                if (!room.unsure || found) done.rooms.push(room);
+                                // A write of unknown outcome can still land, or still be put back.
+                                if (room.unsure && !(atomic && found === false)) done.unsure = true;
+                            }
                             if (!back && room.unsure) {
                                 // Our write can still land: it is put back then.
                                 const later = () => {
@@ -457,11 +509,15 @@ export class UploadController {
                                     lockInFolderChange(key, async () => {
                                         // Replaced on purpose, but a failed upload must not lose what was not saved.
                                         await mapsManager.keepUnsaved(key);
-                                        const created = await this.createWam(key, suppliedWam(zipEntry.path), () =>
-                                            this.announceReplacement(wamUrl, storageDomain(req), key)
+                                        await noting(listedName(zipEntry.path), () =>
+                                            this.createWam(key, suppliedWam(zipEntry.path), () =>
+                                                this.announceReplacement(wamUrl, storageDomain(req), key)
+                                            )
                                         );
-                                        if (!created)
+                                        if (!done.changed.has(listedName(zipEntry.path))) {
+                                            done.failed ??= listedName(zipEntry.path);
                                             throw new Error(`Another writer created ${key} during the upload`);
+                                        }
                                         wamToPurge.push(wamUrl);
                                     })
                                 );
@@ -469,14 +525,24 @@ export class UploadController {
                                 // A kept copy can be the only one of an edit: a ZIP can put a missing one back, never
                                 // change one.
                                 promises.push(
-                                    this.restoreRecoveryCopy(key, zipEntry).then((heldAs) => {
+                                    noting(listedName(zipEntry.path), async () => {
+                                        let wrote = false;
+                                        const heldAs = await this.restoreRecoveryCopy(key, zipEntry, () => {
+                                            wrote = true;
+                                        });
                                         if (heldAs === undefined) copiesLeftUnchanged.push(zipEntry.path);
                                         else if (heldAs !== key)
                                             copiesRenamed.push(`${zipEntry.path} as ${path.basename(heldAs)}`);
+                                        return wrote;
                                     })
                                 );
                             } else {
-                                if (!added.has(key)) promises.push(this.fileSystem.writeFile(zipEntry, key));
+                                if (!added.has(key))
+                                    promises.push(
+                                        noting(listedName(zipEntry.path), () =>
+                                            this.fileSystem.writeFile(zipEntry, key).then(() => true)
+                                        )
+                                    );
                                 const wamPath = key.replace(/\.tmj$/, ".wam");
                                 // Never where the ZIP brings the room itself: a blank one, without its access rules,
                                 // could take its place if that write failed. And only where there was none: a room
@@ -490,8 +556,14 @@ export class UploadController {
                                     const domain = storageDomain(req);
                                     writingRoom(zipEntry.path.replace(/\.tmj$/, ".wam"));
                                     promises.push(
-                                        this.createWAMFileIfMissing(key, zipEntry, zipDirectory, () =>
-                                            this.announceReplacement(wamUrl.replace(".tmj", ".wam"), domain, wamPath)
+                                        noting(listedName(zipEntry.path.replace(/\.tmj$/, ".wam")), () =>
+                                            this.createWAMFileIfMissing(key, zipEntry, zipDirectory, () =>
+                                                this.announceReplacement(
+                                                    wamUrl.replace(".tmj", ".wam"),
+                                                    domain,
+                                                    wamPath
+                                                )
+                                            )
                                         )
                                     );
                                 }
@@ -501,6 +573,25 @@ export class UploadController {
                         failed = (await Promise.allSettled(promises)).find(
                             (outcome): outcome is PromiseRejectedResult => outcome.status === "rejected"
                         );
+                    };
+
+                    const answerStopped = (error: unknown) => {
+                        console.error(`[${new Date().toISOString()}] ZIP upload stopped part way`, error);
+                        Sentry.captureException(error);
+                        const downloadOf = (folder: string) =>
+                            `${req.protocol}://${req.get("host")}${PATH_PREFIX ?? ""}/download?directory=` +
+                            encodeURIComponent(path.posix.join("/", directory, folder));
+                        res.status(500)
+                            .set("X-Content-Type-Options", "nosniff")
+                            .type("text/plain")
+                            .send(stoppedUploadMessage(done, downloadOf));
+                    };
+                    let removing = false;
+                    const noteRemoved = (key: string) => {
+                        const root = directoryRoot(virtualDirectory);
+                        const folder = root && !root.endsWith("/") ? root + "/" : root;
+                        const name = key.startsWith(folder) ? key.slice(folder.length) : key;
+                        if (name !== MapListService.CACHE_NAME) done.removed.add(name);
                     };
 
                     // Delete all files in the given filesystem (disk or s3) with the exception of some .wam files
@@ -513,24 +604,31 @@ export class UploadController {
                                 await findNewWams();
                                 await addNewFiles();
                                 await replaceRooms();
+                                removing = true;
                             },
                             async () => {
+                                removing = false;
                                 // Past undoing from here.
                                 await publish();
                                 // Until all of the ZIP is in, a copy can be the one way back to what a room held.
                                 if (!failed) await Promise.all(replacedRooms.map(dropCopy));
-                                else if (replacedRooms.length)
+                                else done.rooms.push(...replacedRooms);
+                                if (failed && replacedRooms.length)
                                     console.warn(
                                         `[${new Date().toISOString()}] ZIP upload failed part way. These rooms were replaced, what they held is kept beside them`,
                                         JSON.stringify(replacedRooms.map((room) => room.key))
                                     );
-                            }
+                            },
+                            noteRemoved
                         );
                     } catch (error) {
+                        // A removal that failed on S3 may have taken files it never reported.
+                        if (removing && !atomic) done.unsure = true;
                         await restoreRooms();
                         listed();
                         await releaseHeld();
-                        throw error;
+                        answerStopped(error);
+                        return;
                     }
                     await releaseHeld();
 
@@ -557,7 +655,10 @@ export class UploadController {
                     } finally {
                         listed();
                     }
-                    if (failed) throw failed.reason;
+                    if (failed) {
+                        answerStopped(failed.reason);
+                        return;
+                    }
 
                     const renamed = copiesRenamed.length
                         ? ` Restored under another name: ${copiesRenamed.sort().join(", ")}.`
@@ -789,7 +890,11 @@ export class UploadController {
      * Puts a missing copy back, and returns the key that holds it. Undefined if the copy there is not the same as the
      * ZIP's: it stays as it is.
      */
-    private async restoreRecoveryCopy(zipKey: string, zipEntry: unzipper.File): Promise<string | undefined> {
+    private async restoreRecoveryCopy(
+        zipKey: string,
+        zipEntry: unzipper.File,
+        written: () => void
+    ): Promise<string | undefined> {
         const content = (await zipEntry.buffer()).toString("utf-8");
         // The name comes from the ZIP and need not follow from the content. Where the store cannot refuse a second
         // write, two uploads under one name could replace each other, so a missing copy is named by what it holds.
@@ -803,7 +908,10 @@ export class UploadController {
             if (held !== undefined) return held === content ? zipKey : undefined;
             key = recoveryCopyNamedByContent(zipKey, content);
         }
-        if (await this.fileSystem.writeStringAsFileIfAbsent(key, content)) return key;
+        if (await this.fileSystem.writeStringAsFileIfAbsent(key, content)) {
+            written();
+            return key;
+        }
         // Read only: telling the caller must not write anything, or fail an upload that has already landed.
         const stored = await this.fileSystem.readFileAsString(key, undefined, true).catch(() => undefined);
         return stored === content ? key : undefined;
@@ -1135,8 +1243,9 @@ export class UploadController {
         zipEntry: unzipper.File,
         zip: unzipper.CentralDirectory,
         announce: () => void
-    ): Promise<void> {
+    ): Promise<boolean> {
         const wamPath = tmjKey.slice().replace(".tmj", ".wam");
+        let made = false;
         if (!(await this.fileSystem.isFile(wamPath))) {
             // Get the content of the file as a string
             const buffer = await zipEntry.buffer();
@@ -1154,11 +1263,12 @@ export class UploadController {
                     mapsManager.clearAfterUpload(wamPath);
                 }
                 // Another writer's file is as good: this only fills a gap.
-                await this.createWam(wamPath, JSON.stringify(content, null, 4), announce);
+                made = await this.createWam(wamPath, JSON.stringify(content, null, 4), announce);
                 // Whoever is in the room still has the removed one.
                 if (resident) announce();
             });
         }
+        return made;
     }
 
     private async getFreshWAMFileContent(tmjFilePath: string, tmjContent: ITiledMap): Promise<WAMFileFormat> {
@@ -1304,7 +1414,8 @@ export class UploadController {
         domain: string,
         keep?: string[],
         first?: () => Promise<void>,
-        last?: () => Promise<void>
+        last?: () => Promise<void>,
+        onRemoved?: (key: string) => void
     ): Promise<void> {
         const root = directoryRoot(directory);
         const matches = (key: string) => atOrBelow(root, key);
@@ -1316,9 +1427,12 @@ export class UploadController {
                 if (key === undefined) {
                     for (const loaded of mapsManager.getLoadedMaps().filter(matches))
                         mapsManager.clearAfterUpload(loaded);
-                } else if (key.endsWith(".wam")) {
-                    removedWams.push(key);
-                    mapsManager.clearAfterUpload(key);
+                } else {
+                    onRemoved?.(key);
+                    if (key.endsWith(".wam")) {
+                        removedWams.push(key);
+                        mapsManager.clearAfterUpload(key);
+                    }
                 }
             };
             // Listed first: a lost reply can remove a room's file without ever reporting it. A listing that fails must

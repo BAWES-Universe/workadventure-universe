@@ -361,7 +361,10 @@ class MapsManager {
      * Before a file is replaced on request: keeps what it holds, in case it cannot be put back. The function returned
      * takes that copy away again, unless it was there before.
      */
-    public async keepWhileReplacing(key: string, content: string): Promise<() => Promise<void>> {
+    public async keepWhileReplacing(
+        key: string,
+        content: string
+    ): Promise<{ copy: string; drop: () => Promise<void> }> {
         // A name of this upload's own: another upload replacing the same content keeps, and removes, its own copy.
         const copy = copyPath(key, "replaced", content + randomUUID());
         // A create sent twice can be told the file exists: it is then ours.
@@ -371,7 +374,7 @@ class MapsManager {
         ) {
             throw new Error(`Another file is under the recovery copy's name: ${copy}`);
         }
-        return () => fileSystem.deleteFiles(copy);
+        return { copy, drop: () => fileSystem.deleteFiles(copy) };
     }
 
     /** Before a file is replaced on request: keeps the edits this copy has not saved. Under the edition lock. */

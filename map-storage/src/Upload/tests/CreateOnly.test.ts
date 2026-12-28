@@ -44,7 +44,7 @@ vi.mock("../../MapsManager", () => ({
         distrustFile: vi.fn(),
         keepUnsaved,
         withUnsaved: (_key: string, stored: string) => Promise.resolve(stored),
-        keepWhileReplacing: () => Promise.resolve(() => Promise.resolve()),
+        keepWhileReplacing: () => Promise.resolve({ copy: "", drop: () => Promise.resolve() }),
     },
 }));
 vi.mock("../../fileSystem", () => ({ fileSystem: {} }));

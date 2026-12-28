@@ -732,8 +732,11 @@ describe("folder changes and unsaved edits", () => {
             const body = new FormData();
             body.append("directory", "/rooms/a");
             body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
-            return (await fetch(url + "/upload", { method: "POST", body })).status;
+            const response = await fetch(url + "/upload", { method: "POST", body });
+            answer = await response.text();
+            return response.status;
         };
+        let answer = "";
         const copies = async () => (await disk.listFiles("rooms/a")).filter(isRecoveryCopy);
         vi.spyOn(disk, "writeFile").mockRejectedValueOnce(new Error("disk full"));
 
@@ -748,6 +751,23 @@ describe("folder changes and unsaved edits", () => {
         expect(others).toEqual([]);
         expect(await disk.readFileAsString("rooms/a/" + kept)).toBe(saved);
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("kept beside them"), JSON.stringify([key]));
+        const address = `${url}/download?directory=%2Frooms%2Fa`;
+        expect(answer).toBe(
+            "Upload stopped. We couldn't save tileset1.png. We already replaced map.wam. Download the map to get its " +
+                "backup (.bak). Check for newer edits before retrying the same ZIP.\n\n" +
+                `Backup of map.wam: ${kept}, in ${address}`
+        );
+        expect(Buffer.from(await (await fetch(address)).arrayBuffer()).includes(kept)).toBe(true);
+
+        // A second try finishes the job, and the first backup stays through it.
+        expect(
+            await upload([
+                ["map.wam", blank],
+                ["tileset1.png", "tiles"],
+            ])
+        ).toBe(200);
+        expect(await copies()).toEqual([kept]);
+        expect(await disk.readFileAsString("rooms/a/" + kept)).toBe(saved);
 
         // The same room content again, replaced by a ZIP that brings that copy back: it stays.
         await disk.writeStringAsFile(key, saved);
@@ -797,11 +817,80 @@ describe("folder changes and unsaved edits", () => {
         }
     );
 
+    async function stoppedUpload(entries: [string, string][], base = url) {
+        const chunks: Buffer[] = [];
+        const archive = archiver("zip");
+        archive.on("data", (chunk: Buffer) => chunks.push(chunk));
+        for (const [name, content] of entries) archive.append(content, { name });
+        await archive.finalize();
+        const body = new FormData();
+        body.append("directory", "/rooms/b");
+        body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
+        const response = await fetch(base + "/upload", { method: "POST", body });
+        expect(response.status).toBe(500);
+        expect(response.headers.get("content-type")).toContain("text/plain");
+        return response.text();
+    }
+
+    it("says no files changed when a ZIP stops before anything did", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        await disk.writeStringAsFile("rooms/b/tileset1.png", "old tiles");
+        vi.spyOn(disk, "writeFile").mockRejectedValueOnce(new Error("disk full"));
+
+        expect(await stoppedUpload([["tileset1.png", "tiles"]])).toBe(
+            "Upload stopped. We couldn't save tileset1.png. No files changed. Try uploading the same ZIP again."
+        );
+    });
+
+    it("names what was added and removed when a ZIP stops without replacing a room", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        await disk.writeStringAsFile("rooms/b/tileset1.png", "old tiles");
+        await disk.writeStringAsFile("rooms/b/old.png", "left out of the ZIP");
+        const write = disk.writeFile.bind(disk);
+        vi.spyOn(disk, "writeFile").mockImplementation((entry, file) =>
+            file.endsWith("tileset1.png") ? Promise.reject(new Error("disk full")) : write(entry, file)
+        );
+
+        expect(
+            await stoppedUpload([
+                ["tileset1.png", "tiles"],
+                ["new.png", "more"],
+            ])
+        ).toBe(
+            "Upload stopped. We couldn't save tileset1.png. No room file was replaced, but other files changed. " +
+                "Some rooms may look different. Review changed files before retrying.\n\n" +
+                "Files changed:\n- new.png\n\nFiles removed:\n- old.png"
+        );
+    });
+
+    it("does not claim to know what a failed write did on a store that is not a disk", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        // Stands for S3: a write whose reply is lost may have landed.
+        const store = new Proxy(disk, { getPrototypeOf: () => Object.prototype });
+        const app = express();
+        new UploadController(app, store, mapList);
+        const other = app.listen(0, "127.0.0.1");
+        await once(other, "listening");
+        const address = other.address();
+        if (!address || typeof address === "string") throw new Error("Missing server address");
+        await disk.writeStringAsFile("rooms/b/tileset1.png", "old tiles");
+        vi.spyOn(disk, "writeFile").mockRejectedValueOnce(new Error("reply lost"));
+        try {
+            expect(await stoppedUpload([["tileset1.png", "tiles"]], `http://127.0.0.1:${address.port}`)).toBe(
+                "Upload stopped. We couldn't save tileset1.png. We couldn't confirm which files changed. " +
+                    "Check the map before retrying."
+            );
+        } finally {
+            other.close();
+            other.closeAllConnections();
+        }
+    });
+
     it("gives each replacement its own copy, so one giving up takes nothing from the other", async () => {
         const first = await mapsManager.keepWhileReplacing(key, "what both replace");
         await mapsManager.keepWhileReplacing(key, "what both replace");
 
-        await first();
+        await first.drop();
 
         const [kept, ...others] = (await disk.listFiles("rooms/a")).filter(isRecoveryCopy);
         expect(others).toEqual([]);
