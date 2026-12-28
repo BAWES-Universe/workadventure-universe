@@ -3450,6 +3450,17 @@ export class BotApiService {
     }
 
     /**
+     * Replace the pasted key of a Brick's own MCP server. It is checked first: a key the app refuses is not saved.
+     */
+    async replaceBotMcpServerKey(botId: string, id: string, key: string): Promise<McpKeyReplaceResponse> {
+        const response = await this.fetch(`/api/bots/${botId}/mcp-servers/${id}/key`, {
+            method: "POST",
+            body: JSON.stringify({ key }),
+        });
+        return response.json();
+    }
+
+    /**
      * Delete an MCP server for a bot
      */
     async deleteBotMcpServer(botId: string, id: string): Promise<void> {
@@ -3585,6 +3596,8 @@ export interface McpServer {
     authConfig?: string;
     oauthConnected?: boolean;
     headers?: Record<string, string>;
+    /** Sent by Orbit also where `headers` itself is not shown */
+    hasHeaders?: boolean;
     enabled: boolean;
     /** An old server whose tools nobody has checked yet: it works in text as it did (Orbit #738) */
     notCheckedYet?: boolean;
@@ -3599,8 +3612,24 @@ export interface McpServer {
         toolCount: number;
         toolNames: string[];
         error: string | null;
+        /** Whether the Test could prove the key or sign-in (Orbit): "unchecked" when the app lists to anyone */
+        check?: McpKeyCheck;
+        status?: number;
     } | null;
+    /** When a real call with the current key or sign-in last worked */
+    lastWorkedAt?: string | null;
+    /** Set when the server is an App's connection: its key is replaced on the App's own page */
+    connectionId?: string | null;
     createdAt: string;
+}
+
+export type McpKeyCheck = "accepted" | "refused" | "unchecked" | "not-needed";
+
+/** Orbit checks a new key before it saves it: `saved` false means the app refused it and the old key stays. */
+export interface McpKeyReplaceResponse {
+    saved: boolean;
+    check?: McpKeyCheck;
+    success: boolean;
 }
 
 export interface CreateMcpServerDto {

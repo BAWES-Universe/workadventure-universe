@@ -327,7 +327,7 @@ describe("the bot page's Tools screens (game #1655)", () => {
     it("says to test the server when no tools have been read yet", async () => {
         mocks.getMcpServerTools.mockResolvedValue(answer({ tools: [] }));
         await mountServer();
-        expect(target.textContent).toContain("Linear has no tools sorted yet. Tap Test server to read them.");
+        expect(target.textContent).toContain("Linear has no tools sorted yet. Tap Test to read them.");
         expect(byTestId("bot-tools-search")).toBeNull();
     });
 

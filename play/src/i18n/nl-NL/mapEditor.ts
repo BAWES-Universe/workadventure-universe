@@ -361,6 +361,38 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "Zoek een kamer",
         searchPlaceholder: "Schrijf...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Sleutel geweigerd",
+                    keyRefusedAt: "Sleutel geweigerd om {time}",
+                    keyRefusedSince: "Sleutel geweigerd · sinds {time}",
+                    keyWorking: "Werkt · kan {count} ding{{en}}",
+                    keyWorkingNoList: "Werkt",
+                    keyNotChecked: "Acties beschikbaar · sleutel niet gecontroleerd",
+                    keyPressTest: "Tik op ‘Testen’ om de sleutel te controleren.",
+                    keyCantTell:
+                        "{server} toont zijn acties zonder de sleutel te controleren. We controleren hem wanneer {bot} een actie gebruikt die hem nodig heeft.",
+                    untilKeyReplaced:
+                        "Tot de sleutel is vervangen, antwoordt {bot} zonder {server} en zegt dat tegen wie erom vraagt.",
+                    keyDidntWork: "{server} heeft de nieuwe sleutel geweigerd. Je vorige sleutel is nog opgeslagen.",
+                    keyOnAppPage: "Open de app onder Apps en kies ‘Sleutel vervangen’.",
+                    replaceKey: "Sleutel vervangen",
+                    testServer: "Testen",
+                    testingServer: "Bezig met testen…",
+                    editServer: "Server bewerken",
+                    notSortedYet: "De tools van {server} zijn nog niet ingedeeld. Tik op ‘Testen’ om ze te lezen.",
+                    asksForSignIn: "{server} vraagt nu om aanmelden. Tik op ‘Server bewerken’ om dat toe te voegen.",
+                    extraHeaderRejectedAt: "Extra header geweigerd om {time}",
+                    extraHeaderRejectedSince: "Extra header geweigerd · sinds {time}",
+                    extraHeaderWhy:
+                        "{server} heeft een extra header geweigerd. Tik op ‘Server bewerken’ om die te wijzigen.",
+                    headersForNewAddress: "Het adres is gewijzigd. Voer de extra headers opnieuw in of verwijder ze.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

@@ -435,6 +435,38 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "ルームを検索",
         searchPlaceholder: "ルーム名 ...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "キーが拒否されました",
+                    keyRefusedAt: "{time} にキーが拒否されました",
+                    keyRefusedSince: "キーが拒否されました · {time} から",
+                    keyWorking: "動作中 · できること {count} 件",
+                    keyWorkingNoList: "動作中",
+                    keyNotChecked: "操作を利用できます · キー未確認",
+                    keyPressTest: "「テスト」を押してキーを確認してください。",
+                    keyCantTell:
+                        "{server} はキーを確認せずに操作の一覧を表示します。{bot} がキーの必要な操作を使うときに確認します。",
+                    untilKeyReplaced: "キーを入れ替えるまで、{bot} は {server} なしで答え、必要な人にはそう伝えます。",
+                    keyDidntWork: "{server} が新しいキーを拒否しました。以前のキーは保存されたままです。",
+                    keyOnAppPage: "「Apps」でアプリを開き、「キーを入れ替える」を選んでください。",
+                    replaceKey: "キーを入れ替える",
+                    testServer: "テスト",
+                    testingServer: "テスト中…",
+                    editServer: "サーバーを編集",
+                    notSortedYet: "{server} のツールはまだ分類されていません。「テスト」を押して読み込んでください。",
+                    asksForSignIn:
+                        "{server} はサインインが必要になりました。「サーバーを編集」を押して追加してください。",
+                    extraHeaderRejectedAt: "{time} に追加ヘッダーが拒否されました",
+                    extraHeaderRejectedSince: "追加ヘッダーが拒否されました · {time} から",
+                    extraHeaderWhy:
+                        "{server} が追加ヘッダーを拒否しました。「サーバーを編集」を押して変更してください。",
+                    headersForNewAddress: "アドレスが変わったため、追加ヘッダーを入力し直すか、削除してください。",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;

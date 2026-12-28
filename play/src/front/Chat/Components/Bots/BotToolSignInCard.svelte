@@ -38,6 +38,8 @@
     }
     $: open = rows.filter((row) => stateOf(states, row) !== "back");
     $: one = rows.length === 1 ? rows[0] : undefined;
+    // A pasted key was refused: the card says "key", never "sign-in"
+    $: keys = open.filter((row) => row.kind === "key").length;
 
     function setState(row: ToolSignInLost, state: RowState): void {
         states = new Map(states).set(row.serverId, state);
@@ -135,7 +137,13 @@
                             name: one.name,
                         })}{:else}{$LL.chat.toolSignIn.titleBackMany()}{/if}
                 {:else if one}
-                    {$LL.chat.toolSignIn.titleOne({ name: one.name })}
+                    {one.kind === "key"
+                        ? $LL.chat.toolSignIn.titleKeyOne({ name: one.name })
+                        : $LL.chat.toolSignIn.titleOne({ name: one.name })}
+                {:else if keys === open.length}
+                    {$LL.chat.toolSignIn.titleKeyMany({ count: open.length })}
+                {:else if keys > 0}
+                    {$LL.chat.toolSignIn.titleMixedMany({ count: open.length })}
                 {:else}
                     {$LL.chat.toolSignIn.titleMany({ count: open.length })}
                 {/if}
@@ -144,11 +152,16 @@
                 {#if open.length === 0}
                     {$LL.chat.toolSignIn.lineBack({ bot: signIn.botName })}
                 {:else if one}
-                    {$LL.chat.toolSignIn.lineOne({
+                    {@const words = {
                         time: toolSignInSince(one.since, $locale),
                         bot: signIn.botName,
                         name: one.name,
-                    })}
+                    }}
+                    {one.kind === "key" ? $LL.chat.toolSignIn.lineKeyOne(words) : $LL.chat.toolSignIn.lineOne(words)}
+                {:else if keys === open.length}
+                    {$LL.chat.toolSignIn.lineKeyMany({ bot: signIn.botName })}
+                {:else if keys > 0}
+                    {$LL.chat.toolSignIn.lineMixedMany({ bot: signIn.botName })}
                 {:else}
                     {$LL.chat.toolSignIn.lineMany({ bot: signIn.botName })}
                 {/if}
@@ -196,7 +209,9 @@
                 <span class="flex min-w-0 flex-col items-start">
                     <b>
                         {#if stateOf(states, row) === "back"}
-                            {$LL.chat.toolSignIn.rowBack({ name: row.name })}
+                            {row.kind === "key"
+                                ? $LL.chat.toolSignIn.rowKeyBack({ name: row.name })
+                                : $LL.chat.toolSignIn.rowBack({ name: row.name })}
                         {:else if stateOf(states, row) === "waiting"}
                             {$LL.chat.toolSignIn.waiting({ name: row.name })}
                         {:else if row.kind === "oauth"}
