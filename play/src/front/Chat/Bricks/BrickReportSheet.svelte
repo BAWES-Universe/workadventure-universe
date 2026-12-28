@@ -183,8 +183,9 @@
     }
     .rs-receipt button {
         color: inherit;
+        font: inherit;
         text-decoration: underline;
-        padding-block: 6px;
+        padding: 6px 0;
     }
     .rs-scrim {
         position: fixed;
