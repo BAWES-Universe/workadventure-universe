@@ -29,6 +29,7 @@ import { readWebPageForTool } from '../ai/AIService';
 import { botMatrixId, matrixIntentionallyOff, readMatrixConfig } from '../matrix/MatrixConfig';
 import { OrbitActions } from '../mcp/OrbitActions';
 import { askOrbitAboutAppUse, sayOwnerNote, settleWithOrbit } from '../mcp/AppUse';
+import { MCPConnector } from '../mcp/MCPConnector';
 import { ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
 import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
@@ -241,6 +242,7 @@ const approvals = new ToolApprovals({
     },
 });
 aiService.useApprovals(approvals);
+MCPConnector.onReopen = (botId, serverId, reopen) => void approvals.askToReopen(botId, serverId, reopen);
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;

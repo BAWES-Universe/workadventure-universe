@@ -212,6 +212,13 @@ export class OrbitActions {
         return status === 200 ? data.action : null;
     }
 
+    /** "Open it again" was tapped: Orbit confirms what the claimed card showed. */
+    async reopen(botId: string, id: string): Promise<{ opened: number; stayed: number }> {
+        const { status, data } = await this.post<{ opened: number; stayed: number }>(botId, `actions/${encodeURIComponent(id)}/reopen`, {}, 'to open the actions again');
+        if (status !== 200 || typeof data?.opened !== 'number') throw new OrbitActionsUnavailable('to open the actions again');
+        return data;
+    }
+
     /** The asker sent a replacement instruction: their waiting cards in this conversation close. */
     async supersede(botId: string, input: { requesterKey: string; conversationKey: string }): Promise<string[]> {
         const { data } = await this.post<{ closed: string[] }>(botId, 'actions/supersede', input, 'to close the waiting cards');

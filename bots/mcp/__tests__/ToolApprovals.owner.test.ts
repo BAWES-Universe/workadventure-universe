@@ -364,9 +364,45 @@ describe('paying or deleting for good on an App that is not shared', () => {
         const orbit = new FakeOrbit();
         const s = setup(ALLOWED, { orbit });
         // Not their tap, and Orbit says whose card it is
-        s.appUse.mockImplementation(async (_bot: string, _server: string, request: { tapCheck?: true }) => (request.tapCheck ? { allowed: false as const, reason: 'not_owner' as const } : ALLOWED));
+        s.appUse.mockImplementation(async (...args: unknown[]) => ((args[2] as { tapCheck?: true }).tapCheck ? { allowed: false as const, reason: 'not_owner' as const } : ALLOWED));
         expect(await ask(s)).toMatchObject({ kind: 'waiting', result: { status: 'waiting_for_ok' } });
         expect(s.appUse).toHaveBeenCalledWith('b1', ENTRY.serverId, expect.objectContaining({ requesterKey: SARA.uuid, askLender: true }));
         expect(orbit.created).toEqual([expect.objectContaining({ requesterKey: OWNER.uuid, askedByKey: SARA.uuid })]);
+    });
+});
+
+describe('an App that changed actions visitors used', () => {
+    const REOPEN = {
+        personKey: OWNER.uuid,
+        matrixUserId: OWNER.matrixUserId,
+        appName: 'Dune Music',
+        place: 'Café Lobby',
+        actions: [{ id: 't1', fingerprint: 'f2', heading: 'changesThings' as const, title: 'Publish a song', line: 'Now also asks for: Your page link' }],
+    };
+
+    it('asks who opened them, in their own chat, with what is different', async () => {
+        const s = setup();
+        await s.approvals.askToReopen('b1', 'grant-1', REOPEN);
+        expect(s.sent[0].room).toBe(OWNER_ROOM);
+        const card = field(s.sent[0].content);
+        expect(card.title).toBe('Dune Music changed an action');
+        expect(card.lines).toEqual([{ text: 'People in Café Lobby can\'t use it until you open it again' }, { label: 'Publish a song', text: 'Now also asks for: Your page link' }]);
+        expect(card.options.map((option) => option.label)).toEqual(['Open it again', 'Not now']);
+        expect(s.orbit.created[0]).toMatchObject({ toolName: 'universe.reopen', conversationKey: 'reopen:grant-1', requesterKey: OWNER.uuid, arguments: { actions: REOPEN.actions } });
+    });
+
+    it('opens what the card showed on their tap, also after a restart, and runs no tool', async () => {
+        const orbit = new FakeOrbit() as FakeOrbit & { reopen: (bot: string, id: string) => Promise<{ opened: number; stayed: number }> };
+        orbit.reopen = vi.fn(async () => ({ opened: 1, stayed: 0 }));
+        await setup(ALLOWED, { orbit }).approvals.askToReopen('b1', 'grant-1', REOPEN);
+        // Orbit keeps no asker on such a card
+        orbit.actions.set('act_1', { ...orbit.actions.get('act_1')!, asked: undefined });
+        const s = setup(ALLOWED, { orbit });
+        await s.tap('approve');
+        await settle();
+        await settle();
+        expect(orbit.reopen).toHaveBeenCalledWith('b1', 'act_1');
+        expect(s.run).not.toHaveBeenCalled();
+        expect(field(s.sent.at(-1)!.content)).toMatchObject({ title: 'Dune Music changed an action', answer: { result: 'Open again.' } });
     });
 });

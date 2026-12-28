@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import axios from 'axios';
 import {
     buildCatalog,
+    doesOf,
     fingerprintTool,
     sameCatalog,
     stableJson,
@@ -208,6 +209,42 @@ describe('the list to save', () => {
         expect(sameCatalog(catalog, catalog.slice(1))).toBe(false);
         expect(sameCatalog(catalog, [{ ...catalog[0], fingerprint: 'other' }, catalog[1]])).toBe(false);
         expect(sameCatalog(catalog, [{ ...catalog[0], suggestedHeading: 'looksUp', suggestionSource: 'server' }, catalog[1]])).toBe(false);
+    });
+});
+
+describe('what a tool does, apart from its wording', () => {
+    const input = { type: 'object', properties: { title: { type: 'string', description: 'The name' }, mood: { type: 'string', enum: ['calm', 'loud'] } }, required: ['title'] };
+    const does = (more: Partial<RawTool> = {}, server = SERVER) => doesOf(tool('publish', { inputSchema: input, annotations: { title: 'Publish' }, ...more }), server);
+
+    it('is the same when only words changed', () => {
+        const reworded = { ...input, properties: { title: { type: 'string', title: 'Song name', description: 'Another line' }, mood: { type: 'string', enum: ['calm', 'loud'] } } };
+        expect(does({ description: 'New words', title: 'New title', inputSchema: reworded, annotations: { title: 'Other' } })).toBe(does());
+    });
+
+    it('differs when an input, a type, a choice, what is required, a label or the address does', () => {
+        const before = does();
+        const props = input.properties;
+        expect(does({ inputSchema: { ...input, properties: { ...props, description: { type: 'string' } } } })).not.toBe(before);
+        expect(does({ inputSchema: { ...input, properties: { ...props, title: { type: 'number' } } } })).not.toBe(before);
+        expect(does({ inputSchema: { ...input, properties: { ...props, mood: { type: 'string', enum: ['calm'] } } } })).not.toBe(before);
+        expect(does({ inputSchema: { ...input, required: ['title', 'mood'] } })).not.toBe(before);
+        expect(does({ annotations: { destructiveHint: true } })).not.toBe(before);
+        expect(does({}, { ...SERVER, serverUrl: 'https://elsewhere.example/mcp' })).not.toBe(before);
+    });
+
+    it('goes to Orbit only when Orbit takes it, and a row without it is saved again', async () => {
+        const raw = [tool('a', { annotations: { readOnlyHint: true } })];
+        const [entry] = await buildCatalog(raw, SERVER);
+        expect(entry.inputs).toEqual([{ name: 'id', label: 'Id' }]);
+        const known = { ...entry, does: true };
+        http.put.mockResolvedValue({ data: {} });
+        http.get.mockResolvedValue({ data: { tools: [{ ...known, does: false }] } });
+        expect(await syncCatalog({ orbit: ORBIT, botId: 'bot1', serverId: 'old', server: SERVER, raw })).toMatchObject({ result: 'unchanged' });
+        expect(await syncCatalog({ orbit: ORBIT, botId: 'bot1', serverId: 'old', server: SERVER, raw: [tool('b')] })).toMatchObject({ result: 'saved' });
+        expect((http.put.mock.calls[0][1] as { tools: object[] }).tools[0]).not.toHaveProperty('does');
+        http.get.mockResolvedValue({ data: { takesDoes: true, tools: [{ ...known, does: false }] } });
+        expect(await syncCatalog({ orbit: ORBIT, botId: 'bot1', serverId: 'new', server: SERVER, raw })).toMatchObject({ result: 'saved' });
+        expect((http.put.mock.calls[1][1] as { tools: object[] }).tools[0]).toMatchObject({ does: entry.does, inputs: entry.inputs });
     });
 });
 

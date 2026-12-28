@@ -26,7 +26,7 @@ import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
 import type { ToolServerEntry } from './MCPConnector';
-import type { ToolHeading } from './ToolCatalog';
+import type { Reopen, ReopenAction, ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
 import { appNotUsedLine, type AppUseCheck, type AskOwner } from './AppUse';
 import type { QuestionField } from './QuestionCard';
@@ -616,6 +616,50 @@ export class ToolApprovals {
         return { kind: 'waiting', result: WAITING_OWNER_RESULT };
     }
 
+    /**
+     * An App's actions that visitors used closed because the App changed them: one card in the direct chat of whoever opened them,
+     * several actions on the one card. "Open it again" opens exactly what it shows. Never throws.
+     */
+    async askToReopen(botId: string, serverId: string, reopen: Reopen): Promise<void> {
+        try {
+            const room = await this.deps.ownerRoom?.(botId, reopen.matrixUserId);
+            if (!room?.ok) return;
+            const { action, created } = await this.deps.orbit.createOrJoin(botId, {
+                proposalKey: randomKey(),
+                requesterKey: reopen.personKey,
+                conversationKey: `${REOPEN_KEY}${serverId}`,
+                connectionRef: serverId,
+                toolName: REOPEN_TOOL,
+                heading: 'changesThings',
+                toolFingerprint: 'reopen',
+                policyRevision: 1,
+                arguments: { appName: reopen.appName, place: reopen.place, actions: reopen.actions },
+                rememberScope: null,
+            });
+            if (!created) return;
+            const facts = reopenFacts(action, this.now());
+            const card: Card = {
+                botId,
+                roomId: room.roomId,
+                person: { uuid: reopen.personKey, matrixUserId: reopen.matrixUserId, isGuest: false },
+                facts,
+                waiting: true,
+                nearby: false,
+            };
+            try {
+                card.eventId = await this.sendCard(card, buildAsk(facts, this.now()), false);
+            } catch (error) {
+                await this.deps.orbit.cancel(botId, action.id, { actorKey: reopen.personKey, revision: action.revision }).catch(() => undefined);
+                throw error;
+            }
+            card.shownAt = this.now();
+            this.keep(action.id, card);
+        } catch (error) {
+            // The actions stay closed and wait on the App's page
+            console.warn(`[ToolApprovals] Could not ask about an App's changed actions on ${serverId}:`, errorText(error));
+        }
+    }
+
     /** One plain line to the person who asked for what the owner's card was about. Never throws. */
     private async tellAsker(card: Card, line: string): Promise<void> {
         const asker = card.asker;
@@ -789,13 +833,18 @@ export class ToolApprovals {
         const nearby = person.playerId !== undefined;
         // A card of a goal or task is in that goal's own conversation, and is tapped in the person's direct message all the same. So is a
         // card that asks the owner of a shared App about someone else's request
-        const elsewhere = !nearby && !!action && (taskItemOf(action.conversationKey) !== null || !!action.asked);
+        const elsewhere = !nearby && !!action && (taskItemOf(action.conversationKey) !== null || !!action.asked || isReopen(action));
         const own = elsewhere || (!action?.asked && action?.conversationKey === conversationKeyOf(roomId, nearby));
         if (!action || action.requesterKey !== person.uuid || !own) return null;
         // A goal's card went to the person's own direct message only: a tap from any other room is not on this card
         if (elsewhere && this.deps.directRoomIs) {
             const theirs = person.matrixUserId ? await this.deps.directRoomIs(botId, roomId, person.matrixUserId).catch(() => false) : false;
             if (!theirs) return null;
+        }
+        if (isReopen(action)) {
+            const reopened: Card = { botId, roomId, person, facts: reopenFacts(action, this.now()), waiting: action.status === 'waiting', nearby };
+            this.keep(id, reopened);
+            return { card: reopened, action };
         }
         const wait = (await this.deps.orbit.cardSettings(botId)).cardWaitMinutes;
         const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined).catch(() => null);
@@ -939,6 +988,12 @@ export class ToolApprovals {
         const { botId, roomId, person } = card;
         const action = await this.deps.orbit.read(botId, id);
         if (!action || action.requesterKey !== person.uuid || action.status !== 'closed' || action.closedReason === 'declined') return;
+        if (isReopen(action)) {
+            // The same actions again: what changed since is left out when it is opened
+            const shown = action.arguments as ReopenShown;
+            if (!person.matrixUserId || !action.connectionRef) return;
+            return void (await this.askToReopen(botId, action.connectionRef, { ...shown, personKey: person.uuid, matrixUserId: person.matrixUserId }));
+        }
         const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined);
         const stale = !entry || entry.fingerprint !== action.toolFingerprint;
         // A card that asked the App's owner asks again for the person who wanted it, so they are still told how it ends
@@ -1021,6 +1076,17 @@ export class ToolApprovals {
                 if (shown) for (const task of afterCard.splice(0)) await task().catch(() => undefined);
                 if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(result ? { result } : {}) });
             };
+
+            if (isReopen(action)) {
+                const done = await this.deps.orbit.reopen(botId, id).catch((error) => {
+                    console.warn(`[ToolApprovals] Could not open an App's actions again for ${id}:`, errorText(error));
+                    return null;
+                });
+                if (!done) return void (await finish('notSent', { result: 'That didn’t work. You can open it on the App’s page.' }));
+                if (done.stayed === 0) return void (await finish('succeeded', { result: 'Open again.' }));
+                if (done.opened > 0) return void (await finish('succeeded', { result: 'Open again, apart from what changed once more since. That is on the App’s page.' }));
+                return void (await finish('notSent', { result: 'It changed again since, so nothing was opened. See the App’s page.' }));
+            }
 
             // The checks that count are the ones right before the call: the tool, the person and the settings as they are now
             const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined).catch(() => null);
@@ -1413,6 +1479,32 @@ export class ToolApprovals {
 /* -------------------------------------- helpers -------------------------------------- */
 
 const OWNER_BUTTONS = { approve: 'Allow once', decline: 'No' };
+
+/** The card about an App's changed actions (Orbit lib/tool-reopen.ts): never a tool of a server, only an action in a `reopen:` conversation. */
+const REOPEN_TOOL = 'universe.reopen';
+const REOPEN_KEY = 'reopen:';
+const isReopen = (action: SavedAction) => action.toolName === REOPEN_TOOL && action.conversationKey.startsWith(REOPEN_KEY);
+type ReopenShown = { appName: string; place: string; actions: ReopenAction[] };
+
+/** The card as it is made from what was saved, so it reads the same after a restart. */
+function reopenFacts(action: SavedAction, now: number): CardFacts {
+    const { appName, place, actions } = action.arguments as ReopenShown;
+    const one = actions.length === 1;
+    const shown = actions.slice(0, actions.length > CARD_LINES_MAX - 1 ? CARD_LINES_MAX - 2 : CARD_LINES_MAX - 1);
+    return {
+        action,
+        title: `${appName} changed ${one ? 'an action' : `${actions.length} actions`}`,
+        lines: [
+            { text: `People in ${place} can't use ${one ? 'it' : 'them'} until you open ${one ? 'it' : 'them'} again` },
+            ...shown.map((changed) => ({ label: changed.title, text: changed.line })),
+            ...(shown.length < actions.length ? [{ text: `And ${actions.length - shown.length} more` }] : []),
+        ],
+        buttons: { approve: one ? 'Open it again' : 'Open them again', decline: 'Not now' },
+        offer: null,
+        notReviewed: false,
+        waitMinutes: Math.max(1, Math.round((Date.parse(action.reviewExpiresAt) - now) / 60_000)),
+    };
+}
 
 /** The owner's card says first who asked and where, then what would be done. */
 function ownerLines(label: string, place: string, lines: AskLine[], coversWorkflows: boolean, unchecked: boolean): AskLine[] {

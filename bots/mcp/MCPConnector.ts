@@ -30,6 +30,7 @@ import {
     type ToolIssueState,
 } from './ToolSignIn';
 import {
+    type Reopen,
     MAX_TOOLS_PER_SERVER,
     fingerprintTool,
     keptTools,
@@ -1216,6 +1217,9 @@ export class MCPConnector {
         );
     }
 
+    /** Set by the server: asks the person who opened an App's actions to open them again. */
+    static onReopen: ((botId: string, serverId: string, reopen: Reopen) => void) | null = null;
+
     /** Saves one server's list to Orbit in the background. A failure is logged; Orbit keeps what it had. */
     private static saveListToOrbit(
         botId: string,
@@ -1226,6 +1230,7 @@ export class MCPConnector {
         cut?: ToolListCut | null
     ): Promise<SyncResult> {
         return syncCatalog({ orbit, botId, serverId: server.id, server, raw, cut, ask }).then((outcome) => {
+            if (outcome.result === 'saved' && outcome.saved.reopen) this.onReopen?.(botId, server.id, outcome.saved.reopen);
             if (outcome.result === 'skipped' && !outcome.ownedByOrbit) console.warn(`[MCPConnector] Tool list of ${server.name} (${server.id}) not saved: ${outcome.reason}`);
             else if (outcome.result === 'saved' && outcome.saved.changed.length > 0) {
                 console.log(`[MCPConnector] ${outcome.saved.changed.length} tool(s) of ${server.name} changed and wait to be confirmed again`);
