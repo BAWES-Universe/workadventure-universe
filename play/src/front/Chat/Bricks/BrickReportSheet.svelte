@@ -250,6 +250,11 @@
         text-transform: uppercase;
         color: rgba(244, 242, 250, 0.64);
     }
+    /* Arabic has no capitals: these would only shout the Latin name inside a question, and spread the letters apart */
+    :global([dir="rtl"]) .rs-fields dt {
+        letter-spacing: normal;
+        text-transform: none;
+    }
     .rs-fields dd {
         margin: 2px 0 0;
         font-size: 14px;
