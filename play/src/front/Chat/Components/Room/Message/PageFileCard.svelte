@@ -3,7 +3,7 @@
     import { readable } from "svelte/store";
     import LL from "../../../../../i18n/i18n-svelte";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
-    import { artifactBadge } from "../../../../Artifacts/artifactBadge";
+    import { artifactBadge, artifactKindName } from "../../../../Artifacts/artifactBadge";
     import ChatCardButton from "../../../../Artifacts/ChatCardButton.svelte";
     import { bytesMatchKind, formatFileSize } from "../../../../FileViewer/fileKinds";
     import {
@@ -365,12 +365,11 @@
     }
 
     /** The words of an artifact's card. The size shows only where it helps before the tap. */
-    function brickLine(maker: string | undefined, bytes: number | undefined, opened: boolean): string {
+    function brickLine(maker: string | undefined, bytes: number | undefined): string {
         if (maker === undefined) return kindWords;
-        if (opened) return $LL.chat.artifacts.linkCardLineOpen({ maker });
-        if (bytes !== undefined && (url === undefined || bytes > PAGE_AUTO_BYTES))
-            return `${$LL.chat.artifacts.by({ maker })} · ${formatFileSize(bytes)}`;
-        return $LL.chat.artifacts.linkCardLine({ maker });
+        const by = $LL.chat.artifacts.cardBy({ kind: artifactKindName("page", $LL), maker });
+        if (bytes === undefined || (url !== undefined && bytes <= PAGE_AUTO_BYTES)) return by;
+        return `${by} · \u2066${formatFileSize(bytes).replace(" ", "\u00a0")}\u2069`;
     }
 
     function openBrickPage(): void {
@@ -408,9 +407,8 @@
 {:else if brickPage}
     <div class="brick-page" use:whenNear data-testid="brickPageCard">
         <ChatCardButton
-            badge={artifactBadge("page", $LL)}
             title={pageTitle ?? name}
-            sub={address === undefined ? $LL.chat.loader() : brickLine(sender?.name, shownSize, isOpen)}
+            sub={address === undefined ? $LL.chat.loader() : brickLine(sender?.name, shownSize)}
             ariaLabel={$LL.chat.fileViewer.openFile({ name: pageTitle ?? name })}
             open={isOpen}
             disabled={address === undefined}

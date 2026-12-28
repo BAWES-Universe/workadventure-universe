@@ -1,6 +1,9 @@
 <script lang="ts">
-    /** The look of an artifact's card in the chat (badge, name, one line), for anything that opens in the window. */
-    export let badge: { label: string; color: string };
+    /** The look of an artifact's card in the chat (name, one line, Open), for anything else that opens in the window.
+        The same as the foot of ArtifactCardView, as one button and with no picture: change the two together. */
+    import LL from "../../i18n/i18n-svelte";
+    import { IconWorld } from "../Components/Icons";
+
     export let title: string;
     export let sub: string;
     export let ariaLabel: string;
@@ -10,36 +13,36 @@
 </script>
 
 <button type="button" class="artifact-card" class:open aria-label={ariaLabel} data-testid={testid} {disabled} on:click>
-    <span class="badge" style:background={badge.color} aria-hidden="true">{badge.label}</span>
     <span class="text">
-        <span class="name">{title}</span>
-        <span class="sub">{sub}</span>
+        <span class="name" dir="auto">{title}</span>
+        <span class="sub">
+            <span class="kind" aria-hidden="true"><IconWorld font-size="15" /></span>
+            <span>{sub}</span>
+        </span>
     </span>
+    <span class="cta">{$LL.chat.artifacts.cardOpen()}</span>
 </button>
 
 <style>
-    /* The same frame as a link's preview and the Visit card (game #1494): a bordered card inside the message, so it
-       never reads as the message itself; soft violet when it is the one that is open. Its holder sets the width. */
     .artifact-card {
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 12px;
         width: 100%;
         min-width: 230px;
-        min-height: 56px;
         box-sizing: border-box;
+        container-type: inline-size;
         margin: 0;
-        padding: 8px 10px 8px 8px;
-        border: 1px solid rgba(255, 255, 255, 0.1);
-        border-radius: 10px;
-        background: rgba(255, 255, 255, 0.05);
+        padding-block: 12px;
+        padding-inline: 14px 12px;
+        border: 1px solid rgba(167, 139, 250, 0.26);
+        border-radius: 20px;
+        background: #211d30;
+        box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.7);
         color: #fff;
         font: inherit;
         text-align: start;
         cursor: pointer;
-    }
-    .artifact-card:hover {
-        background: rgba(255, 255, 255, 0.09);
     }
     .artifact-card:disabled {
         cursor: default;
@@ -48,22 +51,10 @@
         outline: 2px solid #c4b5fd;
         outline-offset: 2px;
     }
+    /* Soft violet when it is the one that is open. */
     .artifact-card.open {
-        outline: 2px solid rgba(167, 139, 250, 0.7);
-        outline-offset: -2px;
-        background: rgba(134, 41, 252, 0.14);
-    }
-    .badge {
-        flex: none;
-        width: 40px;
-        height: 40px;
-        border-radius: 8px;
-        display: grid;
-        place-items: center;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        color: #fff;
+        border-color: rgba(167, 139, 250, 0.75);
+        background: #2a2244;
     }
     .text {
         flex: 1;
@@ -72,17 +63,56 @@
         flex-direction: column;
     }
     .name {
-        font-size: 14px;
-        line-height: 20px;
-        color: rgba(255, 255, 255, 0.9);
-        white-space: nowrap;
+        font-size: 15.5px;
+        font-weight: 700;
+        line-height: 1.25;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
         overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
+        text-align: start;
     }
     .sub {
-        font-size: 12px;
-        line-height: 16px;
-        color: rgba(255, 255, 255, 0.6);
+        display: flex;
+        align-items: center;
+        gap: 6px;
         margin-top: 2px;
+        font-size: 13.5px;
+        line-height: 1.38;
+        color: rgba(255, 255, 255, 0.62);
+    }
+    .kind {
+        flex: none;
+        display: grid;
+        place-items: center;
+    }
+    .cta {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        height: 36px;
+        padding: 0 16px;
+        border-radius: 99px;
+        background: linear-gradient(90deg, #8629fc, #4156f6);
+        box-shadow: 0 8px 24px -10px rgba(134, 41, 252, 0.7);
+        font-size: 13.5px;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+    /* A computer's chat leaves the card less room: tighter, so the line under the title stays on one line. A container
+       cannot ask about itself, so these reach its parts only. */
+    @container (max-width: 279px) {
+        .name {
+            font-size: 14.5px;
+        }
+        .sub {
+            gap: 4px;
+            font-size: 12.5px;
+        }
+        .cta {
+            padding: 0 11px;
+        }
     }
 </style>
