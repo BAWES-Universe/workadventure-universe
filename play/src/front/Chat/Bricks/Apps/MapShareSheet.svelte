@@ -95,79 +95,82 @@
     testId="map-share-sheet"
     stickyButtons
 >
-    <span class="lb">{words.who()}</span>
-    <div role="radiogroup" aria-label={words.who()} class="opts">
-        <label class="opt" class:sel={audience === "everyone"}>
-            <span>{words.everyone({ brick: botName })}</span>
-            <input type="radio" bind:group={audience} value="everyone" data-testid="map-share-everyone" />
-        </label>
-        {#if roles.length > 0}
-            <div class="opt-box" class:sel={audience === "roles"}>
-                <label class="opt">
-                    <span>{words.someRoles()}</span>
-                    <input type="radio" bind:group={audience} value="roles" data-testid="map-share-roles" />
-                </label>
-                {#if audience === "roles"}
-                    {#each roles as role (role.id)}
-                        <label class="role">
-                            <input
-                                type="checkbox"
-                                checked={chosen.has(role.id)}
-                                data-testid="map-share-role"
-                                on:change={() => toggle(role.id)}
-                            />
-                            <span>{role.name}</span>
-                        </label>
-                    {/each}
-                {/if}
-            </div>
-        {/if}
-        <label class="opt" class:sel={audience === "onlyMe"}>
-            <span>{words.onlyMe()}</span>
-            <input type="radio" bind:group={audience} value="onlyMe" data-testid="map-share-only-me" />
-        </label>
-    </div>
+    <!-- While it saves nothing can be moved: a change made then would be dropped when the sheet closes -->
+    <fieldset disabled={saving}>
+        <span class="lb">{words.who()}</span>
+        <div role="radiogroup" aria-label={words.who()} class="opts">
+            <label class="opt" class:sel={audience === "everyone"}>
+                <span>{words.everyone({ brick: botName })}</span>
+                <input type="radio" bind:group={audience} value="everyone" data-testid="map-share-everyone" />
+            </label>
+            {#if roles.length > 0}
+                <div class="opt-box" class:sel={audience === "roles"}>
+                    <label class="opt">
+                        <span>{words.someRoles()}</span>
+                        <input type="radio" bind:group={audience} value="roles" data-testid="map-share-roles" />
+                    </label>
+                    {#if audience === "roles"}
+                        {#each roles as role (role.id)}
+                            <label class="role">
+                                <input
+                                    type="checkbox"
+                                    checked={chosen.has(role.id)}
+                                    data-testid="map-share-role"
+                                    on:change={() => toggle(role.id)}
+                                />
+                                <span>{role.name}</span>
+                            </label>
+                        {/each}
+                    {/if}
+                </div>
+            {/if}
+            <label class="opt" class:sel={audience === "onlyMe"}>
+                <span>{words.onlyMe()}</span>
+                <input type="radio" bind:group={audience} value="onlyMe" data-testid="map-share-only-me" />
+            </label>
+        </div>
 
-    <span class="lb">{words.what()}</span>
-    <div>
-        {#each SHARE_HEADINGS as heading (heading)}
+        <span class="lb">{words.what()}</span>
+        <div>
+            {#each SHARE_HEADINGS as heading (heading)}
+                <div class="act">
+                    <span>{headingWords[heading]}</span>
+                    <div class="seg">
+                        <PageSegment
+                            label={headingWords[heading]}
+                            value={settings[heading]}
+                            options={[
+                                { value: "asksFirst", label: words.ask(), testId: `map-share-${heading}-ask` },
+                                { value: "rightAway", label: words.doIt(), testId: `map-share-${heading}-do` },
+                                { value: "off", label: words.off(), testId: `map-share-${heading}-off` },
+                            ]}
+                            onPick={(value) => {
+                                picked = true;
+                                settings = { ...settings, [heading]: value };
+                            }}
+                        />
+                    </div>
+                </div>
+            {/each}
             <div class="act">
-                <span>{headingWords[heading]}</span>
+                <span>{words.payDelete()}</span>
                 <div class="seg">
                     <PageSegment
-                        label={headingWords[heading]}
-                        value={settings[heading]}
+                        label={words.payDelete()}
+                        value={settings.payDelete ?? "asksFirst"}
                         options={[
-                            { value: "asksFirst", label: words.ask(), testId: `map-share-${heading}-ask` },
-                            { value: "rightAway", label: words.doIt(), testId: `map-share-${heading}-do` },
-                            { value: "off", label: words.off(), testId: `map-share-${heading}-off` },
+                            { value: "asksFirst", label: words.tap(), testId: "map-share-payDelete-tap" },
+                            { value: "off", label: words.off(), testId: "map-share-payDelete-off" },
                         ]}
                         onPick={(value) => {
                             picked = true;
-                            settings = { ...settings, [heading]: value };
+                            settings = { ...settings, payDelete: value === "off" ? "off" : "asksFirst" };
                         }}
                     />
                 </div>
             </div>
-        {/each}
-        <div class="act">
-            <span>{words.payDelete()}</span>
-            <div class="seg">
-                <PageSegment
-                    label={words.payDelete()}
-                    value={settings.payDelete ?? "asksFirst"}
-                    options={[
-                        { value: "asksFirst", label: words.tap(), testId: "map-share-payDelete-tap" },
-                        { value: "off", label: words.off(), testId: "map-share-payDelete-off" },
-                    ]}
-                    onPick={(value) => {
-                        picked = true;
-                        settings = { ...settings, payDelete: value === "off" ? "off" : "asksFirst" };
-                    }}
-                />
-            </div>
         </div>
-    </div>
+    </fieldset>
     <p class="note">{words.askNote()}</p>
     {#if failed}<p role="alert" class="bad">{failed}</p>{/if}
 
@@ -184,6 +187,9 @@
 </AppSheet>
 
 <style>
+    fieldset {
+        display: contents;
+    }
     .lb {
         font-size: 13px;
         font-weight: 600;

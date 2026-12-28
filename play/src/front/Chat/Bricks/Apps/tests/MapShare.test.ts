@@ -197,6 +197,15 @@ describe("Apps a map Brick owner lets it use", () => {
         await click(byId("map-your-app-add"));
         await click(byId("map-share-save"));
         expect(words(byId("map-share-save"))).toBe("Saving…");
+        // Who and what stay as they were sent
+        for (const id of [
+            "map-share-everyone",
+            "map-share-only-me",
+            "map-share-change-ask",
+            "map-share-payDelete-off",
+        ]) {
+            expect(byId(id)?.matches(":disabled")).toBe(true);
+        }
         expect((byId("map-share-cancel") as HTMLButtonElement).disabled).toBe(true);
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
         await click(byId("map-share-sheet")?.closest(".sh-scrim") ?? null);
@@ -205,6 +214,7 @@ describe("Apps a map Brick owner lets it use", () => {
         refuse(new Error("no"));
         await settle();
         expect(words(byId("map-share-sheet"))).toContain("Could not save this change. Try again.");
+        expect(byId("map-share-only-me")?.matches(":disabled")).toBe(false);
         await click(byId("map-share-cancel"));
         expect(byId("map-share-sheet")).toBeNull();
     });
