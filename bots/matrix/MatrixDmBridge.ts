@@ -4297,6 +4297,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Settled while it was being written: the store is told again, so no other server sends it
             if (!this.owedAnswers.has(txnId)) await this.answersCardSettled(txnId);
         }
+        // As the chats were when the cards were read: one whose clearing began since gets none of them
+        const cleared = new Map(this.clearEpochs);
         for (const [txnId, { botId, roomId, matrixUserId, card, at }] of await this.owedAnswersCards()) {
             const age = Date.now() - at;
             if (age < OWED_ANSWERS_AFTER_MS) continue;
@@ -4320,7 +4322,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     if (this.saysNothing(botId)) continue;
                     // Someone may have joined while the room was read: asked again as the send starts. A card held back here is dropped by the next look
                     const sent = await this.say(botId, async () =>
-                        this.stillTheirs(roomId, botUserId, matrixUserId) ? this.client.sendMessage(botUserId, roomId, { ...answersNotice(card), [NOTICE_TXN_KEY]: txnId }, txnId) : undefined
+                        this.stillTheirs(roomId, botUserId, matrixUserId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === (cleared.get(roomId) ?? 0) ? this.client.sendMessage(botUserId, roomId, { ...answersNotice(card), [NOTICE_TXN_KEY]: txnId }, txnId) : undefined
                     );
                     if (!sent) continue;
                 }
