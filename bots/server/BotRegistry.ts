@@ -315,10 +315,12 @@ export class BotRegistry {
     /**
      * Cards of a saved change to how much a Brick says that are not in the chat yet: written down when the change is saved,
      * cleared once the card is sent, so a server that stops in between does not leave the change without its Undo. Without a
-     * store there is nothing to write to, and the server that made it keeps the only copy.
+     * store there is nothing to write to, and the server that made it keeps the only copy. Throws while the store is down, so
+     * it is written down again later.
      */
     async rememberOwedAnswerCard(txnId: string, value: string): Promise<void> {
         if (isUp(this.redis)) await this.redis.hSet('bots:matrix:owed-answer-cards', txnId, value);
+        else if (this.redis) throw new Error('The shared store is down');
     }
 
     async owedAnswerCards(): Promise<Array<{ txnId: string; value: string }>> {

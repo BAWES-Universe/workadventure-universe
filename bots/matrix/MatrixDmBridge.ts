@@ -770,6 +770,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** Rooms being cleared of a deleted Brick right now, so a chat closing and a purge never run on one room at once. */
     private roomPurges = new Map<string, Promise<void>>();
     private owedAnswers = new Map<string, OwedAnswersCard>();
+    /** Owed cards the shared store did not take: written again with each look, while they are still owed. */
+    private unwrittenOwed = new Set<string>();
     /** Whether the last read of the rooms owed a forget failed, so an outage is logged once. */
     private owedStoreDown = false;
     /** Messages a drain has taken but not started on yet, per bot: on shutdown they go back in line. */
@@ -4245,12 +4247,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private async oweAnswersCard(owed: OwedAnswersCard): Promise<string> {
         const txnId = randomUUID();
         this.owedAnswers.set(txnId, owed);
-        await this.deps.rooms?.rememberOwedAnswerCard?.(txnId, JSON.stringify(owed)).catch((error) => console.warn(`[MatrixDmBridge] Could not write down the card bot ${owed.botId} owes:`, error?.message ?? error));
+        await this.writeOwedAnswersCard(txnId, owed);
         return txnId;
+    }
+
+    private async writeOwedAnswersCard(txnId: string, owed: OwedAnswersCard): Promise<void> {
+        try {
+            await this.deps.rooms?.rememberOwedAnswerCard?.(txnId, JSON.stringify(owed));
+            this.unwrittenOwed.delete(txnId);
+        } catch (error: any) {
+            this.unwrittenOwed.add(txnId);
+            console.warn(`[MatrixDmBridge] Could not write down the card bot ${owed.botId} owes:`, error?.message ?? error);
+        }
     }
 
     private async answersCardSettled(txnId: string): Promise<void> {
         this.owedAnswers.delete(txnId);
+        this.unwrittenOwed.delete(txnId);
         await this.deps.rooms?.clearOwedAnswerCard?.(txnId).catch((error) => console.warn('[MatrixDmBridge] Could not clear an owed card:', error?.message ?? error));
     }
 
@@ -4278,6 +4291,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** Cards whose reply never got them into the chat (the server stopped, or Matrix refused both tries) are sent on their own. */
     private async sendOwedAnswersCards(): Promise<void> {
+        for (const txnId of this.unwrittenOwed) {
+            const owed = this.owedAnswers.get(txnId);
+            if (owed) await this.writeOwedAnswersCard(txnId, owed);
+            // Settled while it was being written: the store is told again, so no other server sends it
+            if (!this.owedAnswers.has(txnId)) await this.answersCardSettled(txnId);
+        }
         for (const [txnId, { botId, roomId, matrixUserId, card, at }] of await this.owedAnswersCards()) {
             const age = Date.now() - at;
             if (age < OWED_ANSWERS_AFTER_MS) continue;

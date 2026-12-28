@@ -7,7 +7,7 @@ import { answerRule } from '../ai/answerLength';
 import { buildSystemPrompt } from '../ai/systemPrompt';
 import { inferLanguage } from '../utils/inferLanguage';
 import { isUnclear } from '../voice/NoteHearing';
-import { UNCLEAR_CONFIDENCE, askAgainLine, hearingConfidence, mainLanguage, typedLanguages } from '../voice/NoteWords';
+import { UNCLEAR_CONFIDENCE, askAgainLine, hearingConfidence, mainLanguage, typedLanguages, withoutServerNotes } from '../voice/NoteWords';
 
 const person = (message: string) => ({ sender: 'person', message });
 const brick = (message: string) => ({ sender: 'bot', message });
@@ -25,6 +25,16 @@ describe('the languages a person writes to a bot in', () => {
         expect(
             typedLanguages([person('شوف هذا الملف لو سمحت [They forwarded a voice note] the quarterly numbers are here')])
         ).toEqual(['ar']);
+    });
+
+    it("takes the server's notes out in one pass, however many are left open", () => {
+        for (const line of ['a [x] b', '[[a] b] c', 'no note', 'open [ only', '] [a][b] [', '[]x', ''])
+            expect(withoutServerNotes(line)).toBe(line.replace(/\[[^\]]*\]/g, ' '));
+        // A pass that went back over the line for each "[" would take most of a minute here
+        const open = '['.repeat(200_000);
+        const started = Date.now();
+        expect(withoutServerNotes(open)).toBe(open);
+        expect(Date.now() - started).toBeLessThan(1_000);
     });
 
     it('is empty for someone who never typed to it', () => {
