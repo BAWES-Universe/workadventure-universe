@@ -1275,12 +1275,13 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 /** An App that ran the call and failed may have done part of it (see MCPConnector), so only a call proven not sent says nothing was done. */
 const FAILED_LINE = "It didn't work.";
 /**
- * Orbit answers some calls itself, the way an App would, with a line for the Brick ("Tell them ..."). Asked of the whole
- * line, since what says so can come after the part a card would show.
+ * Orbit answers some calls itself, the way an App would, with a line for the Brick ("Tell them ...", "Say so ..."). Asked
+ * of the whole line, since what says so can come after the part a card would show. An App's own line that matches only
+ * loses its reason on the card.
  */
 function saidToTheBrick(result: unknown): boolean {
     const error = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
-    return typeof error === 'string' && /\b(tell (them|the person)|the person gets a|for it instead|first, then commit again|commit onto a branch)\b/i.test(error);
+    return typeof error === 'string' && /\b(tell them|say so|the person|for it instead|first, then commit again|commit onto a branch)\b/i.test(error);
 }
 
 const NOT_SENT_LINE = "It didn't work, so nothing was done.";
