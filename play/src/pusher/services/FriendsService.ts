@@ -79,8 +79,16 @@ export const OrbitFriendsList = z.object({
     ),
     // Missing from an Orbit that does not send it yet.
     requestBlocked: z.array(z.string()).optional(),
+    readAt: z.number().optional(),
 });
 export type OrbitFriendsList = z.infer<typeof OrbitFriendsList>;
+
+/** An everyday choice's place among the others: passed to Orbit as the page sent it. */
+export interface ChoiceFrom {
+    device?: string;
+    seq?: number;
+    seen?: number;
+}
 
 const OrbitFriendAction = z.object({ relationship: z.string() });
 
@@ -171,11 +179,17 @@ export class FriendsService {
     }
 
     /** Returns the relationship once the action is done. */
-    act(userUuid: string, targetUuid: string, action: FriendAction): Promise<string> {
+    act(
+        userUuid: string,
+        targetUuid: string,
+        action: FriendAction,
+        chosenAt?: number,
+        from?: ChoiceFrom
+    ): Promise<string> {
         return this.call(async () => {
             const response = await this.http.post(
                 this.url("/api/friends/action"),
-                { userUuid, targetUuid, action },
+                { userUuid, targetUuid, action, chosenAt, ...from },
                 { headers: this.headers() }
             );
             return OrbitFriendAction.parse(response.data).relationship;
