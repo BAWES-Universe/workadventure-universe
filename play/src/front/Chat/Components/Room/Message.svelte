@@ -358,10 +358,10 @@
             class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
-                    {!isMyMessage && !messageFromSystem && !$isDeleted && !isSteps && !isAnswers && replyDepth === 0
+                    {!isMyMessage && !messageFromSystem && !$isDeleted && !isSteps && !isAnswers && !artifactCard && replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
-                    {isMyMessage && !messageFromSystem && !$isDeleted && replyDepth === 0 && !notSent
+                    {isMyMessage && !messageFromSystem && !$isDeleted && !artifactCard && replyDepth === 0 && !notSent
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
@@ -412,7 +412,12 @@
                     {/if}
                     {#if artifactCard}
                         <div class="artifact-card-holder">
-                            <ArtifactCardView card={artifactCard} makerName={sender?.username} />
+                            <ArtifactCardView
+                                card={artifactCard}
+                                makerName={sender?.username}
+                                mine={isMyMessage}
+                                senderUuid={sender?.uuid}
+                            />
                         </div>
                     {:else if cardsDrawn && replyCards}
                         <ReplyCards
@@ -430,6 +435,7 @@
                                 mine={isMyMessage}
                                 alone={false}
                                 brick={message.brickDirect === true}
+                                senderUuid={sender?.uuid}
                                 cardedRoomUrl={message.roomLink?.url}
                             />
                         {/if}
@@ -453,6 +459,7 @@
                             mine={isMyMessage}
                             alone={shownBody === ""}
                             brick={message.brickDirect === true}
+                            senderUuid={sender?.uuid}
                             cardedRoomUrl={message.roomLink?.url}
                             linkHidden={shownBody !== $content?.body?.trim()}
                         />
@@ -781,11 +788,10 @@
         min-width: 0;
     }
 
-    /* A bot's artifact card sits inside its message like a link's preview: as wide, with the same edge (game #1494). */
+    /* A bot's artifact card stands on its own, with no bubble behind it: its frame is its edge. */
     .artifact-card-holder {
-        width: 300px;
-        max-width: calc(100% - 16px);
-        margin: 8px;
+        width: 318px;
+        max-width: 100%;
     }
 
     .message {
