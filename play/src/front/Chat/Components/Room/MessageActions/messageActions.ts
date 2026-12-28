@@ -203,6 +203,18 @@ export function showsPageAsCard(message: Pick<ChatMessage, "isMyMessage" | "bric
     );
 }
 
+/** Whether such a card is the whole message: then it has no bubble behind it, as a Brick's artifact card has none. */
+export function pageCardStandsAlone(
+    message: Pick<ChatMessage, "isMyMessage" | "brickDirect" | "sender">,
+    type: ChatMessageType,
+    content: ChatMessageContent
+): boolean {
+    if (type !== "file" || !showsPageAsCard(message) || content.mediaGone || content.mediaFailed) return false;
+    const { filename } = content;
+    const hasCaption = Boolean(content.body?.trim()) && content.body !== filename;
+    return filename !== undefined && isPageFile(filename) && !hasCaption;
+}
+
 /** The web page file of such a message, for its "Code" action: its card has no button of its own for that. */
 export function pageCodeFile(
     message: Pick<ChatMessage, "isMyMessage" | "brickDirect" | "sender">,

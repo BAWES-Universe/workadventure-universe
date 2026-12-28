@@ -13,28 +13,28 @@
 </script>
 
 <button type="button" class="artifact-card" class:open aria-label={ariaLabel} data-testid={testid} {disabled} on:click>
-    <span class="text">
-        <span class="name" dir="auto">{title}</span>
-        <span class="sub">
-            <span class="kind" aria-hidden="true"><IconWorld font-size="15" /></span>
-            <span>{sub}</span>
+    <span class="foot">
+        <span class="text">
+            <span class="name" dir="auto">{title}</span>
+            <span class="sub">
+                <span class="kind" aria-hidden="true"><IconWorld font-size="15" /></span>
+                <span>{sub}</span>
+            </span>
         </span>
+        <span class="cta">{$LL.chat.artifacts.cardOpen()}</span>
     </span>
-    <span class="cta">{$LL.chat.artifacts.cardOpen()}</span>
 </button>
 
 <style>
+    /* The frame is the button and its inside is one row, so the narrow rules below measure the card's own width. */
     .artifact-card {
-        display: flex;
-        align-items: center;
-        gap: 12px;
+        display: block;
+        container-type: inline-size;
         width: 100%;
         min-width: 230px;
         box-sizing: border-box;
-        container-type: inline-size;
         margin: 0;
-        padding-block: 12px;
-        padding-inline: 14px 12px;
+        padding: 0;
         border: 1px solid rgba(167, 139, 250, 0.26);
         border-radius: 20px;
         background: #211d30;
@@ -43,6 +43,13 @@
         font: inherit;
         text-align: start;
         cursor: pointer;
+    }
+    .foot {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding-block: 12px;
+        padding-inline: 14px 12px;
     }
     .artifact-card:disabled {
         cursor: default;
@@ -101,9 +108,12 @@
         font-weight: 700;
         white-space: nowrap;
     }
-    /* A computer's chat leaves the card less room: tighter, so the line under the title stays on one line. A container
-       cannot ask about itself, so these reach its parts only. */
+    /* A computer's chat leaves the card less room: tighter, so the line under the title stays on one line. */
     @container (max-width: 279px) {
+        .foot {
+            gap: 8px;
+            padding-inline: 10px 8px;
+        }
         .name {
             font-size: 14.5px;
         }
