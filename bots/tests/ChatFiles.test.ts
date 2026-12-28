@@ -108,4 +108,11 @@ describe("a nearby chat message's uploads", () => {
         ]);
         expect(BotClient.uploadsOf({ galleryUrls: ['https://typed.example.com'] })).toBeUndefined();
     });
+
+    it('marks the ones the pusher saw the sender upload', () => {
+        const [mine, theirs] = ['0b5c1a6e-3f2d-4c8b-9a71-2e4f6d8c0a1b.png', '1c6d2b7f-4a3e-4d9c-8b82-3f5a7e9d1b2c.png'];
+        expect(
+            BotClient.uploadsOf({ url: `https://cdn.test/${mine}`, galleryUrls: [`https://cdn.test/${theirs}`], provenFileIds: [mine] })?.map((upload) => upload.uploadProven)
+        ).toEqual([true, undefined]);
+    });
 });
