@@ -1,5 +1,5 @@
 import type { ParsedSegment, ReplyCard } from "@workadventure/shared-utils/src/ReplyCards";
-import { extractChatLinks } from "../../LinkPreview/ChatLinks";
+import { previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
 
 const plain = (address: string): string => address.replace(/&amp;/g, "&");
 
@@ -17,17 +17,11 @@ function linksDrawnBy(card: ReplyCard | undefined): string[] {
 }
 
 /**
- * Whether the first link of a reply is an item's own Open link in a card. A message's link card (the picture preview under its words)
- * previews its first link; when that link is one a card draws, the card already shows it and the preview would repeat it. A
- * first link anywhere else keeps its preview: in the words, or in a card's title or caption, which are drawn as plain text and
- * cannot be opened.
+ * Whether the link a reply would preview is one a card draws as something to open, which the card already shows: the words
+ * around the cards repeating it.
  */
-export function firstLinkIsInACard(segments: ParsedSegment[]): boolean {
-    for (const segment of segments) {
-        const first = extractChatLinks(segment.text, 1)[0];
-        if (first === undefined) continue;
-        const card = segment.card;
-        return linksDrawnBy(card).some((link) => plain(link) === plain(first));
-    }
-    return false;
+export function previewRepeatsACard(body: string | undefined, segments: ParsedSegment[]): boolean {
+    const link = previewedLinkOf(body);
+    if (link === undefined) return false;
+    return segments.some(({ card }) => linksDrawnBy(card).some((drawn) => plain(drawn) === plain(link)));
 }

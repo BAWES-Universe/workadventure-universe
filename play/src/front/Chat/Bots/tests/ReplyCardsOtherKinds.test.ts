@@ -23,13 +23,13 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
 });
 vi.mock("../../LinkPreview/ChatLinkKind", () => ({
     classifyChatLink: () => ({ kind: "web" }),
-    previewedLinkOf: () => undefined,
+    previewedLinkOf: (body: string | undefined) => body,
 }));
 vi.mock("../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
 
 import ReplyCardsView from "../ReplyCards/ReplyCards.svelte";
 import { REPLY_CARDS_CONTEXT, type CardPick, type ReplyCardsActions } from "../ReplyCards/replyCardsContext";
-import { firstLinkIsInACard } from "../ReplyCards/replyCardLinks";
+import { previewRepeatsACard } from "../ReplyCards/replyCardLinks";
 import { peopleInRoom, quietIn } from "../roomPeople";
 
 const compare: ReplyCard = {
@@ -187,8 +187,9 @@ describe("the other reply cards", () => {
     });
 
     it("needs no second link preview for a link a compare or facts card draws", () => {
-        expect(firstLinkIsInACard(segmentsOf(compare))).toBe(true);
-        expect(firstLinkIsInACard(segmentsOf(facts))).toBe(true);
+        expect(previewRepeatsACard("https://atelier-home.example/mush", segmentsOf(compare))).toBe(true);
+        expect(previewRepeatsACard("https://airline.example/trip", segmentsOf(facts))).toBe(true);
+        expect(previewRepeatsACard("https://elsewhere.example/", segmentsOf(compare))).toBe(false);
     });
 });
 
