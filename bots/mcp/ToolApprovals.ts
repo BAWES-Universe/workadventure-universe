@@ -384,7 +384,11 @@ export class ToolApprovals {
             if (person.isGuest) return { kind: 'failed', result: OWNER_ONLY_ACCOUNTS_RESULT };
         }
         // Paying or deleting for good: a card only for the person whose App it is, since only their tap counts
-        if (decision.tap && !(await this.tapIsTheirs(botId, entry, person.uuid))) return { kind: 'failed', result: NOT_THEIR_TAP_RESULT };
+        if (decision.tap && !(await this.tapIsTheirs(botId, entry, person.uuid))) {
+            // A lent App: the person who lent it gets the card. A goal's step asks nobody else
+            const lender = task ? null : await this.askLenderFirst(input);
+            return lender ?? { kind: 'failed', result: NOT_THEIR_TAP_RESULT };
+        }
         const base = {
             requesterKey: person.uuid,
             conversationKey: task ? taskKeyOf(task.itemId) : conversationKeyOf(roomId, nearby),
@@ -518,6 +522,18 @@ export class ToolApprovals {
         }
     }
 
+    /** The card for a lent App's lender, or null when there is no lender to ask. Fails closed: anything unsure shows no card. */
+    private async askLenderFirst(input: ProposeInput): Promise<Proposed | null> {
+        const { botId, entry, person, decision } = input;
+        try {
+            const use = await this.deps.appUse?.(botId, entry.serverId, { requesterKey: person.uuid, callId: randomKey(), heading: decision.heading, askLender: true });
+            return use?.allowed && use.askOwner ? await this.proposeToOwner(input, use.askOwner) : null;
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not ask an App's lender about ${input.toolName}:`, errorText(error));
+            return { kind: 'failed', result: error instanceof OrbitActionsUnavailable && error.status === 429 ? OWNER_BUSY_RESULT : OWNER_NOT_ASKED_RESULT };
+        }
+    }
+
     /** Null when the person talking is the App's owner, who is asked as usual. Fails closed: anything unsure shows no card. */
     private async askOwnerFirst(input: ProposeInput): Promise<Proposed | null> {
         const { botId, entry, person, decision } = input;
@@ -617,7 +633,8 @@ export class ToolApprovals {
         const { connectionRef, heading } = card.facts.action;
         if (!this.deps.appUse || !connectionRef) return ASK_ENDED_LINE;
         try {
-            const use = await this.deps.appUse(card.botId, connectionRef, { requesterKey: card.asker.person.uuid, callId: randomKey(), heading });
+            // askLender: on a lent App this answers who is asked without counting a use; on a shared one it changes nothing
+            const use = await this.deps.appUse(card.botId, connectionRef, { requesterKey: card.asker.person.uuid, callId: randomKey(), heading, askLender: true });
             if (!use.allowed && (use.reason === 'unavailable' || use.reason === 'paused')) return ASK_UNCHECKED_LINE;
             return use.allowed && use.askOwner?.ownerUuid === card.person.uuid ? null : ASK_ENDED_LINE;
         } catch (error) {

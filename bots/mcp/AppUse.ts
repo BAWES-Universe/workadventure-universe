@@ -97,6 +97,8 @@ export interface AppUseRequest {
     argumentNames?: string[];
     /** Only asks whether this person's tap may run something that pays or deletes for good here: nothing is used or counted. */
     tapCheck?: true;
+    /** Someone who may not tap asks for what pays or deletes on a lent App: whose card it goes to. Nothing is used or counted. */
+    askLender?: true;
 }
 
 /** Asks Orbit. Never throws: when Orbit can't be asked the answer is `unavailable`. */
@@ -116,6 +118,7 @@ export function useBody(request: AppUseRequest): Record<string, unknown> {
         ...(request.tool ? { tool: request.tool } : {}),
         ...(request.argumentNames ? { argumentNames: request.argumentNames } : {}),
         ...(request.tapCheck ? { tapCheck: true } : {}),
+        ...(request.askLender ? { askLender: true } : {}),
     };
 }
 

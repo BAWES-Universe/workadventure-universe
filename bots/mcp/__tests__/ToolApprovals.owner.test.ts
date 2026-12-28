@@ -359,4 +359,14 @@ describe('paying or deleting for good on an App that is not shared', () => {
         await ask(s);
         expect(create).toHaveBeenCalled();
     });
+
+    it('asks the lender of a lent App, and tells the visitor who was asked', async () => {
+        const orbit = new FakeOrbit();
+        const s = setup(ALLOWED, { orbit });
+        // Not their tap, and Orbit says whose card it is
+        s.appUse.mockImplementation(async (_bot: string, _server: string, request: { tapCheck?: true }) => (request.tapCheck ? { allowed: false as const, reason: 'not_owner' as const } : ALLOWED));
+        expect(await ask(s)).toMatchObject({ kind: 'waiting', result: { status: 'waiting_for_ok' } });
+        expect(s.appUse).toHaveBeenCalledWith('b1', ENTRY.serverId, expect.objectContaining({ requesterKey: SARA.uuid, askLender: true }));
+        expect(orbit.created).toEqual([expect.objectContaining({ requesterKey: OWNER.uuid, askedByKey: SARA.uuid })]);
+    });
 });
