@@ -222,14 +222,14 @@ describe('the line everyone reads', () => {
         expect(result.line).toBe('I need your OK for Send email.');
     });
 
-    it('says the email went out once it ran, for everyone, with nothing the tool said on the card', async () => {
+    it("says the email went out once it ran, for everyone, with what the tool said only on the asker's card", async () => {
         await proposeSaid(input());
         await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
         expect(s.run).toHaveBeenCalledTimes(1);
         expect(s.lines).toEqual(['Khalid, I sent the email for you.']);
         const ended = s.cards.at(-1)!.ask;
-        expect(ended.answer).toMatchObject({ option: 'approve', result: 'It worked.' });
+        expect(ended.answer).toMatchObject({ option: 'approve', result: 'It worked. Sent to fahad@example.com' });
         expect(s.lines.join(' ')).not.toContain('fahad');
     });
 
@@ -408,12 +408,12 @@ describe('the line that says how it ended', () => {
     });
 
     it.each([
-        ['an App\'s own reason, which follows our words', { error: 'Tool error: no such address', outcome: 'failed' }, 'It did not work. No such address'],
-        ['a line for the bot about what the service answered', { error: 'The service did not do it (it answered 404). Say so in one plain line.', outcome: 'failed' }, 'It did not work.'],
-        ['a line for the bot about a key', { error: 'The service did not accept the key, so it may have stopped working. This was not done. Tell the person to open Apps and tap Replace key.', outcome: 'failed' }, 'It did not work.'],
-        ["a shared job's line", { error: "That didn't work just now.", outcome: 'failed' }, 'It did not work.'],
-        ['a reason written for the model', { error: 'Tool error: {"code":"bad_to"}', outcome: 'failed' }, 'It did not work.'],
-        ['a line that is not the App\'s', { error: 'That App is off. Carry on without it.', outcome: 'not_sent' }, 'It did not work, so nothing was done.'],
+        ['an App\'s own reason, which follows our words', { error: 'Tool error: no such address', outcome: 'failed' }, "It didn't work. No such address"],
+        ['a line for the bot about what the service answered', { error: 'The service did not do it (it answered 404). Say so in one plain line.', outcome: 'failed' }, "It didn't work."],
+        ['a line for the bot about a key', { error: 'The service did not accept the key, so it may have stopped working. This was not done. Tell the person to open Apps and tap Replace key.', outcome: 'failed' }, "It didn't work."],
+        ["a shared job's line", { error: "That didn't work just now.", outcome: 'failed' }, "It didn't work."],
+        ['a reason written for the model', { error: 'Tool error: {"code":"bad_to"}', outcome: 'failed' }, "It didn't work."],
+        ['a line that is not the App\'s', { error: 'That App is off. Carry on without it.', outcome: 'not_sent' }, "It didn't work, so nothing was done."],
         ["the connector's own line", { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent' }, "Couldn't reach it. Nothing ran"],
     ])("puts on the asker's card after a failure: %s", async (_what, runResult, shown) => {
         s = setup({ runResult });
@@ -463,12 +463,13 @@ describe('the line that says how it ended', () => {
         for (const words of ['meeting is at', 'Standup', 'get_event']) expect(shared).not.toContain(words);
     });
 
-    it('keeps our words after anything that is not a look-up, whatever the App answered', async () => {
+    it("says it worked before the App's line after anything that is not a look-up", async () => {
         s = setup({ runResult: [{ type: 'text', text: short }] });
         await proposeSaid(input({ decision: { ...ASK, heading: 'changesThings' } }));
         await s.approvals.handleTap('b1', SPACE, KHALID, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
-        expect(s.cards.at(-1)!.ask.answer?.result).toBe('It worked.');
+        expect(s.cards.at(-1)!.ask.answer?.result).toBe(`It worked. ${short}`);
+        expect(JSON.stringify(s.lines)).not.toContain('meeting is at');
     });
 
     it('does not say it worked when the App answered that an action of it failed', async () => {

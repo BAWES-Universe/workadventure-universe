@@ -865,7 +865,7 @@ export class ToolApprovals {
             }
             if (outcome === 'succeeded') {
                 // The bot is told whatever came back (as data) and says it in its own words. A file card's line is Universe's own.
-                // In a bubble, where the bot says only the title, the asker's card holds a look-up's answer, else that it worked
+                // In a bubble, where the bot says only the title, the asker's card holds that it worked and the App's readable line
                 const line = isFileCard(card) ? resultLine(result) : card.nearby ? await this.nearbyLine(card, action, entry, result) : undefined;
                 return void (await finish('succeeded', line ? { result: line } : {}, 'done', resultText(result, isMailTool(action.toolName, entry.serverName)), card.nearby ? undefined : answerLine(result)));
             }
@@ -905,18 +905,19 @@ export class ToolApprovals {
     /* ------------------------------- nearby chat and voice ------------------------------- */
 
     /**
-     * What the asker's card says after a call that worked in a bubble. A look-up shows its answer when that reads for people.
-     * Otherwise it says that it worked, or nothing when an App answered that some of it failed. A look-up with no answer to
-     * show also says where to read it, when asking the Brick in their own chat would give it.
+     * What the asker's card says after a call that worked in a bubble, where nobody says the result aloud. A look-up shows its
+     * answer when that reads for people. Anything else says that it worked, followed by the App's line when it reads for
+     * people, or nothing at all when an App answered that some of it failed. A look-up with no answer to show also says where
+     * to read it, when asking the Brick in their own chat would give it.
      */
     private async nearbyLine(card: Card, action: SavedAction, entry: ToolServerEntry, result: unknown): Promise<string | undefined> {
-        const answer = action.heading === 'looksUp' ? answerLine(result) : undefined;
-        if (answer) return answer;
+        const answer = answerLine(result);
+        if (action.heading === 'looksUp' && answer) return answer;
         if (isBatchTool(action.toolName) || entry.appAction !== undefined) {
             const slugs = batchCalls(action.arguments)?.map((call) => call.slug) ?? [action.toolName];
             if (batchOutcomes(result, slugs, 'succeeded').some((one) => one !== 'succeeded')) return undefined;
         }
-        if (action.heading !== 'looksUp') return 'It worked.';
+        if (action.heading !== 'looksUp') return answer ? `It worked. ${answer}` : 'It worked.';
         const name = await this.deps.ownChat?.(card.botId, card.person.uuid).catch(() => undefined);
         return name ? `It worked. Ask ${name} in your own chat to read the answer.` : 'It worked.';
     }
@@ -1271,8 +1272,8 @@ function randomKey(): string {
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** An App that ran the call and failed may have done part of it (see MCPConnector), so only a call proven not sent says nothing was done. */
-const FAILED_LINE = 'It did not work.';
-const NOT_SENT_LINE = 'It did not work, so nothing was done.';
+const FAILED_LINE = "It didn't work.";
+const NOT_SENT_LINE = "It didn't work, so nothing was done.";
 
 /** What a finished card says about a failure, in Universe's own words. A file card's reasons are all Universe's, and so are the connector's. */
 function failureLine(card: Card, why: string, otherwise: string): string {

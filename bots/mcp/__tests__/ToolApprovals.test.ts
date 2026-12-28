@@ -190,10 +190,10 @@ describe("an App's line on a direct chat's card", () => {
         ['the Brick said it', answer, async () => true, undefined],
         ['the Brick could not say it', answer, fails, 'Your next meeting is at 3 PM.'],
         ['saying it threw', answer, throws, 'Your next meeting is at 3 PM.'],
-        ['a failure the Brick could not explain', failed, fails, 'It did not work. No such team'],
-        ['a line for the bot about what the service answered', { error: 'The service did not do it (it answered 404). Say so in one plain line.', outcome: 'failed' }, fails, 'It did not work.'],
-        ['a line for the bot about a key', { error: 'The service did not accept the key, so it may have stopped working. This was not done. Tell the person to open Apps and tap Replace key.', outcome: 'failed' }, fails, 'It did not work.'],
-        ["a shared job's line", { error: "That didn't work just now.", outcome: 'failed' }, fails, 'It did not work.'],
+        ['a failure the Brick could not explain', failed, fails, "It didn't work. No such team"],
+        ['a line for the bot about what the service answered', { error: 'The service did not do it (it answered 404). Say so in one plain line.', outcome: 'failed' }, fails, "It didn't work."],
+        ['a line for the bot about a key', { error: 'The service did not accept the key, so it may have stopped working. This was not done. Tell the person to open Apps and tap Replace key.', outcome: 'failed' }, fails, "It didn't work."],
+        ["a shared job's line", { error: "That didn't work just now.", outcome: 'failed' }, fails, "It didn't work."],
         ['data, which is never a line', [{ type: 'text', text: '{"a":1}' }], fails, undefined],
     ])('is there only when nobody else says it: %s', async (_what, runResult, followUp, shown) => {
         s = setup({ runResult, followUp });
@@ -517,7 +517,7 @@ describe('Create (approve)', () => {
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'failed' }]);
-        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work.');
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe("It didn't work.");
         expect(JSON.stringify(s.sent.at(-1)!.content)).not.toContain('no such team');
         expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: 'Tool error: no such team' });
     });
@@ -550,7 +550,7 @@ describe('Create (approve)', () => {
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
         // Its data can mean part of it ran, so the card does not say nothing was done
-        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work.');
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe("It didn't work.");
         expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: raw });
     });
 
@@ -559,7 +559,7 @@ describe('Create (approve)', () => {
         await s.approvals.propose(input());
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
-        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('It did not work, so nothing was done.');
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe("It didn't work, so nothing was done.");
     });
 
     it('runs an approved call that nobody started when the person taps again after a lost answer, once', async () => {
