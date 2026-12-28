@@ -261,6 +261,26 @@ describe("ArtifactsService", () => {
         expect(answer.version).not.toHaveProperty("urlHasMedia");
     });
 
+    it("copies a version as the viewer, passes their privacy choice on, and keeps nothing of the copy's file", async () => {
+        const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data: opened })) };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const answer = await service.copy(ID, 2, viewer, { dnt: true, gpc: false });
+        expect(http.post).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/copy`,
+            { viewer, version: 2 },
+            { headers: { Authorization: "secret", DNT: "1" } }
+        );
+        expect(answer.artifact.title).toBe("Quests board");
+
+        await service.copy(ID, 2, viewer, { dnt: false, gpc: false });
+        expect(http.post).toHaveBeenLastCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/copy`,
+            { viewer, version: 2 },
+            { headers: { Authorization: "secret", "x-artifact-privacy": "allowed" } }
+        );
+        expect(answer).not.toHaveProperty("version");
+    });
+
     describe('a "Just you" artifact (game #1994)', () => {
         const NOW = Date.parse("2026-11-11T09:00:00.000Z");
         const privateUrl = "https://orbit.test/af/PASS/2/index.html";

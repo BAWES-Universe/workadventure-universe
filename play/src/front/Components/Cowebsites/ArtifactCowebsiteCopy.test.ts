@@ -1,0 +1,199 @@
+/* eslint-disable no-await-in-loop -- the tests wait for the screen to settle, one step after another */
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import { writable } from "svelte/store";
+
+vi.hoisted(() => {
+    (window as unknown as { env: Record<string, unknown> }).env = {};
+});
+
+const api = vi.hoisted(() => ({
+    fetchArtifact: vi.fn(),
+    fetchArtifactCode: vi.fn(),
+    copyArtifact: vi.fn(),
+}));
+const openArtifactFromCard = vi.hoisted(() => vi.fn());
+vi.mock("../../Artifacts/openArtifact", () => ({ openArtifactFromCard }));
+vi.mock("../../Artifacts/ArtifactApi", () => {
+    class ArtifactRequestError extends Error {
+        constructor(public readonly status: number, public readonly code: string) {
+            super(code);
+        }
+    }
+    return {
+        ArtifactRequestError,
+        artifactLink: (id: string) => `https://orbit.test/a/${id}`,
+        fetchArtifact: api.fetchArtifact,
+        fetchArtifactCode: api.fetchArtifactCode,
+        fetchArtifactVersions: vi.fn(() => Promise.resolve([])),
+        restoreArtifactVersion: vi.fn(),
+        shareArtifact: vi.fn(),
+        payOnArtifact: vi.fn(),
+        copyArtifact: api.copyArtifact,
+    };
+});
+vi.mock("../EmbedScreens/OpenHereRow.svelte", async () => ({
+    default: (await import("./ArtifactTestStub.svelte")).default,
+}));
+vi.mock("../EmbedScreens/OpenHereItemIcon.svelte", async () => ({
+    default: (await import("./ArtifactTestStub.svelte")).default,
+}));
+vi.mock("./FileViewer/CodeView.svelte", async () => ({ default: (await import("./ArtifactTestStub.svelte")).default }));
+
+import { loadLocale } from "../../../i18n/i18n-util.sync";
+import { setLocale } from "../../../i18n/i18n-svelte";
+import ArtifactCowebsiteComponent from "./ArtifactCowebsiteComponent.svelte";
+
+function opened(copy: boolean, owner = false) {
+    return {
+        artifact: {
+            id: "d1",
+            title: "Quests board",
+            kind: "markdown",
+            makerName: "Scout",
+            version: 2,
+            openScope: "chat",
+            changeScope: "owner",
+            chatKind: null,
+            expiresAt: null,
+        },
+        version: {
+            number: 2,
+            summary: null,
+            askedByName: null,
+            sizeBytes: 10,
+            createdAt: "2026-11-11T10:00:00.000Z",
+            url: null,
+        },
+        you: { owner, change: false, manage: false, copy },
+    };
+}
+
+const settle = async () => {
+    for (let i = 0; i < 6; i++) await tick();
+    await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+    });
+    await tick();
+};
+
+const open = async (copy: boolean, owner = false) => {
+    api.fetchArtifact.mockResolvedValue(opened(copy, owner));
+    api.fetchArtifactCode.mockResolvedValue({ version: { number: 2 }, content: "# Quests" });
+    const cowebsite = {
+        artifactId: "d1",
+        chat: undefined,
+        version: writable<number | undefined>(undefined),
+        summary: writable({ title: "Quests board", kind: "markdown", makerName: "Scout" }),
+    };
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    const view = new ArtifactCowebsiteComponent({
+        target,
+        props: { actualCowebsite: cowebsite as never, visible: true },
+    });
+    await settle();
+    return { target, view };
+};
+
+const byId = (target: HTMLElement, testId: string) => target.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+
+describe("Make a copy in the artifact window's More list", () => {
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    afterEach(() => {
+        document.body.innerHTML = "";
+        vi.clearAllMocks();
+    });
+
+    it("has no More for a guest, who cannot copy", async () => {
+        const { target, view } = await open(false);
+        expect(byId(target, "artifactVersions")).not.toBeNull();
+        expect(byId(target, "artifactMore")).toBeNull();
+        view.$destroy();
+    });
+
+    it("copies the version on show and opens the copy", async () => {
+        api.copyArtifact.mockResolvedValue({
+            id: "c1",
+            title: "Quests board",
+            version: 1,
+            kind: "markdown",
+            makerName: "Scout",
+        });
+        const { target, view } = await open(true);
+        byId(target, "artifactMore")?.click();
+        await settle();
+        expect(byId(target, "artifactMakeCopy")?.textContent).toContain("Saved as your own");
+        byId(target, "artifactMakeCopy")?.click();
+        await vi.waitFor(() => expect(openArtifactFromCard).toHaveBeenCalledOnce());
+        await settle();
+
+        expect(api.copyArtifact).toHaveBeenCalledWith("d1", 2, undefined);
+        expect(openArtifactFromCard).toHaveBeenCalledWith(
+            { id: "c1", title: "Quests board", version: 1, kind: "markdown", maker: "Scout" },
+            undefined
+        );
+        expect(byId(target, "artifactMoreMenu")).toBeNull();
+        view.$destroy();
+    });
+
+    it("says so when the copy could not be made, and can be tried again", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        api.copyArtifact.mockRejectedValueOnce(new Error("offline"));
+        const { target, view } = await open(true);
+        byId(target, "artifactMore")?.click();
+        await settle();
+        byId(target, "artifactMakeCopy")?.click();
+        await settle();
+
+        expect(byId(target, "artifactCopyMadeFailed")?.textContent).toContain("Could not make a copy");
+        expect(byId(target, "artifactMakeCopy")?.hasAttribute("disabled")).toBe(false);
+        expect(openArtifactFromCard).not.toHaveBeenCalled();
+        view.$destroy();
+    });
+
+    it("still says so when the More list was closed while the copy was being made", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        let fail: (error: Error) => void = () => undefined;
+        api.copyArtifact.mockImplementationOnce(
+            () =>
+                new Promise((_resolve, reject) => {
+                    fail = reject;
+                })
+        );
+        const { target, view } = await open(true);
+        byId(target, "artifactMore")?.click();
+        await settle();
+        byId(target, "artifactMakeCopy")?.click();
+        byId(target, "artifactMore")?.click();
+        await settle();
+        fail(new Error("offline"));
+        await settle();
+
+        expect(byId(target, "artifactMoreMenu")).toBeNull();
+        expect(byId(target, "artifactDownloadNote")?.textContent).toContain("Could not make a copy");
+        view.$destroy();
+    });
+
+    it("keeps Download in the header for a guest, and in More for a signed-in person", async () => {
+        const guest = await open(false);
+        expect(byId(guest.target, "artifactDownload")).not.toBeNull();
+        guest.view.$destroy();
+        document.body.innerHTML = "";
+
+        const { target, view } = await open(true, true);
+        expect(byId(target, "artifactDownload")).toBeNull();
+        byId(target, "artifactMore")?.click();
+        await settle();
+        expect(byId(target, "artifactDownload")?.textContent).toContain("Quests board.md");
+        // The owner can also send it on, so the choices take the More list's place
+        byId(target, "artifactDownload")?.click();
+        await settle();
+        expect(byId(target, "artifactMoreMenu")).toBeNull();
+        expect(byId(target, "artifactDownloadMenu")).not.toBeNull();
+        view.$destroy();
+    });
+});

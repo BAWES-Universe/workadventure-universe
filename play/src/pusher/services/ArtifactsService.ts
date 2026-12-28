@@ -284,6 +284,25 @@ export class ArtifactsService {
     }
 
     /**
+     * Make a copy (game #1422): the person's own artifact from the version named, the latest when none is. Orbit decides
+     * whether they may open the original; the copy is in no chat. `privacy` is their browser's own opt-out: Orbit counts
+     * nothing outside its own records unless we say we looked and found none.
+     */
+    copy(
+        id: string,
+        version: number | undefined,
+        viewer: ArtifactViewer,
+        privacy?: { dnt: boolean; gpc: boolean }
+    ): Promise<SharedArtifact> {
+        const headers: Record<string, string> = {
+            ...(privacy?.dnt ? { DNT: "1" } : {}),
+            ...(privacy?.gpc ? { "Sec-GPC": "1" } : {}),
+        };
+        if (privacy && !privacy.dnt && !privacy.gpc) headers["x-artifact-privacy"] = "allowed";
+        return this.call(`/api/artifacts/${encodeURIComponent(id)}/copy`, { viewer, version }, Shared, "post", headers);
+    }
+
+    /**
      * The payment side of a page (game #2044). With nothing asked: whether the page takes payments. `start` makes a checkout
      * for the owner's amount (the viewer sends no amount; the window's own `intentId` makes a start sent again find the
      * order it made); `order` asks where an order stands; `check` (with `intentId`) asks about the order that wish made;
@@ -328,14 +347,15 @@ export class ArtifactsService {
         path: string,
         body: unknown,
         answer: z.ZodType<T, z.ZodTypeDef, unknown>,
-        method: "post" | "put" = "post"
+        method: "post" | "put" = "post",
+        headers: Record<string, string> = {}
     ): Promise<T> {
         if (!this.isEnabled()) {
             throw new ArtifactsError("artifacts_unavailable", 503);
         }
         try {
             const response = await this.http[method](`${this.baseUrl}${path}`, body, {
-                headers: { Authorization: `${this.token}` },
+                headers: { Authorization: `${this.token}`, ...headers },
             });
             return answer.parse(response.data);
         } catch (e) {
