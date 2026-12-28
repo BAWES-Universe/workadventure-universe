@@ -2968,6 +2968,11 @@ const chat: BaseTranslation = {
         codeCut: "Showing the first part of the file.",
         loadingVersions: "Loading the versions…",
         frameTitle: "{title}, by {maker}",
+        leftTitle: "This page tried to send you to another website",
+        leftNotPartOf: "It isn't part of {owner}'s page. Don't type a password there unless you know that website.",
+        leftNotPart: "It isn't part of this page. Don't type a password there unless you know that website.",
+        leftBack: "Back to the page",
+        leftOpen: "Open {site}'s homepage",
         // A page that takes payments (Keys for Apps, game #2044). The wording of the approved mock M1; Orbit's public page says the same.
         payChecking: "Checking your payment…",
         payCheckingSub: "Asking the payment service directly.",
