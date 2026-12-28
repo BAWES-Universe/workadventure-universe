@@ -44,11 +44,13 @@ describe('saying how much to say, in chat', () => {
 const note = { kind: 'answers' as const, length: 'full' as const, topic: 'travel', before, after };
 
 /** A reply where the model saves how much to say (or `pending`) and then says `words`, or fails after saving. */
-function replies(words: string, fails = false, pending: { kind: string } = note) {
+function replies(words: string, fails = false, pending: { kind: string } = note, also: { kind: string }[] = [], keep?: (left: unknown) => void) {
     const service = Object.create(DmReplyService.prototype) as DmReplyService;
     const memory = new ConversationMemory();
     const generate = vi.fn(async function* () {
-        (memory.getMemory('b1', service.playerIdFor('@sara:x'))!.pendingBricks ??= []).push({ ...pending } as never);
+        const held = memory.getMemory('b1', service.playerIdFor('@sara:x'))!;
+        (held.pendingBricks ??= []).push({ ...pending } as never, ...(also as never[]));
+        keep?.(held);
         if (fails) throw new Error('provider down');
         yield { content: words, done: false };
         yield { content: '', done: true, metadata: {} };
@@ -79,6 +81,15 @@ describe('a reply after how much to say was saved', () => {
         const reply = await replies('', true);
         expect(reply).toMatchObject({ text: ANSWERS_SAVED_UNFINISHED_TEXT, bricks: [note] });
         expect(reply?.failed).toBeUndefined();
+    });
+
+    it('takes only its own note when the answer fails afterwards', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const report = { kind: 'report', id: 'n1' };
+        let held: unknown;
+        const reply = await replies('', true, note, [report], (memory) => (held = memory));
+        expect(reply?.bricks).toEqual([note]);
+        expect((held as { pendingBricks?: unknown[] }).pendingBricks).toEqual([report]);
     });
 
     it('says a report could not be confirmed when the model says nothing else, once', async () => {

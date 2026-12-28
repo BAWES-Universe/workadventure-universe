@@ -1136,7 +1136,8 @@ export class DmReplyService extends BaseBehavior {
         const held = memory.getMemory(botId, playerId);
         const bricks = held?.pendingBricks?.filter((note) => note.kind === 'answers') ?? [];
         if (!held || bricks.length === 0) return undefined;
-        held.pendingBricks = [];
+        // Only these go with this reply: a report note or a receipt is left as it was
+        held.pendingBricks = held.pendingBricks?.filter((note) => note.kind !== 'answers');
         const keep = (eventId?: string) => {
             if (eventId) memory.addMessage(botId, playerId, ANSWERS_SAVED_UNFINISHED_TEXT, 'bot', DM_SPACE_NAME);
         };
