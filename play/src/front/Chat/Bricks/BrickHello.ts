@@ -1,6 +1,6 @@
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import type { BotAsk } from "../Bots/BotAsk";
-import { STARTER_IDEAS, type AppOffer, type BrickOffer } from "./Brick";
+import { STARTER_IDEAS, type AppOffer, type BrickOffer, type ComputerTimeOut } from "./Brick";
 
 /**
  * The fixed words of a person's own Brick (game #1995): its hello, the ways to start under it, and the ideas under its
@@ -144,6 +144,35 @@ export function newJobTap(
     if (!job) return undefined;
     if (choice === NEW_JOB_START) return "start";
     return job.ask && choice === NEW_JOB_NOT_NOW ? "close" : undefined;
+}
+
+export const BRICK_COMPUTER_TIME_CARD = "brick.computer_time";
+export const COMPUTER_TIME_ASK = "ask";
+export const COMPUTER_TIME_WAIT = "wait";
+
+/** The day computer time renews, as people say it: "1 Dec". The month turns over at the start of the day in UTC. */
+export function renewalDay(renewsAt: string, locale?: string): string {
+    return new Date(renewsAt).toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, {
+        day: "numeric",
+        month: "short",
+        timeZone: "UTC",
+    });
+}
+
+/**
+ * This month's computer time is used up: ask the Universe team for more, or wait until it renews and be reminded that
+ * morning. Each line says whether the job starts again by itself.
+ */
+export function computerTimeCard(offer: ComputerTimeOut, ll: TranslationFunctions, locale?: string): BotAsk {
+    const text = ll.chat.brick.computerTime;
+    return ownCard(BRICK_COMPUTER_TIME_CARD, text.title(), [
+        { id: COMPUTER_TIME_ASK, label: text.ask(), line: offer.resumes ? text.askResumes() : text.askLine() },
+        {
+            id: COMPUTER_TIME_WAIT,
+            label: text.wait({ date: renewalDay(offer.renewsAt, locale) }),
+            line: offer.resumes ? text.waitResumes() : text.waitLine(),
+        },
+    ]);
 }
 
 export const BRICK_IDEAS = ["brief", "watch", "goal", "write", "web", "file", "think"] as const;

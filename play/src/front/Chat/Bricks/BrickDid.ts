@@ -1,7 +1,7 @@
 import { get, writable, type Readable } from "svelte/store";
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
-import { ITEM_KINDS, sayMoment, type ItemKind } from "./BrickGoals";
+import { ITEM_KINDS, sayMoment, sayNext, type ItemKind } from "./BrickGoals";
 
 /**
  * "Everything Brick did" (game #2002, mock t-5-closed): every run a Brick made by itself for its owner, newest first,
@@ -26,6 +26,8 @@ export interface DidRun {
     result: string | null;
     /** Run now: the person asked for this run; the clock did not set it off. */
     manual: boolean;
+    /** It waited for the person to hand the computer back: when it was due. */
+    waitedFrom?: number;
 }
 
 const STATES: readonly RunState[] = ["claimed", "done", "failed", "dropped"];
@@ -60,6 +62,7 @@ function readRun(value: unknown): DidRun | null {
         outcome,
         result,
         manual: one.manual === true,
+        ...(one.waitedComputer === true && time(one.dueAt) !== null ? { waitedFrom: time(one.dueAt) as number } : {}),
     };
 }
 
@@ -81,7 +84,14 @@ export function sayRun(run: DidRun, now: number, ll: TranslationFunctions, local
     else if (run.outcome === "spoke") what = g.runSpoke();
     else if (run.outcome === "waiting") what = g.runWaiting();
     else what = g.runQuiet();
-    return `${sayMoment(run.at, now, ll, locale)} · ${run.manual ? `${g.runAsked()} · ` : ""}${what}`;
+    const asked = run.manual ? `${g.runAsked()} · ` : "";
+    // "Due today, 9:00 AM · Waited while you had control · ran 9:06 AM · ..."
+    if (run.waitedFrom !== undefined && run.state !== "claimed") {
+        const due = g.runDue({ when: sayNext(run.waitedFrom, now, ll, locale) });
+        const ran = new Date(run.at).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+        return `${due} · ${g.runWaited({ time: ran })} · ${asked}${what}`;
+    }
+    return `${sayMoment(run.at, now, ll, locale)} · ${asked}${what}`;
 }
 
 export type DidState = "loading" | "ready" | "failed";
