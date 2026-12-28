@@ -1,3 +1,4 @@
+import { quietLinks } from "@workadventure/shared-utils/src/ChatLinks/findLinks";
 import type { ChatMessage, ChatMessageContent } from "../Connection/ChatConnection";
 import { artifactLink } from "../../Artifacts/ArtifactApi";
 import { artifactIdOfLink } from "../../Artifacts/artifactLinkCard";
@@ -43,7 +44,14 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
     if (files.length > MAX_FORWARD_FILES) return undefined;
     const emojis = emojisOf(content);
     if (message.type === "text" || message.type === "proximity") {
-        return words === "" ? undefined : { kind: "text", words, files: [], ...emojis };
+        if (words === "") return undefined;
+        // A reply that carried cards goes on as plain words, where nothing marks a card's: none of its links is previewed
+        return {
+            kind: "text",
+            words: message.wordsOutsideCards === undefined ? words : quietLinks(words),
+            files: [],
+            ...emojis,
+        };
     }
     if (files.length === 0) return undefined;
     if (message.type === "audio" && content.isVoice === true) {

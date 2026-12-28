@@ -18,6 +18,7 @@
     import SendTargetRow from "../../Artifacts/SendTargetRow.svelte";
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
     import { forwardEmojis } from "../Connection/Matrix/MatrixEmoticons";
+    import { unwrapLinks } from "../LinkPreview/ChatLinks";
     import {
         MAX_FORWARD_CHATS,
         MAX_FORWARD_NOTE,
@@ -190,7 +191,7 @@
 
     function previewOf(words: TranslationFunctions): string {
         if (material.document) return material.document.title;
-        const text = material.words.trim();
+        const text = unwrapLinks(material.words).trim();
         if (text !== "") return text;
         const count = material.files.length;
         switch (material.kind) {

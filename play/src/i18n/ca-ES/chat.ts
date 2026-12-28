@@ -348,6 +348,12 @@ const chat: DeepPartial<Translation["chat"]> = {
         codeCut: "Es mostra la primera part del fitxer.",
         loadingVersions: "S'estan carregant les versions…",
         frameTitle: "{title}, de {maker}",
+        leftTitle: "Aquesta pàgina ha intentat enviar-te a un altre lloc web",
+        leftNotPartOf:
+            "No forma part de la pàgina de {owner}. No hi escriguis cap contrasenya si no coneixes aquest lloc web.",
+        leftNotPart: "No forma part d'aquesta pàgina. No hi escriguis cap contrasenya si no coneixes aquest lloc web.",
+        leftBack: "Torna a la pàgina",
+        leftOpen: "Obre la pàgina d'inici de {site}",
         payChecking: "S'està comprovant el pagament…",
         payCheckingSub: "Preguntem directament al servei de pagament.",
         payTakingLonger: "Està trigant més del normal…",

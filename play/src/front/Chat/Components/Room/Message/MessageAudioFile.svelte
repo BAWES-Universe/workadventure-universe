@@ -17,6 +17,7 @@
     import { saveMessageFiles } from "../MessageActions/availableActions";
     import { fileKindOf, fileNameOfLink } from "../../../../FileViewer/fileKinds";
     import { galleryFileKey } from "../Details/SharedItems";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import { audioFileKind, audioFileTitle } from "./audioFileTitle";
     import { openSongInPlayer } from "./openSongInPlayer";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
@@ -340,7 +341,7 @@
     {/if}
 </div>
 {#if caption}
-    <div class="px-3 pb-2 text-sm text-white/90"><EmojiWords content={$content} words={caption} /></div>
+    <div class="px-3 pb-2 text-sm text-white/90"><EmojiWords content={$content} words={unwrapLinks(caption)} /></div>
 {/if}
 
 <style>

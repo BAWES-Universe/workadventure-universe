@@ -1,3 +1,5 @@
+import { unwrapLinks } from "../../LinkPreview/ChatLinks";
+
 /**
  * Pure logic behind the one chat list: DMs, rooms, invitations and folders together, newest first.
  * No stores, no Matrix and no translations in here, so every rule can be unit tested.
@@ -271,10 +273,10 @@ export function formatUnreadCount(count: number): string {
 /** A message body (which can be HTML) as one line of plain text for a row preview. */
 export function toPlainText(body: string): string {
     try {
-        const doc = new DOMParser().parseFromString(body, "text/html");
+        const doc = new DOMParser().parseFromString(unwrapLinks(body, true), "text/html");
         return (doc.body.textContent ?? "").replace(/\s+/g, " ").trim();
     } catch {
-        return body
+        return unwrapLinks(body)
             .replace(/<[^>]*>/g, " ")
             .replace(/\s+/g, " ")
             .trim();

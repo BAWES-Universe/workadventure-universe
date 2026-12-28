@@ -3,6 +3,7 @@
     import EmojiWords from "../../../../Components/EmojiPicker/EmojiWords.svelte";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import { singlePlayback } from "../../../../Utils/SinglePlayback";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import { getMediaCaption } from "../MessageActions/messageActions";
 
     export let content: Readable<ChatMessageContent>;
@@ -19,5 +20,5 @@
 {/if}
 
 {#if caption}
-    <div class="px-2 py-1 text-sm text-white/90"><EmojiWords content={$content} words={caption} /></div>
+    <div class="px-2 py-1 text-sm text-white/90"><EmojiWords content={$content} words={unwrapLinks(caption)} /></div>
 {/if}

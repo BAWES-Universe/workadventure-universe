@@ -4,6 +4,7 @@ import { writable } from "svelte/store";
 import type { SpaceMessageQuote } from "@workadventure/messages";
 import type { AnyKindOfUser, ChatMessage, ChatMessageContent, ChatMessageReaction, ChatUser } from "../ChatConnection";
 import { customEmojiName } from "../../../../common/CustomEmoji";
+import { unwrapLinks } from "../../LinkPreview/ChatLinks";
 
 /** Longest quoted text a reply carries: enough for the two lines a quote shows. */
 export const QUOTE_MAX_LENGTH = 280;
@@ -87,7 +88,8 @@ export function applyReaction(
 
 /** What a reply sends about the message it quotes, shortened, so people who never got the original still see it. */
 export function buildQuote(message: ChatMessage, content: ChatMessageContent): SpaceMessageQuote {
-    const body = content.body ?? "";
+    // Unwrapped before the cut: a <link> cut in half has no end, and would be read as a tag
+    const body = unwrapLinks(content.body ?? "", true);
     return {
         id: message.id,
         senderUserId: message.sender?.spaceUserId,
@@ -102,7 +104,7 @@ export function buildQuote(message: ChatMessage, content: ChatMessageContent): S
 
 /** The content a received quote describes, with its text kept short whatever the sender sent. */
 export function quoteContent(quote: SpaceMessageQuote): ChatMessageContent {
-    const body = quote.message ?? "";
+    const body = unwrapLinks(quote.message ?? "", true);
     return {
         body: body.length > QUOTE_MAX_LENGTH ? body.slice(0, QUOTE_MAX_LENGTH - 1) + "…" : body,
         url: quote.url ?? undefined,

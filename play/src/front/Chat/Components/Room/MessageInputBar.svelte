@@ -478,7 +478,7 @@
                         return;
                     }
                     // Separate successes from failures
-                    const succeeded: { location: string; name: string; type: string }[] = [];
+                    const succeeded: { location: string; name: string; type: string; receipt?: string }[] = [];
                     const failedIds: string[] = [];
                     const failures = new Map<string, UploadFailure>();
                     for (let i = 0; i < uploadResults.length; i++) {
@@ -534,7 +534,11 @@
                             first.type.startsWith("image/") ? "image" : "file",
                             first.type,
                             undefined,
-                            first.name
+                            first.name,
+                            undefined,
+                            undefined,
+                            undefined,
+                            [first.receipt]
                         );
                         messageToSend = "";
                         clearComposerIfUnchanged(submittedDraft);
@@ -549,7 +553,11 @@
                             first.type.startsWith("image/") ? "image" : "file",
                             first.type,
                             undefined,
-                            first.name
+                            first.name,
+                            undefined,
+                            undefined,
+                            undefined,
+                            [first.receipt]
                         );
                     } else if (succeeded.length > 1 && messageText) {
                         // Multiple files + text: first file in url, rest in galleryUrls
@@ -565,7 +573,10 @@
                             first.type,
                             extraUrls,
                             first.name,
-                            allNames
+                            allNames,
+                            undefined,
+                            undefined,
+                            succeeded.map((f) => f.receipt)
                         );
                         messageToSend = "";
                         clearComposerIfUnchanged(submittedDraft);
@@ -583,7 +594,10 @@
                             first.type,
                             extraUrls,
                             first.name,
-                            allNames
+                            allNames,
+                            undefined,
+                            undefined,
+                            succeeded.map((f) => f.receipt)
                         );
                     }
                 } catch (error: unknown) {
@@ -1449,7 +1463,8 @@
                             uploaded.name,
                             undefined,
                             undefined,
-                            details
+                            details,
+                            [uploaded.receipt]
                         )
                     );
                 }

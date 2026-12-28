@@ -2,6 +2,7 @@
     import type { Readable } from "svelte/store";
     import EmojiWords from "../../../../Components/EmojiPicker/EmojiWords.svelte";
     import { getAttachmentOpenUrl } from "../../../../Utils/AttachmentUrls";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import { getMediaCaption, getSaveableFiles } from "../MessageActions/messageActions";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import Lightbox from "./Lightbox.svelte";
@@ -52,7 +53,12 @@
         </div>
     </div>
     {#if $content.url}
-        <img class="w-full object-cover max-h-52 rounded" src={$content.url} alt={$content.body} draggable="false" />
+        <img
+            class="w-full object-cover max-h-52 rounded"
+            src={$content.url}
+            alt={unwrapLinks($content.body)}
+            draggable="false"
+        />
     {:else}
         <!-- Matrix images are fetched with the access token first -->
         <div class="w-48 max-w-full h-32 rounded bg-white/10 animate-pulse" data-testid="messageImageLoading" />
@@ -60,12 +66,12 @@
 </a>
 
 {#if caption}
-    <div class="px-2 py-1 text-sm text-white/90"><EmojiWords content={$content} words={caption} /></div>
+    <div class="px-2 py-1 text-sm text-white/90"><EmojiWords content={$content} words={unwrapLinks(caption)} /></div>
 {/if}
 
 <Lightbox
     src={$content.url}
-    alt={$content.body}
+    alt={unwrapLinks($content.body)}
     filename={getSaveableFiles("image", $content)[0]?.name}
     show={showLightbox}
     hasPrev={false}

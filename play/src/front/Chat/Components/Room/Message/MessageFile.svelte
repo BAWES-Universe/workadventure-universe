@@ -4,6 +4,7 @@
     import LL from "../../../../../i18n/i18n-svelte";
     import { chatFileOpensInViewer } from "../../../../FileViewer/fileKinds";
     import EmojiWords from "../../../../Components/EmojiPicker/EmojiWords.svelte";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import ViewableFileCard from "./ViewableFileCard.svelte";
 
     export let content: Readable<ChatMessageContent>;
@@ -118,6 +119,6 @@
 <!-- Caption/text below file card -->
 {#if hasCaption}
     <div dir="auto" class="px-2 py-1 text-sm text-white/90">
-        <EmojiWords content={$content} words={$content.body} />
+        <EmojiWords content={$content} words={unwrapLinks($content.body)} />
     </div>
 {/if}
