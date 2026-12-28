@@ -25,11 +25,24 @@ interface FixNotice {
     title?: { en: string; ar: string };
     /** The language the reader used when they last looked at their report; absent when Orbit does not know it. */
     lang?: 'en' | 'ar';
+    /** A suggestion that is live: what its sender hears, to whoever asked to. */
+    suggestion?: { title: string; now: string; link: string };
 }
 
 export interface ReportWork {
     diagnostic?: Diagnostic;
     notice?: FixNotice;
+}
+
+/** On the one message a sender hears when their suggestion is live. */
+export const BRICK_HELPED_KEY = 'universe.brick_helped';
+
+/** In the suggestion's own language: Arabic when what they read is written in Arabic. */
+export function suggestionLiveText({ title, now }: { title: string; now: string }): string {
+    const arabic = /[\u0600-\u06FF]/.test(now || title);
+    const what = now.trim().replace(/[.!؟\s]+$/, '');
+    if (what) return arabic ? `يمكنك الآن ${what}. ساعد اقتراحك. شكرًا لك.` : `You can now ${what}. Your suggestion helped. Thank you.`;
+    return arabic ? `أصبح اقتراحك «${title}» متاحًا الآن. شكرًا لك.` : `Your suggestion “${title}” is now live. Thank you.`;
 }
 
 /** A name fit to stand inside a sentence: one short line. */
@@ -165,7 +178,7 @@ async function deliverDiagnostic(event: Event & { event_id: string }, work: (bod
  * Both destinations use stable transaction identifiers, including after an acknowledgement is lost. */
 export async function deliverReports(
     work: (body: object) => Promise<ReportWork>,
-    say: (botId: string, address: string, text: string, key: string) => Promise<boolean>,
+    say: (botId: string, address: string, text: string, key: string, content?: Record<string, unknown>) => Promise<boolean>,
     send: (event: Event) => Promise<boolean> = transmit,
     live = process.env.RELEASE_VERSION,
     said: SaidNotices = saidHere
@@ -177,9 +190,12 @@ export async function deliverReports(
     const event = diagnostic && diagnosticEvent(diagnostic);
     if (event?.event_id) await deliverDiagnostic({ ...event, event_id: event.event_id }, work, send);
     if (notice && VERSION.test(notice.release) && /^[0-9a-f]{64}$/.test(notice.key)) {
-        const words = fixNoticeWords(notice);
+        const suggestion = notice.suggestion;
+        const words = suggestion ? suggestionLiveText(suggestion) : fixNoticeWords(notice);
         let done = await said.has(notice.key).catch(() => false);
-        if (!done && (await say(notice.botId, notice.address, words, notice.key).catch(() => false))) {
+        // What the game draws "Try it" and "What I helped with" under
+        const content = suggestion ? { [BRICK_HELPED_KEY]: { title: suggestion.title, link: suggestion.link } } : undefined;
+        if (!done && (await say(notice.botId, notice.address, words, notice.key, content).catch(() => false))) {
             await said.add(notice.key);
             done = true;
         }

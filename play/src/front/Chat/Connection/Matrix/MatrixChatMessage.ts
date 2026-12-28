@@ -28,6 +28,12 @@ import {
     type MadeBrick,
 } from "../../Bricks/Brick";
 import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
+import {
+    readBrickHelped,
+    readBrickSuggestion,
+    type BrickHelped,
+    type BrickSuggestion,
+} from "../../Bricks/BrickSuggestion";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
@@ -238,6 +244,8 @@ export class MatrixChatMessage implements ChatMessage {
     brickMade: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
+    brickSuggestion: BrickSuggestion | undefined;
+    brickHelped: BrickHelped | undefined;
     brickWork: BrickWorkNote | undefined;
     /** A Brick's suggestion of a Brick for a job that keeps coming back (#1996). */
     brickOffer: BrickOffer | undefined;
@@ -292,6 +300,8 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
+        this.brickSuggestion = cards.brickSuggestion;
+        this.brickHelped = cards.brickHelped;
         this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
@@ -633,6 +643,8 @@ export class MatrixChatMessage implements ChatMessage {
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
+            brickSuggestion: readBrickSuggestion(sender, content),
+            brickHelped: readBrickHelped(sender, content),
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
@@ -683,6 +695,8 @@ export class MatrixChatMessage implements ChatMessage {
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,
+            brickSuggestion: this.brickSuggestion,
+            brickHelped: this.brickHelped,
             brickWork: this.brickWork,
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,

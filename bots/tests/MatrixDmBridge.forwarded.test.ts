@@ -191,6 +191,15 @@ describe('MatrixDmBridge and a forwarded message', () => {
     });
     afterEach(() => vi.restoreAllMocks());
 
+    it('says apart what they typed themselves: their note or message, never the forwarded words or a quote above a reply', async () => {
+        await bridge.onEvent(invite());
+        await bridge.onEvent(forward('Draft a booking email for this', 'Cheapest: Pegasus, 96 KD'));
+        await bridge.onEvent(forward('', 'Somebody else’s wish'));
+        const message = (content: Record<string, unknown>): MatrixEvent => ({ type: 'm.room.message', room_id: ROOM, sender: ALICE, event_id: `$m${Math.random()}`, content });
+        await bridge.onEvent(message({ msgtype: 'm.text', body: '> <@sam:matrix.test> his words\n\nI wish files sorted by date', 'm.relates_to': { 'm.in_reply_to': { event_id: '$other' } } }));
+        expect(deps.reply.mock.calls.map((call: unknown[]) => (call[4] as { typed?: string }).typed)).toEqual(['Draft a booking email for this', undefined, 'I wish files sorted by date']);
+    });
+
     it('answers once, with the note as the ask and the words as material', async () => {
         await bridge.onEvent(invite());
         await bridge.onEvent(forward('Draft a booking email for this', 'Cheapest: Pegasus, Mon 14 Dec, 96 KD'));

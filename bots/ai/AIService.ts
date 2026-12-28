@@ -5658,6 +5658,7 @@ ${toolsOffClosing()}`;
             admin,
             botId: where.botId,
             ...(personKey ? { personKey } : {}),
+            theirWords: memory.typedWords,
             // Only the Brick's owner's list answers; a guest, or a bot that is no Brick of a person, is not asked, so no call goes for nothing
             ...(uuid && !uuid.startsWith('temp-') && memory.isGuest === false && this.ownBricks.has(where.botId) && this.talkerIsOwner(where.botId, uuid) ? { userId: uuid } : {}),
             ...(where.turn ? { turn: where.turn } : {}),

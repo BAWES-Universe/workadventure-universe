@@ -92,7 +92,22 @@ export interface ReportSentNote {
     sentAt: number;
 }
 
-export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote;
+/**
+ * A suggestion drafted for the person (approved item 39): the game shows it for them to read, edit and send. Nothing is kept by Orbit
+ * until they press Send there. See ReportTools.ts.
+ */
+export interface SuggestionNote {
+    kind: 'suggestion';
+    ref: string;
+    /** Orbit's sealed token: what the chat sends, reads and takes back with. */
+    token: string;
+    title: string;
+    change: string;
+    /** Their own message, cleaned, sent only if they tick "Include my exact words". */
+    words: string;
+}
+
+export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote | SuggestionNote;
 
 const NAME_MAX = 40;
 const LINE_MAX = 120;

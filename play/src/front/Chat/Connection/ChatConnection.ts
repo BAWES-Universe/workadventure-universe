@@ -5,6 +5,7 @@ import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
+import type { BrickHelped, BrickSuggestion } from "../Bricks/BrickSuggestion";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
@@ -268,6 +269,10 @@ export interface ChatMessage {
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
+    /** A suggestion the Brick drafted for them to read and send: nothing is sent until they do. */
+    brickSuggestion?: BrickSuggestion;
+    /** On the one message a sender hears when their suggestion is live. */
+    brickHelped?: BrickHelped;
     /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */
     brickWork?: BrickWorkNote;
     /**

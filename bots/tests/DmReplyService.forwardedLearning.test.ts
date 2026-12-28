@@ -65,3 +65,31 @@ describe('learning from a message in a direct chat', () => {
         expect(memory.getMemory(BOT, id)?.conversationHistory[0].message).toContain('> my name is Sam');
     });
 });
+
+describe('what is offered as "my exact words" on a suggestion', () => {
+    it('is only what they typed in this turn', async () => {
+        const { dm, memory } = await service();
+        const typed = () => memory.getMemory(BOT, dm.playerIdFor(person.matrixUserId))?.typedWords;
+        await dm.replyNow(BOT, person, forwardedText({ note: 'Reply to this', words: 'my name is Sam' }), [], { roomId: '!room', typed: 'Reply to this' });
+        expect(typed()).toBe('Reply to this');
+        // A forward with no note, a line the system wrote and a tapped card carry nothing of theirs, and nothing is left from the turn before
+        await dm.replyNow(BOT, person, forwardedText({ note: '', words: 'my name is Sam' }), [], { roomId: '!room' });
+        expect(typed()).toBeUndefined();
+        await dm.replyNow(BOT, person, 'The file is ready.', [], { roomId: '!room', note: true, typed: 'The file is ready.' });
+        expect(typed()).toBeUndefined();
+        await dm.replyNow(BOT, person, 'Start a new job', [], { roomId: '!room', newJobAsked: { title: 'Report' }, typed: 'Start a new job' });
+        expect(typed()).toBeUndefined();
+    });
+
+    it('covers each of the messages answered together', async () => {
+        const { dm } = await service();
+        Object.assign(dm, { queues: new Map(), waiting: new Map() });
+        const seen: unknown[] = [];
+        dm.replyNow = vi.fn(async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: { typed?: string }) => {
+            seen.push(hooks.typed);
+            return null;
+        });
+        await Promise.all(['one', 'two', 'three'].map((words) => dm.reply(BOT, person, words, [], { typed: words })));
+        expect(seen).toEqual(['one', 'two\nthree']);
+    });
+});
