@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ComputerReports, FILE_TRIES, computerReportOf, missedText, moneyText, reportText, receiptOf, workedLine, type AttachedFile, type ComputerReport, type ComputerReportsApi, type ComputerSpeaker, type ComputerSpoke, type FilesAnswer, type UndeliverableWhy } from '../server/ComputerReports';
+import { ComputerReports, FILE_TRIES, computerReportOf, missedText, moneyText, TIME_WARNING_TEXT, reportText, receiptOf, workedLine, type AttachedFile, type ComputerReport, type ComputerReportsApi, type ComputerSpeaker, type ComputerSpoke, type FilesAnswer, type UndeliverableWhy } from '../server/ComputerReports';
 import axios from 'axios';
 import { AdminApiService } from '../server/AdminApiService';
 
@@ -1153,3 +1153,32 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
     });
 });
 
+describe('the once-a-month computer time line', () => {
+    const sent = async (over: Partial<ComputerReport>, answer: ComputerSpoke = { ok: true, eventId: '$e' }) => {
+        const { runner, api, speaker } = round([report(over)], [answer]);
+        await runner.tick();
+        return { kept: vi.mocked(api.keepTold).mock.calls[0]?.[0].warned, again: vi.mocked(speaker.say).mock.calls[0]?.[4]?.again };
+    };
+
+    it('is confirmed as said only when the message that carries it is the one in the chat', async () => {
+        expect(await sent({ timeWarning: true })).toEqual({ kept: true, again: true });
+        expect(await sent({})).toEqual({ kept: undefined, again: undefined });
+        const earlier = (words: string | null): ComputerSpoke => ({ ok: true, eventId: '$e', earlier: { words, sameThings: false } });
+        // Another bot server posted it first, without the line: the chat keeps those words
+        expect((await sent({ timeWarning: true }, earlier('Your chart is ready.'))).kept).toBeUndefined();
+        expect((await sent({ timeWarning: true }, earlier(null))).kept).toBeUndefined();
+        expect((await sent({ timeWarning: true }, earlier(`Done. ${TIME_WARNING_TEXT}`))).kept).toBe(true);
+    });
+
+    it('tells Orbit so in the confirmation, and leaves the others as they were', async () => {
+        const admin = new AdminApiService() as unknown as { brickCall: (...args: unknown[]) => Promise<unknown>; keepComputerReportTold(r: unknown): Promise<boolean> };
+        const call = vi.fn(async () => ({}));
+        admin.brickCall = call;
+        await admin.keepComputerReportTold({ jobId: 'job-1', kind: 'done', seq: null, warned: true });
+        await admin.keepComputerReportTold({ jobId: 'job-2', kind: 'done', seq: null });
+        expect(call.mock.calls.map((one) => (one as unknown[])[2])).toEqual([
+            { jobId: 'job-1', kind: 'done', warned: true },
+            { jobId: 'job-2', kind: 'done' },
+        ]);
+    });
+});

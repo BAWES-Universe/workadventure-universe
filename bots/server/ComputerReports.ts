@@ -435,7 +435,8 @@ export interface ComputerReportsApi {
     /** What is to be told now; throws when Orbit cannot be asked (nothing is lost: it is offered again). */
     reports(): Promise<ComputerReport[]>;
     /** Orbit is told it reached the chat. False when Orbit did not take it: it is offered again and said again as the same message. */
-    keepTold(report: Pick<ComputerReport, 'jobId' | 'kind' | 'seq'> & { through?: string | null }): Promise<boolean>;
+    /** `warned`: the message in the chat carries the once-a-month computer time line, so Orbit counts it as said. */
+    keepTold(report: Pick<ComputerReport, 'jobId' | 'kind' | 'seq'> & { through?: string | null; warned?: boolean }): Promise<boolean>;
     /** Orbit is told it can never reach the chat, and why: it is not offered again and is not "told"; what the job made stays in Files. False when Orbit did not take it. */
     keepUndeliverable(report: Pick<ComputerReport, 'jobId' | 'kind' | 'seq'> & { through?: string | null }, why: UndeliverableWhy): Promise<boolean>;
     /** Orbit is told this file is in the chat, so a restart never sends it again and Files shows it as delivered. False when Orbit did not take it. */
@@ -580,6 +581,8 @@ export class ComputerReports {
             ...(report.origin ? { room: report.origin.ref } : {}),
             ...(report.kind === 'done' ? { steps: workedLine(report), ...(files.length > 0 ? { files } : {}) } : {}),
             ...(computerTimeOf(report) ? { computerTime: computerTimeOf(report)! } : {}),
+            // Read back what is in the chat: another bot server may have posted this report first, without the computer time line
+            ...(report.timeWarning ? { again: true } : {}),
         });
         if ('eventId' in spoke) {
             for (const id of spoke.files?.attached ?? []) sent.add(id);
@@ -620,7 +623,8 @@ export class ComputerReports {
             this.attached.delete(report.key);
             this.failedRounds.delete(report.key);
             this.givenUp.delete(report.key);
-            if (!(await this.api.keepTold(report))) this.log.warn(`[ComputerReports] Orbit did not keep that job ${report.jobId} (${report.kind}) was told; it goes out again as the same message`);
+            const warned = report.timeWarning && (!spoke.earlier || !!spoke.earlier.words?.includes(TIME_WARNING_TEXT));
+            if (!(await this.api.keepTold(warned ? { ...report, warned } : report))) this.log.warn(`[ComputerReports] Orbit did not keep that job ${report.jobId} (${report.kind}) was told; it goes out again as the same message`);
             return true;
         }
         if (spoke.reason === 'unsure') return false;
