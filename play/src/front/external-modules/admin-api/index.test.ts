@@ -475,40 +475,133 @@ describe("Opening Orbit on one of its pages", () => {
         expect(mocks.orbitOpened).toHaveBeenLastCalledWith({ source: "link" });
     });
 
-    it("opens the invitation a signed-in player arrived with from an email, once", async () => {
-        const stored = new Map([["emailInvite", JSON.stringify({ token: "t".repeat(43), at: Date.now() })]]);
-        vi.stubGlobal("window", { ...window, localStorage: asStorage(stored) });
-        const index = await freshIndex();
-        index.default.init({}, makeOptions());
-        await vi.advanceTimersByTimeAsync(3000);
-
-        expect(mocks.modalIframeSet).toHaveBeenCalledTimes(1);
-        const opened = mocks.modalIframeSet.mock.calls[0][0] as { src: string };
-        const url = new URL(opened.src);
-        expect(url.searchParams.get("redirect")).toBe("/admin/invitations/email");
-        // The token rides after the #, which no server sees
-        expect(url.hash).toBe(`#t=${"t".repeat(43)}`);
-        expect(url.search).not.toContain("t".repeat(43));
-        expect(stored.has("emailInvite")).toBe(false);
-    });
-
-    it("leaves an invitation opened in another tab while this one waited for the room", async () => {
+    describe("on an email invitation", () => {
+        const TOKEN = "t".repeat(43);
         const waiting = (token: string) => JSON.stringify({ token, at: Date.now() });
-        const stored = new Map([["emailInvite", waiting("t".repeat(43))]]);
-        vi.stubGlobal("window", { ...window, localStorage: asStorage(stored) });
-        mocks.gameLoaded.reset();
-        mocks.gameLoaded.set(false);
-        const index = await freshIndex();
-        index.default.init({}, makeOptions());
-        await vi.advanceTimersByTimeAsync(3000);
-        expect(mocks.modalIframeSet).not.toHaveBeenCalled();
+        const frame = { postMessage: vi.fn() };
+        let stored: Map<string, string>;
+        let listeners: ((event: MessageEvent<unknown>) => void)[];
 
-        stored.set("emailInvite", waiting("n".repeat(43)));
-        mocks.gameLoaded.set(true);
-        await vi.advanceTimersByTimeAsync(3000);
-        const opened = mocks.modalIframeSet.mock.calls[0][0] as { src: string };
-        expect(new URL(opened.src).hash).toBe(`#t=${"t".repeat(43)}`);
-        expect(stored.get("emailInvite")).toContain("n".repeat(43));
+        beforeEach(() => {
+            stored = new Map([["emailInvite", waiting(TOKEN)]]);
+            listeners = [];
+            mocks.frame = frame;
+            mocks.modalVisibilitySubscribe.mockReset().mockReturnValue(vi.fn());
+            vi.stubGlobal("window", {
+                addEventListener: vi.fn((type: string, listener: (event: MessageEvent<unknown>) => void) => {
+                    if (type === "message") listeners.push(listener);
+                }),
+                removeEventListener: vi.fn((_type: string, listener: (event: MessageEvent<unknown>) => void) => {
+                    listeners = listeners.filter((candidate) => candidate !== listener);
+                }),
+                location: { href: "https://play.example.com/@/room" },
+                localStorage: asStorage(stored),
+            });
+        });
+        afterEach(() => {
+            mocks.frame = undefined;
+            mocks.gameLoaded.reset();
+        });
+
+        const fromOrbit = (data: unknown) =>
+            listeners.forEach((listener) =>
+                listener({ data, origin: "https://admin.example.com", source: frame } as unknown as MessageEvent)
+            );
+        const signInPageIsThere = () => fromOrbit({ type: "orbit-auth-ready-v2", version: 2, nonce: "n".repeat(16) });
+        const pageIsThere = () => fromOrbit({ type: "orbit-bridge-ready", version: 1, capabilities: [] });
+        /** The invitations Orbit was opened on, in order. */
+        const openedOn = () =>
+            mocks.modalIframeSet.mock.calls
+                .map((call) => call[0] as { src: string } | null)
+                .filter((event) => event !== null)
+                .map((event) => new URL(event.src).hash);
+        async function join() {
+            const index = await freshIndex();
+            index.default.init({}, makeOptions());
+            await vi.advanceTimersByTimeAsync(3000);
+            return index;
+        }
+        async function reconnect(index: Awaited<ReturnType<typeof freshIndex>>) {
+            index.default.destroy();
+            index.default.init({}, { ...(makeOptions() as object), reconnecting: true });
+            await vi.advanceTimersByTimeAsync(3000);
+        }
+
+        it("opens the one a signed-in player arrived with, once, and lets it go when Orbit has it", async () => {
+            const index = await join();
+            expect(mocks.modalIframeSet).toHaveBeenCalledTimes(1);
+            const url = new URL((mocks.modalIframeSet.mock.calls[0][0] as { src: string }).src);
+            expect(url.searchParams.get("redirect")).toBe("/admin/invitations/email");
+            // The token rides after the #, which no server sees
+            expect(url.hash).toBe(`#t=${TOKEN}`);
+            expect(url.search).not.toContain(TOKEN);
+            expect(stored.has("emailInvite")).toBe(true);
+
+            signInPageIsThere();
+            pageIsThere();
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(stored.has("emailInvite")).toBe(false);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`]);
+        });
+
+        it.each([
+            ["before Orbit's sign-in page showed", () => {}],
+            ["while Orbit signed in", () => signInPageIsThere()],
+            [
+                "just as Orbit's page came",
+                () => {
+                    signInPageIsThere();
+                    pageIsThere();
+                },
+            ],
+            // Orbit was open on something else, which was still loading
+            ["after a last word from the page before", () => pageIsThere()],
+        ])("opens it again when the connection dropped %s", async (_when, before) => {
+            const index = await join();
+            before();
+            await vi.advanceTimersByTimeAsync(2000);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`, `#t=${TOKEN}`]);
+        });
+
+        it("does not open it again once the player closed it", async () => {
+            let onVisibility: ((visible: boolean) => void) | undefined;
+            mocks.modalVisibilitySubscribe.mockImplementation(((callback: (visible: boolean) => void) => {
+                onVisibility = callback;
+                return vi.fn();
+            }) as unknown as () => ReturnType<typeof vi.fn>);
+            const index = await join();
+            onVisibility?.(false);
+            expect(stored.has("emailInvite")).toBe(false);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`]);
+        });
+
+        it("keeps it for the next time when Orbit is sent to another page before it had it", async () => {
+            const index = await join();
+            index.openOrbitPage("/admin/settings");
+            signInPageIsThere();
+            pageIsThere();
+            await vi.advanceTimersByTimeAsync(20_000);
+            expect(stored.has("emailInvite")).toBe(true);
+        });
+
+        it("leaves one opened in another tab while this one waited for the room", async () => {
+            const newer = "n".repeat(43);
+            mocks.gameLoaded.set(false);
+            await join();
+            expect(mocks.modalIframeSet).not.toHaveBeenCalled();
+
+            stored.set("emailInvite", waiting(newer));
+            mocks.gameLoaded.set(true);
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`]);
+            signInPageIsThere();
+            pageIsThere();
+            await vi.advanceTimersByTimeAsync(10_000);
+            expect(stored.get("emailInvite")).toContain(newer);
+        });
     });
 });
 
@@ -2020,7 +2113,6 @@ describe("Orbit opens again after a reconnect", () => {
                 .map((event) => new URL(event.src));
             expect(openings.map((url) => url.hash)).toEqual([`#t=${token}`]);
             expect(resumeOpenings()).toHaveLength(0);
-            expect(stored.has("emailInvite")).toBe(false);
         }
     );
 

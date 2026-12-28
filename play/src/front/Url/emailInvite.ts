@@ -7,6 +7,8 @@
  * whole device, because signing up can end in a new tab (the link that confirms the address).
  */
 const KEY = "emailInvite";
+/** The last one that was opened, so that a tab which still keeps it does not open it again. */
+const OPENED_KEY = "emailInviteOpened";
 const PARAMETER = "emailInvite";
 /** Long enough to sign up and confirm an address; after that the link in the email is pressed again. */
 const KEPT_MS = 24 * 60 * 60 * 1000;
@@ -22,12 +24,12 @@ type Place = "sessionStorage" | "localStorage";
 /** This tab's own first. */
 const PLACES: readonly Place[] = ["sessionStorage", "localStorage"];
 
-function readFrom(place: Place, now = Date.now()): Waiting | null {
+function readFrom(place: Place, key = KEY): Waiting | null {
     try {
-        const stored = JSON.parse(window[place].getItem(KEY) ?? "null") as Partial<Waiting> | null;
+        const stored = JSON.parse(window[place].getItem(key) ?? "null") as Partial<Waiting> | null;
         if (!stored || typeof stored.token !== "string" || typeof stored.at !== "number") return null;
-        if (now - stored.at > KEPT_MS) {
-            window[place].removeItem(KEY);
+        if (Date.now() - stored.at > KEPT_MS) {
+            window[place].removeItem(key);
             return null;
         }
         return { token: stored.token, at: stored.at, askedToSignIn: stored.askedToSignIn === true };
@@ -37,12 +39,19 @@ function readFrom(place: Place, now = Date.now()): Waiting | null {
 }
 
 function read(): Waiting | null {
-    return readFrom("sessionStorage") ?? readFrom("localStorage");
+    const opened = readFrom("localStorage", OPENED_KEY)?.token;
+    const own = readFrom("sessionStorage");
+    if (own && own.token !== opened) return own;
+    const shared = readFrom("localStorage");
+    if (!shared || shared.token === opened) return null;
+    // This tab's own from now on: a link pressed in another tab meanwhile does not take its place
+    writeTo("sessionStorage", shared);
+    return shared;
 }
 
-function writeTo(place: Place, waiting: Waiting): void {
+function writeTo(place: Place, waiting: Waiting, key = KEY): void {
     try {
-        window[place].setItem(KEY, JSON.stringify(waiting));
+        window[place].setItem(key, JSON.stringify(waiting));
     } catch {
         // Storage blocked: the invitation can't wait through a sign-in, and the email's link is pressed again after it.
     }
@@ -60,7 +69,10 @@ export function captureEmailInvite(now = Date.now()): void {
         window.location.pathname + window.location.search + (rest ? `#${rest}` : "")
     );
     const token = found.slice(PARAMETER.length + 1);
-    if (/^[A-Za-z0-9_-]{20,100}$/.test(token)) for (const place of PLACES) writeTo(place, { token, at: now });
+    if (!/^[A-Za-z0-9_-]{20,100}$/.test(token)) return;
+    // Pressed again: it is to open again
+    removeFrom("localStorage", token, OPENED_KEY);
+    for (const place of PLACES) writeTo(place, { token, at: now });
 }
 
 export function pendingEmailInvite(): string | null {
@@ -78,12 +90,15 @@ export function takeEmailInviteSignIn(): boolean {
 
 /** It has been opened. Another one, from a link pressed in another tab meanwhile, stays. */
 export function forgetEmailInvite(token: string): void {
-    for (const place of PLACES) {
-        if (readFrom(place)?.token !== token) continue;
-        try {
-            window[place].removeItem(KEY);
-        } catch {
-            // Nothing kept, then.
-        }
+    writeTo("localStorage", { token, at: Date.now() }, OPENED_KEY);
+    for (const place of PLACES) removeFrom(place, token);
+}
+
+function removeFrom(place: Place, token: string, key = KEY): void {
+    if (readFrom(place, key)?.token !== token) return;
+    try {
+        window[place].removeItem(key);
+    } catch {
+        // Nothing kept, then.
     }
 }

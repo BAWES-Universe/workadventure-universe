@@ -88,6 +88,17 @@ describe("the link in an invitation email", () => {
                 forgetEmailInvite(TOKEN);
                 expect(pendingEmailInvite()).toBeNull();
             });
+            // The tab it was pressed in does not open it once more, unless the link is pressed again
+            expect(pendingEmailInvite()).toBeNull();
+            press(TOKEN);
+            expect(pendingEmailInvite()).toBe(TOKEN);
+        });
+
+        it("keeps the one a tab went on with, when a link is pressed in another tab while it signs in", () => {
+            inAnotherTab(() => press(TOKEN));
+            expect(pendingEmailInvite()).toBe(TOKEN);
+            inAnotherTab(() => press(OTHER));
+            expect(pendingEmailInvite()).toBe(TOKEN);
         });
     });
 });
