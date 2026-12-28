@@ -10,6 +10,7 @@ vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
 vi.mock("../../../Artifacts/openArtifact", () => ({ openArtifactFromLink: vi.fn() }));
 
+import { artifactSharingChanged } from "../../../Artifacts/artifactSharing";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { settle } from "../../../Components/Woka/tests/i18nStub";
@@ -73,5 +74,44 @@ describe("On its card", () => {
             work: ["a"],
             seenPublic: [],
         });
+    });
+
+    it("looks again after something was published, keeping what was typed", async () => {
+        game.getBrickCardChoices.mockResolvedValueOnce(choices("private")).mockResolvedValueOnce(choices("public"));
+        component = new BrickCardGroup({
+            target,
+            props: { brickId: "brick", name: "Nora", open: true, onToggle: () => {} },
+        });
+        await settle();
+        const typed = byId<HTMLInputElement>("cardTryFirst");
+        if (typed) typed.value = "Make a loop";
+        typed?.dispatchEvent(new Event("input"));
+        expect(byId("cardPublishFirst")).not.toBeNull();
+        artifactSharingChanged();
+        await settle();
+        expect(byId("cardPublishFirst")).toBeNull();
+        expect(byId("cardPick")).not.toBeNull();
+        expect(byId<HTMLInputElement>("cardTryFirst")?.value).toBe("Make a loop");
+    });
+
+    it("does not call an edit saved that was made while the save was on its way", async () => {
+        game.getBrickCardChoices.mockResolvedValue(choices("public"));
+        let done: () => void = () => {};
+        game.saveBrickCard.mockImplementationOnce(
+            () =>
+                new Promise<void>((resolve) => {
+                    done = resolve;
+                })
+        );
+        component = new BrickCardGroup({
+            target,
+            props: { brickId: "brick", name: "Nora", open: true, onToggle: () => {} },
+        });
+        await settle();
+        byId("cardSave")?.click();
+        byId<HTMLInputElement>("cardPick")?.click();
+        done();
+        await settle();
+        expect(target.textContent).not.toContain("Saved");
     });
 });

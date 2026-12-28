@@ -296,4 +296,31 @@ describe("WokaMenu: a visiting Brick's card", () => {
         byId("cardWork")?.click();
         expect(openArtifactFromLink).toHaveBeenCalledWith("a1", "Night loop");
     });
+
+    it("holds the buttons until the card is in, and drops the answer to an earlier opening", async () => {
+        const answers: ((card: unknown) => void)[] = [];
+        getBrickCard.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    answers.push(resolve);
+                })
+        );
+        const card = (title: string) => ({
+            description: null,
+            tryFirst: null,
+            work: [{ id: title, title, kind: "app" }],
+        });
+        await open();
+        expect(target.querySelectorAll(".tile.wait").length).toBeGreaterThan(0);
+        wokaMenuStore.clear();
+        await settle();
+        await open();
+        answers[1](card("New"));
+        await settle();
+        answers[0](card("Old"));
+        await settle();
+        expect(target.querySelectorAll(".tile.wait")).toHaveLength(0);
+        expect(byId("cardWork")?.textContent).toContain("New");
+        expect(target.textContent).not.toContain("Old");
+    });
 });

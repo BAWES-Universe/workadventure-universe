@@ -58,6 +58,8 @@ export interface GoalItem {
     asking: GoalAsk | null;
     /** What it found when it asked, as said in the chat; null until the question went out. */
     asked: string | null;
+    /** The run that asked the open question, as its chat message names it; null when none is open. */
+    askRun: string | null;
     /** The clock a daily time is read on (the zone it was set in), when Orbit says one the runtime knows. */
     timeZone: string | null;
     /** For a check a goal set for itself: the goal it belongs to. It sits under Scheduled, "by" the Brick. */
@@ -167,6 +169,7 @@ function readItem(one: unknown, goalId: string | null, of: BrickOf): GoalItem | 
         noUsage: row.noUsage === true,
         asking: row.asking === "unsure" || row.asking === "date_passed" ? row.asking : null,
         asked: line(row.asked),
+        askRun: line(row.askRun),
         timeZone: knownZone(row.timeZone),
         goalId,
     };

@@ -366,7 +366,7 @@ it.each(['ask_them', 'reached'] as const)('keeps the exact chat event for a goal
     await fire();
     // The three answers go with the question, for the card the game draws under it
     expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', expect.stringContaining(proposed.message), 'brick-ask:occ-1',
-        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }], told: expect.any(String) }, goalAsk: { v: 1, itemId: 'item-1', ask: 'unsure', words: expect.any(String) } });
+        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }], told: expect.any(String) }, goalAsk: { v: 1, itemId: 'item-1', run: 'occ-1', ask: 'unsure', words: expect.any(String) } });
     expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', expect.objectContaining({ outcome: 'waiting', result: proposed.message, raised: [news] }));
     expect(api.keepAsked).toHaveBeenCalledTimes(1);
 });

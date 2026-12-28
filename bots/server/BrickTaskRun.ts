@@ -11,7 +11,7 @@
  */
 import type { DueRun } from './BrickRunner';
 import { checkpointLines, historyLines, hasRecords, recordsOf, type CheckRecords } from './BrickCheckRecords';
-import { hideSecrets } from './hideSecretsInChat';
+import { HIDDEN, hideSecrets } from './hideSecretsInChat';
 
 export const READ_PAGE_TOOL = 'read_web_page';
 export const FINISH_CHECK_TOOL = 'finish_check';
@@ -42,6 +42,8 @@ export const GOAL_ASK_KEY = 'universe.goal_ask';
 export interface GoalAskField {
     v: 1;
     itemId: string;
+    /** The run that asked: the card's answers name it, so an old message never answers a newer question. */
+    run: string;
     ask: GoalAsk;
     /** The goal in the person's own words. */
     words: string;
@@ -130,6 +132,17 @@ export function taskToolDefinitions(): ToolDefinition[] {
 const clean = (value: unknown, max: number): string => (typeof value === 'string' ? hideSecrets(value).replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const cleanMultiline = (value: unknown, max: number): string => (typeof value === 'string' ? hideSecrets(value).trim().slice(0, max) : '');
 
+/**
+ * The word or two a goal is about. With no words around it the secret hider cannot tell a login code from a number, so one that
+ * reads as a code is left out: four or more digits, however they are spaced, or a long run of letters and digits mixed.
+ */
+function topicOf(args: Record<string, unknown>): string {
+    const topic = clean(args.topic, TOPIC_MAX);
+    const digits = /\p{Nd}(?:[\s.\-_/]*\p{Nd}){3}/u.test(topic);
+    const mixed = topic.split(/\s+/).some((word) => word.length >= 6 && /\p{Nd}/u.test(word) && /\p{L}/u.test(word));
+    return digits || mixed || topic.includes(HIDDEN) ? '' : topic;
+}
+
 /** The few words for what a message is, when the model gave them. */
 function headlineOf(args: Record<string, unknown>): { headline?: string } {
     const headline = clean(args.headline, HEADLINE_MAX).replace(/[.。]+$/, '');
@@ -182,14 +195,14 @@ function readResult(args: Record<string, unknown>, kind: DueRun['kind']): { ok: 
         if (kind !== 'goal') return { ok: false, error: 'Only a goal reaches an outcome. Use tell_them or nothing_new.' };
         const evidence = clean(args.evidence, 1000);
         if (!message || !evidence) return { ok: false, error: 'A goal that reached its outcome says so in message and shows the evidence in evidence (the thing itself: a submitted application is not an issued visa). Call finish_check again.' };
-        const topic = clean(args.topic, TOPIC_MAX);
+        const topic = topicOf(args);
         return { ok: true, result: { kind: 'reached', message, ...headlineOf(args), ...(topic ? { topic } : {}), evidence, progress: progressOf(args, kind) } };
     }
     if (result === 'ask_them') {
         if (kind !== 'goal') return { ok: false, error: 'Only a goal asks its person this. Use tell_them or nothing_new.' };
         const ask = GOAL_ASKS.find((one) => one === args.ask);
         if (!ask || !message) return { ok: false, error: 'ask_them needs ask (unsure or date_passed) and message (what you found and why you ask). Call finish_check again.' };
-        const topic = clean(args.topic, TOPIC_MAX);
+        const topic = topicOf(args);
         return { ok: true, result: { kind: 'ask', ask, ...(topic ? { topic } : {}), message, progress: progressOf(args, kind) } };
     }
     if (result === 'cannot') {

@@ -103,6 +103,12 @@ describe('how a check ends', () => {
         expect(readFinish({ result: 'ask_them', ask: 'unsure', message: 'Is it done?', topic: 'visa' }, 'goal')).toMatchObject({ result: { topic: 'visa' } });
         const hidden = readFinish({ result: 'tell_them', message: 'x', headline: 'Sent key re_XWcA8Yvo1234abcdefghij' }, 'watch');
         expect(JSON.stringify(hidden)).not.toContain('re_XWcA8Yvo1234abcdefghij');
+        // A login code with no words around it is not a topic, however it is spaced or written
+        for (const code of ['482913', '482 913', 'G-482913', '٤٨٢٩١٣', 'X7K9PQ']) {
+            const read = readFinish({ result: 'ask_them', ask: 'unsure', message: 'Is it done?', topic: code }, 'goal');
+            expect([code, read.ok && read.result.kind === 'ask' && read.result.topic]).toEqual([code, undefined]);
+        }
+        for (const topic of ['H1B visa', '2nd passport']) expect(readFinish({ result: 'ask_them', ask: 'unsure', message: 'Is it done?', topic }, 'goal')).toMatchObject({ result: { topic } });
         const long = readFinish({ result: 'ask_them', ask: 'unsure', message: 'x', topic: 'a'.repeat(200) }, 'goal');
         expect(long.ok && long.result.kind === 'ask' && long.result.topic?.length).toBe(30);
         const bare = readFinish({ result: 'tell_them', message: 'x' }, 'watch');
@@ -260,7 +266,7 @@ describe('a watch, a briefing or a goal runs on a model', () => {
             expect(say).toHaveBeenCalledTimes(1);
             // The message is what it found; the three answers go with it for the card the game draws under it
             expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'The site shows Pending, not Issued. Is the visa in hand?', 'brick-ask:run-1', {
-                goalAsk: { v: 1, itemId: expect.any(String), ask: 'unsure', words: expect.any(String) },
+                goalAsk: { v: 1, itemId: expect.any(String), run: expect.any(String), ask: 'unsure', words: expect.any(String) },
             });
             expect(api.keepAsked).toHaveBeenCalledWith('run-1');
             const order = [(api.report as any).mock.invocationCallOrder[0], say.mock.invocationCallOrder[0], (api.keepAsked as any).mock.invocationCallOrder[0]];
