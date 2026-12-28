@@ -669,6 +669,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         notClear: "ما انسمع زين",
     },
     brick: {
+        guest: {
+            askAgain: "ما سمعت المقطع زين. ممكن تعيده أو تكتبه؟",
+        },
         // The line under a Brick's answer that sent a note to the Universe team
         report: {
             sent: "وصل لفريق Universe",

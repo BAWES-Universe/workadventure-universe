@@ -107,4 +107,17 @@ describe('a reply after how much to say was saved', () => {
         expect(configCache.has('b1')).toBe(false);
         expect(tell).toHaveBeenCalledWith('b1', 'o1');
     });
+
+    it('gives a Brick that is running on a map the saved setting, not only the copies that are read again', async () => {
+        const service = Object.create(DmReplyService.prototype) as DmReplyService;
+        const held = { botId: 'b1', behaviorConfig: { greetingMessage: 'Hi', answerLength: 'match', answerTopics: [] } };
+        const getBotConfiguration = vi.fn(async () => ({ behaviorConfig: { answerLength: 'short', answerTopics: after.topics } }));
+        Object.assign(service, {
+            configCache: new Map(),
+            missingCache: new Map(),
+            botManager: { getBot: () => ({ getFullConfig: () => held }), getAdminApiService: () => ({ getBotConfiguration }) },
+        });
+        await service.brickSaved('b1');
+        expect(held.behaviorConfig).toEqual({ greetingMessage: 'Hi', answerLength: 'short', answerTopics: after.topics });
+    });
 });

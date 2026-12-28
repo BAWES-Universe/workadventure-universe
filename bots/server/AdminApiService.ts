@@ -1583,7 +1583,7 @@ export class AdminApiService {
     }
 
     /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */
-    onBrickSaved?: (botId: string) => void;
+    onBrickSaved?: (botId: string) => void | Promise<void>;
 
     /** The owner told their Brick how much to say, in its chat: saved, answered with the setting as it was and as it is (POST /api/bots/:id/answer-length). */
     async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }): Promise<{ before: AnswerSetting; after: AnswerSetting; change?: string }> {
@@ -1591,7 +1591,7 @@ export class AdminApiService {
         const before = parseAnswerSetting(response.data?.before);
         const after = parseAnswerSetting(response.data?.after);
         if (!before || !after) throw new Error('Orbit answered without the setting');
-        this.onBrickSaved?.(botId);
+        await this.onBrickSaved?.(botId);
         const change = response.data?.change;
         return { before, after, ...(typeof change === 'string' && change ? { change } : {}) };
     }
@@ -1600,7 +1600,7 @@ export class AdminApiService {
     async undoAnswerLength(botId: string, userId: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'> {
         const response = await this.brickCall<{ state?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, undo: { from, to, ...(change ? { change } : {}) } });
         if (response.data?.state !== 'undone' && response.data?.state !== 'changed') throw new Error('Orbit answered without a state');
-        this.onBrickSaved?.(botId);
+        await this.onBrickSaved?.(botId);
         return response.data.state;
     }
 

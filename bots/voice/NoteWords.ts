@@ -18,13 +18,13 @@ const LINES_READ = 20;
  * The languages a person writes to a bot in, newest first: from what they typed, never from what a note was heard as. Someone whose
  * lines carry Persian or Urdu letters is not hinted Arabic: their other lines are in the same script and don't show which it is.
  */
-export function typedLanguages(history: ReadonlyArray<{ sender: string; message: string }>): string[] {
+export function typedLanguages(history: ReadonlyArray<{ sender: string; message: string; spoken?: boolean }>): string[] {
     const found = new Set<string>();
     let read = 0;
     let persianOrUrdu = false;
     for (let i = history.length - 1; i >= 0 && read < LINES_READ; i--) {
         const line = history[i];
-        if (line.sender !== 'person') continue;
+        if (line.sender !== 'person' || line.spoken) continue;
         const typed = line.message.replace(HEARD_MARK, '').replace(SERVER_NOTE, ' ').trim();
         if (!typed) continue;
         read++;

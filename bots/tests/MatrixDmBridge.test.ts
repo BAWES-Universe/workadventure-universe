@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
+import { MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE, OWED_ANSWERS_AFTER_MS } from '../matrix/MatrixDmBridge';
 import { createMatrixAppServiceRouter, type MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { botIdFromMatrixId, botMatrixId, readMatrixConfig } from '../matrix/MatrixConfig';
 import { PaidFenceError } from '../matrix/MatrixEventInbox';
@@ -5622,7 +5622,53 @@ describe('how much a Brick says: the card and its Undo', () => {
         deps.reply.mockResolvedValue({ text: 'Full details for travel from now on.', media: [], bricks: [{ kind: 'answers', length: 'full', topic: 'travel', before, after }] });
         await bridge.onEvent(message("you're too brief about travel"));
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Full details for travel from now on.');
-        expect(sentContents()).toContainEqual({ msgtype: 'm.notice', body: 'Travel answers: detailed', 'universe.answers': card });
+        expect(sentContents()).toContainEqual(expect.objectContaining({ msgtype: 'm.notice', body: 'Travel answers: detailed', 'universe.answers': card }));
+    });
+
+    const note = { kind: 'answers' as const, length: 'full' as const, topic: 'travel', before, after };
+    const cards = () => sentContents().filter((content: any) => content?.['universe.answers']);
+
+    it('does not try the card again once someone else is in the chat', async () => {
+        deps.reply.mockResolvedValue({ text: 'Full details for travel from now on.', media: [], bricks: [note] });
+        client.sendMessage.mockImplementation(async () => {
+            await bridge.onEvent(invite({ state_key: '@mallory:matrix.test', sender: '@mallory:matrix.test', event_id: '$j' }, { membership: 'join' }));
+            throw new Error('the homeserver did not answer');
+        });
+        await bridge.onEvent(message("you're too brief about travel"));
+        expect(cards()).toHaveLength(1);
+    });
+
+    it('sends a card that is still owed on its own, once it has waited', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            deps.reply.mockImplementation(async (...args: any[]) => {
+                const hooks = args.find((one) => one?.answersSaved);
+                // Saved, and then the reply never brought the card back
+                await hooks.answersSaved(note);
+                return { text: 'Full details for travel from now on.', media: [] };
+            });
+            await bridge.onEvent(message("you're too brief about travel"));
+            await bridge.checkWaiting();
+            expect(cards()).toEqual([]);
+            vi.setSystemTime(Date.now() + OWED_ANSWERS_AFTER_MS + 1000);
+            await bridge.checkWaiting();
+            await bridge.checkWaiting();
+            expect(cards()).toEqual([expect.objectContaining({ body: 'Travel answers: detailed', 'universe.answers': card })]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('sends the card a server that stopped had written down, and clears it', async () => {
+        const stored = new Map([['txn-1', JSON.stringify({ botId: BOT, roomId: ROOM, matrixUserId: ALICE, card, at: Date.now() - OWED_ANSWERS_AFTER_MS - 1000 })]]);
+        deps.rooms = {
+            ...deps.rooms,
+            owedAnswerCards: vi.fn(async () => [...stored].map(([txnId, value]) => ({ txnId, value }))),
+            clearOwedAnswerCard: vi.fn(async (txnId: string) => void stored.delete(txnId)),
+        };
+        await bridge.checkWaiting();
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'universe.answers': card }), 'txn-1');
+        expect(stored.size).toBe(0);
     });
 
     it('sends no card into a chat someone else joined while the Brick wrote: it names what the Brick was asked about', async () => {

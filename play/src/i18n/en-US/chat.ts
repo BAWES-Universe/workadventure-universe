@@ -1796,6 +1796,7 @@ const chat: BaseTranslation = {
             // Voice notes and files sent to the Brick for guests (plan v3)
             noteTooLong: "This note is over {minutes:number} minutes. Send a shorter one.",
             couldNotListen: "Couldn't listen to this note. Type it instead.",
+            askAgain: "I didn't hear it well. Can you say it again or type it?",
             couldNotFinish: "Couldn't finish this one. Send it again.",
             answerGone: "This answer is no longer available. Send it again.",
             fileGone: "This file is gone. Send it again.",

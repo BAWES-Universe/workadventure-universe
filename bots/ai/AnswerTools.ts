@@ -17,6 +17,8 @@ export interface AnswersNote {
     before: AnswerSetting;
     after: AnswerSetting;
     change?: string;
+    /** The transaction id its card is sent under, once the card is written down as owed (MatrixDmBridge). */
+    txnId?: string;
 }
 
 export function answerToolDefinition(): { type: 'function'; function: { name: string; description: string; parameters: object } } {

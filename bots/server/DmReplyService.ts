@@ -34,6 +34,7 @@ import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
+import type { AnswersNote } from '../ai/AnswerTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
@@ -136,6 +137,8 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
+    /** A change to how much it says was just saved: its card is written down as owed, and the id it is sent under is given back. */
+    answersSaved?: (note: AnswersNote) => Promise<string | undefined>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
     /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
     onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
@@ -316,11 +319,16 @@ export class DmReplyService extends BaseBehavior {
      * This Brick's settings were just saved from its chat (how much it says): read again before its next answer, here and,
      * told with its owner as a change on its page is, on every other bot server.
      */
-    brickSaved(botId: string, tellEverywhere?: (botId: string, ownerId: string) => unknown): void {
+    async brickSaved(botId: string, tellEverywhere?: (botId: string, ownerId: string) => unknown): Promise<void> {
         // Kept apart from the settings: a save drops those, and its Undo may follow with no read in between
         const ownerId = this.configCache.get(botId)?.config.brick?.ownerId ?? this.brickOwners?.get(botId);
         this.forgetConfig(botId);
         if (ownerId) tellEverywhere?.(botId, ownerId);
+        // A spawned Brick answers from the settings it runs on, which the forgetting above does not reach
+        const held = this.botManager?.getBot(botId)?.getFullConfig();
+        if (!held) return;
+        const read = await this.botManager.getAdminApiService().getBotConfiguration(botId, CONFIG_TIMEOUT_MS, { bricks: true }).catch(() => null);
+        if (read) held.behaviorConfig = { ...held.behaviorConfig, answerLength: read.behaviorConfig?.answerLength, answerTopics: read.behaviorConfig?.answerTopics };
     }
 
     /**
@@ -756,6 +764,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
+            turnMemory.answersSaved = hooks.answersSaved;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply

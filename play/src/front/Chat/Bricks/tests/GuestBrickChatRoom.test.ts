@@ -703,8 +703,9 @@ describe("pictures, files and voice notes to the Brick for guests (plan v3)", ()
         });
         await settle();
         const drawn = get(room.messages);
-        expect(drawn).toHaveLength(1);
+        expect(drawn).toHaveLength(2);
         expect(get(drawn[0].content).transcript).toEqual({ state: "failed", text: undefined, unclear: true });
+        expect(get(drawn[1].content).body).toContain("Can you say it again or type it?");
     });
 
     it.each([[{ kind: "unheard", why: "failed" }], [{ kind: "unheard", why: "busy" }]])(

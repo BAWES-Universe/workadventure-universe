@@ -664,6 +664,8 @@ export class MatrixChatRoom
             }
             this.mediaGroups.discard(previousGroups);
             previousMessages.forEach((message) => message.destroy());
+            // A change to how much a Brick says may sit in the gap, where no live card told of it
+            brickAnswersChanged.update((count) => count + 1);
             // The new end holds only what the last sync brought: read on behind it, across the gap, for a full screen
             // or as much history as the person had loaded.
             const wanted = Math.max(depth, PREVIOUS_MESSAGES_PER_LOAD);

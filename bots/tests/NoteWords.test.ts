@@ -29,6 +29,8 @@ describe('the languages a person writes to a bot in', () => {
 
     it('is empty for someone who never typed to it', () => {
         expect(typedLanguages([])).toEqual([]);
+        // What was said out loud was never typed
+        expect(typedLanguages([{ ...person('شلونك اليوم؟ كلمني عن المطعم'), spoken: true }])).toEqual([]);
     });
 
     it('never takes Persian or Urdu letters for Arabic, and still reads the Gulf letters as Arabic', () => {
