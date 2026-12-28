@@ -248,6 +248,8 @@ const chat: BaseTranslation = {
         reactedBy: "Reacted with {emoji}: {names}",
         // For an emoji known by its :name:, which would run into the colon above
         reactedByName: "{names} reacted with {emoji}",
+        // Beside the emoji's picture, which stands for it
+        reacted: "{names} reacted",
         jumpToOriginal: "Go to the original message",
     },
     file: {

@@ -10,7 +10,12 @@
     export let reaction: ChatMessageReaction;
 
     const dispatch = createEventDispatcher<{
-        showWho: { text: string; chip: HTMLElement; picture?: string; whileHovered: boolean };
+        showWho: {
+            text: string;
+            chip: HTMLElement;
+            picture?: { url: string; alt: string };
+            whileHovered: boolean;
+        };
         hideWho: void;
     }>();
 
@@ -63,6 +68,13 @@
     $: name = customEmojiName(key);
     // The picture the chip is drawn with, for the box that says who reacted
     $: picture = name ? (elsewhere ? copy : $universeEmojisByName.get(name)?.url) : undefined;
+    /** Beside a picture the words say only who: the picture is the emoji, and its name is for screen readers. */
+    function whoBox() {
+        return picture
+            ? { text: $LL.chat.messageActions.reacted({ names }), picture: { url: picture, alt: key } }
+            : { text: whoReacted };
+    }
+
     // Nobody left on it: its box goes with it
     $: if ($users.size === 0) dispatch("hideWho");
 
@@ -78,7 +90,7 @@
         clearTimeout(holdTimer);
         holdTimer = setTimeout(() => {
             held = true;
-            dispatch("showWho", { text: whoReacted, chip, picture, whileHovered: false });
+            dispatch("showWho", { ...whoBox(), chip, whileHovered: false });
         }, LONG_PRESS_MS);
     }
 
@@ -88,7 +100,7 @@
         if (event.pointerType !== "mouse" || !picture) return;
         clearTimeout(holdTimer);
         holdTimer = setTimeout(() => {
-            dispatch("showWho", { text: whoReacted, chip, picture, whileHovered: true });
+            dispatch("showWho", { ...whoBox(), chip, whileHovered: true });
         }, HOVER_MS);
     }
 

@@ -94,7 +94,15 @@ describe("who reacted with a universe's own emoji", () => {
             button.dispatchEvent(Object.assign(new MouseEvent(type), { pointerType: "mouse" }));
         mouse("pointerenter");
         vi.advanceTimersByTime(300);
-        expect(shown).toHaveBeenCalledWith(expect.objectContaining({ picture: "blob:party", whileHovered: true }));
+        // The picture is the emoji: the words say only who, and a screen reader still hears the name
+        expect(shown).toHaveBeenCalledWith(
+            expect.objectContaining({
+                text: "Sara reacted",
+                picture: { url: "blob:party", alt: ":party:" },
+                whileHovered: true,
+            })
+        );
+        expect(button.getAttribute("aria-label")).toBe("Sara reacted with :party:");
         mouse("pointerleave");
         expect(hidden).toHaveBeenCalledOnce();
         vi.useRealTimers();

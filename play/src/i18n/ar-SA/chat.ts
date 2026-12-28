@@ -18,6 +18,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         addFriend: "إضافة صديق",
     },
     loader: "جار التحميل...",
+    messageActions: {
+        reacted: "تفاعل من {names}",
+    },
     typing: "يكتب...",
     users: "المستخدمون",
     chat: "الدردشة",

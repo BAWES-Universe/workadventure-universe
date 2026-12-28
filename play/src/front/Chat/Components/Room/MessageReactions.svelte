@@ -7,10 +7,17 @@
 
     let bar: HTMLDivElement;
     // Who reacted, shown above a chip held on a phone. It is drawn here, outside the scrolling row, which would clip it.
-    let who: { text: string; picture?: string; left: number } | undefined;
+    let who: { text: string; picture?: { url: string; alt: string }; left: number } | undefined;
     let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
-    function showWho(event: CustomEvent<{ text: string; chip: HTMLElement; picture?: string; whileHovered: boolean }>) {
+    function showWho(
+        event: CustomEvent<{
+            text: string;
+            chip: HTMLElement;
+            picture?: { url: string; alt: string };
+            whileHovered: boolean;
+        }>
+    ) {
         const { text, chip, picture, whileHovered } = event.detail;
         const left = chip.getBoundingClientRect().left - bar.getBoundingClientRect().left;
         who = { text, picture, left: Math.max(0, left) };
@@ -37,7 +44,7 @@
     </div>
     {#if who}
         <span class="who" class:with-picture={who.picture} style="left: {who.left}px" role="status">
-            {#if who.picture}<img src={who.picture} alt="" />{/if}
+            {#if who.picture}<img src={who.picture.url} alt={who.picture.alt} />{/if}
             <span>{who.text}</span>
         </span>
     {/if}
