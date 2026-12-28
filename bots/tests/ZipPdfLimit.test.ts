@@ -155,10 +155,12 @@ describe("a PDF inside a ZIP is under the ZIP's size limit", () => {
         );
         expect(out.text).toContain('kept words');
         expect(out.text).not.toContain('never read');
-        expect(out.text).toContain('[2] huge.pdf — not read: it unpacks to more than the limit for this archive');
+        expect(out.text).toMatch(
+            /\[2\] huge\.pdf — not read: it is \d+ KB, and reading it would go past the 4 MB limit for the whole ZIP/
+        );
         expect(out.text).toContain('still read');
-        expect(out.text).toContain(
-            'Skipped because of the ZIP size limit: [2] huge.pdf. Tell the person which files were not read.'
+        expect(out.text).toMatch(
+            /Skipped because of the ZIP size limit: \[2\] huge\.pdf \(\d+ KB; limit 4 MB for the whole ZIP\)\. These files are in the ZIP, only too large to read here: tell the person the name, size and limit/
         );
     }, 30_000);
 
@@ -173,7 +175,9 @@ describe("a PDF inside a ZIP is under the ZIP's size limit", () => {
             limits
         );
         expect(out.text).toContain('still read');
-        expect(out.text).toContain('Skipped because of the ZIP size limit: [1] heavy.pdf.');
+        expect(out.text).toContain(
+            'Skipped because of the ZIP size limit: [1] heavy.pdf (3.1 MB; limit 4 MB for the whole ZIP).'
+        );
     }, 30_000);
 
     it('leaves out alone a PDF whose file is past what is left', async () => {
@@ -186,7 +190,9 @@ describe("a PDF inside a ZIP is under the ZIP's size limit", () => {
             limits
         );
         expect(out.text).toContain('still read');
-        expect(out.text).toContain('Skipped because of the ZIP size limit: [2] wide.pdf.');
+        expect(out.text).toContain(
+            'Skipped because of the ZIP size limit: [2] wide.pdf (2.1 MB; limit 4 MB for the whole ZIP).'
+        );
     }, 30_000);
 
     it('still counts what was read of a damaged PDF', async () => {
@@ -198,7 +204,9 @@ describe("a PDF inside a ZIP is under the ZIP's size limit", () => {
             limits
         );
         expect(out.text).toContain('[1] broken.pdf — not read: it could not be read');
-        expect(out.text).toContain('Skipped because of the ZIP size limit: [2] after.txt.');
+        expect(out.text).toContain(
+            'Skipped because of the ZIP size limit: [2] after.txt (2 MB; limit 4 MB for the whole ZIP).'
+        );
     }, 30_000);
 
     it('adds PDFs up: two that each fit are past the total together', async () => {
@@ -211,7 +219,7 @@ describe("a PDF inside a ZIP is under the ZIP's size limit", () => {
         );
         expect(out.text).toContain('the first one');
         expect(out.text).not.toContain('the second one');
-        expect(out.text).toContain('Skipped because of the ZIP size limit: [2] two.pdf.');
+        expect(out.text).toContain('Skipped because of the ZIP size limit: [2] two.pdf (');
     }, 30_000);
 
     it('uses the size it is given: the same files are all read when the limit is raised', async () => {
@@ -233,8 +241,10 @@ describe("a PDF inside a ZIP is under the ZIP's size limit", () => {
             ],
             { maxMemberBytes: MiB }
         );
-        expect(out.text).toContain('not read: over the 1 MiB limit for one file inside an archive');
-        expect(out.text).toContain('Skipped because of the ZIP size limit: [1] big.txt.');
+        expect(out.text).toContain('[1] big.txt — not read: it is 2 MB, over the 1 MB limit for one file inside a ZIP');
+        expect(out.text).toContain(
+            'Skipped because of the ZIP size limit: [1] big.txt (2 MB; limit 1 MB for one file).'
+        );
     });
 });
 
@@ -346,7 +356,9 @@ describe('the ways around the count', () => {
         );
     const refused = async (pdf: Buffer) => {
         const out = await both(pdf);
-        expect(out.text).toContain('[1] odd.pdf — not read: it unpacks to more than the limit for this archive');
+        expect(out.text).toMatch(
+            /\[1\] odd\.pdf — not read: it is [\d.]+ (bytes|KB|MB), and reading it would go past the/
+        );
         expect(out.text).toContain('the file after');
     };
     const content = (dictionary: string, data: Buffer, contents = '4 0 R') =>

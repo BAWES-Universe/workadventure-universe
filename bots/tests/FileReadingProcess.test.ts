@@ -133,7 +133,7 @@ describe('files read in a parser process', () => {
                 ])
             );
             const out = await FileParser.parseFile('https://cdn.example.com/f.zip', 'application/zip', 50_000);
-            expect(out.text).toContain('[1] big.pdf — not read: it unpacks to more than the limit for this archive');
+            expect(out.text).toMatch(/\[1\] big\.pdf — not read: it is \d+ KB, and reading it would go past the 4 MB limit for the whole ZIP/);
             expect(out.text).toContain('A small page');
         } finally {
             setZipSizeLimits({ zipTotalBytes: READ_LIMITS.zip.maxTotalBytes });
@@ -152,7 +152,7 @@ describe('files read in a parser process', () => {
         ]);
         serve(makeZip([{ name: 'vast.pdf', data: pdf }]));
         const out = await FileParser.parseFile('https://cdn.example.com/f.zip', 'application/zip', 50_000);
-        expect(out.text).toContain('[1] vast.pdf — not read: it unpacks to more than the limit for this archive');
+        expect(out.text).toMatch(/\[1\] vast\.pdf — not read: it is [\d.]+ (KB|MB), and reading it would go past the 50 MB limit for the whole ZIP/);
     }, 60_000);
 
     it.runIf(existsSync('/proc/self/status'))('keeps the parser process its memory: the PDF library does not take a gigabyte of it by loading', () => {
