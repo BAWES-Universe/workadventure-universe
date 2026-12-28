@@ -9,6 +9,7 @@
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { openNextOn } from "../../external-modules/bots/components/BotDetailView.svelte";
+    import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import { shortDay, type BrickCard, type DeletedBrickCard } from "./Brick";
     import BrickPage from "./BrickPage.svelte";
     import { openBrickChat } from "./BrickChat";
@@ -25,7 +26,8 @@
     } from "./MyBricksStore";
     import NewBrickDialog from "./NewBrickDialog.svelte";
     import AppsPage from "./Apps/AppsPage.svelte";
-    import { appsRowNames } from "./Apps/Apps";
+    import { appsRowNames, parseSalesSummary } from "./Apps/Apps";
+    import PageSales from "./Apps/PageSales.svelte";
     import { loadMyApps, myAppsStore } from "./Apps/AppsStore";
     import { appsPageRequest, takeAppsPageRequest } from "./Apps/OpenApps";
     import { brickPageRequest, takeBrickPageRequest } from "./Templates/OpenBrick";
@@ -36,15 +38,15 @@
     import { myGoalsList, sayBrief } from "./BrickGoals";
     import GoalsPage from "./GoalsPage.svelte";
     import { goalsPageRequest, takeGoalsPageRequest } from "./OpenGoals";
-    import { IconApps, IconChartBar, IconChevronDown, IconPlus, IconTargetArrow } from "@wa-icons";
+    import { IconApps, IconChartBar, IconChevronDown, IconPlus, IconReceipt, IconTargetArrow } from "@wa-icons";
 
     /**
      * The Bricks page (game #1995): the person's own Bricks, each with its switch. The Bricks button in the Chats footer
      * opens it over the chat list, the way "Find a group" opens. A tap on a Brick opens its own page (#1996), as a tap on a
      * bot opens its page in the map editor, and its chat is in Chats. New Brick on top makes another one (#1996); a
      * deleted Brick waits under Deleted with Undo until the day it is gone for good. Under the list, the Goals and tasks row
-     * opens everything the person gave any of their Bricks (#2002), the Apps row the Apps page (#2001), and the Usage row the
-     * Usage page (#1999).
+     * opens everything the person gave any of their Bricks (#2002), the Apps row the Apps page (#2001), the Sales row (only
+     * for someone who sells, or ever had an order) everything they sold, and the Usage row the Usage page (#1999).
      *
      * Drawn like the bots list of the map editor (BotList and BotRow): the same header, sections, rows and switch.
      */
@@ -69,22 +71,36 @@
     let appsOpen = false;
     // The Goals and tasks page, open over the list. A Brick's own page opened from it goes back to it.
     let goalsOpen = false;
+    // Everything the person sold, as the panel a page's sales open in; the row shows once Orbit says they sell
+    let salesOpen = false;
+    let salesSummary: { sells: boolean; toSend: number } | undefined;
+
+    async function loadSales(): Promise<void> {
+        try {
+            salesSummary = parseSalesSummary(await botApiService.getSalesSummary()) ?? salesSummary;
+        } catch (error) {
+            console.warn("Could not read whether there are sales", error);
+        }
+    }
     // "Goals and tasks" in a Brick's words, after it set one: the page opens over whatever was open
     $: if ($goalsPageRequest) {
         appsOpen = false;
         usageOpen = false;
+        salesOpen = false;
         pageOfId = undefined;
         goalsOpen = true;
         takeGoalsPageRequest();
     }
     $: if ($appsPageRequest) {
         goalsOpen = false;
+        salesOpen = false;
         appsOpen = true;
         takeAppsPageRequest();
     }
     $: if ($usagePageRequest) {
         appsOpen = false;
         goalsOpen = false;
+        salesOpen = false;
         pageOfId = undefined;
         usageReceiptId = $usagePageRequest.receiptId;
         usageReceiptRequest = $usagePageRequest.request;
@@ -97,6 +113,7 @@
         appsOpen = false;
         usageOpen = false;
         goalsOpen = false;
+        salesOpen = false;
         pageOfId = $brickPageRequest;
         pageFromChat = takeBrickPageRequest().backToChat;
     }
@@ -189,6 +206,7 @@
         loadMyUsage().catch((error) => console.error(error));
         // The Apps row's line; the row works without it
         loadMyApps().catch((error) => console.error(error));
+        void loadSales();
         // The Goals and tasks row's line; the row works without it
         myGoalsList.load().catch((error) => console.error(error));
         loadMyBricks()
@@ -373,6 +391,20 @@
                         onToggle={() => (appsOpen = true)}
                     />
                 </div>
+                {#if salesSummary?.sells}
+                    <div data-testid="bricksSalesRow">
+                        <PageGroup
+                            id="sales"
+                            icon={IconReceipt}
+                            title={appsText.sales.title()}
+                            brief={salesSummary.toSend > 0
+                                ? appsText.sales.toSendCount({ count: salesSummary.toSend })
+                                : ""}
+                            link
+                            onToggle={() => (salesOpen = true)}
+                        />
+                    </div>
+                {/if}
                 <div data-testid="bricksUsageRow">
                     <PageGroup
                         id="usage"
@@ -389,6 +421,15 @@
             </div>
         {/if}
     </div>
+{/if}
+
+{#if salesOpen}
+    <PageSales
+        onBack={() => {
+            salesOpen = false;
+            void loadSales();
+        }}
+    />
 {/if}
 
 <style>

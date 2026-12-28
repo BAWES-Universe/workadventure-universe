@@ -3,21 +3,22 @@
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import WokaImage from "../../../Components/Woka/WokaImage.svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
-    import { botApiService } from "../../../external-modules/bots/services/BotApiService";
+    import { botApiService, type SalesQuery } from "../../../external-modules/bots/services/BotApiService";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { inputFormFocusStore } from "../../../Stores/UserInputStore";
-    import { dayOf, parsePageSales, type PageSales, type Sale, type SalesList } from "./Apps";
+    import { dayOf, parseAllSales, parsePageSales, type PageSales, type Sale, type SalesList } from "./Apps";
     import AppSheet from "./AppSheet.svelte";
     import { csvOf, dayStart, itemsLine, saveFile, weekStart } from "./SalesWords";
     import { IconBuildingStore, IconChevronLeft, IconDownload, IconSearch, IconUser, IconX } from "@wa-icons";
 
     /**
-     * "Sales" of one page that takes payments: today, this week and what is waiting to be sent, a search and four filters,
+     * "Sales" of one page that takes payments, or, with no `jobId`, of everything the person sold from all their pages
+     * (the "Sales" row of the Bricks page): today, this week and what is waiting to be sent, a search and four filters,
      * each order with its next step, and the list as a file. A panel over the map on a computer, a sheet on a phone. Nothing
      * here moves money: a refund is made in the payment service. Only a buyer who was told the seller sees their name is
      * named.
      */
-    export let jobId: string;
+    export let jobId: string | undefined = undefined;
     export let onBack: () => void;
 
     type Filter = "all" | "tosend" | "sent" | "refunded";
@@ -62,10 +63,16 @@
         };
     };
 
+    /** This page's sales, or everything sold when no page is named */
+    const read = async (query: SalesQuery): Promise<PageSales | undefined> =>
+        jobId
+            ? parsePageSales(await botApiService.getPageSales(jobId, query))
+            : parseAllSales(await botApiService.getAllSales(query));
+
     async function load(): Promise<void> {
         const mine = ++reading;
         try {
-            const parsed = parsePageSales(await botApiService.getPageSales(jobId, ask()));
+            const parsed = await read(ask());
             if (mine !== reading) return;
             if (parsed) sales = parsed;
             failed = !parsed;
@@ -81,7 +88,7 @@
         await load();
         if (gone || !sales?.refundsReported) return;
         try {
-            const answer = (await botApiService.checkPageRefunds(jobId)) as
+            const answer = (await (jobId ? botApiService.checkPageRefunds(jobId) : botApiService.checkAllRefunds())) as
                 | { refunded?: unknown; unread?: unknown }
                 | undefined;
             const changed = [answer?.refunded, answer?.unread].some((ids) => Array.isArray(ids) && ids.length > 0);
@@ -146,9 +153,9 @@
         justSent = justSent;
     }
 
-    const stop = () => change(() => botApiService.stopAppPage(jobId));
+    const stop = () => change(async () => jobId && (await botApiService.stopAppPage(jobId)));
     const soldOut = (itemId: string, value: boolean) =>
-        change(() => botApiService.markItemSoldOut(jobId, itemId, value));
+        change(async () => jobId && (await botApiService.markItemSoldOut(jobId, itemId, value)));
 
     /** Adds the orders before the oldest shown, to the real or the test list */
     async function earlier(kind: "live" | "test") {
@@ -157,7 +164,7 @@
         busy = true;
         const mine = reading;
         try {
-            const parsed = parsePageSales(await botApiService.getPageSales(jobId, { ...ask(), kind, before }));
+            const parsed = await read({ ...ask(), kind, before });
             // The list was read afresh meanwhile: these no longer continue it
             if (mine !== reading || !sales) return;
             if (!parsed) throw new Error("The earlier sales could not be read");
@@ -261,7 +268,7 @@
         if (exporting || !sales) return;
         exporting = true;
         try {
-            const all = parsePageSales(await botApiService.getPageSales(jobId, { all: true }));
+            const all = await read({ all: true });
             if (!all) throw new Error("The sales could not be read");
             const head = [
                 words.csvOrder(),
@@ -279,7 +286,7 @@
                 numberOf(sale),
                 new Date(sale.at).toLocaleString($locale),
                 sale.buyer?.name ?? "",
-                (sale.lines ?? []).map((line) => `${line.qty} x ${line.name}`).join("; ") || all.title,
+                (sale.lines ?? []).map((line) => `${line.qty} x ${line.name}`).join("; ") || (sale.page ?? all.title),
                 sale.amount,
                 sale.currency,
                 stateWord(sale),
@@ -292,7 +299,8 @@
                 ...all.live.orders.map((sale) => row(sale, false)),
                 ...all.test.orders.map((sale) => row(sale, true)),
             ];
-            saveFile(`${words.title()} - ${all.title} - ${new Date().toISOString().slice(0, 10)}.csv`, csvOf(rows));
+            const named = [words.title(), ...(all.title ? [all.title] : []), new Date().toISOString().slice(0, 10)];
+            saveFile(`${named.join(" - ")}.csv`, csvOf(rows));
         } catch (error) {
             console.warn("Could not export the sales", error);
             warningMessageStore.addWarningMessage(words.exportFailed());
@@ -366,7 +374,7 @@
             <button
                 type="button"
                 class="sl-round"
-                aria-label={text.backToApps()}
+                aria-label={jobId ? text.backToApps() : $LL.chat.brick.bricks()}
                 data-testid="salesBack"
                 on:click={() => (chosen ? (chosen = undefined) : onBack())}
                 ><span class="sl-backmark"><IconChevronLeft font-size="20" /></span></button
@@ -376,7 +384,7 @@
         {/if}
         <div class="sl-tx">
             <h2>{words.title()}</h2>
-            {#if !narrow && sales}<span class="sl-m"><bdi>{sales.title}</bdi></span>{/if}
+            {#if !narrow && sales?.title}<span class="sl-m"><bdi>{sales.title}</bdi></span>{/if}
         </div>
         {#if narrow}
             <button
@@ -548,23 +556,25 @@
                         {/each}
                     {/if}
 
-                    <div class="sl-card sl-line" data-testid="salesPage">
-                        <span class="sl-tx">
-                            <span class="sl-t"><bdi>{sales.title}</bdi></span>
-                            <span class="sl-m"
-                                >{sales.active
-                                    ? sales.takesPayments
-                                        ? words.takingPayments()
-                                        : words.notTaking()
-                                    : words.stopped()}</span
-                            >
-                        </span>
-                        {#if sales.active}
-                            <PageButton tall disabled={busy} testId="salesStop" on:click={() => void stop()}
-                                >{text.pages.stop()}</PageButton
-                            >
-                        {/if}
-                    </div>
+                    {#if jobId}
+                        <div class="sl-card sl-line" data-testid="salesPage">
+                            <span class="sl-tx">
+                                <span class="sl-t"><bdi>{sales.title}</bdi></span>
+                                <span class="sl-m"
+                                    >{sales.active
+                                        ? sales.takesPayments
+                                            ? words.takingPayments()
+                                            : words.notTaking()
+                                        : words.stopped()}</span
+                                >
+                            </span>
+                            {#if sales.active}
+                                <PageButton tall disabled={busy} testId="salesStop" on:click={() => void stop()}
+                                    >{text.pages.stop()}</PageButton
+                                >
+                            {/if}
+                        </div>
+                    {/if}
                     <p class="sl-m" data-testid="salesFoot">
                         {words.footer()}
                         {#if !sales.refundsReported}<span data-testid="salesNoRefunds">{words.noRefunds()}</span>{/if}
@@ -592,6 +602,9 @@
                                           when: fullTime(detail.at),
                                       })}</span
                             >
+                            {#if detail.page}
+                                <span class="sl-m" data-testid="saleFrom"><bdi>{detail.page}</bdi></span>
+                            {/if}
                         </span>
                     </div>
                     <div class="sl-lines">
@@ -682,7 +695,7 @@
         <p class="sl-m">
             {!sheet.sale.app
                 ? words.refundNotShownGone()
-                : sales?.refundsReported
+                : sheet.sale.reported ?? sales?.refundsReported
                 ? words.refundShows({ app: sheet.sale.app })
                 : words.refundNotShown({ app: sheet.sale.app })}
         </p>

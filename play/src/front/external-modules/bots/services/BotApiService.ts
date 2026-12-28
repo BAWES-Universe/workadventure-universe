@@ -43,6 +43,25 @@ interface AuthError extends Error {
     status?: number;
 }
 
+/** What a list of sales is asked for with. */
+export interface SalesQuery {
+    filter?: "all" | "tosend" | "sent" | "refunded";
+    q?: string;
+    today?: string;
+    week?: string;
+    kind?: "live" | "test";
+    before?: string;
+    all?: boolean;
+}
+
+function salesQuery(ask: SalesQuery): string {
+    const entries: [string, string][] = [];
+    for (const [key, value] of Object.entries(ask)) {
+        if (value) entries.push([key, value === true ? "1" : value]);
+    }
+    return entries.length > 0 ? `?${new URLSearchParams(entries).toString()}` : "";
+}
+
 const SESSION_KEY = "orbit_admin_session_v2";
 const SESSION_EXPIRES_KEY = "orbit_admin_session_v2_expires";
 const OPAQUE_SESSION_PATTERN = /^orb_sess_v2_[0-9a-f]{64}$/;
@@ -1680,28 +1699,27 @@ export class BotApiService {
         return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}`, { method: "DELETE" });
     }
 
+    /** Whether the person has the "Sales" row, and how many orders wait to be sent. */
+    async getSalesSummary(): Promise<unknown> {
+        return await this.appsCall("/api/me/apps/sales?summary=1");
+    }
+
+    /** Everything the person sold, from all their pages; asked for like one page's sales. */
+    async getAllSales(ask: SalesQuery = {}): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/sales${salesQuery(ask)}`);
+    }
+
+    /** A look for refunds among everything the person sold. */
+    async checkAllRefunds(): Promise<unknown> {
+        return await this.appsCall("/api/me/apps/sales", { method: "POST" });
+    }
+
     /**
      * What one of the person's pages sold, as asked: a filter, words to find, the start of their day and week (for the
      * totals), the ones `before` what was shown, or everything at once for an export.
      */
-    async getPageSales(
-        jobId: string,
-        ask: {
-            filter?: "all" | "tosend" | "sent" | "refunded";
-            q?: string;
-            today?: string;
-            week?: string;
-            kind?: "live" | "test";
-            before?: string;
-            all?: boolean;
-        } = {}
-    ): Promise<unknown> {
-        const entries: [string, string][] = [];
-        for (const [key, value] of Object.entries(ask)) {
-            if (value) entries.push([key, value === true ? "1" : value]);
-        }
-        const query = entries.length > 0 ? `?${new URLSearchParams(entries).toString()}` : "";
-        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}/sales${query}`);
+    async getPageSales(jobId: string, ask: SalesQuery = {}): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}/sales${salesQuery(ask)}`);
     }
 
     /** Asks the page's payment service whether its newest paid sales were refunded. */

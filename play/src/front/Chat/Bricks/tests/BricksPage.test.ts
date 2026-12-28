@@ -31,6 +31,8 @@ const game = vi.hoisted(() => ({
     getAllBrickItems: vi.fn<() => Promise<unknown>>(),
     tapBrickItem: vi.fn<(brickId: string, itemId: string, action: string) => Promise<unknown>>(),
     getMyApps: vi.fn<() => Promise<unknown>>(),
+    getSalesSummary: vi.fn<() => Promise<unknown>>(),
+    getAllSales: vi.fn<() => Promise<unknown>>(),
     getMyAppUniverses: vi.fn<() => Promise<unknown>>(),
     openModal: vi.fn<(component: unknown) => void>(),
     getBot: vi.fn<(brickId: string) => Promise<unknown>>(),
@@ -106,6 +108,9 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         getBrickFiles: () => Promise.resolve({}),
         getMyUsage: game.getMyUsage,
         getMyApps: game.getMyApps,
+        getSalesSummary: game.getSalesSummary,
+        getAllSales: game.getAllSales,
+        checkAllRefunds: () => Promise.resolve({ refunded: [] }),
         getMyAppUniverses: game.getMyAppUniverses,
         // The page reads a Brick's computer once its page is open: nothing to show here
         getBrickComputer: () => Promise.resolve(undefined),
@@ -293,6 +298,7 @@ describe("the Bricks page (#1995)", () => {
         forgetMyUsage();
         forgetMyApps();
         game.getMyApps.mockResolvedValue({ apps: [], bricks: [] });
+        game.getSalesSummary.mockResolvedValue({ sells: false, toSend: 0 });
         game.getAllBrickItems.mockResolvedValue({ items: [] });
         game.tapBrickItem.mockResolvedValue({});
         game.getMyAppUniverses.mockResolvedValue({ universes: [] });
@@ -1677,6 +1683,67 @@ describe("the Bricks page (#1995)", () => {
             await settle();
             expect(byId("appsPage")).toBeNull();
             expect(rows()).toHaveLength(2);
+        });
+    });
+
+    describe("the Sales row (mock five-screens, 5)", () => {
+        const sale = {
+            id: "o1",
+            state: "paid",
+            sent: false,
+            amount: "4.500",
+            currency: "KWD",
+            at: "2026-12-20T09:00:00.000Z",
+            note: null,
+            contact: null,
+            number: 1001,
+            ref: "pay_1",
+            app: "ExamplePay",
+            buyer: null,
+            page: "Candle stall",
+            reported: true,
+        };
+        const under = () =>
+            [...target.querySelectorAll<HTMLElement>(".bk-use > div")].map((one) => one.dataset.testid);
+
+        it("is not there for someone who never sold", async () => {
+            await open();
+            expect(under()).toEqual(["bricksGoalsRow", "bricksAppsRow", "bricksUsageRow"]);
+        });
+
+        it("sits between Apps and Usage for a seller, says how many wait, and nothing when none do", async () => {
+            game.getSalesSummary.mockResolvedValue({ sells: true, toSend: 2 });
+            await open();
+            expect(under()).toEqual(["bricksGoalsRow", "bricksAppsRow", "bricksSalesRow", "bricksUsageRow"]);
+            expect(byId("bricksSalesRow")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Sales 2 to send");
+        });
+
+        it("says only Sales when nothing waits", async () => {
+            game.getSalesSummary.mockResolvedValue({ sells: true, toSend: 0 });
+            await open();
+            expect(byId("bricksSalesRow")?.textContent?.replace(/\s+/g, " ").trim()).toBe("Sales");
+        });
+
+        it("opens everything sold, from all pages, each sale with its page's name", async () => {
+            game.getSalesSummary.mockResolvedValue({ sells: true, toSend: 1 });
+            game.getAllSales.mockResolvedValue({
+                live: { orders: [sale], next: null },
+                test: { orders: [], next: null },
+                refundsReported: true,
+                stats: null,
+            });
+            await open();
+            byId("bricksSalesRow")?.querySelector<HTMLElement>("button")?.click();
+            await settle();
+            const panel = document.querySelector<HTMLElement>('[data-testid="pageSales"]');
+            expect(game.getAllSales).toHaveBeenCalled();
+            expect(panel?.querySelector('[data-testid="saleFrom"]')?.textContent?.trim()).toBe("Candle stall");
+            // No one page's own controls: nothing to stop or mark sold out here
+            expect(panel?.querySelector('[data-testid="salesPage"]')).toBeNull();
+            panel?.querySelector<HTMLElement>('[data-testid="salesClose"]')?.click();
+            await settle();
+            expect(document.querySelector('[data-testid="pageSales"]')).toBeNull();
+            expect(game.getSalesSummary).toHaveBeenCalledTimes(2);
         });
     });
 
