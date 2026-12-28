@@ -550,6 +550,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         makeCopy: "Een kopie maken",
         makeCopyHelp: "Wordt als je eigen kopie bewaard",
         makeCopyFailed: "Er kon geen kopie worden gemaakt. Probeer het opnieuw.",
+        downloadPageHelp: "Werkt buiten Universe. Sommige dingen werken dan misschien niet.",
         code: "Code",
         preview: "Voorbeeld",
         versionRow: "Versie {version}",

@@ -2804,6 +2804,7 @@ const chat: BaseTranslation = {
         makeCopy: "Make a copy",
         makeCopyHelp: "Saved as your own",
         makeCopyFailed: "Could not make a copy. Try again.",
+        downloadPageHelp: "Runs outside Universe. Some things may not work.",
         code: "Code",
         preview: "Preview",
         versionRow: "Version {version}",

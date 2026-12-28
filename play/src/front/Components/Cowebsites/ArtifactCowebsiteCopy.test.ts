@@ -13,6 +13,11 @@ const api = vi.hoisted(() => ({
     copyArtifact: vi.fn(),
 }));
 const openArtifactFromCard = vi.hoisted(() => vi.fn());
+const saveFile = vi.hoisted(() => vi.fn());
+vi.mock("../../Artifacts/artifactDownload", async (importOriginal) => {
+    const original = await importOriginal<Record<string, unknown>>();
+    return { ...original, saveFile };
+});
 vi.mock("../../Stores/CoWebsiteStore", async (importOriginal) => {
     const original = await importOriginal<Record<string, unknown>>();
     const { writable } = await import("svelte/store");
@@ -52,12 +57,12 @@ import { coWebsites, openHereFloatsStore } from "../../Stores/CoWebsiteStore";
 import { SimpleCoWebsite } from "../../WebRtc/CoWebsite/SimpleCoWebsite";
 import ArtifactCowebsiteComponent from "./ArtifactCowebsiteComponent.svelte";
 
-function opened(copy: boolean, owner = false) {
+function opened(copy: boolean, owner = false, kind = "markdown") {
     return {
         artifact: {
             id: "d1",
             title: "Quests board",
-            kind: "markdown",
+            kind,
             makerName: "Scout",
             version: 2,
             openScope: "chat",
@@ -85,14 +90,14 @@ const settle = async () => {
     await tick();
 };
 
-const open = async (copy: boolean, owner = false) => {
-    api.fetchArtifact.mockResolvedValue(opened(copy, owner));
+const open = async (copy: boolean, owner = false, kind = "markdown") => {
+    api.fetchArtifact.mockResolvedValue(opened(copy, owner, kind));
     api.fetchArtifactCode.mockResolvedValue({ version: { number: 2 }, content: "# Quests" });
     const cowebsite = {
         artifactId: "d1",
         chat: undefined,
         version: writable<number | undefined>(undefined),
-        summary: writable({ title: "Quests board", kind: "markdown", makerName: "Scout" }),
+        summary: writable({ title: "Quests board", kind, makerName: "Scout" }),
     };
     const target = document.createElement("div");
     document.body.appendChild(target);
@@ -251,6 +256,40 @@ describe("Make a copy in the artifact window's More list", () => {
         await settle();
         expect(byId(target, "artifactMoreMenu")).toBeNull();
         expect(byId(target, "artifactDownloadMenu")).not.toBeNull();
+        view.$destroy();
+    });
+
+    it.each(["app", "page"])(
+        "downloads a %s as an HTML file from More, saying it runs outside Universe",
+        async (kind) => {
+            const { target, view } = await open(true, false, kind);
+            byId(target, "artifactMore")?.click();
+            await settle();
+            expect(byId(target, "artifactDownload")?.textContent).toContain("Quests board.html");
+            expect(byId(target, "artifactDownload")?.textContent).toContain("Some things may not work");
+            api.fetchArtifactCode.mockResolvedValue({ version: { number: 2 }, content: "<h1>مهام</h1>" });
+            byId(target, "artifactDownload")?.click();
+            await vi.waitFor(() => expect(saveFile).toHaveBeenCalledOnce());
+            const [blob, name] = saveFile.mock.calls[0] as [Blob, string];
+            expect(name).toBe("Quests board.html");
+            expect(blob.type).toBe("text/html;charset=utf-8");
+            // The text and three bytes more: the mark that makes a browser read it as UTF-8 from the disk
+            expect(blob.size).toBe(new TextEncoder().encode("<h1>مهام</h1>").length + 3);
+            expect(byId(target, "artifactMoreMenu")).toBeNull();
+            view.$destroy();
+        }
+    );
+
+    it("says so when a page's file could not be made", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const { target, view } = await open(true, false, "app");
+        byId(target, "artifactMore")?.click();
+        await settle();
+        api.fetchArtifactCode.mockRejectedValueOnce(new Error("offline"));
+        byId(target, "artifactDownload")?.click();
+        await settle();
+        expect(byId(target, "artifactDownloadNote")?.textContent).toContain("Could not make");
+        expect(saveFile).not.toHaveBeenCalled();
         view.$destroy();
     });
 });

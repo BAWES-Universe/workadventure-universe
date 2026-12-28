@@ -603,6 +603,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         makeCopy: "コピーを作成",
         makeCopyHelp: "自分のコピーとして保存されます",
         makeCopyFailed: "コピーを作成できませんでした。もう一度お試しください。",
+        downloadPageHelp: "Universe の外で動きます。一部の機能は使えないことがあります。",
         code: "コード",
         preview: "プレビュー",
         versionRow: "バージョン{version}",

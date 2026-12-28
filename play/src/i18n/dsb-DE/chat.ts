@@ -464,6 +464,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         makeCopy: "Kopiju napóraś",
         makeCopyHelp: "Składujo se ako swójska",
         makeCopyFailed: "Kopija njejo se dała napóraś. Wopytaj hyšći raz.",
+        downloadPageHelp: "Běžy zwenka Universe. Někotare wěcy njebudu snaź funkcioněrowaś.",
         code: "Kod",
         preview: "Pśeglěd",
         versionRow: "Wersija {version}",

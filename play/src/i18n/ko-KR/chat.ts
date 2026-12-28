@@ -778,6 +778,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         makeCopy: "사본 만들기",
         makeCopyHelp: "내 사본으로 저장됩니다",
         makeCopyFailed: "사본을 만들지 못했습니다. 다시 시도하세요.",
+        downloadPageHelp: "Universe 밖에서 실행됩니다. 일부 기능은 작동하지 않을 수 있습니다.",
         code: "코드",
         preview: "미리보기",
         versionRow: "버전 {version}",

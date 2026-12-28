@@ -48,6 +48,7 @@
     import {
         fileNameOf,
         markdownFile,
+        pageFile,
         markdownTables,
         saveFile,
         spreadsheetFile,
@@ -987,6 +988,29 @@
      * Opens "Send to…" for the version on show: its file is made from that version's text (an older one is named as such), and
      * a link goes with the document's own link setting.
      */
+    /** A page or an app: the code of the version on show, read now if Code has not already. */
+    async function downloadPage() {
+        moreButton?.focus();
+        moreOpen = false;
+        if (!opened || downloading || (kind !== "page" && kind !== "app")) return;
+        const number = opened.version.number;
+        const name = fileNameOf(title ?? "", "html", isLatest ? undefined : number);
+        const held = text?.number === number ? text.content : undefined;
+        downloading = true;
+        try {
+            const content = held ?? (await fetchArtifactCode(id, number, actualCowebsite.chat)).content;
+            if (destroyed) return;
+            saveFile(pageFile(content), name);
+            showDownloadNote("saved", name);
+        } catch (error) {
+            console.warn("Could not make an artifact's file", error);
+            if (!destroyed) showDownloadNote("failed");
+        } finally {
+            // eslint-disable-next-line require-atomic-updates -- Nothing else sets it while this one holds it.
+            downloading = false;
+        }
+    }
+
     function sendToOthers() {
         if (!text || !opened || kind !== "markdown" || !canSendTo) return;
         const source = text.content;
@@ -1998,6 +2022,21 @@
                     <span class="menu-text">
                         <b>{$LL.chat.artifacts.download()}</b>
                         <small>{fileNameOf(title ?? "", "md", isLatest ? undefined : opened.version.number)}</small>
+                    </span>
+                </button>
+            {:else if kind === "page" || kind === "app"}
+                <button
+                    type="button"
+                    class="menu-row"
+                    disabled={downloading}
+                    data-testid="artifactDownload"
+                    on:click={downloadPage}
+                >
+                    <IconDownload font-size="20" />
+                    <span>
+                        <b>{$LL.chat.artifacts.download()}</b>
+                        <small>{fileNameOf(title ?? "", "html", isLatest ? undefined : opened.version.number)}</small>
+                        <small>{$LL.chat.artifacts.downloadPageHelp()}</small>
                     </span>
                 </button>
             {/if}
