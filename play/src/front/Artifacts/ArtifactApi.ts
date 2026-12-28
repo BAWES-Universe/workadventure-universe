@@ -30,6 +30,8 @@ export interface ArtifactVersionInfo {
     urlLifeMs?: number;
     /** The page has songs, pictures or videos beside it, which it may fetch from that address at any moment. */
     urlHasMedia?: boolean;
+    /** The same files, wherever the address is: a downloaded copy of the page does not have them. */
+    hasMedia?: boolean;
 }
 
 /** The version the owner published: people who open the artifact only by its link see this one. */

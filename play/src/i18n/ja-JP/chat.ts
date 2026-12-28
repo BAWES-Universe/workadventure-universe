@@ -604,6 +604,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         makeCopyHelp: "自分のコピーとして保存されます",
         makeCopyFailed: "コピーを作成できませんでした。もう一度お試しください。",
         downloadPageHelp: "Universe の外で動きます。一部の機能は使えないことがあります。",
+        downloadPageMediaHelp: "画像、曲、動画は含まれません。一部が動かないことがあります。",
+        copySavedInYours: "コピーを「あなたのアーティファクト」に保存しました",
         code: "コード",
         preview: "プレビュー",
         versionRow: "バージョン{version}",

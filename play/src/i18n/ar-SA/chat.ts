@@ -1276,6 +1276,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         makeCopyHelp: "تُحفظ كنسخة خاصة بك",
         makeCopyFailed: "تعذّر إنشاء النسخة. حاول مرة أخرى.",
         downloadPageHelp: "تعمل خارج Universe. قد لا تعمل بعض الأشياء.",
+        downloadPageMediaHelp: "الصور والأغاني ومقاطع الفيديو غير مضمّنة. قد لا تعمل بعض الأجزاء.",
+        copySavedInYours: "حُفظت النسخة في أعمالك",
         code: "الكود",
         preview: "معاينة",
         versionRow: "النسخة {version}",

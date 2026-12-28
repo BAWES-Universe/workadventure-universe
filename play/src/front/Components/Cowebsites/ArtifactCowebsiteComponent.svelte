@@ -43,6 +43,7 @@
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { askOpenHereForRoom, openHereSheetStore } from "../../Stores/OpenHereSheetStore";
     import { openHereCoveredStore, openHereTuckedStore } from "../../Stores/SideWindowInFrontStore";
+    import { copySeen, tellCopySaved } from "../../Stores/SavedCopyStore";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
     import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
     import {
@@ -355,6 +356,8 @@
     onDestroy(() => {
         payments.destroy();
         destroyed = true;
+        // Offered in this window and not taken: the offer outlives the window
+        if (madeCopy) tellCopySaved(madeCopy);
         if (copiedTimer) clearTimeout(copiedTimer);
         if (flashTimer) clearTimeout(flashTimer);
         if (toastTimer) clearTimeout(toastTimer);
@@ -939,10 +942,16 @@
         openArtifactFromCard(card, undefined);
     }
 
+    function dismissMadeCopy() {
+        if (madeCopy) copySeen(madeCopy.id);
+        madeCopy = undefined;
+    }
+
     function openMadeCopy() {
         const card = madeCopy;
         madeCopy = undefined;
         if (!card) return;
+        copySeen(card.id);
         openCopy(card).catch((error) => console.warn("Could not open the copy", error));
     }
 
@@ -960,8 +969,6 @@
         madeCopy = undefined;
         try {
             const copy = await copyArtifact(id, number, actualCowebsite.chat);
-            if (destroyed) return;
-            moreOpen = false;
             const card: ArtifactCard = {
                 id: copy.id,
                 title: copy.title,
@@ -969,9 +976,17 @@
                 kind: artifactKindOf(copy.kind),
                 maker: copy.makerName,
             };
+            // The window was closed meanwhile: one quiet line says where the copy is
+            if (destroyed) {
+                tellCopySaved(card);
+                return;
+            }
+            moreOpen = false;
             // Opening it would take the screen from whatever they went on to
-            if (inFront()) await openCopy(card);
-            else madeCopy = card;
+            if (inFront()) {
+                copySeen(card.id);
+                await openCopy(card);
+            } else madeCopy = card;
         } catch (error) {
             console.warn("Could not copy an artifact", error);
             if (destroyed) return;
@@ -2036,7 +2051,11 @@
                     <span class="menu-text">
                         <b>{$LL.chat.artifacts.download()}</b>
                         <small>{fileNameOf(title ?? "", "html", isLatest ? undefined : opened.version.number)}</small>
-                        <small>{$LL.chat.artifacts.downloadPageHelp()}</small>
+                        <small
+                            >{opened.version.hasMedia
+                                ? $LL.chat.artifacts.downloadPageMediaHelp()
+                                : $LL.chat.artifacts.downloadPageHelp()}</small
+                        >
                     </span>
                 </button>
             {/if}
@@ -2062,7 +2081,7 @@
         <div class="download-note made-copy" role="status" data-testid="artifactCopyReady">
             <span>{$LL.chat.artifacts.makeCopyHelp()}</span>
             <button type="button" data-testid="artifactOpenCopy" on:click={openMadeCopy}>{$LL.cowebsite.open()}</button>
-            <button type="button" aria-label={$LL.cowebsite.close()} on:click={() => (madeCopy = undefined)}>×</button>
+            <button type="button" aria-label={$LL.cowebsite.close()} on:click={dismissMadeCopy}>×</button>
         </div>
     {/if}
 

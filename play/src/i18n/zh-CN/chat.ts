@@ -294,6 +294,8 @@ const chat: DeepPartial<Translation["chat"]> = {
         makeCopyHelp: "保存为你自己的副本",
         makeCopyFailed: "无法创建副本。请重试。",
         downloadPageHelp: "在 Universe 之外运行。部分功能可能无法使用。",
+        downloadPageMediaHelp: "不包含图片、歌曲和视频。部分内容可能无法使用。",
+        copySavedInYours: "副本已保存到你的工件",
         code: "代码",
         preview: "预览",
         versionRow: "版本 {version}",

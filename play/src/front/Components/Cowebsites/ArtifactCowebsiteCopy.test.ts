@@ -1,7 +1,7 @@
 /* eslint-disable no-await-in-loop -- the tests wait for the screen to settle, one step after another */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { writable, type Writable } from "svelte/store";
+import { get, writable, type Writable } from "svelte/store";
 
 vi.hoisted(() => {
     (window as unknown as { env: Record<string, unknown> }).env = {};
@@ -55,9 +55,10 @@ import { setLocale } from "../../../i18n/i18n-svelte";
 import { openHereCoveredStore, openHereTuckedStore } from "../../Stores/SideWindowInFrontStore";
 import { coWebsites, openHereFloatsStore } from "../../Stores/CoWebsiteStore";
 import { SimpleCoWebsite } from "../../WebRtc/CoWebsite/SimpleCoWebsite";
+import { copySeen, savedCopyStore, tellCopySaved } from "../../Stores/SavedCopyStore";
 import ArtifactCowebsiteComponent from "./ArtifactCowebsiteComponent.svelte";
 
-function opened(copy: boolean, owner = false, kind = "markdown") {
+function opened(copy: boolean, owner = false, kind = "markdown", hasMedia = false) {
     return {
         artifact: {
             id: "d1",
@@ -77,6 +78,7 @@ function opened(copy: boolean, owner = false, kind = "markdown") {
             sizeBytes: 10,
             createdAt: "2026-11-11T10:00:00.000Z",
             url: null,
+            hasMedia,
         },
         you: { owner, change: false, manage: false, copy },
     };
@@ -90,8 +92,8 @@ const settle = async () => {
     await tick();
 };
 
-const open = async (copy: boolean, owner = false, kind = "markdown") => {
-    api.fetchArtifact.mockResolvedValue(opened(copy, owner, kind));
+const open = async (copy: boolean, owner = false, kind = "markdown", hasMedia = false) => {
+    api.fetchArtifact.mockResolvedValue(opened(copy, owner, kind, hasMedia));
     api.fetchArtifactCode.mockResolvedValue({ version: { number: 2 }, content: "# Quests" });
     const cowebsite = {
         artifactId: "d1",
@@ -199,6 +201,59 @@ describe("Make a copy in the artifact window's More list", () => {
         await vi.waitFor(() => expect(openArtifactFromCard).toHaveBeenCalledOnce());
         await settle();
         expect(byId(target, "artifactCopyReady")).toBeNull();
+        view.$destroy();
+    });
+
+    it("says where the copy is, once, when the window was closed before it was ready", async () => {
+        let answer: (copy: Record<string, unknown>) => void = () => undefined;
+        api.copyArtifact.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        const { target, view } = await open(true);
+        byId(target, "artifactMore")?.click();
+        await settle();
+        byId(target, "artifactMakeCopy")?.click();
+        view.$destroy();
+        answer({ id: "closed-1", title: "Quests board", version: 1, kind: "markdown", makerName: "Scout" });
+        await settle();
+        expect(openArtifactFromCard).not.toHaveBeenCalled();
+        expect(get(savedCopyStore)?.id).toBe("closed-1");
+
+        copySeen("closed-1");
+        tellCopySaved({ id: "closed-1", title: "Quests board", version: 1, kind: "markdown", maker: "Scout" });
+        expect(get(savedCopyStore)).toBeUndefined();
+    });
+
+    it("keeps offering a waiting copy when its window is closed without opening it", async () => {
+        let answer: (copy: Record<string, unknown>) => void = () => undefined;
+        api.copyArtifact.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        const { target, view } = await open(true);
+        byId(target, "artifactMore")?.click();
+        await settle();
+        byId(target, "artifactMakeCopy")?.click();
+        view.$set({ visible: false });
+        await settle();
+        answer({ id: "closed-2", title: "Quests board", version: 1, kind: "markdown", makerName: "Scout" });
+        await settle();
+        expect(get(savedCopyStore)).toBeUndefined();
+        view.$destroy();
+        expect(get(savedCopyStore)?.id).toBe("closed-2");
+        savedCopyStore.set(undefined);
+    });
+
+    it("says images, songs and videos are left out only when the page has them beside it", async () => {
+        const { target, view } = await open(true, false, "app", true);
+        byId(target, "artifactMore")?.click();
+        await settle();
+        expect(byId(target, "artifactDownload")?.textContent).toContain("Images, songs and videos aren't included");
         view.$destroy();
     });
 

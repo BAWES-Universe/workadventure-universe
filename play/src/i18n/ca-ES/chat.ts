@@ -314,6 +314,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         makeCopyHelp: "Es desa com a teva",
         makeCopyFailed: "No s'ha pogut fer la còpia. Torna-ho a provar.",
         downloadPageHelp: "Funciona fora d'Universe. Pot ser que algunes coses no funcionin.",
+        downloadPageMediaHelp:
+            "Les imatges, les cançons i els vídeos no s'inclouen. Pot ser que algunes parts no funcionin.",
+        copySavedInYours: "Còpia desada a Els teus artefactes",
         code: "Codi",
         preview: "Previsualització",
         versionRow: "Versió {version}",

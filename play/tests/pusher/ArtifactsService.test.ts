@@ -322,6 +322,18 @@ describe("ArtifactsService", () => {
                 () => NOW
             );
 
+        it("says files sit beside the page, when it is opened and when it is restored, without listing them", async () => {
+            for (const media of [[], [song]]) {
+                const service = serviceAnswering(openedPrivately({ media }));
+                // eslint-disable-next-line no-await-in-loop -- One case after the other
+                for (const answer of await Promise.all([service.open(ID, viewer), service.restore(ID, 1, viewer)])) {
+                    expect(answer.version.hasMedia).toBe(media.length ? true : undefined);
+                    expect(answer.version).not.toHaveProperty("media");
+                    expect(answer.version).not.toHaveProperty("urlExpiresAt");
+                }
+            }
+        });
+
         it("tells its owner how long the address of this one opening goes on working, as a length of time", async () => {
             const answer = await serviceAnswering(openedPrivately({ media: [] })).open(ID, viewer);
             expect(answer.artifact.openScope).toBe("me");
