@@ -2954,6 +2954,10 @@
         opacity: 0.4;
         cursor: default;
     }
+    /* A long line of help takes its room from the text, never from the row's icon */
+    .menu-row > :global(svg) {
+        flex: none;
+    }
     .menu-row:hover {
         background: rgba(255, 255, 255, 0.08);
     }

@@ -19,7 +19,7 @@
         class="pointer-events-none fixed inset-x-0 top-[calc(12px+env(safe-area-inset-top))] z-[2100] flex justify-center md:top-[88px]"
     >
         <div
-            class="u-surface pointer-events-auto box-border flex min-w-0 max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-full py-1 pe-1 ps-3 text-sm font-semibold text-white"
+            class="saved-copy u-surface pointer-events-auto box-border flex min-w-0 max-w-[calc(100vw-1.5rem)] items-center gap-2 rounded-full py-1 pe-1 ps-3 text-sm font-semibold text-white"
             role="status"
             aria-live="polite"
             transition:fly={{ y: -12, duration: 180 }}
@@ -43,3 +43,13 @@
         </div>
     </div>
 {/if}
+
+<style>
+    .saved-copy {
+        font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    }
+    .saved-copy button {
+        font-family: inherit;
+        cursor: pointer;
+    }
+</style>
