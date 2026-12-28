@@ -165,7 +165,7 @@ describe("ExpressButton", () => {
         expect(options()).toEqual({});
     });
 
-    it("keeps another universe's favourite for there, and drops one that was removed", async () => {
+    it("shows the usual emoji for another universe's favourite, and drops one that was removed", async () => {
         const universe = (universeId: string, id: string) => ({
             universeId,
             universeName: universeId,
@@ -186,8 +186,8 @@ describe("ExpressButton", () => {
         universeEmojis.set(universe("u2", "k2"));
         await settle();
         expect(target.querySelector('img[src="blob:k2"]')).toBeNull();
-        expect(slot()?.textContent).toContain(":karak:");
-        expect(slot()?.disabled).toBe(true);
+        expect(slot()?.textContent).toContain("👍");
+        expect(slot()?.textContent).not.toContain(":karak:");
 
         // Back in the first universe the choice is still there
         universeEmojis.set(universe("u1", "k1"));

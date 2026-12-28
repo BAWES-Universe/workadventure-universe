@@ -4,14 +4,13 @@
     import { hideActionBarStoreBecauseOfChatBar } from "../../../Chat/ChatSidebarWidthStore";
     import { highlightFullScreen } from "../../../Stores/ActionsCamStore";
     import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
-    import { emoteDataStore, emotePlayedStore } from "../../../Stores/EmoteStore";
+    import { emotePlayedStore, shownEmoteStore } from "../../../Stores/EmoteStore";
     import { expressTrayStore } from "../../../Stores/ExpressStore";
     import { connectionManager } from "../../../Connection/ConnectionManager";
     import { longpress } from "../../../Utils/longpress";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import LL from "../../../../i18n/i18n-svelte";
     import EmojiGlyph from "../../EmojiPicker/EmojiGlyph.svelte";
-    import { favouriteIsHere, universeEmojis } from "../../EmojiPicker/customEmoji";
     import type { ExpressSent } from "./ExpressTray.svelte";
     import ExpressTray from "./ExpressTray.svelte";
 
@@ -32,10 +31,8 @@
     $: if (!visible && $expressTrayStore !== "closed") {
         queueMicrotask(() => expressTrayStore.close());
     }
-    $: face = $emoteDataStore.get(1);
-    $: faceEmoji = face?.emoji ?? "👍";
-    $: faceElsewhere = face !== undefined && !favouriteIsHere(face, $universeEmojis);
-    $: emotes = [...$emoteDataStore.entries()].sort(([a], [b]) => a - b);
+    $: faceEmoji = $shownEmoteStore.get(1)?.emoji ?? "👍";
+    $: emotes = [...$shownEmoteStore.entries()].sort(([a], [b]) => a - b);
 
     // Shortcut card: on devices with a mouse, after a short hover (or keyboard focus), while the tray is closed.
     const finePointer = typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches;
@@ -165,10 +162,7 @@
                     <span class="flex gap-2">
                         {#each emotes as [index, emote] (index)}
                             <span class="relative text-lg leading-none"
-                                ><EmojiGlyph
-                                    value={emote.emoji}
-                                    asName={!favouriteIsHere(emote, $universeEmojis)}
-                                /><kbd class="express-hint-digit">{index}</kbd></span
+                                ><EmojiGlyph value={emote.emoji} /><kbd class="express-hint-digit">{index}</kbd></span
                             >
                         {/each}
                     </span>
@@ -206,7 +200,7 @@
         >
             <span class="express-halo" aria-hidden="true" />
             <span class="express-face text-[1.9rem] leading-none" aria-hidden="true"
-                ><EmojiGlyph value={faceEmoji} asName={faceElsewhere} /></span
+                ><EmojiGlyph value={faceEmoji} /></span
             >
             <span class="express-close" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"

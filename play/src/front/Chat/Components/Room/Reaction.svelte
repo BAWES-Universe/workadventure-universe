@@ -3,13 +3,16 @@
     import type { ChatMessageReaction } from "../../Connection/ChatConnection";
     import LL from "../../../../i18n/i18n-svelte";
     import { customEmojiName, sharedEmoji } from "../../../../common/CustomEmoji";
-    import { emojiIsFromHere, universeEmojis } from "../../../Components/EmojiPicker/customEmoji";
+    import { emojiIsFromHere, universeEmojis, universeEmojisByName } from "../../../Components/EmojiPicker/customEmoji";
     import EmojiGlyph from "../../../Components/EmojiPicker/EmojiGlyph.svelte";
     import { LONG_PRESS_MS } from "./MessageActions/messageGestures";
 
     export let reaction: ChatMessageReaction;
 
-    const dispatch = createEventDispatcher<{ showWho: { text: string; chip: HTMLElement } }>();
+    const dispatch = createEventDispatcher<{
+        showWho: { text: string; chip: HTMLElement; picture?: string; whileHovered: boolean };
+        hideWho: void;
+    }>();
 
     // The message swaps in a fresh reaction object when the reactions change: follow the current one.
     $: ({ reacted, key, users } = reaction);
@@ -43,7 +46,10 @@
             .catch((error) => console.warn(error));
     }
 
-    onDestroy(() => release?.());
+    onDestroy(() => {
+        release?.();
+        clearTimeout(holdTimer);
+    });
 
     $: names = Array.from($users.values())
         .map((user) => user.username)
@@ -54,8 +60,14 @@
             ? $LL.chat.messageActions.reactedBy({ emoji: key, names })
             : $LL.chat.messageActions.reactedByName({ emoji: key, names });
 
+    $: name = customEmojiName(key);
+    // The picture the chip is drawn with, for the box that says who reacted
+    $: picture = name ? (elsewhere ? copy : $universeEmojisByName.get(name)?.url) : undefined;
+    // Nobody left on it: its box goes with it
+    $: if ($users.size === 0) dispatch("hideWho");
+
     // Holding a chip on a phone shows who reacted (the reactions bar draws it, outside its scrolling row); a mouse
-    // gets the same text as a tooltip.
+    // gets it by resting on the chip. A tooltip holds only text, so it is left to emojis that are characters.
     let chip: HTMLButtonElement;
     let holdTimer: ReturnType<typeof setTimeout> | undefined;
     let held = false;
@@ -66,8 +78,24 @@
         clearTimeout(holdTimer);
         holdTimer = setTimeout(() => {
             held = true;
-            dispatch("showWho", { text: whoReacted, chip });
+            dispatch("showWho", { text: whoReacted, chip, picture, whileHovered: false });
         }, LONG_PRESS_MS);
+    }
+
+    const HOVER_MS = 300;
+
+    function onPointerEnter(event: PointerEvent) {
+        if (event.pointerType !== "mouse" || !picture) return;
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(() => {
+            dispatch("showWho", { text: whoReacted, chip, picture, whileHovered: true });
+        }, HOVER_MS);
+    }
+
+    function onPointerLeave(event: PointerEvent) {
+        cancelHold();
+        // A finger "leaves" as it lifts, and the box it asked for stays
+        if (event.pointerType === "mouse" && picture) dispatch("hideWho");
     }
 
     function cancelHold() {
@@ -90,11 +118,12 @@
         on:pointerdown|stopPropagation={onPointerDown}
         on:pointerup={cancelHold}
         on:pointercancel={cancelHold}
-        on:pointerleave={cancelHold}
+        on:pointerenter={onPointerEnter}
+        on:pointerleave={onPointerLeave}
         on:contextmenu|preventDefault|stopPropagation
         class="reaction"
         class:reacted={$reacted}
-        title={whoReacted}
+        title={picture ? undefined : whoReacted}
         aria-label={whoReacted}
         aria-pressed={$reacted}
         data-testid={`${key}_reactionButton`}

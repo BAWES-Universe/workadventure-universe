@@ -70,3 +70,33 @@ describe("a reaction with another universe's emoji", () => {
         expect(drawn.picture()).toBeUndefined();
     });
 });
+
+describe("who reacted with a universe's own emoji", () => {
+    const party = { id: "p1", name: "party", url: "blob:party", animated: false, addedByName: null, canRemove: false };
+
+    it("shows its picture to a mouse resting on the chip, and no tooltip of words", async () => {
+        vi.useFakeTimers();
+        universeEmojis.set({ universeId: "here", universeName: "Here", canAdd: false, emojis: [party] });
+        const users = new MapStore<string, { username: string; emoji?: EmojiOrigin }>();
+        users.set("@sara:test", { username: "Sara", emoji: { id: "p1", universeId: "here" } });
+        const reaction = { key: ":party:", users, reacted: readable(false), react: vi.fn() };
+        const target = document.body.appendChild(document.createElement("div"));
+        chip = new Reaction({ target, props: { reaction: reaction as unknown as ChatMessageReaction } });
+        const shown = vi.fn();
+        const hidden = vi.fn();
+        chip.$on("showWho", (event) => shown(event.detail));
+        chip.$on("hideWho", hidden);
+        await tick();
+
+        const button = target.querySelector("button") as HTMLButtonElement;
+        expect(button.getAttribute("title")).toBeNull();
+        const mouse = (type: string) =>
+            button.dispatchEvent(Object.assign(new MouseEvent(type), { pointerType: "mouse" }));
+        mouse("pointerenter");
+        vi.advanceTimersByTime(300);
+        expect(shown).toHaveBeenCalledWith(expect.objectContaining({ picture: "blob:party", whileHovered: true }));
+        mouse("pointerleave");
+        expect(hidden).toHaveBeenCalledOnce();
+        vi.useRealTimers();
+    });
+});

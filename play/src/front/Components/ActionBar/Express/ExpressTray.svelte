@@ -10,6 +10,7 @@
     import type { Action } from "svelte/action";
     import {
         emoteDataStore,
+        shownEmoteStore,
         emoteMenuSubCurrentEmojiSelectedStore,
         displayEmote,
         isEmoteIndex,
@@ -22,7 +23,7 @@
     import LazyEmote, { warmEmojiPicker } from "../../EmoteMenu/LazyEmote.svelte";
     import type { PickedEmoji } from "../../EmojiPicker/emojiData";
     import EmojiGlyph from "../../EmojiPicker/EmojiGlyph.svelte";
-    import { favouriteIsHere, refreshStaleUniverseEmojis, universeEmojis } from "../../EmojiPicker/customEmoji";
+    import { refreshStaleUniverseEmojis } from "../../EmojiPicker/customEmoji";
     import { availabilityStatusStore, requestedStatusStore } from "../../../Stores/MediaStore";
     import { inputFormFocusStore } from "../../../Stores/UserInputStore";
     import { popupJustClosed } from "../../../Phaser/Game/Say/SayManager";
@@ -44,7 +45,7 @@
     $: effectiveType = forcedType ?? chosenType;
     $: remaining = SAY_MAX_LENGTH - text.length;
     $: canSend = text.trim().length > 0;
-    $: emotes = [...$emoteDataStore.entries()].sort(([a], [b]) => a - b);
+    $: emotes = [...$shownEmoteStore.entries()].sort(([a], [b]) => a - b);
     $: phrases = $quickPhrasesStore.map((phrase) =>
         "key" in phrase ? $LL.say.quickPhrases[phrase.key]() : phrase.text
     );
@@ -241,9 +242,7 @@
     }
 
     function playEmote(index: number, emoji: string) {
-        const favourite = $emoteDataStore.get(index);
-        // Another universe's own emoji, or one since removed: it cannot be sent here, only swapped
-        if (!isEmoteIndex(index) || !favourite || !favouriteIsHere(favourite, $universeEmojis)) return;
+        if (!isEmoteIndex(index) || !$emoteDataStore.get(index)) return;
         displayEmote(index, "express_tray");
         vibrate();
         close({ kind: "emote", emoji });
@@ -548,9 +547,8 @@
         {#each emotes as [index, emote], i (index)}
             <button
                 type="button"
-                class="emote-button group relative m-0 flex aspect-square items-center justify-center rounded-xl p-0 disabled:opacity-40"
+                class="emote-button group relative m-0 flex aspect-square items-center justify-center rounded-xl p-0"
                 class:is-picking={pickingSlot === index}
-                disabled={!editing && !favouriteIsHere(emote, $universeEmojis)}
                 style="--i: {i}"
                 aria-label={editing
                     ? $LL.say.express.changeEmote({ emoji: emote.name })
@@ -558,9 +556,7 @@
                 data-testid="express-emote-{index}"
                 on:click={(event) => onEmoteClick(event, index, emote.emoji)}
             >
-                <span class="emote-glyph text-[1.75rem] leading-none"
-                    ><EmojiGlyph value={emote.emoji} asName={!favouriteIsHere(emote, $universeEmojis)} /></span
-                >
+                <span class="emote-glyph text-[1.75rem] leading-none"><EmojiGlyph value={emote.emoji} /></span>
                 {#if editing}
                     <span
                         class="edit-badge absolute -top-0.5 end-0 flex h-4 w-4 items-center justify-center rounded-full"

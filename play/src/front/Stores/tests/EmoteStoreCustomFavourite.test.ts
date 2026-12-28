@@ -47,9 +47,9 @@ describe("a favourite that is a universe's own emoji", () => {
         expect(press()).toBe(":karak:");
     });
 
-    it("is not sent in another universe that has its own emoji of that name, and stays chosen", () => {
+    it("gives way to the slot's usual emoji in another universe, and stays chosen", () => {
         universeEmojis.set(universe("u2", "k2"));
-        expect(press()).toBeUndefined();
+        expect(press()).toBe("👍");
         universeEmojis.set(universe("u1", "k1"));
         expect(press()).toBe(":karak:");
     });
@@ -69,11 +69,12 @@ describe("a favourite that is a universe's own emoji", () => {
         expect(kept.favourites.get(1)).toEqual({ emoji: "❤️", name: "red heart" });
     });
 
-    it("is not sent when which one it was is not known", () => {
+    it("gives way to the usual emoji when which one it was is not known", () => {
         universeEmojis.set(undefined);
         emoteDataStore.pushNewEmoji({ emoji: ":karak:", name: "karak" });
         universeEmojis.set(universe("u1", "k1"));
-        expect(press()).toBeUndefined();
+        // The second slot already holds 👍
+        expect(press()).toBe("❤️");
     });
 
     it("waits for a current list before an old one lets it through", async () => {

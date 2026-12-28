@@ -1,4 +1,4 @@
-import { get, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import type { ExpressionSource } from "../Administration/AnalyticsClient";
 import { customEmojiName } from "../../common/CustomEmoji";
 import { analyticsClient } from "../Administration/AnalyticsClient";
@@ -102,6 +102,18 @@ export const emoteMenuSubCurrentEmojiSelectedStore = createEmoteMenuSubCurrentEm
 export const emoteMenuStore = createEmoteMenuStore();
 export const emoteDataStore = createEmoteDataStore();
 
+/**
+ * The favourites as the Express button and tray show them. Where a slot holds another universe's own emoji, or one that
+ * cannot be told apart yet, its usual emoji stands in. The choice itself is kept, for its own universe.
+ */
+export const shownEmoteStore = derived([emoteDataStore, universeEmojis], ([$favourites, $universe]) => {
+    const shown = new Map($favourites);
+    for (const [slot, favourite] of shown) {
+        if (!favouriteIsHere(favourite, $universe)) shown.set(slot, replacement(slot, shown));
+    }
+    return shown;
+});
+
 // This is a singleton, so we don't need to unsubscribe.
 // eslint-disable-next-line svelte/no-ignored-unsubscribe
 universeEmojis.subscribe((universe) => {
@@ -130,13 +142,19 @@ export const displayEmote = (emoteIndex: EmoteIndex, source: ExpressionSource) =
     if (!emoji) return;
     const press = ++presses;
     const custom = customEmojiName(emoji.emoji) !== undefined;
+    const shownAsItself = favouriteIsHere(emoji, get(universeEmojis));
     const send = () => {
-        // A favourite of another universe's own emoji, or one since removed, is not sent: it is not the one chosen
-        if (!favouriteIsHere(emoji, get(universeEmojis))) return;
+        const here = favouriteIsHere(emoji, get(universeEmojis));
+        // Removed or replaced since it was pressed: nothing goes, as it is not the one that was chosen
+        if (!here && shownAsItself) return;
+        // What the slot showed is what goes
+        const sent = here ? emoji : get(shownEmoteStore).get(emoteIndex);
+        if (!sent) return;
         // A universe's own emoji is its people's words: only that one was used is counted
-        analyticsClient.launchEmote(custom ? { emoji: "custom", name: "custom" } : emoji, source);
-        emoteStore.set(emoji);
-        emotePlayedStore.set({ emoji: emoji.emoji, source, at: Date.now() });
+        const own = customEmojiName(sent.emoji) !== undefined;
+        analyticsClient.launchEmote(own ? { emoji: "custom", name: "custom" } : sent, source);
+        emoteStore.set(sent);
+        emotePlayedStore.set({ emoji: sent.emoji, source, at: Date.now() });
     };
     // Someone may have removed or replaced a universe's own emoji since an old list was read: it is asked for first
     const list = custom ? awaitedUniverseEmojis() : undefined;

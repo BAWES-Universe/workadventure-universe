@@ -91,9 +91,11 @@
     import { isVoiceNoteFileName, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
     import { askForNotifications, replyMoment } from "../../../Notification/Push/NotificationAsk";
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
+    import { universeEmojisByName } from "../../../Components/EmojiPicker/customEmoji";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
     import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
+    import { composerWords, drawComposerEmojis } from "./ComposerEmojis";
     import { withoutBlankEdges } from "./BlankEdges";
     import { withWordsAdded } from "./ComposerWords";
     import { canHover } from "./FocusAfterSend";
@@ -861,7 +863,7 @@
 
     function onInputHandler() {
         // The field itself: the bound message can still hold what was there before this key.
-        if (isEmptyMessage(messageInput?.innerHTML ?? message)) typingSignal.stop();
+        if (isEmptyMessage(messageInput ? composerWords(messageInput) : message)) typingSignal.stop();
         else typingSignal.keyTyped();
     }
 
@@ -1206,7 +1208,9 @@
 
     function putEmoji(emoji: string) {
         if (messageInput && insertAtCaret(messageInput, caret, emoji)) {
-            message = messageInput.innerHTML;
+            // At once, so that the kept cursor stays after it
+            drawComposerEmojis(messageInput, (name) => $universeEmojisByName.get(name)?.url, caret ? [caret] : []);
+            message = composerWords(messageInput);
         } else {
             message = appendEmoji(message, emoji);
         }
