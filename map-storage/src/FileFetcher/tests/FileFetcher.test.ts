@@ -11,7 +11,12 @@ vi.hoisted(() => {
 import type { FileSystemInterface } from "../../Upload/FileSystemInterface";
 import { noStoreOnError, noStoreWhenNotServed, proxyFiles, SVG_NO_CODE_POLICY } from "../FileFetcher";
 
-function serve(path: string, found = true): { headers: Record<string, string>; served: string[] } {
+function serve(
+    path: string,
+    found = true,
+    mapTokenChecked = true,
+    fetch = proxyFiles
+): { headers: Record<string, string>; served: string[] } {
     const headers: Record<string, string> = {};
     const served: string[] = [];
     const fileSystem = {
@@ -24,15 +29,61 @@ function serve(path: string, found = true): { headers: Record<string, string>; s
     const req = { path, hostname: "localhost", headers: {} } as unknown as Request;
     const res = {
         headersSent: false,
+        locals: { mapTokenChecked },
         set: (name: string, value: string) => {
             headers[name.toLowerCase()] = value;
         },
     } as unknown as Response;
-    proxyFiles(fileSystem)(req, res, (() => undefined) as NextFunction);
+    fetch(fileSystem)(req, res, (() => undefined) as NextFunction);
     return { headers, served };
 }
 
 describe("proxyFiles", () => {
+    it("serves an uploaded document or sound only after the map token was checked", () => {
+        for (const path of ["/private/files/notes.pdf", "/private/sounds/bell.mp3"]) {
+            expect(serve(path, true, false).served).toEqual([]);
+            expect(serve(path).served).toEqual([path.slice(1)]);
+        }
+        expect(serve("/maps/office.tmj", true, false).served).toEqual(["maps/office.tmj"]);
+    });
+
+    it("treats a folder of the same name inside a map pack as an ordinary folder", () => {
+        const { headers, served } = serve("/maps/office/private/files/tiles.png", true, false);
+        expect(served).toEqual(["maps/office/private/files/tiles.png"]);
+        expect(headers["cache-control"]).not.toContain("private");
+    });
+
+    it.each(["/private/files/photo-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0.png", "/private/sounds/bell.mp3"])(
+        "keeps %s out of shared caches",
+        (path) => {
+            expect(serve(path).headers["cache-control"]).toBe("private, no-cache");
+        }
+    );
+
+    it.each(["/..%2Fprivate/files/notes.pdf", "//..%2Fmaps/office.tmj", "/maps%2F..%2Foffice.tmj"])(
+        'serves %s only with the map token, as any path with ".."',
+        (path) => {
+            expect(serve(path, true, false).served).toEqual([]);
+            expect(serve(path).headers["cache-control"]).toBe("private, no-cache");
+        }
+    );
+
+    it("does the same with domain folders on", async () => {
+        vi.resetModules();
+        vi.stubEnv("USE_DOMAIN_NAME_IN_PATH", "true");
+        const { proxyFiles: underDomain } = await import("../FileFetcher");
+        const ask = (path: string, checked: boolean) => serve(path, true, checked, underDomain).served;
+        for (const path of ["/private/files/notes.pdf", "/..%2F..%2Flocalhost%2Fprivate/files/notes.pdf"]) {
+            expect(ask(path, false)).toEqual([]);
+        }
+        expect(ask("/private/files/notes.pdf", true)).toEqual(["localhost/private/files/notes.pdf"]);
+        expect(ask("/maps/office/private/files/tiles.png", false)).toEqual([
+            "localhost/maps/office/private/files/tiles.png",
+        ]);
+        vi.unstubAllEnvs();
+        vi.resetModules();
+    });
+
     it("serves an SVG with a rule that stops its code", () => {
         const { headers, served } = serve("/private/files/logo-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0.svg");
         expect(headers["content-security-policy"]).toBe(SVG_NO_CODE_POLICY);

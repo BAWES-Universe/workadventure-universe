@@ -332,6 +332,9 @@ export function changesPersonalKey(existing: BotConfiguration, updates: Partial<
     return false;
 }
 
+/** How long a stop waits for requests still being answered. */
+const API_STOP_GRACE_MS = 3_000;
+
 export class BotAPI {
     private app: express.Application;
     private botManager: BotManager;
@@ -2444,12 +2447,19 @@ export class BotAPI {
     }
     
     /**
-     * Stop the API server
+     * Stop the API server. A request still being answered (a computer's model call can take minutes) gets a moment,
+     * then it is cut: what a stopping server does after this, the last memory save too, must not wait for it.
      */
-    async stop(): Promise<void> {
+    async stop(limitMs = API_STOP_GRACE_MS): Promise<void> {
         return new Promise((resolve) => {
             if (this.server) {
+                const limit = setTimeout(() => {
+                    console.warn('[BotAPI] Some requests were still being answered at shutdown');
+                    this.server.closeAllConnections();
+                    resolve();
+                }, limitMs);
                 this.server.close(() => {
+                    clearTimeout(limit);
                     console.log('[BotAPI] Server stopped');
                     resolve();
                 });

@@ -214,6 +214,18 @@ export class BotClient {
     public onCallJoined?: (spaceName: string) => void;
     /** The caller's own space user id in each call space this client is in (#2004). */
     private callerIds: Map<string, string> = new Map();
+    // A call comes from any room, and player numbers are each room's own: a caller from another one gets a number of their
+    // own here, far above any the game gives, so memory never takes them for whoever holds theirs in the bot's room
+    private static lastCallerNumber = 1_500_000_000;
+    private readonly callerNumbers: Map<string, number> = new Map(); // space user id -> number
+    // Which of a bot's connections hold each number now ("botId_number"), and the numbers this one holds
+    private static readonly numberHolders: Map<string, Set<BotClient>> = new Map();
+    private readonly heldNumbers: Set<number> = new Set();
+    // The connection has ended: work still under way may ask for a number, but nothing would let go of one it held
+    private ended = false;
+    // Behaviours a live edit replaced: a reply of theirs may still be running. Held weakly: its pending work holds it, and
+    // once that is done nothing is left to hear that the connection ended
+    private pastBehaviors: WeakRef<BaseBehavior>[] = [];
 
     /**
      * Who the bot listens to when others are in the bubble (#1220): the person who says its name, who summoned it, or
@@ -247,7 +259,7 @@ export class BotClient {
      * for it, as in a bubble. Without this every meeting would look like one person alone with the bot.
      */
     private rememberMeetingPerson(spaceName: string, user: { spaceUserId?: string; tags?: string[]; uuid?: string }): void {
-        const userId = BotClient.playerIdOf(user.spaceUserId);
+        const userId = this.personNumber(user.spaceUserId);
         if (userId) this.rememberPerson(spaceName, userId, user);
     }
 
@@ -258,6 +270,30 @@ export class BotClient {
         const at = spaceUserId?.lastIndexOf('_') ?? -1;
         const id = at === -1 ? NaN : Number.parseInt(spaceUserId!.substring(at + 1), 10);
         return Number.isNaN(id) ? 0 : id;
+    }
+
+    /**
+     * The number this connection knows a person by: their player number, or one of their own for a caller from another
+     * room. The connection holds it until they are gone (letGoIfGone) or it ends (leaveMemory). `hold` is false for
+     * word of someone going, which holds nothing anew.
+     */
+    private personNumber(spaceUserId: string | undefined, hold = true): number {
+        let id = BotClient.playerIdOf(spaceUserId);
+        if (!id || id === this.userId) return id;
+        if (this.config.callOnly && spaceUserId!.slice(0, spaceUserId!.lastIndexOf('_')) !== this.config.roomUrl) {
+            id = this.callerNumbers.get(spaceUserId!) ?? ++BotClient.lastCallerNumber;
+            this.callerNumbers.set(spaceUserId!, id);
+        }
+        if (this.ended || !hold) return id;
+        const key = `${this.config.botId}_${id}`;
+        BotClient.numberHolders.set(key, (BotClient.numberHolders.get(key) ?? new Set()).add(this));
+        this.heldNumbers.add(id);
+        return id;
+    }
+
+    /** Starts this person's turn (BaseBehavior.turnOf) as soon as their line arrives, before anything is waited for. */
+    private turnFor(playerId: number): <T>(work: () => T) => T {
+        return this.behavior?.turnOf?.(playerId) ?? (<T>(work: () => T) => work());
     }
     
     /**
@@ -304,6 +340,7 @@ export class BotClient {
      * Connect to WorkAdventure server
      */
     async connect(): Promise<void> {
+        this.ended = false;
         return new Promise((resolve, reject) => {
             const url = new URL('ws/room', this.config.wsUrl || this.config.pusherUrl);
             url.protocol = url.protocol.replace('http', 'ws');
@@ -382,6 +419,7 @@ export class BotClient {
                 if (this.connected) {
                     this.onDisconnect?.();
                 }
+                this.leaveMemory();
                 this.connected = false;
                 this.stopVoice();
                 this.resetJoin();
@@ -404,6 +442,7 @@ export class BotClient {
      * Disconnect from server
      */
     disconnect(): void {
+        this.leaveMemory();
         this.stopVoice();
         // Gone from every space: who is in them is no longer known
         this.audience.reset();
@@ -430,6 +469,47 @@ export class BotClient {
         this.connected = false;
     }
     
+    /**
+     * Player numbers mean nothing outside the connection that gave them. Its end lets go of every number it alone held
+     * (what each person said is saved as theirs), and a reply still being made is not remembered under any of them.
+     */
+    private leaveMemory(): void {
+        this.ended = true;
+        const free = [...this.heldNumbers].filter((id) => this.unhold(id));
+        this.heldNumbers.clear();
+        this.callerNumbers.clear();
+        for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.leaveMemory?.(free);
+        this.pastBehaviors = [];
+    }
+
+    /** This connection's hold on a number ends. True when no other connection of the bot holds it. */
+    private unhold(id: number): boolean {
+        const key = `${this.config.botId}_${id}`;
+        const holders = BotClient.numberHolders.get(key);
+        holders?.delete(this);
+        if (holders?.size) return false;
+        BotClient.numberHolders.delete(key);
+        return true;
+    }
+
+    /**
+     * Nothing is kept under the number of someone the bot no longer sees in its room and shares no bubble or meeting room
+     * with. The two are told in either order. What is said of the whole world does not count: numbers repeat from room to
+     * room there. In a call only the caller is seen, and the call's end lets go of them.
+     */
+    private letGoIfGone(ids: number[]): void {
+        if (this.config.callOnly) return;
+        const here = new Set(this.audience.everyone().map((spaceUserId) => BotClient.playerIdOf(spaceUserId)));
+        const gone = ids.filter((id) => !this.players.has(id) && !here.has(id) && this.heldNumbers.delete(id) && this.unhold(id));
+        if (gone.length === 0) return;
+        for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.releaseNumbers?.(gone);
+    }
+
+    /** The bot is out of a space, and its behaviour knows: who was in it with the bot may be gone from the room already. */
+    private partedFrom(spaceUserIds: string[]): void {
+        this.letGoIfGone(spaceUserIds.map((spaceUserId) => BotClient.playerIdOf(spaceUserId)));
+    }
+
     /**
      * Check if a player ID is another bot (instance method for convenience)
      */
@@ -589,6 +669,10 @@ export class BotClient {
             // Whoever is around stays known, whether the config changed or the kind of behavior did
             behavior.carryPeopleFrom(this.behavior);
             if (this.behavior.constructor === behavior.constructor) behavior.carryLookFrom(this.behavior);
+        }
+        if (this.behavior && this.behavior !== behavior) {
+            // Every one of them: one that is still answering has to hear that the connection ended (leaveMemory)
+            this.pastBehaviors = [...this.pastBehaviors.filter((past) => past.deref()), new WeakRef(this.behavior)];
         }
         this.behavior = behavior;
         behavior.setBot(this);
@@ -1559,11 +1643,12 @@ export class BotClient {
             return;
         }
 
+        let were: string[] = [];
         try {
             this.voice?.spaceLeft(spaceName);
             this.speech?.spaceLeft(spaceName);
             this.attention.spaceLeft(spaceName);
-            this.audience.spaceLeft(spaceName);
+            were = this.audience.spaceLeft(spaceName);
             this.readers.spaceLeft(spaceName);
             const wasMeeting = this.isMeetingSpace(spaceName);
             await this.emitLeaveSpace(spaceName);
@@ -1574,6 +1659,8 @@ export class BotClient {
             }
         } catch (error) {
             console.error(`[Bot ${this.config.botId}] Error leaving space ${spaceName}:`, error);
+        } finally {
+            this.partedFrom(were);
         }
     }
 
@@ -2651,9 +2738,10 @@ export class BotClient {
         if (!this.behavior || !this.spaces.has(spaceName) || !this.inBubble(playerId)) return false;
         // The owner may have limited who can chat with the bot since the card was shown: a tap is held to it like a message
         if (this.isMeetingSpace(spaceName)) return false;
+        const inTurn = this.turnFor(playerId);
         if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
         if (this.refusedKey(spaceName, playerId, text)) return true;
-        this.behavior.onChatMessage(spaceName, text, playerId).catch((error) => {
+        inTurn(() => this.behavior!.onChatMessage(spaceName, text, playerId)).catch((error) => {
             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
             console.error(`[Bot ${this.config.botId}] onChatMessage error for a card answer: ${error?.name ?? 'Error'}`);
             Sentry.captureException(sanitizedError(error, `onChatMessage failed for a card answer (${error?.name ?? 'Error'})`));
@@ -2691,7 +2779,7 @@ export class BotClient {
     othersWith(spaceName: string, playerId: number): string[] | undefined {
         const mine = this.spaces.get(spaceName);
         if (!mine) return undefined;
-        return this.audience.others(spaceName, (spaceUserId) => spaceUserId === mine || BotClient.playerIdOf(spaceUserId) === playerId);
+        return this.audience.others(spaceName, (spaceUserId) => spaceUserId === mine || this.personNumber(spaceUserId) === playerId);
     }
 
     /** Where a line said in this space right now is heard, and by whom, for what the bot remembers (#1993). */
@@ -2719,7 +2807,7 @@ export class BotClient {
         const sender = event.sender;
         const me = this.spaces.get(event.spaceName);
         if (!sender || !me || event.receiverUserId !== me || sender.spaceUserId === me || isBotSpaceUser(sender)) return;
-        const playerId = BotClient.playerIdOf(sender.spaceUserId);
+        const playerId = this.personNumber(sender.spaceUserId);
         if (!playerId) return;
         this.noteChatId(event.spaceName, sender, false);
         this.asks.tap(this, event.spaceName, playerId, inner.botAskAnswer);
@@ -2730,7 +2818,7 @@ export class BotClient {
      * the space the whole world is in, that is someone new under this number, so one without an address has none.
      */
     private noteChatId(spaceName: string, user: { spaceUserId?: string; chatID?: string } | undefined, joined: boolean): void {
-        const playerId = BotClient.playerIdOf(user?.spaceUserId);
+        const playerId = this.personNumber(user?.spaceUserId);
         if (!playerId || playerId === this.userId) return;
         const chatId = user?.chatID?.trim();
         if (chatId) {
@@ -2978,7 +3066,7 @@ export class BotClient {
         // A key read out loud is held back like a typed one, the whole transcript read before it is cut to fit: the words are not shown
         if ('text' in heard && holdsAKey(heard.text)) {
             this.sendTranscript(spaceName, note, 'failed');
-            this.refusedKey(spaceName, BotClient.playerIdOf(senderUserId), heard.text);
+            this.refusedKey(spaceName, this.personNumber(senderUserId), heard.text);
             return 'unheard';
         }
         const words = 'text' in heard ? tidyTranscript(heard.text, hearing.limits.maxChars) : '';
@@ -3184,16 +3272,16 @@ export class BotClient {
         this.voice.botName = this.config.name;
         // In a group, the bot takes someone's microphone only after they ask it to keep listening (round 8); the confirmed ask counts as its name
         this.voice.groupGate = true;
-        this.voice.onListenGranted = (spaceName, personId) => this.attention.listenGranted(spaceName, BotClient.playerIdOf(personId));
+        this.voice.onListenGranted = (spaceName, personId) => this.attention.listenGranted(spaceName, this.personNumber(personId));
         // Voice paused for someone (the allowance, or a key that isn't working): the one fixed line, in the chat the reply is in
         this.voice.onPaused = (spaceName) => this.sendChatMessage(spaceName, pausedLine(this.config.name));
         this.speech = new BotSpeech(this.voice, voiceReplyLimits());
         // With others in the bubble, a spoken turn is the bot's only when it was said to the bot (#1220)
-        this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, BotClient.playerIdOf(personId), text);
-        this.voice.playerIdOf = (personId) => BotClient.playerIdOf(personId);
+        this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, this.personNumber(personId), text);
+        this.voice.playerIdOf = (personId) => this.personNumber(personId);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // A reply for one person alone that others would have heard is not said, and that person is told why (#1993)
-        this.voice.aloneWith = (spaceName, personId) => this.aloneWith(spaceName, BotClient.playerIdOf(personId));
+        this.voice.aloneWith = (spaceName, personId) => this.aloneWith(spaceName, this.personNumber(personId));
         this.voice.onKeptQuiet = (spaceName, segmentId, heard) => {
             const responseId = this.speech?.stopped(spaceName, segmentId);
             if (responseId) this.sendKeptQuiet(spaceName, responseId, heard ? 'stopped' : 'unsaid');
@@ -3318,17 +3406,19 @@ export class BotClient {
     }
 
     private async leaveMeetingSpace(spaceName: string): Promise<void> {
+        let were: string[] = [];
         try {
             this.emitRemoveSpaceFilter(spaceName);
             this.voice?.spaceLeft(spaceName);
             this.speech?.spaceLeft(spaceName);
             this.attention.spaceLeft(spaceName);
-            this.audience.spaceLeft(spaceName);
+            were = this.audience.spaceLeft(spaceName);
             this.readers.spaceLeft(spaceName);
             await this.emitLeaveSpace(spaceName);
         } catch (error) {
             console.warn(`[Bot ${this.config.botId}] Could not leave meeting room ${spaceName}:`, error);
         }
+        this.partedFrom(were);
         this.spaces.delete(spaceName);
         this.sendAvailability(AvailabilityStatus.ONLINE);
     }
@@ -3745,6 +3835,7 @@ export class BotClient {
                 this.toldNoChat.delete(message.userLeftMessage.userId);
                 this.players.delete(message.userLeftMessage.userId);
                 this.behavior?.onPlayerLeft(message.userLeftMessage.userId);
+                this.letGoIfGone([message.userLeftMessage.userId]);
                 break;
 
             case 'groupUpdateMessage':
@@ -3801,7 +3892,7 @@ export class BotClient {
                         // Extract numeric userId from spaceUserId (format: "roomID_userID")
                         // The last part after the underscore is the numeric userId
                         // A call-only id is never a player number (playerIdOf)
-                        const numericUserId = BotClient.playerIdOf(spaceUser.spaceUserId) || null;
+                        const numericUserId = this.personNumber(spaceUser.spaceUserId) || null;
                         
                         if (numericUserId) {
                             // Skip the bot itself
@@ -3844,7 +3935,7 @@ export class BotClient {
                 if (message.addSpaceUserMessage.user) this.voice?.spaceUserJoined(message.addSpaceUserMessage.spaceName, message.addSpaceUserMessage.user);
                 // A person who came back (a reload, or walking back to the bubble) gets their cards and replies again (#1658)
                 if (message.addSpaceUserMessage.user && this.asks && !isBotSpaceUser(message.addSpaceUserMessage.user)) {
-                    const joined = BotClient.playerIdOf(message.addSpaceUserMessage.user.spaceUserId);
+                    const joined = this.personNumber(message.addSpaceUserMessage.user.spaceUserId);
                     if (joined) this.asks.personBack(this, message.addSpaceUserMessage.spaceName, joined);
                 }
                 if (message.addSpaceUserMessage?.user && this.isMeetingSpace(message.addSpaceUserMessage.spaceName)) {
@@ -3862,7 +3953,7 @@ export class BotClient {
                     
                     // Extract numeric userId from spaceUserId (format: "roomID_userID" or full URL)
                     // A call-only id is never a player number (playerIdOf)
-                    const numericUserId = BotClient.playerIdOf(spaceUser.spaceUserId) || null;
+                    const numericUserId = this.personNumber(spaceUser.spaceUserId) || null;
                     
                     if (!numericUserId) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3894,15 +3985,20 @@ export class BotClient {
                     // When the line reached the bot, before anything is asked about it: a card shown after is not answered by it (#1661)
                     const heardAt = Date.now();
                     if (chatMessage && this.behavior) {
+                        // A caller's line is under the number this connection knows them by (personNumber)
+                        const lineFrom =
+                            (this.config.callOnly ? this.personNumber(message.updateSpaceUserMessage.user?.spaceUserId) : 0) ||
+                            (message.updateSpaceUserMessage.userId ?? 0);
+                        const inTurn = this.turnFor(lineFrom);
                         console.log(`[Bot ${this.config.botId}] Received chat via updateSpaceUserMessage (${chatMessage.length} characters) from user ${message.updateSpaceUserMessage.userId}`);
                         // With others in the bubble, only what is said to the bot reaches it (#1220)
-                        if (!this.attention.hears(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, chatMessage)) {
+                        if (!this.attention.hears(message.updateSpaceUserMessage.spaceName, lineFrom, chatMessage)) {
                             break;
                         }
-                        if (!(await this.mayChat(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, message))) {
+                        if (!(await this.mayChat(message.updateSpaceUserMessage.spaceName, lineFrom, message))) {
                             break;
                         }
-                        if (this.refusedKey(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, chatMessage)) {
+                        if (this.refusedKey(message.updateSpaceUserMessage.spaceName, lineFrom, chatMessage)) {
                             break;
                         }
                         // Extract ALL URLs (not just the first) so multi-link
@@ -3910,17 +4006,17 @@ export class BotClient {
                         const textUrls = this.extractUrlsFromText(chatMessage);
                         const detectedUrl = textUrls[0] || undefined;
                         const detectedMime = detectedUrl ? await this.inferMimeTypeFromUrl(detectedUrl) : undefined;
-                        this.behavior.onChatMessage(
+                        inTurn(() => this.behavior!.onChatMessage(
                             message.updateSpaceUserMessage.spaceName,
                             chatMessage,
-                            message.updateSpaceUserMessage.userId ?? 0,
+                            lineFrom,
                             detectedUrl,
                             undefined,
                             detectedMime,
                             textUrls.length > 1 ? textUrls.slice(1) : undefined,
                             undefined,
                             heardAt
-                        ).catch(error => {
+                        )).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);
                             Sentry.captureException(sanitizedError(error, `onChatMessage failed (${error?.name ?? 'Error'})`));
@@ -3948,7 +4044,7 @@ export class BotClient {
                     // This is more reliable than matching by name and avoids name collisions
                     // A call-only connection's id ("call_<random>") is never a player number, however its random part ends (playerIdOf)
                     const callOnlySender = !!senderUserId?.startsWith(CALL_ONLY_SPACE_USER_PREFIX);
-                    let senderId = BotClient.playerIdOf(senderUserId);
+                    let senderId = this.personNumber(senderUserId);
 
                     // Fallback: if extraction failed, try to find by name (never for a call-only connection: a name is no proof of who it is)
                     if (senderId === 0 && !callOnlySender) {
@@ -4013,6 +4109,7 @@ export class BotClient {
                         // answered, and the person is not even asked about (#1220). Before anything else is done with it.
                         // A voice note is for the bot only when it was sent to it (alone with it, or as a reply to its message): only then
                         // is its clip ever sent to a hearing provider. A follow-up window alone never is (the note is then read as before).
+                        const inTurn = this.turnFor(senderId);
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
                         if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
                             break;
@@ -4058,7 +4155,7 @@ export class BotClient {
                         const detectedMime: string | null | undefined = detectedUrl && !spaceMessage.mimeType
                             ? await this.inferMimeTypeFromUrl(detectedUrl)
                             : spaceMessage.mimeType;
-                        this.behavior.onChatMessage(
+                        inTurn(() => this.behavior!.onChatMessage(
                             spaceName,
                             lineText,
                             senderId,
@@ -4068,7 +4165,7 @@ export class BotClient {
                             galleryUrls.length > 0 ? galleryUrls : undefined,
                             BotClient.uploadsOf(spaceMessage, detectedMime),
                             heardAt
-                        ).catch(error => {
+                        )).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);
                             Sentry.captureException(sanitizedError(error, `onChatMessage failed (${error?.name ?? 'Error'})`));
@@ -4083,11 +4180,14 @@ export class BotClient {
                 }
                 break;
 
-            case 'removeSpaceUserMessage':
+            case 'removeSpaceUserMessage': {
+                // Asked once, before anything here can end the connection (a caller leaving does): after that the same
+                // person would be given another number
+                const goneId = this.personNumber(message.removeSpaceUserMessage.spaceUserId, false);
                 this.audience.left(message.removeSpaceUserMessage.spaceName, message.removeSpaceUserMessage.spaceUserId);
                 // Gone from the world: their number may be given to someone else
-                if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.chatIds.delete(BotClient.playerIdOf(message.removeSpaceUserMessage.spaceUserId));
-                this.readers.personLeft(message.removeSpaceUserMessage.spaceName, BotClient.playerIdOf(message.removeSpaceUserMessage.spaceUserId));
+                if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.chatIds.delete(goneId);
+                this.readers.personLeft(message.removeSpaceUserMessage.spaceName, goneId);
                 this.voice?.spaceUserLeft(message.removeSpaceUserMessage.spaceName, message.removeSpaceUserMessage.spaceUserId);
                 // A call has two members, the bot and the caller: the caller leaving is the call ending
                 if (
@@ -4100,17 +4200,19 @@ export class BotClient {
                 if (this.isMeetingSpace(message.removeSpaceUserMessage.spaceName)) {
                     this.attention.personLeft(
                         message.removeSpaceUserMessage.spaceName,
-                        BotClient.playerIdOf(message.removeSpaceUserMessage.spaceUserId) || (message.removeSpaceUserMessage.userId ?? 0)
+                        goneId || (message.removeSpaceUserMessage.userId ?? 0)
                     );
                 }
                 if (this.behavior && !this.isMeetingSpace(message.removeSpaceUserMessage.spaceName)) {
                     // The message names the person by their space user id only, so the number comes from that
-                    const leftPlayerId =
-                        BotClient.playerIdOf(message.removeSpaceUserMessage.spaceUserId) || (message.removeSpaceUserMessage.userId ?? 0);
+                    const leftPlayerId = goneId || (message.removeSpaceUserMessage.userId ?? 0);
                     this.attention.personLeft(message.removeSpaceUserMessage.spaceName, leftPlayerId);
                     this.behavior.onSpaceUserLeft(message.removeSpaceUserMessage.spaceName, leftPlayerId);
                 }
+                // After everything that still speaks of them by it
+                this.letGoIfGone([goneId]);
                 break;
+            }
 
             case 'areaPropertyVariableMessage':
                 // How many people are inside a room and whether it is locked: a voice bot waits at the door of a closed one
@@ -4306,6 +4408,7 @@ export class BotClient {
     }
 
     private async handleLeaveSpaceRequest(request: LeaveSpaceRequestMessage): Promise<void> {
+        let were: string[] = [];
         try {
             // Unregister as a space watcher before leaving
             // This matches frontend behavior and ensures proper cleanup
@@ -4314,7 +4417,7 @@ export class BotClient {
             this.voice?.spaceLeft(request.spaceName);
             this.speech?.spaceLeft(request.spaceName);
             this.attention.spaceLeft(request.spaceName);
-            this.audience.spaceLeft(request.spaceName);
+            were = this.audience.spaceLeft(request.spaceName);
             this.readers.spaceLeft(request.spaceName);
             const wasMeeting = this.isMeetingSpace(request.spaceName);
             await this.emitLeaveSpace(request.spaceName);
@@ -4322,6 +4425,8 @@ export class BotClient {
             this.afterSpaceLeft(request.spaceName, wasMeeting);
         } catch (error) {
             console.error(`[Bot ${this.config.botId}] Error leaving space:`, error);
+        } finally {
+            this.partedFrom(were);
         }
     }
     
