@@ -455,6 +455,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     extraHeaderRejectedAt: "{time}에 추가 헤더가 거부됨",
                     extraHeaderRejectedSince: "추가 헤더 거부됨 · {time}부터",
                     extraHeaderWhy: "{server}이(가) 추가 헤더를 거부했습니다. ‘서버 편집’을 눌러 변경하세요.",
+                    borrowedReconnect:
+                        "{server}을(를) 다시 연결해야 합니다. 공유해 준 사람에게 Apps에서 다시 연결해 달라고 요청하세요.",
+                    borrowedHeader:
+                        "{server}이(가) 추가 헤더를 거부했습니다. 소유자에게 서버 설정을 업데이트해 달라고 요청하세요.",
                     headersForNewAddress: "주소가 바뀌었으니 추가 헤더를 다시 입력하거나 삭제하세요.",
                 },
             },

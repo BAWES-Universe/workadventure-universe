@@ -26,6 +26,8 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     extraHeaderRejectedAt: "{time} 额外请求头被拒绝",
                     extraHeaderRejectedSince: "额外请求头被拒绝 · 自 {time}",
                     extraHeaderWhy: "{server} 拒绝了一个额外请求头。点击“编辑服务器”进行更改。",
+                    borrowedReconnect: "需要重新连接 {server}。请让与您共享它的人在“Apps”中重新连接。",
+                    borrowedHeader: "{server} 拒绝了一个额外请求头。请让所有者更新服务器设置。",
                     headersForNewAddress: "地址已更改，请重新输入额外的请求头，或将其删除。",
                 },
             },

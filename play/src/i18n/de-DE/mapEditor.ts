@@ -474,6 +474,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     extraHeaderRejectedSince: "Zusätzlicher Header abgelehnt · seit {time}",
                     extraHeaderWhy:
                         "{server} hat einen zusätzlichen Header abgelehnt. Tippe auf „Server bearbeiten“, um ihn zu ändern.",
+                    borrowedReconnect:
+                        "{server} muss neu verbunden werden. Bitte die Person, die die App mit dir geteilt hat, sie unter Apps neu zu verbinden.",
+                    borrowedHeader:
+                        "{server} hat einen zusätzlichen Header abgelehnt. Bitte den Eigentümer, die Servereinstellungen zu aktualisieren.",
                     headersForNewAddress:
                         "Die Adresse hat sich geändert. Gib die zusätzlichen Header erneut ein oder entferne sie.",
                 },

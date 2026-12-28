@@ -37,6 +37,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     extraHeaderRejectedSince: "Capçalera addicional rebutjada · des de les {time}",
                     extraHeaderWhy:
                         "{server} ha rebutjat una capçalera addicional. Toca «Edita el servidor» per canviar-la.",
+                    borrowedReconnect:
+                        "Cal tornar a connectar {server}. Demana a la persona que te la va compartir que la torni a connectar a Apps.",
+                    borrowedHeader:
+                        "{server} ha rebutjat una capçalera addicional. Demana al propietari que actualitzi la configuració del servidor.",
                     headersForNewAddress:
                         "L'adreça ha canviat: torna a introduir les capçaleres addicionals o elimina-les.",
                 },

@@ -388,6 +388,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     extraHeaderRejectedSince: "Extra header geweigerd · sinds {time}",
                     extraHeaderWhy:
                         "{server} heeft een extra header geweigerd. Tik op ‘Server bewerken’ om die te wijzigen.",
+                    borrowedReconnect:
+                        "{server} moet opnieuw worden verbonden. Vraag degene die de app met je heeft gedeeld om die onder Apps opnieuw te verbinden.",
+                    borrowedHeader:
+                        "{server} heeft een extra header geweigerd. Vraag de eigenaar om de serverinstellingen bij te werken.",
                     headersForNewAddress: "Het adres is gewijzigd. Voer de extra headers opnieuw in of verwijder ze.",
                 },
             },

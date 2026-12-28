@@ -486,6 +486,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     extraHeaderRejectedSince: "En-tête supplémentaire refusé · depuis {time}",
                     extraHeaderWhy:
                         "{server} a refusé un en-tête supplémentaire. Touchez « Modifier le serveur » pour le changer.",
+                    borrowedReconnect:
+                        "{server} doit être reconnectée. Demandez à la personne qui l’a partagée avec vous de la reconnecter dans Apps.",
+                    borrowedHeader:
+                        "{server} a refusé un en-tête supplémentaire. Demandez au propriétaire de mettre à jour les réglages du serveur.",
                     headersForNewAddress:
                         "L’adresse a changé : saisissez à nouveau les en-têtes supplémentaires, ou retirez-les.",
                 },

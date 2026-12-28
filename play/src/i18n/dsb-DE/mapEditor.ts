@@ -223,6 +223,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     extraHeaderRejectedSince: "Pśidatny header wótpokazany · wót {time}",
                     extraHeaderWhy:
                         "{server} jo pśidatny header wótpokazał. Tłocćo na „Serwer wobźěłaś“, aby jen změnił.",
+                    borrowedReconnect:
+                        "{server} musy se znowego zwězaś. Pšos wósobu, kótaraž jo śi nałoženje źěliła, aby jo w Apps znowego zwězała.",
+                    borrowedHeader:
+                        "{server} jo pśidatny header wótpokazał. Pšos wobsejźarja, aby serwerowe nastajenja aktualizěrował.",
                     headersForNewAddress:
                         "Adresa jo se změniła. Zapódajśo pśidatne header hyšći raz abo wótwónoźćo je.",
                 },

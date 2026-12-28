@@ -194,6 +194,31 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
         expect(head()).not.toContain("asks for a sign-in");
     });
 
+    it.each(["oauth", "api-key"])(
+        "tells a borrower to ask whoever shared the app, with no way offered to change or sign in (%s)",
+        async (authType) => {
+            mocks.getBotMcpServers.mockResolvedValue([
+                server({ authType, connectionId: "c1", borrowed: true, signInLostAt: LOST_AT }),
+            ]);
+            await mountServer();
+            expect(head()).toContain(
+                "Tavily needs to be reconnected. Ask the person who shared it with you to reconnect it in Apps."
+            );
+            expect(byTestId("bot-reconnect")).toBeNull();
+            expect(target.textContent).not.toContain("Edit server");
+            expect(target.textContent).not.toContain("Replace key");
+        }
+    );
+
+    it("asks a borrower to ask the owner about a rejected extra header", async () => {
+        mocks.getBotMcpServers.mockResolvedValue([
+            server({ authType: "none", hasHeaders: true, connectionId: "c1", borrowed: true, signInLostAt: LOST_AT }),
+        ]);
+        await mountServer();
+        expect(head()).toContain("Tavily rejected an extra header. Ask the owner to update the server settings.");
+        expect(target.textContent).not.toContain("Edit server");
+    });
+
     it("does not call a key app working from its list alone, and lets the key be replaced without removing it", async () => {
         const result = { success: true, toolCount: 4, toolNames: [], error: null, check: "unchecked" };
         mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key", lastTestResult: result })]);

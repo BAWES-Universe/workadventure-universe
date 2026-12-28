@@ -1292,6 +1292,10 @@ const mapEditor: BaseTranslation = {
                     extraHeaderRejectedAt: "Extra header rejected at {time:string}",
                     extraHeaderRejectedSince: "Extra header rejected · since {time:string}",
                     extraHeaderWhy: "{server:string} rejected an extra header. Tap Edit server to change it.",
+                    borrowedReconnect:
+                        "{server:string} needs to be reconnected. Ask the person who shared it with you to reconnect it in Apps.",
+                    borrowedHeader:
+                        "{server:string} rejected an extra header. Ask the owner to update the server settings.",
                     headersForNewAddress: "The address changed, so enter the extra headers again, or remove them.",
                     asksForSignIn: "{server:string} now asks for a sign-in. Tap Edit server to add one.",
                     toCheck: "{count:number} to check",

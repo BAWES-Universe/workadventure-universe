@@ -462,6 +462,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     extraHeaderRejectedSince: "追加ヘッダーが拒否されました · {time} から",
                     extraHeaderWhy:
                         "{server} が追加ヘッダーを拒否しました。「サーバーを編集」を押して変更してください。",
+                    borrowedReconnect:
+                        "{server} は再接続が必要です。共有してくれた人に、「Apps」で再接続してもらってください。",
+                    borrowedHeader:
+                        "{server} が追加ヘッダーを拒否しました。所有者にサーバー設定の更新を依頼してください。",
                     headersForNewAddress: "アドレスが変わったため、追加ヘッダーを入力し直すか、削除してください。",
                 },
             },

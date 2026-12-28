@@ -465,6 +465,10 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     extraHeaderRejectedSince: "Intestazione aggiuntiva rifiutata · dalle {time}",
                     extraHeaderWhy:
                         "{server} ha rifiutato un’intestazione aggiuntiva. Tocca «Modifica server» per cambiarla.",
+                    borrowedReconnect:
+                        "{server} va ricollegata. Chiedi a chi l’ha condivisa con te di ricollegarla in Apps.",
+                    borrowedHeader:
+                        "{server} ha rifiutato un’intestazione aggiuntiva. Chiedi al proprietario di aggiornare le impostazioni del server.",
                     headersForNewAddress:
                         "L'indirizzo è cambiato: inserisci di nuovo le intestazioni aggiuntive, oppure rimuovile.",
                 },

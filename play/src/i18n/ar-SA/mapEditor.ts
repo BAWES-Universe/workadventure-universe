@@ -482,7 +482,12 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
                     asksForSignIn: "أصبح {server} يطلب تسجيل الدخول. اضغط «تعديل الخادم» لإضافته.",
                     extraHeaderRejectedAt: "رُفضت ترويسة إضافية الساعة {time}",
                     extraHeaderRejectedSince: "رُفضت ترويسة إضافية · منذ {time}",
-                    extraHeaderWhy: "رفض تطبيق {server} إحدى الترويسات الإضافية. اضغط «تعديل الخادم» لتغييرها.",
+                    extraHeaderWhy:
+                        "رفض تطبيق «\u2068{server}\u2069» إحدى ترويسات الطلب الإضافية. اضغط على «تعديل الخادم» لتغييرها.",
+                    borrowedReconnect:
+                        "يحتاج تطبيق «\u2068{server}\u2069» إلى إعادة الربط. اطلب ممّن شاركه معك إعادة ربطه من «التطبيقات».",
+                    borrowedHeader:
+                        "رفض تطبيق «\u2068{server}\u2069» إحدى ترويسات الطلب الإضافية. اطلب من المالك تحديث إعدادات الخادم.",
                     headersForNewAddress: "تغيّر العنوان، لذا أدخل الترويسات الإضافية من جديد، أو احذفها.",
                 },
                 voice: {

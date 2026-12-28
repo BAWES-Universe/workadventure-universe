@@ -418,6 +418,10 @@ const mapEditor: BaseTranslation = {
                     extraHeaderRejectedAt: "Cabeçalho extra recusado às {time}",
                     extraHeaderRejectedSince: "Cabeçalho extra recusado · desde {time}",
                     extraHeaderWhy: "{server} recusou um cabeçalho extra. Toque em “Editar servidor” para alterá-lo.",
+                    borrowedReconnect:
+                        "{server} precisa ser reconectado. Peça a quem compartilhou o app com você para reconectá-lo em Apps.",
+                    borrowedHeader:
+                        "{server} recusou um cabeçalho extra. Peça ao proprietário para atualizar as configurações do servidor.",
                     headersForNewAddress: "O endereço mudou: digite os cabeçalhos extras novamente ou remova-os.",
                 },
             },

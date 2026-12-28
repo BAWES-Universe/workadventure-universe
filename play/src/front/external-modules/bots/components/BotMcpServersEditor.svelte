@@ -829,6 +829,12 @@
         }
     }
 
+    /** Not signed in: whoever can do that is asked to. An App someone else lent is theirs to sign in */
+    function notConnected(server: McpServer): string {
+        if (server.borrowed) return $LL.mapEditor.edit.bots.page.tools.borrowedReconnect({ server: server.name });
+        return `Needs you to connect ${server.name}`;
+    }
+
     /** One line under a server's name: what it gives the bot, or why it doesn't. */
     function statusLine(server: McpServer): string {
         const live = liveLine(server, false);
@@ -836,7 +842,7 @@
         const key = keyLine(server);
         if (key) return key;
         const result = server.lastTestResult;
-        if (server.authType === "oauth" && !server.oauthConnected) return `Needs you to connect ${server.name}`;
+        if (server.authType === "oauth" && !server.oauthConnected) return notConnected(server);
         if (!result) return "Not tested yet";
         if (!result.success) return testError[server.id] || result.error || "Can't connect";
         const count = result.toolCount ?? 0;
@@ -850,7 +856,7 @@
         const key = keyLine(server);
         if (key) return key;
         const result = server.lastTestResult;
-        if (server.authType === "oauth" && !server.oauthConnected) return `Needs you to connect ${server.name}`;
+        if (server.authType === "oauth" && !server.oauthConnected) return notConnected(server);
         if (!result) return "Not tested yet";
         if (!result.success) return testError[server.id] || result.error || "Can't connect";
         const count = result.toolCount ?? 0;
@@ -894,14 +900,18 @@
                     <!-- The bot server found the sign-in refused while answering -->
                     <p class="mcp-why">
                         <!-- A lent App is not edited from here, so it gets no "tap Edit server" -->
-                        {headerRefused(server) && !server.connectionId
+                        {server.borrowed
+                            ? headerRefused(server)
+                                ? $LL.mapEditor.edit.bots.page.tools.borrowedHeader({ server: server.name })
+                                : $LL.mapEditor.edit.bots.page.tools.borrowedReconnect({ server: server.name })
+                            : headerRefused(server) && !server.connectionId
                             ? $LL.mapEditor.edit.bots.page.tools.extraHeaderWhy({ server: server.name })
                             : $LL.mapEditor.edit.bots.page.tools.untilReconnected({
                                   bot: botName,
                                   server: server.name,
                               })}
                     </p>
-                    {#if server.authType === "oauth"}
+                    {#if server.authType === "oauth" && !server.borrowed}
                         <PageButton
                             go
                             tall
@@ -947,7 +957,11 @@
                     {/if}
                     {#if keyState(server) === "refused" || replacingKeyId === server.id}
                         {#if server.connectionId}
-                            <span class="mcp-hint">{$LL.mapEditor.edit.bots.page.tools.keyOnAppPage()}</span>
+                            <span class="mcp-hint"
+                                >{server.borrowed
+                                    ? $LL.mapEditor.edit.bots.page.tools.borrowedReconnect({ server: server.name })
+                                    : $LL.mapEditor.edit.bots.page.tools.keyOnAppPage()}</span
+                            >
                         {:else}
                             <label class="mcp-keylab" for="mcp-newkey"
                                 >{server.authType === "bearer"
@@ -997,7 +1011,7 @@
                                 : $LL.mapEditor.edit.bots.page.tools.testServer()}
                         </button>
                     {/if}
-                    {#if server.authType === "oauth" && !server.oauthConnected && !server.signInLostAt}
+                    {#if server.authType === "oauth" && !server.oauthConnected && !server.signInLostAt && !server.borrowed}
                         <button
                             type="button"
                             class="mcp-chip mcp-good"
@@ -1017,9 +1031,11 @@
                             {$LL.mapEditor.edit.bots.page.tools.replaceKey()}
                         </button>
                     {/if}
-                    <button type="button" class="mcp-chip" on:click={() => openEditModal(server)}
-                        >{$LL.mapEditor.edit.bots.page.tools.editServer()}</button
-                    >
+                    {#if !server.borrowed}
+                        <button type="button" class="mcp-chip" on:click={() => openEditModal(server)}
+                            >{$LL.mapEditor.edit.bots.page.tools.editServer()}</button
+                        >
+                    {/if}
                     {#if removingServerId === server.id}
                         <span class="mcp-m">Remove {server.name}?</span>
                         <button

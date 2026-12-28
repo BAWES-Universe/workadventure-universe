@@ -3585,6 +3585,8 @@ export interface McpServer {
     lastWorkedAt?: string | null;
     /** Set when the server is an App's connection: its key is replaced on the App's own page */
     connectionId?: string | null;
+    /** Lent by someone else: only they can sign it in again or change it */
+    borrowed?: boolean;
     createdAt: string;
 }
 
