@@ -175,9 +175,11 @@
     async function readAnswers() {
         const id = currentBot?.id;
         if (!brick || !id || !botApiService.isInitialized()) return;
+        const read = ++answersRead;
         try {
             const fresh = await botApiService.getBot(id);
-            if (!currentBot || currentBot.id !== id || !brickSaved) return;
+            // A later read, a choice made here or another Brick's page has taken its place
+            if (read !== answersRead || !currentBot || currentBot.id !== id || !brickSaved) return;
             if (currentBot.behaviorConfig?.answerLength !== brickSaved.behavior.answerLength) return;
             const answerLength = fresh.behaviorConfig?.answerLength;
             currentBot = { ...currentBot, behaviorConfig: { ...currentBot.behaviorConfig, answerLength } };
@@ -186,6 +188,9 @@
             console.warn("[BotDetailView] Could not read how much the Brick says:", error);
         }
     }
+
+    /** Only the newest read of how much the Brick says is applied: whatever is newer than one still out moves this on */
+    let answersRead = 0;
 
     function handleTextureKeydown(e: KeyboardEvent) {
         if (e.key === "Escape") {
@@ -345,6 +350,7 @@
             // Reset last saved name when bot changes
             lastSavedName = bot.name || null;
             brickSaved = brickSavedOf(bot);
+            answersRead++;
             brickUnsaved.clear();
             templateParts.clear();
         }
@@ -434,6 +440,8 @@
             const saved = read ? await saveBrick(change) : false;
             if (!read) noteBrickSave(change, false);
             if (currentBot?.id !== botId) return;
+            // A read sent while this save was on its way may answer with what was there before it
+            if (change.behaviorConfig && "answerLength" in change.behaviorConfig) answersRead++;
             if (saved) {
                 brickSaved = brickSavedAfter(brickSaved, now, change);
             } else {
@@ -747,6 +755,7 @@
 
     /** A change from a group: switches and choices save right away, typing once it stops. */
     function apply(next: BotData, typing = false) {
+        if (next.behaviorConfig?.answerLength !== currentBot?.behaviorConfig?.answerLength) answersRead++;
         currentBot = next;
         if (typing) {
             autoSave();
