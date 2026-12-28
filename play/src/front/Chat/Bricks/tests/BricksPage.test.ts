@@ -1999,7 +1999,11 @@ describe("the Bricks page (#1995)", () => {
             const other = { ...goal, id: "g2", words: "Passport renewed" };
             game.getAllBrickItems.mockResolvedValue({ items: [goal, other] });
             let answer: (value: unknown) => void = () => undefined;
-            game.tapBrickItem.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+            game.tapBrickItem.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
             await openWide();
             await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
 
