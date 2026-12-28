@@ -139,6 +139,8 @@ export class ToolHealth {
     private readonly replaced = new Map<string, string>();
     /** The refusals this process met on a call itself, by bot, server and credentials. Kept when a bot is forgotten on a respawn. */
     private readonly met = new Set<string>();
+    /** When a real call that worked began, by bot and server, and with which credentials. Kept across a respawn too. */
+    private readonly proven = new Map<string, { credentials: string; at: number }>();
     private generations = 0;
     /** Reports to Orbit that are still on their way, by bot and server */
     private readonly pending = new Map<string, Promise<unknown>>();
@@ -226,6 +228,9 @@ export class ToolHealth {
         const entry = this.entries.get(this.key(botId, server.id));
         if (!entry?.fromCall || entry.state !== 'expired' || server.readyMade === true || server.authType === 'oauth') return false;
         if (entry.credentials !== credentialsKey(server)) return false;
+        // A mark from before a call that worked: Orbit has not heard of that call yet
+        const proven = this.proven.get(this.key(botId, server.id));
+        if (entry.failedMs === undefined && proven?.credentials === entry.credentials && entry.sinceMs <= proven.at) return false;
         const old = this.now() - entry.sinceMs >= this.settings().recheckMs;
         if (old && entry.failedMs === undefined && !this.met.has(`${this.key(botId, server.id)}:${entry.credentials}`)) return false;
         return !(entry.reported && !server.signInLostAt);
@@ -240,7 +245,10 @@ export class ToolHealth {
     fail(botId: string, server: SeenServer, state: ToolIssueState, fromCall = false): boolean {
         const key = this.key(botId, server.id);
         this.newest.set(key, credentialsKey(server));
-        if (fromCall && state === 'expired') this.met.add(`${key}:${credentialsKey(server)}`);
+        if (fromCall && state === 'expired') {
+            this.met.add(`${key}:${credentialsKey(server)}`);
+            this.proven.delete(key);
+        }
         const entry = this.entries.get(key);
         const now = this.now();
         if (entry && entry.state === state) {
@@ -279,6 +287,11 @@ export class ToolHealth {
             ...(fromCall && state === 'expired' ? { fromCall: true } : {}),
         });
         return true;
+    }
+
+    /** A real call that began at this moment worked with these credentials. */
+    worked(botId: string, serverId: string, credentials: string, at: number): void {
+        this.proven.set(this.key(botId, serverId), { credentials, at });
     }
 
     /** Whether a try made here has failed since this moment. A mark only taken over from Orbit is not one. */
@@ -377,10 +390,10 @@ export class ToolHealth {
             this.entries.clear();
             this.replaced.clear();
             this.met.clear();
+            this.proven.clear();
             return;
         }
         for (const key of [...this.entries.keys()]) if (key.startsWith(`${botId}:`)) this.entries.delete(key);
-        for (const key of [...this.replaced.keys()]) if (key.startsWith(`${botId}:`)) this.replaced.delete(key);
     }
 }
 

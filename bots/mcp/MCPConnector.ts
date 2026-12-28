@@ -1285,6 +1285,9 @@ export class MCPConnector {
         const credentials = credentialsKey(entry);
         // As for a refusal: a call made with a replaced key says nothing about the new one
         if (this.health.isStale(botId, serverId, credentials)) return;
+        // A refusal met since this call began is the newer news: this success neither ends it nor is told
+        if (this.health.failedSince(botId, serverId, Date.parse(calledAt))) return;
+        this.health.worked(botId, serverId, credentials, Date.parse(calledAt));
         const key = `${botId}:${serverId}:${credentials}:${entry.serverUrl}`;
         const marked = this.health.ok(botId, serverId, credentials);
         const now = Date.now();

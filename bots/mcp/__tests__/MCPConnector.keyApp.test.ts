@@ -161,6 +161,40 @@ describe('a key refused on a real call', () => {
         expect((await discover()).tools).toEqual([]);
     });
 
+    it('stays when a call that began before it answers afterwards', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const { entry } = await callOnce();
+        const began = new Date().toISOString();
+        vi.setSystemTime(Date.now() + 1_000);
+        MCPConnector.noteRefused(entry, orbit, 401);
+        MCPConnector.noteWorked(entry, orbit, began);
+        await flush();
+        expect(reports.map((report) => report.state)).toEqual(['expired']);
+        expect((await discover()).tools).toEqual([]);
+    });
+
+    it('is not taken up again after a call that worked, though Orbit never heard of that call', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        await refuse();
+        vi.setSystemTime(Date.now() + 1_000);
+        http.put.mockRejectedValue(new Error('down'));
+        const entry = { botId: 'bot-1', serverId: 'srv-1', serverName: 'Stitch', serverUrl: base.serverUrl, authType: 'api-key', authConfig: 'key-1' };
+        MCPConnector.noteWorked(entry, orbit);
+        await flush();
+        expect((await discover()).tools).toHaveLength(1);
+        MCPConnector.clearCache('bot-1');
+        expect((await discover()).tools).toHaveLength(1);
+    });
+
+    it('of a replaced key does not come back over the new one after a respawn', async () => {
+        await refuse();
+        servers = servers.map((server) => ({ ...server, authConfig: 'key-2' }));
+        http.put.mockImplementation(async () => ({ data: { changed: false } }));
+        await discover();
+        MCPConnector.clearCache('bot-1');
+        expect((await discover()).tools).toHaveLength(1);
+    });
+
     it('is over with a new key', async () => {
         await refuse();
         servers = servers.map((server) => ({ ...server, authConfig: 'key-2' }));
