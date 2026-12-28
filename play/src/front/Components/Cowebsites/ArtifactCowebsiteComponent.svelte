@@ -2027,13 +2027,13 @@
             {:else if kind === "page" || kind === "app"}
                 <button
                     type="button"
-                    class="menu-row"
+                    class="menu-row more-row"
                     disabled={downloading}
                     data-testid="artifactDownload"
                     on:click={downloadPage}
                 >
                     <IconDownload font-size="20" />
-                    <span>
+                    <span class="menu-text">
                         <b>{$LL.chat.artifacts.download()}</b>
                         <small>{fileNameOf(title ?? "", "html", isLatest ? undefined : opened.version.number)}</small>
                         <small>{$LL.chat.artifacts.downloadPageHelp()}</small>
