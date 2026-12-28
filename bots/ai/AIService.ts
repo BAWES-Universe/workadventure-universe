@@ -17,6 +17,7 @@ import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
 import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
+import { setZipSizeLimits } from '../services/filereading/limits';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
 import { AIProviderRegistry } from './AIProviderRegistry';
@@ -1121,6 +1122,8 @@ export class AIService {
                         staleUntil: Date.now() + this.BOT_CREDENTIAL_TTL + this.BOT_CREDENTIAL_STALE_GRACE,
                     });
                 }
+                // The ZIP sizes are Orbit's for all bots: an answer without them (or without any limits) puts this server's own back
+                if (current && 'config' in resolved) setZipSizeLimits(resolved.config.limits ?? {});
                 if (current && !resolved.resting && resolved.config.limits) {
                     this.botLimits.set(botId, resolved.config.limits);
                     if (this.botLimits.get(botId)?.files === true) this.orbitKeepsFiles = true;
