@@ -226,4 +226,13 @@ describe("whether a room is quiet", () => {
         stop();
         expect(seen).toEqual([true, false]);
     });
+
+    it("is not quiet while someone there is on a voice call with a Brick", () => {
+        const onACall = writable(true);
+        const rooms = new Map([[url, { users: [{ inConversation: readable(false), onACall }] }]]);
+        const quiet = quietIn(rooms, url);
+        expect(get(quiet)).toBe(false);
+        onACall.set(false);
+        expect(get(quiet)).toBe(true);
+    });
 });
