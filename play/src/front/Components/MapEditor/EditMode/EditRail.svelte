@@ -127,6 +127,14 @@
         top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 78px);
         right: 10px;
     }
+    /* A warning card spans a phone's width (not one held sideways): the rail starts under it, as the panel does. */
+    @media (min-height: 501px), (max-width: 559px) {
+        :global(body:has(.warning-toast-editing)) :global(.em-phone) .em-rail {
+            top: calc(
+                max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 84px + var(--warning-card-height, 68px)
+            );
+        }
+    }
     .em-rail-items {
         display: flex;
         flex-direction: column;
