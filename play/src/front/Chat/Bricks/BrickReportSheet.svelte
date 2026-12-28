@@ -97,8 +97,10 @@
                 <section class="rs-receipt" data-testid="privateReceipt">
                     <strong>{$LL.chat.brick.report.receipt()} · <bdi>{receipt.reference}</bdi></strong>
                     <div>
-                        {$LL.chat.brick.report.progress[receipt.status]()} ·
-                        {$LL.chat.brick.report.frequency[receipt.frequency]()}
+                        {$LL.chat.brick.report.progress[receipt.status]()}
+                        {#if receipt.frequency === "recurring"}
+                            · {$LL.chat.brick.report.frequency.recurring()}
+                        {/if}
                     </div>
                     <button type="button" on:click={() => readReportStatus(report.id, report.key)}>
                         {$LL.chat.brick.report.update()}

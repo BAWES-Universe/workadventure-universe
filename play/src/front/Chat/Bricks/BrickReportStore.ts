@@ -1,4 +1,5 @@
 import { get, writable } from "svelte/store";
+import { locale } from "../../../i18n/i18n-svelte";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
 
 /**
@@ -48,7 +49,7 @@ const readAnswered = new Map<string, number>();
 export async function readReportStatus(id: string, key: string): Promise<boolean> {
     const read = (readsAsked.get(id) ?? 0) + 1;
     readsAsked.set(id, read);
-    const status = await botApiService.brickReportStatus(id, key);
+    const status = await botApiService.brickReportStatus(id, key, get(locale));
     if (status?.state === "taken_back") markTakenBack(id);
     else if (status?.state === "live") {
         if (status.words) markWords(id, status.words);

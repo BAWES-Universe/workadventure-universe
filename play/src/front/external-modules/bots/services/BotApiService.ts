@@ -816,7 +816,8 @@ export class BotApiService {
     /** What became of a note (taken back on another device, words already sent), with its key alone. Null when Orbit could not say. */
     async brickReportStatus(
         id: string,
-        key: string
+        key: string,
+        language?: string
     ): Promise<{
         state: "live" | "taken_back" | "not_found";
         words: string;
@@ -831,7 +832,7 @@ export class BotApiService {
             state?: unknown;
             words?: unknown;
             receipt?: { symptom?: unknown; reference?: unknown; status?: unknown; frequency?: unknown };
-        }>("status", { id, key });
+        }>("status", { id, key }, language);
         if (data?.state !== "live" && data?.state !== "taken_back" && data?.state !== "not_found") return null;
         const basic = { state: data.state, words: typeof data.words === "string" ? data.words : "" } as const;
         const { reference, status, frequency, symptom } = data.receipt ?? {};
@@ -855,7 +856,11 @@ export class BotApiService {
     }
 
     /** One call to Orbit's note routes, with the key alone (no sign-in, no cookies). Null when Orbit can't be asked or did not answer. */
-    private async brickReportCall<T>(route: "words" | "status", body: Record<string, string>): Promise<T | null> {
+    private async brickReportCall<T>(
+        route: "words" | "status",
+        body: Record<string, string>,
+        language?: string
+    ): Promise<T | null> {
         const adminUrl = this.adminUrl;
         if (!adminUrl) return null;
         try {
@@ -863,7 +868,11 @@ export class BotApiService {
             return await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, async (signal) => {
                 const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}`, {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    // The language the game is shown in, so a later word about this report comes in it
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...(language ? { "Accept-Language": language } : {}),
+                    },
                     credentials: "omit",
                     body: JSON.stringify(body),
                     signal,

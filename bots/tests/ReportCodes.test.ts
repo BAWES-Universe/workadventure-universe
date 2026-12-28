@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import { MAX_SEND_TRIES, deliverReports, diagnosticEvent, forgetReportTries, saidNotices } from '../server/ReportDelivery';
+import { MAX_SEND_TRIES, deliverReports, diagnosticEvent, fixNoticeWords, forgetReportTries, saidNotices } from '../server/ReportDelivery';
 import { newReportTurn, noteWhatRan, runReportTool } from '../ai/ReportTools';
 
 it('distinguishes an earlier job from a failed start and ignores the supplied code', async () => {
@@ -159,7 +159,24 @@ it('tells of a built idea as an idea, not as a fixed problem', async () => {
     const notice = { key: 'e'.repeat(64), address: 'fixture', botId: 'first', release: 'v1.44.3', idea: true };
     const say = vi.fn().mockResolvedValue(true);
     await deliverReports(vi.fn().mockResolvedValue({ notice }), say, vi.fn(), 'v1.44.3', saidNotices());
-    expect(say.mock.calls[0][2]).toBe('An idea you sent is now in v1.44.3.\nفكرة أرسلتها أصبحت متاحة في الإصدار v1.44.3.');
+    expect(say.mock.calls[0][2]).toBe('Your suggestion is now available in v1.44.3.\nأصبح اقتراحك متاحًا في الإصدار v1.44.3.');
+});
+
+it('names the problem and speaks the reader\'s language alone, and both when it is not known', () => {
+    const release = 'v1.44.3';
+    const title = { en: 'Computer returned an earlier job', ar: 'أعاد الكمبيوتر مهمة سابقة' };
+    const en = 'We fixed “Computer returned an earlier job”. The fix is live in v1.44.3.';
+    const ar = 'أصلحنا مشكلة «أعاد الكمبيوتر مهمة سابقة». الإصلاح متاح الآن في الإصدار v1.44.3.';
+    expect(fixNoticeWords({ release, title, lang: 'en' })).toBe(en);
+    expect(fixNoticeWords({ release, title, lang: 'ar' })).toBe(ar);
+    expect(fixNoticeWords({ release, title })).toBe(`${en}\n${ar}`);
+    expect(fixNoticeWords({ release, lang: 'en' })).toBe('A problem you reported is fixed in v1.44.3.');
+    expect(fixNoticeWords({ release, lang: 'ar' })).toBe('تم إصلاح مشكلة أبلغت عنها في الإصدار v1.44.3.');
+    // An idea is not named, and neither is a name that is not one short line
+    expect(fixNoticeWords({ release, idea: true, title, lang: 'en' })).toBe('Your suggestion is now available in v1.44.3.');
+    for (const bad of [{ en: 'two\nlines', ar: title.ar }, { en: title.en, ar: '' }, { en: 'x'.repeat(151), ar: title.ar }, { en: 7, ar: title.ar }]) {
+        expect(fixNoticeWords({ release, title: bad as { en: string; ar: string }, lang: 'en' })).toBe('A problem you reported is fixed in v1.44.3.');
+    }
 });
 
 it('remembers a notice another server said, so it is not said again while the shared store is away', async () => {
