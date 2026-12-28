@@ -2,6 +2,7 @@ export * from "./limits";
 export * from "./types";
 export { REPLY_CARD_KINDS, PICTURE_SOURCES, STEP_STATES, ROW_ICONS, UNIVERSE_TARGETS } from "./kinds";
 export { plainText } from "./plainText";
+export { wordsOutsideCards } from "./wordsOutsideCards";
 export { parseReplyBlocks } from "./parseReplyBlocks";
 export type { ParsedReply, ParsedSegment, ParseReason } from "./parseReplyBlocks";
 export { buildReplyBlocks } from "./buildReplyBlocks";
