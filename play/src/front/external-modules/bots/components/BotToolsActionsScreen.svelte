@@ -8,7 +8,7 @@
     import {
         HEADINGS,
         ROWS,
-        choicesFor,
+        choicesForOne,
         effectiveOf,
         headingOf,
         searchTools,
@@ -132,7 +132,7 @@
                                         <PageSegment
                                             label={words.justFor({ action: toolLabel(tool) })}
                                             {value}
-                                            options={choicesFor([tool], data).map((choice) => ({
+                                            options={choicesForOne(tool, data).map((choice) => ({
                                                 value: choice,
                                                 label: choiceLabel(tool, choice),
                                                 testId: `bot-tools-action-${tool.name}-${choice}`,

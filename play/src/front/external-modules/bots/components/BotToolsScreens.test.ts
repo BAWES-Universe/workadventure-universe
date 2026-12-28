@@ -275,14 +275,9 @@ describe("the bot page's Tools screens (game #1655)", () => {
         await mountServer();
         expect(picked("changesThings")).toBe("Always");
         await click(byTestId("app-row-changesThings-off"));
-        expect(mocks.confirmMcpTools).toHaveBeenCalledWith("b1", "s1", 4);
-        expect(mocks.saveMcpServerSettings.mock.calls[0][2]).toEqual({
-            looksUp: "rightAway",
-            makesNew: "rightAway",
-            changesThings: "rightAway",
-            deletesOrSends: "rightAway",
-        });
-        expect(mocks.saveMcpServerSettings.mock.calls[1][2]).toEqual({ changesThings: "off" });
+        // One write checks it and keeps what it did; then the choice
+        expect(mocks.confirmMcpTools).toHaveBeenCalledWith("b1", "s1", 4, true);
+        expect(mocks.saveMcpServerSettings.mock.calls).toEqual([["b1", "s1", { changesThings: "off" }]]);
     });
 
     const paying = (over: Partial<ServerTools> = {}) =>
@@ -355,9 +350,63 @@ describe("the bot page's Tools screens (game #1655)", () => {
         mocks.getMcpServerTools.mockResolvedValue(
             answer({ state: "notConfirmedYet", tools: answer().tools.map((t) => ({ ...t, state: "notConfirmedYet" })) })
         );
+        mocks.confirmMcpTools.mockResolvedValue(confirmed({ policyRevision: 5 }));
         await mountServer();
         expect(byTestId("app-who")?.textContent).toContain("People who manage Linear SH");
+
+        await click(byTestId("bot-tools-share-change"));
+        const everyone = document.querySelector('[data-testid="app-who-everyone"]');
+        expect(everyone?.textContent).toContain("Looks up without asking. The rest only for people you allow");
+        // Nothing is opened until it is chosen
+        expect(mocks.confirmMcpTools).not.toHaveBeenCalled();
+        await click(everyone);
+        expect(mocks.confirmMcpTools).toHaveBeenCalledWith("b1", "s1", 4);
+        expect(document.querySelector('[data-testid="app-who-sheet"]')).toBeNull();
+        expect(byTestId("app-who")?.textContent).toContain("Everyone there");
+    });
+
+    it("says who alone can use an App signed in as one person, and offers no opening", async () => {
+        mocks.getSharedApps.mockResolvedValue({ bot: { name: "Linear SH", room: "Café Lobby" }, shares: [], mine: [] });
+        mocks.getBotMcpServers.mockResolvedValue([{ ...server, onlyFor: { name: "Noor" } }]);
+        mocks.getMcpServerTools.mockResolvedValue(
+            answer({ state: "notConfirmedYet", tools: answer().tools.map((t) => ({ ...t, state: "notConfirmedYet" })) })
+        );
+        await mountServer();
+        expect(byTestId("app-who")?.textContent).toContain("Only Noor");
         expect(byTestId("bot-tools-share-change")).toBeNull();
+    });
+
+    it("names what pays or deletes where anyone who may say OK can tap", async () => {
+        mocks.getBotMcpServers.mockResolvedValue([{ ...server, tapBy: "anyone" }]);
+        mocks.getMcpServerTools.mockResolvedValue(paying());
+        await mountServer();
+        expect(row("payOrDelete")).toContain("Delete note");
+        expect(row("payOrDelete")).not.toContain("tap does it");
+    });
+
+    it("confirms one action of an App with a key when its owner chooses Always for it", async () => {
+        const untried = () =>
+            confirmed({
+                state: "notConfirmedYet",
+                tools: [
+                    tool({
+                        id: "k1",
+                        name: "make_note",
+                        title: "Make a note",
+                        suggestedHeading: "makesNew",
+                        row: "makesNew",
+                        state: "notConfirmedYet",
+                        ownerConfirms: true,
+                    }),
+                ],
+            });
+        mocks.getMcpServerTools.mockResolvedValue(untried());
+        mocks.confirmMcpTools.mockResolvedValue(confirmed({ policyRevision: 5, tools: untried().tools }));
+        mocks.saveMcpServerSettings.mockResolvedValue(confirmed({ policyRevision: 6 }));
+        await mountServer();
+        expect(picked("makesNew")).toBe("Ask");
+        await click(byTestId("app-row-makesNew-rightAway"));
+        expect(mocks.confirmMcpTools).toHaveBeenCalledWith("b1", "s1", 4, false, ["k1"]);
     });
 
     describe("a server with more tools than Orbit keeps (Orbit #801)", () => {

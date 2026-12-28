@@ -9,16 +9,32 @@
 
 const words = (text: string): Set<string> => new Set(text.split(' '));
 
-const DELETES = words('DELETE DELETES DESTROY DESTROYS PURGE PURGES ERASE ERASES WIPE WIPES REMOVE REMOVES');
+const DELETES = words('DELETE DELETES DESTROY DESTROYS PURGE PURGES ERASE ERASES WIPE WIPES REMOVE REMOVES TRUNCATE TRUNCATES DELETEPERMANENTLY');
 const PAYS = words(
-    'PAY PAYS BUY BUYS PURCHASE PURCHASES PAYMENT PAYMENTS PAYOUT PAYOUTS REFUND REFUNDS WITHDRAW WITHDRAWS WITHDRAWAL WITHDRAWALS TRANSFER TRANSFERS CHECKOUT CHECKOUTS SUBSCRIBE SUBSCRIBES TOPUP TOPUPS CHARGE'
+    'PAY PAYS BUY BUYS PURCHASE PURCHASES PAYMENT PAYMENTS PAYOUT PAYOUTS REFUND REFUNDS WITHDRAW WITHDRAWS WITHDRAWAL WITHDRAWALS TRANSFER TRANSFERS CHECKOUT CHECKOUTS SUBSCRIBE SUBSCRIBES TOPUP TOPUPS CHARGE TRADE TRADES SWAP SWAPS DEPOSIT DEPOSITS DONATE'
 );
 /** These pay only with a word for making one: "CREATE_ORDER" buys, "UPDATE_ORDER" does not. */
 const BUYING_VERBS = words('CREATE CREATES PLACE PLACES SUBMIT SUBMITS CONFIRM CONFIRMS CAPTURE CAPTURES UPGRADE UPGRADES');
-const BOUGHT = words('ORDER ORDERS CHARGE CHARGES SUBSCRIPTION SUBSCRIPTIONS PLAN CREDITS');
+const BOUGHT = words('ORDER ORDERS CHARGE CHARGES SUBSCRIPTION SUBSCRIPTIONS CREDITS');
 const READS = words('GET GETS LIST LISTS SEARCH FETCH FIND RETRIEVE READ VIEW DESCRIBE CHECK QUERY COUNT LOOKUP SHOW DOWNLOAD EXPORT');
 const SENDS = words('SEND SENDS REPLY REPLIES FORWARD FORWARDS PUBLISH PUBLISHES SHARE SHARES INVITE INVITES POST TWEET');
 
+/** What "DROP" loses for good when it is one of these. */
+const DATA = words('TABLE TABLES DATABASE DATABASES DB SCHEMA SCHEMAS COLLECTION COLLECTIONS INDEX INDEXES COLUMN COLUMNS VIEW BUCKET KEYSPACE PARTITION NAMESPACE');
+/** Money, and things that are money: sending or adding one is paying. */
+const MONEY = words('MONEY FUNDS CRYPTO ETH BTC SOL USDC USDT SATS COINS TOKENS TOKEN TRANSACTION GIFT BALANCE CREDITS');
+const NOT_MONEY_TOKEN = words('VERIFICATION ACCESS AUTH RESET PUSH DEVICE API REFRESH');
+const RENEWABLE = words('DOMAIN DOMAINS SUBSCRIPTION SUBSCRIPTIONS PLAN LICENSE LICENCE MEMBERSHIP');
+const BOOKED = words('FLIGHT FLIGHTS HOTEL HOTELS RIDE');
+/** Following something is not paying for it. */
+const FOLLOWED = words(
+    'WEBHOOK WEBHOOKS TOPIC TOPICS THREAD THREADS CHANNEL CHANNELS EVENT EVENTS ISSUE ISSUES NOTIFICATION NOTIFICATIONS FEED MAILING LIST STREAM REPOSITORY REPO CALENDAR'
+);
+/** What "remove" takes off and can put back: a tag, a member, a reaction, a picture's background. Delete is never one of these. */
+const PUT_BACK = words(
+    'BACKGROUND BG TAG TAGS MEMBER MEMBERS REACTION REACTIONS LABEL LABELS ASSIGNEE ASSIGNEES COLLABORATOR COLLABORATORS FOLLOWER FOLLOWERS SUBSCRIBER SUBSCRIBERS WATCHER WATCHERS STAR VOTE BOOKMARK PIN FAVORITE FAVORITES FAVOURITE LIKE FILTER FILTERS PARTICIPANT PARTICIPANTS'
+);
+/** Words of a tool's name, camelCase split ("deleteFile" is DELETE, FILE). */
 const nameWords = (name: string): string[] =>
     name
         .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
@@ -27,7 +43,48 @@ const nameWords = (name: string): string[] =>
         .split(/[^A-Z0-9]+/)
         .filter(Boolean);
 
-/** A look-up by its name: the read verb comes before any paying or deleting word. */
+/**
+ * The words of what the tool does: an App's own "..._MCP_" name left out, and two-word ways of saying a thing read as the one word
+ * the lists know.
+ */
+function actionWords(name: string): string[] {
+    let list = nameWords(name);
+    const mcp = list.indexOf('MCP');
+    if (mcp >= 0 && mcp < list.length - 1) list = list.slice(mcp + 1);
+
+    const joined: string[] = [];
+    for (let at = 0; at < list.length; at += 1) {
+        const two = `${list[at]} ${list[at + 1]}`;
+        if (two === 'TOP UP') joined.push('TOPUP');
+        else if (two === 'CHECK OUT') joined.push('CHECKOUT');
+        else {
+            joined.push(list[at]!);
+            continue;
+        }
+        at += 1;
+    }
+
+    const has = (set: ReadonlySet<string>) => joined.some((word) => set.has(word));
+    return joined.map((word, at) => {
+        const rest = joined.slice(at + 1);
+        const then = (set: ReadonlySet<string>) => rest.some((next) => set.has(next));
+        if (word === 'DROP' && then(DATA)) return 'DELETE';
+        // Checking out a branch is not a purchase
+        if (word === 'CHECKOUT' && then(words('BRANCH REF COMMIT TAG FILE FILES'))) return 'SWITCH';
+        if ((word === 'SEND' || word === 'SENDS' || word === 'WIRE') && then(MONEY) && !(then(words('TOKEN TOKENS')) && has(NOT_MONEY_TOKEN))) return 'PAY';
+        if ((word === 'ADD' || word === 'LOAD' || (word === 'FUND' && at === 0)) && (word === 'FUND' || then(words('CREDITS FUNDS BALANCE MONEY')))) return 'PAY';
+        if (word === 'RENEW' && then(RENEWABLE)) return 'PAY';
+        if (word === 'BOOK' && then(BOOKED)) return 'PAY';
+        if (word === 'UPGRADE' && then(words('PLAN'))) return 'PAY';
+        if ((word === 'SUBSCRIBE' || word === 'SUBSCRIBES' || word === 'SUBSCRIPTION' || word === 'SUBSCRIPTIONS') && has(FOLLOWED)) return 'FOLLOW';
+        if ((word === 'SWAP' || word === 'SWAPS') && then(words('COLUMN COLUMNS ROW ROWS SLIDE SLIDES PAGE PAGES'))) return 'MOVE';
+        // "Remove a tag", "remove a file from a folder": it can be put back. Out of the trash, it can't
+        if ((word === 'REMOVE' || word === 'REMOVES') && (has(PUT_BACK) || (then(words('FROM')) && !has(words('TRASH'))))) return 'TAKE';
+        return word;
+    });
+}
+
+/** A look-up by its name ("LIST_DELETED_FILES", "GOOGLE_CALENDAR_GET_PAYMENT"): the read verb comes before any paying or deleting word. */
 function readsByName(list: readonly string[]): boolean {
     if (list.includes('AND') || list.includes('THEN')) return false;
     for (const word of list) {
@@ -37,24 +94,27 @@ function readsByName(list: readonly string[]): boolean {
     return false;
 }
 
-/** Trash and labels can be brought back. */
-function takesBack(list: readonly string[]): boolean {
-    if (list.some((word) => SENDS.has(word) || PAYS.has(word))) return false;
-    if (list.includes('LABEL') || list.includes('LABELS')) return true;
-    return list.includes('TRASH') && !list.some((word) => word === 'EMPTY' || word === 'DELETE' || word === 'DELETES' || word === 'PURGE' || word === 'PERMANENTLY');
-}
-
-/** A link or page someone else pays on: asking to be paid, not paying. */
+/** A link or page someone else pays on ("CREATE_PAYMENT_LINK"): asking to be paid, not paying. Completing a checkout session is paying. */
 const asksToBePaid = (list: readonly string[]): boolean =>
     list.some((word) => word === 'PAYMENT' || word === 'CHECKOUT') &&
     list.some((word) => word === 'LINK' || word === 'PAGE' || word === 'SESSION' || word === 'URL') &&
-    !list.some((word) => DELETES.has(word));
+    !list.some((word) => DELETES.has(word) || /^(COMPLETE|CONFIRM|CAPTURE|SUBMIT|EXECUTE|PROCESS|APPROVE|FINALI[SZ]E|PAY|PAYS)$/.test(word));
+
+/** Trash and labels can be brought back: "Change things", not deleting for good. */
+function takesBack(list: readonly string[]): boolean {
+    if (list.some((word) => SENDS.has(word) || PAYS.has(word))) return false;
+    if (list.includes('LABEL') || list.includes('LABELS')) return true;
+    return (
+        list.includes('TRASH') &&
+        !list.some((word) => word === 'EMPTY' || word === 'DELETE' || word === 'DELETES' || word === 'PURGE' || word === 'PERMANENTLY' || word === 'REMOVE' || word === 'REMOVES')
+    );
+}
 
 export function paysOrDeletesByName(name: string): boolean {
-    const list = nameWords(name);
+    const list = actionWords(name);
     if (list.includes('TRASH') && list.includes('EMPTY')) return true;
     if (readsByName(list)) return false;
     if (takesBack(list) || asksToBePaid(list)) return false;
-    if (list.some((word) => DELETES.has(word) || PAYS.has(word) || word === 'DELETEPERMANENTLY')) return true;
+    if (list.some((word) => DELETES.has(word) || PAYS.has(word))) return true;
     return list.some((word) => BUYING_VERBS.has(word)) && list.some((word) => BOUGHT.has(word));
 }

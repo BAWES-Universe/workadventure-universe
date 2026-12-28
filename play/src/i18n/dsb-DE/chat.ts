@@ -369,6 +369,15 @@ const chat: DeepPartial<Translation["chat"]> = {
                 asBefore: "Ako do togo",
                 managersOnly: "Chtož {brick} zastoj",
                 someManagers: "Někotare akcije jano za tych, kenž {brick} zastoje",
+                openLookMake:
+                    "Pyta a napórajo bźez pšašanja. Wšykno druge jano za luźe, kótarymž to dowólijoš, a nejpjerwjej se jich pšaša",
+                openLook:
+                    "Pyta bźez pšašanja. Wšykno druge jano za luźe, kótarymž to dowólijoš, a nejpjerwjej se jich pšaša",
+                openAsks: "Jano za luźe, kótarymž to dowólijoš, a nejpjerwjej se jich pšaša",
+                openRows:
+                    "Bźez pšašanja: {rows}. Wšykno druge jano za luźe, kótarymž to dowólijoš, a nejpjerwjej se jich pšaša",
+                whoSheetSub: "{app} pla {brick}",
+                whoSheetHead: "{app} w {place}",
                 manage: "Pśeglědaś, wobźěłaś abo źěliś",
                 manageSub: "{app} pla {brick}",
                 appsTitle: "Nałoženja wót {brick}",

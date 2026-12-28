@@ -3520,10 +3520,24 @@ export class BotApiService {
     }
 
     /** Confirm all of a server's tools, as the list looked when the person saw it (Orbit refuses if it moved since) */
-    async confirmMcpTools(botId: string, serverId: string, policyRevision: number): Promise<ServerTools> {
+    async confirmMcpTools(
+        botId: string,
+        serverId: string,
+        policyRevision: number,
+        asBefore?: boolean,
+        toolIds?: string[]
+    ): Promise<ServerTools> {
+        // asBefore: a first choice on a list nobody checked keeps what it did, in the same write
         const response = await this.fetch(
             `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/tools/confirm`,
-            { method: "POST", body: JSON.stringify({ policyRevision }) }
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    policyRevision,
+                    ...(asBefore ? { asBefore: true } : {}),
+                    ...(toolIds ? { toolIds } : {}),
+                }),
+            }
         );
         return readServerTools(await response.json());
     }
@@ -3594,6 +3608,11 @@ export interface McpServer {
     keyApp?: boolean;
     /** The account name Universe knows for this sign-in (GitHub's), only for the person whose App it is */
     account?: string | null;
+    /** A sign-in on a Brick's own App: only that person can use it (the reader, or the one named) */
+    onlyFor?: { you?: boolean; name?: string | null };
+    /** Whose tap pays or deletes, when not the reader's: anyone who may say OK, or the App's own person */
+    tapBy?: "anyone" | "owner";
+    tapName?: string | null;
     /** When the bot server saw this server refuse the bot's sign-in, or not answer (Orbit #821, game #1819); null when not */
     signInLostAt?: string | null;
     noAnswerAt?: string | null;

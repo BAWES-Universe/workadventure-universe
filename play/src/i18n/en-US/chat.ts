@@ -2282,6 +2282,13 @@ const chat: BaseTranslation = {
                 asBefore: "As it was before",
                 managersOnly: "People who manage {brick:string}",
                 someManagers: "Some actions only for people who manage {brick:string}",
+                openLookMake:
+                    "Looks up and makes without asking. The rest only for people you allow, and it asks them first",
+                openLook: "Looks up without asking. The rest only for people you allow, and it asks them first",
+                openAsks: "Only for people you allow, and it asks them first",
+                openRows: "Without asking: {rows:string}. The rest only for people you allow, and it asks them first",
+                whoSheetSub: "{app:string} on {brick:string}",
+                whoSheetHead: "{app:string} in {place:string}",
                 manage: "Check, edit or disconnect",
                 manageSub: "{app:string} on {brick:string}",
                 appsTitle: "{brick:string}'s Apps",

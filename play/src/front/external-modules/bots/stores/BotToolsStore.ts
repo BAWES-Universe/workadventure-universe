@@ -90,12 +90,25 @@ export async function moveTool(botId: string, serverId: string, toolId: string, 
 }
 
 /** Confirm every tool as the list looked on screen: Orbit says no when it has moved since */
-export async function confirmAllTools(botId: string, serverId: string): Promise<void> {
+export async function confirmAllTools(
+    botId: string,
+    serverId: string,
+    asBefore?: boolean,
+    seenRevision?: number
+): Promise<void> {
     current = botId;
     const shown = forBot(botId).tools[serverId];
     if (!shown) return;
     try {
-        take(botId, await botApiService.confirmMcpTools(botId, serverId, shown.policyRevision));
+        take(
+            botId,
+            await botApiService.confirmMcpTools(
+                botId,
+                serverId,
+                seenRevision ?? shown.policyRevision,
+                ...(asBefore ? [true] : [])
+            )
+        );
     } catch (error) {
         // Orbit says no when the list moved since: read it again so the next tap confirms what is on screen
         await loadServerTools(botId, serverId).catch((loadError) =>
@@ -165,25 +178,26 @@ function toolsHeld(botId: string, serverId: string): ServerTools | undefined {
 
 /**
  * A list nobody checked runs as it did whatever the page says, so the first choice on it checks it, keeping what ran at once as
- * it was; only then does the choice apply.
+ * it was (never by voice for changing and sending, until chosen); only then does the choice apply.
  */
 async function check(botId: string, serverId: string): Promise<void> {
     if (toolsHeld(botId, serverId)?.state !== "notCheckedYet") return;
-    await confirmAllTools(botId, serverId);
-    take(
-        botId,
-        await botApiService.saveMcpServerSettings(botId, serverId, {
-            looksUp: "rightAway",
-            makesNew: "rightAway",
-            changesThings: "rightAway",
-            deletesOrSends: "rightAway",
-        })
-    );
+    await confirmAllTools(botId, serverId, true);
+}
+
+/** Choosing Always for an action its owner confirms that way confirms it first, and only it */
+async function confirmChosen(botId: string, serverId: string, tools: readonly ServerTool[], value: Setting) {
+    const data = toolsHeld(botId, serverId);
+    const ids = tools.filter((tool) => tool.state !== "confirmed" && tool.ownerConfirms).map((tool) => tool.id);
+    if (value !== "rightAway" || !data || ids.length === 0) return;
+    take(botId, await botApiService.confirmMcpTools(botId, serverId, data.policyRevision, false, ids));
 }
 
 /** A tool's own choice that makes it go by `value`: null when following what it sits under already does */
 function ownFor(data: ServerTools, tool: ServerTool, value: Setting): Setting | null {
     if (tool.tap) return data.payDelete === value ? null : value;
+    // Choosing Always for one kept from voice is saying so for it: saved as its own choice
+    if (value === "rightAway" && tool.notByVoice) return value;
     return data.settings[headingOf(tool) ?? "deletesOrSends"] === value ? null : value;
 }
 
@@ -191,6 +205,8 @@ function ownFor(data: ServerTools, tool: ServerTool, value: Setting): Setting | 
 export async function chooseAction(botId: string, serverId: string, toolId: string, value: Setting): Promise<void> {
     current = botId;
     await check(botId, serverId);
+    const chosen = toolsHeld(botId, serverId)?.tools.filter((one) => one.id === toolId) ?? [];
+    await confirmChosen(botId, serverId, chosen, value);
     const data = toolsHeld(botId, serverId);
     const tool = data?.tools.find((one) => one.id === toolId);
     if (data && tool) await chooseToolSetting(botId, serverId, toolId, ownFor(data, tool, value));
@@ -200,6 +216,7 @@ export async function chooseAction(botId: string, serverId: string, toolId: stri
 export async function chooseRow(botId: string, serverId: string, row: Row, value: Setting): Promise<void> {
     current = botId;
     await check(botId, serverId);
+    await confirmChosen(botId, serverId, toolsInRow(toolsHeld(botId, serverId)?.tools ?? [], row), value);
     if (row === "payOrDelete") {
         const payDelete: PayDelete = value === "off" ? "off" : "asksFirst";
         take(botId, await botApiService.saveMcpServerSettings(botId, serverId, { payDelete }));

@@ -164,7 +164,7 @@ export class ToolGate {
         if (policy.kind === 'appActions') return this.decideApp(call, policy);
 
         if (policy.state === 'notCheckedYet') {
-            if (call.voice) return refusal('voice_unchecked', `${nameOf(call)} can't be used by voice until this Brick's tools have been reviewed.`);
+            if (call.voice) return refusal('voice_unchecked', `${nameOf(call)} can't be used by voice until someone picks what it may do on the App's page.`);
             const listed = policy.tools.get(call.toolName);
             // Paying or deleting for good is a tap, also on a server nobody has checked
             if (!(listed ? listed.tap : paysOrDeletesByName(call.toolName))) return { kind: 'run' };
@@ -172,7 +172,7 @@ export class ToolGate {
             if ((listed ? listed.setting : policy.settings.deletesOrSends) === 'off') return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
             const stopped = await this.missingPermission(call, 'deletesOrSends');
             if (stopped) return stopped;
-            if (!call.fingerprint) return refusal('not_confirmed', `${nameOf(call)} isn't confirmed yet. Someone who manages this Brick needs to review it first.`);
+            if (!call.fingerprint) return refusal('not_confirmed', `${nameOf(call)} isn't confirmed yet. Someone who manages this Brick can allow it on the App's page.`);
             return { kind: 'ask', heading: 'deletesOrSends', notReviewed: true, policyRevision: policy.policyRevision, fingerprint: call.fingerprint, tap: true };
         }
 
@@ -183,8 +183,8 @@ export class ToolGate {
         if (!tool || !confirmed) {
             const changed = !!tool && (tool.confirmed || !!tool.heading) && !!call.fingerprint && tool.fingerprint !== call.fingerprint;
             const waits = changed
-                ? refusal('changed', `${nameOf(call)} changed since it was confirmed. Someone who manages this Brick needs to review it again.`)
-                : refusal('not_confirmed', `${nameOf(call)} isn't confirmed yet. Someone who manages this Brick needs to review it first.`);
+                ? refusal('changed', `${nameOf(call)} changed since it was confirmed. Someone who manages this Brick can open it again on the App's page.`)
+                : refusal('not_confirmed', `${nameOf(call)} isn't confirmed yet. Someone who manages this Brick can allow it on the App's page.`);
             if (!call.person.signedIn || !call.person.identifier || !(await this.managesTools(call.botId, call.person.identifier))) return waits;
             // A manager may try a tool nobody confirmed. Their permissions still count, and the card comes every time.
             const heading = tool?.heading ?? tool?.suggestedHeading ?? 'deletesOrSends';
@@ -204,6 +204,10 @@ export class ToolGate {
         // A tool's own choice wins over its heading's (Right away, Asks first, Off), as on a ready-made App's actions
         const setting = tool.setting ?? policy.settings[heading];
         if (setting === 'off') return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
+        // Kept for text from before anyone checked the list: voice never ran it, and does not start to by itself
+        if (call.voice && tool.notByVoice && setting === 'rightAway' && !tool.tap) {
+            return refusal('voice_unchecked', `${nameOf(call)} can't be used by voice yet. Someone who manages this Brick can pick Ask or Always for it on the App's page.`);
+        }
 
         const refused = await this.missingPermission(call, heading);
         if (refused) return refused;
@@ -296,6 +300,7 @@ export class ToolGate {
             policyRevision: decision.policyRevision ?? policy.policyRevision,
             fingerprint: call.fingerprint ?? '',
             coversWorkflows: true,
+            ...(decision.kind === 'ask' && decision.tap ? { tap: true as const } : {}),
         };
     }
 

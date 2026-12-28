@@ -511,6 +511,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                 asBefore: "これまでどおり",
                 managersOnly: "{brick} の管理者",
                 someManagers: "一部の操作は {brick} の管理者のみ",
+                openLookMake:
+                    "調べることと作ることは確認なしで行います。それ以外はあなたが許可した人だけで、先に確認します",
+                openLook: "調べることは確認なしで行います。それ以外はあなたが許可した人だけで、先に確認します",
+                openAsks: "あなたが許可した人だけで、先に確認します",
+                openRows: "確認なし：{rows}。それ以外はあなたが許可した人だけで、先に確認します",
+                whoSheetSub: "{brick} の {app}",
+                whoSheetHead: "{place} の {app}",
                 manage: "確認・編集・接続解除",
                 manageSub: "{brick} の {app}",
                 appsTitle: "{brick} のアプリ",

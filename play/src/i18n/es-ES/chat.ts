@@ -209,6 +209,13 @@ const chat: DeepPartial<Translation["chat"]> = {
                 asBefore: "Como antes",
                 managersOnly: "Quienes gestionan {brick}",
                 someManagers: "Algunas acciones solo para quienes gestionan {brick}",
+                openLookMake:
+                    "Consulta y crea sin preguntar. Lo demás solo para quienes tú permitas, y primero se lo pregunta",
+                openLook: "Consulta sin preguntar. Lo demás solo para quienes tú permitas, y primero se lo pregunta",
+                openAsks: "Solo para quienes tú permitas, y primero se lo pregunta",
+                openRows: "Sin preguntar: {rows}. Lo demás solo para quienes tú permitas, y primero se lo pregunta",
+                whoSheetSub: "{app} en {brick}",
+                whoSheetHead: "{app} en {place}",
                 manage: "Comprobar, editar o desconectar",
                 manageSub: "{app} en {brick}",
                 appsTitle: "Aplicaciones de {brick}",

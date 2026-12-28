@@ -12,6 +12,7 @@
     import { keyAppServer, type Row, type ServerTools } from "../toolsModel";
     import AppRows from "./AppRows.svelte";
     import BotMcpServersEditor from "./BotMcpServersEditor.svelte";
+    import BrickAppWhoSheet from "./BrickAppWhoSheet.svelte";
     import PageButton from "./page/PageButton.svelte";
     import PageNote from "./page/PageNote.svelte";
     import { IconChevronDown } from "@wa-icons";
@@ -81,6 +82,17 @@
 
     /** The sheet "who can use it", opened from the row */
     let changing = false;
+    /** The same for an App of the Brick itself, while some of it waits to be confirmed */
+    let opening = false;
+    // A sign-in that is one person's works for them alone, confirmed or not: nothing to open here
+    $: only = server?.onlyFor;
+    $: canOpen =
+        !!shares &&
+        !share &&
+        !only &&
+        !!data &&
+        data.state !== "notCheckedYet" &&
+        data.tools.some((tool) => tool.state !== "confirmed");
 
     /** Words for who can use an App of the Brick itself, which was never given an audience */
     function whoIs(list: ServerTools): { title: string; hint: string } {
@@ -98,6 +110,15 @@
             ? {
                   title: share.audience === "everyone" ? words.everyoneThere() : whoLine(share, shares.roles, mapWords),
                   hint: share.audience === "onlyMe" && share.mine ? words.newStart() : "",
+              }
+            : shares && only
+            ? {
+                  title: only.you
+                      ? mapWords.onlyYou()
+                      : only.name
+                      ? mapWords.onlyName({ name: only.name })
+                      : mapWords.onlyOwner(),
+                  hint: "",
               }
             : shares && data
             ? whoIs(data)
@@ -180,6 +201,8 @@
                 {data}
                 {theirs}
                 ownerName={share?.ownerName ?? null}
+                tapBy={server.tapBy ?? null}
+                tapName={server.tapName ?? null}
                 onOpenRow={(row) => onOpenActions(theirs, row)}
             />
             <button
@@ -199,12 +222,12 @@
                     <b>{who.title}</b>
                     {#if who.hint}<span>{who.hint}</span>{/if}
                 </span>
-                {#if share?.mine}
+                {#if share?.mine || canOpen}
                     <button
                         type="button"
                         class="ts-change"
                         data-testid="bot-tools-share-change"
-                        on:click={() => (changing = true)}>{mapWords.changeWho()}</button
+                        on:click={() => (share ? (changing = true) : (opening = true))}>{mapWords.changeWho()}</button
                     >
                 {/if}
             </div>
@@ -220,6 +243,19 @@
         {/if}
     {/if}
 </div>
+
+{#if opening && data && shares}
+    <BrickAppWhoSheet
+        botId={bot.id}
+        botName={shares.botName}
+        {serverId}
+        appName={serverName}
+        place={shares.place}
+        {data}
+        onClose={() => (opening = false)}
+        onOpened={() => (opening = false)}
+    />
+{/if}
 
 {#if changing && share && shares}
     <MapShareSheet

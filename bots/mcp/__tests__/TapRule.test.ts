@@ -21,11 +21,11 @@ const call = (toolName: string, extra: Partial<GateCall> = {}): GateCall => ({ b
 const gate = (policy: ServerPolicy) => new ToolGate({ read: vi.fn(async () => policy) } as never, { check: vi.fn(async () => ({ allowed: true, kind: 'allowed' })) } as never, { canManageBotTools: vi.fn(async () => true) }, () => 1_000);
 
 describe('the name rule for an action Orbit sent no row for', () => {
-    it.each(['GMAIL_DELETE_MESSAGE', 'deleteProject', 'STRIPE_CREATE_CHARGE', 'CREATE_ORDER', 'BUY_DOMAIN', 'DRIVE_EMPTY_TRASH'])('%s is a tap', (name) => {
+    it.each(['GMAIL_DELETE_MESSAGE', 'deleteProject', 'STRIPE_CREATE_CHARGE', 'CREATE_ORDER', 'BUY_DOMAIN', 'DRIVE_EMPTY_TRASH', 'drop_table', 'truncate_table', 'send_money', 'top_up_wallet', 'topUp', 'checkOut', 'check_out', 'complete_checkout_session', 'trade', 'swap', 'add_credits', 'renew_domain', 'COINBASE_WALLET_MCP_SWAP'])('%s is a tap', (name) => {
         expect(paysOrDeletesByName(name)).toBe(true);
     });
 
-    it.each(['SEND_EMAIL', 'GET_PAYMENT', 'TRASH_MESSAGE', 'DELETE_LABEL', 'UPDATE_ORDER', 'CREATE_PAYMENT_LINK'])('%s is not', (name) => {
+    it.each(['SEND_EMAIL', 'GET_PAYMENT', 'TRASH_MESSAGE', 'DELETE_LABEL', 'UPDATE_ORDER', 'CREATE_PAYMENT_LINK', 'REMOVE_MEMBER', 'remove_background', 'CREATE_PLAN', 'SUBSCRIBE_WEBHOOK', 'CASHFREE_PAYMENTS_MCP_GET_ORDER', 'git_checkout_branch'])('%s is not', (name) => {
         expect(paysOrDeletesByName(name)).toBe(false);
     });
 });
@@ -62,5 +62,19 @@ describe('a call that pays or deletes for good', () => {
     it('reads an older Orbit’s answer as before', () => {
         const policy = served([{ name: 'delete_file', heading: 'deletesOrSends', setting: null }]);
         expect(policy.tools.get('delete_file')).not.toHaveProperty('tap');
+    });
+});
+
+describe('a row kept from voice by the first choice on an older list', () => {
+    const held = served([{ name: 'send_email', heading: 'deletesOrSends', notByVoice: true }]);
+
+    it('runs when typed and is refused by voice', async () => {
+        expect(await gate(held).decide(call('send_email'))).toMatchObject({ kind: 'run' });
+        expect(await gate(held).decide(call('send_email', { voice: true }))).toMatchObject({ kind: 'refuse', why: 'voice_unchecked' });
+    });
+
+    it('asks by voice too once its choice is Ask', async () => {
+        const policy = served([{ name: 'send_email', heading: 'deletesOrSends', setting: 'asksFirst', notByVoice: true }]);
+        expect(await gate(policy).decide(call('send_email', { voice: true }))).toMatchObject({ kind: 'ask' });
     });
 });

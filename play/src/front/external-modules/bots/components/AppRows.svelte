@@ -27,6 +27,9 @@
     /** Another person's App: what it may do is said, not chosen */
     export let theirs = false;
     export let ownerName: string | null = null;
+    /** Whose tap pays or deletes, when it is not the reader's (Orbit says); null: theirs */
+    export let tapBy: "anyone" | "owner" | null = null;
+    export let tapName: string | null = null;
     export let onOpenRow: (row: Row) => void;
 
     $: words = $LL.chat.brick.apps.control;
@@ -54,9 +57,11 @@
     function subtitle(row: Row, held: ServerTools): string {
         const inRow = toolsInRow(held.tools, row);
         if (inRow.length === 0) return words.nothingHere({ app: appName });
-        if (row === "payOrDelete") {
-            if (!theirs) return words.payHint();
-            return ownerName ? words.payHintName({ name: ownerName }) : words.payHintOwner();
+        // Where anyone who may say OK can tap, the row says what is in it, as the others do
+        if (row === "payOrDelete" && (theirs || tapBy !== "anyone")) {
+            if (!theirs && tapBy !== "owner") return words.payHint();
+            const name = theirs ? ownerName : tapName;
+            return name ? words.payHintName({ name }) : words.payHintOwner();
         }
         if (rowChoice(held, row) === "mixed") {
             return (["rightAway", "asksFirst", "off"] as const)

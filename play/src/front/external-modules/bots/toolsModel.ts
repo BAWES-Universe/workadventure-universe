@@ -43,6 +43,10 @@ export interface ServerTool {
     tap?: boolean;
     /** The row Orbit files it under; null from an older Orbit */
     row?: Row | null;
+    /** Voice may not run it Right away until its row, or itself, is chosen */
+    notByVoice?: boolean;
+    /** Not confirmed yet, and its owner confirms it by choosing Always */
+    ownerConfirms?: boolean;
 }
 
 /**
@@ -148,6 +152,8 @@ function readTool(raw: unknown): ServerTool | undefined {
                 : null,
         tap: o.tap === true,
         row: typeof o.row === "string" && (ROWS as readonly string[]).includes(o.row) ? (o.row as Row) : null,
+        notByVoice: o.notByVoice === true,
+        ownerConfirms: o.ownerConfirms === true,
     };
 }
 
@@ -293,11 +299,37 @@ export function rowChoice(data: ServerTools, row: Row): Setting | "mixed" | null
     return values.size === 1 ? [...values][0] : "mixed";
 }
 
-/** The choices a tool offers: paying and deleting are Tap or Never, and a tool nobody confirmed can't be Always */
+/**
+ * The choices a tool offers: paying and deleting are Tap or Never, and a tool nobody confirmed can't be Always (but for one its
+ * owner confirms by choosing it)
+ */
 export function choicesFor(tools: readonly ServerTool[], data: ServerTools): readonly Setting[] {
     if (tools.some((tool) => tool.tap)) return ["asksFirst", "off"];
-    if (data.state !== "notCheckedYet" && tools.some((tool) => tool.state !== "confirmed")) return ["asksFirst", "off"];
+    const waits = (tool: ServerTool) => tool.state !== "confirmed" && !tool.ownerConfirms;
+    if (data.state !== "notCheckedYet" && tools.some(waits)) return ["asksFirst", "off"];
     return APP_SETTINGS;
+}
+
+/** One action's choices: under a heading on Never, one nobody confirmed stays Never (its own choice can't open it) */
+export function choicesForOne(tool: ServerTool, data: ServerTools): readonly Setting[] {
+    const held = data.settings[headingOf(tool) ?? "deletesOrSends"];
+    const shut = !tool.tap && data.state !== "notCheckedYet" && tool.state !== "confirmed" && !tool.ownerConfirms;
+    return shut && held === "off" ? ["off"] : choicesFor([tool], data);
+}
+
+/**
+ * The rows that run without asking once every waiting action of an App of the Brick itself is confirmed, as its choices stand.
+ * Paying and deleting always ask.
+ */
+export function openRows(data: ServerTools): Array<Exclude<Row, "payOrDelete">> {
+    return ROWS.filter((row): row is Exclude<Row, "payOrDelete"> => {
+        if (row === "payOrDelete") return false;
+        const inRow = toolsInRow(data.tools, row);
+        return (
+            inRow.length > 0 &&
+            inRow.every((tool) => (tool.setting ?? data.settings[headingOf(tool) ?? "deletesOrSends"]) === "rightAway")
+        );
+    });
 }
 
 /** The first few tool names for the quiet line under a row, and how many more there are */
