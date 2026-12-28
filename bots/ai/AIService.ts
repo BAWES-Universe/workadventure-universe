@@ -179,6 +179,7 @@ import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
+import { noteOwnUpload } from '../services/OurUploads';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
@@ -507,11 +508,17 @@ export class AIService {
     private ownerNotes?: (botId: string, note: OwnerNote) => Promise<void>;
     /** The replies only one person saw, where other people were (#1993). */
     private readonly privateAnswers = new PrivateAnswers();
-    /** Sorts a ready-made App's actions that nothing else could, a batch at a time (Orbit #1042). */
-    private readonly appActionSorter = new AppActionSorter(() => {
-        const serviceToken = process.env.BOT_SERVICE_TOKEN;
-        return this.adminApiUrl && serviceToken ? { adminApiUrl: this.adminApiUrl, serviceToken } : null;
-    });
+    /**
+     * Sorts a ready-made App's actions that nothing else could, a batch at a time (Orbit #1042). The list is Universe's, so it is
+     * always sorted on Universe AI's own Default, asked for by that name alone: never by a Brick, so never on a person's own key.
+     */
+    private readonly appActionSorter = new AppActionSorter(
+        () => {
+            const serviceToken = process.env.BOT_SERVICE_TOKEN;
+            return this.adminApiUrl && serviceToken ? { adminApiUrl: this.adminApiUrl, serviceToken } : null;
+        },
+        (system, user) => this.quickGenerate(UNIVERSE_AI_REF, system, user, undefined, TOOL_SUGGEST_TIMEOUT_MS)
+    );
 
     constructor(
         conversationMemory: ConversationMemory,
@@ -790,7 +797,7 @@ export class AIService {
                 // and returning CDN URLs so the AI can use send_image/send_audio/etc.
                 const narrowed = shared ? narrowToReturns(rawResult, shared.returns) : rawResult;
                 if (Array.isArray(narrowed)) {
-                    const processed = await this.processMcpResourceContent(narrowed);
+                    const processed = await this.processMcpResourceContent(narrowed, use?.botId && playerUuid ? { botId: use.botId, person: playerUuid } : undefined);
                     return processed.content;
                 }
                 return narrowed;
@@ -4674,9 +4681,9 @@ ${toolsOffClosing()}`;
                 for (const [key, value] of mcpResult.toolServerMap) {
                     if (!instantNames.has(key)) toolServerMap.set(key, value);
                 }
-                // A ready-made App came along: its actions that are still waiting to be sorted are sorted now, on this Brick's own provider
-                // as its own tools are, without making the reply wait
-                if ([...mcpResult.toolServerMap.values()].some((entry) => appsOf(entry).some((app) => app.readyMade))) void this.appActionSorter.maybeSort(this.toolSuggesterFor(providerId, botId));
+                // A ready-made App came along: its actions that are still waiting to be sorted are sorted now, on Universe AI (never this
+                // Brick's provider or key: the list is everyone's), without making the reply wait
+                if ([...mcpResult.toolServerMap.values()].some((entry) => appsOf(entry).some((app) => app.readyMade))) void this.appActionSorter.maybeSort();
 
                 // Tools this person can't use are not offered to the model (#1656). The call is checked again when it is made.
                 const offered = new Set<string>();
@@ -5762,7 +5769,12 @@ ${toolsOffClosing()}`;
         // Marked as a replay: the same file asked for again is not a new one, so it never makes up for a file that was cut off earlier in the turn
         if (earlier) return { ...(await earlier), replayed: true };
         const making = runMakeFile(args, {
-            upload: async (file) => (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null,
+            upload: async (file) => {
+                const location = (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null;
+                // A direct chat's file is this Brick's own upload for this person (a bubble's needs no saying)
+                if (location && !botClient && memory?.userUuid) noteOwnUpload(location, botId, memory.userUuid);
+                return location;
+            },
             send: async (file, url) => {
                 if (this.someoneCameSince(botClient, spaceName, playerId, present)) return SOMEONE_CAME;
                 return this.sendMadeFile(file, url, {
@@ -8293,7 +8305,9 @@ ${toolsOffClosing()}`;
      *          interceptor.
      */
     private async processMcpResourceContent(
-        content: any[]
+        content: any[],
+        /** The Brick and the person the call runs for, when both are known: each upload is noted as theirs. */
+        owner?: { botId: string; person: string }
     ): Promise<{ content: any[]; mediaUrls: string[] }> {
         const uploaderUrl = process.env.UPLOADER_URL;
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
@@ -8370,6 +8384,8 @@ ${toolsOffClosing()}`;
                     processed.push(item);
                     continue;
                 }
+
+                if (owner) noteOwnUpload(cdnUrl, owner.botId, owner.person);
 
                 // Deduplicate: if multiple content items resolved to the same CDN
                 // URL, only emit one text reference so the AI isn't flooded with
