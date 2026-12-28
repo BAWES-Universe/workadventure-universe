@@ -48,7 +48,6 @@
     import { slide } from "svelte/transition";
     import { v4 as uuid } from "uuid";
     import * as Sentry from "@sentry/svelte";
-    import type { EmojiClickEvent } from "emoji-picker-element/shared";
     import { get, readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
@@ -74,7 +73,8 @@
         type HideableFloatingUi,
     } from "../../../Utils/svelte-floatingui-show";
     import { emoteMenuStore } from "../../../Stores/EmoteStore";
-    import LazyEmote from "../../../Components/EmoteMenu/LazyEmote.svelte";
+    import LazyEmote, { warmEmojiPicker } from "../../../Components/EmoteMenu/LazyEmote.svelte";
+    import type { PickedEmoji } from "../../../Components/EmojiPicker/emojiData";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
     import { draftMessageService } from "../../Services/DraftMessageService";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
@@ -90,6 +90,7 @@
     import { MB, freshenFileLimits, sendLimit } from "../../../FileViewer/FileLimits";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
+    import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
     import { withoutBlankEdges } from "./BlankEdges";
     import { withWordsAdded } from "./ComposerWords";
     import { canHover } from "./FocusAfterSend";
@@ -478,7 +479,7 @@
                         return;
                     }
                     // Separate successes from failures
-                    const succeeded: { location: string; name: string; type: string }[] = [];
+                    const succeeded: { location: string; name: string; type: string; receipt?: string }[] = [];
                     const failedIds: string[] = [];
                     const failures = new Map<string, UploadFailure>();
                     for (let i = 0; i < uploadResults.length; i++) {
@@ -534,7 +535,11 @@
                             first.type.startsWith("image/") ? "image" : "file",
                             first.type,
                             undefined,
-                            first.name
+                            first.name,
+                            undefined,
+                            undefined,
+                            undefined,
+                            [first.receipt]
                         );
                         messageToSend = "";
                         clearComposerIfUnchanged(submittedDraft);
@@ -549,7 +554,11 @@
                             first.type.startsWith("image/") ? "image" : "file",
                             first.type,
                             undefined,
-                            first.name
+                            first.name,
+                            undefined,
+                            undefined,
+                            undefined,
+                            [first.receipt]
                         );
                     } else if (succeeded.length > 1 && messageText) {
                         // Multiple files + text: first file in url, rest in galleryUrls
@@ -565,7 +574,10 @@
                             first.type,
                             extraUrls,
                             first.name,
-                            allNames
+                            allNames,
+                            undefined,
+                            undefined,
+                            succeeded.map((f) => f.receipt)
                         );
                         messageToSend = "";
                         clearComposerIfUnchanged(submittedDraft);
@@ -583,7 +595,10 @@
                             first.type,
                             extraUrls,
                             first.name,
-                            allNames
+                            allNames,
+                            undefined,
+                            undefined,
+                            succeeded.map((f) => f.receipt)
                         );
                     }
                 } catch (error: unknown) {
@@ -864,6 +879,7 @@
     }
 
     onMount(async () => {
+        warmEmojiPicker();
         // A request made before this box existed: the subscription ran before the input did.
         focusOnRequest(get(chatComposerFocusRequestStore));
         checkedTextOnly = textOnly;
@@ -1108,9 +1124,9 @@
             messageBarRef,
             LazyEmote,
             {
-                onEmojiClick: (event: EmojiClickEvent) => {
-                    message = appendEmoji(message, event.detail.unicode ?? "");
-                },
+                // As wide as the chat panel the message bar sits on, like the GIF picker.
+                anchor: messageBarRef,
+                onPick: ({ emoji }: PickedEmoji) => putEmoji(emoji),
                 onClose: (event?: Event) => {
                     // The emoji button opens and closes the picker itself: its click is not a click outside. The
                     // picker has already marked itself closed for the game's keys, so an open picker says so again.
@@ -1125,9 +1141,25 @@
             {
                 placement: "top-end",
             },
-            12,
-            true
+            8,
+            false,
+            8
         );
+    }
+
+    // Where the cursor was last in the box: a picked emoji goes there, not to the end.
+    let caret: Range | undefined;
+
+    function keepCaret() {
+        caret = cursorToKeep(messageInput, caret);
+    }
+
+    function putEmoji(emoji: string) {
+        if (messageInput && insertAtCaret(messageInput, caret, emoji)) {
+            message = messageInput.innerHTML;
+        } else {
+            message = appendEmoji(message, emoji);
+        }
     }
 
     function hideEmojiPicker() {
@@ -1400,7 +1432,8 @@
                             uploaded.name,
                             undefined,
                             undefined,
-                            details
+                            details,
+                            [uploaded.receipt]
                         )
                     );
                 }
@@ -1557,6 +1590,7 @@
         </div>
     </div>
 {/if}
+<svelte:document on:selectionchange={keepCaret} />
 <div
     class="message-bar flex w-full flex-none items-center border border-solid border-b-0 border-x-0 border-t-1 border-white/10 bg-contrast/50 relative"
     bind:this={messageBarRef}

@@ -59,7 +59,7 @@ export interface NoteTurnsOptions {
     longestSeconds: () => Promise<number | undefined>;
     maxBytes: number;
     /** How a person's key did, for its health. */
-    report?: (botId: string, providerId: string, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }) => void;
+    report?: (botId: string, providerId: string, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }, keyVersion?: string) => void;
     timeoutMs?: number;
     log?: (message: string) => void;
     now?: () => number;
@@ -305,7 +305,8 @@ export class NoteTurns {
         onStart?.();
         try {
             const heard = lease.reconcile && hearer.reconcile ? await hearer.reconcile(settings, lease.reconcile, hooks) : await hearer.hear(settings, { bytes: measured.bytes, filename: measured.filename }, hooks);
-            if (owner && botId) this.options.report?.(botId, providerId, { ok: true });
+            const version = hearing.provider.keyVersion ? [hearing.provider.keyVersion] : [];
+            if (owner && botId) this.options.report?.(botId, providerId, { ok: true }, ...version);
             await this.keepWords(turn.id, { event: 'heard', generation: lease.generation, transcript: heard.text, seconds: Math.max(0, Math.ceil(heard.seconds ?? measured.seconds)) });
             // Kept, or Orbit still could not be told after the tries above (logged): nothing stays at the provider either way, as
             // the plan says. Without the words at Orbit a guest's turn is not answered, and the guest sends the note again
@@ -319,7 +320,8 @@ export class NoteTurns {
             await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged });
             await letGo();
             if (error instanceof HearingError) {
-                if (owner && botId) this.options.report?.(botId, providerId, { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) });
+                const version = hearing.provider.keyVersion ? [hearing.provider.keyVersion] : [];
+                if (owner && botId) this.options.report?.(botId, providerId, { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) }, ...version);
                 if (error.rejected) return { ok: false, reason: 'rejected', status: error.status };
                 return { ok: false, reason: 'failed', ...(error.status !== undefined ? { status: error.status } : {}) };
             }
