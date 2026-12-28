@@ -336,3 +336,27 @@ describe('an Ask on an App shared on a map Brick', () => {
         expect(JSON.stringify(result)).toContain('already waiting');
     });
 });
+
+describe('paying or deleting for good on an App that is not shared', () => {
+    const lent = { ...ENTRY, sharedByOwner: false, connectionId: 'c1' };
+    const tapAsk = { ...ASK, tap: true as const };
+    const ask = (s: ReturnType<typeof setup>) => s.approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: 'delete_file', entry: lent, args: ARGS, decision: tapAsk });
+
+    it('shows no card to someone whose tap would not count', async () => {
+        const s = setup({ allowed: false, reason: 'not_owner' });
+        expect(await ask(s)).toMatchObject({ kind: 'failed', result: { error: expect.stringContaining('Only the person whose App this is') } });
+        expect(s.sent).toHaveLength(0);
+        expect(s.appUse).toHaveBeenCalledWith('b1', ENTRY.serverId, expect.objectContaining({ requesterKey: SARA.uuid, tapCheck: true }));
+    });
+
+    it('goes on to the card for the App’s own person', async () => {
+        const orbit = new FakeOrbit();
+        const create = vi.fn(async () => {
+            throw new Error('stop here');
+        });
+        Object.assign(orbit, { create });
+        const s = setup({ allowed: true }, { orbit });
+        await ask(s);
+        expect(create).toHaveBeenCalled();
+    });
+});

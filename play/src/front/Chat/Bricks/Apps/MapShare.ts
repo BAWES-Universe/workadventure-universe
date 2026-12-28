@@ -11,7 +11,10 @@ export type ShareChoice = (typeof CHOICES)[number];
 
 export const SHARE_HEADINGS = ["lookUp", "make", "change", "deleteSend"] as const;
 export type ShareHeading = (typeof SHARE_HEADINGS)[number];
-export type ShareSettings = Record<ShareHeading, ShareChoice>;
+export type ShareSettings = Record<ShareHeading, ShareChoice> & {
+    /** Pay or delete for good: a tap, or never */
+    payDelete?: "asksFirst" | "off";
+};
 
 /** A new share asks for everything */
 export const ALL_ASK: ShareSettings = {
@@ -19,6 +22,7 @@ export const ALL_ASK: ShareSettings = {
     make: "asksFirst",
     change: "asksFirst",
     deleteSend: "asksFirst",
+    payDelete: "asksFirst",
 };
 
 export interface SharedApp {
@@ -45,6 +49,8 @@ export interface ShareRole {
 
 export interface MapShares {
     botName: string;
+    /** The room the Brick is in, when Orbit says it */
+    place?: string;
     roles: ShareRole[];
     shares: SharedApp[];
     /** The person's connected Apps this Brick does not have yet */
@@ -71,6 +77,7 @@ export function parseMapShares(value: unknown): MapShares | undefined {
         return undefined;
     return {
         botName: text(value.bot.name) ?? "Brick",
+        ...(text(value.bot.room) ? { place: text(value.bot.room) } : {}),
         roles: list(value.roles).flatMap((role) => {
             const id = text(role.id);
             const name = text(role.name);
@@ -98,6 +105,7 @@ export function parseMapShares(value: unknown): MapShares | undefined {
                         make: choice(settings.make),
                         change: choice(settings.change),
                         deleteSend: choice(settings.deleteSend),
+                        payDelete: settings.payDelete === "off" ? ("off" as const) : ("asksFirst" as const),
                     },
                     mine: share.mine === true,
                     ownerName: text(share.ownerName) ?? null,

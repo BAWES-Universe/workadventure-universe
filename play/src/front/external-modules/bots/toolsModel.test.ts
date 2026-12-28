@@ -1,17 +1,18 @@
 import { describe, expect, it } from "vitest";
 import {
     briefNames,
-    exampleHeading,
+    choicesFor,
+    effectiveOf,
+    rowChoice,
+    rowOf,
     headingOf,
     readAllowedMore,
     readBotToolSettings,
     readServerTools,
     searchTools,
-    toCheck,
     toolLabel,
-    toolsUnder,
-    usedHeadings,
     type ServerTool,
+    type ServerTools,
 } from "./toolsModel";
 
 const tool = (over: Partial<ServerTool> & { id: string; name: string }): ServerTool => ({
@@ -177,23 +178,51 @@ describe("the bot page's tool headings (game #1655, Orbit #738)", () => {
         expect(readAllowedMore({ grants: "no" })).toEqual([]);
     });
 
-    it("puts a tool where a person chose, else where it was suggested, else nowhere yet", () => {
+    it("files a tool under its row: what Orbit says, else by its heading, and Send or post with none", () => {
         expect(headingOf(tools[0])).toBe("looksUp");
-        expect(headingOf(tools[3])).toBe("deletesOrSends");
-        expect(headingOf(tools[4])).toBeNull();
-        expect(toolsUnder(tools, "looksUp").map((t) => t.id)).toEqual(["1", "2"]);
-        expect(toolsUnder(tools, "changesThings").map((t) => t.id)).toEqual(["3"]);
-        expect(toolsUnder(tools, "unsorted").map((t) => t.id)).toEqual(["5"]);
+        expect(rowOf(tools[0])).toBe("looksUp");
+        expect(rowOf(tools[3])).toBe("sendOrPost");
+        expect(rowOf(tools[4])).toBe("sendOrPost");
+        expect(rowOf({ ...tools[3], row: "payOrDelete" })).toBe("payOrDelete");
     });
 
-    it("shows only the headings that have tools, and the unsorted ones last", () => {
-        expect(usedHeadings(tools)).toEqual(["looksUp", "changesThings", "deletesOrSends", "unsorted"]);
-        expect(usedHeadings([])).toEqual([]);
+    const list = (over: Partial<ServerTools>, ...of: ServerTool[]): ServerTools => ({
+        serverId: "s1",
+        kind: "tools",
+        state: "confirmed",
+        policyRevision: 1,
+        settings: {
+            looksUp: "rightAway",
+            makesNew: "rightAway",
+            changesThings: "asksFirst",
+            deletesOrSends: "rightAway",
+        },
+        tools: of,
+        truncated: false,
+        totalSeen: null,
+        ...over,
     });
 
-    it("counts what is still to check", () => {
-        expect(toCheck(tools)).toBe(3);
-        expect(toCheck(tools.filter((t) => t.state === "confirmed"))).toBe(0);
+    it("says what the Brick really does: a tap is never Always, and an unconfirmed tool always asks", () => {
+        const look = tool({ id: "a", name: "a", heading: "looksUp", state: "confirmed" });
+        const pay = tool({ id: "b", name: "b", heading: "deletesOrSends", state: "confirmed", tap: true });
+        const unconfirmed = { ...look, state: "notConfirmedYet" as const };
+        expect(effectiveOf(look, list({}, look))).toBe("rightAway");
+        expect(effectiveOf(pay, list({}, pay))).toBe("asksFirst");
+        expect(effectiveOf({ ...pay, setting: "off" }, list({}, pay))).toBe("off");
+        expect(effectiveOf(unconfirmed, list({}, unconfirmed))).toBe("asksFirst");
+        expect(effectiveOf(unconfirmed, list({ state: "notCheckedYet" }, unconfirmed))).toBe("rightAway");
+        expect(choicesFor([pay], list({}, pay))).toEqual(["asksFirst", "off"]);
+        expect(choicesFor([unconfirmed], list({}, unconfirmed))).toEqual(["asksFirst", "off"]);
+        expect(choicesFor([look], list({}, look))).toEqual(["asksFirst", "rightAway", "off"]);
+    });
+
+    it("gives a row one choice, Mixed when its actions differ, and none when it is empty", () => {
+        const one = tool({ id: "a", name: "a", heading: "looksUp", state: "confirmed" });
+        const two = { ...one, id: "b", setting: "off" as const };
+        expect(rowChoice(list({}, one), "looksUp")).toBe("rightAway");
+        expect(rowChoice(list({}, one, two), "looksUp")).toBe("mixed");
+        expect(rowChoice(list({}, one), "makesNew")).toBeNull();
     });
 
     it("names a tool by its own title, else its name", () => {
@@ -211,11 +240,5 @@ describe("the bot page's tool headings (game #1655, Orbit #738)", () => {
         expect(searchTools(tools, "  ISSUE ").map((t) => t.id)).toEqual(["1", "2", "3"]);
         expect(searchTools(tools, "")).toEqual([]);
         expect(searchTools(tools, "zzz")).toEqual([]);
-    });
-
-    it("gives an example heading that is never the one on screen", () => {
-        expect(exampleHeading("looksUp")).toBe("deletesOrSends");
-        expect(exampleHeading("deletesOrSends")).toBe("changesThings");
-        expect(exampleHeading("unsorted")).toBe("deletesOrSends");
     });
 });

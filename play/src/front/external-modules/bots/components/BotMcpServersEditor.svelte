@@ -9,8 +9,8 @@
     import { botApiService, type McpServer, type McpServerTestResult } from "../services/BotApiService";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { toolSignInSince } from "../../../Chat/Bots/BotToolSignIn";
-    import { beginBot, botToolsStore, loadAllServerTools, setServers } from "../stores/BotToolsStore";
-    import { toCheck } from "../toolsModel";
+    import { beginBot, loadAllServerTools, setServers } from "../stores/BotToolsStore";
+    import { keyAppServer } from "../toolsModel";
     import { reconnectBotServer } from "../services/reconnectServer";
     import PageButton from "./page/PageButton.svelte";
     import { IconChevronDown, IconPlus, IconTool } from "@wa-icons";
@@ -22,6 +22,8 @@
     export let onOpenServer: ((serverId: string) => void) | undefined = undefined;
     /** One server's page: only that server's address and actions (Test, Connect, Edit, Remove), no list around it */
     export let onlyServerId: string | undefined = undefined;
+    /** That App's name, when the page knows it: an App with a key is not in the Brick's list, and still has its own page here */
+    export let appName: string | undefined = undefined;
     /** The server was removed from its own page: go back to the list */
     export let onRemoved: (() => void) | undefined = undefined;
     /** The bot's name, for the lines that say what a lost sign-in means for it (#1819) */
@@ -45,6 +47,7 @@
     let editing: McpServer | undefined;
     $: words = $LL.chat.brick.apps.mapBot;
     $: form = $LL.chat.brick.apps.mapForm;
+    $: control = $LL.chat.brick.apps.control;
 
     function added(serverId: string) {
         browsing = false;
@@ -107,25 +110,12 @@
         return read !== undefined;
     }
 
-    let changing = false;
-
-    /** What the sheet starts from is read again, so it never puts back a choice made on the App's page since */
-    async function changeWho(server: McpServer) {
-        if (changing) return;
-        changing = true;
-        testProblem = { ...testProblem, [server.id]: "" };
-        try {
-            if (!(await loadShares(true))) {
-                testProblem = { ...testProblem, [server.id]: words.failed() };
-                return;
-            }
-            const share = shareOf(server, sharesRead?.botId === botId ? sharesRead.read : undefined);
-            if (share?.mine) sharing = { connectionId: share.connectionId, name: server.name, share };
-        } finally {
-            // eslint-disable-next-line require-atomic-updates
-            changing = false;
-        }
-    }
+    let removed = false;
+    $: found = servers.filter((one) => one.id === onlyServerId);
+    $: only =
+        found.length > 0 || !onlyServerId || !appName || isLoading || loadError || removed
+            ? found
+            : [keyAppServer(botId, onlyServerId, appName)];
 
     async function loadServers() {
         if (!botApiService.isInitialized()) {
@@ -160,6 +150,7 @@
         removingLoading = true;
         try {
             await botApiService.deleteBotMcpServer(botId, serverId);
+            removed = removed || serverId === onlyServerId;
             servers = servers.filter((s) => s.id !== serverId);
             setServers(botId, servers);
             onServers?.(servers);
@@ -334,9 +325,11 @@
             <PageButton on:click={loadServers}>{form.tryAgain()}</PageButton>
         </div>
     {:else if onlyServerId}
-        {#each servers.filter((one) => one.id === onlyServerId) as server (server.id)}
+        <!-- One App's own page: check it, sign in again, edit or disconnect it -->
+        {#each only as server (server.id)}
             {@const share = shareOf(server, shares)}
             {@const theirs = !!share && !share.mine}
+            {@const canCheck = !theirs && !server.keyApp && (server.authType !== "oauth" || !!server.oauthConnected)}
             <div class="mcp-body mcp-single" data-testid="bot-tools-server-head">
                 <div class="mcp-state">
                     <i class="mcp-dot-inline {getStatusDot(server)}" />
@@ -346,21 +339,6 @@
                     >
                 </div>
                 {#if server.serverUrl}<div class="mcp-url" title={server.serverUrl}>{server.serverUrl}</div>{/if}
-                {#if share && shares}
-                    <div class="mcp-share" data-testid="bot-tools-share">
-                        <span class="mcp-tx">
-                            <span class="mcp-t">{words.whoCanUse({ who: whoLine(share, shares.roles, words) })}</span>
-                            <span class="mcp-m">{accountLine(share)}</span>
-                        </span>
-                        {#if share.mine}
-                            <PageButton
-                                testId="bot-tools-share-change"
-                                disabled={changing}
-                                on:click={() => changeWho(server)}>{words.changeWho()}</PageButton
-                            >
-                        {/if}
-                    </div>
-                {/if}
                 {#if server.signInLostAt}
                     <!-- The bot server found the sign-in refused while answering -->
                     <p class="mcp-why">
@@ -427,53 +405,80 @@
                         {testProblem[server.id]}
                     </div>
                 {/if}
-                <div class="mcp-actions">
-                    {#if !theirs && (server.authType !== "oauth" || server.oauthConnected)}
+                <div class="mcp-list">
+                    {#if canCheck}
                         <button
                             type="button"
-                            class="mcp-chip"
+                            class="mcp-line"
                             data-testid="bot-test-server"
                             on:click={() => handleTestConnection(server.id)}
                             disabled={testingServerId === server.id}
                         >
-                            {testingServerId === server.id ? words.testing() : words.test()}
+                            <b>{testingServerId === server.id ? words.testing() : control.checkItWorks()}</b>
+                            <span>{control.checkLine()}</span>
                         </button>
                     {/if}
-                    {#if !theirs && server.authType === "oauth" && !server.oauthConnected && !server.signInLostAt}
+                    {#if !theirs && server.authType === "oauth" && !server.signInLostAt}
                         <button
                             type="button"
-                            class="mcp-chip mcp-good"
+                            class="mcp-line"
+                            data-testid="bot-sign-in-again"
                             on:click={() => handleReconnect(server)}
                             disabled={reconnectingServerId !== null}
                         >
-                            {reconnectingServerId === server.id ? form.waiting() : words.connect()}
+                            <b
+                                >{reconnectingServerId === server.id
+                                    ? form.waiting()
+                                    : server.oauthConnected
+                                    ? control.signInAgain()
+                                    : words.connect()}</b
+                            >
+                            <span
+                                >{reconnectBlocked
+                                    ? $LL.mapEditor.edit.bots.page.tools.signInWindowFailed()
+                                    : control.signInHint()}</span
+                            >
                         </button>
                     {/if}
                     {#if server.mapApp || !server.connectionId}
                         <button
                             data-testid="edit-map-app"
                             type="button"
-                            class="mcp-chip"
-                            on:click={() => (editing = server)}>{words.edit()}</button
+                            class="mcp-line"
+                            on:click={() => (editing = server)}
                         >
+                            <b>{control.edit()}</b>
+                            <span>{control.editLine()}</span>
+                        </button>
                     {/if}
+                </div>
+                <div class="mcp-list">
+                    <button
+                        type="button"
+                        class="mcp-line"
+                        data-testid="bot-disconnect"
+                        aria-expanded={removingServerId === server.id}
+                        on:click={() => (removingServerId = server.id)}
+                    >
+                        <b class="mcp-bad">{control.disconnect()}</b>
+                        <span>{control.disconnectLine({ brick: botName, app: server.name })}</span>
+                    </button>
                     {#if removingServerId === server.id}
-                        <span class="mcp-m">{words.confirm({ name: server.name })}</span>
-                        <button
-                            type="button"
-                            class="mcp-chip mcp-bad"
-                            on:click={() => handleRemoveServer(server.id)}
-                            disabled={removingLoading}
-                        >
-                            {words.confirmYes()}
-                        </button>
-                        <button type="button" class="mcp-chip" on:click={() => (removingServerId = null)}
-                            >{form.cancel()}</button
-                        >
-                    {:else}
-                        <button type="button" class="mcp-chip mcp-bad" on:click={() => (removingServerId = server.id)}>
-                            {words.remove()}
-                        </button>
+                        <div class="mcp-sure">
+                            <span class="mcp-m">{words.confirm({ name: server.name })}</span>
+                            <button
+                                type="button"
+                                class="mcp-chip mcp-bad"
+                                data-testid="bot-disconnect-yes"
+                                on:click={() => handleRemoveServer(server.id)}
+                                disabled={removingLoading}
+                            >
+                                {words.confirmYes()}
+                            </button>
+                            <button type="button" class="mcp-chip" on:click={() => (removingServerId = null)}
+                                >{form.cancel()}</button
+                            >
+                        </div>
                     {/if}
                 </div>
             </div>
@@ -502,10 +507,6 @@
         <!-- One row per server: tapping it opens the server's own page, where its tools sit under four headings -->
         {#each servers as server (server.id)}
             {@const share = shareOf(server, shares)}
-            {@const unchecked = server.notCheckedYet === true}
-            {@const waiting = unchecked
-                ? 0
-                : toCheck($botToolsStore?.botId === botId ? $botToolsStore.tools[server.id]?.tools ?? [] : [])}
             <button
                 type="button"
                 class="mcp-row mcp-toggle"
@@ -526,13 +527,7 @@
                         class="mcp-m"
                         class:mcp-bad={getStatusDot(server) === "failed" && !liveLine(server, false)}
                         class:mcp-live={!!liveLine(server, false)}
-                        >{share && getStatusDot(server) !== "failed"
-                            ? accountLine(share)
-                            : statusLine(server)}{#if unchecked}<span class="mcp-warn">
-                                · {$LL.mapEditor.edit.bots.page.tools.notChecked()}</span
-                            >{:else if waiting > 0}<span class="mcp-warn">
-                                · {$LL.mapEditor.edit.bots.page.tools.toCheck({ count: waiting })}</span
-                            >{/if}</span
+                        >{share && getStatusDot(server) !== "failed" ? accountLine(share) : statusLine(server)}</span
                     >
                 </span>
                 <span class="mcp-chev"><IconChevronDown font-size="18" /></span>
@@ -582,6 +577,57 @@
 {/key}
 
 <style>
+    .mcp-list {
+        display: flex;
+        flex-direction: column;
+        border-radius: 16px;
+        background: rgba(255, 255, 255, 0.05);
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    }
+    .mcp-list:empty {
+        display: none;
+    }
+    .mcp-line {
+        display: flex;
+        flex-direction: column;
+        width: 100%;
+        min-height: 56px;
+        margin: 0;
+        padding: 10px 14px;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        color: #fff;
+        text-align: start;
+        cursor: pointer;
+    }
+    .mcp-line + .mcp-line {
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .mcp-line b {
+        font-size: 14px;
+        font-weight: 650;
+    }
+    .mcp-line span {
+        font-size: 12.5px;
+        line-height: 1.35;
+        color: rgba(244, 242, 250, 0.64);
+    }
+    .mcp-line:disabled {
+        opacity: 0.6;
+        cursor: default;
+    }
+    .mcp-line:focus-visible {
+        outline: 2px solid #a78bfa;
+        outline-offset: -2px;
+    }
+    .mcp-sure {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        padding: 0 14px 12px;
+    }
     .mcp {
         display: flex;
         flex-direction: column;
@@ -637,9 +683,6 @@
         transform: rotate(90deg);
     }
     /* What still needs checking sits quietly in the row's own line, in the colour the page uses for "look at this" */
-    .mcp-warn {
-        color: #fbbf24;
-    }
     /* A server's own page: its state, address and actions, with 44 px taps */
     .mcp-body.mcp-single {
         padding: 0;
@@ -698,9 +741,6 @@
     }
     .mcp-dot-inline.failed {
         background: #ff705c;
-    }
-    .mcp-single .mcp-actions {
-        gap: 8px;
     }
     .mcp-single .mcp-chip {
         height: 44px;
@@ -771,11 +811,6 @@
     .mcp-who {
         color: #c4b5fd;
     }
-    .mcp-share {
-        display: flex;
-        align-items: center;
-        gap: 10px;
-    }
     .mcp-m {
         font-size: 12.5px;
         line-height: 1.3;
@@ -786,12 +821,6 @@
     }
     .mcp-good {
         color: #6ee7b7;
-    }
-    .mcp-actions {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 6px;
     }
     .mcp-chip {
         display: inline-flex;

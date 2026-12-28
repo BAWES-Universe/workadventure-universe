@@ -249,6 +249,8 @@ const WAITING_OWNER_RESULT = {
 
 const OWNER_NOT_ASKED_RESULT = { error: 'The owner of this App could not be asked, so nothing was done. Tell the person in one plain line.' };
 const OWNER_BUSY_RESULT = { error: 'Requests are already waiting for the owner of this App, so nothing new was asked. Tell the person in one plain line to wait for an answer.' };
+const NOT_THEIR_TAP_LINE = 'Only the person whose App this is can do that, so nothing was done.';
+const NOT_THEIR_TAP_RESULT = { error: `${NOT_THEIR_TAP_LINE} Tell the person in one plain line.` };
 const OWNER_ONLY_ACCOUNTS_RESULT = { error: 'Only people with an account can do this, so nothing was done. Tell the person in one plain line.' };
 
 /** What the person who asked reads when the owner's card ends without the call running. */
@@ -381,6 +383,8 @@ export class ToolApprovals {
             // A guest is never the App's owner, so they never get a card of their own on it
             if (person.isGuest) return { kind: 'failed', result: OWNER_ONLY_ACCOUNTS_RESULT };
         }
+        // Paying or deleting for good: a card only for the person whose App it is, since only their tap counts
+        if (decision.tap && !(await this.tapIsTheirs(botId, entry, person.uuid))) return { kind: 'failed', result: NOT_THEIR_TAP_RESULT };
         const base = {
             requesterKey: person.uuid,
             conversationKey: task ? taskKeyOf(task.itemId) : conversationKeyOf(roomId, nearby),
@@ -496,6 +500,21 @@ export class ToolApprovals {
         } catch (error) {
             console.warn(`[ToolApprovals] Could not ask for an OK for ${toolName}:`, errorText(error));
             return { kind: 'failed', result: NO_CARD_RESULT };
+        }
+    }
+
+    /**
+     * Whether this person's tap may run something that pays or deletes for good on this App. A Brick's own server has no person's
+     * account behind it: whoever may say OK there still may. Fails closed when Orbit can't be asked.
+     */
+    private async tapIsTheirs(botId: string, entry: ToolServerEntry, requesterKey: string): Promise<boolean> {
+        if (!entry.connectionId) return true;
+        if (!this.deps.appUse) return false;
+        try {
+            return (await this.deps.appUse(botId, entry.serverId, { requesterKey, callId: randomKey(), tapCheck: true })).allowed;
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not check whose tap ${entry.serverId} takes:`, errorText(error));
+            return false;
         }
     }
 
@@ -1003,6 +1022,11 @@ export class ToolApprovals {
             // unfinished when it was shown, or the call changed): nothing runs, and asking again shows the whole question
             if (verdict.kind === 'ask' && verdict.coversWorkflows === true && action.coversWorkflows !== true) {
                 return void (await finish('notSent', { result: WORKFLOW_NOT_ASKED_LINE }, 'failed'));
+            }
+
+            // Paying or deleting for good runs only on the tap of the person whose App it is, read again now (a lend may have ended)
+            if (verdict.kind === 'ask' && verdict.tap && !(await this.tapIsTheirs(botId, entry, person.uuid))) {
+                return void (await finish('notSent', { result: NOT_THEIR_TAP_LINE }, 'failed'));
             }
 
             // The tool runs as the owner, so whoever they said yes to is checked here too, as the very last thing before it

@@ -897,12 +897,28 @@
     function toolsScreenTitle(screen: ToolsScreen, botId: string, store: BotToolsState | undefined): string {
         const tools = $LL.mapEditor.edit.bots.page.tools;
         if (screen.kind === "approvals") return tools.approvals.title();
+        const control = $LL.chat.brick.apps.control;
+        if (screen.kind === "actions") return control.oneByOneTitle();
+        if (screen.kind === "manage") return control.manage();
+        return control.appsTitle({ brick: selectedBot?.name || "Brick" });
+    }
+    /** Under the title: whose screen it is */
+    function toolsScreenSubtitle(
+        screen: ToolsScreen,
+        botId: string,
+        store: BotToolsState | undefined
+    ): string | undefined {
+        const botName = selectedBot?.name || "Brick";
+        if (screen.kind === "server") return undefined;
+        if (screen.kind === "approvals") return botName;
         const held = store && store.botId === botId ? store : undefined;
-        const server = held?.servers?.find((one) => one.id === screen.serverId)?.name ?? "";
-        return screen.kind === "server" ? server : `${server} · ${tools.headings[screen.heading].title()}`;
+        const app = held?.servers?.find((one) => one.id === screen.serverId)?.name ?? "";
+        return screen.kind === "manage" ? $LL.chat.brick.apps.control.manageSub({ app, brick: botName }) : app;
     }
     function backFromTools(screen: ToolsScreen): ToolsScreen | null {
-        return screen.kind === "heading" ? { kind: "server", serverId: screen.serverId } : null;
+        return screen.kind === "actions" || screen.kind === "manage"
+            ? { kind: "server", serverId: screen.serverId }
+            : null;
     }
     function usageScreenTitle(screen: UsageScreen, name: string): string {
         const usage = $LL.mapEditor.edit.bots.page.usage;
@@ -966,7 +982,7 @@
             ? {
                   onBack: () => toolsScreen && (toolsScreen = backFromTools(toolsScreen)),
                   label:
-                      toolsScreen.kind === "heading"
+                      toolsScreen.kind === "actions" || toolsScreen.kind === "manage"
                           ? $LL.mapEditor.edit.bots.page.companion.back({
                                 name: toolsScreenTitle(
                                     { kind: "server", serverId: toolsScreen.serverId },
@@ -976,7 +992,7 @@
                             })
                           : $LL.mapEditor.edit.bots.page.companion.back({ name: selectedBot.name ?? "" }),
                   title: toolsScreenTitle(toolsScreen, selectedBot.id, $botToolsStore),
-                  subtitle: selectedBot.name || undefined,
+                  subtitle: toolsScreenSubtitle(toolsScreen, selectedBot.id, $botToolsStore),
               }
             : currentMode === "detail" && selectedBot && editingAdvanced
             ? {

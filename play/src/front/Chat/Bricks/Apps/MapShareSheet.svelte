@@ -145,6 +145,23 @@
                 </div>
             </div>
         {/each}
+        <div class="act">
+            <span>{words.payDelete()}</span>
+            <div class="seg">
+                <PageSegment
+                    label={words.payDelete()}
+                    value={settings.payDelete ?? "asksFirst"}
+                    options={[
+                        { value: "asksFirst", label: words.tap(), testId: "map-share-payDelete-tap" },
+                        { value: "off", label: words.off(), testId: "map-share-payDelete-off" },
+                    ]}
+                    onPick={(value) => {
+                        picked = true;
+                        settings = { ...settings, payDelete: value === "off" ? "off" : "asksFirst" };
+                    }}
+                />
+            </div>
+        </div>
     </div>
     <p class="note">{words.askNote()}</p>
     {#if failed}<p role="alert" class="bad">{failed}</p>{/if}

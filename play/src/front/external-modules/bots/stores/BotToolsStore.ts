@@ -3,7 +3,20 @@
 // approvals) all show this one answer, so going back and forth between them never asks Orbit again for what is here.
 import { get, writable } from "svelte/store";
 import { botApiService, type McpServer } from "../services/BotApiService";
-import type { AllowedMore, BotToolSettings, Heading, ServerTools, Setting } from "../toolsModel";
+import {
+    effectiveOf,
+    headingOf,
+    headingOfRow,
+    toolsInRow,
+    type AllowedMore,
+    type BotToolSettings,
+    type Heading,
+    type PayDelete,
+    type Row,
+    type ServerTool,
+    type ServerTools,
+    type Setting,
+} from "../toolsModel";
 
 export interface BotToolsState {
     botId: string;
@@ -143,6 +156,63 @@ export async function chooseToolSetting(
     } catch (error) {
         if (before) withToolSetting(botId, serverId, toolId, before.setting);
         throw error;
+    }
+}
+
+function toolsHeld(botId: string, serverId: string): ServerTools | undefined {
+    return forBot(botId).tools[serverId];
+}
+
+/**
+ * A list nobody checked runs as it did whatever the page says, so the first choice on it checks it, keeping what ran at once as
+ * it was; only then does the choice apply.
+ */
+async function check(botId: string, serverId: string): Promise<void> {
+    if (toolsHeld(botId, serverId)?.state !== "notCheckedYet") return;
+    await confirmAllTools(botId, serverId);
+    take(
+        botId,
+        await botApiService.saveMcpServerSettings(botId, serverId, {
+            looksUp: "rightAway",
+            makesNew: "rightAway",
+            changesThings: "rightAway",
+            deletesOrSends: "rightAway",
+        })
+    );
+}
+
+/** A tool's own choice that makes it go by `value`: null when following what it sits under already does */
+function ownFor(data: ServerTools, tool: ServerTool, value: Setting): Setting | null {
+    if (tool.tap) return data.payDelete === value ? null : value;
+    return data.settings[headingOf(tool) ?? "deletesOrSends"] === value ? null : value;
+}
+
+/** One choice for one action, on the "Choose one by one" screen */
+export async function chooseAction(botId: string, serverId: string, toolId: string, value: Setting): Promise<void> {
+    current = botId;
+    await check(botId, serverId);
+    const data = toolsHeld(botId, serverId);
+    const tool = data?.tools.find((one) => one.id === toolId);
+    if (data && tool) await chooseToolSetting(botId, serverId, toolId, ownFor(data, tool, value));
+}
+
+/** One choice for a whole row of the App page: what the row is saved under, then any tool of it still going its own way */
+export async function chooseRow(botId: string, serverId: string, row: Row, value: Setting): Promise<void> {
+    current = botId;
+    await check(botId, serverId);
+    if (row === "payOrDelete") {
+        const payDelete: PayDelete = value === "off" ? "off" : "asksFirst";
+        take(botId, await botApiService.saveMcpServerSettings(botId, serverId, { payDelete }));
+    } else {
+        take(botId, await botApiService.saveMcpServerSettings(botId, serverId, { [headingOfRow(row)]: value }));
+    }
+    for (const { id } of toolsInRow(toolsHeld(botId, serverId)?.tools ?? [], row)) {
+        const data = toolsHeld(botId, serverId);
+        const tool = data?.tools.find((one) => one.id === id);
+        if (!data || !tool || effectiveOf(tool, data) === value) continue;
+        // One at a time: each save moves the list on, and the next one is read from what that answer held
+        // eslint-disable-next-line no-await-in-loop
+        await chooseToolSetting(botId, serverId, id, ownFor(data, tool, value));
     }
 }
 

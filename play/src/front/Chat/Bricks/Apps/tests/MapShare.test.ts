@@ -120,7 +120,13 @@ describe("Apps a map Brick owner lets it use", () => {
         expect(game.setSharedApp).toHaveBeenCalledWith("map", "c-gmail", {
             audience: "onlyMe",
             roleIds: [],
-            settings: { lookUp: "asksFirst", make: "asksFirst", change: "asksFirst", deleteSend: "asksFirst" },
+            settings: {
+                lookUp: "asksFirst",
+                make: "asksFirst",
+                change: "asksFirst",
+                deleteSend: "asksFirst",
+                payDelete: "asksFirst",
+            },
         });
         expect(onDone).toHaveBeenCalledWith("grant-1");
     });
@@ -146,11 +152,20 @@ describe("Apps a map Brick owner lets it use", () => {
         await click(all("map-share-role")[0]);
         await click(byId("map-share-lookUp-do"));
         await click(byId("map-share-deleteSend-off"));
+        // Paying and deleting for good is never "Always": a tap, or never
+        expect(byId("map-share-payDelete-do")).toBeNull();
+        await click(byId("map-share-payDelete-off"));
         await click(byId("map-share-save"));
         expect(game.setSharedApp).toHaveBeenCalledWith("map", "c-gmail", {
             audience: "roles",
             roleIds: ["r-staff"],
-            settings: { lookUp: "rightAway", make: "asksFirst", change: "asksFirst", deleteSend: "off" },
+            settings: {
+                lookUp: "rightAway",
+                make: "asksFirst",
+                change: "asksFirst",
+                deleteSend: "off",
+                payDelete: "off",
+            },
         });
     });
 

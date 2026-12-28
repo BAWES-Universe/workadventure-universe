@@ -22,6 +22,7 @@ import {
     type AllowedMore,
     type BotToolSettings,
     type Heading,
+    type PayDelete,
     type ServerTools,
     type Setting,
 } from "../toolsModel";
@@ -3531,10 +3532,11 @@ export class BotApiService {
     async saveMcpServerSettings(
         botId: string,
         serverId: string,
-        change: Partial<Record<Heading, Setting>>
+        change: Partial<Record<Heading, Setting>> & { payDelete?: PayDelete }
     ): Promise<ServerTools> {
+        // "rows": each row of the App page moves only its own tools. An older Orbit ignores it.
         const response = await this.fetch(
-            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/policy`,
+            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/policy?rows=1`,
             { method: "PUT", body: JSON.stringify(change) }
         );
         return readServerTools(await response.json());
@@ -3588,6 +3590,10 @@ export interface McpServer {
     /** An old server whose tools nobody has checked yet: it works in text as it did (Orbit #738) */
     notCheckedYet?: boolean;
     lastTestedAt?: string | null;
+    /** An App with a key: its key is checked when it is typed, so there is nothing to check here */
+    keyApp?: boolean;
+    /** The account name Universe knows for this sign-in (GitHub's), only for the person whose App it is */
+    account?: string | null;
     /** When the bot server saw this server refuse the bot's sign-in, or not answer (Orbit #821, game #1819); null when not */
     signInLostAt?: string | null;
     noAnswerAt?: string | null;

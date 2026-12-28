@@ -218,7 +218,7 @@ describe("a Brick's Apps on its own page", () => {
             const rows = allById("brickAppRow").map(words);
             expect(rows).toHaveLength(2);
             expect(rows[0]).toBe(
-                "Gmail Looks things up, makes new things right away · changes things, deletes or sends out ask first"
+                "Gmail Looks things up, makes new things: Always · changes things, deletes or sends out: Ask"
             );
             expect(rows[1]).toContain("Google Calendar");
             expect(words(byId("brickAppsPage"))).toContain("Tap an app to choose what Stay Brick may do with it.");

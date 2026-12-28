@@ -95,6 +95,8 @@ export interface AppUseRequest {
     /** The job asked for and the names of the inputs this ask carries (never their values): needed when someone else asks (#2006). */
     tool?: string;
     argumentNames?: string[];
+    /** Only asks whether this person's tap may run something that pays or deletes for good here: nothing is used or counted. */
+    tapCheck?: true;
 }
 
 /** Asks Orbit. Never throws: when Orbit can't be asked the answer is `unavailable`. */
@@ -113,6 +115,7 @@ export function useBody(request: AppUseRequest): Record<string, unknown> {
         ...(heading ? { heading } : {}),
         ...(request.tool ? { tool: request.tool } : {}),
         ...(request.argumentNames ? { argumentNames: request.argumentNames } : {}),
+        ...(request.tapCheck ? { tapCheck: true } : {}),
     };
 }
 

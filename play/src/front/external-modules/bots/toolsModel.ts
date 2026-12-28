@@ -4,6 +4,8 @@
  * someone who manages the bot confirms it. Orbit keeps all of it; this reads Orbit's answers for the bot page's Tools
  * screens and never decides anything itself.
  */
+import type { McpServer } from "./services/BotApiService";
+
 export const HEADINGS = ["looksUp", "makesNew", "changesThings", "deletesOrSends"] as const;
 export type Heading = (typeof HEADINGS)[number];
 
@@ -11,6 +13,12 @@ export const SETTINGS = ["rightAway", "asksFirst", "off"] as const;
 export type Setting = (typeof SETTINGS)[number];
 /** The same three choices in the order Apps shows them: Ask, Do, Ignore */
 export const APP_SETTINGS: readonly Setting[] = ["asksFirst", "rightAway", "off"];
+
+/** The App page's five rows. Two share a stored heading: deletesOrSends is "Send or post", and what pays or deletes for good. */
+export const ROWS = ["looksUp", "makesNew", "changesThings", "sendOrPost", "payOrDelete"] as const;
+export type Row = (typeof ROWS)[number];
+/** Paying or deleting for good is a tap on the card, or never: there is no Always for it */
+export type PayDelete = "asksFirst" | "off";
 
 export type SuggestionSource = "server" | "description" | "builtIn";
 /** Not checked yet: an old server that works as it did. Not confirmed yet: tools wait. Confirmed: every tool is. */
@@ -31,6 +39,10 @@ export interface ServerTool {
     movedBy: string | null;
     /** An App action's own choice over its heading's (Ask, Do, Ignore for Bricks); null follows the heading. Always null on a bot's own server. */
     setting: Setting | null;
+    /** It pays or deletes for good: Tap or Never. An older Orbit says nothing. */
+    tap?: boolean;
+    /** The row Orbit files it under; null from an older Orbit */
+    row?: Row | null;
 }
 
 /**
@@ -47,6 +59,8 @@ export interface ServerTools {
     /** Goes up with every change, so Confirm all only confirms the list the person saw */
     policyRevision: number;
     settings: Record<Heading, Setting>;
+    /** What was chosen for the Pay or delete for good row; null or left out while nobody chose it */
+    payDelete?: PayDelete | null;
     tools: ServerTool[];
     /** The server has more tools than Orbit keeps, so `tools` is only its first ones (Orbit #801) */
     truncated: boolean;
@@ -92,7 +106,8 @@ export interface AllowedMore {
 /** The screens the Tools group opens in place of the bot page. A tool with no heading yet sits under "unsorted". */
 export type ToolsScreen =
     | { kind: "server"; serverId: string }
-    | { kind: "heading"; serverId: string; heading: Heading | "unsorted"; readOnly?: boolean }
+    | { kind: "actions"; serverId: string; readOnly?: boolean; row?: Row }
+    | { kind: "manage"; serverId: string }
     | { kind: "approvals" };
 
 const DEFAULT_SETTINGS: Record<Heading, Setting> = {
@@ -131,6 +146,8 @@ function readTool(raw: unknown): ServerTool | undefined {
             typeof o.setting === "string" && (SETTINGS as readonly string[]).includes(o.setting)
                 ? (o.setting as Setting)
                 : null,
+        tap: o.tap === true,
+        row: typeof o.row === "string" && (ROWS as readonly string[]).includes(o.row) ? (o.row as Row) : null,
     };
 }
 
@@ -154,6 +171,7 @@ export function readServerTools(raw: unknown): ServerTools {
             changesThings: setting(settings.changesThings, DEFAULT_SETTINGS.changesThings),
             deletesOrSends: setting(settings.deletesOrSends, DEFAULT_SETTINGS.deletesOrSends),
         },
+        payDelete: o.payDelete === "asksFirst" || o.payDelete === "off" ? o.payDelete : null,
         tools,
         // An older Orbit sends neither field: the list reads as whole
         truncated: o.truncated === true,
@@ -218,20 +236,71 @@ export function headingOf(tool: ServerTool): Heading | null {
 }
 
 /** A tool's name as its own title gives it, else its name */
+/**
+ * An App with a key is used through Orbit and is not in the Brick's list of servers: its page still says its name, and can
+ * disconnect it. It has no test to run.
+ */
+export function keyAppServer(botId: string, serverId: string, name: string): McpServer {
+    return {
+        id: serverId,
+        botId,
+        name,
+        serverUrl: "",
+        authType: "none",
+        enabled: true,
+        keyApp: true,
+        createdAt: "",
+        updatedAt: "",
+    } as McpServer;
+}
+
 export function toolLabel(tool: ServerTool): string {
     return tool.title?.trim() || tool.name;
 }
 
-export function toolsUnder(tools: readonly ServerTool[], under: Heading | "unsorted"): ServerTool[] {
-    return tools.filter((tool) => (headingOf(tool) ?? "unsorted") === under);
+/** The row a tool shows under. One with no heading at all is under Send or post. */
+export function rowOf(tool: ServerTool): Row {
+    if (tool.row) return tool.row;
+    const heading = headingOf(tool);
+    return heading === null || heading === "deletesOrSends" ? "sendOrPost" : heading;
 }
 
-/** Tools still waiting for someone to confirm them */
-export function toCheck(tools: readonly ServerTool[]): number {
-    return tools.filter((tool) => tool.state !== "confirmed").length;
+export function toolsInRow(tools: readonly ServerTool[], row: Row): ServerTool[] {
+    return tools.filter((tool) => rowOf(tool) === row);
 }
 
-/** The first few tool names for the quiet line under a heading's count, and how many more there are */
+/** The stored heading a row's choice is saved under; Pay or delete for good has its own */
+export function headingOfRow(row: Exclude<Row, "payOrDelete">): Heading {
+    return row === "sendOrPost" ? "deletesOrSends" : row;
+}
+
+/**
+ * What the Brick really does with a tool, as the page shows it: what the bot server goes by, never more than that. A list nobody
+ * checked runs as it did (only paying and deleting ask); a tool nobody confirmed always asks.
+ */
+export function effectiveOf(tool: ServerTool, data: ServerTools): Setting {
+    const held = data.settings[headingOf(tool) ?? "deletesOrSends"];
+    if (tool.tap) return (tool.setting ?? held) === "off" ? "off" : "asksFirst";
+    if (data.state === "notCheckedYet") return "rightAway";
+    if (tool.state !== "confirmed") return held === "off" || tool.setting === "off" ? "off" : "asksFirst";
+    return tool.setting ?? held;
+}
+
+/** The one choice every tool of a row goes by, "mixed" when they differ, null for a row with nothing in it */
+export function rowChoice(data: ServerTools, row: Row): Setting | "mixed" | null {
+    const values = new Set(toolsInRow(data.tools, row).map((tool) => effectiveOf(tool, data)));
+    if (values.size === 0) return null;
+    return values.size === 1 ? [...values][0] : "mixed";
+}
+
+/** The choices a tool offers: paying and deleting are Tap or Never, and a tool nobody confirmed can't be Always */
+export function choicesFor(tools: readonly ServerTool[], data: ServerTools): readonly Setting[] {
+    if (tools.some((tool) => tool.tap)) return ["asksFirst", "off"];
+    if (data.state !== "notCheckedYet" && tools.some((tool) => tool.state !== "confirmed")) return ["asksFirst", "off"];
+    return APP_SETTINGS;
+}
+
+/** The first few tool names for the quiet line under a row, and how many more there are */
 export function briefNames(tools: readonly ServerTool[], shown = 3): { names: string[]; more: number } {
     return { names: tools.slice(0, shown).map(toolLabel), more: Math.max(0, tools.length - shown) };
 }
@@ -243,16 +312,4 @@ export function searchTools(tools: readonly ServerTool[], query: string): Server
     return tools.filter((tool) =>
         [tool.title ?? "", tool.name, tool.description ?? ""].some((text) => text.toLocaleLowerCase().includes(q))
     );
-}
-
-/** A heading to give as the example of where a tool can be moved, never the one it is under */
-export function exampleHeading(current: Heading | "unsorted"): Heading {
-    return current === "deletesOrSends" ? "changesThings" : "deletesOrSends";
-}
-
-/** The headings with tools in them, in the order the page shows them */
-export function usedHeadings(tools: readonly ServerTool[]): Array<Heading | "unsorted"> {
-    const used: Array<Heading | "unsorted"> = HEADINGS.filter((one) => toolsUnder(tools, one).length > 0);
-    if (toolsUnder(tools, "unsorted").length > 0) used.push("unsorted");
-    return used;
 }
