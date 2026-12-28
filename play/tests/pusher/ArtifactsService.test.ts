@@ -251,7 +251,7 @@ describe("ArtifactsService", () => {
         expect(http.post).toHaveBeenCalledWith(
             `https://orbit.test/api/artifacts/${ID}/open`,
             { viewer, version: 2 },
-            { headers: { Authorization: "secret" } }
+            { headers: { Authorization: "secret", "X-Artifact-Intent": "lookup" } }
         );
         expect(answer.version.url).toBe(version.url);
         expect(answer.you).toEqual({ owner: true, change: true, manage: true, copy: true, inChat: true });
@@ -259,6 +259,30 @@ describe("ArtifactsService", () => {
         // An address of the bucket's never stops: nothing to tell about its life
         expect(answer.version).not.toHaveProperty("urlLifeMs");
         expect(answer.version).not.toHaveProperty("urlHasMedia");
+    });
+
+    it("keeps only a valid receipt for a non-owner window, without breaking older or malformed replies", async () => {
+        const renderToken = `22222222-2222-4222-8222-222222222222.2.1700000000000.${"a".repeat(43)}.${"b".repeat(43)}`;
+        const other = { ...opened, you: { ...opened.you, owner: false }, renderToken };
+        const http = { put: vi.fn(), post: vi.fn().mockResolvedValue({ data: other }) };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        expect((await service.open(ID, viewer, 2, "window")).renderToken).toBe(renderToken);
+        expect(http.post).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/open`,
+            { viewer, version: 2 },
+            { headers: { Authorization: "secret", "X-Artifact-Intent": "window" } }
+        );
+        expect((await service.open(ID, viewer, 2)).renderToken).toBeUndefined();
+        http.post.mockResolvedValueOnce({ data: { ...opened, renderToken } });
+        expect((await service.open(ID, viewer, 2, "window")).renderToken).toBeUndefined();
+        const replies = [undefined, null, {}, "bad token"].map((bad) => {
+            http.post.mockResolvedValueOnce({ data: { ...other, renderToken: bad } });
+            return service.open(ID, viewer, 2, "window");
+        });
+        for (const answer of await Promise.all(replies)) {
+            expect(answer.version.url).toBe(version.url);
+            expect(answer.renderToken).toBeUndefined();
+        }
     });
 
     describe('a "Just you" artifact (game #1994)', () => {
