@@ -2,6 +2,7 @@
  * `universe_show_room`: a room shown as a card under the Brick's reply, with its picture, who is there and a Visit button (the reply-card
  * mock's "Room to meet in"). Orbit only answers with rooms the person asking may enter, so nothing about any other room reaches the Brick.
  */
+import { MAX_ROOM_HEADING_CHARS, plainWords } from '../../libs/shared-utils/src/ReplyCards';
 import type { PlaceView } from '../server/AdminApiService';
 
 export const SHOW_ROOM_TOOL = 'universe_show_room';
@@ -20,12 +21,16 @@ export function showRoomDefinition(): { type: 'function'; function: { name: stri
             parameters: {
                 type: 'object',
                 properties: {
+                    title: {
+                        type: 'string',
+                        description: `A few plain words shown above the card, in the person's language, saying what the room is for, for example "Room to meet in". At most ${MAX_ROOM_HEADING_CHARS} characters.`,
+                    },
                     query: {
                         type: 'string',
                         description: "Words from the room's name, and from its world's name if you know it. Leave it empty to see which rooms there are.",
                     },
                 },
-                required: [],
+                required: ['title'],
             },
         },
     };
@@ -57,4 +62,9 @@ export function chooseRoom(places: PlaceView[], query: string): { show?: PlaceVi
             error: `Several rooms match. Call ${SHOW_ROOM_TOOL} again with the room and world name of the one you mean.`,
         },
     };
+}
+
+/** The line above the card, when the model wrote one that is plain words. */
+export function roomHeading(args: Record<string, unknown>): string | undefined {
+    return plainWords(args.title, MAX_ROOM_HEADING_CHARS);
 }

@@ -1,3 +1,4 @@
+import { MAX_ROOM_HEADING_CHARS, plainWords } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId } from "./BotChatStatus";
 
 /** The room a bot lives in, carried by a direct-message reply that names it (its `universe.room_link` field). */
@@ -9,6 +10,8 @@ export interface BotRoomLink {
     universe: string;
     /** The room's picture on this chat's server (`mxc://`), when the bot server copied one. Without it the card shows a plain tile. */
     picture?: string;
+    /** A few words above the card saying what the room is for, when the bot showed the room on purpose. */
+    title?: string;
 }
 
 const NAME_MAX = 120;
@@ -29,7 +32,8 @@ export function readBotRoomLink(
 /** A bot's room link as the bot server sends it (in a reply, or for its profile), or undefined when it isn't one. */
 export function parseBotRoomLink(value: unknown, gameOrigin: string): BotRoomLink | undefined {
     if (!value || typeof value !== "object") return undefined;
-    const { url, room, world, universe, picture } = value as Partial<BotRoomLink>;
+    const { url, room, world, universe, picture, title } = value as Partial<BotRoomLink>;
+    const heading = plainWords(title, MAX_ROOM_HEADING_CHARS);
     if (typeof url !== "string" || typeof room !== "string" || !room.trim()) return undefined;
     try {
         const parsed = new URL(url);
@@ -46,5 +50,6 @@ export function parseBotRoomLink(value: unknown, gameOrigin: string): BotRoomLin
         ...(typeof picture === "string" && /^mxc:\/\/[^/\s]+\/[^/\s]+$/.test(picture) && picture.length <= NAME_MAX * 3
             ? { picture }
             : {}),
+        ...(heading ? { title: heading } : {}),
     };
 }

@@ -242,6 +242,8 @@ export interface DmRoomLink {
     universe: string;
     /** The room's picture, already copied to our chat server (`mxc://`). Without one the card shows a plain tile. */
     picture?: string;
+    /** The line above the card saying what the room is for. */
+    title?: string;
 }
 
 /** How a resting bot words "not now", so it still sounds like itself. */
@@ -1190,9 +1192,13 @@ export class DmReplyService extends BaseBehavior {
     }
 
     /** The card of a room the Brick chose to show (Orbit answered it for this person, so they may enter it). */
-    private placeLink(place: PlaceView): DmRoomLink {
+    private placeLink(place: PlaceView & { heading?: string }): DmRoomLink {
         const picture = place.pictureUrl ? roomPictures.ready(place.pictureUrl) : undefined;
-        return { url: place.roomUrl, room: place.room, world: place.world, universe: place.universe, ...(picture ? { picture } : {}) };
+        // The model wrote the heading: it is cleaned as its other words are, and left off when it repeats its instructions
+        const heading = place.heading ? hideSecrets(place.heading) : undefined;
+        const leaks = heading && (this.responseProcessor?.leaksPrompt(heading) || this.responseProcessor?.hasInstructionProse(heading));
+        const title = leaks ? undefined : heading;
+        return { url: place.roomUrl, room: place.room, world: place.world, universe: place.universe, ...(picture ? { picture } : {}), ...(title ? { title } : {}) };
     }
 
     /**

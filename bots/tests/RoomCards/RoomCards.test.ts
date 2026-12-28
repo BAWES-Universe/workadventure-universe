@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { AdminApiService } from '../../server/AdminApiService';
-import { chooseRoom } from '../../ai/RoomCards';
+import { chooseRoom, roomHeading, showRoomDefinition } from '../../ai/RoomCards';
 import { RETRY_AFTER_MS, ROOM_PICTURE_SIDE_PX, RoomPictures } from '../../services/RoomPictures';
 import type { PlaceView } from '../../server/AdminApiService';
 
@@ -34,6 +34,24 @@ describe('choosing the room to show', () => {
 
     it('says when nothing matches', () => {
         expect(chooseRoom([], 'attic').result).toMatchObject({ success: false });
+    });
+});
+
+describe('the line above the card', () => {
+    it('is asked of the Brick with every room it shows', () => {
+        const { parameters } = showRoomDefinition().function;
+        expect(parameters.required).toEqual(['title']);
+    });
+
+    it('is kept when it is one line of plain words', () => {
+        expect(roomHeading({ title: ' Room to meet in ' })).toBe('Room to meet in');
+        expect(roomHeading({ title: 'غرفة للاجتماع' })).toBe('غرفة للاجتماع');
+    });
+
+    it('is left off when it is missing, too long, two lines, a link or markup', () => {
+        for (const title of [undefined, 7, '', 'x'.repeat(61), 'one\ntwo', 'see https://x.example', '[here](y)', '<b>x</b>']) {
+            expect(roomHeading({ title })).toBeUndefined();
+        }
     });
 });
 

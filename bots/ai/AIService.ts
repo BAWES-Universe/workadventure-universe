@@ -44,7 +44,7 @@ import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
 import { SHOW_CARDS_TOOL, goalIdsAsked, isShowCardsTool, linkKey, linksIn, rememberCardLinks, reportLine, runShowCards, showCardsDefinition, stepsCardOf } from './ReplyCards';
-import { SHOW_ROOM_TOOL, chooseRoom, isShowRoomTool, showRoomDefinition } from './RoomCards';
+import { SHOW_ROOM_TOOL, chooseRoom, isShowRoomTool, roomHeading, showRoomDefinition } from './RoomCards';
 import { roomPictures } from '../services/RoomPictures';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
@@ -7025,7 +7025,8 @@ ${toolsOffClosing()}`;
         if (!places) return { success: false, error: 'Rooms cannot be looked up right now. Say so, without naming a room you did not look up.' };
         const chosen = chooseRoom(places, query);
         if (chosen.show) {
-            memory.pendingRoom = chosen.show;
+            const heading = roomHeading(args);
+            memory.pendingRoom = { ...chosen.show, ...(heading ? { heading } : {}) };
             if (chosen.show.pictureUrl) void roomPictures.warm(botId, chosen.show.pictureUrl);
         }
         return chosen.result;

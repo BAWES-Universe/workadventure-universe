@@ -42,4 +42,13 @@ describe("readBotRoomLink", () => {
         for (const bad of ["https://tracker.example/x.png", "mxc://matrix.bawes.net/a/b", "mxc://", 7])
             expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, picture: bad }), GAME)).toEqual(LINK);
     });
+
+    it("keeps the line above the card only when it is one line of plain words", () => {
+        expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, title: " Room to meet in " }), GAME)).toEqual({
+            ...LINK,
+            title: "Room to meet in",
+        });
+        for (const bad of ["one\ntwo", "x".repeat(61), "see https://tracker.example", "[here](x)", 7])
+            expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, title: bad }), GAME)).toEqual(LINK);
+    });
 });
