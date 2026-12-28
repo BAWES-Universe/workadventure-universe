@@ -1703,8 +1703,7 @@ describe("the Bricks page (#1995)", () => {
             page: "Candle stall",
             reported: true,
         };
-        const under = () =>
-            [...target.querySelectorAll<HTMLElement>(".bk-use > div")].map((one) => one.dataset.testid);
+        const under = () => [...target.querySelectorAll<HTMLElement>(".bk-use > div")].map((one) => one.dataset.testid);
 
         it("is not there for someone who never sold", async () => {
             await open();
