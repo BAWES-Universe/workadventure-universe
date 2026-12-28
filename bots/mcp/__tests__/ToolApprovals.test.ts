@@ -194,6 +194,13 @@ describe("an App's line on a direct chat's card", () => {
         ['a line for the bot about what the service answered', { error: 'The service did not do it (it answered 404). Say so in one plain line.', outcome: 'failed' }, fails, "It didn't work."],
         ['a line for the bot about a key', { error: 'The service did not accept the key, so it may have stopped working. This was not done. Tell the person to open Apps and tap Replace key.', outcome: 'failed' }, fails, "It didn't work."],
         ["a shared job's line", { error: "That didn't work just now.", outcome: 'failed' }, fails, "It didn't work."],
+        ['Orbit\'s GitHub line about access', { error: 'Tool error: GitHub said no to writing files (403: Resource not accessible by integration). Universe is not let into acme/site yet. Nothing was changed. Tell them in one short line that you can\'t reach site yet.', outcome: 'failed' }, fails, "It didn't work."],
+        ['a GitHub refusal that comes with the access card', { error: 'Tool error: GitHub said no to writing files (404: Not Found).', outcome: 'failed', githubAccess: { repo: 'acme/site', account: 'acme', case: 'not_let_in' } }, fails, "It didn't work."],
+        ['Orbit\'s line about a saved key that stopped working', { error: 'Tool error: GitHub no longer takes the key the person saved for site, so Universe forgot it. Nothing was changed. Tell them in one short line.', outcome: 'failed' }, fails, "It didn't work."],
+        ['Orbit\'s line for an action that is off', { error: 'Tool error: Send email is off for Scout in Gmail. Nothing in this request was done. Tell the person, and offer what you may still do; do not ask for it again.', outcome: 'failed' }, fails, "It didn't work."],
+        ['Orbit\'s line that only the Brick can act on', { error: 'Tool error: The person\'s OK for this change ran out before it could be made, so nothing was changed on GitHub. Ask for it again: the person gets a new card.', outcome: 'failed' }, fails, "It didn't work."],
+        ['a line for the Brick that says so past the cut', { error: `Tool error: Universe is not let into acme/${'very-long-name-'.repeat(25)} yet. Tell them in one short line.`, outcome: 'failed' }, fails, "It didn't work."],
+        ['an ordinary reason from GitHub', { error: 'Tool error: GitHub said no to adding a label (422: Validation Failed).', outcome: 'failed' }, fails, "It didn't work. GitHub said no to adding a label (422: Validation Failed)."],
         ['data, which is never a line', [{ type: 'text', text: '{"a":1}' }], fails, undefined],
     ])('is there only when nobody else says it: %s', async (_what, runResult, followUp, shown) => {
         s = setup({ runResult, followUp });

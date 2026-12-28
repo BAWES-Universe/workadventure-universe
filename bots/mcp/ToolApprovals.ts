@@ -873,7 +873,8 @@ export class ToolApprovals {
             const otherwise = outcome === 'notSent' ? NOT_SENT_LINE : FAILED_LINE;
             const why = errorLine(result, otherwise);
             // The bot is told why as it came. A person reads only the App's own words: our other lines are written for the bot
-            const line = outcome === 'failed' && why.startsWith(APP_ERROR_PREFIX) ? answerLine(why.slice(APP_ERROR_PREFIX.length)) : undefined;
+            const appsOwn = outcome === 'failed' && why.startsWith(APP_ERROR_PREFIX) && !access && !saidToTheBrick(result);
+            const line = appsOwn ? answerLine(why.slice(APP_ERROR_PREFIX.length)) : undefined;
             const reason = line && line.charAt(0).toUpperCase() + line.slice(1);
             // Near others nobody says why, so the asker's card does; in a direct chat the Brick does
             const said = failureLine(card, why, otherwise);
@@ -1273,6 +1274,15 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 /** An App that ran the call and failed may have done part of it (see MCPConnector), so only a call proven not sent says nothing was done. */
 const FAILED_LINE = "It didn't work.";
+/**
+ * Orbit answers some calls itself, the way an App would, with a line for the Brick ("Tell them ..."). Asked of the whole
+ * line, since what says so can come after the part a card would show.
+ */
+function saidToTheBrick(result: unknown): boolean {
+    const error = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
+    return typeof error === 'string' && /\b(tell (them|the person)|the person gets a|for it instead|first, then commit again|commit onto a branch)\b/i.test(error);
+}
+
 const NOT_SENT_LINE = "It didn't work, so nothing was done.";
 
 /** What a finished card says about a failure, in Universe's own words. A file card's reasons are all Universe's, and so are the connector's. */
