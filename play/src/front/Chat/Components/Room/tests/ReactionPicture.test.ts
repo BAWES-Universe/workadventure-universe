@@ -94,11 +94,12 @@ describe("who reacted with a universe's own emoji", () => {
             button.dispatchEvent(Object.assign(new MouseEvent(type), { pointerType: "mouse" }));
         mouse("pointerenter");
         vi.advanceTimersByTime(300);
-        // The picture is the emoji: the words say only who, and a screen reader still hears the name
+        // Large, then ":name:" and who, as Discord has it
         expect(shown).toHaveBeenCalledWith(
             expect.objectContaining({
-                text: "Sara reacted",
-                picture: { url: "blob:party", alt: ":party:" },
+                text: "reacted by Sara",
+                name: ":party:",
+                picture: "blob:party",
                 whileHovered: true,
             })
         );

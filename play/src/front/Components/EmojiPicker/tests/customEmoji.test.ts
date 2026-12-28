@@ -80,7 +80,7 @@ describe("a universe's own emojis", () => {
 
     it("are drawn in words, not in code or a link's text", () => {
         expect(drawCustomEmojis("<p>tea :nope:karak: now</p>", pictureFor)).toBe(
-            `<p>tea :nope<img class="custom-emoji" src="${KARAK.url}" alt=":karak:" title=":karak:" tabindex="0" role="button"> now</p>`
+            `<p>tea :nope<img class="custom-emoji" src="${KARAK.url}" alt=":karak:" tabindex="0" role="button"> now</p>`
         );
         const kept = '<code>:karak:</code><pre>:karak:</pre><a href="http://x.test">:karak:</a>';
         expect(drawCustomEmojis(kept, pictureFor)).toBe(kept);

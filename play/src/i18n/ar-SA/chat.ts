@@ -18,9 +18,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         addFriend: "إضافة صديق",
     },
     loader: "جار التحميل...",
-    messageActions: {
-        reacted: "تفاعل من {names}",
-    },
     typing: "يكتب...",
     users: "المستخدمون",
     chat: "الدردشة",
@@ -1516,6 +1513,15 @@ const chat: DeepPartial<Translation["chat"]> = {
         saidOwnCopyNearby: "{bot}، ضع التغييرات في نسختي الخاصة من فضلك.",
         onlyYou: "أنت وحدك ترى هذه البطاقة. {bot} لك.",
         close: "إغلاق",
+    },
+    emojiCard: {
+        learnMore: "انقر لمعرفة المزيد",
+        standard: "رمز افتراضي. يمكنك استخدامه في كل مكان في Universe.",
+        here: "هذا الرمز من هذا الكون. يمكنك استخدامه هنا.",
+        elsewhere: "هذا الرمز من كون آخر.",
+        fromUniverse: "هذا الرمز من",
+        openUniverse: "افتح {universe} في Orbit",
+        reactedBy: "تفاعل بها {names}",
     },
     emojiPicker: {
         title: "منتقي رموز المشاعر",

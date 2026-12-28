@@ -195,3 +195,24 @@ describe("the line of a message that was not sent", () => {
         expect(target.querySelector(".message")?.classList.contains("sending")).toBe(true);
     });
 });
+
+describe("a message of emojis alone", () => {
+    async function bubble(body: string) {
+        const target = document.body.appendChild(document.createElement("div"));
+        const content = writable({ body, url: undefined, urls: undefined, filename: undefined, fileNames: undefined });
+        const shown = new Message({ target, props: { message: message(undefined, { content }).chatMessage } });
+        await tick();
+        const has = target.querySelector(".u-bubble-mine") !== null;
+        shown.$destroy();
+        target.remove();
+        return has;
+    }
+
+    it("has no bubble behind it", async () => {
+        expect(await bubble("\u{1F600} \u{1F389}")).toBe(false);
+    });
+
+    it("keeps its bubble when it says anything more", async () => {
+        expect(await bubble("well done \u{1F389}")).toBe(true);
+    });
+});

@@ -10,7 +10,7 @@
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
     import { brickImageLink, sanitizeBrickHTML } from "../../../Bots/BrickText";
     import { universeEmojis } from "../../../../Components/EmojiPicker/customEmoji";
-    import { drawCustomEmojis, emojiPictureFor } from "../../../../Components/EmojiPicker/customEmojiHtml";
+    import { drawCustomEmojis, emojiPictureFor, onlyEmojis } from "../../../../Components/EmojiPicker/customEmojiHtml";
     import { emojiCards } from "../../../../Components/EmojiPicker/emojiCard";
     import { sanitizeHTML } from "./WA-HTML-Sanitizer";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
@@ -111,6 +111,8 @@
         sanitizeHTML(brick ? sanitizeBrickHTML(html) : html),
         emojiPictureFor($content, $universeEmojis)
     );
+    // A message of emojis alone shows them large
+    $: large = !hasDepth && onlyEmojis($content.body, emojiPictureFor($content, $universeEmojis));
     // A picture drawn once the list arrives can make the message taller
     $: if (shown.includes('class="custom-emoji"')) tick().then(bodyUpdated).catch(console.error);
 
@@ -155,7 +157,7 @@
     use:emojiCards={$content}
 >
     <!-- One box around the text, so its first and last block can drop the browser's outer margins. -->
-    <div class="message-body" dir={textDirection}>{@html shown}</div>
+    <div class="message-body" class:only-emojis={large} dir={textDirection}>{@html shown}</div>
     <style>
         /* A message of several paragraphs (or one starting with a list) kept 14px above its first line. */
         .message-body > :first-child {
@@ -196,6 +198,21 @@
             object-fit: contain;
             vertical-align: -0.4em;
             cursor: pointer;
+        }
+        .message-bubble .standard-emoji {
+            cursor: pointer;
+        }
+        .message-bubble .only-emojis .standard-emoji {
+            font-size: 2.75rem;
+            line-height: 1.2;
+        }
+        .message-bubble .only-emojis img.custom-emoji {
+            width: 3rem;
+            height: 3rem;
+            vertical-align: -0.6em;
+        }
+        .message-bubble .only-emojis p {
+            line-height: 1.2;
         }
         /* Links are white. */
         .message-bubble a,

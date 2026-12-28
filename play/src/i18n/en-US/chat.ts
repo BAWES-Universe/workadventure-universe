@@ -248,8 +248,6 @@ const chat: BaseTranslation = {
         reactedBy: "Reacted with {emoji}: {names}",
         // For an emoji known by its :name:, which would run into the colon above
         reactedByName: "{names} reacted with {emoji}",
-        // Beside the emoji's picture, which stands for it
-        reacted: "{names} reacted",
         jumpToOriginal: "Go to the original message",
     },
     file: {
@@ -3153,6 +3151,17 @@ const chat: BaseTranslation = {
         tabPeople: "People",
         peopleOnline: "{count} people online in this world",
         unreadChats: "Unread messages",
+    },
+    // What an emoji in the chat says about itself, as Discord's does
+    emojiCard: {
+        learnMore: "Click to learn more",
+        standard: "A default emoji. You can use this emoji everywhere in Universe.",
+        here: "This emoji is from this universe. You can use it here.",
+        elsewhere: "This emoji is from another universe.",
+        fromUniverse: "This emoji is from",
+        openUniverse: "Open {universe} in Orbit",
+        // After the emoji's ":name:", over a reaction
+        reactedBy: "reacted by {names}",
     },
     emojiPicker: {
         title: "Emoji picker",

@@ -4,6 +4,7 @@
 import { findEmojiNames } from "../../../common/CustomEmoji";
 import type { ChatMessageContent } from "../../Chat/Connection/ChatConnection";
 import type { UniverseEmojis } from "./customEmoji";
+import { standardEmojiPieces } from "./standardEmoji";
 
 const LEFT_ALONE = "code, pre, a";
 
@@ -81,10 +82,12 @@ export function drawPictures(
                 picture.className = "custom-emoji";
                 picture.setAttribute("src", url);
                 picture.setAttribute("alt", words);
-                picture.setAttribute("title", words);
+                // Where a card names it, a tooltip would say the same thing over it
                 if (opensCard) {
                     picture.setAttribute("tabindex", "0");
                     picture.setAttribute("role", "button");
+                } else {
+                    picture.setAttribute("title", words);
                 }
                 return picture;
             })
@@ -94,11 +97,64 @@ export function drawPictures(
     return drawn;
 }
 
-/** `pictureFor` gives the address to draw a name with, or undefined to leave the words as they are. */
+/** Wraps each standard emoji in the text under `root`, so that it can be pointed at. True when there were any. */
+function markStandardEmojis(root: Node): boolean {
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const texts: Text[] = [];
+    while (walker.nextNode()) texts.push(walker.currentNode as Text);
+
+    let marked = false;
+    for (const text of texts) {
+        if (text.parentElement?.closest(LEFT_ALONE)) continue;
+        const pieces = standardEmojiPieces(text.data);
+        if (pieces.length === 1) continue;
+        text.replaceWith(
+            ...pieces.map(({ text: words, emoji }) => {
+                if (!emoji) return words;
+                const span = document.createElement("span");
+                span.className = "standard-emoji";
+                span.textContent = words;
+                return span;
+            })
+        );
+        marked = true;
+    }
+    return marked;
+}
+
+const MAY_HOLD_EMOJI = /:[a-z0-9_]{2,32}:|\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20E3/u;
+
+/**
+ * A message's HTML with its emojis made ready to point at. `pictureFor` gives the address to draw a ":name:" with, or
+ * undefined to leave the words as they are.
+ */
 export function drawCustomEmojis(html: string, pictureFor: (name: string) => string | undefined): string {
-    if (!/:[a-z0-9_]{2,32}:/.test(html)) return html;
+    if (!MAY_HOLD_EMOJI.test(html)) return html;
     // A template's content is inert: nothing in it loads or runs while it is read
     const template = document.createElement("template");
     template.innerHTML = html;
-    return drawPictures(template.content, pictureFor, true) ? template.innerHTML : html;
+    const drawn = drawPictures(template.content, pictureFor, true);
+    const marked = markStandardEmojis(template.content);
+    return drawn || marked ? template.innerHTML : html;
+}
+
+// Above this many, a message of emojis alone is read like any other (as Discord does)
+const MOST_SHOWN_LARGE = 27;
+
+/** Whether a message's words are emojis and nothing else, which are then shown large. */
+export function onlyEmojis(words: string, pictureFor: (name: string) => string | undefined): boolean {
+    // What the message box writes between emojis is room, not words
+    const pieces = emojiPieces(words.replace(/<br\s*\/?>|&nbsp;/g, " "), pictureFor);
+    let count = 0;
+    for (const { text, url } of pieces) {
+        if (url) {
+            count++;
+            continue;
+        }
+        for (const piece of standardEmojiPieces(text)) {
+            if (piece.emoji) count++;
+            else if (piece.text.trim()) return false;
+        }
+    }
+    return count > 0 && count <= MOST_SHOWN_LARGE;
 }

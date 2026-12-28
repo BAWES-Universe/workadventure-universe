@@ -17,7 +17,6 @@
             class="custom-emoji"
             src={part.url}
             alt={part.text}
-            title={part.text}
             tabindex="0"
             role="button"
         />{:else}{part.text}{/if}{/each}
