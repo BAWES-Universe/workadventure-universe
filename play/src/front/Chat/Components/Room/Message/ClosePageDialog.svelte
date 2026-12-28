@@ -2,8 +2,12 @@
     import { createEventDispatcher, onMount } from "svelte";
     import LL from "../../../../../i18n/i18n-svelte";
 
-    /** Asked before a web page the person has used is closed to run another. */
-    export let name: string;
+    /** Asked before a web page the person has used is closed to run another. Both are file names. */
+    export let closing: string;
+    export let running: string;
+
+    // Arabic names both pages, English only the one that closes: hence a value the English words do not ask for.
+    $: names = { name: closing, next: running };
 
     const dispatch = createEventDispatcher<{ keep: void; run: void }>();
 
@@ -54,13 +58,13 @@
         aria-describedby="close-page-body"
         data-testid="closePageDialog"
     >
-        <h2 id="close-page-title">{$LL.chat.fileViewer.closePageTitle({ name })}</h2>
+        <h2 id="close-page-title">{$LL.chat.fileViewer.closePageTitle(names)}</h2>
         <p id="close-page-body">{$LL.chat.fileViewer.closePageBody()}</p>
         <div class="acts">
-            <button type="button" class="quiet" bind:this={keep} on:click={() => dispatch("keep")}>
+            <button type="button" class="main" bind:this={keep} on:click={() => dispatch("keep")}>
                 {$LL.chat.fileViewer.closePageKeep()}
             </button>
-            <button type="button" class="go" on:click={() => dispatch("run")} data-testid="closePageRun">
+            <button type="button" class="quiet" on:click={() => dispatch("run")} data-testid="closePageRun">
                 {$LL.chat.fileViewer.closePageRun()}
             </button>
         </div>
@@ -107,14 +111,17 @@
         color: rgba(255, 255, 255, 0.7);
     }
 
+    /* Side by side while both fit on a line each, one above the other when the words are long. */
     .acts {
         display: flex;
+        flex-wrap: wrap;
         gap: 10px;
     }
 
     button {
-        flex: 1;
+        flex: 1 1 auto;
         min-height: 44px;
+        padding: 8px 16px;
         border: 0;
         border-radius: 999px;
         color: #fff;
@@ -127,7 +134,7 @@
         background: rgba(255, 255, 255, 0.1);
     }
 
-    .go {
+    .main {
         background: linear-gradient(90deg, #8629fe, #4156f6);
     }
 </style>

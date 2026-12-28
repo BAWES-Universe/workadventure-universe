@@ -297,7 +297,7 @@ const chat: BaseTranslation = {
         loadSize: "Load {size}",
         notDownloaded: "Large file. Nothing is downloaded yet.",
         largeFile: "Large file.",
-        pagesFull: "2 pages are already running. Run this one and another closes.",
+        pagesFull: "Two pages are running. If you run this one, {name} closes.",
         closePageTitle: "Close {name} to run this one?",
         closePageBody: "You’ve used it. If it closes, it starts from the beginning next time.",
         closePageKeep: "Keep it",

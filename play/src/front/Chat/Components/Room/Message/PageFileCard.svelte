@@ -25,7 +25,10 @@
     import {
         closePage,
         onPageSlotFree,
+        pageChanges,
+        pagesChanged,
         pageToAskAbout,
+        pageToClose,
         takePageSlot,
         type PageSlot,
     } from "../../../../FileViewer/pageSlots";
@@ -84,7 +87,7 @@
     /** The page is in its frame: it is not read again, whatever changes. */
     let running = false;
     let done: (() => void) | undefined;
-    /** What the page calls itself. */
+    /** What a Brick's page calls itself. */
     let pageTitle: string | undefined;
 
     let frame: HTMLIFrameElement | undefined;
@@ -101,7 +104,9 @@
     $: shownSize = size ?? deferred?.size;
     $: kindWords = $LL.chat.fileViewer.webPageFile();
     $: line =
-        shownSize === undefined ? kindWords : `${kindWords} · ${formatFileSize(shownSize).replace(" ", "\u00a0")}`;
+        shownSize === undefined
+            ? kindWords
+            : `${kindWords} · \u2066${formatFileSize(shownSize).replace(" ", "\u00a0")}\u2069`;
     /** Held back by the chat: not downloaded yet. */
     $: notHere = url === undefined && deferred !== undefined;
     $: waiting = !srcdoc && (held || notHere || large || wanted);
@@ -117,7 +122,7 @@
     const slot: PageSlot = {
         inView: () => inView,
         usedAt: () => usedAt,
-        name: () => pageTitle ?? name,
+        name: () => name,
         evict: () => {
             tapped = false;
             unload();
@@ -238,9 +243,7 @@
                     return;
                 }
             }
-            const { text } = decodeText(new Uint8Array(bytes), bytes.byteLength);
-            const page = pageFrameDocument(text);
-            pageTitle = titleOfPage(text);
+            const page = pageFrameDocument(decodeText(new Uint8Array(bytes), bytes.byteLength).text);
             release = takePageSlot(slot, tapped);
             if (!release) {
                 // eslint-disable-next-line require-atomic-updates
@@ -285,6 +288,9 @@
         if (url) read(url, true).catch((error) => console.error(error));
     }
 
+    /** The page a tap on Run would close, as it stands after the last change. */
+    $: closing = $pageChanges >= 0 && pause === "crowded" ? pageToClose(slot)?.name() : undefined;
+
     function closeAndRun(): void {
         if (asking) closePage(asking);
         asking = undefined;
@@ -295,7 +301,9 @@
     }
 
     function onPageMessage(event: MessageEvent): void {
-        if (event.data === PAGE_USED && frame && event.source === frame.contentWindow) usedAt = Date.now();
+        if (event.data !== PAGE_USED || !frame || event.source !== frame.contentWindow) return;
+        usedAt = Date.now();
+        pagesChanged();
     }
 
     /** The frame goes, and with it everything the page was doing. */
@@ -329,6 +337,7 @@
             const seen = entries[entries.length - 1].isIntersecting;
             clearTimeout(leaving);
             inView = seen;
+            pagesChanged();
             if (seen) {
                 near = true;
                 if (evicted || pause === "crowded") {
@@ -390,7 +399,7 @@
 <svelte:window on:message={onPageMessage} />
 
 {#if asking}
-    <ClosePageDialog name={asking.name()} on:keep={() => (asking = undefined)} on:run={closeAndRun} />
+    <ClosePageDialog closing={asking.name()} running={name} on:keep={() => (asking = undefined)} on:run={closeAndRun} />
 {/if}
 
 {#if plain && url}
@@ -443,7 +452,9 @@
                 {#if busy}
                     <p>{$LL.chat.loader()}</p>
                 {:else if pause === "crowded"}
-                    <p data-testid="pageCardCrowded">{$LL.chat.fileViewer.pagesFull()}</p>
+                    {#if closing}
+                        <p data-testid="pageCardCrowded">{$LL.chat.fileViewer.pagesFull({ name: closing })}</p>
+                    {/if}
                 {:else if !held}
                     <p>{notHere ? $LL.chat.fileViewer.notDownloaded() : $LL.chat.fileViewer.largeFile()}</p>
                 {/if}
