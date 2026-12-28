@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "https://play.test/" }));
-vi.mock("../Connection/LocalUserStore", () => ({ localUserStore: { getAuthToken: () => "token" } }));
+const account = vi.hoisted(() => ({ token: "token-a" }));
+vi.mock("../Connection/LocalUserStore", () => ({ localUserStore: { getAuthToken: () => account.token } }));
 vi.mock("../Enum/EnvironmentVariable", () => ({ ADMIN_URL: undefined }));
 
 import { copyArtifact } from "./ArtifactApi";
@@ -24,5 +25,16 @@ describe("copyArtifact", () => {
         ]);
 
         expect(fetched).toHaveBeenCalledTimes(3);
+    });
+
+    it("never joins a request another account made", async () => {
+        const fetched = vi.fn(() => Promise.resolve(new Response(JSON.stringify({ artifact: { id: "c1" } }))));
+        vi.stubGlobal("fetch", fetched);
+
+        const first = copyArtifact("d1", 2, undefined);
+        account.token = "token-b";
+        await Promise.all([first, copyArtifact("d1", 2, undefined)]);
+
+        expect(fetched).toHaveBeenCalledTimes(2);
     });
 });

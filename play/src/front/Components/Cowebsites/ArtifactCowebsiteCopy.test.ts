@@ -1,7 +1,7 @@
 /* eslint-disable no-await-in-loop -- the tests wait for the screen to settle, one step after another */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { writable } from "svelte/store";
+import { writable, type Writable } from "svelte/store";
 
 vi.hoisted(() => {
     (window as unknown as { env: Record<string, unknown> }).env = {};
@@ -13,6 +13,11 @@ const api = vi.hoisted(() => ({
     copyArtifact: vi.fn(),
 }));
 const openArtifactFromCard = vi.hoisted(() => vi.fn());
+vi.mock("../../Stores/CoWebsiteStore", async (importOriginal) => {
+    const original = await importOriginal<Record<string, unknown>>();
+    const { writable } = await import("svelte/store");
+    return { ...original, openHereFloatsStore: writable(true) };
+});
 vi.mock("../../Artifacts/openArtifact", () => ({ openArtifactFromCard }));
 vi.mock("../../Artifacts/ArtifactApi", () => {
     class ArtifactRequestError extends Error {
@@ -42,6 +47,9 @@ vi.mock("./FileViewer/CodeView.svelte", async () => ({ default: (await import(".
 
 import { loadLocale } from "../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../i18n/i18n-svelte";
+import { openHereCoveredStore, openHereTuckedStore } from "../../Stores/SideWindowInFrontStore";
+import { coWebsites, openHereFloatsStore } from "../../Stores/CoWebsiteStore";
+import { SimpleCoWebsite } from "../../WebRtc/CoWebsite/SimpleCoWebsite";
 import ArtifactCowebsiteComponent from "./ArtifactCowebsiteComponent.svelte";
 
 function opened(copy: boolean, owner = false) {
@@ -96,6 +104,21 @@ const open = async (copy: boolean, owner = false) => {
     return { target, view };
 };
 
+type Shown = Awaited<ReturnType<typeof open>>["view"];
+
+const floats = openHereFloatsStore as unknown as Writable<boolean>;
+// The window the panel sits in says when Orbit, a menu or a card is over it
+const orbit = (shown: boolean) => {
+    openHereCoveredStore.set(shown);
+};
+// A phone held upright: the window is a sheet, which can be tucked into a row above the bar
+const tuck = (away: boolean) => {
+    floats.set(!away);
+    coWebsites.removeAll();
+    if (away) coWebsites.add(new SimpleCoWebsite(new URL("https://example.com"), false));
+    openHereTuckedStore.set(away);
+};
+
 const byId = (target: HTMLElement, testId: string) => target.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
 
 describe("Make a copy in the artifact window's More list", () => {
@@ -140,7 +163,11 @@ describe("Make a copy in the artifact window's More list", () => {
         view.$destroy();
     });
 
-    it("does not take the screen when they went on to another panel, and keeps the copy a tap away", async () => {
+    it.each([
+        ["went on to another panel", (view: Shown) => view.$set({ visible: false })],
+        ["opened Orbit over the window", () => orbit(true)],
+        ["tucked the window away on a phone", () => tuck(true)],
+    ])("does not take the screen when they %s, and keeps the copy a tap away", async (_how, moveOn) => {
         let answer: (copy: Record<string, unknown>) => void = () => undefined;
         api.copyArtifact.mockImplementationOnce(
             () =>
@@ -152,13 +179,15 @@ describe("Make a copy in the artifact window's More list", () => {
         byId(target, "artifactMore")?.click();
         await settle();
         byId(target, "artifactMakeCopy")?.click();
-        view.$set({ visible: false });
+        moveOn(view);
         await settle();
         answer({ id: "c1", title: "Quests board", version: 1, kind: "markdown", makerName: "Scout" });
         await settle();
         expect(openArtifactFromCard).not.toHaveBeenCalled();
 
         view.$set({ visible: true });
+        orbit(false);
+        tuck(false);
         await settle();
         expect(byId(target, "artifactCopyReady")?.textContent).toContain("Saved as your own");
         byId(target, "artifactOpenCopy")?.click();

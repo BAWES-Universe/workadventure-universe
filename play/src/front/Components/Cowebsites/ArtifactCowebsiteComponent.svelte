@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onDestroy, onMount, tick } from "svelte";
+    import { get } from "svelte/store";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import type { ArtifactCoWebsite } from "../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import {
@@ -40,7 +41,8 @@
     import { chatOwnSheetHeightStore } from "../../Chat/ChatSheetStore";
     import { windowSize } from "../../Stores/CoWebsiteStore";
     import { localUserStore } from "../../Connection/LocalUserStore";
-    import { askOpenHereForRoom } from "../../Stores/OpenHereSheetStore";
+    import { askOpenHereForRoom, openHereSheetStore } from "../../Stores/OpenHereSheetStore";
+    import { openHereCoveredStore, openHereTuckedStore } from "../../Stores/SideWindowInFrontStore";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
     import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
     import {
@@ -943,6 +945,11 @@
         openCopy(card).catch((error) => console.warn("Could not open the copy", error));
     }
 
+    /** This window is what they are looking at: its panel, not tucked away on a phone, with nothing opened over it. */
+    function inFront(): boolean {
+        return visible && !get(openHereCoveredStore) && !(get(openHereTuckedStore) && get(openHereSheetStore));
+    }
+
     // Make a copy: the person's own artifact from the version on show, opened beside this one so it is in front of them.
     async function makeCopy() {
         if (!opened?.you.copy || duplicating) return;
@@ -962,7 +969,7 @@
                 maker: copy.makerName,
             };
             // Opening it would take the screen from whatever they went on to
-            if (visible) await openCopy(card);
+            if (inFront()) await openCopy(card);
             else madeCopy = card;
         } catch (error) {
             console.warn("Could not copy an artifact", error);
@@ -1559,7 +1566,7 @@
                     class:picked={moreOpen || (downloadOpen && opened.you.copy)}
                     title={$LL.chat.artifacts.more()}
                     aria-label={$LL.chat.artifacts.more()}
-                    aria-expanded={moreOpen}
+                    aria-expanded={moreOpen || (downloadOpen && opened.you.copy)}
                     data-testid="artifactMore"
                     bind:this={moreButton}
                     on:click={toggleMore}><IconDots font-size="22" /></button
