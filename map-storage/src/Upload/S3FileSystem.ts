@@ -694,7 +694,8 @@ export class S3FileSystem implements FileSystemInterface {
     }
 
     async archiveDirectory(archiver: Archiver, virtualPath: string): Promise<void> {
-        if (!virtualPath.endsWith("/")) {
+        // The root is the empty prefix: no key starts with "/".
+        if (virtualPath && !virtualPath.endsWith("/")) {
             virtualPath += "/";
         }
 

@@ -3,7 +3,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import type { Server } from "node:http";
 import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 import archiver from "archiver";
+import type { Archiver } from "archiver";
 import express from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { S3 } from "@aws-sdk/client-s3";
@@ -817,7 +819,7 @@ describe("folder changes and unsaved edits", () => {
         }
     );
 
-    async function stoppedUpload(entries: [string, string][], base = url) {
+    async function stoppedUpload(entries: [string, string][], base = url, headers: Record<string, string> = {}) {
         const chunks: Buffer[] = [];
         const archive = archiver("zip");
         archive.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -826,11 +828,58 @@ describe("folder changes and unsaved edits", () => {
         const body = new FormData();
         body.append("directory", "/rooms/b");
         body.append("file", new Blob([new Uint8Array(Buffer.concat(chunks))]), "maps.zip");
-        const response = await fetch(base + "/upload", { method: "POST", body });
+        const response = await fetch(base + "/upload", { method: "POST", body, headers });
         expect(response.status).toBe(500);
         expect(response.headers.get("content-type")).toContain("text/plain");
         return response.text();
     }
+
+    it("gives the backup's address under the host a proxy forwarded", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        await disk.writeStringAsFile("rooms/b/map.wam", blank);
+        await disk.writeStringAsFile("rooms/b/tileset1.png", "old tiles");
+        vi.spyOn(disk, "writeFile").mockRejectedValueOnce(new Error("disk full"));
+
+        const answer = await stoppedUpload(
+            [
+                ["map.wam", blank],
+                ["tileset1.png", "tiles"],
+            ],
+            url,
+            { "x-forwarded-host": "maps.example.test:8443, inner.local" }
+        );
+
+        expect(answer).toContain("in http://maps.example.test:8443/download?directory=%2Frooms%2Fb");
+    });
+
+    it.each([
+        ["", ""],
+        ["rooms", "rooms/"],
+    ])('zips the S3 keys under "%s" for a download', async (folder, prefix) => {
+        const keys = ["map.wam", "rooms/a/tile.png"];
+        const send = vi.fn((command: ListObjectsV2Command | GetObjectCommand) =>
+            Promise.resolve(
+                command instanceof ListObjectsV2Command
+                    ? {
+                          Contents: keys
+                              .filter((Key) => Key.startsWith(command.input.Prefix ?? ""))
+                              .map((Key) => ({ Key })),
+                      }
+                    : { Body: Readable.from("bytes") }
+            )
+        );
+        const append = vi.fn();
+
+        await new S3FileSystem({ send } as unknown as S3, "bucket").archiveDirectory(
+            { append } as unknown as Archiver,
+            folder
+        );
+
+        expect(append.mock.calls.map(([, entry]) => (entry as { name: string }).name)).toEqual(
+            keys.filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length))
+        );
+    });
 
     it("says no files changed when a ZIP stops before anything did", async () => {
         vi.spyOn(console, "error").mockImplementation(() => undefined);

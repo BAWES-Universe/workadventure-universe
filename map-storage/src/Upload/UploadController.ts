@@ -583,8 +583,11 @@ export class UploadController {
                             JSON.stringify({ changed: [...done.changed], removed: [...done.removed] })
                         );
                         Sentry.captureException(error);
+                        // The address the person used: a proxy's forwarded host before its own, with any port.
+                        const host =
+                            req.headers["x-forwarded-host"]?.toString().split(",")[0].trim() || req.get("host");
                         const downloadOf = (folder: string) =>
-                            `${req.protocol}://${req.get("host")}${PATH_PREFIX ?? ""}/download?directory=` +
+                            `${req.protocol}://${host}${PATH_PREFIX ?? ""}/download?directory=` +
                             encodeURIComponent(path.posix.join("/", directory, folder));
                         res.status(500)
                             .set("X-Content-Type-Options", "nosniff")
