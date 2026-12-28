@@ -16,6 +16,10 @@ export interface RunWake {
     /** This was the last wake of the owner's most a day: when it can be woken again. */
     restsUntil: string | null;
     maxPerDay: number | null;
+    /** The App's search this watch is on: only what matches wakes it. */
+    search?: string;
+    /** This is the daily look at what that search left out: how many there are. */
+    leftOut?: number;
     /** Orbit's own address of the App's picture, when it has one. */
     logo?: string | null;
 }
@@ -49,6 +53,8 @@ export function wakeOf(raw: unknown): RunWake | null {
         ...(wake.more === true ? { more: true } : {}),
         restsUntil: time(wake.restsUntil),
         maxPerDay: typeof wake.maxPerDay === 'number' ? wake.maxPerDay : null,
+        ...(text(wake.search) ? { search: text(wake.search)!.slice(0, 500) } : {}),
+        ...(typeof wake.leftOut === 'number' && wake.leftOut > 0 ? { leftOut: Math.floor(wake.leftOut) } : {}),
         ...(text(wake.logo) ? { logo: text(wake.logo) } : {}),
     };
 }

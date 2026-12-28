@@ -8,7 +8,7 @@ import { OFFER_APP_TOOL } from './AppTools';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL } from './BrickTools';
 import { SET_REMINDER_TOOL } from './BrickTasks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL } from './MemoryTools';
-import { wakeLine, type WakeOffer } from '../../libs/shared-utils/src/WakeOffer';
+import { isWakePace, wakeLine, type WakeOffer, type WakePick } from '../../libs/shared-utils/src/WakeOffer';
 
 export const WATCH_APP_TOOL = 'watch_app';
 export const isWakeTool = (name: string): boolean => name === WATCH_APP_TOOL;
@@ -35,6 +35,24 @@ export interface WakeChoice {
     logo: string | null;
 }
 
+/** What Orbit says a watch would do, before anything is set up (POST /api/bots/:id/wake/preview). */
+export interface WakePreview extends WakePick {
+    searchable: boolean;
+}
+
+export function wakePreviewOf(value: unknown): WakePreview {
+    const answer = (value ?? {}) as Record<string, unknown>;
+    const paces = Array.isArray(answer.paces) ? (answer.paces as WakePick['paces']) : [];
+    if (!isWakePace(answer.pace) || !paces.length) throw new Error('Orbit answered without a pace');
+    return {
+        pace: answer.pace,
+        paces,
+        lastWeek: typeof answer.lastWeek === 'number' ? answer.lastWeek : null,
+        more: answer.more === true,
+        searchable: answer.searchable === true,
+    };
+}
+
 export function wakeChoicesOf(value: unknown): WakeChoice[] {
     const apps = (value as { apps?: unknown } | null)?.apps;
     if (!Array.isArray(apps)) throw new Error('Orbit answered without a list of Apps');
@@ -54,6 +72,7 @@ export function wakeToolDefinition(): { type: 'function'; function: { name: stri
             description:
                 'Set up being woken when something new arrives in one of their Apps ("when a customer emails about a refund, get a reply ready"). ' +
                 'Use it instead of a timed watch whenever what starts the job is something arriving in an App. It only shows a card under your answer with what you will do; nothing is watched until they tap "Start watching" on it, so never say you are watching yet. ' +
+                'You pick how often it looks, from how much arrives and the room they have; the card says so, and they can change it there or by telling you. Never ask them for a number or a time. ' +
                 'After it, say in one short sentence which App you can watch and ask them to check the card is right. If they want something changed, call it again.',
             parameters: {
                 type: 'object',
@@ -61,10 +80,12 @@ export function wakeToolDefinition(): { type: 'function'; function: { name: stri
                     app: { type: 'string', description: 'The App\'s name as they know it ("Gmail").' },
                     event: { type: 'string', description: 'Only when a previous call listed several things that App reports: the one that fits, exactly as listed.' },
                     job: { type: 'string', description: 'The whole job in their own words and language: what to watch for and what to do with it.' },
-                    title: { type: 'string', description: 'Two to four words naming what arrives, in their language: "Refund emails".' },
+                    title: { type: 'string', description: 'Two to five words naming what arrives, in their language: "Emails about a refund".' },
+                    search: { type: 'string', description: 'Only when their job is about part of what arrives, for Gmail: a Gmail search that finds it, wide rather than narrow ("refund OR return OR \\"money back\\""). Leave it out when everything new counts.' },
+                    looks_for: { type: 'string', description: 'With search: the same in a short plain sentence in their language, as the card shows it: "Mentions refund, return or money back".' },
                     does: { type: 'string', description: 'A few words for what you then do, in their language: "Writes a reply".' },
                     when_line: { type: 'string', description: 'The card\'s first step, in their language: "A refund email lands in your Gmail".' },
-                    then_line: { type: 'string', description: 'The card\'s second step, in their language, with your name: "Scout reads it and writes a reply".' },
+                    then_line: { type: 'string', description: 'What you do soon after each one arrives, in your own voice and their language: "I’ll have a reply ready soon after each".' },
                 },
                 required: ['app', 'job', 'title', 'does', 'when_line', 'then_line'],
             },
@@ -76,7 +97,7 @@ const fold = (value: string) => value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, 
 
 export async function runWakeTool(
     args: Record<string, unknown>,
-    context: { admin: Pick<AdminApiService, 'brickWakeChoices'>; botId: string; userId: string; notes: { kind: string }[]; readOutside?: boolean }
+    context: { admin: Pick<AdminApiService, 'brickWakeChoices' | 'brickWakePreview'>; botId: string; userId: string; notes: { kind: string }[]; readOutside?: boolean }
 ): Promise<Record<string, unknown>> {
     // The job on the card runs as the person's own words from then on: words read from a page, a file or an App in this reply must not be able to write it.
     // Only this reply is held: the next one answers a new message of the person's, and a card starts nothing until they press it, with the whole job on it
@@ -117,11 +138,32 @@ export async function runWakeTool(
         };
     }
     const choice = matches[0];
+    const [search, looksFor] = [clean(args.search, 500), clean(args.looks_for, 300)];
+    if (search && !looksFor) return { error: 'With search, say in looks_for what it finds, in their words.' };
+    let preview: WakePreview;
+    try {
+        preview = await context.admin.brickWakePreview(context.botId, context.userId, { serverId: choice.serverId, event: choice.event, ...(search ? { search } : {}) });
+    } catch (error) {
+        console.warn('[WakeTools] Could not read what a watch would do:', error instanceof Error ? error.message : error);
+        return { error: 'What can be watched could not be read just now. Say so in one plain sentence.' };
+    }
+    const pick: WakePick = {
+        pace: preview.pace,
+        paces: preview.paces,
+        lastWeek: preview.lastWeek,
+        more: preview.more,
+        ...(search && preview.searchable ? { search, looksFor } : {}),
+    };
     // One card a reply: a second call in the same reply replaces the first
     for (let at = context.notes.length - 1; at >= 0; at--) if (context.notes[at].kind === 'wake') context.notes.splice(at, 1);
     context.notes.push({
         kind: 'wake',
-        offer: { v: 1, serverId: choice.serverId, event: choice.event, app: choice.name, logo: choice.logo, words, title, does, when, then, state: 'offered' },
+        offer: { v: 1, serverId: choice.serverId, event: choice.event, app: choice.name, logo: choice.logo, words, title, does, when, then, state: 'offered', pick },
     } as WakeOfferNote);
-    return { ok: true, note: 'The card is under your answer. Say in one short sentence which App you can watch for that and ask them to check it is right. Do not say you are watching: it starts only when they tap it.' };
+    return {
+        ok: true,
+        note:
+            'The card is under your answer. Say in one short sentence which App you can watch for that and ask them to check it is right. Do not say you are watching: it starts only when they tap it.' +
+            (search && !preview.searchable ? ' This App can’t be searched, so the watch is on everything new: say so.' : ''),
+    };
 }

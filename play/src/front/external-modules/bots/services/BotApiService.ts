@@ -2217,6 +2217,22 @@ export class BotApiService {
         });
     }
 
+    /** How often a watch can look, and what each takes of the owner's usage: `{ pace, paces: [{ pace, use }] }`. */
+    async getBrickWakePaces(brickId: string, itemId: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/wake/${encodeURIComponent(itemId)}`,
+            {}
+        );
+    }
+
+    /** How often a watch looks, picked by its owner. Answers `{ item }`. */
+    async setBrickWakePace(brickId: string, itemId: string, pace: number): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/wake/${encodeURIComponent(itemId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ pace }),
+        });
+    }
+
     /**
      * Everything one Brick did by itself for its owner, newest first (game #2002): `{ runs, next }`; `before` is the last page's
      * `next`, and `itemId` keeps one goal's, task's or watch's own runs.

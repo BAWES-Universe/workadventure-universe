@@ -1,6 +1,8 @@
 import { get, writable, type Readable } from "svelte/store";
+import { isWakePace, type WakePace } from "@workadventure/shared-utils/src/WakeOffer";
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
+import { paceWords } from "./WakePace";
 
 /**
  * Goals and tasks on a Brick's page (game #2002): what a Brick keeps for its owner, in three plain parts the way a
@@ -29,6 +31,8 @@ export interface ItemWake {
     eventName: string | null;
     atOnce: boolean;
     maxPerDay: number | null;
+    /** The fewest minutes between two looks, 0 as things come; absent when the owner's own most a day bounds it. */
+    pace?: WakePace;
     /** While the day's most is used up: when it can be woken again, in milliseconds. */
     restingUntil: number | null;
     /** Nothing that arrives in the App reaches it just now. */
@@ -142,6 +146,7 @@ function parseWake(value: unknown): ItemWake | undefined {
     const does = line(wake.does);
     const logo = line(wake.logo);
     return {
+        ...(isWakePace(wake.paceMinutes) ? { pace: wake.paceMinutes } : {}),
         ...(serverId ? { serverId } : {}),
         ...(title ? { title } : {}),
         ...(does ? { does } : {}),
@@ -355,6 +360,8 @@ function whenWords(
         return [
             w.rowWhen({ app: item.wake.app }),
             item.wake.maxPerDay !== null ? w.rowMax({ count: item.wake.maxPerDay }) : "",
+            // As things come needs no words past "when it arrives"
+            item.wake.pace ? paceWords(item.wake.pace, ll) : "",
             resting ? w.rowResting({ when: sayNext(item.wake.restingUntil, now, ll, locale) }) : "",
             // A rest already says why nothing wakes it
             !resting && item.wake.cantHear && item.state === "on" ? w.rowCantHear() : "",

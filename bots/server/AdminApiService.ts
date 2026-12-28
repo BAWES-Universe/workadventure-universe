@@ -19,7 +19,7 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
-import { wakeChoicesOf, type WakeChoice } from '../ai/WakeTools';
+import { wakeChoicesOf, wakePreviewOf, type WakeChoice, type WakePreview } from '../ai/WakeTools';
 import type { WakeOffer, WakeOfferState, WakeStart } from '../../libs/shared-utils/src/WakeOffer';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
@@ -326,7 +326,7 @@ export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
 export interface BrickItemView {
     id: string;
     /** A watch an App wakes: absent for anything else. */
-    wake?: { app: string };
+    wake?: { app: string; atOnce?: boolean; paceMinutes?: number | null; days?: number[]; search?: string | null; looksFor?: string | null };
     /** It waits and its person has no Universe AI usage at all: Orbit then gives no next time. */
     noUsage?: true;
     kind: 'reminder' | 'schedule' | 'watch' | 'goal';
@@ -1593,6 +1593,17 @@ export class AdminApiService {
         return wakeChoicesOf(response.data);
     }
 
+    /** What a watch would do before it is set up: last week's count and the pace picked (POST /api/bots/:id/wake/preview). */
+    async brickWakePreview(botId: string, userId: string, input: { serverId: string; event: string | null; search?: string }): Promise<WakePreview> {
+        const response = await this.brickCall<unknown>('post', `api/bots/${encodeURIComponent(botId)}/wake/preview`, { userId, ...input }, undefined, WAKE_START_TIMEOUT_MS);
+        return wakePreviewOf(response.data);
+    }
+
+    /** How often a watch looks, its days or what it looks for, changed by telling the Brick (PATCH /api/bots/:id/wake). */
+    changeBrickWake(botId: string, userId: string, itemId: string, change: { pace?: number; days?: number[]; search?: string; looksFor?: string }): Promise<ItemAnswer<{ item: BrickItemView }>> {
+        return this.itemCall('patch', `api/bots/${encodeURIComponent(botId)}/wake`, { userId, itemId, change });
+    }
+
     /** "Start watching" on the card in the chat (POST /api/bots/:id/wake). The words say how it ended; anything unknown is `failed`. */
     async startBrickWake(botId: string, userId: string, offer: WakeOffer, start: WakeStart): Promise<WakeOfferState> {
         try {
@@ -1604,7 +1615,12 @@ export class AdminApiService {
                 title: offer.title,
                 does: offer.does,
                 timeZone: start.timeZone,
-                ...(offer.event ? { maxPerDay: start.maxPerDay } : { cadence: { type: 'daily', time: start.time, days: [0, 1, 2, 3, 4, 5, 6] } }),
+                ...(start.pace !== undefined
+                    ? { pace: start.pace }
+                    : offer.event
+                    ? { maxPerDay: start.maxPerDay }
+                    : { cadence: { type: 'daily', time: start.time, days: [0, 1, 2, 3, 4, 5, 6] } }),
+                ...(offer.pick?.search ? { search: offer.pick.search, looksFor: offer.pick.looksFor } : {}),
             }, undefined, WAKE_START_TIMEOUT_MS);
             return 'watching';
         } catch (error: any) {

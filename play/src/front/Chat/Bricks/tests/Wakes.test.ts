@@ -9,6 +9,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 const game = vi.hoisted(() => ({
     getBrickWake: vi.fn<(brickId: string) => Promise<unknown>>(),
     setBrickWakeMax: vi.fn<(brickId: string, itemId: string, max: number) => Promise<unknown>>(),
+    getBrickWakePaces: vi.fn<(brickId: string, itemId: string) => Promise<unknown>>(),
+    setBrickWakePace: vi.fn<(brickId: string, itemId: string, pace: number) => Promise<unknown>>(),
     getBrickItems: vi.fn<(brickId: string) => Promise<unknown>>(),
     getBrickDid: vi.fn<(brickId: string, before?: string, itemId?: string) => Promise<unknown>>(),
     tapBrickItem: vi.fn<(brickId: string, itemId: string, action: string) => Promise<unknown>>(),
@@ -23,6 +25,8 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: {
         getBrickWake: game.getBrickWake,
         setBrickWakeMax: game.setBrickWakeMax,
+        getBrickWakePaces: game.getBrickWakePaces,
+        setBrickWakePace: game.setBrickWakePace,
         getBrickItems: game.getBrickItems,
         getBrickDid: game.getBrickDid,
         getAllBrickItems: () => Promise.resolve({ items: [] }),
@@ -295,6 +299,53 @@ describe("the page and the row", () => {
         expect(game.tapBrickItem).toHaveBeenCalledWith(BOT, "w1", "delete");
     });
 
+    it("says how often a watch with a pace looks, and lets its owner pick another", async () => {
+        game.getBrickItems.mockResolvedValue({
+            items: [
+                {
+                    id: "w1",
+                    brickId: BOT,
+                    kind: "watch",
+                    words: "Draft a reply",
+                    cadence: { type: "none" },
+                    state: "on",
+                    setBy: "you",
+                    wake: {
+                        app: "Shop Inbox",
+                        eventName: "New message",
+                        atOnce: true,
+                        maxPerDay: null,
+                        paceMinutes: 120,
+                        restingUntil: null,
+                    },
+                },
+            ],
+        });
+        game.getBrickWakePaces.mockResolvedValue({
+            pace: 120,
+            paces: [
+                { pace: 0, use: "more_than_tasks" },
+                { pace: 120, use: "quarter" },
+                { pace: 1440, use: "very_little" },
+            ],
+        });
+        game.setBrickWakePace.mockResolvedValue({ item: {} });
+        part = new BrickGoalsGroup({
+            target,
+            props: { botId: BOT, name: "Atlas", open: true, onToggle: () => undefined },
+        });
+        await settle();
+        expect(text()).toContain("When it arrives in Shop Inbox · Every 2 hours · by you");
+        expect(all("wakeChangeMax")).toHaveLength(0);
+        await press("wakeChangePace");
+        expect(game.getBrickWakePaces).toHaveBeenCalledWith(BOT, "w1");
+        expect(text(all("wakePaces")[0])).toContain("About a quarter of your usage");
+        all("wakePaces")[0].querySelectorAll("input")[2].click();
+        await settle();
+        expect(game.setBrickWakePace).toHaveBeenCalledWith(BOT, "w1", 1440);
+        expect(all("wakePaces")).toHaveLength(0);
+    });
+
     it("says on the row when nothing from the App can reach it", async () => {
         const row = (id: string, state: string, wake: Record<string, unknown>) => ({
             id,
@@ -380,6 +431,79 @@ describe("the card in chat and the draft card", () => {
         one("wakeOfferStart")?.click();
         await settle();
         expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ cardEventId: "$card", maxPerDay: 5 }));
+    });
+
+    it("says what it looks for and how often the Brick picked, starts with nothing typed, and lets them pick another", async () => {
+        const onStart = vi.fn(() => Promise.resolve());
+        const pick = {
+            pace: 120 as const,
+            paces: [
+                { pace: 0 as const, use: "more_than_tasks" as const },
+                { pace: 60 as const, use: "more_than_tasks" as const },
+                { pace: 120 as const, use: "quarter" as const },
+                { pace: 1440 as const, use: "very_little" as const },
+            ],
+            lastWeek: 2137,
+            more: false,
+        };
+        part = new BotWakeOfferCard({
+            target,
+            props: { offerStore: writable({ ...offered, pick }), cardEventId: "$card", botName: "Atlas", onStart },
+        });
+        await settle();
+        const said = () => (target.textContent ?? "").replace(/\s+/g, " ");
+        expect(said()).toContain("Everything new in your Shop Inbox");
+        expect(said()).toContain("Last week: about 2,100");
+        expect(said()).toContain("I'll read what's new every 2 hours");
+        expect(said()).toContain("Uses about a quarter of your usage");
+        expect(said()).toContain("Nothing is sent without your yes");
+        expect(said()).not.toContain("Once a day I also check");
+        expect(one("wakeOfferJob")?.textContent).toBe("Get a reply ready");
+
+        one("wakeOfferChange")?.click();
+        await settle();
+        expect(one("wakeOfferStart")).toBeNull();
+        expect(said()).toContain("How often?");
+        expect(said()).toContain("Or just tell me");
+        const radios = target.querySelectorAll<HTMLInputElement>('[data-testid="wakeOfferPaces"] input');
+        expect(radios).toHaveLength(4);
+        radios[3].click();
+        await settle();
+        expect(said()).toContain("I'll read what's new once a day");
+        expect(said()).toContain("Uses very little of your usage");
+
+        one("wakeOfferStart")?.click();
+        await settle();
+        expect(one("wakeOfferMax")).toBeNull();
+        expect(onStart).toHaveBeenCalledWith(expect.objectContaining({ cardEventId: "$card", pace: 1440 }));
+    });
+
+    it("shows a search in plain words with last week's count, and its daily check", async () => {
+        const pick = {
+            pace: 0 as const,
+            paces: [{ pace: 0 as const, use: "a_little" as const }],
+            lastWeek: 4,
+            more: false,
+            search: "refund OR return",
+            looksFor: "Mentions refund, return or money back.",
+        };
+        part = new BotWakeOfferCard({
+            target,
+            props: {
+                offerStore: writable({ ...offered, then: "I'll have a reply ready soon after each", pick }),
+                cardEventId: "$card",
+                botName: "Atlas",
+                onStart: vi.fn(),
+            },
+        });
+        await settle();
+        const said = (target.textContent ?? "").replace(/\s+/g, " ");
+        expect(said).toContain("Refund emails");
+        expect(said).toContain(
+            "Mentions refund, return or money back. Last week: 4. Once a day I also check what that left out."
+        );
+        expect(said).toContain("I'll have a reply ready soon after each");
+        expect(said).toContain("Uses a little of your usage");
     });
 
     it("offers nothing to start on a card a newer one replaced", async () => {
