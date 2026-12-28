@@ -636,7 +636,11 @@ export class ToolApprovals {
                 arguments: { appName: reopen.appName, place: reopen.place, actions: reopen.actions },
                 rememberScope: null,
             });
-            if (!created) return;
+            if (!created) {
+                // The same card still waits. This server showed it and Orbit was not told: it is told now
+                if (this.cards.has(action.id)) await this.deps.orbit.reopenShown(botId, action.id);
+                return;
+            }
             const facts = reopenFacts(action, this.now());
             const card: Card = {
                 botId,

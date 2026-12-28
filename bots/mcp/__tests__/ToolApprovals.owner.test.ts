@@ -389,6 +389,17 @@ describe('an App that changed actions visitors used', () => {
         expect(orbit.reopenShown).not.toHaveBeenCalled();
     });
 
+    it('records a card it showed when Orbit missed that, and shows no second one', async () => {
+        const reopenShown = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue(undefined);
+        const orbit = orbitWith({ reopenShown });
+        const s = setup(ALLOWED, { orbit });
+        await s.approvals.askToReopen('b1', 'grant-1', REOPEN);
+        await s.approvals.askToReopen('b1', 'grant-1', REOPEN);
+        expect(reopenShown).toHaveBeenCalledTimes(2);
+        expect(reopenShown).toHaveBeenLastCalledWith('b1', 'act_1');
+        expect(s.sent).toHaveLength(1);
+    });
+
     it('asks who opened them, in their own chat, with what is different', async () => {
         const orbit = orbitWith();
         const s = setup(ALLOWED, { orbit });
