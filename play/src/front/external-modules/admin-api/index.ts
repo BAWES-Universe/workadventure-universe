@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import type { ExtensionModule, ExtensionModuleOptions } from "../../ExternalModule/ExtensionModule";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import { forgetEmailInvite, pendingEmailInvite } from "../../Url/emailInvite";
 import { userIsConnected, adminDashboardActivatedStore, adminDashboardPendingStore } from "../../Stores/MenuStore";
 import { gameSceneIsLoadedStore } from "../../Stores/GameSceneStore";
 import { canvasSize } from "../../Stores/CoWebsiteStore";
@@ -425,7 +426,12 @@ function messagePersonFromOrbit(chatId: string) {
 export type OrbitOpenSource = "button" | "quest" | "link" | "auto" | "resume";
 
 // Function to open the admin modal, optionally on a given Orbit page
-function openAdminModal(options: ExtensionModuleOptions, source: OrbitOpenSource, redirect?: string) {
+function openAdminModal(
+    options: ExtensionModuleOptions,
+    source: OrbitOpenSource,
+    redirect?: string,
+    fragment?: string
+) {
     // Opened by hand (or by the game for a page): whatever was waiting to reopen Orbit is no longer wanted.
     if (source !== "resume") forgetResume();
     if (adminModalOpen && redirect === undefined) return;
@@ -449,7 +455,8 @@ function openAdminModal(options: ExtensionModuleOptions, source: OrbitOpenSource
             options.roomId,
             window.location.href,
             redirect,
-            source === "resume"
+            source === "resume",
+            fragment
         );
     } catch (error) {
         console.error("Refusing insecure Admin URL:", error);
@@ -501,10 +508,13 @@ export function canOpenOrbit(): boolean {
     );
 }
 
-/** Opens Orbit on one of its pages (an /admin path), switching to it if Orbit is already open. */
-export function openOrbitPage(path: string) {
+/**
+ * Opens Orbit on one of its pages (an /admin path), switching to it if Orbit is already open. `fragment` reaches the
+ * page after a #, for what must not be written to server logs.
+ */
+export function openOrbitPage(path: string, fragment?: string) {
     if (!extensionOptions) return;
-    openAdminModal(extensionOptions, "link", path);
+    openAdminModal(extensionOptions, "link", path, fragment);
 }
 
 /**
@@ -744,9 +754,22 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
     // room join and reconnect, so opening here would bring Orbit back each time.
     adminDashboardActivatedStore.set(true);
     releaseOrbitButton();
-    if (options.reconnecting) {
+    if (options.reconnecting && !pendingEmailInvite()) {
         resumeOrbit(options).catch((error) => console.error("Could not reopen Orbit after the reconnect", error));
+    } else {
+        // Also after a reconnect: the connection can drop while the invitation waits for the room to show
+        openEmailInvitation(options).catch((error) => console.error("Could not open the email invitation", error));
     }
+}
+
+/** The player came in from an invitation email and is signed in: Orbit opens on it once the room is shown. */
+async function openEmailInvitation(options: ExtensionModuleOptions): Promise<void> {
+    const token = pendingEmailInvite();
+    if (!token) return;
+    await whenRoomIsShown();
+    if (extensionOptions !== options || !canOpenOrbit()) return;
+    forgetEmailInvite(token);
+    openOrbitPage("/admin/invitations/email", `t=${token}`);
 }
 
 const adminExtensionModule: ExtensionModule = {

@@ -48,6 +48,7 @@ import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage"
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
+import { pendingEmailInvite, takeEmailInviteSignIn } from "../Url/emailInvite";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -215,15 +216,17 @@ class ConnectionManager {
      * in comes back to this room with the account's token, as through /login.
      */
     public goToSignIn(): void {
+        window.location.assign(this.signInUrlKeepingGuest()?.toString() ?? "/login");
+    }
+
+    /** The sign-in page for this room, leaving the guest on this device as they are. Null without a sign-in service. */
+    private signInUrlKeepingGuest(): URL | null {
         localUserStore.backupGuestName();
         // The guest's token stays in place here, but the account's token replaces it on the way back: keep it aside (#1430).
         localUserStore.keepGuestTokenAside();
-        if (!ENABLE_OPENID || !this._currentRoom) {
-            window.location.assign("/login");
-            return;
-        }
+        if (!ENABLE_OPENID || !this._currentRoom) return null;
         analyticsClient.loggedWithSso();
-        window.location.assign(this.openIdScreenUrl(this._currentRoom, true).toString());
+        return this.openIdScreenUrl(this._currentRoom, true);
     }
 
     /**
@@ -283,7 +286,8 @@ class ConnectionManager {
     /**
      * Tries to login to the node server and return the starting map url to be loaded
      *
-     * @return returns a promise to the Room we are going to load OR a pointer to the URL we must redirect to if authentication is needed.
+     * @return returns a promise to the Room we are going to load OR a pointer to the URL we must redirect to if authentication is needed
+     * OR the sign-in page to show first to someone who may also come in without signing in.
      */
     public async initGameConnexion(): Promise<
         | {
@@ -294,6 +298,7 @@ class ConnectionManager {
               nextScene: "errorScene";
               error: ErrorApiErrorData | ErrorApiRetryData | ErrorApiUnauthorizedData | Error;
           }
+        | { nextScene: "optionalSignIn"; signIn: URL }
         | URL
     > {
         this.connexionType = urlManager.getGameConnexionType();
@@ -518,6 +523,14 @@ class ConnectionManager {
                             };
                         }
                     }
+                }
+            }
+            // Opened from an invitation email without an account on this device: to the sign-in page, once
+            // The guest stays as they are, so backing out of the sign-in page finds them unchanged
+            if (pendingEmailInvite() && !localUserStore.storedTokenIsAccounts() && takeEmailInviteSignIn()) {
+                const signIn = this.signInUrlKeepingGuest();
+                if (signIn !== null) {
+                    return { nextScene: "optionalSignIn", signIn };
                 }
             }
             // Todo: Replace with a real typing
