@@ -2570,7 +2570,9 @@ export class AdminApiService {
         const data = response.data;
         const job = data?.job;
         if (data?.ok === true && job && typeof job.id === 'string' && typeof job.status === 'string') return { ok: true, job: { id: job.id, status: job.status, queuedFor: typeof job.queuedFor === 'string' ? job.queuedFor : null } };
-        return { ok: false, ...(typeof data?.reason === 'string' ? { reason: data.reason } : {}) };
+        if (data?.ok === false) return { ok: false, ...(typeof data.reason === 'string' ? { reason: data.reason } : {}) };
+        // Neither a job nor a "no": a job may have been made all the same, so this is not read as a refusal
+        throw new Error('Orbit answered without saying whether the job started');
     }
 
     /** The check's own look at the job it started: how it stands, and once it is over, what it answered. Null when Orbit does not say. */

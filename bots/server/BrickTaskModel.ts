@@ -7,7 +7,7 @@ import type { AIService } from '../ai/AIService';
 import type { BrickTaskModel, DueRun, TaskOutcome } from './BrickRunner';
 import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
 import type { Aside, TaskComputer } from './BrickTaskComputer';
-import { useComputer } from './BrickTaskComputer';
+import { computerAskProblem, useComputer } from './BrickTaskComputer';
 import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { CheckReads } from './BrickCheckReads';
@@ -96,6 +96,9 @@ export class ModelTaskRunner implements BrickTaskModel {
                 return JSON.stringify({ ok: true });
             }
             if (name === USE_COMPUTER_TOOL && computer) {
+                // A call with no title or brief started nothing: it is answered, not kept, so it can be made again
+                const incomplete = computerAnswer === null ? computerAskProblem(args) : null;
+                if (incomplete) return incomplete;
                 computerAnswer ??= await useComputer(computer, run, args, permit, this.deps.now ?? (() => new Date()), aside);
                 return reads.add(computerAnswer);
             }

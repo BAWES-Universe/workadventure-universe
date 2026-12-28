@@ -41,7 +41,12 @@ export function computerTimeChoiceOf(value: unknown): ComputerTimeChoice | null 
 
 /** "1 Dec": the day the month renews (the month turns over at the start of the day in UTC). */
 export function renewalDay(renewsAt: string): string {
-    return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(renewsAt));
+    return dayOn(renewsAt, 'UTC');
+}
+
+/** "1 Dec": the day on a clock. */
+function dayOn(instant: string, timeZone: string): string {
+    return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', timeZone }).format(new Date(instant));
 }
 
 /** The first 9:00 on their clock at or after the renewal: "that morning". */
@@ -59,9 +64,11 @@ export function reminderWords(choice: ComputerTimeOut): string {
     return choice.resumes ? `Computer time is back, and “${choice.title}” starts again by itself.` : `Computer time is back. Ask me to carry on with “${choice.title}”.`;
 }
 
-export function waitSaid(choice: ComputerTimeOut): string {
+export function waitSaid(choice: ComputerTimeChoice): string {
     const after = choice.resumes ? `“${choice.title}” starts again by itself, so there is nothing you need to do.` : `“${choice.title}” won't start again by itself: ask me to carry on then.`;
-    return `I'll remind you on the morning of ${renewalDay(choice.renewsAt)}. ${after}`;
+    // The day the reminder is set for, which west or east of the renewal can be another than the renewal's own
+    const zone = choice.timeZone ?? 'UTC';
+    return `I'll remind you on the morning of ${dayOn(reminderAt(choice.renewsAt, zone), zone)}. ${after}`;
 }
 
 export function askedSaid(choice: ComputerTimeOut): string {

@@ -198,7 +198,7 @@ export function taskToolsNote(settings: TaskSettings, now: number): string {
             'When they ask to snooze, or to be reminded again, after one came, find the one that went off last with my_tasks and snooze it. ' +
             'Never say you set, changed or cancelled one unless the tool said it worked. ' +
             'Pick the kind by what they want: a reminder says their own words at a time; a briefing brings them something every time it is due; a watch speaks only when its condition is met; a goal needs steps and time and speaks only when something changed. Never use one kind to stand in for another. ' +
-            'A watch or a goal needs a check schedule: when they did not say how often, offer one specific schedule in your message and set it only when they say yes. Only a computer cannot be used for a step yet: if what they want needs one, say plainly that you cannot do that step yet.'
+            'A watch or a goal needs a check schedule: when they did not say how often, offer one specific schedule in your message and set it only when they say yes. A goal or task uses their computer only once they turn on "May use the computer" for it on its page under Goals and tasks: a yes in chat does not turn it on, so when what they want needs a computer, say that in one line.'
     );
     lines.push(
         settings.workdays

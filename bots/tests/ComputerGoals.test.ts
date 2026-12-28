@@ -57,6 +57,19 @@ describe('a check using the computer', () => {
         const said = await useComputer(computer([], { ok: false, reason: 'goals_time' }), run(), ask, async () => true, () => NOW);
         expect(said).toContain('used their share');
     });
+
+    it('does not call a lost answer "nothing started", a paused job "in line", or an empty failed job something it read', async () => {
+        const lost = computer([]);
+        lost.start.mockRejectedValue(new Error('socket hang up'));
+        expect(await useComputer(lost, run(), ask, async () => true, () => NOW)).toContain('may or may not have started');
+        const refused = computer([]);
+        refused.start.mockRejectedValue(Object.assign(new Error('forbidden'), { response: { status: 403 } }));
+        expect(await useComputer(refused, run(), ask, async () => true, () => NOW)).toContain('nothing was started');
+        const paused = await useComputer(computer([], { ok: true, job: { id: 'job-1', status: 'queued', queuedFor: 'paused' } }), run(), ask, async () => true, () => NOW);
+        expect(paused).toContain('does not go on by itself');
+        const failed = await useComputer(computer([{ status: 'failed', over: true, endedBy: null, answer: null }]), run(), ask, async () => true, () => NOW);
+        expect(JSON.parse(failed)).toEqual({ error: expect.stringContaining('did not finish') });
+    });
 });
 
 describe('the month running out', () => {
@@ -70,6 +83,10 @@ describe('the month running out', () => {
         expect(reportText(ended)).toContain('won\'t start again by itself');
         expect(computerTimeOf(ended)?.resumes).toBe(false);
         expect(computerTimeOf(computerReportOf({ ...raw, heldScreen: true })!)?.resumes).toBe(false);
+        // A key pasted into a job's title does not ride in the card's own field
+        // Built here, so no key-shaped text sits in the file
+        const made = 'abcdefgh1234'.repeat(4);
+        expect(computerTimeOf({ ...paused, title: `Use ${['sk', 'proj', made].join('-')}` })?.title).not.toContain(made);
     });
 
     it('reminds them on the first morning on their own clock', () => {
@@ -84,6 +101,8 @@ describe('the month running out', () => {
         expect(reminderWords({ ...choice, resumes: false })).toContain('Ask me to carry on');
         expect(askedSaid({ ...choice, resumes: false })).toContain('ask me to carry on');
         expect(computerTimeChoiceOf({ title: 'x', renewsAt: 'soon', choice: 'wait' })).toBeNull();
+        // East of the renewal the first morning on their clock is the next day, and the words name that day
+        expect(waitSaid({ ...choice, timeZone: 'Australia/Sydney' })).toContain('the morning of 2 Dec');
     });
 
     it('adds the once-a-month line, with no number, to a finished job only', () => {

@@ -1097,7 +1097,7 @@ export class MatrixChatRoom
         message: string,
         choice: ComputerTimeOut & { choice: "ask" | "wait"; timeZone: string }
     ): Promise<void> {
-        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
+        await this.sendOrDrop({
             body: message,
             msgtype: MsgType.Text,
             formatted_body: message,

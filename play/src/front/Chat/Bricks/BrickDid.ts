@@ -88,7 +88,11 @@ export function sayRun(run: DidRun, now: number, ll: TranslationFunctions, local
     // "Due today, 9:00 AM · Waited while you had control · ran 9:06 AM · ..."
     if (run.waitedFrom !== undefined && run.state !== "claimed") {
         const due = g.runDue({ when: sayNext(run.waitedFrom, now, ll, locale) });
-        const ran = new Date(run.at).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" });
+        // Handed back after midnight, the time alone would read as the day it was due
+        const ran =
+            new Date(run.at).toDateString() === new Date(run.waitedFrom).toDateString()
+                ? new Date(run.at).toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" })
+                : sayNext(run.at, now, ll, locale);
         return `${due} · ${g.runWaited({ time: ran })} · ${asked}${what}`;
     }
     return `${sayMoment(run.at, now, ll, locale)} · ${asked}${what}`;

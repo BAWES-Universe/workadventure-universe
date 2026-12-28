@@ -1408,7 +1408,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The month ran out on this job: the card with what they can do, under its own transaction id so a retry is the same card. A lost card never costs the message
             if (extra?.computerTime) {
                 try {
-                    await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: `Computer time is used up: “${extra.computerTime!.title}”.`, [COMPUTER_TIME_OUT_KEY]: extra.computerTime, [OWN_INITIATIVE_KEY]: true }, `${transactionId}:time`));
+                    // It names the job: someone who joined while the message was on its way is not shown it, and the message stays
+                    await this.say(botId, async () =>
+                        this.roomStillTheirs(botId, room.roomId, matrixUserId)
+                            ? this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: `Computer time is used up: “${extra.computerTime!.title}”.`, [COMPUTER_TIME_OUT_KEY]: extra.computerTime, [OWN_INITIATIVE_KEY]: true }, `${transactionId}:time`)
+                            : undefined
+                    );
                 } catch (error: any) {
                     console.warn(`[MatrixDmBridge] Could not send the computer time card of bot ${botId}:`, error?.message ?? error);
                 }

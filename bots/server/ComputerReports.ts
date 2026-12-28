@@ -335,7 +335,8 @@ export const TIME_WARNING_TEXT = "One thing to know: most of this month's comput
 export function computerTimeOf(report: ComputerReport): ComputerTimeOut | undefined {
     if (!report.renewsAt) return undefined;
     // A job that ended does not start again; a paused one does, unless the person held its screen (it asks first)
-    return { title: report.title, renewsAt: report.renewsAt, resumes: report.kind === 'paused' && !report.heldScreen };
+    // The card carries the title in a field of its own, which the send does not mask
+    return { title: hideSecrets(report.title), renewsAt: report.renewsAt, resumes: report.kind === 'paused' && !report.heldScreen };
 }
 
 function bareReportText(report: ComputerReport): string {
@@ -484,7 +485,7 @@ export interface ComputerSpeaker {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; computerTime?: ComputerTimeOut }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; computerTime?: ComputerTimeOut; again?: boolean }
     ): Promise<ComputerSpoke>;
 }
 

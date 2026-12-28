@@ -48,21 +48,38 @@ export type Aside = <T>(work: () => Promise<T>) => Promise<T>;
 
 const GOES_ON = 'It goes on by itself and tells your owner what it found when it is done. Do not say it for them now: end the check with finish_check, nothing_new, and waiting_for saying what you wait for.';
 
+const askOf = (args: Record<string, unknown>): { title: string; brief: string } => ({
+    title: typeof args.title === 'string' ? args.title.trim().slice(0, 120) : '',
+    brief: typeof args.brief === 'string' ? args.brief.trim().slice(0, 4000) : '',
+});
+
+/** What a call that cannot start a job yet is told, so it can be made again; null when it has what a job needs. */
+export function computerAskProblem(args: Record<string, unknown>): string | null {
+    const { title, brief } = askOf(args);
+    return title && brief ? null : JSON.stringify({ error: 'use_computer needs a title and a brief.' });
+}
+
 export async function useComputer(computer: TaskComputer, run: DueRun, args: Record<string, unknown>, permit: () => Promise<boolean>, now: () => Date, aside: Aside = (work) => work()): Promise<string> {
-    const title = typeof args.title === 'string' ? args.title.trim().slice(0, 120) : '';
-    const brief = typeof args.brief === 'string' ? args.brief.trim().slice(0, 4000) : '';
-    if (!title || !brief) return JSON.stringify({ error: 'use_computer needs a title and a brief.' });
+    const { title, brief } = askOf(args);
+    const incomplete = computerAskProblem(args);
+    if (incomplete) return incomplete;
     const sleep = computer.wait ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const deadline = (run.leaseUntil ? new Date(run.leaseUntil).getTime() : now().getTime() + DEFAULT_HOLD_MS) - LEASE_MARGIN_MS;
     if (!(await permit())) return JSON.stringify({ error: 'This check may not go on.' });
     let started: CheckJobStarted;
     try {
         started = await computer.start(run, { title, brief, writes: args.reads_only !== true });
-    } catch {
-        return JSON.stringify({ error: 'The computer could not be reached just now, so nothing was started.' });
+    } catch (error) {
+        // Only Orbit's own "no" (a 4xx) says no job was made: a lost or unreadable answer may come after one was
+        const code = (error as { response?: { status?: number } }).response?.status;
+        if (code !== undefined && code >= 400 && code < 500) return JSON.stringify({ error: refusedWords(undefined) });
+        return JSON.stringify({ error: 'No answer came back, so a job may or may not have started. If it did, it tells your owner what it found by itself. Do not say it started or that it did not.' });
     }
     if (!started.ok || !started.job) return JSON.stringify({ error: refusedWords(started.reason) });
     const { id, status, queuedFor } = started.job;
+    if (status === 'queued' && queuedFor === 'paused') {
+        return JSON.stringify({ computer: 'The job is paused and waits until your owner resumes it.', note: 'It does not go on by itself. End the check with finish_check, nothing_new, and waiting_for saying that the job is paused.' });
+    }
     if (status === 'queued') {
         return JSON.stringify({ computer: queuedFor === 'allowance' ? "This month's computer time is used up, so the job is in line and starts when it renews." : 'The job is in line behind other work.', note: GOES_ON });
     }
@@ -81,7 +98,9 @@ async function follow(computer: TaskComputer, run: DueRun, id: string, permit: (
         if (look?.over) {
             if (look.status === 'done' && look.answer) return JSON.stringify({ computer_found: look.answer });
             if (look.status === 'done') return JSON.stringify({ computer: 'The job finished and tells your owner itself what it did.', note: GOES_ON });
-            return JSON.stringify({ computer: `The job did not finish${STOPPED_BY[look.endedBy ?? ''] ?? ''}. Your owner is told about it by itself.`, ...(look.answer ? { so_far: look.answer } : {}) });
+            const stopped = `The job did not finish${STOPPED_BY[look.endedBy ?? ''] ?? ''}. Your owner is told about it by itself.`;
+            // With nothing found, it is not something the check read
+            return JSON.stringify(look.answer ? { computer: stopped, so_far: look.answer } : { error: stopped });
         }
         if (look?.status === 'waiting') return JSON.stringify({ computer: 'The job is waiting for your owner, and asks them itself.', note: GOES_ON });
         if (look?.status === 'queued') return JSON.stringify({ computer: 'The job went back in line.', note: GOES_ON });

@@ -657,7 +657,9 @@ export class DmReplyService extends BaseBehavior {
             const set = await this.adminApiService
                 ?.setBrickItem(botId, { userId: person.uuid, kind: 'reminder', words: reminderWords(choice), cadence: { type: 'once', at: reminderAt(choice.renewsAt, timeZone) }, timeZone })
                 .catch(() => undefined);
-            return answer(set?.ok ? waitSaid(choice) : REMINDER_NOT_SET_TEXT);
+            if (set?.ok) return answer(waitSaid(choice));
+            // The tapped card closed with the tap: it comes back under the words that ask them to tap again
+            return { ...answer(REMINDER_NOT_SET_TEXT), computerTime: { title: hideSecrets(choice.title), renewsAt: choice.renewsAt, resumes: choice.resumes } };
         }
         // A direct message takes the media its tools made with its answer, so anything still here is from a turn that
         // failed, or was queued in a bubble: it is dropped, never sent with an answer it doesn't belong to. After the
@@ -753,6 +755,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pendingBricks = [];
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
+            delete turnMemory.pendingComputerTime;
             // Cards of a turn that failed are never sent with a later reply
             delete turnMemory.pendingCards;
             // What the web lookups of an earlier turn showed is not this turn's
