@@ -140,6 +140,34 @@ describe("Make a copy in the artifact window's More list", () => {
         view.$destroy();
     });
 
+    it("does not take the screen when they went on to another panel, and keeps the copy a tap away", async () => {
+        let answer: (copy: Record<string, unknown>) => void = () => undefined;
+        api.copyArtifact.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        const { target, view } = await open(true);
+        byId(target, "artifactMore")?.click();
+        await settle();
+        byId(target, "artifactMakeCopy")?.click();
+        view.$set({ visible: false });
+        await settle();
+        answer({ id: "c1", title: "Quests board", version: 1, kind: "markdown", makerName: "Scout" });
+        await settle();
+        expect(openArtifactFromCard).not.toHaveBeenCalled();
+
+        view.$set({ visible: true });
+        await settle();
+        expect(byId(target, "artifactCopyReady")?.textContent).toContain("Saved as your own");
+        byId(target, "artifactOpenCopy")?.click();
+        await vi.waitFor(() => expect(openArtifactFromCard).toHaveBeenCalledOnce());
+        await settle();
+        expect(byId(target, "artifactCopyReady")).toBeNull();
+        view.$destroy();
+    });
+
     it("says so when the copy could not be made, and can be tried again", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         api.copyArtifact.mockRejectedValueOnce(new Error("offline"));

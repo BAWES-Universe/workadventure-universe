@@ -29,7 +29,7 @@
     import { pagePayments } from "../../Artifacts/PagePayments";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
-    import type { ArtifactKind } from "../../Artifacts/artifactCard";
+    import type { ArtifactCard, ArtifactKind } from "../../Artifacts/artifactCard";
     import { artifactKindOf } from "../../Artifacts/artifactCard";
     import { changesSince, publishStateOf, publishWhen } from "../../Artifacts/publishState";
     import { mayOfferSendTo } from "../../Artifacts/sendTo";
@@ -926,28 +926,44 @@
         toggleDownload();
     }
 
+    // A copy that was ready after the person had gone on to another panel: kept to be opened when they choose
+    let madeCopy: ArtifactCard | undefined;
+
+    async function openCopy(card: ArtifactCard) {
+        // (Loaded here: the window's own module imports this component)
+        const { openArtifactFromCard } = await import("../../Artifacts/openArtifact");
+        if (destroyed) return;
+        openArtifactFromCard(card, undefined);
+    }
+
+    function openMadeCopy() {
+        const card = madeCopy;
+        madeCopy = undefined;
+        if (!card) return;
+        openCopy(card).catch((error) => console.warn("Could not open the copy", error));
+    }
+
     // Make a copy: the person's own artifact from the version on show, opened beside this one so it is in front of them.
     async function makeCopy() {
         if (!opened?.you.copy || duplicating) return;
         const number = opened.version.number;
         duplicating = true;
         duplicateFailed = false;
+        madeCopy = undefined;
         try {
             const copy = await copyArtifact(id, number, actualCowebsite.chat);
-            // (Loaded here: the window's own module imports this component)
-            const { openArtifactFromCard } = await import("../../Artifacts/openArtifact");
             if (destroyed) return;
             moreOpen = false;
-            openArtifactFromCard(
-                {
-                    id: copy.id,
-                    title: copy.title,
-                    version: copy.version,
-                    kind: artifactKindOf(copy.kind),
-                    maker: copy.makerName,
-                },
-                undefined
-            );
+            const card: ArtifactCard = {
+                id: copy.id,
+                title: copy.title,
+                version: copy.version,
+                kind: artifactKindOf(copy.kind),
+                maker: copy.makerName,
+            };
+            // Opening it would take the screen from whatever they went on to
+            if (visible) await openCopy(card);
+            else madeCopy = card;
         } catch (error) {
             console.warn("Could not copy an artifact", error);
             if (destroyed) return;
@@ -1996,6 +2012,12 @@
                 {$LL.chat.artifacts.downloadSaved({ name: downloadNote.name })}
             {/if}
         </div>
+    {:else if madeCopy}
+        <div class="download-note made-copy" role="status" data-testid="artifactCopyReady">
+            <span>{$LL.chat.artifacts.makeCopyHelp()}</span>
+            <button type="button" data-testid="artifactOpenCopy" on:click={openMadeCopy}>{$LL.cowebsite.open()}</button>
+            <button type="button" aria-label={$LL.cowebsite.close()} on:click={() => (madeCopy = undefined)}>×</button>
+        </div>
     {/if}
 
     {#if menuOpen || shareOpen || sheetOpen}
@@ -2818,6 +2840,22 @@
         text-align: center;
         overflow-wrap: anywhere;
         pointer-events: none;
+    }
+    .download-note.made-copy {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding-block: 4px;
+        pointer-events: auto;
+    }
+    .made-copy button {
+        min-width: 32px;
+        min-height: 32px;
+        border: 0;
+        border-radius: 999px;
+        background: transparent;
+        color: #c4b5fd;
+        font-weight: 600;
     }
     .download-note.failed {
         border-color: rgba(248, 113, 113, 0.6);
