@@ -50,14 +50,15 @@ export const READ_LIMITS = {
 let served: ZipSizeLimits = {};
 
 /**
- * The ZIP sizes set on Orbit's Limits page, as they last came with a bot's limits. They are the same for every bot, so the
- * latest answer stands for all reads. One an older Orbit does not send keeps the reader's own.
+ * The ZIP sizes set on Orbit's Limits page, as they came with the latest answer for a bot. They are the same for every bot, so
+ * that answer stands for all reads. One it does not send (an older Orbit), or one outside what this server can take, leaves the
+ * reader's own.
  */
 export function setZipSizeLimits(sizes: { zipTotalBytes?: number; zipFileBytes?: number }): void {
     const inRange = (bytes: number | undefined, most: number) => (bytes !== undefined && bytes >= MiB && bytes <= most * MiB ? Math.floor(bytes) : undefined);
     const maxTotalBytes = inRange(sizes.zipTotalBytes, 512);
     const maxMemberBytes = inRange(sizes.zipFileBytes, 64);
-    served = { ...served, ...(maxTotalBytes ? { maxTotalBytes } : {}), ...(maxMemberBytes ? { maxMemberBytes } : {}) };
+    served = { ...(maxTotalBytes ? { maxTotalBytes } : {}), ...(maxMemberBytes ? { maxMemberBytes } : {}) };
 }
 
 export function zipSizeLimits(): ZipSizeLimits {

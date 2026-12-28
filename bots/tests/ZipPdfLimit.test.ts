@@ -162,6 +162,45 @@ describe("a PDF inside a ZIP is under the ZIP's size limit", () => {
         );
     }, 30_000);
 
+    it('takes nothing for the file of a PDF left out for what it unpacks to', async () => {
+        // 3 MiB as it sits in the ZIP, 8 MiB once unpacked: neither comes out of the 4 MiB
+        const heavy = Buffer.concat([packedPdf('never read', 8 * MiB), Buffer.alloc(3 * MiB, 0x20)]);
+        const out = await read(
+            [
+                { name: 'heavy.pdf', data: heavy },
+                { name: 'after.txt', data: `still read ${'x'.repeat(2 * MiB)}` },
+            ],
+            limits
+        );
+        expect(out.text).toContain('still read');
+        expect(out.text).toContain('Skipped because of the ZIP size limit: [1] heavy.pdf.');
+    }, 30_000);
+
+    it('leaves out alone a PDF whose file is past what is left', async () => {
+        const out = await read(
+            [
+                { name: 'first.txt', data: 'x'.repeat(3 * MiB) },
+                { name: 'wide.pdf', data: Buffer.concat([packedPdf('never read', MiB), Buffer.alloc(2 * MiB, 0x20)]) },
+                { name: 'after.txt', data: 'still read' },
+            ],
+            limits
+        );
+        expect(out.text).toContain('still read');
+        expect(out.text).toContain('Skipped because of the ZIP size limit: [2] wide.pdf.');
+    }, 30_000);
+
+    it('still counts what was read of a damaged PDF', async () => {
+        const out = await read(
+            [
+                { name: 'broken.pdf', data: padded(3 * MiB, '%PDF-1.4') },
+                { name: 'after.txt', data: 'x'.repeat(2 * MiB) },
+            ],
+            limits
+        );
+        expect(out.text).toContain('[1] broken.pdf — not read: it could not be read');
+        expect(out.text).toContain('Skipped because of the ZIP size limit: [2] after.txt.');
+    }, 30_000);
+
     it('adds PDFs up: two that each fit are past the total together', async () => {
         const out = await read(
             [
@@ -628,13 +667,11 @@ describe('the sizes from Orbit', () => {
         expect(readBotLimits({ zipFileBytes: 'a lot' }).zipFileBytes).toBeUndefined();
     });
 
-    it('keeps the last good size, and ignores one outside what the server can take', () => {
+    it("goes back to the server's own when a size is no longer sent, or is outside what it can take", () => {
         setZipSizeLimits({ zipTotalBytes: 100 * MiB, zipFileBytes: 10 * MiB });
-        setZipSizeLimits({});
+        setZipSizeLimits({ zipTotalBytes: 80 * MiB });
+        expect(zipSizeLimits()).toEqual({ maxTotalBytes: 80 * MiB });
         setZipSizeLimits({ zipTotalBytes: 4096 * MiB, zipFileBytes: 0 });
-        expect(zipSizeLimits()).toEqual({
-            maxTotalBytes: 100 * MiB,
-            maxMemberBytes: 10 * MiB,
-        });
+        expect(zipSizeLimits()).toEqual({});
     });
 });

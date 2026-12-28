@@ -216,8 +216,10 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 member.skipped = stopped;
                 continue;
             }
+            // A PDF's bytes and what it unpacks to are held aside, and count only if it fits: one left out for size takes nothing
+            const taken = what.kind === 'pdf' ? new ByteBudget(budget.remaining) : budget;
             try {
-                const content = await readEntryBytes(zip, info.entry, { maxEntryBytes: limits.maxMemberBytes, deadline }, budget);
+                const content = await readEntryBytes(zip, info.entry, { maxEntryBytes: limits.maxMemberBytes, deadline }, taken);
                 // A member that came in on its last in-budget chunk can end after the deadline: no reader is started for it then (text members stay on their path)
                 if (what.kind !== 'text' && Date.now() > deadline) {
                     stopped = 'the time limit was reached before this file';
@@ -243,9 +245,8 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 } else if (what.kind === 'slides') {
                     out = await readPresentation(content, { ...sub, kind: 'presentation', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }, budget);
                 } else {
-                    // What the PDF unpacks to counts in the archive's total, as an Office file's parts do; one that doesn't fit takes
-                    // nothing from the files after it
-                    out = await meterPdf(budget, () => readPdf(content, { ...sub, kind: 'pdf', mimeType: 'application/pdf' }));
+                    // What the PDF unpacks to counts in the archive's total, as an Office file's parts do
+                    out = await meterPdf(taken, () => readPdf(content, { ...sub, kind: 'pdf', mimeType: 'application/pdf' }));
                 }
                 // Only what a reader says about itself (an outcome, or `noText`) tells that it failed: the words of a file are the file's own, and a
                 // text that happens to start like a diagnostic ("[Failed to connect]" as a first paragraph) is still text
@@ -287,6 +288,9 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 } else {
                     member.skipped = 'it could not be read (damaged, or not what its name says)';
                 }
+            } finally {
+                // (a damaged PDF is not one left out for size: what was read of it counts, as any file's does)
+                if (taken !== budget && !member.overSize) budget.charge(taken.spent);
             }
         }
 

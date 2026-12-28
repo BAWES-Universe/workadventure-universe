@@ -1115,9 +1115,10 @@ export class AIService {
                         staleUntil: Date.now() + this.BOT_CREDENTIAL_TTL + this.BOT_CREDENTIAL_STALE_GRACE,
                     });
                 }
+                // The ZIP sizes are Orbit's for all bots: an answer without them (or without any limits) puts this server's own back
+                if (current && 'config' in resolved) setZipSizeLimits(resolved.config.limits ?? {});
                 if (current && !resolved.resting && resolved.config.limits) {
                     this.botLimits.set(botId, resolved.config.limits);
-                    setZipSizeLimits(this.botLimits.get(botId) ?? {});
                     if (this.botLimits.get(botId)?.files === true) this.orbitKeepsFiles = true;
                     this.conversationMemory?.setHistoryWindow?.(botId, resolved.config.limits.messages);
                 }
