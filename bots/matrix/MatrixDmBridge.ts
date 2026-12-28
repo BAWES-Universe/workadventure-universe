@@ -1378,7 +1378,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         try {
             // It names the job: someone who joined while the message was on its way is not shown it, and the message stays
             await this.say(botId, async () =>
-                this.roomStillTheirs(botId, roomId, matrixUserId)
+                // Asked as the send starts: a clearing of the chat may have begun since this was picked up
+                this.roomStillTheirs(botId, roomId, matrixUserId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === owed.cleared
                     ? this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.text', body: `Computer time is used up: “${card.title}”.`, [COMPUTER_TIME_OUT_KEY]: card, [OWN_INITIATIVE_KEY]: true }, txnId)
                     : undefined
             );
