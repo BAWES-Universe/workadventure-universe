@@ -44,6 +44,7 @@ import type {
 import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatConnection";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
 import { readBotSteps } from "../../Bots/BotSteps";
+import { brickAnswersChanged, readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
 import {
@@ -663,6 +664,8 @@ export class MatrixChatRoom
             }
             this.mediaGroups.discard(previousGroups);
             previousMessages.forEach((message) => message.destroy());
+            // A change to how much a Brick says may sit in the gap, where no live card told of it
+            brickAnswersChanged.update((count) => count + 1);
             // The new end holds only what the last sync brought: read on behind it, across the gap, for a full screen
             // or as much history as the person had loaded.
             const wanted = Math.max(depth, PREVIOUS_MESSAGES_PER_LOAD);
@@ -760,12 +763,20 @@ export class MatrixChatRoom
             get(this.members)
                 .find((member) => member.id === senderID)
                 ?.stoppedTyping();
+        // How much a Brick says was just changed in this chat: its page, if it is open, reads it again
+        // Also one that arrives late: an open page still shows what was there before it
+        if (readBotAnswers(senderID, event?.getContent())) brickAnswersChanged.update((count) => count + 1);
         if (senderID && get(botsChatIds).includes(senderID)) return;
         if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && !get(this.areNotificationsMuted)) {
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
             // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.)
             const content = event?.getContent();
-            if (!content || (!readBotSteps(senderID, content) && !readNoteTranscript(senderID, content))) {
+            if (
+                !content ||
+                (!readBotSteps(senderID, content) &&
+                    !readBotAnswers(senderID, content) &&
+                    !readNoteTranscript(senderID, content))
+            ) {
                 this.notifyNewMessage(message);
                 message.notified = true;
                 if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
@@ -864,6 +875,8 @@ export class MatrixChatRoom
                 else edited?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
+                this.messages.get(event_id)?.modifyAnswers(event.getSender(), newContent);
+                if (readBotAnswers(event.getSender(), newContent)) brickAnswersChanged.update((count) => count + 1);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
                 // What a bot heard in a voice note: the notice that points at it is edited as the hearing goes
                 const notice = this.messages.get(event_id);

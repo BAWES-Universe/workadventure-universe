@@ -657,6 +657,8 @@
                         center: { x: 0, y: 0 },
                         radius: 0, // Idle bots default to radius 0 (stationary)
                     },
+                    // How much it says starts on "Match me", as its settings tag says
+                    answerLength: "match",
                 },
                 chatInstructions: "",
                 aiProviderRef,
