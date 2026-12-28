@@ -4,7 +4,12 @@ import type { Readable, Writable } from "svelte/store";
 import { derived, get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
-import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, type ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import {
+    CARD_PICTURES_EVENT,
+    REPLY_BLOCKS_FIELD,
+    wordsOutsideCards,
+    type ParsedReply,
+} from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
@@ -231,6 +236,8 @@ export class MatrixChatMessage implements ChatMessage {
     brickDirect: boolean;
     /** The cards of a Brick's reply (reply cards), read against its words; undefined when there is nothing to draw. */
     replyCards: ParsedReply | undefined;
+    /** Set for a message that carries the cards field, drawn or not: the only words a link preview may come from. */
+    wordsOutsideCards: string | undefined;
     answeredNearby: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
@@ -283,6 +290,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
         this.replyCards = cards.replyCards;
+        this.wordsOutsideCards = cards.wordsOutsideCards;
         this.replyLimit = cards.replyLimit;
         this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
@@ -561,6 +569,12 @@ export class MatrixChatMessage implements ChatMessage {
         return read;
     }
 
+    private readWordsOutsideCards(content: Record<string, unknown>): string | undefined {
+        if (!Object.prototype.hasOwnProperty.call(content, REPLY_BLOCKS_FIELD)) return undefined;
+        const { body } = content;
+        return typeof body === "string" ? wordsOutsideCards(body, content[REPLY_BLOCKS_FIELD]) : "";
+    }
+
     /** The pictures events that point at this message, oldest first: the ones the room timeline holds and the ones told to this message. Removed ones are left out. */
     private picturesEvents(): MatrixEvent[] {
         const found = new Map(this.pictureEvents);
@@ -624,6 +638,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
             replyCards: this.readReplyCards(sender, content),
+            wordsOutsideCards: this.readWordsOutsideCards(content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
@@ -674,6 +689,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
             replyCards: this.replyCards,
+            wordsOutsideCards: this.wordsOutsideCards,
             replyLimit: this.replyLimit,
             keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
