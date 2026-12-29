@@ -2458,6 +2458,11 @@ export class BotClient {
         this.readers.starts(spaceName, playerId, alone);
     }
 
+    /** Only an active spoken turn asks for a delivery cue. Text answers have no extra instruction. */
+    prepareSpeechDelivery(spaceName: string, playerId: number, question: string) {
+        return this.voice?.hasAudience(spaceName) ? this.speech?.prepareDelivery(spaceName, playerId, question) : undefined;
+    }
+
     /** Whether this person is alone with the bot in this space right now. Not when the bot cannot tell. */
     private aloneWith(spaceName: string, playerId: number | undefined): boolean {
         return playerId !== undefined && this.othersWith(spaceName, playerId)?.length === 0;

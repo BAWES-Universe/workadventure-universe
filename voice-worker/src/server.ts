@@ -679,7 +679,7 @@ class BridgeConnection {
                 session.setMode(msg.mode, msg.participantId, msg.requestId);
                 break;
             case 'bot.say':
-                session.say(msg.segmentId, msg.text, msg.maxMs, msg.lang, msg.onlyFor);
+                session.say(msg.segmentId, msg.text, msg.maxMs, msg.lang, msg.onlyFor, msg.expression);
                 break;
             case 'bot.retract':
                 session.retract(msg.segmentId);

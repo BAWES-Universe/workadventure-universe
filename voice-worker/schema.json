@@ -85,6 +85,7 @@
       "title": "bot server -> worker: speak this. Only committed text may be spoken.",
       "allOf": [{ "$ref": "#/$defs/base" }, { "type": "object", "required": ["type", "segmentId", "text", "committed"],
         "properties": { "type": { "const": "bot.say" }, "segmentId": { "$ref": "#/$defs/id" }, "text": { "type": "string", "minLength": 1, "maxLength": 4000 }, "committed": { "const": true }, "lang": { "type": "string", "maxLength": 16 }, "maxMs": { "type": "integer", "minimum": 1000, "maximum": 600000 },
+          "expression": { "$ref": "#/$defs/expression", "description": "Only with say.expression. Replaces the session expression for this reply alone. Leave out for the configured voice." },
           "onlyFor": { "$ref": "#/$defs/id", "description": "The one person this reply is for (their participantId). Its audio is sent only on a path that reaches them and nobody else. Only for a worker that named say.onlyFor in session.start: an older one ignores it and speaks to everyone." } } }]
     },
     "bot.retract": {

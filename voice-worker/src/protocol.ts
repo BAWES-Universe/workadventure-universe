@@ -29,13 +29,15 @@ export type PlaybackReason = 'completed' | 'voice_stop' | 'retract' | 'mode' | '
  *   say.onlyFor: `bot.say` may name the one person a reply is for, and its audio reaches nobody else (game #1993).
  */
 export const SAY_ONLY_FOR = 'say.onlyFor';
+/** Supports an expression override scoped to one spoken reply. Never changes session.open. */
+export const SAY_EXPRESSION = 'say.expression';
 /**
  * With say.sentences, segment ids take the form s<reply>:<zero-based index>:<count>.
  * The original s<reply> names the entire playback in progress reports and bot.retract.
  * A worker that did not advertise this receives a single ordinary bot.say.
  */
 export const SAY_SENTENCES = 'say.sentences';
-export const FEATURES: readonly string[] = [SAY_ONLY_FOR, SAY_SENTENCES];
+export const FEATURES: readonly string[] = [SAY_EXPRESSION, SAY_ONLY_FOR, SAY_SENTENCES];
 
 /** How much feeling the voice puts in. Handed to the speech connector, which maps it to what its provider offers. */
 export type Expression = 'restrained' | 'natural' | 'expressive';
@@ -80,7 +82,7 @@ export interface ModeSet extends Base { type: 'mode.set'; mode: Mode; participan
  * `onlyFor`: the one person this reply is for (their participant id). Its audio is sent only on a path that reaches them
  * and nobody else; when the path reaches others too, it is not said and ends with reason `private`.
  */
-export interface BotSay extends Base { type: 'bot.say'; segmentId: string; text: string; committed: true; lang?: string; maxMs?: number; onlyFor?: string }
+export interface BotSay extends Base { type: 'bot.say'; expression?: Expression; segmentId: string; text: string; committed: true; lang?: string; maxMs?: number; onlyFor?: string }
 export interface BotRetract extends Base { type: 'bot.retract'; segmentId: string }
 export interface VoiceStop extends Base { type: 'voice.stop'; reason: 'allowance_ended' | 'other' }
 export interface SessionEnd extends Base { type: 'session.end' }
