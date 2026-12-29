@@ -516,6 +516,8 @@ describe("", () => {
                         fileNames: [],
                         voiceWaveform: [],
                         mentions: [],
+                        uploadReceipts: [],
+                        provenFileIds: [],
                     },
                 },
             },
@@ -535,6 +537,8 @@ describe("", () => {
                 fileNames: [],
                 voiceWaveform: [],
                 mentions: [],
+                uploadReceipts: [],
+                provenFileIds: [],
             },
         });
 

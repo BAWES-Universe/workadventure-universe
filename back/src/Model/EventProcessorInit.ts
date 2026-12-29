@@ -54,6 +54,9 @@ eventProcessor.registerPublicEventProcessor("spaceMessage", (event, senderId, us
             onlyFor: event.spaceMessage.onlyFor,
             // Who the sender picked from the @ list: only people really in the space (see mentionsInSpace)
             mentions: mentionsInSpace(event.spaceMessage.mentions, users),
+            // Which files the pusher saw the sender's receipts for. The receipts themselves are never passed on
+            uploadReceipts: [],
+            provenFileIds: event.spaceMessage.provenFileIds ?? [],
         },
     };
 });
