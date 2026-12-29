@@ -657,6 +657,8 @@
                         center: { x: 0, y: 0 },
                         radius: 0, // Idle bots default to radius 0 (stationary)
                     },
+                    // How much it says starts on "Match me", as its settings tag says
+                    answerLength: "match",
                 },
                 chatInstructions: "",
                 aiProviderRef,
@@ -863,7 +865,11 @@
                 if (!placed.ok)
                     warningMessageStore.addWarningMessage(ll.chat.brick.placeFailed({ name: brick.name ?? "" }));
                 else if (placed.keyNotLent)
-                    warningMessageStore.addWarningMessage(ll.chat.brick.keyNotLent({ name: brick.name ?? "" }));
+                    warningMessageStore.addWarningMessage(ll.chat.brick.keyNotLent({ name: brick.name ?? "" }), {
+                        title: ll.warning.card.keyNotLent(),
+                        icon: "key",
+                        stays: true,
+                    });
             })
             .catch((e) => console.error(e));
     });

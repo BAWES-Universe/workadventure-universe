@@ -3,6 +3,7 @@ import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { SkillOffer } from "../Bricks/Skills/BrickSkill";
@@ -273,6 +274,8 @@ export interface ChatMessage {
     brickReports?: BrickReport[];
     /** A skill the Brick offers to keep, with Save skill, Change and No under its answer. */
     brickSkillOffer?: SkillOffer;
+    /** A Brick tried to send a note to the Universe team and never heard back: the line under its answer says so. */
+    brickReportUnconfirmed?: boolean;
     /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */
     brickWork?: BrickWorkNote;
     /**
@@ -307,6 +310,10 @@ export interface ChatMessage {
     ask?: Readable<BotAsk | undefined>;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
+    /** Set when a bot's notice is the card of a change to how much it says: drawn as a slim card with Undo. */
+    answers?: Readable<AnswersCard | undefined>;
+    /** "Undo" on that card. */
+    undoAnswers?: () => Promise<void>;
     /** Set when a bot's notice only carries what it heard in a voice note: never drawn, its words show in the note's bubble. */
     transcriptNotice?: boolean;
     /**

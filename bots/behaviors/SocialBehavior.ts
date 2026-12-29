@@ -755,6 +755,8 @@ export class SocialBehavior extends BaseBehavior {
             return;
         }
 
+        // Asked before anything is waited for: a typed line that follows would answer for this one
+        const spoken = this.bot.saidOutLoud?.(spaceName, senderId) === true;
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[SocialBehavior] onChatMessage received: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
@@ -835,6 +837,7 @@ export class SocialBehavior extends BaseBehavior {
         const memory = ConversationMemory.ofTurn(botId, senderId) ?? this.conversationMemory;
         if (arrived) memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
         else memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName);
+        if (spoken) memory?.markSpoken?.(botId, senderId);
         keepFiles();
 
         // Store player's message in conversation storage (original, without augmented file content)
