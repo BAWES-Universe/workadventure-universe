@@ -662,6 +662,14 @@ export class BotClient {
         return this.chatAllowed(this.accessGate, spaceName, playerId, playerId);
     }
 
+    /** Whether this person's replies are used up (#1159); if so they are shown the limit card, as a reply would show it. */
+    private async atReplyLimit(spaceName: string, playerId: number): Promise<boolean> {
+        const limit = await this.behavior?.replyLimitFor?.(playerId);
+        if (!limit) return false;
+        this.sendReplyLimitCard(spaceName, playerId, limit);
+        return true;
+    }
+
     /** What a person said by holding the bot's button, heard and allowed: theirs to the bot alone, and answered to them alone. */
     private takeHeldTurn(spaceName: string, playerId: number, text: string): void {
         if (!this.behavior || !playerId) return;
@@ -2950,6 +2958,18 @@ export class BotClient {
     }
 
     /**
+     * The number the person with this uuid has in this space now, which a reload changes: `last` while that is still
+     * theirs. Undefined when they are not there.
+     */
+    playerNow(spaceName: string, uuid: string, last?: number): number | undefined {
+        const numbers = this.audience
+            .idsOf(spaceName, uuid)
+            .map((spaceUserId) => BotClient.playerIdOf(spaceUserId))
+            .filter((number) => number > 0);
+        return last !== undefined && numbers.includes(last) ? last : numbers.pop();
+    }
+
+    /**
      * Everyone else who is in this space with the bot and this person right now, by who they are (#1993): people, guests
      * and other bots alike, and nobody when the person is alone with the bot. Room membership only, never distance.
      * Undefined when the bot is not in the space or was told nothing about it: it cannot say who would read a reply
@@ -3471,6 +3491,7 @@ export class BotClient {
         this.voice.playerIdOf = (personId) => this.personNumber(personId);
         this.voice.isMeeting = (spaceName) => this.isMeetingSpace(spaceName);
         this.voice.mayHold = (spaceName, personId) => this.mayHold(spaceName, this.personNumber(personId));
+        this.voice.atReplyLimit = (spaceName, personId) => this.atReplyLimit(spaceName, this.personNumber(personId));
         this.voice.onHeldTurn = (spaceName, personId, text) => this.takeHeldTurn(spaceName, this.personNumber(personId), text);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // What live calls use (the audio heard, the seconds spoken) is booked in Orbit, against the person and whoever paid (0.5.0 spend caps)
@@ -4226,8 +4247,8 @@ export class BotClient {
                 // And what the bot is saying out loud to someone who was alone with it stops: they would hear it
                 if (message.addSpaceUserMessage.user) this.hushRepliesForOne(message.addSpaceUserMessage.spaceName, message.addSpaceUserMessage.user.spaceUserId);
                 if (message.addSpaceUserMessage.user) this.voice?.spaceUserJoined(message.addSpaceUserMessage.spaceName, message.addSpaceUserMessage.user);
-                // An earlier reply being read again to the bubble is not theirs to hear if they were not there for it
-                if (message.addSpaceUserMessage.user) this.speech?.arrived?.(message.addSpaceUserMessage.spaceName, this.personNumber(message.addSpaceUserMessage.user.spaceUserId, false));
+                // An earlier reply being read again to the bubble is not theirs to hear if they were not there for it. A bot hears nothing
+                if (message.addSpaceUserMessage.user && !isBotSpaceUser(message.addSpaceUserMessage.user)) this.speech?.arrived?.(message.addSpaceUserMessage.spaceName, this.personNumber(message.addSpaceUserMessage.user.spaceUserId, false));
                 // A person who came back (a reload, or walking back to the bubble) gets their cards and replies again (#1658)
                 if (message.addSpaceUserMessage.user && this.asks && !isBotSpaceUser(message.addSpaceUserMessage.user)) {
                     const joined = this.personNumber(message.addSpaceUserMessage.user.spaceUserId);

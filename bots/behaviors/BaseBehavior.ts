@@ -268,6 +268,15 @@ export abstract class BaseBehavior {
         return identifier ? { userId: identifier, isGuest: !signedIn } : null;
     }
 
+    /** The reply limit this person is at with this bot (#1159), for what is paid for them before any reply is asked for. */
+    async replyLimitFor(playerId: number): Promise<ReplyLimitReached | null> {
+        const botId = this.bot?.getBotId();
+        const providerId = this.bot?.getFullConfig()?.aiProviderRef;
+        const talker = this.getTalker(playerId);
+        if (!botId || !providerId || !talker || !this.aiService) return null;
+        return this.aiService.replyLimitFor(providerId, botId, talker);
+    }
+
     // Pending UUID tracking - map spaceUserId (string) to userId (number) for users we've seen but don't have UUID yet
     // This helps match addSpaceUserMessage when it arrives after a chat message
     protected pendingSpaceUserIdToUserId: Map<string, number> = new Map();

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IdleBehavior } from '../behaviors/IdleBehavior';
 import { BotClient } from '../client/BotClient';
 import { inTurn, privateTurn } from '../client/PrivateTurn';
+import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
 import { ConversationStorage } from '../memory/ConversationStorage';
 
@@ -644,3 +645,48 @@ describe('the log of conversations others can read', () => {
         expect(save).toHaveBeenCalledTimes(1);
     });
 });
+
+describe('a question card nobody answers, asked in a held turn', () => {
+    const asked = { before: 'the trip', question: 'Which day?', choices: [{ id: 'a', label: 'Sunday' }, { id: 'b', label: 'Monday' }], multiple: false };
+    const person = { uuid: KHALID.uuid, name: 'Khalid', playerId: 7 };
+
+    /** The cards and their way into the bubble as the server wires them, with the clock in the test's hand. */
+    async function expiring() {
+        const t = await setup();
+        vi.spyOn(t.bot, 'inBubble').mockReturnValue(true);
+        // The game takes what is sent
+        t.send.mockReturnValue(true);
+        const nearby = new NearbyAsks({ bot: () => t.bot, quick: async () => '', approvals: () => undefined });
+        // Before the cards are made: they keep the clock they were made with
+        vi.useFakeTimers();
+        const cards = new QuestionCards({ cards: { send: async () => '$', say: async () => undefined }, nearby, waitMinutes: async () => 10, picked: async () => undefined });
+        await inTurn({ playerId: 7, spaceName: SPACE, who: KHALID.uuid }, () => cards.ask({ botId: 'bot-test', roomId: SPACE, person, asked: asked as never }));
+        const sent = () =>
+            t.events().flatMap((m) => (m.privateEvent?.spaceEvent.event.$case === 'botAsk' ? [[m.privateEvent.receiverUserId, /expired/.test(m.privateEvent.spaceEvent.event.botAsk.body)]] : []));
+        t.send.mockClear();
+        const runOut = () => vi.advanceTimersByTimeAsync(11 * 60_000);
+        const join = (user: typeof KHALID) => t.receive({ $case: 'addSpaceUserMessage', addSpaceUserMessage: { spaceName: SPACE, user } });
+        return { ...t, sent, runOut, join };
+    }
+
+    afterEach(() => vi.useRealTimers());
+
+    it('is ended on the screen of its person, under the number they have after a reload, and nobody else', async () => {
+        const t = await expiring();
+        await t.leave(KHALID);
+        // Someone else is given their old number, and they come back with a new one
+        await t.join({ ...SARA, spaceUserId: KHALID.spaceUserId, uuid: 'uuid-omar' });
+        await t.join({ ...KHALID, spaceUserId: 'room-1_21' });
+        await t.runOut();
+        expect(t.sent()).toEqual([['room-1_21', true]]);
+    });
+
+    it('is sent to nobody while its person is away, not even to whoever has their old number', async () => {
+        const t = await expiring();
+        await t.leave(KHALID);
+        await t.join({ ...SARA, spaceUserId: KHALID.spaceUserId, uuid: 'uuid-omar' });
+        await t.runOut();
+        expect(t.sent()).toEqual([]);
+    });
+});
+

@@ -333,7 +333,7 @@ export class VoiceWorker {
             maxPreviews: options.maxPreviews ?? DEFAULT_MAX_PREVIEWS,
             inc: (counter, by) => this.counters.inc(counter, by),
         });
-                const maxClipSeconds = options.maxUtteranceSeconds ?? DEFAULT_MAX_UTTERANCE_SECONDS;
+        const maxClipSeconds = options.maxUtteranceSeconds ?? DEFAULT_MAX_UTTERANCE_SECONDS;
         this.maxHearBodyBytes = Math.ceil((maxClipSeconds * HELD_BYTES_PER_SECOND * 4) / 3) + MAX_PREVIEW_BODY_BYTES;
         this.heldHearing = new HeldHearing({
             connectors: this.connectors,

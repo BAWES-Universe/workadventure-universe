@@ -15,7 +15,7 @@ import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCred
 import { KEY_NOT_LENT_LINE, reachFor } from '../server/AdminApiService';
 import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
-import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall, UsageSoFar } from './types';
+import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ReplyLimitReached, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
 import { setZipSizeLimits } from '../services/filereading/limits';
 import type { AIProvider } from './AIProvider';
@@ -50,6 +50,7 @@ import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser'
 import { voiceSpeaks } from '../voice/VoiceSettings';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
+import { privateTurn } from '../client/PrivateTurn';
 import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
 import { heldContinuation, holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
 import { jsonrepair } from 'jsonrepair';
@@ -343,10 +344,11 @@ interface TurnOptions {
 
 /**
  * The one person a reply's pictures, files and cards go to (#1993). A reply is written for its person alone unless other
- * people read it, and what it sends follows it: someone who walks up while it is being made is sent none of it.
+ * people read it, and what it sends follows it: someone who walks up while it is being made is sent none of it. In a
+ * private turn it is that turn's person whatever the reply was built as: what waits to be sent later keeps their name.
  */
-function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefined): number | undefined {
-    return options?.shared ? undefined : playerId;
+function sentOnlyTo(shared: boolean | undefined, playerId: number | undefined): number | undefined {
+    return privateTurn()?.playerId ?? (shared ? undefined : playerId);
 }
 
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
@@ -1167,6 +1169,25 @@ export class AIService {
             const owner = this.ownerRefOf(botId);
             const resolved = await this.resolveProvider(providerId, botId, owner ? this.brickAsk(botId, owner) : undefined);
             return resolved.resting ? null : resolved.source;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * The reply limit this person is at with this bot (#1159), asked as a reply asks before any AI call; null when they may
+     * have one more, or it cannot be told. Only asks: nothing is counted.
+     */
+    async replyLimitFor(providerId: string, botId: string, talker: { userId: string; isGuest: boolean }): Promise<ReplyLimitReached | null> {
+        try {
+            const visit = this.roomBrickFor(botId, talker.userId);
+            const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, talker.userId, visit?.roomUrl));
+            // A resting Brick has no source: it only says its one line, so no reply of theirs is at stake
+            if (!('source' in resolved)) return null;
+            const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { ...talker, source: resolved.source });
+            if (!allowance || !('limit' in allowance)) return null;
+            const { limit, resetsAt, who } = allowance;
+            return { limit, resetsAt, who };
         } catch {
             return null;
         }
@@ -3166,7 +3187,7 @@ export class AIService {
                             // (user leaves mid-turn), the URLs are already persisted
                             // and will be delivered by flushPendingMedia on re-entry.
                             // A card result of the built-in tool carries no media to send (its name is ours, so an App's own tool of any other name is never taken for it)
-                            this.preQueueToolResults(toolResults, iterationSentUrls, botId, playerId, channel === 'dm', sentOnlyTo(options, playerId));
+                            this.preQueueToolResults(toolResults, iterationSentUrls, botId, playerId, channel === 'dm', sentOnlyTo(options?.shared, playerId));
                             // Before the auto-send below replaces results that carried media with a short note
                             const turnMediaSoFar = this.noteTurnMedia(toolResults, turnMedia, pendingToolCalls, artifactsEnabled() ? this.chatCallFor(botId, playerId, botClient, spaceName) : null, botId);
 
@@ -3178,7 +3199,7 @@ export class AIService {
 
                             // Auto-send interceptor: scan all tool results for media URLs
                             // and send them inline. Non-media results pass through unchanged.
-                            await this.autoSendMedia(toolResults, botClient, spaceName, iterationSentUrls, botId, playerId, priorPendingKeys, sentOnlyTo(options, playerId));
+                            await this.autoSendMedia(toolResults, botClient, spaceName, iterationSentUrls, botId, playerId, priorPendingKeys, sentOnlyTo(options?.shared, playerId));
 
                             // At every 20 steps an App took in this reply: a line for the model's copy of the App's last result, put first so that
                             // cutting a long result never cuts it. What the person sees of the step is left as it was. The turn is already over when it was
@@ -4081,7 +4102,7 @@ ${toolsOffClosing()}`;
                 // context. Preserve the items for the next re-entry instead.
                 if (streamCompleted) {
                     // With other people here, only what this answer made goes into the chat (#1993)
-                    this.flushPendingMedia(botClient, spaceName, botId, playerId, options?.shared || options?.onlyForThem ? startTime : undefined, sentOnlyTo(options, playerId));
+                    this.flushPendingMedia(botClient, spaceName, botId, playerId, options?.shared || options?.onlyForThem ? startTime : undefined, sentOnlyTo(options?.shared, playerId));
                 }
                 // Always track usage, even if stream doesn't complete normally
                 const latency = Date.now() - startTime;
@@ -5916,7 +5937,7 @@ ${toolsOffClosing()}`;
                     spaceName,
                     botId,
                     playerId,
-                    only: present === undefined ? playerId : undefined,
+                    only: sentOnlyTo(present !== undefined, playerId),
                     ...(present ? { mayGo: () => !this.someoneCameSince(botClient, spaceName, playerId, present) } : {}),
                 }, memory);
             },
@@ -6021,7 +6042,7 @@ ${toolsOffClosing()}`;
                           spaceName,
                           botId,
                           playerId,
-                          only: present === undefined ? playerId : undefined,
+                          only: sentOnlyTo(present !== undefined, playerId),
                           // Looked at once more when a link has been uploaded, at the moment it goes into the space
                           ...(present ? { mayGo: () => !this.someoneCameSince(botClient, spaceName, playerId, present) } : {}),
                       }),
@@ -6071,7 +6092,7 @@ ${toolsOffClosing()}`;
             });
             if (!run.card) return run.result;
             if (this.someoneCameSince(botClient, spaceName, playerId, present)) return { error: SOMEONE_CAME };
-            if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
+            if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, sentOnlyTo(present !== undefined, playerId))) {
                 return { error: 'The conversation ended before the card could be placed in chat. Say so; do not claim it was shown.' };
             }
             return run.result;
@@ -6263,7 +6284,7 @@ ${toolsOffClosing()}`;
             const owed = unshownCards.get(earlier);
             if (!owed) return { ...earlier, replayed: true };
             if (this.someoneCameSince(botClient, spaceName, playerId, present)) return { ...earlier, notShown: SOMEONE_CAME, replayed: true };
-            if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
+            if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, sentOnlyTo(present !== undefined, playerId))) {
                 return { ...earlier, notShown: ARTIFACT_NOT_PLACED, replayed: true };
             }
             unshownCards.delete(earlier);
@@ -6291,7 +6312,7 @@ ${toolsOffClosing()}`;
             unshownCards.set(run.result, run.card);
             return { ...run.result, notShown: SOMEONE_CAME };
         }
-        if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
+        if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, sentOnlyTo(present !== undefined, playerId))) {
             // The bubble closed while the file was being made: the file is saved, but nobody was shown it, so a retry may place it
             unshownCards.set(run.result, run.card);
             return { ...run.result, notShown: ARTIFACT_NOT_PLACED };
@@ -6360,7 +6381,7 @@ ${toolsOffClosing()}`;
         computerTurn?: ComputerRequest
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
-        const only = present === undefined ? playerId : undefined;
+        const only = sentOnlyTo(present !== undefined, playerId);
         // Filter out invalid tool calls (empty name, undefined, etc.)
         const validToolCalls = toolCalls.filter(tc => tc && tc.name && tc.name.trim() !== '');
         

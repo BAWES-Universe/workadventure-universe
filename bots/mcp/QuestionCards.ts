@@ -13,7 +13,7 @@
  * says the question can't be shown again.
  */
 import type { ParsedTap, Tap } from './ApprovalCard';
-import { heldTurn, privateTurn } from '../client/PrivateTurn';
+import { heldTurn, inTurn, privateTurn } from '../client/PrivateTurn';
 import { answerText, askLine, buildQuestion, pickedChoices, questionEdit, questionNotice, type QuestionAnswer, type QuestionAsked, type QuestionField } from './QuestionCard';
 import { nameForLine } from './NearbyWords';
 import type { Asker, CardSurface, NearbySurface } from './ToolApprovals';
@@ -233,7 +233,14 @@ export class QuestionCards {
         card.waiting = false;
         card.answer = { expired: true };
         card.revision += 1;
-        await this.redraw(id, card);
+        if (!card.nearby) return this.redraw(id, card);
+        // The timer still carries the turn the card was asked in, and its person may have reloaded since: the reader is whoever has
+        // their uuid there now, in a turn that lets it reach nobody else. Not there: it comes back ended when they do (personBack)
+        const playerId = this.deps.nearby?.playerNow ? this.deps.nearby.playerNow(card.botId, card.roomId, card.person) : card.person.playerId;
+        if (playerId === undefined) return;
+        card.person = { ...card.person, playerId };
+        const theirs = { playerId, spaceName: card.roomId, who: card.person.uuid, ...(card.alone === true ? {} : { typed: true as const }) };
+        await inTurn(theirs, () => this.redraw(id, card));
     }
 
     /* -------------------------------------- taps -------------------------------------- */

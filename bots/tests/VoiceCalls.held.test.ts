@@ -33,6 +33,9 @@ const speaking = (turnSeconds?: number): SpeakingNow => ({
     ...(turnSeconds ? { turnSeconds } : {}),
 });
 
+/** The same voice, with the hearing paid by Universe AI and not on the owner's own key. */
+const universeHearing = (): SpeakingNow => ({ ...speaking(), providers: { recognition: { providerId: 'ears', owner: false }, speech: { providerId: 'voice', owner: false } } });
+
 function settingsOf(turnSeconds?: number): VoiceSettings {
     return {
         active: vi.fn(async () => speaking(turnSeconds)),
@@ -147,6 +150,35 @@ describe('a held clip', () => {
         expect(s.hearClip).not.toHaveBeenCalled();
         expect(s.meter.add).not.toHaveBeenCalled();
         expect(s.drafts.map(([, d]) => [d.state, d.text])).toEqual([['lost', '']]);
+    });
+
+    it('is not heard on Universe AI from someone whose replies are used up: nothing is paid and no words are sent', async () => {
+        const s = setup();
+        vi.mocked(s.settings.active).mockResolvedValue(universeHearing());
+        s.calls.atReplyLimit = vi.fn(async () => true);
+        s.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(s.calls.atReplyLimit).toHaveBeenCalledWith(SPACE, 'room_7');
+        expect(s.hearClip).not.toHaveBeenCalled();
+        expect(s.meter.add).not.toHaveBeenCalled();
+        expect(s.taken).not.toHaveBeenCalled();
+        expect(s.drafts).toEqual([]);
+    });
+
+    it('is heard on Universe AI while they have a reply left, and on the owner\'s own key without asking', async () => {
+        const paid = setup();
+        vi.mocked(paid.settings.active).mockResolvedValue(universeHearing());
+        paid.calls.atReplyLimit = vi.fn(async () => false);
+        paid.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(paid.hearClip).toHaveBeenCalledTimes(1);
+
+        const own = setup();
+        own.calls.atReplyLimit = vi.fn(async () => true);
+        own.calls.handlePrivateEvent(held(SECOND));
+        await settled();
+        expect(own.calls.atReplyLimit).not.toHaveBeenCalled();
+        expect(own.hearClip).toHaveBeenCalledTimes(1);
     });
 
     it('is not heard in a meeting room, where the bot never answers', async () => {
@@ -291,7 +323,7 @@ describe('the bot takes a held turn', () => {
         },
     });
 
-    async function bot(gate?: { check: ReturnType<typeof vi.fn> }, person: { isPersonKnown?: () => boolean } = {}) {
+    async function bot(gate?: { check: ReturnType<typeof vi.fn> }, person: { isPersonKnown?: () => boolean; replyLimitFor?: (playerId: number) => Promise<unknown> } = {}) {
         const client = new BotClient({
             botId: 'abc',
             name: 'Echo',
@@ -316,9 +348,11 @@ describe('the bot takes a held turn', () => {
         };
         internals.spaces.set(SPACE, BOT);
         internals.startVoice();
-        internals.behavior = { onSpaceUserJoined: vi.fn(async () => undefined), onChatMessage, getTalker: () => null, isPersonKnown: person.isPersonKnown ?? (() => true), getPersonForAccess: () => ({}) };
+        internals.behavior = { onSpaceUserJoined: vi.fn(async () => undefined), onChatMessage, getTalker: () => null, isPersonKnown: person.isPersonKnown ?? (() => true), getPersonForAccess: () => ({}), replyLimitFor: person.replyLimitFor };
         internals.accessGate = gate;
-        Object.assign(internals.voice, { settings: settingsOf(), hearClip });
+        const settings = settingsOf();
+        if (person.replyLimitFor) vi.mocked(settings.active).mockResolvedValue(universeHearing());
+        Object.assign(internals.voice, { settings, hearClip });
         await internals.handleSubMessage(joined(7));
         await internals.handleSubMessage(joined(8));
         const events = () => send.mock.calls.map(([m]) => m.message);
@@ -350,6 +384,19 @@ describe('the bot takes a held turn', () => {
         expect(asked).toBe(3);
         expect(gate.check).toHaveBeenCalledTimes(1);
         expect(t.onChatMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('not from someone whose replies are used up: nothing is heard, and only they are shown the limit card', async () => {
+        const replyLimitFor = vi.fn(async () => ({ limit: 'person', resetsAt: '2026-12-29T20:00:00Z', who: 'member' }));
+        const t = await bot(undefined, { replyLimitFor });
+        await t.internals.handleSubMessage(hold());
+        await settled();
+        expect(replyLimitFor).toHaveBeenCalledWith(7);
+        expect(t.hearClip).not.toHaveBeenCalled();
+        expect(t.onChatMessage).not.toHaveBeenCalled();
+        const cards = t.events().flatMap((m) => (m.privateEvent?.spaceEvent.event.$case === 'botReplyLimit' ? [m.privateEvent] : []));
+        expect(cards.map((c) => [c.receiverUserId, c.spaceEvent.event.botReplyLimit.limit])).toEqual([['room_7', 'person']]);
+        expect(t.events().filter((m) => m.publicEvent)).toEqual([]);
     });
 
     it('not from someone who may not chat with it: nothing is heard, and only they are told', async () => {

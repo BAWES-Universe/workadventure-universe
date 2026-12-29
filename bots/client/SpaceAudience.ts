@@ -35,6 +35,13 @@ export class SpaceAudience {
         return this.spaces.get(spaceName)?.get(spaceUserId);
     }
 
+    /** The ids this person has in the space now (more than one with two tabs). */
+    idsOf(spaceName: string, who: string): string[] {
+        return [...(this.spaces.get(spaceName) ?? [])]
+            .filter(([, member]) => member === who)
+            .map(([spaceUserId]) => spaceUserId);
+    }
+
     left(spaceName: string, spaceUserId: string | undefined): void {
         if (spaceUserId) this.spaces.get(spaceName)?.delete(spaceUserId);
     }

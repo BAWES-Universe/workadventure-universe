@@ -791,7 +791,8 @@ message FriendLinkQuery {
 }
 
 message FriendLinkAnswer {
-  // False when the code is nobody's, or either side blocked the other.
+  // False when the code is nobody's, or the asker has blocked its owner. A block by the link's owner changes nothing
+  // here, on purpose, so the person they blocked cannot tell.
   bool found = 1;
   string uuid = 2;
   string name = 3;
