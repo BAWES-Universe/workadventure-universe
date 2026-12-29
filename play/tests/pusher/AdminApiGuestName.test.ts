@@ -83,3 +83,20 @@ describe("fetchMemberDataByUuid previous guest id", () => {
         expect(get.mock.calls[0][1].params.previousGuestUuid).toBeUndefined();
     });
 });
+
+describe("fetchMapDetails", () => {
+    beforeEach(() => {
+        vi.resetAllMocks();
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+
+    it("says it is a game server asking only when told to: a visitor's question never does", async () => {
+        get.mockResolvedValue({ data: { redirectUrl: playUri } });
+
+        await adminApi.fetchMapDetails(playUri);
+        expect(get.mock.calls[0][1].params).not.toHaveProperty("forGameServer");
+
+        await adminApi.fetchMapDetails(playUri, undefined, undefined, true);
+        expect(get.mock.calls[1][1].params).toMatchObject({ playUri, forGameServer: "1" });
+    });
+});

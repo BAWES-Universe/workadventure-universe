@@ -42,12 +42,14 @@ export interface AdminInterface {
     /**
      * @var playUri is url of the room
      * @var userId can to be undefined or email or uuid
+     * @var forGameServer the game servers' own question about a room someone is already in, never a visitor's
      * @return MapDetailsData|RoomRedirect
      */
     fetchMapDetails(
         playUri: string,
         authToken?: string,
-        locale?: string
+        locale?: string,
+        forGameServer?: boolean
     ): Promise<MapDetailsData | RoomRedirect | ErrorApiData>;
 
     /**

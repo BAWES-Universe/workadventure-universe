@@ -4,6 +4,7 @@
     import { highlightedEmbedScreen } from "../../../Stores/HighlightedEmbedScreenStore";
     import CamerasContainer from "../CamerasContainer.svelte";
     import BroadcastLivePill from "../../Broadcast/BroadcastLivePill.svelte";
+    import WalkThroughBar from "../../WalkThrough/WalkThroughBar.svelte";
     import { liveBroadcastStore } from "../../../Stores/MegaphoneStore";
     import MediaBox from "../../Video/MediaBox.svelte";
     import ListenerBox from "../../Video/ListenerBox.svelte";
@@ -98,6 +99,9 @@
         style={layoutStyle}
         bind:clientHeight={containerHeight}
     >
+        {#if !inPictureInPicture}
+            <WalkThroughBar inline />
+        {/if}
         {#if $liveBroadcastStore && !inPictureInPicture}
             <BroadcastLivePill inline />
         {/if}

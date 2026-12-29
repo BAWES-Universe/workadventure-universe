@@ -1,6 +1,7 @@
 import type { Room } from "../Connection/Room";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { pointManifestAtRoom } from "../Install/ManifestLink";
+import { walkThroughOf } from "../Components/WalkThrough/walkThrough";
 
 export enum GameConnexionTypes {
     room = 1,
@@ -66,8 +67,8 @@ class UrlManager {
         //use href to keep # value
         localUserStore.setLastRoomUrl(room.href).catch((e) => console.error(e));
         history.replaceState(history.state, "WorkAdventure", roomAddress + window.location.hash);
-        // The app installed from here must start in this room.
-        pointManifestAtRoom(room.id);
+        // The app installed from here must start in this room, unless it is only a walk through a map.
+        if (!walkThroughOf(room.href)) pointManifestAtRoom(room.id);
     }
 
     public getStartPositionNameFromUrl(): string | undefined {

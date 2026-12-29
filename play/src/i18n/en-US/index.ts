@@ -25,6 +25,7 @@ import externalModule from "./externalModule";
 import form from "./form";
 import messageScreen from "./messageScreen";
 import locate from "./locate";
+import walkThrough from "./walkThrough";
 import broadcast from "./broadcast";
 import install from "./install";
 
@@ -55,6 +56,7 @@ const en_US: BaseTranslation = {
     form,
     messageScreen,
     locate,
+    walkThrough,
     broadcast,
     install,
     // The installed computer app's own title bar (TitleBar.svelte).
