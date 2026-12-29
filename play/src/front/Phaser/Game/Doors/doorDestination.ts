@@ -18,6 +18,11 @@ export function doorLinkName(link: string, base: string): string {
     const url = new URL(link, base);
     const parts = url.pathname.split("/").filter((part) => part !== "");
     if (parts[0] === "@" && parts.length >= 4) return decodeURIComponent(parts[3]);
+    // A map kept in map-storage is named by its file, or by its folder when the file is just "map".
+    if (parts[0] === "~" && parts.length >= 2) {
+        const file = decodeURIComponent(parts[parts.length - 1]).replace(/\.(wam|tmj)$/i, "");
+        return file === "map" && parts.length >= 3 ? decodeURIComponent(parts[parts.length - 2]) : file;
+    }
     return url.hostname;
 }
 
