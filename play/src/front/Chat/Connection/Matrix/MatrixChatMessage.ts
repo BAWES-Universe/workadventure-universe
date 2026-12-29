@@ -39,7 +39,8 @@ import {
 } from "../../Bricks/Brick";
 import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
-import { LL } from "../../../../i18n/i18n-svelte";
+import { LL, locale } from "../../../../i18n/i18n-svelte";
+import { billDay, readBill, readBillAsk, type BillAsk } from "../../Bricks/Bill";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
@@ -231,6 +232,7 @@ export class MatrixChatMessage implements ChatMessage {
     roomLink: BotRoomLink | undefined;
     replyLimit: BotReplyLimit | undefined;
     keyRefused: BotKeyRefused | undefined;
+    billAsk: BillAsk | undefined;
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
     artifact: ArtifactCard | undefined;
@@ -303,6 +305,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.wordsOutsideCards = cards.wordsOutsideCards;
         this.replyLimit = cards.replyLimit;
         this.keyRefused = cards.keyRefused;
+        this.billAsk = cards.billAsk;
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
@@ -653,6 +656,7 @@ export class MatrixChatMessage implements ChatMessage {
             wordsOutsideCards: this.readWordsOutsideCards(content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            billAsk: readBillAsk(sender, content),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
@@ -705,6 +709,7 @@ export class MatrixChatMessage implements ChatMessage {
             wordsOutsideCards: this.wordsOutsideCards,
             replyLimit: this.replyLimit,
             keyRefused: this.keyRefused,
+            billAsk: this.billAsk,
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
             artifact: this.artifact,
@@ -763,6 +768,12 @@ export class MatrixChatMessage implements ChatMessage {
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
         const original = this.event.getOriginalContent();
+        // A Brick's bill line is drawn in the person's language from its fields, not from the English fallback
+        const bill = this.type === "text" ? readBill(this.event.getSender(), original) : undefined;
+        if (bill) {
+            const usage = get(LL).chat.brick.usage;
+            return { ...content, body: usage.billLine({ day: billDay(bill.until, get(locale)), price: bill.price }) };
+        }
         const forwarded = readForwarded(original);
         if (!forwarded) return content;
         // The plain words an app that does not know the field shows must be the same words the field says: another app can write a field that says
@@ -794,6 +805,7 @@ export class MatrixChatMessage implements ChatMessage {
         return !(
             this.botStatus ||
             this.replyLimit ||
+            this.billAsk ||
             this.toolSignIn ||
             this.brickOffer ||
             this.appOffer ||

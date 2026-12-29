@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { billAskContent, billContent, type BillToSay } from "./BillLine";
 import { isOwnUpload, noteOwnUpload } from '../services/OurUploads';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
@@ -258,6 +259,9 @@ export interface MatrixDmBridgeDeps {
     undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'>;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
+    /** A bill the Brick's owner has not been told (null for anyone else), and saying that it was. */
+    takeBill?(botId: string, userUuid: string): Promise<BillToSay | null>;
+    billSaid?(botId: string, userUuid: string, bill: BillToSay): Promise<void>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
     /**
      * Whether this person really has this App connected for this Brick (game #2001), asked before the Brick carries on as if they had.
@@ -1799,6 +1803,24 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
+    /**
+     * The bill line: only into the person's own direct chat with their own Brick, with nobody else there. Nothing here ever
+     * holds a reply back or fails it.
+     */
+    private async sayBill(botId: string, botUserId: string, roomId: string, person: DmPerson): Promise<void> {
+        const { takeBill, billSaid } = this.deps;
+        if (!takeBill || !billSaid || person.isGuest || this.saysNothing(botId)) return;
+        try {
+            if ((await this.isOnlyTheTwoOf(botId, person.matrixUserId, roomId)) !== true) return;
+            const bill = await takeBill(botId, person.uuid);
+            if (!bill || this.saysNothing(botId) || !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
+            await this.say(botId, () => this.client.sendMessage(botUserId, roomId, billContent(bill)));
+            await billSaid(botId, person.uuid, bill);
+        } catch (error) {
+            console.warn(`[MatrixDmBridge] Could not say a bill from bot ${botId}:`, error instanceof Error ? error.message : error);
+        }
+    }
+
     /** Whether this room is the direct chat of the bot and this person, which is still only theirs (read from the chat, never taken from the tap). */
     async isDirectRoomOf(botId: string, roomId: string, matrixUserId: string): Promise<boolean> {
         return (await this.directRoomOf(botId, matrixUserId).catch(() => null)) === roomId;
@@ -3054,6 +3076,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
+            // Said once, before the answer, and then the Brick carries on with what was asked
+            await this.sayBill(botId, botUserId, event.room_id, person);
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
@@ -3322,6 +3346,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     );
             }
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
+            // The card for a bill they say is wrong: under the answer, only while the room is theirs alone
+            const billAsk = reply.bricks?.find((note) => note.kind === 'bill');
+            if (billAsk && billAsk.kind === 'bill' && !this.saysNothing(botId) && (await this.isOnlyTheTwoOf(botId, person.matrixUserId, event.room_id)) === true) {
+                await out
+                    .sendMessage(botUserId, event.room_id, billAskContent(billAsk.bill, text))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send the bill card from bot ${botId}:`, error?.message ?? error));
+            }
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;
             const appTopic = appOffer && appOffer.kind === 'app' && reply.claimApp && alone() ? await reply.claimApp() : null;
             if (appOffer && appOffer.kind === 'app' && appTopic && !alone()) await reply.releaseApp?.().catch(() => undefined);

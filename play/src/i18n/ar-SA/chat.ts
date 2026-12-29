@@ -41,6 +41,11 @@ const chat: DeepPartial<Translation["chat"]> = {
         notNow: "ليس الآن",
         switchFailed: "تعذر ذلك الآن. حاول مرة أخرى.",
     },
+    billAsk: {
+        title: "هل تسأل فريق Universe عن هذه الفاتورة؟",
+        line: "يصلهم الفاتورة وتاريخها وما كتبته. الاستخدام الإضافي مستمر.",
+        notNow: "ليس الآن",
+    },
     usedUp: {
         askForMore: "اطلب المزيد",
         askedToday: "طلبت اليوم الساعة {time}",

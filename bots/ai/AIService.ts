@@ -8,6 +8,7 @@
  * - Usage tracking
  */
 
+import { QUESTION_BILL_TOOL, billQuestionDefinition, billQuestionNote, runBillQuestion, type RunningBill } from './BillQuestion';
 import { createHash } from 'crypto';
 import { pointedArtifactIds, universeArtifactIdOf } from './ArtifactReferences';
 import type { ConversationMemory } from '../memory/ConversationMemory';
@@ -2347,6 +2348,13 @@ export class AIService {
             // The Apps this Brick has and can offer, read once for the Apps note and for what it is told it can do
             const brickApps = channel === 'dm' && botId && playerId !== undefined ? await this.appsForBrick(botId, playerId, botClient, adminApiService) : null;
 
+            // Running bills of the owner: only for their own words in their own direct chat, with nothing attached
+            const bills =
+                brickChat && !isRetry && !greeting && !images?.length && playerId !== undefined
+                    ? await this.billsFor(botId!, playerId, adminApiService)
+                    : [];
+            if (turnMemory) turnMemory.billAsk = bills.length > 0 ? { bills, firstThing: true } : undefined;
+
             // Build system prompt. Order matters for provider prompt caching
             // (issue #1333): see ai/systemPrompt.ts.
             // The ends of the parts that stay the same from message to message are where the Claude provider marks its cache
@@ -2364,6 +2372,7 @@ export class AIService {
                     channel === 'dm' && botId && playerId !== undefined ? await this.brickNoteFor(botId, playerId, adminApiService) : '',
                     // A person's own Brick can lead them to connect an App (game #2001)
                     appsNote(brickApps?.apps ?? null, brickApps?.declined ?? []),
+                    billQuestionNote(bills),
                     channel === 'dm' && botId && playerId !== undefined && !forOthers ? await this.keyAppsNoteFor(botId, botClient, adminApiService) : '',
                     // Any bot, in a direct message: what it remembers about the person, and forgetting it (#2003)
                     channel === 'dm' && this.memoryToolsOn(botId, botClient) ? memoryToolsNote() : '',
@@ -2408,6 +2417,7 @@ export class AIService {
                       instantListing,
                       computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
                   );
+            if (bills.length > 0 && !options?.onlyForThem) (tools as unknown[]).push(billQuestionDefinition());
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
             // A Brick standing in a room never uses its owner's apps, files or computer for anyone else (#2005), except a job from an App
@@ -5691,6 +5701,23 @@ ${toolsOffClosing()}`;
         });
     }
 
+    /** The owner's running bills, asked of Orbit at most once a minute for each person. */
+    private billsRead = new Map<string, { at: number; bills: RunningBill[] }>();
+
+    private async billsFor(botId: string, playerId: number, adminApiService?: AdminApiService): Promise<RunningBill[]> {
+        const admin = adminApiService ?? this.adminApiService;
+        const userId = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
+        if (!admin?.runningBills || !userId) return [];
+        const key = `${botId}:${userId}`;
+        const read = this.billsRead.get(key);
+        if (read && Date.now() - read.at < 60_000) return read.bills;
+        const bills = await admin.runningBills(botId, userId).catch(() => []);
+        this.billsRead.delete(key);
+        this.billsRead.set(key, { at: Date.now(), bills });
+        if (this.billsRead.size > 500) this.billsRead.delete(this.billsRead.keys().next().value!);
+        return bills;
+    }
+
     /** What such a Brick is told with its instructions: that it can make Bricks, and what it already suggested. */
     private async brickNoteFor(botId: string, playerId: number, adminApiService?: AdminApiService): Promise<string> {
         if (!this.brickToolsOn(botId, undefined, adminApiService)) return '';
@@ -6320,6 +6347,10 @@ ${toolsOffClosing()}`;
         reportSources?: StepSources,
         computerTurn?: ComputerRequest
     ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
+        const billMemory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const billAsk = billMemory?.billAsk;
+        const billFirst = billAsk?.firstThing === true;
+        if (billAsk) billAsk.firstThing = false;
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
         // Filter out invalid tool calls (empty name, undefined, etc.)
@@ -6738,6 +6769,16 @@ ${toolsOffClosing()}`;
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId }
                         );
+                        break;
+
+                    case QUESTION_BILL_TOOL:
+                        result =
+                            billAsk && billMemory && channel === 'dm' && !botClient && !forOthers && !noTools
+                                ? runBillQuestion(
+                                      typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                                      { bills: billAsk.bills, notes: (billMemory.pendingBricks ??= []), firstThing: billFirst }
+                                  )
+                                : { error: "That can't be done in this chat right now." };
                         break;
 
                     case MAKE_BRICK_TOOL:

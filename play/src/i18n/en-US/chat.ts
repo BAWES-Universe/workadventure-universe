@@ -1013,6 +1013,11 @@ const chat: BaseTranslation = {
         signIn: "Sign in",
         onlyYou: "Only you see this",
     },
+    billAsk: {
+        title: "Ask the Universe team about this bill?",
+        line: "They get the bill, its date and what you wrote. Your extra keeps working.",
+        notNow: "Not now",
+    },
     usedUp: {
         askForMore: "Ask for more",
         askedToday: "Asked today at {time}",
@@ -2032,6 +2037,8 @@ const chat: BaseTranslation = {
             fullAgain: "Full again at {when}",
             extra: "You have extra usage until {day}",
             extraFrom: "From the Universe team",
+            billed: "Extra until {day} · Billed",
+            billLine: "You have extra usage until {day}. It's billed: {price}.",
             aiNote: "For your Bricks on Universe AI, text and voice together. A Brick on your own key doesn't use it.",
             computer: "Computer",
             computerPlenty: "Over half left this month",
