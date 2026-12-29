@@ -157,3 +157,14 @@ it('gives the files of one message a single limit, and says which did not get he
     expect(files).toEqual([]);
     expect(missed).toEqual([expect.stringContaining('"a.mov" did not reach your computer: it took too long'), expect.stringContaining('"b.mov"')]);
 });
+
+it('the work on the computer is told how much the owner picked for the Brick to say', async () => {
+    const dm = await dmWith();
+    const saved = { botId: BOT, name: 'Guide', aiProviderRef: 'p', behaviorConfig: { answerLength: 'short', answerTopics: [{ topic: 'music', length: 'full' }] } };
+    dm.getBotConfig = async () => saved;
+    const config = await dm.handsPeople().config(BOT);
+    expect(config.instructions).toContain('HOW MUCH YOU SAY');
+    expect(config.instructions).toContain('"music"');
+    dm.getBotConfig = async () => ({ ...saved, behaviorConfig: {} });
+    expect((await dm.handsPeople().config(BOT)).instructions).not.toContain('HOW MUCH YOU SAY');
+});

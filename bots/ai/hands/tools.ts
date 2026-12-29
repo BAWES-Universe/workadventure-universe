@@ -2,6 +2,15 @@ import { FOR_THEM } from './types';
 
 /** What the Brick is told about working with its computer, and the computer's tools. Added to the Brick's own instructions. */
 
+/**
+ * What the Brick is told about git on its computer (game #2041). When the person connected GitHub to this Brick, the computer's
+ * setup step gives it a git login as its owner: `git clone https://github.com/owner/repo` then goes through Orbit, with the owner's
+ * name on commits and no key on the computer. Orbit refuses a push that deletes a branch, pushes a tag or overwrites a branch: the
+ * words only save a refused try.
+ */
+export const GIT_RULE =
+    '- Git: when the person connected their GitHub, git on this computer already works as them. Use plain addresses (git clone https://github.com/OWNER/REPO); your name and email are already set. Push your work to a branch, then open the pull request with: python3 ~/.universe/open-pr OWNER/REPO BRANCH "Title" "What it does" (it prints the address of the pull request; say that address and the branch name in your last reply). A push can only add commits: overwriting a branch (force push), deleting a branch and pushing tags are refused, so use a new branch name instead. Merging is not done from this computer. There is no key or token on this computer to find or use. If git asks for a login, GitHub is not connected: say so.';
+
 export const HANDS_RULES = `You have your own computer and you do the work on it yourself with your tools.
 Rules:
 - Say only what you can show: that you have a file only when you are told it was received; that it is on your computer only when you are told the copy was checked; that you analysed it only after you decoded and measured that exact file; that a page is ready only after it opened and played the right file.
@@ -21,7 +30,8 @@ Rules:
 - When the person takes over the screen, your work is only interrupted. Once they hand the computer back, carry on with what they asked, without asking whether to.
 - Paying, sending, deleting and submitting a form wait for the person's yes each time: the click asks them. Passwords, codes and card numbers they type themselves. When the next step is theirs alone (signing in, their own details, a file from their device), use ask_for_person: do not only say it.
 - If an action's outcome is unknown, check the real state before doing it again.
-- The person may be watching your screen. When your work moves on from the browser to commands or files and you no longer need the page it shows, open file:///usr/local/share/universe/home/index.html, so their screen shows the task and not an old page.`;
+- The person may be watching your screen. When your work moves on from the browser to commands or files and you no longer need the page it shows, open file:///usr/local/share/universe/home/index.html, so their screen shows the task and not an old page.
+${GIT_RULE}`;
 
 const fn = (name: string, description: string, properties: Record<string, unknown>, required: string[] = []) => ({
     type: 'function' as const,

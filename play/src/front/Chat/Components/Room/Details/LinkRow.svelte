@@ -26,7 +26,8 @@
     let observer: IntersectionObserver | undefined;
     let asked = false;
 
-    $: fromBrick = message.brickDirect === true;
+    // Nothing is looked up for a Brick's link, nor for one in a reply that carries cards
+    $: fromBrick = message.brickDirect === true || message.wordsOutsideCards !== undefined;
 
     function load() {
         if (asked || fromBrick) return;

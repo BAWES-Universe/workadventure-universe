@@ -11,6 +11,7 @@
 
 import "./instrument";
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
+import { installEmailRedaction } from "./redactEmails";
 
 import { randomUUID } from 'crypto';
 import { BotManager } from './BotManager';
@@ -40,6 +41,7 @@ import { RedisEvidenceStore, RedisSharedCalls } from './ComputerEvidenceStore';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
+import { stopInOrder } from './stopInOrder';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { BrickHandsService } from './BrickHandsService';
 import { handsOrbitFor } from './BrickHandsHost';
@@ -62,6 +64,8 @@ import { captureServerEvent } from '../ai/PostHogClient';
 
 // Before anything calls Orbit or an MCP server: a failed call must never put a token or a transcript in the logs
 installAxiosErrorRedaction();
+// Sentry is up (./instrument), so what it is handed is clean too
+installEmailRedaction();
 
 // Environment variables
 const BOT_SERVER_PORT = parseInt(process.env.BOT_SERVER_PORT || '3001', 10);
@@ -304,14 +308,17 @@ async function setupMatrix(): Promise<void> {
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
         appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
+        undoAnswers: (botId, userUuid, from, to, change) => adminApiService.undoAnswerLength(botId, userUuid, from, to, change),
         readyApps: (botId, userUuid) => adminApiService.claimReadyAppAsks(botId, userUuid),
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
-        keepPosted: (botId, person, words, at, eventId) => dmReplyService.keepPosted(botId, person, words, at, eventId),
+        keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
+        forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
+        noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
         hurry: (botId, roomId, eventId) => dmReplyService.hurry(botId, roomId, eventId),
         waiting: botRegistry,
@@ -366,6 +373,8 @@ async function setupMatrix(): Promise<void> {
     // A Brick that was just deleted, or taken back with Undo, is read again before its next message (#1996)
     // On every bot server, not only this one
     brickChanged = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
+    // ...and one whose settings were saved from its chat, which only this server knows of
+    adminApiService.onBrickSaved = (botId) => dmReplyService.brickSaved(botId, brickChanged);
     // A guest's chat is brought into the Brick they now have (#1997), and only into the one Brick everyone gets
     carryBrick = async (botId) => {
         const config = await dmReplyService.getBotConfig(botId);
@@ -461,9 +470,6 @@ if (isDevelopment) {
     console.log('[BotServer] AutoPilot disabled (production mode)');
 }
 
-/** How long shutdown waits for direct messages being answered. */
-const DM_SHUTDOWN_GRACE_MS = 8000;
-
 // Graceful shutdown handler
 async function shutdown(signal: string) {
     console.log(`[BotServer] Received ${signal}, shutting down gracefully...`);
@@ -484,24 +490,8 @@ async function shutdown(signal: string) {
         voiceLoadWatch?.stop();
         fileReadingWatch?.stop();
         
-        // Stop API server
-        // Direct messages already taken in get their answer first; new ones go back to Synapse for the next bot server.
-        // Waiting messages a drain took but hasn't started on go back in line (before the shared store closes), and the
-        // ones being answered get the same time. Kept under the container's stop grace, so nothing is killed mid-way.
-        // The Brick's chats being cleared wait in the same breath, never after it: no new Brick is started, and the one under way is asked for
-        // again by the next bot server if it does not finish. All three share the one grace, which stays under the container's stop time.
-        const [settled, drained] = await Promise.all([
-            matrixRouter ? matrixRouter.settle(DM_SHUTDOWN_GRACE_MS) : true,
-            matrixBridge ? matrixBridge.stop(DM_SHUTDOWN_GRACE_MS) : true,
-            chatPurges?.stop(DM_SHUTDOWN_GRACE_MS),
-        ]);
-        if (!settled || !drained) {
-            console.warn('[BotServer] Some direct messages were still being answered at shutdown');
-        }
-        await botAPI?.stop();
-        
-        // Shutdown bot manager (disconnects all bots)
-        await botManager.shutdown();
+        // Then what takes time: direct messages, the API server, the Bricks and their memory
+        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, api: botAPI, bots: botManager });
         
         process.exit(0);
     } catch (error) {
