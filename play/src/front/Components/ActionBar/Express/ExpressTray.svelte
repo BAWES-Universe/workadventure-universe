@@ -8,7 +8,6 @@
     import { cubicOut } from "svelte/easing";
     import type { TransitionConfig } from "svelte/transition";
     import type { Action } from "svelte/action";
-    import type { EmojiClickEvent } from "emoji-picker-element/shared";
     import {
         emoteDataStore,
         emoteMenuSubCurrentEmojiSelectedStore,
@@ -20,7 +19,8 @@
     import { expressTrayOpenOptions, expressTrayStore } from "../../../Stores/ExpressStore";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
-    import LazyEmote from "../../EmoteMenu/LazyEmote.svelte";
+    import LazyEmote, { warmEmojiPicker } from "../../EmoteMenu/LazyEmote.svelte";
+    import type { PickedEmoji } from "../../EmojiPicker/emojiData";
     import { availabilityStatusStore, requestedStatusStore } from "../../../Stores/MediaStore";
     import { inputFormFocusStore } from "../../../Stores/UserInputStore";
     import { popupJustClosed } from "../../../Phaser/Game/Say/SayManager";
@@ -90,7 +90,7 @@
 
     function deepActiveElement(): Element | null {
         let active = document.activeElement;
-        // The emoji picker keeps its search field in a shadow root.
+        // A component with a shadow root keeps its focused field inside it.
         while (active?.shadowRoot?.activeElement) {
             active = active.shadowRoot.activeElement;
         }
@@ -162,6 +162,7 @@
         if (editing) {
             expressTrayStore.open();
         } else {
+            warmEmojiPicker();
             expressTrayStore.edit();
         }
     }
@@ -180,20 +181,16 @@
             anchor,
             LazyEmote,
             {
-                onEmojiClick: (event: EmojiClickEvent) => {
-                    const emojiObj = event.detail.emoji;
-                    emoteDataStore.pushNewEmoji({
-                        name: "annotation" in emojiObj ? emojiObj.annotation : emojiObj.name,
-                        emoji: event.detail.unicode ?? "",
-                    });
+                onPick: (picked: PickedEmoji) => {
+                    emoteDataStore.pushNewEmoji(picked);
                     vibrate();
                     closePicker();
                 },
                 onClose: closePicker,
             },
             { placement: "top" },
-            12,
-            true
+            8,
+            false
         );
     }
 

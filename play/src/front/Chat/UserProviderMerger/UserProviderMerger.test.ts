@@ -32,6 +32,7 @@ describe("UserProviderMerger", () => {
                     availabilityStatus: writable(AvailabilityStatus.ONLINE),
                 },
             ]),
+            allUsers: readable([]),
             setFilter: () => {
                 return Promise.resolve();
             },
@@ -43,6 +44,7 @@ describe("UserProviderMerger", () => {
                 { chatId: "3", username: "Charlie" },
                 { chatId: "4", username: "Dave" },
             ]),
+            allUsers: readable([]),
             setFilter: () => {
                 return Promise.resolve();
             },
@@ -94,6 +96,7 @@ describe("UserProviderMerger", () => {
                     spaceUserId: "space-3",
                 },
             ]),
+            allUsers: readable([]),
             setFilter: () => Promise.resolve(),
         };
         const chatProvider: UserProviderInterface = {
@@ -101,6 +104,7 @@ describe("UserProviderMerger", () => {
                 { chatId: "@me:matrix", username: "Me", isAdmin: true },
                 { chatId: "@bob:matrix", username: "Bob" },
             ]),
+            allUsers: readable([]),
             setFilter: () => Promise.resolve(),
         };
 
@@ -122,6 +126,7 @@ describe("UserProviderMerger", () => {
 describe("UserProviderMerger roles", () => {
     const provider = (users: PartialChatUser[]): UserProviderInterface => ({
         users: writable(users),
+        allUsers: readable([]),
         setFilter: () => Promise.resolve(),
     });
     const service = { key: "customer-service", name: "Customer Service", color: "#38BDF8", visibleOnOthers: true };
@@ -139,6 +144,7 @@ describe("UserProviderMerger roles", () => {
 describe("UserProviderMerger pictures", () => {
     const provider = (users: PartialChatUser[]): UserProviderInterface => ({
         users: writable(users),
+        allUsers: readable([]),
         setFilter: () => Promise.resolve(),
     });
     const stored = readable<string | undefined>("stored-woka");
@@ -196,6 +202,7 @@ describe("UserProviderMerger pictures", () => {
                     availabilityStatus: writable(AvailabilityStatus.ONLINE),
                 },
             ]),
+            allUsers: readable([]),
             setFilter: () => Promise.resolve(),
         };
         const members: UserProviderInterface = {
@@ -203,6 +210,7 @@ describe("UserProviderMerger pictures", () => {
                 { chatId: "@ada:chat", uuid: "uuid-ada", username: "Ada" },
                 { chatId: "@bob:chat", uuid: "uuid-bob", username: "Bob" },
             ]),
+            allUsers: readable([]),
             setFilter: () => Promise.resolve(),
         };
 
@@ -217,6 +225,7 @@ describe("UserProviderMerger pictures", () => {
 describe("UserProviderMerger names in Universe", () => {
     const provider = (users: PartialChatUser[]): UserProviderInterface => ({
         users: writable(users),
+        allUsers: readable([]),
         setFilter: () => Promise.resolve(),
     });
     const onlyUser = (merger: UserProviderMerger) =>
@@ -254,11 +263,13 @@ describe("UserProviderMerger names in Universe", () => {
         const refreshIfStale = vi.fn(() => Promise.resolve());
         const keeping: UserProviderInterface = {
             users: writable<PartialChatUser[]>([]),
+            allUsers: readable([]),
             setFilter: () => Promise.resolve(),
             refreshIfStale,
         };
         const live: UserProviderInterface = {
             users: writable<PartialChatUser[]>([]),
+            allUsers: readable([]),
             setFilter: () => Promise.resolve(),
         };
 
@@ -283,10 +294,12 @@ describe("UserProviderMerger names in Universe", () => {
                         onACall,
                     },
                 ]),
+                allUsers: readable([]),
                 setFilter: () => Promise.resolve(),
             },
             {
                 users: writable<PartialChatUser[]>([{ chatId: "@sara:matrix", username: "Sara" }]),
+                allUsers: readable([]),
                 setFilter: () => Promise.resolve(),
             },
         ]);
@@ -295,5 +308,16 @@ describe("UserProviderMerger names in Universe", () => {
         expect(get(sara.onACall ?? readable(undefined))).toBe(true);
         onACall.set(false);
         expect(get(sara.onACall ?? readable(undefined))).toBe(false);
+    });
+
+    it("merges everyone apart from what the search finds", () => {
+        const olive: PartialChatUser = { chatId: "1", username: "Olive", roomName: "Room1", playUri: "playUri1" };
+        const omar: PartialChatUser = { chatId: "2", username: "Omar", roomName: "Room1", playUri: "playUri1" };
+        const merger = new UserProviderMerger([
+            { users: readable([olive]), allUsers: readable([olive, omar]), setFilter: () => Promise.resolve() },
+        ]);
+
+        expect(get(merger.usersByRoomStore).get("playUri1")?.users).toHaveLength(1);
+        expect(get(merger.allUsersByRoomStore).get("playUri1")?.users).toHaveLength(2);
     });
 });

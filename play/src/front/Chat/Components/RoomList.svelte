@@ -28,7 +28,6 @@
     import FindGroup from "./FindGroup.svelte";
     import InviteFooter from "./InviteFooter.svelte";
     import RequireConnection from "./requireConnection.svelte";
-    import RefreshChat from "./RefreshChat.svelte";
     import ProximityTopRow from "./TopRow/ProximityTopRow.svelte";
     import AreaChatRows from "./AreaRow/AreaChatRows.svelte";
     import OneList from "./OneList/OneList.svelte";
@@ -53,7 +52,6 @@
     const proximitySessions = proximityChatRoom.sessions;
     const proximityUnread = proximityChatRoom.unreadBySession;
     const chat = gameManager.chatConnection;
-    const shouldRetrySendingEvents = chat.shouldRetrySendingEvents;
     const hasPeopleTab = gameScene.room.isChatOnlineListEnabled || gameScene.room.isChatDisconnectedListEnabled;
 
     const chatConnectionStatus = chat.connectionStatus;
@@ -186,9 +184,6 @@
             {:else if $bricksPageOpenStore && $userIsConnected}
                 <BricksPage />
             {:else}
-                {#if $shouldRetrySendingEvents}
-                    <RefreshChat />
-                {/if}
                 <!-- Only the list scrolls, as on the People tab: the tabs above and the footer below (Invite, search, "+") stay
                      put, and the footer sits under the last row instead of over it (often on a phone's chat sheet). -->
                 <div class="relative min-h-0 flex-1 overflow-x-hidden overflow-y-auto pt-1" data-testid="chatsList">
