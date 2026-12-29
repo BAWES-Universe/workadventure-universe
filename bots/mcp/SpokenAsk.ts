@@ -568,6 +568,8 @@ export interface Heard {
     speech?: string;
     /** The caller is seen in a conversation with someone else, so a yes may be theirs, or meant for them. */
     company?: boolean;
+    /** The device it was said on (its link). Unset: in the game. A yes counts only where the question was asked. */
+    via?: string;
 }
 
 export interface SpokenAskOf {
@@ -580,6 +582,8 @@ export interface SpokenAskOf {
     verbs?: AskVerb[];
     /** The question was asked in Arabic, and so is the line that says to tap. */
     arabic?: boolean;
+    /** The device that asks it (its link). Unset: asked in the game. */
+    via?: string;
     /** Set for a question about the computer (no card of Orbit's). */
     then?: ComputerYes;
     /** A card of a computer job: as with `then`, a yes counts also where the caller is seen with someone else. */
@@ -674,6 +678,9 @@ export class SpokenAsks {
             this.asks.delete(key);
             return { kind: 'no' };
         }
+        // Asked somewhere else (another device, or the game): nothing was asked here, and the ask waits where it was asked. A no
+        // from anywhere still cancels, above
+        if (ask.via !== heard.via) return { kind: 'none' };
         // Paying and deleting are never done by voice (TapOnly.ts): a yes is told once to tap, and nothing else is read from it.
         // A card's ask is kept so that a no or a wait, also half heard, still cancels it
         if (ask.tap) {

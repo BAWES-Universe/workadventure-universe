@@ -5294,7 +5294,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 const entry = fileJobEntry(botId, toolName);
                 if (!entry) return { error: 'That could not be asked.' };
                 // In a call the card is asked about out loud too, and a plain yes starts it, as a tap does
-                const askAloud = memory?.dmInCall === true ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, where.playerId!)?.message ?? '') } : undefined;
+                const askAloud = memory?.dmInCall === true ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, where.playerId!)?.message ?? ''), via: memory.dmVia } : undefined;
                 const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory?.playerName ? { name: memory.playerName } : {}) }, toolName, ...(entry.title ? { toolTitle: entry.title } : {}), entry, args: { ...shown }, decision: fileJobVerdict(toolName), spoken: this.saidOutLoud(where.botId, where.playerId), ...(askAloud ? { askAloud } : {}) });
                 if (askAloud && proposed.kind === 'waiting' && proposed.line && approvals.isSpokenQuestion?.(proposed.line) && memory) memory.askedAloud ??= proposed.line;
                 return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
@@ -5375,7 +5375,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const tap = kind ? (taps ? (arabic ? taps.ar : taps.en) : tapLine(kind, arabic)) : undefined;
         const asks = arabic ? words.ar : words.en;
         const question = tap ? askToTap(asks, tap) : asks;
-        if (!this.approvals?.askComputer?.(botId, memory.dmRoomId, { uuid: memory.userUuid }, { question, then, arabic, ...(verbs ? { verbs } : {}), ...(tap ? { tap } : {}) })) return undefined;
+        if (!this.approvals?.askComputer?.(botId, memory.dmRoomId, { uuid: memory.userUuid }, { question, then, arabic, via: memory.dmVia, ...(verbs ? { verbs } : {}), ...(tap ? { tap } : {}) })) return undefined;
         memory.askedAloud = question;
         return question;
     }
@@ -7652,7 +7652,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // In a call of a direct chat, or a held turn: the person is asked out loud, and a spoken yes then does it (SpokenAsk)
         const held = playerId !== undefined && botClient?.answersHeld?.(playerId) === true;
         const inCall = !botClient && playerId !== undefined && this.conversationMemory?.getMemory(botId, playerId)?.dmInCall === true;
-        const askAloud = held || inCall ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId!)?.message ?? '') } : undefined;
+        const via = inCall ? this.conversationMemory?.getMemory(botId, playerId!)?.dmVia : undefined;
+        const askAloud = held || inCall ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId!)?.message ?? ''), ...(via ? { via } : {}) } : undefined;
         const proposed = await this.approvals.propose({
             botId,
             roomId: chat.chat.ref,

@@ -53,7 +53,7 @@ function setup() {
         approvals.questionHeard('b1', ROOM, SARA, question);
         clock.now += 1_000;
     };
-    const say = async (words: string, extra: { startedAt?: number; latestAt?: number; untimed?: boolean; speech?: string; speechReported?: boolean } = {}, person = SARA) => {
+    const say = async (words: string, extra: { startedAt?: number; latestAt?: number; untimed?: boolean; speech?: string; speechReported?: boolean; via?: string } = {}, person = SARA) => {
         const verdict = await approvals.spokenAnswer('b1', ROOM, person, words, { startedAt: clock.now, ...extra });
         await new Promise((resolve) => setTimeout(resolve, 0));
         return verdict;
@@ -314,6 +314,48 @@ describe('the question', () => {
     it('is not said for a tool nobody reviewed', () => {
         expect(composeQuestion(facts('Delete file', [], { notReviewed: true }), false)).toBeNull();
         expect(composeQuestion(facts('Empty trash', []), false)).toBe("I'll empty the trash. OK?");
+    });
+});
+
+describe('a question asked on a device', () => {
+    const onDevice = { askAloud: { arabic: false, via: 'link-1' } };
+
+    it('takes a yes said on that device, once', async () => {
+        const s = setup();
+        await s.propose(onDevice);
+        s.heard();
+        expect(await s.say('yes', { via: 'link-1', speechReported: true, speech: 'heard' })).toBe('yes');
+        expect(await s.say('yes', { via: 'link-1', speechReported: true, speech: 'heard' })).toBe('none');
+        expect(s.run).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['in the game', undefined],
+        ['on another device, or after a new link', 'link-2'],
+    ])('takes no yes said %s, and still takes one on the device', async (_where, via) => {
+        const s = setup();
+        await s.propose(onDevice);
+        s.heard();
+        expect(await s.say('yes', { via })).toBe('none');
+        expect(s.run).not.toHaveBeenCalled();
+        expect(await s.say('yes', { via: 'link-1' })).toBe('yes');
+    });
+
+    it('takes no yes from a device for a question asked in a call', async () => {
+        const s = setup();
+        await s.propose();
+        s.heard();
+        expect(await s.say('yes', { via: 'link-1' })).toBe('none');
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it('is called off by a no from anywhere', async () => {
+        const s = setup();
+        await s.propose(onDevice);
+        s.heard();
+        expect(await s.say('no')).toBe('no');
+        expect(await s.say('yes', { via: 'link-1' })).toBe('none');
+        expect(s.run).not.toHaveBeenCalled();
     });
 });
 

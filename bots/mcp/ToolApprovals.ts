@@ -188,7 +188,7 @@ export interface ProposeInput {
      * Asked in a call of a direct chat or in a held turn: the person is asked out loud, in words made from the card, and their
      * spoken yes then approves it (SpokenAsk). The line comes back as `line`.
      */
-    askAloud?: { arabic: boolean };
+    askAloud?: { arabic: boolean; via?: string };
     /**
      * Words of this card that are saved nowhere (a memory being forgotten): the lines drawn while it waits, and the question said
      * aloud. Orbit keeps `args` alone, and the card that ended is drawn from those.
@@ -750,7 +750,7 @@ export class ToolApprovals {
         const only = first && !second ? first : { slug: facts.action.toolName, args: facts.action.arguments };
         const pay = own ? undefined : payKey({ toolName: only.slug, title: facts.title, actsAs: facts.actsAs, lines: facts.lines, args: only.args });
         const key = SpokenAsks.key(card.botId, card.roomId, card.person.uuid);
-        const ask = { cardId: facts.action.id, revision: facts.action.revision, arabic, ...(isFileCard(card) || own?.kind === 'job' ? { ofJob: true } : {}) };
+        const ask = { cardId: facts.action.id, revision: facts.action.revision, arabic, via: input.askAloud.via, ...(isFileCard(card) || own?.kind === 'job' ? { ofJob: true } : {}) };
         const composed = this.questionFor(card, input, arabic);
         const question = composed && tap ? sayable(askToTap(composed, tap)) : composed;
         if (!question) {
@@ -825,7 +825,7 @@ export class ToolApprovals {
      * A question about the computer, said in the turn's own words: a plain yes to it is handed back to the turn. False when the
      * words can't be said as written, or another question is on its way.
      */
-    askComputer(botId: string, roomId: string, person: Asker, ask: { question: string; then: ComputerYes; arabic?: boolean; verbs?: AskVerb[]; tap?: string }): boolean {
+    askComputer(botId: string, roomId: string, person: Asker, ask: { question: string; then: ComputerYes; arabic?: boolean; via?: string; verbs?: AskVerb[]; tap?: string }): boolean {
         if (!sayable(ask.question)) return false;
         const verbs: AskVerb[] = ask.then.kind === 'control' ? [] : ['start', 'run'];
         // Whether only a tap does it is TapOnly.ts's to say, whatever the caller passes

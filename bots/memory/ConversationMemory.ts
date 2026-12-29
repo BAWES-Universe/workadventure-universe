@@ -174,6 +174,8 @@ export interface BotPlayerMemory {
      * turn is asked about out loud (SpokenAsk). Runtime only.
      */
     dmInCall?: boolean;
+    /** The device this turn was said on (its link), when it was: a yes to what it asks counts only there (mcp/SpokenAsk). */
+    dmVia?: string;
     /** This turn is their spoken yes to a question about the computer (SpokenAsk). Runtime only. */
     dmSaidYes?: import('../mcp/SpokenAsk').ComputerYes;
     /** The question this turn asks the person out loud: it is the whole reply. Runtime only. */

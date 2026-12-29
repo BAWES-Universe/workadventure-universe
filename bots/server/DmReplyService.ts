@@ -137,6 +137,8 @@ export interface DmAttachment {
 export interface DmReplyHooks {
     /** This message was made from words the person said in a call: the stretch of speech it came from. */
     spoken?: { turnId: string; words: string };
+    /** The device the words were said on (its link): a yes to what the Brick asks aloud counts only there. Unset: the game. */
+    via?: string;
     /** The message carries the mark of words said in a call, whether or not that call still hears it: what it says agrees to nothing (game #2004). */
     outLoud?: boolean;
     /** A later message of the person's is being answered together with this one. */
@@ -768,6 +770,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmEventTs = hooks.eventTs;
             this.markSpoken(botId, playerId, person, hooks);
             turnMemory.dmInCall = hooks.inCall === true;
+            turnMemory.dmVia = hooks.via;
             delete turnMemory.askedAloud;
             delete turnMemory.askedAloudInstead;
             delete turnMemory.askedPrivate;
