@@ -33,6 +33,7 @@ import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureRe
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
+import { withCheckReply } from '../ai/BrickCheckChat';
 import { tidyTranscript } from '../voice/NoteHearing';
 import { askAgainLine } from '../voice/NoteWords';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
@@ -3054,7 +3055,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
-            const reply = await this.deps.reply(botId, person, text, attachments, {
+            // Only a tool in this turn can ask for the original check event. Keep its words out of the conversation history.
+            const reply = await withCheckReply({
+                botId, botUserId, userId: person.uuid, roomId: event.room_id, words: text,
+                replyTo: content['m.relates_to']?.['m.in_reply_to']?.event_id,
+                stillTheirs: () => !person.isGuest && !connectedApp && !forwardedOf(content) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId),
+                read: (id) => this.client.getEvent(botUserId, event.room_id, id),
+            }, (ownWords) => this.deps.reply(botId, person, ownWords, attachments, {
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
@@ -3107,7 +3114,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     if (typing) startTyping();
                     return stepsSent;
                 },
-            });
+            }));
             // The Reconnect card for a manager (#1819): a notice after the reply. Its text is made first, and the room is checked
             // right before it goes: a third person who joined meanwhile must not read App names meant for the manager. How the
             // send went is told back, so a card that did not get out is shown again at the next reply.
