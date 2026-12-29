@@ -22,7 +22,7 @@
     $: text = $LL.chat.brick.usage.goals;
     $: first = goals.waiting[0];
     // "Used" is what was counted, the same figure everywhere on the page; what runs going now hold is said apart
-    $: full = goals.share > 0 && goals.split.tasks + goals.split.inFlight >= goals.share;
+    $: full = goals.full && goals.share > 0;
     $: used = goals.split.tasks;
     let showTask = false;
     let advanced = false;

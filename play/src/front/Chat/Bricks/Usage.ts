@@ -179,6 +179,8 @@ export interface GoalUsage {
     unavailable: boolean;
     /** A super admin gave extra usage with no personal limit: there is no share to draw. */
     noLimit: boolean;
+    /** Nothing new starts until the window is back, as Orbit says: runs going on alone don't make it so */
+    full: boolean;
     total: number;
     percent: number;
     share: number;
@@ -547,6 +549,7 @@ function parseGoals(value: unknown): GoalUsage | null {
     return {
         unavailable: value.unavailable === true || !complete,
         noLimit: value.state === "no_limit",
+        full: value.state === "share_full" || value.state === "window_full",
         total: whole(value.total),
         percent: whole(value.percent),
         share: whole(value.share),

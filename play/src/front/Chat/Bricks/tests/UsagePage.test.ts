@@ -1743,6 +1743,15 @@ describe("the Usage page (#1999)", () => {
         expect(byId("usageAdvancedRows")?.textContent).toContain("120 · extra usage running");
     });
 
+    it("gives no time it comes back while only runs going now are in the way", async () => {
+        game.getMyUsage.mockResolvedValue(
+            withGoals({ state: "ok", waiting: [], split: { chat: 4, tasks: 15, inFlight: 3 } })
+        );
+        await open();
+        expect(byId("usageGoalsBox")?.textContent).toContain("15 of 18 steps");
+        expect(byId("usageGoalsBox")?.textContent).not.toContain("back");
+    });
+
     it("keeps Use my own AI key when the day's runs are used up and another Brick has a key", async () => {
         game.getMyUsage.mockResolvedValue(
             withGoals({
