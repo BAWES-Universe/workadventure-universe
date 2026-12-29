@@ -650,6 +650,12 @@ export class DmReplyService extends BaseBehavior {
         if (!config?.aiProviderRef || !this.aiService || !this.conversationMemory) return null;
         // A Brick its owner deleted answers nobody while it waits for Undo (#1996)
         if (config.brick?.deleted) return null;
+        // A native DM tool before any model, memory, goal or file processing. Only the original owner event can propose.
+        if (config.brick?.ownerUuid && config.brick.ownerUuid === person.uuid && config.enabled !== false && !person.isGuest && hooks.eventId) {
+            const { offerFromOwner } = await import('./FriendAskRunner');
+            const proposal = await offerFromOwner({ botId, ownerUuid: config.brick.ownerUuid, person, text, attachments, hooks });
+            if (proposal) return proposal;
+        }
         // A person's own first Brick can make Bricks and suggest one (#1996)
         this.aiService.noteBrick?.(botId, config.brick, config.name);
         this.aiService.noteAnswerLength?.(botId, config.behaviorConfig);

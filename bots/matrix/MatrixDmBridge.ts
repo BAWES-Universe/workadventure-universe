@@ -869,6 +869,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (this.waitingTimer) return;
         this.waitingTimer = setInterval(() => void this.checkWaiting(), WAITING_CHECK_MS);
         this.waitingTimer.unref?.();
+        void import('../server/FriendAskRunner').then(({ startFriendAsks }) => startFriendAsks({
+            stopped: () => this.stopping,
+            read: (botId, roomId, eventId) => this.client.getEvent(this.botUserId(botId), roomId, eventId),
+            send: async ({ botId, matrixUserId, roomId }, content, txn) => {
+                const config = await this.deps.getBotConfig(botId, true);
+                if (!config?.brick?.ownerUuid || config.enabled === false || config.brick.deleted) return;
+                const room = await this.roomFor(botId, matrixUserId, roomId);
+                if ('reason' in room || room.person?.uuid !== config.brick.ownerUuid || room.person.isGuest || this.stopping) return;
+                return this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, content, txn));
+            },
+        }));
     }
 
     /**
