@@ -210,12 +210,8 @@
         openDirectChatRoom(chatId).catch((error) => {
             console.error("Error opening direct chat room:", error);
             Sentry.captureException(error, {
-                extra: {
-                    userId: user.uuid,
-                    chatId: chatId,
-                    playUri: user.playUri,
-                    username: user.username,
-                },
+                // Where it happened only: not who the other person is.
+                extra: { playUri: user.playUri },
             });
         });
         analyticsClient.sendMessageFromUserList();

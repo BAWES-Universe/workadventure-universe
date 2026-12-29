@@ -657,6 +657,8 @@
                         center: { x: 0, y: 0 },
                         radius: 0, // Idle bots default to radius 0 (stationary)
                     },
+                    // How much it says starts on "Match me", as its settings tag says
+                    answerLength: "match",
                 },
                 chatInstructions: "",
                 aiProviderRef,
@@ -786,7 +788,7 @@
             if (isAuthError) {
                 error = (e as Error).message;
             } else {
-                error = e instanceof Error ? e.message : "Failed to save bot";
+                error = e instanceof Error ? e.message : "Failed to save Brick";
             }
         } finally {
             isLoading = false;
@@ -828,7 +830,7 @@
             if (isAuthError) {
                 error = (e as Error).message;
             } else {
-                error = e instanceof Error ? e.message : "Failed to delete bot";
+                error = e instanceof Error ? e.message : "Failed to delete Brick";
             }
         } finally {
             isLoading = false;
@@ -863,7 +865,11 @@
                 if (!placed.ok)
                     warningMessageStore.addWarningMessage(ll.chat.brick.placeFailed({ name: brick.name ?? "" }));
                 else if (placed.keyNotLent)
-                    warningMessageStore.addWarningMessage(ll.chat.brick.keyNotLent({ name: brick.name ?? "" }));
+                    warningMessageStore.addWarningMessage(ll.chat.brick.keyNotLent({ name: brick.name ?? "" }), {
+                        title: ll.warning.card.keyNotLent(),
+                        icon: "key",
+                        stays: true,
+                    });
             })
             .catch((e) => console.error(e));
     });
@@ -959,7 +965,7 @@
             ? {
                   onBack: () => (usageScreen = null),
                   label: $LL.mapEditor.edit.bots.page.companion.back({ name: selectedBot.name ?? "" }),
-                  title: usageScreenTitle(usageScreen, selectedBot.name || "Bot"),
+                  title: usageScreenTitle(usageScreen, selectedBot.name || "Brick"),
                   subtitle: usageScreenSubtitle(usageScreen, $botUsageStore, selectedBot.id),
               }
             : currentMode === "detail" && selectedBot && toolsScreen
@@ -1113,7 +1119,7 @@
         <div class="flex items-center justify-center h-full">
             <div class="text-center">
                 <div class="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto mb-2" />
-                <p class="text-white/70 text-sm">Loading bots...</p>
+                <p class="text-white/70 text-sm">Loading Bricks...</p>
             </div>
         </div>
     {:else if currentMode === "list" || currentMode === "placing"}
@@ -1149,7 +1155,7 @@
             />
         {:else}
             <div class="flex items-center justify-center h-full text-white/60">
-                <p>No bot selected</p>
+                <p>No Brick selected</p>
             </div>
         {/if}
     {/if}
