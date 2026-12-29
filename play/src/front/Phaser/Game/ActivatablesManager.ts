@@ -146,4 +146,38 @@ export class ActivatablesManager {
     public isSelectingByDistanceEnabled(): boolean {
         return this.canSelectByDistance;
     }
+
+    /**
+     * Forgets an activatable object that is being removed from the scene (e.g. a remote player leaving), so that it
+     * can no longer be selected or activated (by pressing space or by pointer) once it has been destroyed.
+     */
+    public removeActivatableObject(object: ActivatableInterface): void {
+        this.activatableObjectsDistances.delete(object);
+        let selectionChanged = false;
+        if (this.selectedActivatableObjectByPointer === object) {
+            if (isOutlineable(object)) {
+                object.pointerOutOutline();
+            }
+            this.selectedActivatableObjectByPointer = undefined;
+            // Hovering took the outline off the object next to the player: give it back, as pointing away does.
+            if (
+                this.selectedActivatableObjectByDistance !== object &&
+                isOutlineable(this.selectedActivatableObjectByDistance)
+            ) {
+                this.selectedActivatableObjectByDistance.characterCloseByOutline(this.outlineColor);
+            }
+            selectionChanged = true;
+        }
+        if (this.selectedActivatableObjectByDistance === object) {
+            if (isOutlineable(object)) {
+                object.characterFarAwayOutline();
+            }
+            object.destroyText("object");
+            this.selectedActivatableObjectByDistance = undefined;
+            selectionChanged = true;
+        }
+        if (selectionChanged) {
+            this.deduceSelectedActivatableObjectByDistance();
+        }
+    }
 }

@@ -10,11 +10,14 @@
     import type { LinkKind } from "./LinkKind";
     import { APP_ICONS, youtubeSvg } from "./appIcons";
     import { classifyChatLink, previewedLinkOf } from "./ChatLinkKind";
+    import { cardedAlready, type RoomLink } from "./RoomCard";
     import { isGifSiteImage } from "./LinkKind";
     import type { WebPreview, YoutubePreview } from "./LinkPreviewFetcher";
     import { fetchWebPreview, fetchYoutubePreview, playingChatVideoStore } from "./LinkPreviewFetcher";
     import { isPlainClick, opensHere } from "./EmbeddableLinks";
     import { openChatLinkHere } from "./openChatLinkHere";
+    import { roomLinkOfChat } from "./roomLinkOfChat";
+    import RoomLinkCard from "./RoomLinkCard.svelte";
     import { IconExternalLink, IconPlayerPlayFilled } from "@wa-icons";
 
     /** The message text: its first link gets a preview, unless it was sent without one (<link>). */
@@ -25,6 +28,12 @@
     export let alone = false;
     /** A Brick's message in a direct chat: the card asks no outside site for a picture or a title on its own (reply cards, F9). */
     export let brick = false;
+    /** Who sent the message, for an artifact link's card: it shows no picture for someone who is blocked. */
+    export let senderUuid: string | undefined = undefined;
+    /** The message's own room card (a Brick's reply names its room): a link to that room gets no second card. */
+    export let cardedRoomUrl: string | undefined = undefined;
+    /** The message text above was shown without the link, for the card to stand for it. */
+    export let linkHidden = false;
 
     // Lets a video in a frame autoplay, go fullscreen and keep playing in picture-in-picture.
     const VIDEO_POLICY = "autoplay; encrypted-media; fullscreen; picture-in-picture;";
@@ -37,6 +46,8 @@
         ? getContext(ARTIFACT_CHAT_CONTEXT)
         : undefined;
 
+    /** A link to a room of this Universe: it gets the room's card, and no page is looked up. */
+    let room: RoomLink | undefined;
     let link: LinkKind | undefined;
     /** A pasted share link of an artifact this person may open from here: its card, as a bot's artifact gets. */
     let artifact: ArtifactCard | undefined;
@@ -52,6 +63,7 @@
     function load(url: string | undefined) {
         if (url === loadedFor) return;
         loadedFor = url;
+        room = undefined;
         link = undefined;
         artifact = undefined;
         web = undefined;
@@ -59,6 +71,9 @@
         imageFailed = false;
         pictureOpen = false;
         if (!url) return;
+
+        room = roomLinkOfChat(url);
+        if (room) return;
 
         const artifactId = artifactIdOfLink(url);
         if (artifactId) {
@@ -159,9 +174,13 @@
     });
 </script>
 
-{#if artifact}
+{#if room}
+    {#if !cardedAlready(cardedRoomUrl, room.url)}
+        <RoomLinkCard link={room} {mine} {alone} {linkHidden} />
+    {/if}
+{:else if artifact}
     <div class="link-artifact" class:link-preview-alone={alone} data-testid="artifactLinkPreview">
-        <ArtifactCardView card={artifact} fromLink />
+        <ArtifactCardView card={artifact} fromLink {mine} {senderUuid} />
     </div>
 {:else if link?.kind === "youtube"}
     <div
