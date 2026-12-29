@@ -1,8 +1,7 @@
 import { createRequire } from "node:module";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
 export async function buildGame(play, out, release = false) {
     const vite = createRequire(resolve(play, "package.json")).resolve("vite/package.json");
     process.chdir(play);

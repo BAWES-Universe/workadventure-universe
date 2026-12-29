@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/unbound-method, listeners/no-missing-remove-event-listener, listeners/no-inline-function-event-listener, no-await-in-loop -- a Node script that measures loading, run by hand; not app code */
 // A real production bundle, an invented room and a loopback-only pusher/Matrix fixture.
 const fs = require("node:fs");
 const { resolve } = require("node:path");

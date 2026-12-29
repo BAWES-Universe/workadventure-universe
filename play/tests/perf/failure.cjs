@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/unbound-method, listeners/no-missing-remove-event-listener, listeners/no-inline-function-event-listener -- a Node script that measures loading, run by hand; not app code */
 // Exercise a real failed chunk response and the next attempt with a clean Matrix account.
 const assert = require("node:assert/strict");
 const { fork } = require("node:child_process");

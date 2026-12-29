@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports, listeners/no-missing-remove-event-listener, listeners/no-inline-function-event-listener -- a Node script that measures loading, run by hand; not app code */
 const fs = require("node:fs"),
     path = require("node:path"),
     http = require("node:http"),
