@@ -2,6 +2,7 @@
     import type { Readable } from "svelte/store";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import { singlePlayback } from "../../../../Utils/SinglePlayback";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import { getMediaCaption } from "../MessageActions/messageActions";
 
     export let content: Readable<ChatMessageContent>;
@@ -18,5 +19,5 @@
 {/if}
 
 {#if caption}
-    <div class="px-2 py-1 text-sm text-white/90">{caption}</div>
+    <div class="px-2 py-1 text-sm text-white/90">{unwrapLinks(caption)}</div>
 {/if}

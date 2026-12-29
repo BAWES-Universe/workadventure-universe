@@ -17,7 +17,7 @@ const login: BaseTranslation = {
     continue: "Continue",
     eyebrow: "Edit your name",
     heading: "What should people call you?",
-    hint: "Everyone in the room sees this above your WOKA.",
+    hint: "Everyone in the room sees this above your avatar.",
     close: "Back to your room",
 };
 

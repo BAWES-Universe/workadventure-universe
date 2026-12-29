@@ -269,7 +269,7 @@ export function batchWords(batch: BatchKind): BatchWords {
                 decline: `Stop at ${batch.soFar}`,
                 lines: [
                     { label: 'So far', text: `${batch.soFar} ${unitFor(batch.soFar, batch.names)} made for this request` },
-                    { label: 'With these', text: `${total} ${unitFor(total, batch.names)}, more than the ${batch.limit} this bot makes without asking` },
+                    { label: 'With these', text: `${total} ${unitFor(total, batch.names)}, more than the ${batch.limit} this Brick makes without asking` },
                 ],
             };
         }
@@ -278,7 +278,7 @@ export function batchWords(batch: BatchKind): BatchWords {
                 title: batch.toolTitle,
                 approve: batch.toolTitle,
                 decline: "Don't make",
-                lines: [{ label: 'How many', text: `${batch.serverName || 'This tool'} doesn't say, so this bot asks every time` }],
+                lines: [{ label: 'How many', text: `${batch.serverName || 'This tool'} doesn't say, so this Brick asks every time` }],
             };
     }
 }
