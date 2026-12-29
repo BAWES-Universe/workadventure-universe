@@ -61,6 +61,11 @@ export function setZipSizeLimits(sizes: { zipTotalBytes?: number; zipFileBytes?:
     served = { ...(maxTotalBytes ? { maxTotalBytes } : {}), ...(maxMemberBytes ? { maxMemberBytes } : {}) };
 }
 
+/** Whether a file of this type is read as a ZIP archive. */
+export function isZipType(mimeType: string): boolean {
+    return ['application/zip', 'application/x-zip-compressed', 'application/x-zip'].includes(mimeType.toLowerCase());
+}
+
 export function zipSizeLimits(): ZipSizeLimits {
     return served;
 }

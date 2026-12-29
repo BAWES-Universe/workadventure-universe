@@ -1125,7 +1125,10 @@ export class AIService {
                     });
                 }
                 // The ZIP sizes are Orbit's for all bots: an answer without them (or without any limits) puts this server's own back
-                if (current && 'config' in resolved) setZipSizeLimits(resolved.config.limits ?? {});
+                if (current && 'config' in resolved) {
+                    setZipSizeLimits(resolved.config.limits ?? {});
+                    this.zipSizesKnown = true;
+                }
                 if (current && !resolved.resting && resolved.config.limits) {
                     this.botLimits.set(botId, resolved.config.limits);
                     if (this.botLimits.get(botId)?.files === true) this.orbitKeepsFiles = true;
@@ -1178,6 +1181,46 @@ export class AIService {
         this.relayRouteCache.set(cacheKey, { route, expiresAt: Date.now() + this.BOT_CREDENTIAL_TTL });
         if (this.relayRouteCache.size > 500) this.relayRouteCache.delete(this.relayRouteCache.keys().next().value!);
         return route;
+    }
+
+    /** Whether Orbit has told this server its ZIP sizes, or that it has none, since it started. */
+    private zipSizesKnown = false;
+    /** The ask on its way for each bot: a message with several ZIPs, or several people at once, share it. */
+    private zipSizeAsks = new Map<string, Promise<void>>();
+    /** How long a ZIP waits for a newer answer once there are sizes to go by. */
+    private static readonly ZIP_SIZES_WAIT_MS = 2000;
+
+    /**
+     * Orbit's ZIP sizes, asked for before a ZIP is read: a bot's first message is read before anything else has brought them.
+     * An older Orbit (no limits) leaves this server's own; when Orbit cannot be asked, or is slow to answer, the last sizes
+     * stand. False when there are none to go by (Orbit has not answered since start): the ZIP is not to be opened.
+     */
+    async loadZipSizeLimits(botId?: string): Promise<boolean> {
+        if (!botId) return true;
+        let ask = this.zipSizeAsks.get(botId);
+        if (!ask) {
+            ask = this.askZipSizeLimits(botId).finally(() => this.zipSizeAsks.delete(botId));
+            this.zipSizeAsks.set(botId, ask);
+        }
+        if (!this.zipSizesKnown) {
+            await ask;
+            return this.zipSizesKnown;
+        }
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([ask, new Promise<void>((done) => { timer = setTimeout(done, AIService.ZIP_SIZES_WAIT_MS); })]);
+        clearTimeout(timer);
+        return true;
+    }
+
+    private async askZipSizeLimits(botId: string): Promise<void> {
+        try {
+            const answer = await this.adminApiService?.getBotAiCredentials(botId);
+            if (answer?.source === 'resting') return;
+            if (answer) setZipSizeLimits(readBotLimits('limits' in answer ? answer.limits : undefined));
+            this.zipSizesKnown = true;
+        } catch (error) {
+            console.warn(`[AIService] Bot ${botId}: could not ask Orbit for the ZIP sizes:`, error instanceof Error ? error.message : error);
+        }
     }
 
     /** A bot's limits as Orbit last served them, the recommended ones until it has (Orbit #666). */
