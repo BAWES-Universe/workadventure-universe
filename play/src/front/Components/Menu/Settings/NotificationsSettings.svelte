@@ -336,6 +336,17 @@
                 checked={settings.friendLive}
                 onChange={() => toggle("friendLive")}
             />
+            {#if typeof settings.longJobs === "boolean"}
+                <SettingSwitch
+                    id="notify-long-jobs"
+                    label={words.longJobs()}
+                    hint={words.longJobsHint()}
+                    checked={settings.longJobs}
+                    onChange={() => {
+                        save({ longJobs: !settings?.longJobs }).catch((error) => console.error(error));
+                    }}
+                />
+            {/if}
         </SettingSection>
     {:else if loadFailed}
         <p class="u-set-hint m-0 px-4 py-2">{words.loadFailed()}</p>
@@ -403,3 +414,11 @@
         </SettingSection>
     {/if}
 </div>
+
+<style>
+    /* The checked thumb moves towards the left in Arabic. Anchor it on the right before it moves. */
+    :global([dir="rtl"]) .u-set-col :global(.u-set-switch::after) {
+        left: auto;
+        right: 3px;
+    }
+</style>

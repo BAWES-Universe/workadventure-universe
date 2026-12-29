@@ -34,7 +34,11 @@ function readPush(data) {
     return { title: "Universe", body: "Open Universe to see what's new." };
 }
 
+// Job pushes have a chat to open, but each replaces only its own job, even in the same chat.
+self.importScripts?.("./job-notices.js");
+
 async function showPushed(push) {
+    if (push.job) return self.showJobNotice(push, replacesByClosing());
     const chatRoomId = typeof push.chatRoomId === "string" ? push.chatRoomId : undefined;
     // One notification per chat: a newer message takes the place of the one still showing.
     const tag = chatRoomId ? chatTag(chatRoomId) : typeof push.tag === "string" ? push.tag : undefined;
