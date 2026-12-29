@@ -15,7 +15,7 @@ export async function sendCallHistory(history: PrivateCallHistory): Promise<void
     const room = client.getRoom(direct.id);
     if (!room || room.getMyMembership() !== "join") throw new Error("Chat not joined");
     const peer = room.getMember(history.chatId);
-    if (!peer || !["invite", "join"].includes(peer.membership)) throw new Error("Chat unavailable");
+    if (!peer || !["invite", "join"].includes(peer.membership ?? "")) throw new Error("Chat unavailable");
     if (
         room
             .getMembers()
@@ -27,7 +27,7 @@ export async function sendCallHistory(history: PrivateCallHistory): Promise<void
             )
     )
         throw new Error("Not a one-to-one room");
-    const { txnId, ...message } = callMessage(history, get(locale) === "ar");
+    const { txnId, ...message } = callMessage(history, get(locale) === "ar-SA");
     const existing = room.getEventForTxnId(txnId);
     if (existing) return;
     // The ordinary client encrypts encrypted DMs and queues the normal local echo. No clear-text fallback.

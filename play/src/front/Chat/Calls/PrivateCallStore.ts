@@ -54,18 +54,20 @@ function applySettings(reply?: PrivateCallAnswer) {
     return true;
 }
 
-async function refresh() {
+function refresh(): Promise<void> {
     const read = ++readNumber;
     clearTimeout(recovery);
-    const reply = await request("settings");
-    if (read !== readNumber || !connection) return;
-    if (applySettings(reply)) {
-        failures = 0;
-        return;
-    }
-    callSettings.set(undefined);
-    if (reply?.result !== "absent") callProblem.set("unavailable");
-    recovery = setTimeout(refresh, FRIENDS_RETRY_DELAYS_MS[Math.min(failures++, FRIENDS_RETRY_DELAYS_MS.length - 1)]);
+    return request("settings").then((reply) => {
+        if (read !== readNumber || !connection) return;
+        if (applySettings(reply)) {
+            failures = 0;
+            return;
+        }
+        callSettings.set(undefined);
+        if (reply?.result !== "absent") callProblem.set("unavailable");
+        const delay = FRIENDS_RETRY_DELAYS_MS[Math.min(failures++, FRIENDS_RETRY_DELAYS_MS.length - 1)];
+        recovery = setTimeout(() => void refresh(), delay);
+    });
 }
 
 export async function checkCall(targetUuid: string) {
