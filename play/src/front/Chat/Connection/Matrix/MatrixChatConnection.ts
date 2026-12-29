@@ -55,6 +55,7 @@ import { currentPlayerWokaLayersStore, currentPlayerWokaStore } from "../../../S
 import { MatrixRateLimiter } from "../../Services/MatrixRateLimiter";
 import { ChatsStillLoadingError } from "../ChatsStillLoadingError";
 import type { ChatPusher } from "../../../Notification/Push/PushChat";
+import { resumeFileRemovals } from "../../Bricks/Apps/KeyNoteRemovals";
 import { MatrixChatRoom } from "./MatrixChatRoom";
 import type { MatrixSecurity } from "./MatrixSecurity";
 import { signInOf } from "./NotSentOutbox";
@@ -327,6 +328,8 @@ export class MatrixChatConnection implements ChatConnectionInterface {
                     this._ignoredUsers.set(this.client.getIgnoredUsers());
                     this.startSavingWokaAsAvatar();
                     this.forgetLeftRooms();
+                    // A "Delete for everyone" an earlier page did not finish
+                    resumeFileRemovals(this.client);
                     break;
                 case SyncState.Error:
                     this.connectionStatus.set("ON_ERROR");

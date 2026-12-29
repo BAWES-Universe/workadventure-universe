@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { HearingError, type ClipHearer } from '../voice/NoteHearing';
+import { holdsAKey, KEY_REMOVED } from '../matrix/KeyInChat';
 import { NoteTurns, clientTurnIdOf } from '../voice/NoteTurns';
 import type { Lease, NoteHearingAnswer, Reservation, TurnEvent, VoiceNoteOrbit } from '../voice/VoiceNoteOrbit';
 
@@ -85,6 +86,24 @@ describe('a note for a bot', () => {
         ]);
         expect(orbit.addVoiceNoteCleanup).toHaveBeenCalledWith(expect.objectContaining({ providerId: 'ua-soniox', kind: 'transcription', objectId: 't-1' }), expect.any(Number));
         expect(orbit.addVoiceNoteCleanup).toHaveBeenCalledWith(expect.objectContaining({ providerId: 'ua-soniox', kind: 'file', objectId: 'f-1' }), expect.any(Number));
+    });
+
+    it('keeps only the mark for words that hold a key; whoever asked still gets the words, to refuse them', async () => {
+        const said = `the key is ${['sk_', 'live_51Habcdefghijklmnop12345'].join('')}`;
+        hearer.hear.mockResolvedValue({ text: said, seconds: 3.9, uploadMs: 10, waitMs: 20 });
+        expect(await turns().hear('bot-1', 'event-1', { bytes: new Uint8Array([1, 2, 3]) }, SENDER)).toMatchObject({ ok: true, text: said });
+        expect(events.find((event) => event.event === 'heard')).toMatchObject({ transcript: KEY_REMOVED });
+        expect(JSON.stringify(events)).not.toContain('live_51');
+        // Read back from there, the mark still says there was a key
+        expect(holdsAKey(KEY_REMOVED)).toBe(true);
+    });
+
+    it('keeps the language of a note with a key beside the mark, and none of its words', async () => {
+        const said = `これは私のキーです ${['sk_', 'live_51Habcdefghijklmnop12345'].join('')}`;
+        hearer.hear.mockResolvedValue({ text: said, seconds: 3.9, uploadMs: 10, waitMs: 20 });
+        await turns().hear('bot-1', 'event-1', { bytes: new Uint8Array([1, 2, 3]) }, SENDER);
+        expect(events.find((event) => event.event === 'heard')).toMatchObject({ transcript: `${KEY_REMOVED} (ja)` });
+        expect(JSON.stringify(events)).not.toContain('私のキー');
     });
 
     it('answers the copies Orbit could not keep as cleanup jobs, so the hearing deletes those itself', async () => {

@@ -2,11 +2,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE, OWED_ANSWERS_AFTER_MS } from '../matrix/MatrixDmBridge';
+import { KEY_FORM_ASK_EVENT, MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE, OWED_ANSWERS_AFTER_MS } from '../matrix/MatrixDmBridge';
 import { createMatrixAppServiceRouter, type MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { botIdFromMatrixId, botMatrixId, readMatrixConfig } from '../matrix/MatrixConfig';
 import { PaidFenceError } from '../matrix/MatrixEventInbox';
-import { KEY_REDACTED_FIELD, keyInChatReply } from '../matrix/KeyInChat';
+import { KEY_REDACTED_FIELD, keyInChatReply, keyStillInChatReply, whichAppReply } from '../matrix/KeyInChat';
 import { JOB_STATUS_WORDS, jobLine, withJobLines } from '../ai/JobStatusLine';
 import { BOT_STATUS_KEY, REPLY_LIMIT_KEY, availabilityOf, detectLanguage, replyLimitContent, statusNoteContent } from '../matrix/BotStatusNotes';
 
@@ -322,7 +322,21 @@ describe('MatrixDmBridge', () => {
         const kept = { ...message('[a key was here and is not kept]'), content: { msgtype: 'm.text', body: '[a key was here and is not kept]', [KEY_REDACTED_FIELD]: true } } as MatrixEvent;
         await bridge.onEvent(kept);
         expect(deps.reply).not.toHaveBeenCalled();
-        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ body: keyInChatReply('en') }));
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ body: keyStillInChatReply('en') }));
+    });
+
+    it('"Safe form" tapped: the Brick asks which App the key is for, once, in their language, with no model turn', async () => {
+        await bridge.onEvent(invite());
+        const tap = { ...message(''), event_id: '$safe-form', type: KEY_FORM_ASK_EVENT, content: { language: 'fr-FR' } } as MatrixEvent;
+        client.sendMessage.mockClear();
+        await bridge.onEvent(tap);
+        await bridge.onEvent(tap);
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ body: whichAppReply('fr-FR') }));
+        // Another bot's event of the same kind is nothing
+        await bridge.onEvent({ ...tap, event_id: '$safe-form-2', sender: BOT_USER });
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        expect(deps.reply).not.toHaveBeenCalled();
     });
 
     // CodeRabbit on 27ab3385 (outside the diff): the router hands the bridge the event as it came; only the stored copy has its keys taken out
@@ -338,10 +352,10 @@ describe('MatrixDmBridge', () => {
         await bridge.onEvent(named(`${key}.png`, 'look at this'));
         expect(deps.reply).not.toHaveBeenCalled();
         expect(deps.uploadAttachment).not.toHaveBeenCalled();
-        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ body: keyInChatReply('en') }));
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ body: keyStillInChatReply('en') }));
         client.sendMessage.mockClear();
         await bridge.onEvent(named('holiday.png', 'look at this'));
-        expect(client.sendMessage).not.toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ body: keyInChatReply('en') }));
+        expect(client.sendMessage).not.toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ body: keyStillInChatReply('en') }));
         expect(deps.reply).toHaveBeenCalledTimes(1);
     });
 
@@ -3238,6 +3252,18 @@ describe('MatrixDmBridge', () => {
             expect(transcripts().at(-1)['m.new_content']['universe.transcript']).toEqual({ v: 1, for: '$note1', state: 'failed' });
             expect(JSON.stringify(client.sendMessage.mock.calls)).not.toContain('sk_live_51H');
             expect(client.sendMessage.mock.calls.some((call: any[]) => /Keys don't go in chat/.test(String(call[2]?.body)))).toBe(true);
+        });
+
+        it('names the note on its line about a key, so its sender can delete it, and keeps no copy of the sound', async () => {
+            const spoken = ['sk_', 'live_51Habcdefghijklmnop12345'].join('');
+            deps.removeAttachment = vi.fn(async () => undefined);
+            deps.noteHearing.hear.mockImplementation(async (_bot: string, _id: string, _clip: unknown, _sender: unknown, onStart?: () => void) => {
+                onStart?.();
+                return { ok: true, text: `my key is ${spoken}`, provider: 'soniox', timings: {} };
+            });
+            await bridge.onEvent(note);
+            expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, { msgtype: 'm.text', body: keyInChatReply('en'), 'universe.key_note': '$note1' });
+            expect(deps.removeAttachment).toHaveBeenCalledWith('https://files.test/note.m4a');
         });
 
         it('reads the whole transcript for a key, so one past the cut-off is held back too (CodeRabbit on #2048)', async () => {

@@ -17,7 +17,7 @@ import { BotBusyError, BotCannotCallError, BotUnavailableError } from '../utils/
 import { helloSourceOf, typedVoiceName, type HelloSource, type VoiceHello } from '../voice/VoiceHello';
 import { buildVoiceHello } from '../voice/VoiceHelloWiring';
 import { LoadMeter } from '../services/filereading/LoadMeter';
-import { GuestBrickService, GUEST_FILES_MAX, isGuestBrickId, readCarriedLines, readCarriedPart } from './GuestBrickService';
+import { carriedLineHoldsAKey, GuestBrickService, GUEST_FILES_MAX, isGuestBrickId, readCarriedLines, readCarriedPart } from './GuestBrickService';
 import { buildCarryCopy, buildGuestBrickMedia, CarryNotNowError, copyCarriedMedia, type CarryCopy } from './GuestBrickMedia';
 import type { CarriedPart, GuestChatNote } from '../matrix/MatrixDmBridge';
 
@@ -1239,6 +1239,11 @@ export class BotAPI {
                 }
                 const read = readCarriedLines(lines);
                 if (read.length === 0) {
+                    // All of it held a key: there is nothing to bring, and the device may let go of it
+                    if (lines.some(carriedLineHoldsAKey)) {
+                        res.json({ result: 'sent' });
+                        return;
+                    }
                     res.status(400).json({ error: 'Nothing to bring' });
                     return;
                 }

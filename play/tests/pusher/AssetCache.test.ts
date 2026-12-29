@@ -57,6 +57,7 @@ describe("pusher cache policy", () => {
             "Ban",
             "LinkPreview",
             "Artifact",
+            "ChatFile",
         ]) {
             const controller = name + "Controller";
             vi.doMock("../../src/pusher/controllers/" + controller, () => ({ [controller]: vi.fn() }));

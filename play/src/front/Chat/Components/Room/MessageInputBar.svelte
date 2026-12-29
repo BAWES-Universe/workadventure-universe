@@ -53,12 +53,15 @@
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import type { ChatMessage, ChatRoom } from "../../Connection/ChatConnection";
     import type { ProximitySession } from "../../Connection/Proximity/ProximitySessions";
-    import LL from "../../../../i18n/i18n-svelte";
+    import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import KeyPasteStrip from "../../Bricks/Apps/KeyPasteStrip.svelte";
     import { looksLikeAKeyPastedWords } from "../../Bricks/Apps/KeyShapes";
-    import { openAppsPage } from "../../Bricks/Apps/OpenApps";
+    import { takeOutKeys, type KeyKind } from "../../Bricks/Apps/KeyRemoval";
+    import { openSafeForm, type OwnBrickChat } from "../../Bricks/Apps/SafeForm";
+    import { myBricksByChatId } from "../../Bricks/MyBricksStore";
+    import { userIsConnected } from "../../../Stores/MenuStore";
     import { ProximityChatRoom } from "../../Connection/Proximity/ProximityChatRoom";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import {
@@ -403,11 +406,50 @@
 
     // Something that looks like a key, written to a Brick: held here and never sent (game #2044). The server takes it out too.
     // Tracked on its own: a partner that turns out to be a bot after the box opened holds the text too (Sentry on #2048)
-    $: keysHeldHere = holdsKeys(partner, room instanceof GuestBrickChatRoom || room instanceof PendingBrickChatRoom);
+    // Who is in the bubble, in nearby chat only: a Brick there holds a key back too
+    $: nearbyPeople = room instanceof ProximityChatRoom ? room.participants : readable([]);
+    $: keysHeldHere = holdsKeys(
+        partner,
+        room instanceof GuestBrickChatRoom || room instanceof PendingBrickChatRoom,
+        $nearbyPeople
+    );
     $: keyHeld = keysHeldHere && looksLikeAKeyPastedWords(message);
+
+    // A key pasted or spoken into the box leaves it at once; a typed one is held above until cleared
+    let takenKey: KeyKind | undefined;
+    $: heldKind = keyHeld ? takeOutKeys(message)?.kind ?? "app" : undefined;
+
+    function takeKeys(words: string): string {
+        const taken = takeOutKeys(words);
+        if (!taken) return words;
+        takenKey = taken.kind;
+        return taken.rest;
+    }
+
+    // A guest has no account to add a key to: no button for them
+    $: canAddKey = $userIsConnected && !(room instanceof GuestBrickChatRoom);
+
+    function ownBrickChat(): OwnBrickChat | undefined {
+        const chat = room;
+        if (!(chat instanceof MatrixChatRoom) || !partner?.chatId || !$myBricksByChatId.has(partner.chatId))
+            return undefined;
+        return {
+            lastBrickWords: () => {
+                const last = [...get(chat.messages)].reverse().find((message) => !message.isMyMessage);
+                return last ? get(last.content).body : undefined;
+            },
+            askWhichApp: () => chat.askForKeyForm($locale),
+        };
+    }
+
+    function safeForm(kind: KeyKind) {
+        takenKey = undefined;
+        openSafeForm(kind, ownBrickChat());
+    }
 
     function clearHeldKey() {
         const held = message;
+        takenKey = undefined;
         message = "";
         composerDraftStore.clearIfUnchanged(draftRoomId, held);
     }
@@ -792,6 +834,7 @@
      * something is sent. Returns its id, for a send that may turn out not to go.
      */
     function startSend(): string | undefined {
+        takenKey = undefined;
         sentFromHere = true;
         // The other box of this chat may have sent without it already
         const stillHeld = sends.get(draftRoomId) === heldAtSends;
@@ -1168,8 +1211,9 @@
     }
 
     /** Words the person chose to edit (a voice bot's draft, #1664): into the box, after anything already typed, ready to change and send. */
-    export async function putText(words: string) {
-        message = withWordsAdded(message, words);
+    export async function putText(words: string, spokenKey = false) {
+        // Words held back for their key lose it whoever is near by now; other words are left alone where no Brick reads them
+        message = withWordsAdded(message, spokenKey || keysHeldHere ? takeKeys(words) : words);
         await tick();
         focusMessageInputAtEnd();
     }
@@ -1575,8 +1619,13 @@
         {#if $selectedChatMessageToReply !== null}
             <ReplyPreview message={$selectedChatMessageToReply} onClose={unselectChatMessageToReply} />
         {/if}
-        {#if keyHeld}
-            <KeyPasteStrip onClear={clearHeldKey} onApps={() => openAppsPage()} />
+        {#if heldKind}
+            <KeyPasteStrip
+                onClear={clearHeldKey}
+                onSafeForm={canAddKey ? () => safeForm(heldKind ?? "app") : undefined}
+            />
+        {:else if takenKey}
+            <KeyPasteStrip onSafeForm={canAddKey ? () => safeForm(takenKey ?? "app") : undefined} />
         {/if}
         <!-- A held key can be a link: no preview is asked for while it is held -->
         {#if !keyHeld}
@@ -1588,6 +1637,7 @@
         <MessageInput
             onKeyDown={sendMessageOrEscapeLine}
             onInput={onInputHandler}
+            takeFromPaste={(words) => (keysHeldHere ? takeKeys(words) : words)}
             on:pasteFiles={handleFiles}
             {focusin}
             {focusout}

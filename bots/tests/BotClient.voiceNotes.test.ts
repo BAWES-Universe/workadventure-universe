@@ -9,6 +9,7 @@ const hearing = vi.hoisted(() => ({ hear: vi.fn(), canHear: vi.fn(), limits: { m
 vi.mock('../voice/NoteHearingWiring', () => ({ sharedNoteHearing: () => hearing }));
 
 import { BotClient } from '../client/BotClient';
+import { keyInChatReply } from '../matrix/KeyInChat';
 import { SocialBehavior, type SocialBehaviorConfig } from '../behaviors/SocialBehavior';
 import type { BotAccessGate } from '../server/BotAccessGate';
 
@@ -17,6 +18,7 @@ const KHALID = 7;
 const SARA = 8;
 
 const BOT_SPACE_ID = 'room_99';
+const CALL_SPACE = 'call__61_62_63';
 
 function noteFrom(id: number, extra: Record<string, unknown> = {}) {
     return {
@@ -279,5 +281,69 @@ describe('BotClient: a voice note in nearby chat', () => {
         await t.receive(joined(KHALID));
         await t.receive(noteFrom(KHALID, { fileName: 'song.mp3' }));
         expect(hearing.hear).not.toHaveBeenCalled();
+    });
+});
+
+describe('BotClient: a key said to a Brick nearby', () => {
+    const KEY = ['sk_', 'live_51Habcdefghijklmnop12345'].join('');
+    const typed = (extra: Record<string, unknown>) =>
+        noteFrom(KHALID, { url: undefined, mediaType: undefined, fileName: undefined, ...extra });
+    const refused = (t: ReturnType<typeof setup>) => {
+        expect(t.onChatMessage).not.toHaveBeenCalled();
+        expect(t.memory.addMessage).not.toHaveBeenCalled();
+        expect(t.storage.addMessage).not.toHaveBeenCalled();
+        expect(t.ai.generateBotResponseStream).not.toHaveBeenCalled();
+        expect(t.said).toHaveBeenCalledTimes(1);
+        expect(t.said).toHaveBeenCalledWith(SPACE, keyInChatReply('en'));
+    };
+
+    it('typed: not read or kept, and the Brick says where keys go', async () => {
+        const t = setup();
+        await t.receive(joined(KHALID));
+        await t.receive(typed({ message: `here it is ${KEY}` }));
+        refused(t);
+    });
+
+    it('in the name of a file sent with the words', async () => {
+        const t = setup();
+        await t.receive(joined(KHALID));
+        await t.receive(typed({ message: 'this file', url: 'https://files.example.test/a.txt', mediaType: 'file', fileName: `${KEY}.txt` }));
+        refused(t);
+    });
+
+    it('on the other way a line reaches the bot', async () => {
+        const t = setup();
+        await t.receive(joined(KHALID));
+        await t.receive({
+            $case: 'updateSpaceUserMessage',
+            updateSpaceUserMessage: { spaceName: SPACE, userId: KHALID, message: { message: KEY } },
+        });
+        refused(t);
+    });
+
+    it('said in a voice note: the words are not shown either', async () => {
+        const t = setup();
+        hearing.hear.mockImplementation(async () => ({ ok: true, text: `the key is ${KEY}`, provider: 'soniox', timings: {} }));
+        await t.receive(joined(KHALID));
+        await t.receive(noteFrom(KHALID));
+        refused(t);
+        expect(t.transcripts().map((one) => one.state)).toEqual(['failed']);
+        expect(JSON.stringify(t.transcripts())).not.toContain(KEY);
+    });
+
+    it('in a call, is told aloud: no chat there shows a written line', async () => {
+        const t = setup();
+        const aloud = vi.spyOn(t.bot, 'sayToBubble').mockReturnValue(true);
+        const refusedKey = (t.bot as unknown as { refusedKey(space: string, player: number, words: string): boolean }).refusedKey.bind(t.bot);
+        expect(refusedKey(CALL_SPACE, KHALID, KEY)).toBe(true);
+        expect(aloud).toHaveBeenCalledWith(CALL_SPACE, keyInChatReply('en'));
+        expect(t.said).not.toHaveBeenCalled();
+    });
+
+    it('a line with no key is answered as before', async () => {
+        const t = setup();
+        await t.receive(joined(KHALID));
+        await t.receive(typed({ message: 'what is a key?' }));
+        expect(t.onChatMessage).toHaveBeenCalledTimes(1);
     });
 });

@@ -271,6 +271,10 @@ export interface ChatMessage {
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
+    /** On a Brick's line about a key: the id of the voice message it is about. */
+    keyNoteId?: string;
+    /** Deletes the message and takes its file off the chat server too. */
+    removeWithFile?: () => void;
     /** A Brick tried to send a note to the Universe team and never heard back: the line under its answer says so. */
     brickReportUnconfirmed?: boolean;
     /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */

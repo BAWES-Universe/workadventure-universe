@@ -9,6 +9,7 @@
     import { derived, get, readable, writable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import { openModal } from "svelte-modals";
+    import KeyNoteDelete from "../../Bricks/Apps/KeyNoteDelete.svelte";
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import type { ChatMessage, ChatRoom, ChatRoomMembershipManagement } from "../../Connection/ChatConnection";
     import getCloseImg from "../../images/get-close.png";
@@ -327,6 +328,12 @@
         );
     }
     onDestroy(() => voiceWordsSubscription?.unsubscribe());
+    // Spoken words that look like a key: never sent, they go into the message box once there is one, under its warning
+    $: spokenWordsHeld = proximityRoom ? proximityRoom.spokenWordsHeld : readable([]);
+    $: if (proximityRoom && messageInputBarRef && $spokenWordsHeld.length > 0) {
+        for (const words of $spokenWordsHeld) messageInputBarRef.putText(words, true);
+        proximityRoom.spokenWordsHeld.set([]);
+    }
     onDestroy(() => callBarInChatStore.set(false));
     function editVoiceDraft(turnId: string) {
         const words = proximityRoom?.editVoiceDraft(turnId);
@@ -1877,6 +1884,12 @@
                                     plain={entry.message.local === true}
                                 />
                             {/key}
+                            {#if entry.message.keyNoteId}
+                                {@const note = $messages.find((message) => message.id === entry.message.keyNoteId)}
+                                {#if note}
+                                    <KeyNoteDelete {note} />
+                                {/if}
+                            {/if}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
                             {/if}

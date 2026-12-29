@@ -37,6 +37,7 @@ import {
     type GuestChatLine,
     type MadeBrick,
 } from "../../Bricks/Brick";
+import { readKeyNote } from "../../Bricks/Apps/KeyNote";
 import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
@@ -55,6 +56,7 @@ import type {
 } from "../ChatConnection";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
+import { removeVoiceMessage } from "../../Bricks/Apps/KeyNoteRemovals";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
@@ -251,6 +253,7 @@ export class MatrixChatMessage implements ChatMessage {
     brickMade: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
+    keyNoteId: string | undefined;
     /** A note the Brick tried to send and could not confirm. */
     brickReportUnconfirmed: boolean;
     brickWork: BrickWorkNote | undefined;
@@ -310,6 +313,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
+        this.keyNoteId = cards.keyNoteId;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
@@ -660,6 +664,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
+            keyNoteId: readKeyNote(sender, content),
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
@@ -712,6 +717,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,
+            keyNoteId: this.keyNoteId,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,
             brickOffer: this.brickOffer,
@@ -1021,6 +1027,20 @@ export class MatrixChatMessage implements ChatMessage {
                 return "video";
         }
         return "text";
+    }
+
+    /** "Delete for everyone" on a voice message with a key (game #2044): the message goes, and its file too. */
+    removeWithFile() {
+        removeVoiceMessage({
+            userId: this.room.client.getSafeUserId(),
+            roomId: this.room.roomId,
+            eventId: this.id,
+            content: this.event.getOriginalContent(),
+            accessToken: () => this.room.client.getAccessToken(),
+            deleteMessage: () => {
+                if (!get(this.isDeleted)) this.remove();
+            },
+        });
     }
 
     remove() {

@@ -8,12 +8,16 @@ export function isBotPartner(partner: { isBot?: boolean; chatId?: string | null 
     return partner !== undefined && (partner.isBot === true || botIdFromChatId(partner.chatId) !== undefined);
 }
 
-/** Whether the box holds back text that looks like a key: for any bot (placed or not) and for the Brick for guests. */
+/**
+ * Whether the box holds back text that looks like a key: for any bot (placed or not), for the Brick for guests, and in
+ * nearby chat while a Brick is in the bubble.
+ */
 export function holdsKeys(
     partner: { isBot?: boolean; chatId?: string | null } | undefined,
-    inGuestBrickChat: boolean
+    inGuestBrickChat: boolean,
+    nearby: readonly { bot?: boolean }[] = []
 ): boolean {
-    return inGuestBrickChat || isBotPartner(partner);
+    return inGuestBrickChat || isBotPartner(partner) || nearby.some((one) => one.bot === true);
 }
 
 /**

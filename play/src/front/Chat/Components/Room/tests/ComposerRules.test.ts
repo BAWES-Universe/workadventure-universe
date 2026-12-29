@@ -15,6 +15,9 @@ describe("holdsKeys", () => {
         expect(holdsKeys({ isBot: false, chatId: "@anna:matrix.example" }, false)).toBe(false);
         expect(holdsKeys({ isBot: false, chatId: "@robot_x:matrix.example" }, false)).toBe(false);
         expect(holdsKeys(undefined, false)).toBe(false);
+        // Nearby chat: only while a Brick is in the bubble
+        expect(holdsKeys(undefined, false, [{ bot: false }, { bot: true }])).toBe(true);
+        expect(holdsKeys(undefined, false, [{ bot: false }])).toBe(false);
         expect(isBotPartner({ chatId: null })).toBe(false);
     });
 });

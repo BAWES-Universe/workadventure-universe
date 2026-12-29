@@ -3,29 +3,49 @@
     import { IconAlertTriangle } from "@wa-icons";
 
     /**
-     * The strip over the message box when something that looks like a key is typed or pasted into a Brick's chat (game #2044).
-     * The message is held, never sent: a key in chat would sit in the conversation and in the Brick's memory. The person clears
-     * it, or goes to Apps, where keys are added on the safe form.
+     * The strip over the message box when something that looks like a key is put into a Brick's chat (game #2044). A key in
+     * chat would sit in the conversation and in the Brick's memory, so it is never sent. A pasted or spoken key has already
+     * left the box; a typed one is held until the person clears it (`onClear`). "Safe form" leads to where keys are added,
+     * and is left out for someone who has no account to add one to.
      */
-    export let onClear: () => void;
-    export let onApps: () => void;
+    export let onClear: (() => void) | undefined = undefined;
+    export let onSafeForm: (() => void) | undefined = undefined;
 
     $: text = $LL.chat.brick.apps;
+    $: line = onClear
+        ? onSafeForm
+            ? text.keyPasteLine()
+            : text.keyPasteNotSent()
+        : onSafeForm
+        ? text.keyTakenLine()
+        : text.keyTakenNotSent();
 </script>
 
 <div class="kp pointer-events-auto u-surface text-white" role="alert" data-testid="keyPasteStrip">
-    <IconAlertTriangle font-size="20" />
+    {#if onClear}
+        <IconAlertTriangle font-size="20" />
+    {/if}
     <div class="kp-tx">
         <span class="kp-t">{text.keyPasteTitle()}</span>
-        <span class="kp-l">{text.keyPasteLine()}</span>
-        <span class="kp-b">
-            <button type="button" class="kp-btn" data-testid="keyPasteApps" on:click={onApps}
-                >{text.keyPasteApps()}</button
-            >
-            <button type="button" class="kp-btn" data-testid="keyPasteClear" on:click={onClear}
-                >{text.keyPasteClear()}</button
-            >
-        </span>
+        <span class="kp-l">{line}</span>
+        {#if onSafeForm || onClear}
+            <span class="kp-b">
+                {#if onSafeForm}
+                    <button
+                        type="button"
+                        class="kp-form"
+                        class:kp-wide={!onClear}
+                        data-testid="keyPasteSafeForm"
+                        on:click={onSafeForm}>{text.keyPasteSafeForm()}</button
+                    >
+                {/if}
+                {#if onClear}
+                    <button type="button" class="kp-btn" data-testid="keyPasteClear" on:click={onClear}
+                        >{text.keyPasteClear()}</button
+                    >
+                {/if}
+            </span>
+        {/if}
     </div>
 </div>
 
@@ -40,6 +60,7 @@
     }
     .kp-tx {
         display: flex;
+        flex: 1;
         flex-direction: column;
         gap: 2px;
         min-width: 0;
@@ -56,8 +77,24 @@
     }
     .kp-b {
         display: flex;
+        align-items: center;
         gap: 14px;
-        margin-top: 6px;
+        margin-top: 8px;
+    }
+    .kp-form {
+        margin: 0;
+        padding: 8px 18px;
+        border: 0;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #7c2df5, #4a53f5);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 700;
+        color: #fff;
+        cursor: pointer;
+    }
+    .kp-wide {
+        flex: 1;
     }
     .kp-btn {
         margin: 0;

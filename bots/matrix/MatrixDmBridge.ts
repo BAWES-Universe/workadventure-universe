@@ -21,7 +21,7 @@ import {
     type BotNoteState,
     type NoteLanguage,
 } from './BotStatusNotes';
-import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply } from './KeyInChat';
+import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply, keyStillInChatReply, whichAppReply } from './KeyInChat';
 import { FORWARDED_KEY, forwardedForKeeping, forwardedHeard, forwardedOf, forwardedText, tidyForwardedName } from './Forwarded';
 import { PaidFenceError, type ClosedWhy } from './MatrixEventInbox';
 import { sendGroupOf } from './SendGroup';
@@ -139,6 +139,10 @@ export const APP_OFFER_KEY = 'universe.app_offer';
  * Brick carries on with what they asked, and then says what it may do with it. No message of the person's goes with it.
  */
 export const APP_CONNECTED_EVENT = 'universe.app_connected';
+/** "Safe form" tapped on the key warning in the person's own Brick's chat (game #2044): no words of theirs, only their language. */
+export const KEY_FORM_ASK_EVENT = 'universe.key_form_ask';
+/** On the Brick's line about a key in a voice message: that message, so the game can offer its sender to delete it for everyone. */
+export const KEY_NOTE_FIELD = 'universe.key_note';
 /** On the synthesized message that carries a Brick on after an App was connected: `{ app, name }` (never sent by a person). */
 export const APP_CONNECTED_KEY = 'universe.app_connected';
 
@@ -323,6 +327,8 @@ export interface MatrixDmBridgeDeps {
     approvals?: MatrixDmApprovals;
     /** Upload a file someone sent so the bot can read it like a bubble upload. Returns a URL, or null to skip it. */
     uploadAttachment?(data: Buffer, mimeType: string, filename: string): Promise<string | null>;
+    /** Takes a copy made with `uploadAttachment` off the uploader. */
+    removeAttachment?(url: string): Promise<void>;
     /** Hearing for voice notes (#1979 follow-up): without it a note reaches the bot as the audio file it always was. */
     noteHearing?: Pick<NoteHearingService, 'hear' | 'canHear' | 'limits'>;
     /** The languages this person writes to this bot in, for hearing their voice notes. Without it a note is heard among all languages. */
@@ -924,6 +930,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (event.type === APP_CONNECTED_EVENT) {
             await this.onAppConnected(event, hooks);
+            return;
+        }
+        if (event.type === KEY_FORM_ASK_EVENT) {
+            await this.onKeyFormAsk(event, hooks);
         }
     }
 
@@ -999,6 +1009,25 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (error instanceof PaidFenceError || (tracked && !paid)) throw error;
                 console.warn(`[MatrixDmBridge] Could not carry on after an App was connected in ${event.room_id}:`, error?.message ?? error);
             }
+        });
+    }
+
+    /**
+     * The person tapped "Safe form" and the game could not know the App: the Brick asks which one, and their answer is an ordinary message that the form
+     * is made from. The same checks as a card's tap; no model call, so nothing is paid for.
+     */
+    private async onKeyFormAsk(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
+        if (botIdFromMatrixId(this.config.domain, event.sender)) return;
+        await this.handledOnce(event.event_id, hooks, async () => {
+            const botId = await this.botForRoom(event.room_id);
+            if (!botId) return;
+            const members = this.roomMembers.get(event.room_id);
+            if (members && (members.size !== 2 || !members.has(event.sender))) return;
+            if (!mayChat(await this.access(botId, event.sender))) return;
+            const config = await this.deps.getBotConfig(botId).catch(() => null);
+            if (!config || config.enabled === false) return;
+            // Through `say`, like every send: nothing goes out once a purge of this Brick has begun
+            await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), event.room_id, { msgtype: 'm.text', body: whichAppReply(event.content?.language) }));
         });
     }
 
@@ -2884,7 +2913,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await releaseCompleted();
             if (catchUp) return;
             // Every paste gets the answer: the person is waiting on this message, like any other, and a dropped one would leave them guessing
-            await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: keyInChatReply(language) }).catch(() => undefined);
+            const reply =
+                content.msgtype === 'm.audio'
+                    ? { body: keyInChatReply(language), [KEY_NOTE_FIELD]: event.event_id }
+                    : { body: keyStillInChatReply(language) };
+            await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', ...reply }).catch(() => undefined);
         };
         // A message read back from the durable inbox had its key taken out before it was kept (the store never holds one): the mark says there was one, and it is refused as it was live
         // A live event is looked at whole (a file's NAME, its caption, any text of it), not only its body: the inbox keeps a copy with the keys taken out, but the router hands the handler the event as it came
@@ -2983,6 +3016,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (heard === 'unheard') return;
             // Words heard in a note are screened like typed ones: never shown, remembered or given to the model
             if (heard === HEARD_A_KEY) {
+                // The copy made for the Brick to read is not kept: nobody is shown it, and the key is in its sound
+                for (const file of read.attachments) {
+                    if (file.mediaType === 'audio') void this.deps.removeAttachment?.(file.url).catch(() => undefined);
+                }
                 await refuseKey();
                 return;
             }

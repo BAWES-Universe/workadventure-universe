@@ -8,6 +8,8 @@
     export let messageInput: HTMLDivElement;
     export let onKeyDown: ((event: KeyboardEvent) => void) | undefined = undefined;
     export let onInput = () => {};
+    /** What of pasted words goes into the field: all of them, unless the box takes something out. */
+    export let takeFromPaste: (text: string) => string = (text) => text;
     export let disabled = false;
     export let focusin = (event: FocusEvent) => {
         console.info("Not used focusin", event);
@@ -53,7 +55,7 @@
 
         if (!event.clipboardData) return;
 
-        const text = event.clipboardData.getData("text");
+        const text = takeFromPaste(event.clipboardData.getData("text"));
 
         insertTextAtCursor(text);
         message = messageInput.innerHTML;

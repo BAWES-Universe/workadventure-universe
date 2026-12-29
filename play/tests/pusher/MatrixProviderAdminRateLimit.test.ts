@@ -66,4 +66,38 @@ describe("MatrixProvider admin rate limit", () => {
         );
         expect(warn).not.toHaveBeenCalled();
     });
+
+    it("tries again while the chat server is not up yet", async () => {
+        vi.useFakeTimers();
+        const refused = Object.assign(new Error("connect ECONNREFUSED"), { isAxiosError: true });
+        post.mockReset()
+            .mockRejectedValueOnce(refused)
+            .mockRejectedValueOnce(refused)
+            .mockResolvedValue({ status: 200, data: { access_token: "token" } });
+
+        await startProvider("chat.test");
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        expect(instancePost).toHaveBeenCalledWith("_synapse/admin/v1/users/@admin:chat.test/override_ratelimit", {
+            message_per_second: 0,
+            burst_count: 0,
+        });
+        vi.useRealTimers();
+    });
+
+    it("does not try again when the chat server said no", async () => {
+        vi.useFakeTimers();
+        const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        instancePost.mockRejectedValue(
+            Object.assign(new Error("Forbidden"), { isAxiosError: true, response: { status: 403 } })
+        );
+
+        await startProvider("chat.test");
+        await vi.advanceTimersByTimeAsync(200_000);
+
+        const overrideCalls = instancePost.mock.calls.filter(([url]) => String(url).includes(OVERRIDE_PATH));
+        expect(overrideCalls).toHaveLength(1);
+        expect(error).toHaveBeenCalledWith("Failed to override admin account ratelimit:", expect.anything());
+        vi.useRealTimers();
+    });
 });

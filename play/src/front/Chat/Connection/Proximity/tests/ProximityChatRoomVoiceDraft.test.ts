@@ -203,6 +203,26 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
         expect(drafts()).toEqual([]);
     });
 
+    it("sends no spoken line that looks like a key: its words wait for the message box", () => {
+        const words = "my key is AIzaSyD4x9kQ2mT7vB1nC8pL5wR3jH6gF0aE2uY";
+        emit(hears("live", "my key is"));
+        emit(hears("final", words));
+        expect(sent()).toEqual([]);
+        expect(lines()).toEqual([]);
+        expect(drafts()).toEqual([]);
+        expect(get(room.spokenWordsHeld)).toEqual([words]);
+    });
+
+    it("sends no lost words that look like a key on Send: they wait for the message box", () => {
+        const words = "use AIzaSyD4x9kQ2mT7vB1nC8pL5wR3jH6gF0aE2uY please";
+        emit(hears("lost", words));
+        room.sendVoiceDraft("1-1");
+        expect(sent()).toEqual([]);
+        expect(lines()).toEqual([]);
+        expect(drafts()).toEqual([]);
+        expect(get(room.spokenWordsHeld)).toEqual([words]);
+    });
+
     it("lets them discard lost words, or edit them in the message box", () => {
         emit(hears("lost", "one two", "1-1"));
         emit(hears("lost", "three four", "1-2"));
