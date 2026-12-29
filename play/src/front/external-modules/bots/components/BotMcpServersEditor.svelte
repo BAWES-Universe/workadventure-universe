@@ -458,6 +458,20 @@
         }
     }
 
+    async function refreshToolList(serverId: string) {
+        // Orbit only checked that the server answers. The bot server reads the whole list and saves it to Orbit
+        // (#1654): that is what fills the server's page, so wait for it before reading the page again.
+        const couldNotRead = "Couldn't read the tools right now. Tap Test server to try again.";
+        try {
+            const refreshed = await botApiService.refreshMcpServerTools(botId, serverId);
+            // The bot server answers 200 when it read the tools but Orbit did not get them: the page stays empty
+            if (refreshed.saved === "skipped") testProblem = { ...testProblem, [serverId]: couldNotRead };
+        } catch (error) {
+            console.error("[BotMcpServersEditor] Error reading the tools of an MCP server:", error);
+            testProblem = { ...testProblem, [serverId]: couldNotRead };
+        }
+    }
+
     async function handleTestConnection(serverId: string) {
         testingServerId = serverId;
         testProblem = { ...testProblem, [serverId]: "" };
@@ -470,17 +484,7 @@
             };
 
             if (result.success) {
-                // Orbit only checked that the server answers. The bot server reads the whole list and saves it to Orbit
-                // (#1654): that is what fills the server's page, so wait for it before reading the page again.
-                const couldNotRead = "Couldn't read the tools right now. Tap Test server to try again.";
-                try {
-                    const refreshed = await botApiService.refreshMcpServerTools(botId, serverId);
-                    // The bot server answers 200 when it read the tools but Orbit did not get them: the page stays empty
-                    if (refreshed.saved === "skipped") testProblem = { ...testProblem, [serverId]: couldNotRead };
-                } catch (error) {
-                    console.error("[BotMcpServersEditor] Error reading the tools of an MCP server:", error);
-                    testProblem = { ...testProblem, [serverId]: couldNotRead };
-                }
+                await refreshToolList(serverId);
                 // Reload servers from API to get updated lastTestResult / lastTestedAt, and the tools just saved
                 void loadServers();
             } else {
@@ -824,8 +828,12 @@
             // eslint-disable-next-line require-atomic-updates
             newKey = "";
             replacingKeyId = null;
+            // Replacement already checked the key. Read the actions only if the App answered,
+            // then show the saved check, even if reading the full list failed.
+            testProblem = { ...testProblem, [server.id]: "" };
+            testError = { ...testError, [server.id]: "" };
+            if (answer.success) await refreshToolList(server.id);
             await loadServers();
-            void handleTestConnection(server.id);
         } catch (error) {
             console.error("[BotMcpServersEditor] Could not save the new key:", error);
             keyError = get(LL).mapEditor.edit.bots.page.tools.couldntSaveKey();
@@ -986,7 +994,7 @@
                                 go
                                 tall
                                 testId="bot-save-key"
-                                disabled={savingKey || !newKey.trim()}
+                                disabled={savingKey || testingServerId === server.id || !newKey.trim()}
                                 on:click={() => handleSaveKey(server)}
                                 >{savingKey
                                     ? $LL.mapEditor.edit.bots.page.tools.saving()
@@ -1010,7 +1018,7 @@
                             class="mcp-chip"
                             data-testid="bot-test-server"
                             on:click={() => handleTestConnection(server.id)}
-                            disabled={testingServerId === server.id}
+                            disabled={savingKey || testingServerId === server.id}
                         >
                             {testingServerId === server.id
                                 ? $LL.mapEditor.edit.bots.page.tools.testingServer()

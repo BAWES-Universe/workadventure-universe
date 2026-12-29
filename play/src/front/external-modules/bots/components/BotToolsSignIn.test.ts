@@ -143,9 +143,12 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
         expect(mocks.testBotMcpServer).not.toHaveBeenCalled();
     });
 
-    it("asks for a new key or token on the page for a key server, and saves only the key", async () => {
+    it.each([
+        ["accepted", "Working · it can do 4 things"],
+        ["unchecked", "Actions available · Key not checked"],
+    ])("checks a replacement once and shows its %s result until an explicit Test", async (check, line) => {
         mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key", signInLostAt: LOST_AT })]);
-        mocks.replaceBotMcpServerKey.mockResolvedValue({ saved: true, success: true, check: "accepted" });
+        mocks.replaceBotMcpServerKey.mockResolvedValue({ saved: true, success: true, check });
         await mountServer();
         expect(head()).toContain("New API key from Tavily");
         expect(byTestId("bot-reconnect")).toBeNull();
@@ -155,13 +158,46 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
         field.value = "  tvly-new  ";
         field.dispatchEvent(new Event("input"));
         await settle();
-        mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key" })]);
+        mocks.getBotMcpServers.mockResolvedValue([
+            server({ authType: "api-key", lastTestResult: { success: true, toolCount: 4, check } }),
+        ]);
         save.click();
         await settle();
         expect(mocks.replaceBotMcpServerKey).toHaveBeenCalledWith("b1", "s1", "tvly-new");
-        expect(mocks.testBotMcpServer).toHaveBeenCalledWith("b1", "s1");
+        expect(mocks.replaceBotMcpServerKey).toHaveBeenCalledTimes(1);
+        expect(mocks.testBotMcpServer).not.toHaveBeenCalled();
+        expect(mocks.refreshMcpServerTools).toHaveBeenCalledTimes(1);
         expect(mocks.refreshMcpServerTools).toHaveBeenCalledWith("b1", "s1");
+        expect(head()).toContain(line);
         expect(byTestId("bot-test-problem")).toBeNull();
+        expect(byTestId("bot-save-key")).toBeNull();
+
+        byTestId("bot-test-server")?.click();
+        await settle();
+        expect(mocks.testBotMcpServer).toHaveBeenCalledTimes(1);
+        expect(mocks.testBotMcpServer).toHaveBeenCalledWith("b1", "s1");
+        expect(mocks.refreshMcpServerTools).toHaveBeenCalledTimes(2);
+        expect(mocks.replaceBotMcpServerKey).toHaveBeenCalledTimes(1);
+    });
+
+    it("leaves a saved key unverified when the App did not answer, without a second request to the App", async () => {
+        mocks.getBotMcpServers.mockResolvedValue([server({ authType: "bearer", signInLostAt: LOST_AT })]);
+        mocks.replaceBotMcpServerKey.mockResolvedValue({ saved: true, success: false });
+        await mountServer();
+        const field = target.querySelector<HTMLInputElement>("#mcp-newkey")!;
+        field.value = "new-token";
+        field.dispatchEvent(new Event("input"));
+        await settle();
+        mocks.getBotMcpServers.mockResolvedValue([
+            server({ authType: "bearer", noAnswerAt: LOST_AT, lastTestResult: { success: false } }),
+        ]);
+        byTestId("bot-save-key")?.click();
+        await settle();
+        expect(mocks.replaceBotMcpServerKey).toHaveBeenCalledTimes(1);
+        expect(mocks.testBotMcpServer).not.toHaveBeenCalled();
+        expect(mocks.refreshMcpServerTools).not.toHaveBeenCalled();
+        expect(head()).toContain("Didn't answer");
+        expect(head()).not.toMatch(/Working|rejected|Key refused/);
         expect(byTestId("bot-save-key")).toBeNull();
     });
 
@@ -179,6 +215,9 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
         (byTestId("bot-save-key") as HTMLButtonElement).click();
         await settle();
         expect(head()).toContain("Tavily rejected the new key. Your previous key is still saved.");
+        expect(mocks.replaceBotMcpServerKey).toHaveBeenCalledTimes(1);
+        expect(mocks.updateBotMcpServer).not.toHaveBeenCalled();
+        expect(mocks.refreshMcpServerTools).not.toHaveBeenCalled();
         expect(byTestId("bot-save-key")).not.toBeNull();
         expect(mocks.testBotMcpServer).not.toHaveBeenCalled();
     });
