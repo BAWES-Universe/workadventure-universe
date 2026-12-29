@@ -29,7 +29,7 @@ import { botFileLimits, MiB } from './FileLimits';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
-import { sheetPreview, zipReadingOn } from './filereading/limits';
+import { isZipType, sheetPreview, zipReadingOn, zipSizeLimits } from './filereading/limits';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
 
@@ -161,7 +161,7 @@ export class FileParser {
         }
 
         // ZIP archives: switchable on their own (BOT_ZIP_READING=off), and never read on this thread
-        if (mt === 'application/zip' || mt === 'application/x-zip-compressed' || mt === 'application/x-zip') {
+        if (isZipType(mt)) {
             if (!zipReadingOn()) {
                 return {
                     ...base,
@@ -222,7 +222,7 @@ export class FileParser {
             const buffer = await FileParser.fetchBuffer(url, limits.brickReadMb * MiB, options.signal, (arrived) => ticket?.setBytes(arrived));
             ticket.setBytes(buffer.byteLength);
             const output = await ticket.run(
-                { kind, mimeType: base.mimeType, maxChars, sheet: sheetPreview(limits), timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8) },
+                { kind, mimeType: base.mimeType, maxChars, sheet: sheetPreview(limits), timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), ...(kind === 'archive' ? { zip: zipSizeLimits() } : {}) },
                 new Uint8Array(buffer),
                 options.signal
             );
