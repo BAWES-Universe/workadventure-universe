@@ -122,6 +122,17 @@ export async function friendTurn(turn: DirectTurn, read: ReadEvent): Promise<Fri
     return { botId, ownerUuid, matrixUserId: person.matrixUserId, roomId, eventId };
 }
 
+// The marks Orbit strips from a question (`cleanReason`), and refuses one that still has them: line breaks,
+// direction and zero-width marks, tag characters and half an emoji. A real flag is kept.
+const UNSEEN =
+    /(\u{1f3f4}[\u{e0030}-\u{e0039}\u{e0061}-\u{e007a}]{2,6}\u{e007f})|[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff\ud800-\udfff\u{e0000}-\u{e007f}]/gu;
+const oneLine = (words: string) =>
+    words
+        .replace(/\s+/g, ' ')
+        .replace(UNSEEN, (_mark, flag: string | undefined) => flag ?? '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
 /** Takes this tool's call out of a reply's calls, so no other round or handler ever sees it. */
 export function takeFriendAsk(
     calls: Map<string, { name: string; arguments: string }>,
@@ -134,8 +145,8 @@ export function takeFriendAsk(
         if (asked || broken) continue;
         try {
             const args = JSON.parse(call.arguments) as { friend_name?: unknown; question?: unknown };
-            const friendName = typeof args.friend_name === 'string' ? args.friend_name.replace(/['’]s Brick$/i, '').trim() : '';
-            const question = typeof args.question === 'string' ? args.question.replace(/\s+/g, ' ').trim() : '';
+            const friendName = typeof args.friend_name === 'string' ? oneLine(args.friend_name).replace(/['’]s Brick$/i, '').trim() : '';
+            const question = typeof args.question === 'string' ? oneLine(args.question) : '';
             if (friendName && question && [...question].length <= QUESTION_MAX) asked = { friendName, question };
         } catch {
             // Half-written arguments ask nothing.

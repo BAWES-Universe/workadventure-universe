@@ -35,6 +35,8 @@ type Matrix = {
 const POLL_MS = 5_000;
 // Saving a draft may first read the person's calendar, another company's server.
 const PREPARE_MS = 30_000;
+/** Drafts written at once. Each takes a model call and may take a calendar read. */
+const DRAFTS_AT_ONCE = 3;
 
 export function orbitFor(base: string, token: string, transport = fetch): Orbit {
     const url = new URL(base);
@@ -50,7 +52,7 @@ export function orbitFor(base: string, token: string, transport = fetch): Orbit 
         });
         // Older Orbit. No new UI or warning, and normal DMs continue.
         if (response.status === 404 || response.status === 405) return null;
-        if (!response.ok) throw new Error('Orbit could not confirm the request.');
+        if (!response.ok) throw Object.assign(new Error('Orbit could not confirm the request.'), { status: response.status });
         return (await response.json()) as Receipt;
     };
 }
@@ -74,6 +76,8 @@ export class FriendAskRunner {
     private supported = false;
     /** Drafts whose save Orbit has not confirmed: a retry saves the same words and pays for no second call. */
     private readonly drafts = new Map<string, Preview>();
+    /** Drafts being written now, by ask. */
+    private readonly writing = new Map<string, Promise<void>>();
 
     constructor(
         private readonly orbit: Orbit,
@@ -102,6 +106,14 @@ export class FriendAskRunner {
                 return { ...say(''), answeredTogether: true };
             }
             if (receipt?.matches?.length) {
+                const spoken = receipt.matches.map((name) => name.normalize('NFKC').trim().toLowerCase().split(/\s+/).join(' '));
+                // The same name twice can't be told apart in words
+                if (new Set(spoken).size < spoken.length)
+                    return say(
+                        ar
+                            ? 'أكثر من صديق بهذا الاسم. اختر صديقك من صفحة البريكات.'
+                            : 'More than one friend has that name. Choose your friend on the Bricks page.'
+                    );
                 const names = receipt.matches.join(ar ? '، ' : ', ');
                 return say(
                     ar
@@ -136,18 +148,45 @@ export class FriendAskRunner {
         if (!job) return receipt?.more === true;
         if (!job.id || !job.lease || !job.botId || !job.askId || !Object.prototype.hasOwnProperty.call(fallback, job.kind)) return false;
         const attempt = { id: job.id, lease: job.lease };
-        if (job.kind === 'draft') {
-            if (!job.question) return false;
-            const preview =
-                (job.drafted ? { topic: 'general' as const, words: null } : this.drafts.get(job.askId)) ??
-                (await this.matrix.draft(job.botId, { ...job, question: job.question }));
-            this.drafts.set(job.askId, preview);
-            const result = await this.orbit({ action: 'prepare', ...attempt, ...preview });
-            this.drafts.delete(job.askId);
-            // Orbit checks the live lease, permission, key, Brick and exact calendar scope.
-            // A stale job or an approved automatic reply has no draft card to post.
-            if (result?.post !== true) return result?.post === false;
+        if (job.kind !== 'draft') return this.post(job, attempt);
+        const { question } = job;
+        if (!question) return false;
+        // Written beside the queue, so nobody else's card waits for it. One already being written, or one over
+        // the cap, stays leased and comes back when the lease ends.
+        if (!this.writing.has(job.askId) && this.writing.size < DRAFTS_AT_ONCE) {
+            const work = this.write({ ...job, question }, attempt)
+                // Orbit keeps the delivery, and another claim tries again
+                .catch(() => undefined)
+                .finally(() => this.writing.delete(job.askId));
+            this.writing.set(job.askId, work);
         }
+        return true;
+    }
+
+    /** Ends when the drafts being written now are saved or given up. A stopped process starts no more. */
+    async settled(): Promise<void> {
+        await Promise.all(this.writing.values());
+    }
+
+    private async write(job: Delivery & { question: string }, attempt: Attempt): Promise<void> {
+        const preview =
+            (job.drafted ? { topic: 'general' as const, words: null } : this.drafts.get(job.askId)) ??
+            (await this.matrix.draft(job.botId, job));
+        this.drafts.set(job.askId, preview);
+        const result = await this.orbit({ action: 'prepare', ...attempt, ...preview }).catch((error: { status?: number }) => {
+            if (error?.status !== 400) throw error;
+            // A draft Orbit can't take is never sent to it again: the person writes the answer
+            const empty: Preview = { topic: 'general', words: null };
+            this.drafts.set(job.askId, empty);
+            return this.orbit({ action: 'prepare', ...attempt, ...empty });
+        });
+        this.drafts.delete(job.askId);
+        // Orbit checks the live lease, permission, key, Brick and exact calendar scope.
+        // A stale job or an approved automatic reply has no draft card to post.
+        if (result?.post === true) await this.post(job, attempt);
+    }
+
+    private async post(job: Delivery, attempt: Attempt): Promise<boolean> {
         // Even without an address, the person can act on the saved preview under Needs you.
         // Releasing an unacknowledged notice to the lease allows delivery when a DM later opens.
         if (this.matrix.stopped()) return false;
