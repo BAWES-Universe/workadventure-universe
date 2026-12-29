@@ -101,7 +101,7 @@
             await addCopy(to.id, artifactId, version, shelfId || undefined);
             sheet = undefined;
             const open = () => showLibrary(to.id);
-            const said = receipt({ destination: "team", team: to.name, open }, wordsFor($locale));
+            const said = receipt({ destination: "team", team: to.name, open }, false, wordsFor($locale));
             done = {
                 line: shelf
                     ? fill(words.addedToShelf, {

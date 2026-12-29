@@ -1,13 +1,13 @@
 import GalleryWindow from "../Discover/GalleryWindow.svelte";
 import type { ShareResult } from "./calendar";
 
-type Listener = (result: ShareResult) => Promise<void>;
+type Listener = (result: ShareResult, creditedDate?: string) => Promise<void>;
 let onShare: Listener | undefined;
 
 // The separate gallery builders call this on an acknowledged action while Yours
-// is open.
-export function showSharingResult(result: ShareResult) {
-    return onShare?.(result);
+// is open. Only pass creditedDate for an action whose result says dayEarned.
+export function showSharingResult(result: ShareResult, creditedDate?: string) {
+    return onShare?.(result, creditedDate);
 }
 
 export function mount(panel: HTMLElement) {
@@ -19,7 +19,7 @@ export function mount(panel: HTMLElement) {
         anchor: target.firstElementChild ?? undefined,
         props: { visible: visible() },
     });
-    const listener: Listener = (result) => (visible() ? shell.shared(result) : Promise.resolve());
+    const listener: Listener = (result, date) => (visible() ? shell.shared(result, date) : Promise.resolve());
     onShare = listener;
     const watcher = new MutationObserver(() => shell.$set({ visible: visible() }));
     watcher.observe(panel, { attributes: true, attributeFilter: ["class"] });

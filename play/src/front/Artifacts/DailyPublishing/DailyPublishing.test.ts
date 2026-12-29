@@ -7,8 +7,9 @@ import { wordsFor } from "../../../i18n/dailyPublishing";
 import { locales } from "../../../i18n/i18n-util";
 import { loadLocale } from "../../../i18n/i18n-util.sync";
 import { type Personal, loadPersonal, loadTeam } from "./api";
-import { weekFor, receipt } from "./calendar";
+import { monthGrid, moveMonth, weekFor, receipt } from "./calendar";
 import { mount } from "./window";
+import { doneToday } from "./doneToday";
 import DailyPublishing from "./DailyPublishing.svelte";
 
 // The tests run Svelte's server build, where onMount does nothing: the view reloads on return from onMount.
@@ -29,6 +30,7 @@ vi.mock("../../../i18n/i18n-svelte", async () => {
 });
 const account = vi.hoisted(() => ({ signedIn: true }));
 vi.mock("../../Connection/LocalUserStore", () => ({ localUserStore: { isLogged: () => account.signedIn } }));
+vi.mock("../../Stores/CoWebsiteStore", () => ({ activeCoWebsiteStore: readable({ artifactId: "quiz" }) }));
 vi.mock("../chatArtifactsList", () => ({
     yourArtifactsList: () => readable({ artifacts: [{ id: "quiz", title: "Quiz" }] }),
 }));
@@ -43,6 +45,9 @@ const original = { date: mon, items: [quiz] };
 const improved = { date: tue, items: [{ ...quiz, version: 2, title: "Tuesday quiz" }] };
 const sara: Personal = {
     today: tue,
+    doneToday: false,
+    streak: 1,
+    points: null,
     week: weekFor(tue),
     teams: [{ id: "falcon", name: "Falcon Studio" }],
     days: [original],
@@ -70,36 +75,43 @@ describe("Sara’s week", () => {
         document.body.replaceChildren();
     });
 
-    it("shows where a share went and whether Discover has listed it yet", async () => {
+    it("distinguishes sharing, personal credit and delayed discovery, including across midnight", async () => {
         vi.mocked(loadPersonal).mockResolvedValue(sara);
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
         const open = vi.fn();
-        await shell.shared({ destination: "team", team: "Falcon Studio", open });
+        const team = { destination: "team" as const, team: "Falcon Studio", open };
+        await shell.shared(team);
         await tick();
         expect(text()).toContain("Added to Falcon Studio");
+        expect(text()).not.toContain(words.done);
         click(words.there);
         expect(open).toHaveBeenCalledOnce();
+        vi.mocked(loadPersonal).mockResolvedValue({ ...sara, doneToday: true, days: [original, improved] });
+        await shell.shared(team, tue);
+        await tick();
+        expect(text()).toContain(words.done);
+        click(words.view);
         await shell.shared({ destination: "discover", listed: false, open });
         await tick();
         expect(text()).toContain(words.checking);
         expect(text()).not.toContain(words.listed);
-        await shell.shared({ destination: "discover", listed: true, open });
+        expect(text()).toContain(words.done);
+        vi.mocked(loadPersonal).mockResolvedValue({ ...sara, today: "2026-12-16", days: [original, improved] });
+        await shell.shared({ destination: "discover", listed: true, open }, tue);
         await tick();
         expect(text()).toContain(words.listed);
-        expect(text()).not.toContain(words.checking);
+        expect(text()).not.toContain(words.done);
     });
 
-    it("opens a published day from the newest-first list and keeps the old rows when dismissed", async () => {
-        vi.mocked(loadPersonal).mockResolvedValue({ ...sara, days: [original, improved] });
+    it("opens a historical day inside the existing list and keeps the old rows when dismissed", async () => {
+        vi.mocked(loadPersonal).mockResolvedValue(sara);
         const host = document.createElement("div");
         host.className = "your-artifacts";
         host.innerHTML = '<div class="list"><section>Original project</section></div>';
         document.body.appendChild(host);
         stop = mount(host);
-        await vi.waitFor(() => expect(host.querySelectorAll(".history button")).toHaveLength(2));
-        const rows = host.querySelectorAll<HTMLButtonElement>(".history button");
-        expect(rows[0].textContent).toContain("Tuesday quiz");
-        rows[1].click();
+        await vi.waitFor(() => expect(host.querySelectorAll("button.published")).toHaveLength(1));
+        host.querySelector<HTMLButtonElement>("button.published")?.click();
         await tick();
         expect(text()).toContain(quiz.title);
         expect(host.querySelector(".daily.exclusive")).not.toBeNull();
@@ -135,7 +147,7 @@ describe("Sara’s week", () => {
             .mockResolvedValueOnce({
                 teamId: "falcon",
                 today: tue,
-                members: [{ id: "sara", name: "Sara", days: [improved] }],
+                members: [{ id: "sara", name: "Sara", days: [improved], points: null, streak: 1 }],
             })
             .mockRejectedValueOnce(new Error("removed"));
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
@@ -154,7 +166,7 @@ describe("Sara’s week", () => {
     const falcon = {
         teamId: "falcon",
         today: tue,
-        members: [{ id: "sara", name: "Sara", days: [improved] }],
+        members: [{ id: "sara", name: "Sara", days: [improved], points: null, streak: 1 }],
     };
 
     it("offers Library only to a confirmed member: not a visitor, not someone with no team, not while the answer is pending or has failed", async () => {
@@ -278,8 +290,8 @@ describe("Sara’s week", () => {
     it("keeps an unsaved note and the last view when a reload on return fails or the panel is hidden", async () => {
         vi.mocked(loadPersonal).mockResolvedValue(sara);
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
-        await vi.waitFor(() => expect(document.querySelectorAll(".history button")).toHaveLength(1));
-        document.querySelector<HTMLButtonElement>(".history button")?.click();
+        await vi.waitFor(() => expect(document.querySelectorAll("button.published")).toHaveLength(1));
+        document.querySelector<HTMLButtonElement>("button.published")?.click();
         await tick();
         const field = document.querySelector("textarea");
         if (!field) throw new Error("Missing note");
@@ -307,7 +319,7 @@ describe("Sara’s week", () => {
             vi.mocked(loadPersonal).mockResolvedValue(sara);
             shell = new DailyPublishing({ target: document.body, props: { visible: true } });
             await vi.advanceTimersByTimeAsync(0);
-            document.querySelector<HTMLButtonElement>(".history button")?.click();
+            document.querySelector<HTMLButtonElement>("button.published")?.click();
             await tick();
             const field = document.querySelector("textarea");
             if (!field) throw new Error("Missing note");
@@ -340,9 +352,33 @@ describe("Sara’s week", () => {
         }
     });
 
-    it("covers week boundaries and Arabic receipts", () => {
+    it("never announces completion from a different project or a previous award", async () => {
+        const host = document.createElement("div");
+        document.body.appendChild(host);
+        host.innerHTML = '<button data-testid="artifactShare"></button>';
+        vi.mocked(loadPersonal)
+            .mockResolvedValueOnce(sara)
+            .mockResolvedValueOnce({
+                ...sara,
+                doneToday: true,
+                days: [{ date: tue, items: [{ ...quiz, artifactId: "other" }] }],
+            });
+        stop = doneToday(host);
+        host.insertAdjacentHTML(
+            "beforeend",
+            '<div data-testid="artifactReceipt"><span class="receipt-msg">Published</span></div>'
+        );
+        await vi.waitFor(() => expect(loadPersonal).toHaveBeenCalledTimes(2));
+        expect(text()).not.toContain(words.done);
+    });
+
+    it("covers local leap days, week boundaries and Arabic receipts", () => {
+        expect(monthGrid("2024-02").pop()).toBe("2024-02-29");
+        expect(moveMonth("2026-12", 1)).toBe("2027-01");
         expect(weekFor("2027-01-01")[0]).toBe("2026-12-28");
-        expect(receipt({ destination: "team", team: "فريق", open: vi.fn() }, wordsFor("ar-SA")).line).toContain("فريق");
+        expect(receipt({ destination: "team", team: "فريق", open: vi.fn() }, false, wordsFor("ar-SA")).line).toContain(
+            "فريق"
+        );
     });
 
     it("keeps the Library tab and its work while a reload on window focus runs or fails", async () => {
@@ -350,7 +386,7 @@ describe("Sara’s week", () => {
         vi.mocked(loadTeam).mockResolvedValue({
             teamId: "falcon",
             today: tue,
-            members: [{ id: "sara", name: "Sara", days: [improved] }],
+            members: [{ id: "sara", name: "Sara", days: [improved], points: null, streak: 1 }],
         });
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
         const tabs = () => Array.from(document.querySelectorAll("nav button"), (button) => button.textContent);

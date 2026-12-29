@@ -12,7 +12,7 @@ export function dailyPublishing(row: HTMLElement) {
     // of the common file viewer path.
     const start = panel.classList.contains("your-artifacts")
         ? import("./window").then(({ mount }) => mount)
-        : import("./timeZone").then(({ sendTimeZone }) => sendTimeZone);
+        : import("./doneToday").then(({ doneToday }) => doneToday);
     void start
         .then((mount) => {
             if (!disposed) stop = mount(panel);

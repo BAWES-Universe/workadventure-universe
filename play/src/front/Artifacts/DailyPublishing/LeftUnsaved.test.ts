@@ -29,6 +29,9 @@ const quiz = { artifactId: "quiz", version: 1, title: "Quiz", kind: "app", maker
 const sara: Personal = {
     userId: "sara",
     today: "2026-12-15",
+    doneToday: false,
+    streak: 1,
+    points: null,
     week: [],
     teams: [{ id: "falcon", name: "Falcon Studio" }],
     days: [{ date: "2026-12-14", items: [quiz] }],
@@ -48,7 +51,7 @@ async function type(field: HTMLTextAreaElement, value: string) {
     await tick();
 }
 async function openDay() {
-    document.querySelector<HTMLButtonElement>(".history button")?.click();
+    document.querySelector<HTMLButtonElement>(".calendar button.published")?.click();
     await tick();
 }
 const later = () =>
@@ -84,7 +87,7 @@ describe("Leaving a day, and publishing before Yours was ever opened", () => {
         vi.mocked(loadPersonal).mockResolvedValue(sara);
         vi.mocked(loadTeam).mockRejectedValue(new Error("unused"));
         shell = new DailyPublishing({ target: document.body, props: { visible: true } });
-        await vi.waitFor(() => expect(document.querySelectorAll(".history button")).toHaveLength(1));
+        await vi.waitFor(() => expect(document.querySelectorAll(".calendar button.published")).toHaveLength(1));
         await openDay();
         click(words.pin);
         await tick();

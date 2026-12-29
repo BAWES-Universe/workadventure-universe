@@ -36,8 +36,8 @@
     let tab: "yours" | "discover" | "library" = "yours";
     let focus: { artifactId?: string; maker?: string } | undefined;
     let libraryTeam: string | undefined;
-    export function shared(result: ShareResult) {
-        return shell.shared(result);
+    export function shared(result: ShareResult, creditedDate?: string) {
+        return shell.shared(result, creditedDate);
     }
     $: if (visible && $destination) {
         focus = $destination;

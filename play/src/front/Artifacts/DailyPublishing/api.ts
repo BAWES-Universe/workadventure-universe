@@ -24,14 +24,19 @@ export interface Day {
     note?: string;
     items: Item[];
 }
+export interface Progress {
+    days: Day[];
+    streak: number;
+    points: number | null;
+}
 interface Named {
     id: string;
     name: string;
 }
-export interface Personal {
+export interface Personal extends Progress {
     userId?: string;
     today: string;
-    days: Day[];
+    doneToday: boolean;
     week: string[];
     teams: Named[];
     pins: Pin[];
@@ -39,7 +44,7 @@ export interface Personal {
 export interface Team {
     teamId: string;
     today: string;
-    members: (Named & { days: Day[] })[];
+    members: (Named & Progress)[];
 }
 
 async function ask<T>(path: string, input: object): Promise<T> {
