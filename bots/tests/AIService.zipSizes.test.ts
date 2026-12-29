@@ -42,6 +42,17 @@ describe('the ZIP sizes that come with a bot’s answer', () => {
         expect(zipSizeLimits()).toEqual({});
     });
 
+    it('ignore a reply’s answer that lands after the answer to a newer ask', async () => {
+        const service = new AIService({ setHistoryWindow: vi.fn() } as never, admin, 'http://admin.local');
+        let land!: (value: unknown) => void;
+        getBotAiCredentials.mockReturnValueOnce(new Promise((resolve) => { land = resolve; })).mockResolvedValueOnce(answer({ zipTotalBytes: 2 * MiB }));
+        const older = ask(service, 'brick-1');
+        await service.loadZipSizeLimits('brick-2');
+        land(answer({ zipTotalBytes: 100 * MiB }));
+        await older;
+        expect(zipSizeLimits()).toEqual({ maxTotalBytes: 2 * MiB });
+    });
+
     it('stay while Orbit cannot be reached', async () => {
         vi.useFakeTimers();
         const service = new AIService({ setHistoryWindow: vi.fn() } as never, admin, 'http://admin.local');
