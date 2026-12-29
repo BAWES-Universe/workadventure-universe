@@ -237,6 +237,44 @@ describe("Discover in the artifact window", () => {
         expect(open).not.toHaveBeenCalled();
     });
 
+    it.each(["en-US", "ar-SA"] as const)(
+        "sees all game templates from the Games shelf itself, not from a word search (%s)",
+        async (language) => {
+            const { setLocale } = await import("../../../i18n/i18n-svelte");
+            setLocale(language);
+            const said = discoverWords(language);
+            const name = shelves[1].label[language === "ar-SA" ? "ar" : "en"];
+            const onGames = { ...template, title: "Snake maker", shelfId: "games" };
+            const elsewhere = { ...template, subjectId: "other", listingId: "listing-3", title: `Quiet ${name} night` };
+            page.mockImplementation(({ shelf, search, format }) => ({
+                items:
+                    shelf === "picks"
+                        ? []
+                        : search
+                        ? [onGames, elsewhere]
+                        : shelf === "games" && format === "brick_template"
+                        ? [onGames]
+                        : [{ ...quiz }],
+                next: null,
+            }));
+            mount();
+            await arrived(quiz.title);
+            await click("Shelf", 1);
+            await arrived(quiz.title);
+            find(".games").click();
+            await arrived(onGames.title);
+            expect(page).toHaveBeenLastCalledWith({ shelf: "games", format: "brick_template" });
+            expect(text()).not.toContain(elsewhere.title);
+            expect(text()).toContain(said.gameTemplates);
+            // The shelf stays picked, and its chip leads back to everything on it
+            expect(find('[data-testid="discoverShelf"]', 1).getAttribute("aria-pressed")).toBe("true");
+            expect(list.querySelector(".games")).toBeNull();
+            await click("Shelf", 1);
+            await arrived(quiz.title);
+            expect(text()).not.toContain(onGames.title);
+        }
+    );
+
     it("replays keyset pages and restores the exact scroll position when returning from an open page", async () => {
         page.mockImplementation(({ shelf, after }) =>
             shelf === "picks"
