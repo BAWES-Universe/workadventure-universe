@@ -485,6 +485,9 @@ describe("Opening Orbit on one of its pages", () => {
         beforeEach(() => {
             stored = new Map([["emailInvite", waiting(TOKEN)]]);
             listeners = [];
+            // The game's token is the one stored on the device, as it is after a real join
+            mocks.getAuthToken.mockReturnValue(makeAccessTokenJwt());
+            frame.postMessage.mockClear();
             mocks.frame = frame;
             mocks.modalVisibilitySubscribe.mockReset().mockReturnValue(vi.fn());
             vi.stubGlobal("window", {
@@ -508,13 +511,23 @@ describe("Opening Orbit on one of its pages", () => {
                 listener({ data, origin: "https://admin.example.com", source: frame } as unknown as MessageEvent)
             );
         const signInPageIsThere = () => fromOrbit({ type: "orbit-auth-ready-v2", version: 2, nonce: "n".repeat(16) });
-        const pageIsThere = () => fromOrbit({ type: "orbit-bridge-ready", version: 1, capabilities: [] });
-        /** The invitations Orbit was opened on, in order. */
+        const pageIsThere = (capabilities = ["navigate", "email-invitation"]) =>
+            fromOrbit({ type: "orbit-bridge-ready", version: 1, capabilities });
+        /** The room revision the game gave Orbit's page last. */
+        const revision = () =>
+            frame.postMessage.mock.calls
+                .map((call) => call[0] as { type: string; roomRevision: string })
+                .filter((message) => message.type === "orbit-bridge-init")
+                .at(-1)?.roomRevision ?? "";
+        const lookedUp = (roomRevision = revision()) =>
+            fromOrbit({ type: "orbit-email-invitation-settled", version: 1, roomRevision });
+        /** The invitations Orbit was opened on, in order (not the times it came back on the page it was on). */
         const openedOn = () =>
             mocks.modalIframeSet.mock.calls
                 .map((call) => call[0] as { src: string } | null)
                 .filter((event) => event !== null)
-                .map((event) => new URL(event.src).hash);
+                .map((event) => new URL(event.src).hash)
+                .filter((hash) => hash !== "");
         async function join() {
             const index = await freshIndex();
             index.default.init({}, makeOptions());
@@ -527,7 +540,7 @@ describe("Opening Orbit on one of its pages", () => {
             await vi.advanceTimersByTimeAsync(3000);
         }
 
-        it("opens the one a signed-in player arrived with, once, and lets it go when Orbit has it", async () => {
+        it("opens the one a signed-in player arrived with, once, and lets it go when Orbit has looked it up", async () => {
             const index = await join();
             expect(mocks.modalIframeSet).toHaveBeenCalledTimes(1);
             const url = new URL((mocks.modalIframeSet.mock.calls[0][0] as { src: string }).src);
@@ -539,7 +552,39 @@ describe("Opening Orbit on one of its pages", () => {
 
             signInPageIsThere();
             pageIsThere();
-            await vi.advanceTimersByTimeAsync(10_000);
+            lookedUp();
+            expect(stored.has("emailInvite")).toBe(false);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`]);
+        });
+
+        it("opens it again when the connection dropped during a long lookup, until that one is done", async () => {
+            const index = await join();
+            signInPageIsThere();
+            pageIsThere();
+            const first = revision();
+            await vi.advanceTimersByTimeAsync(60_000);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`, `#t=${TOKEN}`]);
+
+            signInPageIsThere();
+            pageIsThere();
+            // The answer of the frame that is gone, or one from no visit at all
+            lookedUp(first);
+            lookedUp("");
+            expect(revision()).not.toBe(first);
+            expect(stored.has("emailInvite")).toBe(true);
+
+            lookedUp();
+            expect(stored.has("emailInvite")).toBe(false);
+            await reconnect(index);
+            expect(openedOn()).toHaveLength(2);
+        });
+
+        it("does not keep opening it in an Orbit that never says it looked it up", async () => {
+            const index = await join();
+            signInPageIsThere();
+            pageIsThere(["navigate"]);
             expect(stored.has("emailInvite")).toBe(false);
             await reconnect(index);
             expect(openedOn()).toEqual([`#t=${TOKEN}`]);
@@ -578,13 +623,17 @@ describe("Opening Orbit on one of its pages", () => {
             expect(openedOn()).toEqual([`#t=${TOKEN}`]);
         });
 
-        it("keeps it for the next time when Orbit is sent to another page before it had it", async () => {
+        it("keeps it for the next time when Orbit is sent to another page before it looked it up", async () => {
             const index = await join();
-            index.openOrbitPage("/admin/settings");
             signInPageIsThere();
             pageIsThere();
-            await vi.advanceTimersByTimeAsync(20_000);
+            index.openOrbitPage("/admin/settings");
+            expect((mocks.modalIframeSet.mock.lastCall?.[0] as { src: string }).src).toContain("settings");
+            signInPageIsThere();
+            pageIsThere();
             expect(stored.has("emailInvite")).toBe(true);
+            await reconnect(index);
+            expect(openedOn()).toEqual([`#t=${TOKEN}`, `#t=${TOKEN}`]);
         });
 
         it("leaves one opened in another tab while this one waited for the room", async () => {
@@ -599,8 +648,9 @@ describe("Opening Orbit on one of its pages", () => {
             expect(openedOn()).toEqual([`#t=${TOKEN}`]);
             signInPageIsThere();
             pageIsThere();
-            await vi.advanceTimersByTimeAsync(10_000);
+            lookedUp();
             expect(stored.get("emailInvite")).toContain(newer);
+            expect(stored.get("emailInviteOpened")).toContain(TOKEN);
         });
     });
 });
@@ -693,6 +743,7 @@ describe("The Orbit bridge", () => {
                     "history",
                     "open-artifact",
                     "open-artifacts-list",
+                    "email-invitation",
                 ],
                 view: "compact",
                 maxNameLength: 25,

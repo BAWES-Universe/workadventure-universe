@@ -17,6 +17,8 @@
  * back over exactly those (#1556).
  * From Your artifacts, Orbit asks the game to open one of yours in its window (`orbit-open-artifact`); the game's server
  * checks with Orbit that this person may open it, as when its card is tapped.
+ * And Orbit says when it has looked up the invitation from an email that the game opened it on
+ * (`orbit-email-invitation-settled`); until then the game keeps it, and opens it again after a reconnect.
  *
  * Every visit (a room join or a reconnect) gets a new room revision. Requests carry it; Orbit refuses one from another
  * revision, and the game ignores answers from another revision, so an old Orbit frame can't act after a room or
@@ -181,6 +183,19 @@ export interface OrbitHistoryMessage {
     step: number;
 }
 
+/** Said by both ends: Orbit tells the game when it has looked up an emailed invitation, and the game listens. */
+export const ORBIT_EMAIL_INVITATION_CAPABILITY = "email-invitation";
+
+/**
+ * Orbit looked up the emailed invitation the game opened it on and shows the answer (the invitation, or why it can't be
+ * opened). Not sent for a lookup that failed. It never carries the link's token.
+ */
+export interface OrbitEmailInvitationSettledMessage {
+    type: "orbit-email-invitation-settled";
+    version: typeof ORBIT_BRIDGE_VERSION;
+    roomRevision: string;
+}
+
 /** The most Orbit steps the game walks back over at once. */
 export const MAX_ORBIT_HISTORY_STEPS = 1000;
 
@@ -311,6 +326,15 @@ export function isOrbitOpenArtifactsListMessage(value: unknown): value is OrbitO
     );
 }
 
+export function isOrbitEmailInvitationSettledMessage(value: unknown): value is OrbitEmailInvitationSettledMessage {
+    return (
+        isRecord(value) &&
+        value.type === "orbit-email-invitation-settled" &&
+        value.version === ORBIT_BRIDGE_VERSION &&
+        isBoundedString(value.roomRevision, 16, 128)
+    );
+}
+
 export function isOrbitHistoryMessage(value: unknown): value is OrbitHistoryMessage {
     return (
         isRecord(value) &&
@@ -375,6 +399,7 @@ export class OrbitBridge {
                 "history",
                 "open-artifact",
                 "open-artifacts-list",
+                ORBIT_EMAIL_INVITATION_CAPABILITY,
             ],
             view: this.view,
             ...(this.maxNameLength ? { maxNameLength: this.maxNameLength } : {}),

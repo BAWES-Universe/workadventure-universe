@@ -34,9 +34,11 @@ import {
     type OrbitAuthWaitMessage,
 } from "./iframeAuth";
 import {
+    ORBIT_EMAIL_INVITATION_CAPABILITY,
     OrbitBridge,
     isOrbitBridgeAckMessage,
     isOrbitBridgeReadyMessage,
+    isOrbitEmailInvitationSettledMessage,
     isOrbitInvitePersonMessage,
     isOrbitMessagePersonMessage,
     isOrbitCheckLinksMessage,
@@ -80,12 +82,10 @@ interface OrbitResumeRequest {
 }
 let resumeRequest: OrbitResumeRequest | null = null;
 /**
- * The email invitation Orbit was opened on. It stays on the device until Orbit has it, so that a connection that drops
- * meanwhile (which tears Orbit's frame down) opens it again.
+ * The email invitation Orbit was opened on. It stays on the device until Orbit says that it looked it up, however long
+ * that takes, so that a connection that drops meanwhile (which tears Orbit's frame down) opens it again.
  */
-let handingOver: { token: string; stage: "opening" | "signing in" | "there" } | null = null;
-/** Long enough for Orbit, once its page is there, to look the invitation up. */
-const INVITATION_ANSWER_MS = 10_000;
+let handingOver: string | null = null;
 /** The options a reopening was started for: both of the module's init timers reach it, only one may go on. */
 let resumeStartedFor: ExtensionModuleOptions | null = null;
 let stopWaitingToResume: (() => void) | null = null;
@@ -286,14 +286,12 @@ function handleAdminAuthMessage(event: MessageEvent<unknown>) {
     if (isOrbitBridgeReadyMessage(event.data)) {
         clearResumeReadyWait();
         bridge?.onReady();
-        // After its sign-in page only: before, it is the page Orbit showed until now
-        if (handingOver?.stage === "signing in") {
-            const arrived = handingOver;
-            arrived.stage = "there";
-            schedulePending(() => {
-                if (handingOver === arrived) invitationHandedOver();
-            }, INVITATION_ANSWER_MS);
-        }
+        // An Orbit that never says so: let go now, or the invitation would open again after every reconnect
+        if (!event.data.capabilities.includes(ORBIT_EMAIL_INVITATION_CAPABILITY)) invitationHandedOver();
+        return;
+    }
+    if (isOrbitEmailInvitationSettledMessage(event.data)) {
+        if (bridge && event.data.roomRevision === bridge.roomRevision) invitationHandedOver();
         return;
     }
     if (isOrbitBridgeAckMessage(event.data)) {
@@ -363,7 +361,6 @@ function handleAdminAuthMessage(event: MessageEvent<unknown>) {
         return;
     }
     if (!isOrbitAuthReadyMessage(event.data)) return;
-    if (handingOver?.stage === "opening") handingOver.stage = "signing in";
     const { nonce, refresh } = event.data;
     const source = event.source;
     const origin = adminOrigin;
@@ -451,8 +448,7 @@ function openAdminModal(
     // Opened by hand (or by the game for a page): whatever was waiting to reopen Orbit is no longer wanted.
     if (source !== "resume") forgetResume();
     if (adminModalOpen && redirect === undefined) return;
-    // Sent to another page: an invitation Orbit did not have yet waits for the next time
-    if (handingOver?.stage === "there") invitationHandedOver();
+    // Sent to another page: an invitation Orbit had not looked up yet waits for the next time
     handingOver = null;
 
     const accessToken = getAccessTokenFromJwt(options.userAccessToken);
@@ -788,14 +784,14 @@ async function openEmailInvitation(options: ExtensionModuleOptions): Promise<voi
     if (!token) return;
     await whenRoomIsShown();
     // Both of the module's init timers reach this
-    if (extensionOptions !== options || !canOpenOrbit() || handingOver?.token === token) return;
+    if (extensionOptions !== options || !canOpenOrbit() || handingOver === token) return;
     openOrbitPage("/admin/invitations/email", `t=${token}`);
-    if (adminModalOpen) handingOver = { token, stage: "opening" };
+    if (adminModalOpen) handingOver = token;
 }
 
-/** Orbit has the invitation, or the player closed it: the link in the email opens it again. */
+/** Orbit looked the invitation up, or the player closed it: the link in the email opens it again. */
 function invitationHandedOver() {
-    if (handingOver) forgetEmailInvite(handingOver.token);
+    if (handingOver) forgetEmailInvite(handingOver);
     handingOver = null;
 }
 
