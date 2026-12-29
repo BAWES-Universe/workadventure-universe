@@ -172,10 +172,12 @@ describe("whose page it is, in the artifact window (game #1816)", () => {
         already.view.$destroy();
         document.body.innerHTML = "";
 
-        for (const over of [{ owner: null }, { owner: { name: "melon@example.com" } }]) {
+        // A page published before shows again the moment its link opens: nothing is offered for it either
+        const published = { version: 1, at: "2026-11-20T09:12:00.000Z" };
+        for (const over of [{ owner: null }, { owner: { name: "melon@example.com" } }, { published }]) {
             const { target, view } = await open({ openScope: "chat", published: null, nameOnLink: null, ...over });
             await share(target);
-            api.shareArtifact.mockResolvedValue(artifact({ published: null, nameOnLink: null }));
+            api.shareArtifact.mockResolvedValue(artifact({ published: null, nameOnLink: null, ...over }));
             byId(target, "artifactOpenLink")?.click();
             await settle();
             expect(api.shareArtifact).toHaveBeenLastCalledWith("d1", { openScope: "link" }, undefined);

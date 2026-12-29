@@ -1214,12 +1214,13 @@
         shareFailed = false;
         forgetCopy();
         // The first time it is shared by link from here, with the switch below in front of the owner, their name goes on
-        // the link. A link that was already open keeps showing none until they turn it on.
+        // the link. A link that was already open, or a page published before, keeps showing none until they turn it on.
         const offerName =
             (change === "link" || change === "public") &&
             now !== "link" &&
             now !== "public" &&
             opened.artifact.nameOnLink === null &&
+            !opened.artifact.published &&
             !!linkName;
         if (offerName) pendingName = true;
         const sharing = { openScope: change, ...(offerName ? { nameOnLink: true } : {}) };
