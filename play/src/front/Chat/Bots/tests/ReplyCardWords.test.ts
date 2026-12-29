@@ -16,6 +16,10 @@ describe("what a card shows is what a tap sends", () => {
         expect(shownSource({ title, source })).toBe(source);
         expect(pickWords({ title, source }, say)).toBe(`I prefer the ${title} from ${source}.`);
         expect(pickWords({ title: "Lumo" }, say)).toBe("I prefer the Lumo.");
+        // A shop named as a site goes without a preview, and opens the same address
+        expect(pickWords({ title: "Lumo", source: "Amazon.com" }, say)).toBe(
+            "I prefer the Lumo from <https://Amazon.com>."
+        );
     });
 
     it("an emoji or an Arabic name with marks goes through whole", () => {

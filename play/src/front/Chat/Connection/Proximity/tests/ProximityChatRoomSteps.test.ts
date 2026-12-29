@@ -2,6 +2,7 @@ import { Subject } from "rxjs";
 import { get, readable, writable } from "svelte/store";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ProximityChatRoom, type ProximityChatMessage } from "../ProximityChatRoom";
+import { botFeeling, forgetBotFeelings } from "../../../Bots/BotMood";
 import type { SpaceInterface, SpaceUserExtended } from "../../../../Space/SpaceInterface";
 import type { SpaceRegistryInterface } from "../../../../Space/SpaceRegistry/SpaceRegistryInterface";
 import type { RemotePlayersRepository } from "../../../../Phaser/Game/RemotePlayersRepository";
@@ -135,7 +136,10 @@ describe("ProximityChatRoom bot steps line (#1545)", () => {
         );
     });
 
-    afterEach(() => room.destroy());
+    afterEach(() => {
+        room.destroy();
+        forgetBotFeelings();
+    });
 
     const lines = () => [...room.messages].filter((message) => (message as ProximityChatMessage).steps);
     const emit = (event: ReturnType<typeof stream>) => fake.emit("spaceStreamMessage", event as unknown as PublicEvent);
@@ -168,5 +172,76 @@ describe("ProximityChatRoom bot steps line (#1545)", () => {
         const [line] = lines() as ProximityChatMessage[];
         await room.leaveSpace("bubble", true);
         expect(line.steps && get(line.steps)?.state).toBe("stopped");
+    });
+
+    describe("what the Brick's tile plays (Living Bricks)", () => {
+        const answer = (sender: string, responseId: string, mood: string, extra: Record<string, unknown> = {}) => ({
+            sender,
+            spaceStreamMessage: {
+                responseId,
+                token: "",
+                isFinal: true,
+                finalContent: "Done!",
+                mood,
+                isError: false,
+                reset: false,
+                ...extra,
+            },
+        });
+        const cue = (id: string) => get(botFeeling(id))?.cue;
+        // A line that began a long time ago reads as stopped, so these begin now
+        const fresh = (state: string, line: string, stepState: string) => ({
+            ...field(state, line, stepState),
+            startedAt: Date.now(),
+        });
+
+        it("celebrates when the answer and a finished steps line come in, in the order a live reply sends them", () => {
+            emit(stream("room_9", "s1", JSON.stringify(fresh("working", "Make a song", "done"))));
+            // The answer comes first; the line ends just after it
+            fake.emit("spaceStreamMessage", answer("room_9", "t1", "😄") as unknown as PublicEvent);
+            expect(cue("room_9")).toBeUndefined();
+            emit(stream("room_9", "s1", JSON.stringify(field("done", "Make a song", "done")), true));
+            expect(cue("room_9")).toBe("confetti");
+        });
+
+        it("looks concerned, and not playful, when a step failed", () => {
+            emit(stream("room_9", "s1", JSON.stringify(fresh("working", "Make a song", "failed"))));
+            fake.emit("spaceStreamMessage", answer("room_9", "t1", "😄") as unknown as PublicEvent);
+            emit(stream("room_9", "s1", JSON.stringify(field("done", "Make a song", "failed")), true));
+            expect(cue("room_9")).toBe("concern");
+        });
+
+        it("looks concerned when a bot's reply ends in an error, and not for a person's", () => {
+            fake.emit(
+                "spaceStreamMessage",
+                answer("room_9", "t1", "", {
+                    isError: true,
+                    errorMessage: "Oops",
+                    finalContent: "",
+                }) as unknown as PublicEvent
+            );
+            expect(cue("room_9")).toBe("concern");
+            fake.emit(
+                "spaceStreamMessage",
+                answer("room_3", "t2", "", {
+                    isError: true,
+                    errorMessage: "Oops",
+                    finalContent: "",
+                }) as unknown as PublicEvent
+            );
+            expect(get(botFeeling("room_3"))).toBeUndefined();
+        });
+
+        it("does the same for a first chunk that is already an error, with no stream before it", () => {
+            fake.emit(
+                "spaceStreamMessage",
+                answer("room_9", "t9", "", {
+                    isFinal: false,
+                    isError: true,
+                    finalContent: undefined,
+                }) as unknown as PublicEvent
+            );
+            expect(cue("room_9")).toBe("concern");
+        });
     });
 });

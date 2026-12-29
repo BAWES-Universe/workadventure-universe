@@ -844,7 +844,6 @@ describe("files sent together: what the review of the first build asked for", ()
             },
             members: writable([]),
             detachedMessages: new Map(),
-            notSentEvents: new Map(),
             hasUnreadMessages: writable(false),
             unreadNotificationCount: writable(0),
         });
