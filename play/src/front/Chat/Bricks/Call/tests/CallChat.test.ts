@@ -315,3 +315,73 @@ describe("a call that can no longer be heard or answered", () => {
         t.stop();
     });
 });
+
+describe("telling the bot who is beside the caller", () => {
+    function besideSetup(start: boolean) {
+        const emitPrivateMessage = vi.fn();
+        const users = writable(new Map<string, typeof BOT>([[ME.spaceUserId, ME]]));
+        const beside = writable(start);
+        const space = {
+            observePrivateEvent: () => new Subject<unknown>(),
+            observePublicEvent: () => new Subject<unknown>(),
+            emitPrivateMessage,
+            usersStore: users,
+        } as unknown as CallChatSpace;
+        const stop = carryCall({
+            botId: "b1",
+            space,
+            room: { id: "!dm", messages: writable([]), sendSpoken: vi.fn() } as unknown as CallRoom,
+            store: createCallStore(() => 0),
+            stopSpeaking: writable<(() => void) | undefined>(undefined),
+            feeling: writable<BotFeeling | undefined>(undefined),
+            beside,
+            now: () => 0,
+        });
+        const join = (bot = BOT) =>
+            users.set(
+                new Map([
+                    [ME.spaceUserId, ME],
+                    [bot.spaceUserId, bot],
+                ])
+            );
+        const leave = () => users.set(new Map([[ME.spaceUserId, ME]]));
+        const told = () =>
+            emitPrivateMessage.mock.calls.map(([message, to]) => [
+                message.$case,
+                message.callerBeside.alone,
+                to as string,
+            ]);
+        return { beside, join, leave, told, stop };
+    }
+
+    it("tells its bot as it connects, and again on every change", () => {
+        const t = besideSetup(false);
+        expect(t.told()).toEqual([]);
+        t.join();
+        expect(t.told()).toEqual([["callerBeside", true, "call_abc"]]);
+        t.beside.set(true);
+        t.beside.set(true);
+        t.join();
+        t.beside.set(false);
+        expect(t.told()).toEqual([
+            ["callerBeside", true, "call_abc"],
+            ["callerBeside", false, "call_abc"],
+            ["callerBeside", true, "call_abc"],
+        ]);
+        t.stop();
+    });
+
+    it("says it again to a bot that left and came back, and nothing once the call is over", () => {
+        const t = besideSetup(true);
+        t.join();
+        t.leave();
+        t.join();
+        t.stop();
+        t.beside.set(false);
+        t.join({ ...BOT, spaceUserId: "call_new" });
+        expect(t.told()).toEqual([
+            ["callerBeside", false, "call_abc"],
+            ["callerBeside", false, "call_abc"],
+        ]);
+    });
+});

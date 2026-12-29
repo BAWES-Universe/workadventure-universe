@@ -22,6 +22,8 @@ export interface CallChatDeps {
     store: Pick<typeof botCallStore, "subscribe" | "send">;
     stopSpeaking: Writable<(() => void) | undefined>;
     feeling: Writable<BotFeeling | undefined>;
+    /** Whether someone may be beside the person, as their game sees it. Left out, the bot is told nothing. */
+    beside?: Readable<boolean>;
     now(): number;
     /** How often a card's time running out is looked for. */
     tickMs?: number;
@@ -89,6 +91,8 @@ function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[
  *   - the bar says what the bot is busy with from that chat's steps line, and that it waits for an OK from its card;
  *   - Stop speaking stops the reply being said;
  *   - on hold the bot is told to stop listening and speaking, and to start again on Resume;
+ *   - the bot is told whether someone is beside the person, as it connects and on every change (a spoken yes does not
+ *     send while someone is);
  *   - the call ends, with the bar's "unavailable" line, when the bot's voice stops (paused, refused, its replies used up),
  *     and when the chat is no longer the two of them alone, so nothing said is written where others read it.
  * Only this person's own bot is listened to. Answers with what stops it all.
@@ -103,6 +107,22 @@ export function carryCall(deps: CallChatDeps): () => void {
         if (!to) return;
         space.emitPrivateMessage({ $case: "voiceModeChoice", voiceModeChoice: { mode, listen: "", stopSpeaking } }, to);
     };
+
+    let beside: boolean | undefined;
+    let toldBeside = "";
+    const tellBeside = (): void => {
+        const to = botSpaceUserId();
+        // A bot that left and came back is told again
+        if (!to) toldBeside = "";
+        if (!to || beside === undefined || toldBeside === `${to} ${beside}`) return;
+        toldBeside = `${to} ${beside}`;
+        space.emitPrivateMessage({ $case: "callerBeside", callerBeside: { alone: !beside } }, to);
+    };
+    const stopBotListed = deps.beside ? space.usersStore.subscribe(() => tellBeside()) : undefined;
+    const stopBeside = deps.beside?.subscribe((now) => {
+        beside = now;
+        tellBeside();
+    });
 
     let held = false;
     let over = false;
@@ -256,6 +276,8 @@ export function carryCall(deps: CallChatDeps): () => void {
         statuses.unsubscribe();
         clearTimeout(gone);
         replies.unsubscribe();
+        stopBeside?.();
+        stopBotListed?.();
         stopMessages?.();
         stopClosed();
         stopCall();

@@ -202,6 +202,27 @@ describe("eventProcessorInit", () => {
             ).toThrow("A voice mode can only be sent to a bot");
         });
     });
+    describe("callerBeside", () => {
+        const said = { $case: "callerBeside" as const, callerBeside: { alone: true } };
+        const caller = spaceUser("room_7", [], undefined, "u-7");
+        const bot = spaceUser("call_1", ["bot"], undefined, "bot-b-1");
+
+        it("passes on what a caller's game says to their bot", () => {
+            expect(eventProcessor.processPrivateEvent(said, caller, bot)).toEqual(said);
+        });
+
+        it("refuses it sent to a player", () => {
+            expect(() =>
+                eventProcessor.processPrivateEvent(said, caller, spaceUser("room_9", ["member"], undefined, "u-9"))
+            ).toThrow("Who is beside a caller can only be sent to a bot");
+        });
+
+        it("refuses it from a bot", () => {
+            expect(() => eventProcessor.processPrivateEvent(said, bot, bot)).toThrow(
+                "Only a person can say who is beside them"
+            );
+        });
+    });
     describe("botAsk", () => {
         const card = {
             $case: "botAsk" as const,

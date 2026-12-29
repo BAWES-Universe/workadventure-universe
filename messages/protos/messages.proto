@@ -1551,7 +1551,18 @@ message PrivateSpaceEvent {
     VoiceHeldMessage voiceHeld = 40;
     // A bot's typing dots for one person alone: it is thinking about something only they are answered. Only a bot may send it
     SpaceIsTyping spaceIsTyping = 41;
+    // What the caller's game says about who is beside them, to the bot they are on a call with and nobody else
+    CallerBesideMessage callerBeside = 42;
   }
+}
+
+/**
+ * Who is beside a person on a call with a bot, as their own game sees it (most callers are seen by no bot). A spoken yes
+ * does not send while someone may be beside them. Sent as the call connects and again on every change.
+ */
+message CallerBesideMessage {
+  // True only when their game knows of nobody beside them. Left out, they are not said to be alone.
+  bool alone = 1;
 }
 
 /**

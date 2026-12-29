@@ -227,3 +227,18 @@ eventProcessor.registerPrivateEventProcessor("botAskAnswer", (event, _sender, re
     }
     return event;
 });
+
+// Who is beside a person on a call, as their game sees it, goes from that person to their bot and to nobody else.
+eventProcessor.registerPrivateEventProcessor("callerBeside", (event, sender, receiver) => {
+    if (event.$case !== "callerBeside") {
+        throw new Error("Invalid event type");
+    }
+    if (!sender || sender.tags.includes("bot") || (sender.uuid ?? "").startsWith("bot-")) {
+        throw new Error("Only a person can say who is beside them");
+    }
+    const uuid = receiver?.uuid ?? "";
+    if (!receiver || !(receiver.tags.includes("bot") || uuid.startsWith("bot-"))) {
+        throw new Error("Who is beside a caller can only be sent to a bot");
+    }
+    return event;
+});

@@ -3651,6 +3651,43 @@ export class BotClient {
     }
 
     /**
+     * What each call's caller says, through their game, about who is beside them. `until`: when someone last stopped being.
+     * `from`: their id in the space, so what an earlier connection of theirs said is not taken for this one.
+     */
+    private readonly besideCallers = new Map<string, { from: string; beside: boolean; until?: number }>();
+
+    /**
+     * Who is beside the caller, as their game says it. Taken only as a statement about the sender's own call: this bot is
+     * in that call, the event is to it, and the sender the game server set is the person the call is for.
+     */
+    private noteCallerBeside(message: any): void {
+        if (message?.$case !== 'privateEvent') return;
+        const event = message.privateEvent as PrivateEventPusherToFront;
+        const inner = event.spaceEvent?.event;
+        if (inner?.$case !== 'callerBeside' || !this.config.callOnly) return;
+        const call = this.ownCall(event.spaceName);
+        const me = this.spaces.get(event.spaceName);
+        const sender = event.sender;
+        if (!call || !me || event.receiverUserId !== me || !sender?.spaceUserId || sender.uuid !== call.callerUuid || isBotSpaceUser(sender)) return;
+        const before = this.besideCallers.get(event.spaceName);
+        const same = before?.from === sender.spaceUserId ? before : undefined;
+        const beside = !inner.callerBeside.alone;
+        const until = same?.beside && !beside ? Date.now() : same?.until;
+        this.besideCallers.set(event.spaceName, { from: sender.spaceUserId, beside, ...(until !== undefined ? { until } : {}) });
+    }
+
+    /**
+     * Whether this call's caller has someone beside them, by their own game: now, or at some moment since `since` (when the
+     * words being judged began, so someone who stepped away right after still counts). Undefined when their game has said
+     * nothing (an older game page).
+     */
+    callerBeside(spaceName: string, since?: number): boolean | undefined {
+        const said = this.besideCallers.get(spaceName);
+        if (!said || said.from !== this.callerIds.get(spaceName)) return undefined;
+        return said.beside || (since !== undefined && said.until !== undefined && said.until >= since);
+    }
+
+    /**
      * Whether this call's voice heard the caller say exactly these words, as that stretch of speech. Answers true once for
      * each stretch: it is how a line in their direct messages is known to have been said in the call.
      */
@@ -3766,6 +3803,7 @@ export class BotClient {
         }
         this.spaces.delete(spaceName);
         this.callerIds.delete(spaceName);
+        this.besideCallers.delete(spaceName);
         this.disconnect();
     }
 
@@ -4035,11 +4073,15 @@ export class BotClient {
                     if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                         console.log(`[Bot ${this.config.botId}] 📦 Batch message with ${msg.batchMessage.payload.length} sub-messages`);
                     }
+                    // What a caller's game says of who is beside them is taken as it arrives, so it keeps its order: behind a
+                    // sub-message that waits on something, an older word could overtake a newer one
+                    for (const subMessage of msg.batchMessage.payload) this.noteCallerBeside(subMessage.message);
                     for (const subMessage of msg.batchMessage.payload) {
                         await this.handleSubMessage(subMessage.message);
                     }
                     break;
                 default:
+                    this.noteCallerBeside(msg);
                     await this.handleSubMessage(msg);
             }
         } catch (error) {

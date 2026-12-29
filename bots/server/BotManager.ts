@@ -1297,12 +1297,14 @@ export class BotManager {
     }
 
     /**
-     * Whether this account may have someone else there: a bot sees them with others, or no bot sees them at all. Only a bot
-     * that sees them with nobody says they are alone.
+     * Whether this account may have someone else there, for words said in `call`. Yes when any bot sees them with others, or
+     * their game says someone is beside them (at any moment since `since`, when the words began). No when their game says
+     * nobody is, or a bot sees them alone. With neither (an older game page, seen by no bot), yes.
      */
-    callerInCompany(account: string): boolean {
+    callerInCompany(account: string, call?: { client: BotClient; spaceName: string }, since?: number): boolean {
         const bots = [...this.bots.values()];
-        return bots.some((bot) => bot.client.seesInCompany(account)) || !bots.some((bot) => bot.client.seesAlone(account));
+        if (bots.some((bot) => bot.client.seesInCompany(account))) return true;
+        return call?.client.callerBeside(call.spaceName, since) ?? !bots.some((bot) => bot.client.seesAlone(account));
     }
 
     /** The live call this account has with this bot, if any. */

@@ -79,11 +79,12 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
         // The new job card their line leaves to a tap: sent again after its answer
         let offeredAgain: DmReply['newJob'];
         if (spoken && !hooks.note && asks && hooks.roomId) {
+            const startedAt = call.client.spokenStartInCall?.(call.spaceName, spoken.turnId);
             const verdict = await asks.spokenAnswer(botId, hooks.roomId, person, spoken.words, {
-                startedAt: call.client.spokenStartInCall?.(call.spaceName, spoken.turnId),
+                startedAt,
                 ...call.client.spokenSpeechInCall?.(call.spaceName, spoken.turnId),
                 // Someone walked up to the caller and the call goes on: their yes to a friend must not send
-                ...(calls.callerInCompany?.(person.uuid) ? { company: true } : {}),
+                ...(calls.callerInCompany?.(person.uuid, call, startedAt) ? { company: true } : {}),
             });
             if (verdict === 'yes') return { text: '', media: [], answeredTogether: true };
             if (typeof verdict === 'object') {

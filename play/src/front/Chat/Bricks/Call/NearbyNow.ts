@@ -1,4 +1,5 @@
 import { derived, type Readable } from "svelte/store";
+import { AvailabilityStatus } from "@workadventure/messages";
 import { gameSceneStore } from "../../../Stores/GameSceneStore";
 import type { NearbyKind } from "./CallRuntime";
 import type { Nearby } from "./WalkUpTracker";
@@ -6,9 +7,32 @@ import type { Nearby } from "./WalkUpTracker";
 export interface NearbyNow {
     kind: NearbyKind;
     people: readonly Nearby[];
+    /** Set while the game can't tell who is here: no nearby chat to look at, or a bubble whose members are not listed yet. */
+    unsure?: boolean;
 }
 
-const nobody: NearbyNow = { kind: "none", people: [] };
+const nobody: NearbyNow = { kind: "none", people: [], unsure: true };
+
+/** Statuses of a person in a meeting or on a stage, where who else hears them is not known. */
+const IN_A_MEETING: ReadonlySet<AvailabilityStatus> = new Set([
+    AvailabilityStatus.JITSI,
+    AvailabilityStatus.BBB,
+    AvailabilityStatus.SPEAKER,
+    AvailabilityStatus.LIVEKIT,
+    AvailabilityStatus.LISTENER,
+]);
+
+/**
+ * Whether someone may be beside the person, as far as their own game knows: people in their bubble, a meeting or a
+ * stage (their status says so for a meeting that is no space of the game's), or a game that can't tell yet. What a call
+ * tells the bot, so a spoken yes sends only when nobody is there.
+ */
+export const someoneBeside = (now: NearbyNow, status: AvailabilityStatus): boolean =>
+    !!now.unsure ||
+    now.kind === "meeting" ||
+    now.kind === "stream" ||
+    now.people.length > 0 ||
+    IN_A_MEETING.has(status);
 
 /** The shape of the game's nearby chat that matters here (the real room is passed in from the game scene). */
 export interface NearbyRoomLike {
@@ -43,6 +67,8 @@ export function nearbyNowOf(room: NearbyRoomLike, me?: () => MyAccount | undefin
                 name: participant.name.trim() || participant.id,
                 uuid: participant.uuid,
             })),
+        // A bubble always has someone else in it: an empty list is one not filled yet
+        ...(kind === "bubble" && participants.length === 0 ? { unsure: true } : {}),
     }));
 }
 
