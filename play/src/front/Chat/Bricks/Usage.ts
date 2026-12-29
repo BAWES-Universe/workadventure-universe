@@ -200,6 +200,8 @@ export interface GoalUsage {
         /** With `needs_go_on`: that account's name, and what "Go on" sends back */
         goOn?: WaitsForWord;
     }[];
+    /** How many more wait past the ones in `waiting`. */
+    moreWaiting: number;
     ownKeyBricks: { id: string; name: string }[];
     /** Runs of this window that are not in `runs`, and their steps */
     moreRuns: { runs: number; steps: number };
@@ -568,6 +570,7 @@ function parseGoals(value: unknown): GoalUsage | null {
         waiting,
         ownKeyBricks,
         runs,
+        moreWaiting: whole(value.moreWaiting),
     };
 }
 

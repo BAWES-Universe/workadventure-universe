@@ -1637,6 +1637,12 @@ describe("the Usage page (#1999)", () => {
         expect(text()).not.toContain("Model calls use the API account behind this key");
     });
 
+    it("counts the waiting tasks past the ones Orbit listed", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ moreWaiting: 3 }));
+        await open();
+        expect(byId("usageWaiting")?.textContent).toContain("3 more are waiting");
+    });
+
     it("sends Go on for that account and reads the usage again", async () => {
         game.getMyUsage.mockResolvedValue(forWord());
         game.tapBrickItem.mockResolvedValue({});

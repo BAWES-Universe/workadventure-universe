@@ -110,8 +110,8 @@
         {#if problem?.itemId === first.itemId}
             <div class="wm" role="status">{problem.words}</div>
         {/if}
-        {#if goals.waiting.length > 1}
-            <div class="wm">{text.moreWaiting({ count: goals.waiting.length - 1 })}</div>
+        {#if goals.waiting.length > 1 || goals.moreWaiting > 0}
+            <div class="wm">{text.moreWaiting({ count: goals.waiting.length - 1 + goals.moreWaiting })}</div>
         {/if}
     </div>
     {#if !first.goOn}
