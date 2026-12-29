@@ -17,6 +17,7 @@
         ringStore,
     } from "../../Stores/RingStore";
     import PersonActionButton from "./PersonActionButton.svelte";
+    import CallDoor from "../../Calls/CallDoor.svelte";
     import FriendAvatar from "./FriendAvatar.svelte";
     import FriendMenuButton from "./FriendMenuButton.svelte";
     import type { PlacedFriend } from "./Friends";
@@ -229,6 +230,7 @@
                     <IconMessage font-size="20" />
                 </PersonActionButton>
             {/if}
+            <CallDoor row target={friend.uuid} name={friend.name} />
             <FriendMenuButton
                 label={$LL.chat.userList.moreActions({ userName: friend.name })}
                 testId={`friend-more-${friend.name}`}
