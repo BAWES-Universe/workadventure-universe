@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onMount } from "svelte";
     import { locale } from "../../../../i18n/i18n-svelte";
     import { openDirectChatRoom } from "../../Utils";
     import { bricksPageOpenStore } from "../../Stores/ChatStore";
@@ -6,7 +7,7 @@
     import BrickPicture from "../BrickPicture.svelte";
     import Pair from "./Pair.svelte";
     import { resolve, canRemember, sendShown, type Pointer, type Command, type Dialog } from "./FriendAsk";
-    import { friendInbox, act } from "./FriendInbox";
+    import { friendInbox, friendNews, act } from "./FriendInbox";
     import { direction, words } from "./words";
     import { openFriendSheet } from "./OpenFriendSheet";
     import "./friends.css";
@@ -20,6 +21,8 @@
     let failed = false;
     let choice = "";
     let edit: { digest: string; value: string } | undefined;
+    // A new notice means the question moved on: don't wait for the next minute
+    onMount(() => friendNews());
     $: w = words($locale);
     $: data = $friendInbox.data;
     $: source = botIdFromChatId(sender);

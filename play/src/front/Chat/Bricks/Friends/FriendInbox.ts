@@ -4,19 +4,27 @@ import { userIsConnected } from "../../../Stores/MenuStore";
 import { runFriendAction } from "../../Components/UserList/FriendActions";
 import { overview, type Command, type Overview } from "./FriendAsk";
 
-// The default interval for a person deciding on another device, https://www.rfc-editor.org/rfc/rfc8628#section-3.5
-const POLL_MS = 5000;
+// One quick follow-up after something changed, at the default interval for a person deciding on another device
+// (https://www.rfc-editor.org/rfc/rfc8628#section-3.5), then once a minute as GitHub's Events API is checked
+// (https://docs.github.com/en/rest/activity/events), and at once on return.
+const QUICK_MS = 5000;
+const POLL_MS = 60_000;
 
 type View = { data?: Overview; offline?: boolean };
 let reload: () => Promise<void> = () => Promise.resolve();
 let account = 0;
+
+/** Something just changed, such as a new notice in a chat: read at once. Several at the same moment read once. */
+export let friendNews: () => void = () => {};
 
 /** One reader shared by every visible card and sheet. A missing second route means Orbit is still upgrading. */
 export const friendInbox = readable<View>({}, (set) => {
     let epoch = 0;
     let current: Overview | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let quick = true;
     const clear = () => {
+        quick = true;
         account++;
         epoch++;
         clearTimeout(timer);
@@ -44,13 +52,28 @@ export const friendInbox = readable<View>({}, (set) => {
                 set({ data: current, offline: true });
             }
         } finally {
-            if (turn === epoch) timer = setTimeout(() => void read(), POLL_MS);
+            if (turn === epoch) schedule();
         }
     };
-    reload = read;
+    const schedule = () => {
+        timer = setTimeout(() => void read(), quick ? QUICK_MS : POLL_MS);
+        quick = false;
+    };
+    const changed = () => {
+        quick = true;
+        return read();
+    };
+    reload = changed;
+    friendNews = () => {
+        // Before the first answer, the first read is already on its way
+        if (!current) return;
+        quick = true;
+        clearTimeout(timer);
+        timer = setTimeout(() => void read(), 0);
+    };
     const leave = botApiService.onIdentityChange(clear);
     const initialized = botApiService.onInitialize(() => void read());
-    const visibility = () => void read();
+    const visibility = () => void changed();
     document.addEventListener("visibilitychange", visibility);
     const connected = userIsConnected.subscribe((now) => {
         if (!now) clear();
@@ -63,6 +86,7 @@ export const friendInbox = readable<View>({}, (set) => {
         connected();
         clear();
         reload = () => Promise.resolve();
+        friendNews = () => {};
     };
 });
 
