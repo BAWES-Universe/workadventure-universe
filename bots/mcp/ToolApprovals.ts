@@ -17,7 +17,7 @@
  * is shown again as a new notice instead of being edited.
  */
 import { isMailTool } from '../server/BrickAppAnswer';
-import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
+import { askEdit, askNotice, buildAsk, LABEL_MAX, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
@@ -633,7 +633,7 @@ export class ToolApprovals {
                 heading: 'changesThings',
                 toolFingerprint: 'reopen',
                 policyRevision: 1,
-                arguments: { appName: reopen.appName, place: reopen.place, actions: reopen.actions },
+                arguments: { appName: reopen.appName, place: reopen.place, actions: reopen.actions.slice(0, REOPEN_CARD_MAX) },
                 rememberScope: null,
             });
             if (!created) {
@@ -1492,23 +1492,30 @@ const REOPEN_KEY = 'reopen:';
 const isReopen = (action: SavedAction) => action.toolName === REOPEN_TOOL && action.conversationKey.startsWith(REOPEN_KEY);
 type ReopenShown = { appName: string; place: string; actions: ReopenAction[] };
 
+/**
+ * The most actions one card can name, after its first line (Orbit hands out no more, and refuses more). One tap opens only
+ * what its card names, so what is saved with a card is what its lines are made from.
+ */
+const REOPEN_CARD_MAX = CARD_LINES_MAX - 1;
+
 /** The card as it is made from what was saved, so it reads the same after a restart. */
 function reopenFacts(action: SavedAction, now: number): CardFacts {
     const { appName, place, actions } = action.arguments as ReopenShown;
     const one = actions.length === 1;
-    const shown = actions.slice(0, actions.length > CARD_LINES_MAX - 1 ? CARD_LINES_MAX - 2 : CARD_LINES_MAX - 1);
     return {
         action,
         title: `${appName} changed ${one ? 'an action' : `${actions.length} actions`}`,
         lines: [
             { text: `People in ${place} can't use ${one ? 'it' : 'them'} until you open ${one ? 'it' : 'them'} again` },
-            ...shown.map((changed) => ({ label: changed.title, text: changed.line })),
-            ...(shown.length < actions.length ? [{ text: `And ${actions.length - shown.length} more` }] : []),
+            // A name too long for a line's label goes into its text, so the game never cuts it short
+            ...actions.map((changed) => (changed.title.length > LABEL_MAX ? { text: `${changed.title}: ${changed.line}` } : { label: changed.title, text: changed.line })),
         ],
         buttons: { approve: one ? 'Open it again' : 'Open them again', decline: 'Not now' },
         offer: null,
         notReviewed: false,
         waitMinutes: Math.max(1, Math.round((Date.parse(action.reviewExpiresAt) - now) / 60_000)),
+        // Every name is in view before the button: folded, the game shows three lines
+        unfolded: true,
     };
 }
 

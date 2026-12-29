@@ -413,6 +413,26 @@ describe('an App that changed actions visitors used', () => {
         expect(s.orbit.created[0]).toMatchObject({ toolName: 'universe.reopen', conversationKey: 'reopen:grant-1', requesterKey: OWNER.uuid, arguments: { actions: REOPEN.actions } });
     });
 
+    // One tap opens what the card names and nothing else, so what is saved with a card is what its lines are made from
+    it.each([18, 19, 40])('names every action its tap would open, with %i owed', async (count) => {
+        const actions = Array.from({ length: count }, (_, i) => ({ ...REOPEN.actions[0], id: `t${i}`, title: `Publish song ${i}` }));
+        const s = setup(ALLOWED, { orbit: orbitWith() });
+        await s.approvals.askToReopen('b1', 'grant-1', { ...REOPEN, actions });
+        const onCard = actions.slice(0, 19);
+        const card = field(s.sent[0].content);
+        expect(s.orbit.created[0].arguments.actions).toEqual(onCard);
+        expect(card.lines.slice(1).map((line) => line.label)).toEqual(onCard.map((action) => action.title));
+        expect(card.title).toBe(`Dune Music changed ${onCard.length} actions`);
+        expect(card.unfolded).toBe(true);
+    });
+
+    it('keeps a name too long for a line\'s label whole', async () => {
+        const title = `Publish a song ${'to every place you have '.repeat(4)}`;
+        const s = setup(ALLOWED, { orbit: orbitWith() });
+        await s.approvals.askToReopen('b1', 'grant-1', { ...REOPEN, actions: [{ ...REOPEN.actions[0], title }] });
+        expect(field(s.sent[0].content).lines[1]).toEqual({ text: `${title}: Now also asks for: Your page link` });
+    });
+
     it('opens what the card showed on their tap, also after a restart, and runs no tool', async () => {
         const orbit = orbitWith({ reopen: vi.fn(async () => ({ opened: 1, stayed: 0 })) }) as ReturnType<typeof orbitWith> & { reopen: (bot: string, id: string) => Promise<{ opened: number; stayed: number }> };
         await setup(ALLOWED, { orbit }).approvals.askToReopen('b1', 'grant-1', REOPEN);
