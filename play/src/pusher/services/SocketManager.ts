@@ -80,6 +80,7 @@ import type { UpgradeFailedData } from "../controllers/IoSocketController";
 import { eventProcessor } from "../models/eventProcessorInit";
 import { forgetSpeakInvitation, setMegaphoneSettings } from "../models/MegaphoneRights";
 import { onlyForOfBotsOnly } from "../models/SpaceToFrontDispatcher";
+import { withProvenUploads } from "../models/UploadProof";
 import { areaSpacesToLeave } from "./AreaSpaceEviction";
 import { emitInBatch } from "./IoSocketHelpers";
 import { probeEmbeddableWebsite } from "./EmbeddableWebsiteProbe";
@@ -1570,6 +1571,7 @@ export class SocketManager implements ZoneEventListener {
                     })),
                     blocked: list.blocked.map((person) => ({ uuid: person.uuid, name: person.name ?? "" })),
                     requestBlocked: list.requestBlocked ?? [],
+                    readAt: list.readAt,
                 },
             };
         } catch (e) {
@@ -1584,7 +1586,9 @@ export class SocketManager implements ZoneEventListener {
         if (refused) {
             return refused;
         }
-        const { action, targetUuid } = query;
+        const { action, targetUuid, chosenAgo, device, seq, seen } = query;
+        // Orbit orders the choices of one person's devices by this server's clock
+        const chosenAt = chosenAgo === undefined ? undefined : Math.max(0, Date.now() - chosenAgo);
         const everydayBlock = action === "block_requests" || action === "unblock_requests";
         if (!(everydayBlock ? this.requestBlockLimiter : this.friendActionLimiter).take(client)) {
             return { $case: "error", error: { message: "rate_limited" } };
@@ -1594,7 +1598,11 @@ export class SocketManager implements ZoneEventListener {
         }
         const userUuid = client.getUserData().userUuid;
         try {
-            const relationship = await friendsService.act(userUuid, targetUuid, action);
+            const relationship = await friendsService.act(userUuid, targetUuid, action, chosenAt, {
+                device,
+                seq,
+                seen,
+            });
             if (action === "remove" || action === "block") {
                 this.friendsPresence.unlink(userUuid, targetUuid);
             }
@@ -2027,14 +2035,19 @@ export class SocketManager implements ZoneEventListener {
         }
 
         // Only a bot may say that an event is for one person alone (#1993): the sending socket's own tags and uuid are the identity the pusher
-        // trusts, so from anyone else that field is cleared before the event goes on
+        // trusts, so from anyone else that field is cleared before the event goes on. A message's upload receipts are checked against the sender
+        // and stop here
         const spaceEvent = publicEvent.spaceEvent?.event
             ? {
                   ...publicEvent.spaceEvent,
-                  event: onlyForOfBotsOnly(publicEvent.spaceEvent.event, {
-                      tags: socketData.tags,
-                      uuid: socketData.userUuid,
-                  }),
+                  event: withProvenUploads(
+                      onlyForOfBotsOnly(publicEvent.spaceEvent.event, {
+                          tags: socketData.tags,
+                          uuid: socketData.userUuid,
+                      }),
+                      socketData.userIdentifier,
+                      SECRET_KEY
+                  ),
               }
             : publicEvent.spaceEvent;
 

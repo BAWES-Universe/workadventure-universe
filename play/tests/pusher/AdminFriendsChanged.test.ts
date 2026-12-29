@@ -6,6 +6,14 @@ vi.mock("../../src/pusher/services/SocketManager", () => ({ socketManager }));
 vi.mock("../../src/pusher/services/ApiClientRepository", () => ({ apiClientRepository: {} }));
 vi.mock("../../src/pusher/services/QueryValidator", () => ({ validatePostQuery: vi.fn() }));
 vi.mock("../../src/pusher/services/RoomDetails", () => ({ toRoomDetails: vi.fn() }));
+vi.mock("../../src/pusher/services/MatrixProvider", () => ({ matrixProvider: {} }));
+vi.mock("../../src/pusher/enums/EnvironmentVariable", () => ({
+    FRONT_URL: "",
+    MATRIX_API_URI: "",
+    MATRIX_DOMAIN: "",
+    PUSHER_URL: "",
+    UPLOADER_URL: "",
+}));
 vi.mock("../../src/pusher/middlewares/AdminToken", () => ({ adminToken: vi.fn() }));
 vi.mock("../../src/pusher/controllers/BaseHttpController", () => ({
     BaseHttpController: class {

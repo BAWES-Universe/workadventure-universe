@@ -2267,7 +2267,10 @@ export class GameScene extends DirtyScene {
                     })
                     .then((chatConnection) => {
                         this._chatConnection = chatConnection;
-                        ensureRequestBlockSync().watchChatBlocks(chatConnection.ignoredUsers);
+                        ensureRequestBlockSync().watchChatBlocks(
+                            chatConnection.ignoredUsers,
+                            () => get(chatConnection.connectionStatus) === "ONLINE"
+                        );
                         const connection = this.connection;
                         const allUserSpace = this.allUserSpace;
 
@@ -4369,6 +4372,7 @@ export class GameScene extends DirtyScene {
         if (player === undefined) {
             console.error("Cannot find user with id ", userId);
         } else {
+            this.activatablesManager.removeActivatableObject(player);
             player.destroy();
 
             if (player.companion) {

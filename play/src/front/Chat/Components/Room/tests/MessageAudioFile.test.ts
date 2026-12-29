@@ -202,6 +202,13 @@ describe("an audio file in chat", () => {
         expect((holder.querySelector(".voice-play") as HTMLButtonElement).disabled).toBe(true);
     });
 
+    it("says under a note that it was not heard well, apart from one it could not listen to", async () => {
+        const note = { isVoice: true, voiceDuration: 4 };
+        const unclear = await show("Voice message", { ...note, transcript: { state: "failed", unclear: true } });
+        expect(unclear.querySelector("[data-testid=voiceTranscriptUnclear]")).not.toBeNull();
+        expect(unclear.querySelector("[data-testid=voiceTranscriptFailed]")).toBeNull();
+    });
+
     it("opens in the player from where the card was, and the card stops", async () => {
         vi.mocked(openSongInPlayer).mockClear();
         const holder = await show("Desert Drive.mp3", {}, "$song");

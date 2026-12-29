@@ -9,7 +9,7 @@ import axios, { type AxiosResponse } from 'axios';
 import { reasonOf } from './redactAxiosErrors';
 import { reviewAnswerOf, type ReviewAnswer } from '../ai/FileReviewTypes';
 import * as Sentry from '@sentry/node';
-import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from '../memory/ForgetNotice';
+import { parseForgetNotice, parseItemForgets, type ForgetsHeard, type ItemForgetHandler, type MemoryForgetHandler } from '../memory/ForgetNotice';
 import { SOMEONE_UNKNOWN } from '../memory/Heard';
 import type { WokaList } from '../matrix/wokaPicture';
 import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, VoiceLimits } from '../voice/VoiceSettings';
@@ -20,6 +20,8 @@ import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice,
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
 import type { AskToMeetAnswer, FoundPerson, PeopleFound } from '../ai/PeopleTools';
+import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
+import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
 // Optional Sentry integration (uncomment if @sentry/node is installed)
 // import * as Sentry from '@sentry/node';
@@ -246,6 +248,8 @@ export interface BotFileAdd {
      * keeps them with the person: a reply other people read uses the file only when all of them were there.
      */
     others?: string[];
+    /** The stored file is known to be theirs (ChatFileKeeper): only then may Orbit have it removed with the row. */
+    uploadProven?: boolean;
 }
 
 /** A file in the bot's list as Orbit answers it. */
@@ -1088,6 +1092,7 @@ export class AdminApiService {
     // "Not found" answers in a row (30 seconds apart) before a bot is taken as deleted
     private readonly BOT_GONE_AFTER = 3;
     private forgetHandler: MemoryForgetHandler | null = null;
+    private forgetsHeard: ForgetsHeard | null = null;
     private itemForgetHandler: ItemForgetHandler | null = null;
     private privacySyncTimer: NodeJS.Timeout | null = null;
 
@@ -1643,6 +1648,28 @@ export class AdminApiService {
             if (status !== undefined && status >= 400 && status < 500 && status !== 408 && typeof code === 'string') return { refused: code };
             throw error;
         }
+    }
+
+    /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */
+    onBrickSaved?: (botId: string) => void | Promise<void>;
+
+    /** The owner told their Brick how much to say, in its chat: saved, answered with the setting as it was and as it is (POST /api/bots/:id/answer-length). */
+    async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }): Promise<{ before: AnswerSetting; after: AnswerSetting; change?: string }> {
+        const response = await this.brickCall<{ before?: unknown; after?: unknown; change?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, set });
+        const before = parseAnswerSetting(response.data?.before);
+        const after = parseAnswerSetting(response.data?.after);
+        if (!before || !after) throw new Error('Orbit answered without the setting');
+        await this.onBrickSaved?.(botId);
+        const change = response.data?.change;
+        return { before, after, ...(typeof change === 'string' && change ? { change } : {}) };
+    }
+
+    /** "Undo" on that change's card: `changed` when it was changed again since, and then left as it is. */
+    async undoAnswerLength(botId: string, userId: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'> {
+        const response = await this.brickCall<{ state?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, undo: { from, to, ...(change ? { change } : {}) } });
+        if (response.data?.state !== 'undone' && response.data?.state !== 'changed') throw new Error('Orbit answered without a state');
+        await this.onBrickSaved?.(botId);
+        return response.data.state;
     }
 
     /** How often a job has to come back before a Brick is suggested for it, and every topic already suggested to this person (#1996). */
@@ -3282,6 +3309,11 @@ export class AdminApiService {
         this.forgetHandler = handler;
     }
 
+    /** What the privacy check says of the Forgets heard, raised as its answers are applied. */
+    setForgetsHeard(heard: ForgetsHeard): void {
+        this.forgetsHeard = heard;
+    }
+
     /** Called with the things a person forgot through Orbit (#2003). */
     setItemForgetHandler(handler: ItemForgetHandler | null): void {
         this.itemForgetHandler = handler;
@@ -3297,30 +3329,37 @@ export class AdminApiService {
         }
     }
 
-    private applyForgetNotice(botId: string, forget: unknown): void {
+    /** The drop, then how far the Forgets are heard, in one step: not where the drop failed, so Orbit tells it again. */
+    private applyForgetNotice(botId: string, forget: unknown, heard?: unknown): void {
         const notice = parseForgetNotice(forget);
-        if (!this.forgetHandler || !notice) return;
-        try {
-            this.forgetHandler(botId, notice);
-        } catch (error) {
-            console.error('[AdminApiService] Could not drop forgotten memories:', error);
+        if (notice) {
+            if (!this.forgetHandler) return;
+            try {
+                this.forgetHandler(botId, notice);
+            } catch (error) {
+                console.error('[AdminApiService] Could not drop forgotten memories:', error);
+                return;
+            }
         }
+        this.forgetsHeard?.raise(botId, heard);
     }
 
     private async fetchBotPrivacy(botId: string, lastKnown: boolean | undefined): Promise<boolean> {
         // BOT_SERVICE_TOKEN is preferred, the admin token is the fallback. Memory itself takes only BOT_SERVICE_TOKEN (#444).
         const token = process.env.BOT_SERVICE_TOKEN || this.adminApiToken;
         try {
+            const heard = this.forgetsHeard?.asked(botId);
             const response: AxiosResponse = await axios.get(
                 `${this.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/privacy`,
                 {
-                    headers: { Authorization: `Bearer ${token}` },
+                    ...(heard ? { params: heard } : {}),
+                    headers: { Authorization: `Bearer ${token}`, ...SAVED_IDS_HEADERS },
                     timeout: 5000,
                 }
             );
             const hidden = response.data?.hidden === true;
             this.botPrivacyCache.set(botId, { hidden, cachedAt: Date.now() });
-            this.applyForgetNotice(botId, response.data?.forget);
+            this.applyForgetNotice(botId, response.data?.forget, response.data?.forgetsHeard);
             this.applyItemForgets(botId, response.data?.forgetItems);
             return hidden;
         } catch (error) {
@@ -3630,7 +3669,15 @@ export class AdminApiService {
      * who was there (game #1993) refuses the body: the file is then added without them, and so stays with its person.
      */
     async addBotFile(call: ArtifactCall, file: BotFileAdd, timeoutMs = BOT_FILE_TIMEOUT_MS): Promise<{ file: BotFileSummary; hidden: boolean }> {
-        const { others, ...rest } = file;
+        const { others, uploadProven, ...rest } = file;
+        const withOthers = others?.length ? { ...rest, others } : rest;
+        if (uploadProven) {
+            try {
+                return await this.botFileCall('api/bot-files', { ...plainCall(call), ...withOthers, uploadProven }, timeoutMs);
+            } catch (error) {
+                if (!isUnknownField(error)) throw error;
+            }
+        }
         if (!others || others.length === 0) return this.botFileCall('api/bot-files', { ...plainCall(call), ...rest }, timeoutMs);
         try {
             return await this.botFileCall('api/bot-files', { ...plainCall(call), ...rest, others }, timeoutMs);
