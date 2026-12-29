@@ -458,6 +458,27 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
             expect(await left.bridge.speakInDirectChat(BRICK, SARA, 'x', 't', { room: ROOM })).toEqual({ ok: false, reason: 'origin_gone' });
         });
 
+        it('a later try of the same run keeps what is posted against the Forgets as they stood at its first try', async () => {
+            const chat = bridgeWith({});
+            const marks: Array<number | undefined> = [];
+            let forgets = 0;
+            const deps = chat.deps as {
+                forgetMark?: (botId: string) => Promise<number>;
+                keepPosted?: (botId: string, person: unknown, words: string, at: number, eventId: string, posted?: number) => Promise<boolean>;
+            };
+            deps.forgetMark = async () => ++forgets;
+            // The first time the memories cannot be read, so it is offered again
+            deps.keepPosted = async (_botId, _person, _words, _at, _eventId, posted) => marks.push(posted) > 1;
+            await chat.bridge.speakInDirectChat(BRICK, SARA, 'Visa form is done.', 'computer-told:j:done');
+            await new Promise((resolve) => setImmediate(resolve));
+            await chat.bridge.speakInDirectChat(BRICK, SARA, 'Visa form is done.', 'computer-told:j:done');
+            expect(marks).toEqual([1, 1]);
+            // Another run is its own post
+            chat.sendMessage.mockResolvedValueOnce('$next');
+            await chat.bridge.speakInDirectChat(BRICK, SARA, 'Call mum.', 'reminder:1');
+            expect(marks.at(-1)).toBeGreaterThan(1);
+        });
+
         it('looks at the chat again right before the message and before each file: someone who joined while the line or an upload was on its way gets nothing', async () => {
             const someone = '@someone:matrix.test';
             const joins = (bridge: unknown) => (bridge as { roomMembers: Map<string, Set<string>> }).roomMembers.set(ROOM, new Set([SARA, BRICK_USER, someone]));
@@ -471,6 +492,14 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
             });
             expect(await line.bridge.speakInDirectChat(BRICK, SARA, 'Visa form is done.', 'k', { steps: { field, text: 'Worked on its computer' } } as never)).toEqual({ ok: false, reason: 'unsure' });
             expect(line.sendMessage).toHaveBeenCalledTimes(1);
+            // Someone joins while what has been forgotten is being read: not the line either, which names the job
+            const waited = bridgeWith({});
+            (waited.deps as { forgetMark?: (botId: string) => Promise<number> }).forgetMark = async () => {
+                joins(waited.bridge);
+                return 0;
+            };
+            expect(await waited.bridge.speakInDirectChat(BRICK, SARA, 'x', 'k', { room: ROOM, steps: { field, text: 'Worked on its computer' } } as never)).toEqual({ ok: false, reason: 'origin_gone' });
+            expect(waited.sendMessage).not.toHaveBeenCalled();
             // The chat the work began in is gone for good for it
             const began = bridgeWith({});
             began.sendMessage.mockImplementationOnce(async () => {
