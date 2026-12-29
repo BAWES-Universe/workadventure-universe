@@ -2,9 +2,11 @@
     import { onDestroy } from "svelte";
     import { readable, type Readable } from "svelte/store";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
+    import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import { newTapKey, readWaitsForWord, type BotHeld, type WaitsForWord } from "../../Bots/BotHeld";
     import { replyLimitTime } from "../../Bots/BotReplyLimit";
+    import { openUsagePage } from "../../Bricks/OpenUsage";
     import { openBrickMind, openBrickPage } from "../../Bricks/Templates/OpenBrick";
     import UsedUpButtons from "./UsedUpButtons.svelte";
     import { IconChevronRight, IconTrash } from "@wa-icons";
@@ -14,6 +16,9 @@
      * Brick's page, one line on why, how far it got and when it goes on, then "Ask for more" and "Use my own AI account".
      * One whose Brick has moved to an AI account of its owner's waits for their word: it says so and offers "Go on", for as
      * long as it waits. Only its owner is in this chat.
+     *
+     * The same card says "looks less often for now" (Universe AI's monthly total, approved 26 Dec 2026): not a wait, so
+     * it keeps that drawing, with the task, what still works and the ways out.
      */
     export let held: BotHeld;
     /** A deleted notice shows nothing of the task, as any deleted message */
@@ -44,6 +49,12 @@
         if (figures.reason === "day_full") return text.cardWhyDaily({ used: figures.used, max: figures.share });
         return figures.chatLeft > 0 ? text.cardWhyRoom() : text.cardWhyUsed();
     }
+    /** The month's end, "1 January": the month Orbit counts is a UTC one */
+    function monthEnd(iso: string, language: string): string {
+        const of = language.startsWith("en") ? "en-GB" : `${language}-u-ca-gregory`;
+        return new Intl.DateTimeFormat(of, { day: "numeric", month: "long", timeZone: "UTC" }).format(new Date(iso));
+    }
+    let showTask = false;
     /** The Brick's own words, ended as a sentence so the time can follow them */
     const sentence = (words: string) => (/[.!?…؟]$/.test(words) ? words : `${words}.`);
     $: tasks = [{ words: held.words, itemId: held.itemId }, ...(held.more ?? [])];
@@ -96,6 +107,8 @@
     // An ask still open from before (another device, a reload): said, not asked again. One answered while they are still out can
     // be asked again, so it is read again when they come back to the window
     function readAsked() {
+        // One that looks less often has no ask to read
+        if (held.slow) return;
         // What showed as asked before Orbit was read: only that is taken back, never an ask made meanwhile
         const before = askedAt;
         botApiService
@@ -145,83 +158,115 @@
     </p>
 {:else}
     <div class="held mx-3 mb-3 flex flex-col" data-testid="botHeldCard">
-        {#if !ahead && !yours}
-            <b class="title" dir="auto">{text.waited({ brick: held.botName })}</b>
-        {/if}
-        {#each tasks as { words, itemId }, index (index)}
-            <div class="named">
-                <button
-                    class="task"
-                    type="button"
-                    data-testid="botHeldTask"
-                    on:click|stopPropagation={() => openBrickPage(held.botId, { backToChat: true })}
-                >
-                    <span dir="auto">{words}</span>
-                    <IconChevronRight class="rtl:-scale-x-100" aria-hidden="true" />
-                </button>
-                <!-- With two or more, each has its own -->
-                {#if tasks.length > 1 && itemId && (forWord[itemId] || started[itemId])}
-                    <button
-                        class="go small"
-                        type="button"
-                        data-testid="botHeldGoOn"
-                        disabled={going[itemId] || started[itemId]}
-                        on:click={() => goOn(itemId)}
-                    >
-                        {started[itemId] ? $LL.chat.brick.goals.runStarted() : text.goOn()}
-                    </button>
-                {/if}
-            </div>
-        {/each}
-        {#if yours}
-            <p class="line" dir="auto">
-                {text.cardWaitingForYou()}
-                {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
-                {text.cardOnYourAccount({ account })}
-            </p>
-            {#if tasks.length === 1 && held.itemId}
-                <button
-                    class="go"
-                    type="button"
-                    data-testid="botHeldGoOn"
-                    disabled={going[held.itemId] || started[held.itemId]}
-                    on:click={() => held.itemId && goOn(held.itemId)}
-                >
-                    {started[held.itemId] ? $LL.chat.brick.goals.runStarted() : text.goOn()}
-                </button>
+        {#if held.slow}
+            <b class="title" dir="auto">
+                {ahead ? text.slowTitle({ brick: held.botName }) : text.slowWas({ brick: held.botName })}
+            </b>
+            {#if ahead || showTask}
+                <p class="words" class:short={!showTask} data-testid="botHeldTask"><bdi>“{held.words}”</bdi></p>
             {/if}
-            {#if problem}<p class="line" role="status">{problem}</p>{/if}
-        {:else if ahead}
-            <p class="line" dir="auto">
-                {text.cardWaiting({ why: why(held.figures, text) })}
-                {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
-                {#if !ownAccount}{text.cardNext({ when: replyLimitTime(held.resumesAt, $locale) })}{/if}
-            </p>
-            {#if canAsk}
-                <UsedUpButtons
-                    {askedAt}
-                    {askedEarlier}
-                    {asking}
-                    {failed}
-                    onAsk={askForMore}
-                    second={{
-                        label: $LL.chat.usedUp.ownAccount(),
-                        onPress: () => openBrickMind(held.botId, "pick-model"),
-                        testId: "botHeldKey",
-                    }}
-                />
+            {#if ahead}
+                <p class="line" dir="auto">{text.slowWhy()}</p>
+                <p class="ok" dir="auto" data-testid="botHeldChat">✓ {text.slowChat()}</p>
+                <p class="next" dir="auto">{text.slowNext({ date: monthEnd(held.resumesAt, $locale) })}</p>
             {:else}
-                <button
-                    class="own"
-                    type="button"
-                    data-testid="botHeldKey"
-                    on:click={() => openBrickMind(held.botId, "pick-model")}
-                >
-                    {$LL.chat.usedUp.ownAccount()}
-                </button>
+                <p class="line" dir="auto">{text.slowOver({ date: monthEnd(held.resumesAt, $locale) })}</p>
+            {/if}
+            <div class="btns">
+                {#if ahead}
+                    <PageButton tall go testId="botHeldKey" on:click={() => openBrickMind(held.botId, "pick-model")}>
+                        {text.useOwnKey()}
+                    </PageButton>
+                    <PageButton tall testId="botHeldUsage" on:click={() => openUsagePage()}
+                        >{text.viewUsage()}</PageButton
+                    >
+                {/if}
+                <PageButton tall testId="botHeldSee" on:click={() => (showTask = !showTask)}>
+                    {showTask ? text.hideTask() : text.seeTask()}
+                </PageButton>
+            </div>
+            {#if ahead}
+                <p class="note" dir="auto">{text.cardOwnKey()}</p>
             {/if}
         {:else}
-            <p class="line" dir="auto">{text.waitedFrom({ when: replyLimitTime(held.resumesAt, $locale) })}</p>
+            {#if !ahead && !yours}
+                <b class="title" dir="auto">{text.waited({ brick: held.botName })}</b>
+            {/if}
+            {#each tasks as { words, itemId }, index (index)}
+                <div class="named">
+                    <button
+                        class="task"
+                        type="button"
+                        data-testid="botHeldTask"
+                        on:click|stopPropagation={() => openBrickPage(held.botId, { backToChat: true })}
+                    >
+                        <span dir="auto">{words}</span>
+                        <IconChevronRight class="rtl:-scale-x-100" aria-hidden="true" />
+                    </button>
+                    <!-- With two or more, each has its own -->
+                    {#if tasks.length > 1 && itemId && (forWord[itemId] || started[itemId])}
+                        <button
+                            class="go small"
+                            type="button"
+                            data-testid="botHeldGoOn"
+                            disabled={going[itemId] || started[itemId]}
+                            on:click={() => goOn(itemId)}
+                        >
+                            {started[itemId] ? $LL.chat.brick.goals.runStarted() : text.goOn()}
+                        </button>
+                    {/if}
+                </div>
+            {/each}
+            {#if yours}
+                <p class="line" dir="auto">
+                    {text.cardWaitingForYou()}
+                    {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
+                    {text.cardOnYourAccount({ account })}
+                </p>
+                {#if tasks.length === 1 && held.itemId}
+                    <button
+                        class="go"
+                        type="button"
+                        data-testid="botHeldGoOn"
+                        disabled={going[held.itemId] || started[held.itemId]}
+                        on:click={() => held.itemId && goOn(held.itemId)}
+                    >
+                        {started[held.itemId] ? $LL.chat.brick.goals.runStarted() : text.goOn()}
+                    </button>
+                {/if}
+                {#if problem}<p class="line" role="status">{problem}</p>{/if}
+            {:else if ahead}
+                <p class="line" dir="auto">
+                    {text.cardWaiting({ why: why(held.figures, text) })}
+                    {#if held.status}<bdi>{sentence(held.status)}</bdi>{/if}
+                    {#if !ownAccount}{text.cardNext({ when: replyLimitTime(held.resumesAt, $locale) })}{/if}
+                </p>
+                {#if canAsk}
+                    <UsedUpButtons
+                        {askedAt}
+                        {askedEarlier}
+                        {asking}
+                        {failed}
+                        onAsk={askForMore}
+                        second={{
+                            label: $LL.chat.usedUp.ownAccount(),
+                            onPress: () => openBrickMind(held.botId, "pick-model"),
+                            testId: "botHeldKey",
+                        }}
+                    />
+                {:else}
+                    <button
+                        class="own"
+                        type="button"
+                        data-testid="botHeldKey"
+                        on:click={() => openBrickMind(held.botId, "pick-model")}
+                    >
+                        {$LL.chat.usedUp.ownAccount()}
+                    </button>
+                {/if}
+            {:else}
+                <p class="line" dir="auto">{text.waitedFrom({ when: replyLimitTime(held.resumesAt, $locale) })}</p>
+            {/if}
         {/if}
     </div>
 {/if}
@@ -301,6 +346,39 @@
     }
     .task :global(svg) {
         flex: none;
+    }
+    .ok {
+        font-size: 13px;
+        color: #6fdc8c;
+    }
+    .next {
+        font-size: 13px;
+        font-weight: 700;
+    }
+    .words {
+        padding: 8px 10px;
+        border-radius: 10px;
+        background: rgb(0 0 0 / 0.3);
+        font-size: 13px;
+        line-height: 1.4;
+        white-space: pre-wrap;
+    }
+    .words.short {
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
+        overflow: hidden;
+    }
+    .btns {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    .note {
+        font-size: 12px;
+        line-height: 16px;
+        color: rgba(255, 255, 255, 0.5);
     }
     .own {
         width: 100%;

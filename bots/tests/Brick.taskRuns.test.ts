@@ -511,6 +511,21 @@ describe('a watch, a briefing or a goal runs on a model', () => {
 });
 
 describe('what waits for usage is said once', () => {
+    it('says that it looks once a day while Universe AI’s monthly total is reached, in its own card and never with a wait', async () => {
+        const slow = heldNotice({ itemId: 'item-3', kind: 'watch', words: 'Tell me about refunds', resumesAt: '2027-01-01T00:00:00.000Z', waitId: 'since-1', slow: true, delivery: 'd-slow' });
+        expect(heldNoticeOf(slow)).toEqual(slow);
+        const line = "I'll look once a day until 1 January. You can still chat as usual.";
+        expect(heldText(slow)).toBe(line);
+        expect(heldText({ ...slow, words: 'أخبرني عن طلبات الاسترجاع' })).toBe('سأطّلع مرة واحدة في اليوم حتى 1 يناير. يمكنك الدردشة كالمعتاد.');
+        const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [slow, heldNotice({ delivery: 'd-slow' })] });
+        await runner.tick();
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', line, 'brick-held:d-slow', {
+            fields: { 'universe.slow': { v: 1, kind: 'watch', until: '2027-01-01T00:00:00.000Z', words: 'Tell me about refunds' } },
+        });
+        expect(say).toHaveBeenCalledTimes(2);
+        expect(api.keepHeldTold).toHaveBeenCalledWith('item-3', 'since-1', expect.any(String), 'd-slow');
+    });
+
     it('says it under its own id for that wait, and keeps it only after it went out', async () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [heldNotice()] });
         await runner.tick();

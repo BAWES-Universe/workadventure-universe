@@ -6,6 +6,11 @@ import { botIdFromChatId } from "./BotChatStatus";
  * only when asked. A message without the field, or with one we can't read, stays as its words.
  */
 export const BOT_HELD_KEY = "universe.held";
+/**
+ * Not a wait: Universe AI's monthly total is reached, so a watch or task runs once a day until the month ends. The same card,
+ * with its own words; `resumesAt` is the month's end.
+ */
+export const BOT_SLOW_KEY = "universe.slow";
 
 export type HeldKind = "reminder" | "schedule" | "watch" | "goal";
 
@@ -32,6 +37,8 @@ export interface BotHeld {
     status?: string;
     /** Left out when the figures could not be read: the card then says only that it waits */
     figures?: HeldFigures;
+    /** It looks once a day until `resumesAt`, rather than waiting */
+    slow?: true;
 }
 
 const KINDS: HeldKind[] = ["reminder", "schedule", "watch", "goal"];
@@ -81,6 +88,20 @@ export function readBotHeld(
     botName: string
 ): BotHeld | undefined {
     const botId = botIdFromChatId(sender);
+    const slow = content[BOT_SLOW_KEY];
+    if (botId && content.msgtype === "m.text" && slow && typeof slow === "object") {
+        const { v, kind, until, words } = slow as Record<string, unknown>;
+        if (v !== 1 || !KINDS.includes(kind as HeldKind)) return undefined;
+        if (typeof until !== "string" || Number.isNaN(Date.parse(until)) || typeof words !== "string") return undefined;
+        return {
+            botId,
+            botName: botName.trim().slice(0, NAME_MAX),
+            kind: kind as HeldKind,
+            resumesAt: until,
+            words: words.slice(0, WORDS_MAX),
+            slow: true,
+        };
+    }
     const value = content[BOT_HELD_KEY];
     if (!botId || content.msgtype !== "m.text" || !value || typeof value !== "object") return undefined;
     const { v, kind, resumesAt, words, itemId, more, moreIds, status, reason, used, share, held, chatLeft } =

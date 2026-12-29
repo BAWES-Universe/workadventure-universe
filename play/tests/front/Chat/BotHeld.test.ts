@@ -2,7 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { readable } from "svelte/store";
 
-const open = vi.hoisted(() => ({ page: vi.fn(), mind: vi.fn() }));
+const open = vi.hoisted(() => ({ page: vi.fn(), mind: vi.fn(), usage: vi.fn() }));
+vi.mock("../../../src/front/Chat/Bricks/OpenUsage", () => ({ openUsagePage: open.usage }));
 const api = vi.hoisted(() => ({
     getMyUsage: vi.fn(),
     askForMoreUsage: vi.fn(),
@@ -155,6 +156,27 @@ describe("the card for a check that waits for usage", () => {
         expect(byId("botHeldKey")?.textContent).toContain("ownAccount");
         byId("botHeldKey")?.click();
         expect(open.mind).toHaveBeenCalledWith("b1", "pick-model");
+    });
+
+    it("says it looks once a day until the month ends when Universe AI's monthly total is reached", () => {
+        const until = new Date(Date.UTC(new Date().getUTCFullYear() + 1, 0, 1)).toISOString();
+        const slow = {
+            msgtype: "m.text",
+            body: "x",
+            "universe.slow": { v: 1, kind: "watch", until, words: "Check my inbox" },
+        };
+        const held = readBotHeld(SENDER, slow, "Email Brick");
+        expect(held).toMatchObject({ slow: true, resumesAt: until, words: "Check my inbox" });
+        expect(readBotHeld(SENDER, { ...slow, "universe.slow": { v: 2 } }, "B")).toBeUndefined();
+        card = new BotHeldCard({ target, props: { held: held! } });
+        expect(target.textContent).toContain('slowTitle{"brick":"Email Brick"}');
+        expect(target.textContent).toContain("slowWhy");
+        expect(byId("botHeldChat")?.textContent).toContain("slowChat");
+        expect(target.textContent).toContain('slowNext{"date":"1 January"}');
+        expect(byId("botHeldKey")).not.toBeNull();
+        expect(byId("botHeldSee")?.textContent).toContain("seeTask");
+        expect(target.textContent).toContain("cardOwnKey");
+        expect(target.textContent).not.toContain("cardNext");
     });
 
     it("lists the tasks that began to wait together, with no one task's status", () => {
