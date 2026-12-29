@@ -9,7 +9,7 @@
     export let mine: boolean;
     export let date: Date | null;
     export let sender: string | undefined;
-    $: ar = $locale === "ar";
+    $: ar = $locale === "ar-SA";
     $: time = date ? chatTime(date, $locale) : "";
     $: words = !line.missed
         ? finishedLine(line.durationMs, ar)
