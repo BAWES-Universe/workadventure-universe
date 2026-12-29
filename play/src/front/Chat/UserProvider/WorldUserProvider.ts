@@ -8,6 +8,7 @@ import { isBotUser, mapExtendedSpaceUserToChatUser } from "./ChatUserMapper";
 
 export class WorldUserProvider implements UserProviderInterface {
     public readonly users: Readable<PartialAdminUser[]>;
+    public readonly allUsers: Readable<PartialAdminUser[]>;
     public readonly userCount: Readable<number>;
     /** userCount without the bots: what the People tab's badge shows (#1389). */
     public readonly peopleCount: Readable<number>;
@@ -28,15 +29,12 @@ export class WorldUserProvider implements UserProviderInterface {
             },
             []
         );
+        this.allUsers = derived(allUsersInWorldSpace.usersStore, (users) =>
+            Array.from(users.values()).map(mapExtendedSpaceUserToChatUser)
+        );
         this.userCount = derived(this.users, countPeople);
         // From everyone in the world, not the search results: the badge doesn't change as you type in the People filter.
-        this.peopleCount = derived(allUsersInWorldSpace.usersStore, (users) =>
-            countPeople(
-                Array.from(users.values())
-                    .map(mapExtendedSpaceUserToChatUser)
-                    .filter((user) => !user.isBot)
-            )
-        );
+        this.peopleCount = derived(this.allUsers, (users) => countPeople(users.filter((user) => !user.isBot)));
     }
 
     setFilter(searchText: string): Promise<void> {

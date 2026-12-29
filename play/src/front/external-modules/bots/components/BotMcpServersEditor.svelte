@@ -25,7 +25,7 @@
     /** The server was removed from its own page: go back to the list */
     export let onRemoved: (() => void) | undefined = undefined;
     /** The bot's name, for the lines that say what a lost sign-in means for it (#1819) */
-    export let botName = "This bot";
+    export let botName = "This Brick";
 
     // ─── State ─────────────────────────────────────────────────────────────────────
 
@@ -110,7 +110,7 @@
 
     async function loadServers() {
         if (!botApiService.isInitialized()) {
-            loadError = "Bot API service not initialized";
+            loadError = "Brick API service not initialized";
             isLoading = false;
             return;
         }

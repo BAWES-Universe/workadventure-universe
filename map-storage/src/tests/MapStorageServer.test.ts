@@ -22,7 +22,13 @@ const { executeCommand, executeEntityCommand, getOrLoadGameMap, deleteUploadEver
 );
 
 vi.mock("../MapsManager", () => ({
-    mapsManager: { executeCommand, getOrLoadGameMap, readGameMap: getOrLoadGameMap, addCommandToQueue: vi.fn() },
+    mapsManager: {
+        executeCommand,
+        getOrLoadGameMap,
+        readGameMap: getOrLoadGameMap,
+        addCommandToQueue: vi.fn(),
+        rememberWamUrl: vi.fn(),
+    },
 }));
 // Deleting everywhere is tested on its own (UploadDeletion.test.ts): here only who may ask for it.
 vi.mock("../Services/UploadDeletion", () => ({ deleteUploadEverywhere }));

@@ -13,6 +13,12 @@ export interface Item {
 export interface Pin extends Item {
     why: string;
 }
+/** Writing on a day that is not saved yet. */
+export interface Draft {
+    note?: string;
+    editing?: Item;
+    explanation?: string;
+}
 export interface Day {
     date: string;
     note?: string;
