@@ -41,7 +41,7 @@ The full list, with links, is in [docs/universe/features.md](docs/universe/featu
 
 ## Releases
 
-What changed in each release is in [CHANGELOG.md](CHANGELOG.md). The latest release is on the [releases page](https://github.com/BAWES-Universe/workadventure-universe/releases) (the badge at the top shows it).
+What changed in each release is in [CHANGELOG.md](CHANGELOG.md). How a change gets there is in [docs/universe/releasing.md](docs/universe/releasing.md). The latest release is on the [releases page](https://github.com/BAWES-Universe/workadventure-universe/releases) (the badge at the top shows it).
 
 ## How Universe fits together
 

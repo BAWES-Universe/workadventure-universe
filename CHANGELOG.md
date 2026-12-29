@@ -2,13 +2,80 @@
 
 All notable changes to Universe are listed here, newest first. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Version numbers match the [GitHub releases](https://github.com/BAWES-Universe/workadventure-universe/releases), where every release also lists each pull request in full. The `VERSION` file is only set when a release is cut, so on `universe-develop` it can be behind the newest entry here.
 
-Universe is released together with Orbit ([workadventure-universe-admin](https://github.com/BAWES-Universe/workadventure-universe-admin)); see its changelog for the other half.
+Universe is released together with Orbit ([workadventure-universe-admin](https://github.com/BAWES-Universe/workadventure-universe-admin)); the Orbit half of each release is in that repository.
 
 Everything before Universe's own releases is the WorkAdventure history, kept at the bottom of this file.
 
 ## [Unreleased]
 
-Planned for 0.5.0. This section gets its version and date when the release ships. Numbers like (#123) are pull request or issue numbers in this repository.
+Merged into `universe-develop` since 0.5.8. Gets its version and date when it ships.
+
+## [0.5.8] - 2026-12-18
+
+### Added
+- A Brick running on its owner's own key says why a reply failed, with a way out. (#2216)
+- Chat shows "Deleting…", and "Couldn't delete" with Try again, when a delete is slow or fails. (#2231)
+- Bricks read a pasted Universe artifact link. (#2225)
+
+### Fixed
+- A make or change cut off at the length limit is never reported as made. (#2211)
+- Stopping a Brick's computer no longer leaves an empty dialog, and the computer screen is kept out of session recordings. (#2255, #2276)
+- Watch and Activity stay tied to the right job attempt, and asking a Brick for a job's status changes nothing. (#2268, #2269)
+
+## [0.5.7] - 2026-12-11
+
+### Added
+- Forward a chat message to up to five chats with a note. (#2214)
+- Several files sent together show as one block. (#2229)
+- A Brick can put a chat file on its computer before a job starts, and writes long review notes. (#2232, #2234)
+- A Brick says why a reply failed, warns when a key keeps failing, and guides the owner when GitHub says no. (#2215, #2221)
+
+### Fixed
+- A Brick no longer posts the pictures of pages it read. (#2237)
+
+## [0.5.6] - 2026-12-10
+
+### Added
+- Publishing: Publish, Publish changes, Restore and Unpublish. (#2218)
+
+## [0.5.5] - 2026-12-08
+
+### Added
+- Bricks read spreadsheets, Word files and ZIPs safely. (#2198)
+
+### Fixed
+- Bricks hide keys, tokens and login codes in everything they say. (#2199, #2209)
+- A Brick's computer screen stays open while the keyboard changes hands. (#2194)
+
+## [0.5.4] - 2026-12-04
+
+### Added
+- "Send to…" forwards a document or file to a friend, a chat or a Brick. (#2164)
+- Bricks send real markdown, CSV and spreadsheet files when asked. (#2163)
+- The full list of Apps, one connect flow, your own App by its server link, and Connect GitHub. (#2183, #2187)
+
+## [0.5.3] - 2026-11-27
+
+### Added
+- A Brick's Apps screen and "Show app use", and Download for documents. (#2158 to #2160)
+
+### Changed
+- The Share sheet offers two choices and says which version a link shows. (#2162)
+
+## [0.5.2] - 2026-11-27
+
+### Fixed
+- Brick chat lines not yet sent are kept when the waiting screen is replaced. (#2154)
+
+## [0.5.1] - 2026-11-27
+
+### Added
+- Publish artifacts, choose where a Bot's images go, control each App action, and Bricks send notes to the Universe team. (#2117, #2133, #2137, #2141)
+
+### Fixed
+- Honest computer job reports, shared computers and consent fixes. (#2121, #2144, #2148)
+
+## [0.5.0] - 2026-11-24
 
 ### Added
 - **Bricks for everyone.** "Just you" in the Share list, private answers in a group, everyone's own Brick, more Bricks, delete with Undo, the Brick for guests in Chats, what a Brick remembers and its files, a Brick's page with look, Mind, Voice, Behavior, Permissions and Companion, a Brick that lives in a room and walks beside its person, templates. (#2009, #2010, #2014, #2019 to #2021, #2023, #2049, #2055)
@@ -106,7 +173,16 @@ Highlights, moved here from the README:
 
 Full list: [v0.3.0 release notes](https://github.com/BAWES-Universe/workadventure-universe/releases/tag/v0.3.0). Later 0.3.x releases are on the [releases page](https://github.com/BAWES-Universe/workadventure-universe/releases).
 
-[Unreleased]: https://github.com/BAWES-Universe/workadventure-universe/compare/v0.4.3...universe-develop
+[Unreleased]: https://github.com/BAWES-Universe/workadventure-universe/compare/v0.5.8...universe-develop
+[0.5.8]: https://github.com/BAWES-Universe/workadventure-universe/releases/tag/v0.5.8
+[0.5.7]: https://github.com/BAWES-Universe/workadventure-universe/releases/tag/v0.5.7
+[0.5.6]: https://github.com/BAWES-Universe/workadventure-universe/releases/tag/v0.5.6
+[0.5.5]: https://github.com/BAWES-Universe/workadventure-universe/releases/tag/v0.5.5
+[0.5.4]: https://github.com/BAWES-Universe/workadventure-universe/releases/tag/v0.5.4
+[0.5.3]: https://github.com/BAWES-Universe/workadventure-universe/releases/tag/v0.5.3
+[0.5.2]: https://github.com/BAWES-Universe/workadventure-universe/releases/tag/v0.5.2
+[0.5.1]: https://github.com/BAWES-Universe/workadventure-universe/releases/tag/v0.5.1
+[0.5.0]: https://github.com/BAWES-Universe/workadventure-universe/compare/v0.4.3...v0.5.0
 [0.4.3]: https://github.com/BAWES-Universe/workadventure-universe/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/BAWES-Universe/workadventure-universe/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/BAWES-Universe/workadventure-universe/compare/v0.4.0...v0.4.1
