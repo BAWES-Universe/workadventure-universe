@@ -5,7 +5,7 @@ import { meaning, onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 const SEEN_MAX = 600_000;
 /** `at`: the latest time a receipt gives, with the state it has then; null when none gives one. `tie`: two of that time disagree. `untimed`: the states of receipts that give no time. */
 type Payment = { at: number | null; state: string; tie?: boolean; untimed: string[] };
-type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; money: Set<string>; lookup: string; next: string[]; pages: Set<string>; complete: boolean };
+type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; money: Set<string>; over: Set<string>; lookup: string; next: string[]; pages: Set<string>; complete: boolean };
 
 /** The words a receipt gives a state in. Anything else in a `status` field is not about a payment. */
 const RECEIPT_STATES = new Set([
@@ -65,7 +65,7 @@ const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|messa
  * Inspect structured answers (including JSON inside App text blocks). Never infer a receipt from a sender,
  * subject or a nearby amount. A later timestamp and the same invoice/payment reference are both required.
  */
-function inspect(text: string, { source, ids, payments, money, next }: Read): 'ok' | 'partial' | 'failed' {
+function inspect(text: string, { source, ids, payments, money, over, next }: Read): 'ok' | 'partial' | 'failed' {
     if (!text.trim() || text.trim() === 'null') return 'failed';
     let partial = /Only the first [\d,]+ of [\d,]+ characters fit|left out because the whole answer was too long/.test(text);
     // `quoted`: inside someone's message
@@ -113,6 +113,8 @@ function inspect(text: string, { source, ids, payments, money, next }: Read): 'o
         // "paid" or "succeeded" on a thing marked as given back says nothing about money that stayed
         const state = row.refunded === true ? 'refunded' : row.disputed === true ? 'disputed' : typeof said === 'string' ? said.toLowerCase() : '';
         if ((typeof ref === 'string' || Number.isSafeInteger(ref)) && Object.keys(row).some((key) => MONEY_FIELD.test(key))) money.add(String(ref));
+        // A thing the App itself shows as over, in any of its status fields: the model saying so is not its own claim
+        if (typeof ref === 'string' && [row.payment_status, row.status, row.state].some((word) => typeof word === 'string' && FINISHED.has(word.toLowerCase()))) over.add(ref);
         // "Paid" said inside someone's message is their words, not the App's record; anything that asks for more care still counts
         if (typeof ref !== 'string' || !RECEIPT_STATES.has(state) || (quoted && meaning(state) === 'paid')) continue;
         // When it came to be in this state: `paid_at` says that of a payment that stayed. A later state has its own time, and a `paid_at` kept
@@ -144,7 +146,7 @@ export class CheckReads {
 
     /** An error is never evidence, however confidently a model says it finished. */
     add(text: string, source?: string | null, args?: Record<string, unknown>): string {
-        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), money: new Set(), lookup: JSON.stringify(args ?? {}), next: [], pages: pagesOf(args), complete: false };
+        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), money: new Set(), over: new Set(), lookup: JSON.stringify(args ?? {}), next: [], pages: pagesOf(args), complete: false };
         const status = inspect(text, read);
         // A cut or paged answer proves nothing about what it does not show: only a whole one can say there is no later receipt
         read.complete = status === 'ok' && read.next.length === 0;
@@ -187,7 +189,8 @@ export class CheckReads {
             // Only a receipt with a time. One without cannot be placed before or after it, so when they disagree the dated one never calls the
             // money fine, and news against it is never held back. Either way the check has not settled it
             const conflicted = !!latest && (latest.tie || (latest.at !== null && latest.untimed.some((state) => differs(latest.state, state))));
-            const finished = !!actual.state && FINISHED.has(actual.state);
+            // "Resolved" and the like, when nothing the App showed says this thing is over
+            const finished = !!actual.state && FINISHED.has(actual.state) && !hits.some((read) => read.over.has(actual.ref));
             if (latest && latest.at !== null && !latest.tie && (!conflicted || meaning(latest.state) !== 'paid') && (meaning(actual.state) || (finished && meaning(latest.state) !== 'paid'))) actual.state = latest.state;
             // No dated receipt at all: the one payment state the source shows stands over the model's word, but never to call the money fine
             const shown = latest && latest.at === null && latest.untimed.length === 1 ? latest.untimed[0] : undefined;

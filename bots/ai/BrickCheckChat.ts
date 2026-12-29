@@ -31,6 +31,8 @@ interface Turn extends CheckReply {
     selected?: { delivery: DeliveredCheck; names: (string | null)[]; answer: Args; offer?: CheckOffer };
     wrote?: boolean;
     ambiguous?: boolean;
+    /** More than one recent delivery was seen. */
+    several?: boolean;
     answering?: Promise<Answered>;
     claimed?: string;
 }
@@ -146,6 +148,7 @@ async function delivery(turn: Turn, admin: Reader, runId: unknown): Promise<Deli
         // An empty list means there is nothing to read; an answer that is not a list of valid messages is a read that failed
         if (Array.isArray(recent.messages) && !recent.messages.length) return { problem: unavailable };
         if (!Array.isArray(recent.messages) || !recent.messages.every(validMessage)) return { problem: busy };
+        turn.several = recent.messages.length > 1;
         const live = recent.messages.filter((m) => m.current || m.pendingApproval);
         const messages = yes(turn.words) && live.length ? live : recent.messages;
         if (messages.length > 1 && (!runId || yes(turn.words) || bareAction(turn.words))) {
@@ -240,7 +243,7 @@ function bareAction(words: string): string | undefined {
  * A name or an ordinal in the person's words, never a guessed position from the tool. A name counts only as a whole word (the "gas" in "Las Vegas"
  * is not the Gas bill), and one explicit "item 2" is the person's own pointer: a name that points elsewhere makes the words unclear.
  */
-function namedItem(turn: Turn, names: (string | null)[], index: number): boolean {
+function namedItem(turn: Turn, names: (string | null)[], index: number, byNameOnly = false): boolean {
     const words = turn.words.toLowerCase();
     const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const matches = names.flatMap((name, i) => name && new RegExp(`(?<![\\p{L}\\p{N}])${escape(name.toLowerCase())}(?![\\p{L}\\p{N}])`, 'u').test(words) ? [i] : []);
@@ -248,7 +251,7 @@ function namedItem(turn: Turn, names: (string | null)[], index: number): boolean
     const byNumber = ordinals.length === 1 ? Number(ordinals[0][1]) - 1 : null;
     if (matches.length && byNumber !== null && !(matches.length === 1 && matches[0] === byNumber)) return false;
     if (matches.length) return matches.length === 1 && matches[0] === index;
-    return byNumber === index;
+    return !byNameOnly && byNumber === index;
 }
 
 /**
@@ -447,10 +450,11 @@ export async function changeCheck(admin: Admin, botId: string, userId: string, a
         const { delivery, names } = selected;
         const record = delivery.records.find((row) => row.index + 1 === args.item);
         if (!record || (delivery.raisedCount !== 1 && !namedItem(turn, names, record.index))) return which;
-        // With no reply picked, the model chose the message: that stands only when the words name the thing, or answer that very message
-        if (turn.replyTo === undefined && !namedItem(turn, names, record.index)) {
+        // With no reply picked, the model chose the message: that stands only when the words name the thing (a number alone names no message), or answer that
+        // very message. With one delivery there is nothing to choose for a reminder or an undo, or when what was said last cannot be seen
+        if (turn.replyTo === undefined && !namedItem(turn, names, record.index, true) && (turn.several || (action !== 'remind' && action !== 'undo'))) {
             const what = await answered(turn);
-            if (what !== undefined && what !== delivery.deliveredEventId) return which;
+            if (what === undefined ? turn.several : what !== delivery.deliveredEventId) return which;
             if (!current(botId, userId) || turn.wrote) return unavailable;
         }
         if (action === 'undo' && !record.canUndo) return unavailable;

@@ -122,6 +122,15 @@ describe('an item the model chose with no reply picked', () => {
         expect(admin.changeCheckRecord).not.toHaveBeenCalled();
     });
 
+    it('takes "item 1" for no message the words do not answer', async () => {
+        const { reply, context, admin } = chat('I already paid item 1', [second]);
+        await withCheckReply(reply, async () => {
+            await runTaskTool('my_tasks', { read_check: true }, context);
+            expect(await done(context)).toMatchObject({ needs: 'which' });
+        });
+        expect(admin.changeCheckRecord).not.toHaveBeenCalled();
+    });
+
     it.each<[string, MatrixEvent[]]>([['I already paid that, thanks', [checkPost]], ['I already paid the Postline bill', [checkPost, chatPost]]])('records "%s" when it answers that message or names the thing', async (words, said) => {
         const { reply, context, admin } = chat(words, said);
         admin.changeCheckRecord.mockResolvedValue({ ok: true, record: { settlement: 'done', remindAt: null } });
@@ -224,6 +233,15 @@ describe('what the evidence may claim', () => {
         expect(reads.verify([{ source: 'billing', ref: 'inv_00042', state: 'resolved' }])[0].actual.state).toBe('unpaid');
         reads.add(JSON.stringify({ url: 'https://a.test', content: JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'paid', paid_at: '2026-12-07T00:00:00Z' }] }) }));
         expect(reads.verify([{ source: 'billing', ref: 'inv_00042', state: 'unpaid' }])[0].actual.state).toBe('unpaid');
+    });
+
+    it.each<[string, object[]]>([
+        ['one row saying both', [{ id: 'order-1001', status: 'completed', payment_status: 'unpaid', updated_at: '2026-12-01T00:00:00Z' }]],
+        ['a later good row', [{ id: 'order-1001', status: 'failed', created_at: '2026-12-01T00:00:00Z' }, { id: 'order-1001', status: 'completed', created_at: '2026-12-05T00:00:00Z' }]],
+    ])('keeps a word for over that the App itself shows: %s', (_name, rows) => {
+        const reads = new CheckReads();
+        reads.add(JSON.stringify({ rows }), 'shop', {});
+        expect(reads.verify([{ source: 'shop', ref: 'order-1001', state: 'completed' }])[0].actual.state).toBe('completed');
     });
 
     it('takes a second look as enough for a failed build, never for a failed invoice', () => {
