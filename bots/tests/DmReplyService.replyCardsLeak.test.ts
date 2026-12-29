@@ -29,6 +29,7 @@ async function replyWith(cardTitle: string, words = 'Two lamps to look at.', sec
         playerIds: new Map(),
         nextPlayerId: -1,
         loadedBots: new Set([BOT]),
+        activeConversations: new Map(),
         botManager: { getBot: () => null },
         getBotConfig: async () => ({ botId: BOT, name: 'Guide', aiProviderRef: 'p' }),
         shouldShowToolCalls: async () => true,
