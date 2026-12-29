@@ -158,6 +158,7 @@ function emptyBrickChat(id: string): MatrixChatRoom {
         setTimelineAsRead: () => undefined,
         currentRoomMember: writable({ permissionLevel: writable(0) }),
         messages: new SearchableArrayStore<string, MatrixChatMessage>((item) => item.id),
+        notSentMessages: writable([]),
         members: writable([{ id: BOT, membership: writable("join") }]),
         areNotificationsMuted: writable(true),
         noteBubbles: new Map(),
