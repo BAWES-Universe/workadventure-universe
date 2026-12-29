@@ -14,7 +14,9 @@ async function ask(token: string): Promise<void> {
     const brick = bricks.find((one) => one.isDefault) ?? bricks[0];
     if (!brick) throw new Error("No Brick to ask");
     const room = await openBrickChat(brick.id);
-    if (room) composerWordsRequestStore.set({ roomId: room.id, words });
+    // Opening can end without a chat and without an error: the person is told, and can start again from the App's page
+    if (!room) throw new Error("The Brick's chat did not open");
+    composerWordsRequestStore.set({ roomId: room.id, words });
 }
 
 /**
