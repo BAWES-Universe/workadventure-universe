@@ -56,10 +56,16 @@ function answer(result: string, fields?: Partial<PrivateCallAnswer>): AnswerMess
     };
 }
 
-async function orbit(userUuid: string, action: string, targetUuid?: string, callFrom?: string): Promise<unknown> {
+async function orbit(
+    userUuid: string,
+    action: string,
+    targetUuid?: string,
+    callFrom?: string,
+    running?: boolean
+): Promise<unknown> {
     const response = await axios.post(
         `${ADMIN_API_URL}/api/friends/calls`,
-        { userUuid, action, targetUuid, callFrom },
+        { userUuid, action, targetUuid, callFrom, running },
         {
             headers: { Authorization: ADMIN_API_TOKEN },
             // Same request budget as RoomConnection.query.
@@ -81,7 +87,8 @@ export class PrivateCalls<S extends Socket> {
     constructor(private readonly ports: Ports<S>) {
         this.rings = new CallRings<S>({
             ...ports,
-            check: async (uuid, target) => permission.parse(await orbit(uuid, "check", target)),
+            check: async (uuid, target, running) =>
+                permission.parse(await orbit(uuid, "check", target, undefined, running)),
             quiet: (s) => BUSY_STATUSES.includes(this.statuses.get(s) ?? s.getUserData().availabilityStatus),
             event: (s, privateCallEvent) => ports.send(s, { $case: "privateCallEvent", privateCallEvent }),
             record: (s, privateCallHistory) => ports.send(s, { $case: "privateCallHistory", privateCallHistory }),
@@ -140,10 +147,11 @@ export class PrivateCalls<S extends Socket> {
                     if (action !== "settings" && !this.writes.take(socket)) return answer("wait");
                     const value = settings.parse(await orbit(userUuid, action, targetUuid, callFrom));
                     if (action !== "settings") {
-                        this.rings.changed(userUuid);
+                        const peer = value.changedUuid;
+                        if (action === "set") this.rings.changed(userUuid);
+                        else if (action === "stop" && peer) this.rings.stopped(userUuid, peer);
                         // Only an invalidation. Do not disclose who changed a permission or why.
                         if (action === "allow" || action === "stop") {
-                            const peer = value.changedUuid;
                             if (peer) {
                                 for (const tab of this.ports.sockets(peer)) {
                                     this.ports.send(tab, { $case: "privateCallsChanged", privateCallsChanged: {} });
