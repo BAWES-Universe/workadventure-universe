@@ -759,6 +759,7 @@ const chat: BaseTranslation = {
         notSent: "The voice note wasn't sent.",
         listening: "Listening…",
         couldntListen: "Couldn't listen to this note. Type it instead.",
+        notClear: "Not heard well",
         moreWords: "more",
         lessWords: "less",
     },
@@ -960,6 +961,18 @@ const chat: BaseTranslation = {
         livesIn: "Lives in",
         nowIn: "Now in",
         inThisRoom: "You're in this room",
+    },
+    answersCard: {
+        title: "Answers: {how:string}",
+        topicTitle: "{topic:string} answers: {how:string}",
+        detailed: "detailed",
+        short: "short",
+        match: "match me",
+        rest: "like the rest",
+        undo: "Undo",
+        undone: "Undone",
+        changed: "Changed again since",
+        failed: "Couldn't undo. Try again.",
     },
     botSteps: {
         doneCount: "{done} of {total} done",
@@ -1301,6 +1314,7 @@ const chat: BaseTranslation = {
             sent: "Sent to the Universe team",
             seeWhat: "See what was sent",
             takenBack: "Taken back",
+            unconfirmed: "I couldn't confirm the report went through",
             sheetTitle: "What was sent",
             kind: "Kind",
             title: "Title",
@@ -1425,10 +1439,7 @@ const chat: BaseTranslation = {
             // The sign-in finished but Orbit could not be asked whether it counted: it may well be connected
             signInUnchecked:
                 "{name}'s sign-in finished, but we couldn't check it just now. Open Apps in a moment to see it.",
-            signInBlocked: "The sign-in window did not open. Allow pop-ups for this page and try again.",
-            couldNotLet: "{name} is connected, but this Brick could not be let use it. Choose it in Apps.",
             // Connected and this Brick may use it, but the Brick could not be told to carry on: they ask it again
-            couldNotResume: "{name} is connected and this Brick may use it. Ask it again to carry on.",
         },
         // The one button under an answer that says a computer job cannot be carried on (GPT's sixth answer, finding 6): starting it afresh.
         // The answer's own words already say why it cannot carry on, so the card says only what the button does.
@@ -1811,6 +1822,7 @@ const chat: BaseTranslation = {
             // Voice notes and files sent to the Brick for guests (plan v3)
             noteTooLong: "This note is over {minutes:number} minutes. Send a shorter one.",
             couldNotListen: "Couldn't listen to this note. Type it instead.",
+            askAgain: "I didn't hear it well. Can you say it again or type it?",
             couldNotFinish: "Couldn't finish this one. Send it again.",
             answerGone: "This answer is no longer available. Send it again.",
             fileGone: "This file is gone. Send it again.",
@@ -2812,9 +2824,11 @@ const chat: BaseTranslation = {
         badgePage: "PAGE",
         badgeMarkdown: "DOC",
         badgeSvg: "SVG",
-        cardLine: "Version {version} · Tap to open",
-        linkCardLine: "By {maker} · Tap to open",
-        linkCardLineOpen: "By {maker} · Open",
+        cardVersion: "{kind} · Version {version}",
+        cardBy: "{kind} · By {maker}",
+        cardUpdated: "{kind} · Updated {when}",
+        cardUpdatedNow: "{kind} · Updated just now",
+        cardOpen: "Open",
         cardAria: "Open {title}, version {version}",
         by: "By {maker}",
         yours: "Your artifacts",
@@ -2930,6 +2944,11 @@ const chat: BaseTranslation = {
         codeCut: "Showing the first part of the file.",
         loadingVersions: "Loading the versions…",
         frameTitle: "{title}, by {maker}",
+        leftTitle: "This page tried to send you to another website",
+        leftNotPartOf: "It isn't part of {owner}'s page. Don't type a password there unless you know that website.",
+        leftNotPart: "It isn't part of this page. Don't type a password there unless you know that website.",
+        leftBack: "Back to the page",
+        leftOpen: "Open {site}'s homepage",
         // A page that takes payments (Keys for Apps, game #2044). The wording of the approved mock M1; Orbit's public page says the same.
         payChecking: "Checking your payment…",
         payCheckingSub: "Asking the payment service directly.",

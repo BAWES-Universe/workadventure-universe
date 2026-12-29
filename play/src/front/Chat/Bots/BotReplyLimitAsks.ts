@@ -28,6 +28,13 @@ function createAskedForMoreStore() {
         add(key: string, askedAt: string) {
             update((asked) => new Map(asked).set(key, askedAt));
         },
+        remove(key: string) {
+            update((asked) => {
+                const rest = new Map(asked);
+                rest.delete(key);
+                return rest;
+            });
+        },
     };
 }
 

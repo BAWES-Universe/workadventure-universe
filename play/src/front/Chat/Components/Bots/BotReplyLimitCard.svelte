@@ -16,6 +16,7 @@
      * answers again in their own clock, and the way out that fits them. Only they see it; no AI wrote it.
      * A signed-in person out of Universe AI replies (approved 27 Dec 2026) asks for more first. The Brick's maker can also
      * use their own AI account: fixed steps, then a real test of the key, and the Brick moves to it only when they say so.
+     * This card names no goal or task, so it asks for none to run. (Orbit itself takes up waiting ones on an own key.)
      */
     export let replyLimit: BotReplyLimit;
 
@@ -49,14 +50,31 @@
     /** An ask still open from before (the card drawn again): Orbit knows of it, though not here when it was made. */
     let askedEarlier = false;
     async function readAsked() {
+        const key = askKey;
+        // What this card showed as asked before Orbit was read: only that is taken back, never an ask made meanwhile
+        const before = $askedForMoreReplies.get(key);
         try {
-            const usage = (await botApiService.getMyUsage()) as { chat?: { asked?: unknown } } | null;
-            askedEarlier = usage?.chat?.asked === true;
+            const usage = (await botApiService.getMyUsage()) as {
+                chat?: { asked?: unknown; canAskForMore?: unknown };
+            } | null;
+            const chat = usage?.chat;
+            if (chat?.asked === true) askedEarlier = true;
+            else if (chat?.canAskForMore === true) {
+                // Still used up and nothing waits: the ask was answered, so they can ask again
+                askedEarlier = false;
+                if (before && $askedForMoreReplies.get(key) === before) askedForMoreReplies.remove(key);
+            }
         } catch {
             // Unknown: the button stays, and asking again finds the open ask
         }
     }
-    if (replyLimit.limit === "universe-ai" && replyLimit.who !== "guest") void readAsked();
+    const canBeAsked = replyLimit.limit === "universe-ai" && replyLimit.who !== "guest";
+    if (canBeAsked) void readAsked();
+
+    function onFocus() {
+        void testKey();
+        if (canBeAsked && ($askedForMoreReplies.has(askKey) || askedEarlier)) void readAsked();
+    }
 
     async function askForMore() {
         if (busy.has("more") || askedAt || askedEarlier) return;
@@ -82,53 +100,73 @@
     let view: "limit" | "steps" | "works" = "limit";
     $: switched = $switchedToOwnKey.get(askKey);
     let ownKey: { id: string; name: string } | undefined;
-    /** The keys there were before AI keys was opened, while we wait for the person to come back from it. */
-    let keysBefore: Set<string> | undefined;
+    /**
+     * The keys there were before AI keys was opened, while we wait for the person to come back from it.
+     * Null when they could not be read, so no key can be told to be new.
+     */
+    let keysBefore: Set<string> | null | undefined;
     let switching = false;
     let switchFailed = false;
 
+    /** AI keys was closed again before the keys from before it opened had been read. */
+    let closedBeforeRead = false;
+
     async function openAiKeys() {
+        keysBefore = undefined;
+        closedBeforeRead = false;
         openOrbitPage("/admin/you/ai-keys");
-        keysBefore = new Set((await botApiService.getMyAiKeys())?.map((key) => key.id) ?? []);
+        const keys = await botApiService.getMyAiKeys();
+        keysBefore = keys ? new Set(keys.map((key) => key.id)) : null;
+        if (closedBeforeRead) void testKey();
     }
 
-    /** Back from AI keys: the key just added (or else the newest they have) is asked for a real answer. */
+    /**
+     * Back from AI keys: the key just added is asked for a real answer. While AI keys is still open (the focus returns from
+     * it, or from another tab) only a new key counts; once it is closed, with none added, the newest they have.
+     */
     async function testKey() {
         const before = keysBefore;
-        if (!before || busy.has("test") || view !== "steps") return;
-        busy.add("test");
+        if (before === undefined || view !== "steps") return;
         try {
             const keys = await botApiService.getMyAiKeys();
-            const key = keys?.find((one) => !before.has(one.id)) ?? keys?.[keys.length - 1];
-            if (key && (await botApiService.checkMyAiKey(key.id)) && view === "steps") {
-                ownKey = key;
-                view = "works";
+            const added = before ? keys?.filter((one) => !before.has(one.id)).pop() : undefined;
+            const key = added ?? (orbitOpen ? undefined : keys?.[keys.length - 1]);
+            if (!key || busy.has("test")) return;
+            busy.add("test");
+            try {
+                if ((await botApiService.checkMyAiKey(key.id)) && view === "steps") {
+                    ownKey = key;
+                    view = "works";
+                }
+            } finally {
+                busy.delete("test");
             }
         } catch {
             // Orbit could not be asked: the steps stay, and coming back again asks again
-        } finally {
-            busy.delete("test");
         }
     }
 
     let orbitOpen = false;
     const unsubscribeOrbit = modalVisibilityStore.subscribe((visible) => {
-        if (orbitOpen && !visible) void testKey();
+        const closed = orbitOpen && !visible;
         orbitOpen = visible;
+        if (!closed) return;
+        if (keysBefore === undefined) closedBeforeRead = true;
+        else void testKey();
     });
     onDestroy(unsubscribeOrbit);
 
-    /** The goal or task of this Brick that stopped last and still waits, when there is one. */
-    async function stoppedItem(botId: string): Promise<string | undefined> {
-        // A Brick that keeps no goals or tasks has nothing to take up: moving it to the key is all there is to do
-        const answer = (await botApiService.getBrickItems(botId).catch(() => undefined)) as
-            | { items?: Array<{ id?: unknown; heldSince?: unknown }> }
-            | undefined;
-        const waiting = (answer?.items ?? []).filter(
-            (item) => typeof item.id === "string" && typeof item.heldSince === "string"
-        );
-        waiting.sort((a, b) => Date.parse(b.heldSince as string) - Date.parse(a.heldSince as string));
-        return waiting[0]?.id as string | undefined;
+    /**
+     * Puts the Brick on the key. A Brick with no room is saved on its owner's own route; one that stands in a room is not
+     * found there and is saved through the bot server, which also updates it where it stands.
+     */
+    async function moveToKey(botId: string, keyId: string) {
+        try {
+            await botApiService.changeMyBrick(botId, { aiProviderRef: keyId });
+        } catch (error) {
+            if ((error as { status?: number }).status !== 404) throw error;
+            await botApiService.updateBot(botId, { aiProviderRef: keyId });
+        }
     }
 
     async function goOn() {
@@ -137,13 +175,11 @@
         switching = true;
         switchFailed = false;
         const key = askKey;
+        const { id, name: account } = ownKey;
         try {
             const botId = replyLimit.botId;
-            await botApiService.updateBot(botId, { aiProviderRef: ownKey.id });
-            const stopped = await stoppedItem(botId);
-            // Takes up the run that was put off, with its work kept; a second tap adds no second run
-            if (stopped) await botApiService.tapBrickItem(botId, stopped, "run", crypto.randomUUID());
-            switchedToOwnKey.add(key, ownKey.name);
+            await moveToKey(botId, id);
+            switchedToOwnKey.add(key, account);
         } catch {
             switchFailed = true;
         } finally {
@@ -171,7 +207,7 @@
             : undefined;
 </script>
 
-<svelte:window on:focus={() => void testKey()} />
+<svelte:window on:focus={onFocus} />
 
 <div class="reply-limit mx-3 mb-3 flex flex-col" data-testid="botReplyLimitCard">
     {#if switched !== undefined || view === "works"}
