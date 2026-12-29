@@ -117,7 +117,7 @@ describe("a Brick's page", () => {
         expect(words("en").helpTitle(line)).toBe("Taught \u2068Scout\u2069 to fold a paper crane");
         expect(words("en").skillTitle({ ...skill, title: "Paper crane folding" })).toBe("Paper crane folding");
         expect(words("en").helpTitle({ ...line, title: "Paper crane folding" })).toBe(
-            "Taught \u2068Scout\u2069: \u2068Paper crane folding\u2069"
+            "Taught \u2068Scout\u2069 a skill: \u2068Paper crane folding\u2069"
         );
         expect(words("ar-SA").skillTitle({ ...skill, title: "طي طائر ورقي" })).toBe("طي طائر ورقي");
     });

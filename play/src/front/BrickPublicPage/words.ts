@@ -28,7 +28,9 @@ export function words(language: string, now = new Date()) {
             if (named) {
                 const to = toDoSkill(named);
                 if (rtl) return `علّم ${name(line.learner)} مهارة: ${name(named)}`;
-                return to ? `Taught ${name(line.learner)} ${to}` : `Taught ${name(line.learner)}: ${name(named)}`;
+                return to
+                    ? `Taught ${name(line.learner)} ${to}`
+                    : `Taught ${name(line.learner)} a skill: ${name(named)}`;
             }
             return rtl
                 ? `علّم ${name(line.learner)} ${titles[line.topic][3]}`
