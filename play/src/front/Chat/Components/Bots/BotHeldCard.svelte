@@ -3,7 +3,7 @@
     import { readable, type Readable } from "svelte/store";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
-    import { readWaitsForWord, type BotHeld, type WaitsForWord } from "../../Bots/BotHeld";
+    import { newTapKey, readWaitsForWord, type BotHeld, type WaitsForWord } from "../../Bots/BotHeld";
     import { replyLimitTime } from "../../Bots/BotReplyLimit";
     import { openBrickMind, openBrickPage } from "../../Bricks/Templates/OpenBrick";
     import UsedUpButtons from "./UsedUpButtons.svelte";
@@ -20,12 +20,6 @@
     export let deleted: Readable<boolean> = readable(false);
 
     $: text = $LL.chat.brick.usage.goals;
-
-    /** A tap's own key: the same tap sent twice is one run */
-    const newTapKey = (): string =>
-        typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
-            ? crypto.randomUUID()
-            : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 
     // Past its time the card says only what was so: no buttons. It turns over by itself in an open chat
     let now = Date.now();

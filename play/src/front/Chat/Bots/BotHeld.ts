@@ -49,15 +49,26 @@ export interface WaitsForWord {
     key: string;
 }
 
+/** Orbit's `goOn` on a task, when it can be shown and sent back. */
+export function readGoOn(value: unknown): WaitsForWord | undefined {
+    const { account, key } = (value ?? {}) as { account?: unknown; key?: unknown };
+    return typeof account === "string" && isId(key) ? { account: account.slice(0, NAME_MAX), key } : undefined;
+}
+
+/** A tap's own key: the same tap sent twice is one run. */
+export const newTapKey = (): string =>
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
 /** From Orbit's list of a Brick's goals and tasks: those that wait for their owner's word, by task. */
 export function readWaitsForWord(value: unknown): Record<string, WaitsForWord> {
     const items = (value as { items?: unknown } | null)?.items;
     const found: Record<string, WaitsForWord> = {};
     for (const item of Array.isArray(items) ? items : []) {
-        const { id, goOn } = (item ?? {}) as { id?: unknown; goOn?: { account?: unknown; key?: unknown } };
-        if (isId(id) && typeof goOn?.account === "string" && isId(goOn.key)) {
-            found[id] = { account: goOn.account.slice(0, NAME_MAX), key: goOn.key };
-        }
+        const { id, goOn } = (item ?? {}) as { id?: unknown; goOn?: unknown };
+        const waits = readGoOn(goOn);
+        if (isId(id) && waits) found[id] = waits;
     }
     return found;
 }

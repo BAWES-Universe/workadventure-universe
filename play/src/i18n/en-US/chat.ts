@@ -2147,6 +2147,7 @@ const chat: BaseTranslation = {
                 cardWaitingForYou: "Waiting for you.",
                 cardOnYourAccount: "I’m on your {account:string} account now, so I go on when you say so.",
                 goOn: "Go on",
+                whyGoOn: "This Brick is on your {account:string} account now, so this goes on when you say so.",
                 waited: "{brick:string} had something waiting for usage",
                 waitedFrom: "It could be checked again from {when:string}.",
                 whyDaily: "Goals and tasks have run {used:number} of {max:number} times in the last day.",

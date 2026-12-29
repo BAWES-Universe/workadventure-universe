@@ -1,3 +1,5 @@
+import { readGoOn, type WaitsForWord } from "../Bots/BotHeld";
+
 /**
  * A person's usage (game #1999 and the credits and grants work), as Orbit's `/api/me/usage` sends it: real numbers. Universe
  * AI in replies with the time they reset, Instant Apps and computers in dollars, extra credit, what each Brick spent, and one
@@ -168,7 +170,8 @@ export interface ComputerUsage {
 }
 
 /** Why a goal or check is waiting. */
-export type WaitReason = "window_full" | "share_full" | "daily_runs";
+/** `needs_go_on`: the Brick is on an AI account of its owner's that they have not said go on for. */
+export type WaitReason = "window_full" | "share_full" | "daily_runs" | "needs_go_on";
 
 /** Goals and tasks on Universe AI: their share of the window, what waits and why, and this window's runs. */
 export interface GoalUsage {
@@ -192,6 +195,8 @@ export interface GoalUsage {
         words: string;
         reason: WaitReason;
         eligibleAt: string | null;
+        /** With `needs_go_on`: that account's name, and what "Go on" sends back */
+        goOn?: WaitsForWord;
     }[];
     ownKeyBricks: { id: string; name: string }[];
     /** Runs of this window that are not in `runs`, and their steps */
@@ -471,7 +476,7 @@ function parseActivity(value: unknown): ActivityItem[] {
 
 /** A task's words are the person's own and can be long: what "See the task" shows is read up to here */
 const WORDS_MAX = 4000;
-const WAIT_REASONS: WaitReason[] = ["window_full", "share_full", "daily_runs"];
+const WAIT_REASONS: WaitReason[] = ["window_full", "share_full", "daily_runs", "needs_go_on"];
 /** A figure Orbit left out reads as none */
 const whole = (value: unknown): number => count(value) ?? 0;
 const list = (value: unknown, max: number): Raw[] => (Array.isArray(value) ? value.filter(isRaw).slice(0, max) : []);
@@ -489,6 +494,9 @@ function parseGoals(value: unknown): GoalUsage | null {
         const brickName = short(item.brickName);
         const reason = WAIT_REASONS.find((one) => one === item.reason);
         if (!itemId || !brickId || !brickName || !reason) continue;
+        const goOn = reason === "needs_go_on" ? readGoOn(item.goOn) : undefined;
+        // With no account to say and no key to send back, there is nothing to tap
+        if (reason === "needs_go_on" && !goOn) continue;
         waiting.push({
             itemId,
             brickId,
@@ -497,6 +505,7 @@ function parseGoals(value: unknown): GoalUsage | null {
             words: typeof item.words === "string" ? item.words.slice(0, WORDS_MAX) : "",
             reason,
             eligibleAt: when(item.eligibleAt),
+            ...(goOn ? { goOn } : {}),
         });
     }
     const ownKeyBricks: GoalUsage["ownKeyBricks"] = [];

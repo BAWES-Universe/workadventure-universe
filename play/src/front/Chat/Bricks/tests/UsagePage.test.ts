@@ -6,6 +6,7 @@ const game = vi.hoisted(() => ({
     getMyUsage: vi.fn<() => Promise<unknown>>(),
     askForMoreUsage: vi.fn<(category?: string) => Promise<unknown>>(),
     warn: vi.fn<(message: string) => void>(),
+    tapBrickItem: vi.fn<(...args: unknown[]) => Promise<unknown>>(),
 }));
 // The tests run Svelte's server build, where onMount does nothing; the page reads the usage on mount.
 // eslint-disable-next-line svelte/no-svelte-internal
@@ -14,6 +15,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: {
         getMyUsage: game.getMyUsage,
         askForMoreUsage: game.askForMoreUsage,
+        tapBrickItem: game.tapBrickItem,
         onIdentityChange: (listener: () => void) => {
             game.identityChanged.push(listener);
             return () => undefined;
@@ -1613,6 +1615,53 @@ describe("the Usage page (#1999)", () => {
         byId("usageWaitingSee")?.click();
         await settle();
         expect(byId("usageWaitingTask")?.textContent).toBe("Check my inbox for invoices");
+    });
+
+    const forWord = () =>
+        withGoals({
+            waiting: [
+                waiting({ reason: "needs_go_on", eligibleAt: null, goOn: { account: "OpenAI", key: "k2" } }),
+                waiting({ itemId: "i2" }),
+            ],
+        });
+
+    it("says a task waits for your word on your own account, and offers Go on in place of your own key", async () => {
+        game.getMyUsage.mockResolvedValue(forWord());
+        await open();
+        const row = byId("usageWaiting")?.textContent;
+        expect(row).toContain("This Brick is on your OpenAI account now, so this goes on when you say so.");
+        expect(row).toContain("1 more is waiting");
+        expect(byId("usageWaitingKey")).toBeNull();
+        expect(byId("usageWaitingChat")).toBeNull();
+        expect(row).not.toContain("Eligible to check again");
+        expect(text()).not.toContain("Model calls use the API account behind this key");
+    });
+
+    it("sends Go on for that account and reads the usage again", async () => {
+        game.getMyUsage.mockResolvedValue(forWord());
+        game.tapBrickItem.mockResolvedValue({});
+        await open();
+        game.getMyUsage.mockResolvedValue(withGoals({ state: "ok", waiting: [] }));
+        byId("usageWaitingGoOn")?.click();
+        await settle();
+        expect(game.tapBrickItem).toHaveBeenCalledWith("b1", "i1", "run", expect.any(String), "k2");
+        expect(byId("usageWaiting")).toBeNull();
+    });
+
+    it("says why a Go on did not work and keeps the task there", async () => {
+        game.getMyUsage.mockResolvedValue(forWord());
+        game.tapBrickItem.mockRejectedValue(Object.assign(new Error("no"), { code: "busy" }));
+        await open();
+        byId("usageWaitingGoOn")?.click();
+        await settle();
+        expect(byId("usageWaiting")?.querySelector('[role="status"]')).not.toBeNull();
+        expect(byId("usageWaitingGoOn")?.hasAttribute("disabled")).toBe(false);
+    });
+
+    it("shows nothing for a wait for your word that says no account", async () => {
+        game.getMyUsage.mockResolvedValue(withGoals({ waiting: [waiting({ reason: "needs_go_on" })] }));
+        await open();
+        expect(byId("usageWaiting")).toBeNull();
     });
 
     it("opens that Brick's AI for Use my own AI key", async () => {

@@ -2,7 +2,10 @@
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageNote from "../../external-modules/bots/components/page/PageNote.svelte";
+    import { botApiService } from "../../external-modules/bots/services/BotApiService";
+    import { newTapKey } from "../Bots/BotHeld";
     import { fullAgainWhen, type GoalUsage } from "./Usage";
+    import { refreshMyUsage } from "./UsageStore";
     import { IconChevronDown } from "@wa-icons";
 
     /**
@@ -24,6 +27,27 @@
     let showTask = false;
     let advanced = false;
 
+    // "Go on" for a task whose Brick has moved to an AI account of its owner's: it is listed first, with no time
+    let going: string | undefined;
+    let problem = "";
+    async function goOn(item: GoalUsage["waiting"][number]) {
+        if (!item.goOn || going) return;
+        going = item.itemId;
+        problem = "";
+        try {
+            await botApiService.tapBrickItem(item.brickId, item.itemId, "run", newTapKey(), item.goOn.key);
+        } catch (error) {
+            console.warn("Could not go on with the task", error);
+            const code = (error as { code?: unknown } | null)?.code;
+            // Moved to another account meanwhile: the page is read again and names that one
+            if (code !== "account_changed") {
+                problem = code === "busy" ? $LL.chat.brick.goals.runBusy() : $LL.chat.brick.goals.tapFailed();
+            }
+        }
+        await refreshMyUsage();
+        going = undefined;
+    }
+
     type Words = typeof $LL.chat.brick.usage.goals;
     function waitingTitle(kind: string, brick: string, text: Words): string {
         if (kind === "goal") return text.waitingGoal({ brick });
@@ -43,12 +67,16 @@
 {#if part === "waiting" && first}
     <div class="wait" data-testid="usageWaiting">
         <div class="wt">{waitingTitle(first.kind, first.brickName, text)}</div>
-        <div class="wm">{why(first.reason, goals, chatLeft, text)}</div>
-        {#if first.reason !== "daily_runs" && goals.split.inFlight > 0}
-            <div class="wm">{text.held({ count: goals.split.inFlight })}</div>
-        {/if}
-        {#if chatLeft !== undefined && chatLeft > 0}
-            <div class="wok" data-testid="usageWaitingChat">✓ {text.chatStill({ count: chatLeft })}</div>
+        {#if first.goOn}
+            <div class="wm">{text.whyGoOn({ account: first.goOn.account })}</div>
+        {:else}
+            <div class="wm">{why(first.reason, goals, chatLeft, text)}</div>
+            {#if first.reason !== "daily_runs" && goals.split.inFlight > 0}
+                <div class="wm">{text.held({ count: goals.split.inFlight })}</div>
+            {/if}
+            {#if chatLeft !== undefined && chatLeft > 0}
+                <div class="wok" data-testid="usageWaitingChat">✓ {text.chatStill({ count: chatLeft })}</div>
+            {/if}
         {/if}
         {#if first.eligibleAt}
             <div class="wnext">{text.nextRun({ when: fullAgainWhen(first.eligibleAt, $locale) })}</div>
@@ -57,18 +85,35 @@
             <p class="wtask" data-testid="usageWaitingTask"><bdi>{first.words}</bdi></p>
         {/if}
         <div class="wbtns">
-            <PageButton tall go testId="usageWaitingKey" on:click={() => onOpenBrick(first.brickId, "mind")}>
-                {text.useOwnKey()}
-            </PageButton>
+            {#if first.goOn}
+                <PageButton
+                    tall
+                    go
+                    testId="usageWaitingGoOn"
+                    disabled={going !== undefined}
+                    on:click={() => goOn(first)}
+                >
+                    {text.goOn()}
+                </PageButton>
+            {:else}
+                <PageButton tall go testId="usageWaitingKey" on:click={() => onOpenBrick(first.brickId, "mind")}>
+                    {text.useOwnKey()}
+                </PageButton>
+            {/if}
             <PageButton tall testId="usageWaitingSee" on:click={() => (showTask = !showTask)}>
                 {showTask ? text.hideTask() : text.seeTask()}
             </PageButton>
         </div>
+        {#if problem}
+            <div class="wm" role="status">{problem}</div>
+        {/if}
         {#if goals.waiting.length > 1}
             <div class="wm">{text.moreWaiting({ count: goals.waiting.length - 1 })}</div>
         {/if}
     </div>
-    <PageNote>{text.ownKeyNote()}</PageNote>
+    {#if !first.goOn}
+        <PageNote>{text.ownKeyNote()}</PageNote>
+    {/if}
 {:else if part === "share"}
     {#if !goals.noLimit}
         <div class="box" data-testid="usageGoalsBox">

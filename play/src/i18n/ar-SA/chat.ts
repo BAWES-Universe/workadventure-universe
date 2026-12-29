@@ -812,6 +812,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 cardWaitingForYou: "بانتظارك.",
                 cardOnYourAccount: "أنا الآن على حسابك في {account}، لذا أتابع عندما تقول.",
                 goOn: "تابع",
+                whyGoOn: "هذا الـ Brick الآن على حسابك في {account}، لذا يتابع هذا عندما تقول.",
                 waited: "كان لدى {brick} أمر بانتظار توفر الاستخدام",
                 waitedFrom: "أصبح التحقق منه ممكنًا اعتبارًا من {when}.",
                 whyDaily: "نُفِّذت الأهداف والمهام {used} من {max} مرة خلال اليوم الأخير.",
