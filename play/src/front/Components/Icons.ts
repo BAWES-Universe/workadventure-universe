@@ -246,6 +246,8 @@ export { default as IconPackage } from "~icons/tabler/package";
 export { default as IconCloud } from "~icons/tabler/cloud";
 export { default as IconFolderFilled } from "~icons/tabler/folder-filled";
 export { default as IconUpload } from "~icons/tabler/upload";
+export { default as IconPencilOff } from "~icons/tabler/pencil-off";
+export { default as IconFileOff } from "~icons/tabler/file-off";
 export { default as IconApple } from "~icons/tabler/apple";
 export { default as IconBallFootball } from "~icons/tabler/ball-football";
 export { default as IconBulb } from "~icons/tabler/bulb";
