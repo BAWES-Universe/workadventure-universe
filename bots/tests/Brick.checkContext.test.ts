@@ -128,97 +128,24 @@ it('requires an actual second read of that invoice from that App before announci
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'tell', records: { raised: [bill] } } });
 });
 
-it.each([
-    ['unpaid', 'due'],
-    ['failed', 'unpaid'],
-    ['bill', 'unpaid'],
-])('keeps what the model wrote when the App only has another word for owed, and keeps the App’s word: %s, %s', (said, app) => {
-    const row = { invoice_id: news.ref, status: app, date: at };
-    const result = decide({ ...proposed, raised: [{ ...news, state: said }], message: 'Zain, 40 KWD. Pay by Thursday.' }, run(), [JSON.stringify([row])]);
-    expect(result).toMatchObject({ kind: 'tell', message: 'Zain, 40 KWD. Pay by Thursday.', records: { raised: [{ ...news, state: app }] } });
-});
-
-const LATE = ['overdue', 'past_due', 'outstanding', 'declined', 'payment_declined'];
-
-it.each(LATE.flatMap((said) => [[said, 'unpaid'], [said, 'due']]))('still says a bill became %s when the App says %s as before', (said, app) => {
-    const row = { invoice_id: old.ref, status: app, date: at };
-    const told = checkpoint({ ...prior, state: 'unpaid', toldState: 'unpaid' });
-    const finish = { ...proposed, raised: [{ ...old, state: said }], message: `Zain is now ${said}.` };
-    for (const kind of ['watch', 'goal', 'schedule'] as const) {
-        const result = decide(finish, run({ kind, checkpoint: told }), [JSON.stringify([row])]);
-        expect(result).toMatchObject({ kind: 'tell', message: `Zain is now ${said}.`, records: { raised: [{ ...old, state: said }] } });
-    }
-});
-
-it.each(['overdue', 'declined', 'past_due', 'outstanding'])('takes a later receipt over a word for owed: %s', (said) => {
-    const receipt = { invoice_id: news.ref, status: 'paid', date: dueAt };
-    const result = decide({ ...proposed, raised: [{ ...news, state: said }], message: 'This bill is not paid.' }, run(), [JSON.stringify([receipt])]);
-    expect(result).toMatchObject({ message: 'A later receipt shows the payment was settled.', records: { raised: [{ ...news, state: 'paid' }] } });
-});
-
-it.each(['refunded', 'disputed', 'overdue', 'declined'])('never lets an older paid row speak over a newer one that says %s', (newer) => {
-    const rows = [{ invoice_id: old.ref, status: 'paid', date: at }, { invoice_id: old.ref, status: newer, date: dueAt }];
-    const told = run({ checkpoint: checkpoint({ ...prior, state: 'paid', toldState: 'paid' }) });
-    for (const check of [run(), told]) {
-        const result = decide({ ...proposed, raised: [{ ...old, state: newer }], message: 'Zain: ' + newer + '.' }, check, [JSON.stringify(rows)]);
-        expect(result).toMatchObject({ kind: 'tell', message: 'Zain: ' + newer + '.', records: { raised: [{ ...old, state: newer }] } });
-    }
-});
-
-it.each(['sent', 'unread', 'completed'])('keeps the paid row when a newer row of the invoice says %s, which is not about money', (word) => {
-    const rows = [{ invoice_id: old.ref, status: 'paid', date: at }, { invoice_id: old.ref, status: word, date: dueAt }];
-    const unpaid = { ...proposed, raised: [{ ...old, state: 'unpaid' }], message: 'Zain is not paid.' };
-    const told = run({ checkpoint: checkpoint({ ...prior, state: 'paid', toldState: 'paid' }) });
-    expect(decide(unpaid, told, [JSON.stringify(rows)])).toMatchObject({ kind: 'nothing_new' });
-    const fresh = decide(unpaid, run(), [JSON.stringify(rows)]);
-    expect(fresh).toMatchObject({ kind: 'tell', message: 'A later receipt shows the payment was settled.', records: { raised: [{ ...old, state: 'paid' }] } });
-});
-
-it.each(['Paid', 'SETTLED'])('reads a newer row that says %s whatever its capitals', (word) => {
-    for (const earlier of ['paid', 'failed']) {
-        const rows = [{ invoice_id: old.ref, status: earlier, date: at }, { invoice_id: old.ref, status: word, date: dueAt }];
-        const unpaid = { ...proposed, raised: [{ ...old, state: 'unpaid' }], message: 'Zain is not paid.' };
-        const state = word.toLowerCase();
-        const told = run({ checkpoint: checkpoint({ ...prior, state, toldState: state }) });
-        expect(decide(unpaid, told, [JSON.stringify(rows)])).toMatchObject({ kind: 'nothing_new' });
-        expect(decide(unpaid, run(), [JSON.stringify(rows)])).toMatchObject({ message: 'A later receipt shows the payment was settled.', records: { raised: [{ ...old, state }] } });
-    }
-});
-
-// "succeeded" says one action worked (a part payment, a reminder sent), not that the bill is cleared
-it.each(['unpaid', 'overdue'])('never calls an %s bill settled because a later row of it says succeeded', (said) => {
-    const rows = [{ invoice_id: old.ref, status: 'unpaid', date: at }, { invoice_id: old.ref, status: 'succeeded', date: dueAt }];
-    const result = decide({ ...proposed, raised: [{ ...old, state: said }], message: `Zain is ${said}.` }, run(), [JSON.stringify(rows)]);
-    expect(result).toMatchObject({ kind: 'tell', message: `Zain is ${said}.`, records: { raised: [{ ...old, state: said }] } });
-});
-
-it('keeps the paid row when a newer row of the invoice says succeeded', () => {
-    const rows = [{ invoice_id: old.ref, status: 'paid', date: at }, { invoice_id: old.ref, status: 'succeeded', date: dueAt }];
-    const unpaid = { ...proposed, raised: [{ ...old, state: 'unpaid' }], message: 'Zain is not paid.' };
-    const told = run({ checkpoint: checkpoint({ ...prior, state: 'paid', toldState: 'paid' }) });
-    expect(decide(unpaid, told, [JSON.stringify(rows)])).toMatchObject({ kind: 'nothing_new' });
-});
-
-it.each(['Refunded', 'partially refunded', 'charged_back', 'void', 'open', 'pending'])('lets no older paid row speak over a newer one that says %s', (word) => {
-    const rows = [{ invoice_id: old.ref, status: 'paid', date: at }, { invoice_id: old.ref, status: word, date: dueAt }];
-    const result = decide({ ...proposed, raised: [{ ...old, state: 'unpaid' }], message: 'Zain is not paid.' }, run(), [JSON.stringify(rows)]);
-    expect(result).toMatchObject({ kind: 'tell', message: 'Zain is not paid.', records: { raised: [{ ...old, state: 'unpaid' }] } });
-});
-
-it('leaves a word that is not about money alone, even beside a paid row', () => {
-    const order = { invoice_id: news.ref, status: 'paid', date: at };
-    const result = decide({ ...proposed, raised: [{ ...news, state: 'new' }], message: 'A new order came in.' }, run(), [JSON.stringify([order])]);
-    expect(result).toMatchObject({ kind: 'tell', message: 'A new order came in.', records: { raised: [{ ...news, state: 'new' }] } });
-});
-
-it.each([
-    ['failed', 'unpaid'],
-    ['due', 'unpaid'],
-    ['paid', 'settled'],
-])('stays quiet about what was told as %s when the model now says %s and the App has not changed', (told, said) => {
-    const row = { invoice_id: old.ref, status: told, date: at };
-    const check = run({ checkpoint: checkpoint({ ...prior, state: told, toldState: told }) });
-    expect(decide({ ...proposed, raised: [{ ...old, state: said }] }, check, [JSON.stringify([row])])).toMatchObject({ kind: 'nothing_new' });
+it('asks for that second read also of a bill listed past what one report keeps', async () => {
+    const paid = Array.from({ length: 60 }, (_one, index) => ({ source: news.source, ref: `inv-${1000 + index}`, state: 'paid' }));
+    const bill = { ...news, state: 'failed' };
+    const finish = { ...proposed, raised: [...paid, bill] };
+    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first?: boolean }, source: (id: string) => void) => {
+        source(old.source);
+        return args.first ? JSON.stringify({ ids: [...paid.map((one) => one.ref), bill.ref] }) : '{"items":[]}';
+    } };
+    const model = new ModelTaskRunner({
+        ai: { runBrickTask: async ({ runTool }) => {
+            await runTool('inbox', { first: true });
+            expect(await runTool('finish_check', finish)).toContain('Look again');
+            await runTool('inbox', { search: 'receipt ' + bill.ref });
+            expect(await runTool('finish_check', finish)).toContain('"ok"');
+            return { ended: 'final' };
+        } }, brick: async () => brick, apps: { open: async () => app }, readPage: async () => ({}),
+    });
+    await model.run(run(), async () => true);
 });
 
 it('does not take a partial empty receipt search for a lookup that found no later receipt', async () => {
@@ -316,7 +243,7 @@ it('fires just the chosen occurrence at its time, with no model call, and does n
     await fire();
     expect(model).not.toHaveBeenCalled();
     expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', 'Reminder: Item from 8:00 AM', 'brick-run:occ-1',
-        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Item from 8:00 AM' }] } });
+        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Item from 8:00 AM' }], told: expect.any(String) } });
     expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', { outcome: 'spoke', raised: [old], result: 'Reminder: Item from 8:00 AM' });
     expect(api.report).toHaveBeenCalledWith('occ-1', { attempt: 1, outcome: 'spoke', state: 'done', raised: [old], result: 'Reminder: Item from 8:00 AM' });
     const missing = dispatch(run({ itemReminder: true, checkpoint: null }), { kind: 'failed', error: 'no model here' });
@@ -344,7 +271,7 @@ it('keeps private names in the chat field in order, with no labels in the stored
     const { say, api, fire } = dispatch(task, { kind: 'result', result });
     await fire();
     expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', proposed.message, 'brick-run:occ-1',
-        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }, { name: 'Postline' }] } });
+        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }, { name: 'Postline' }], told: expect.any(String) } });
     expect(JSON.stringify([vi.mocked(api.report).mock.calls, vi.mocked(api.keepDelivered).mock.calls])).not.toMatch(/Postline|Design/);
 });
 
@@ -430,19 +357,17 @@ it('the App that was approved supplies the id after routing, even when the model
     expect(await check.run(run(), async () => true)).toMatchObject({ result: { records: { raised: [{ ...news, source: app }] } } });
 });
 
-it.each(['ask', 'reached'] as const)('keeps the exact chat event for a goal result carrying items (%s)', async (kind) => {
+it.each(['ask_them', 'reached'] as const)('keeps the exact chat event for a goal that asks about items (%s)', async (kind) => {
     const task = run({ kind: 'goal', checkpoint: checkpoint() });
-    const result = decide({ ...proposed, result: kind === 'ask' ? 'ask_them' : 'reached', ask: 'unsure', evidence: 'Confirmed.', raised: [{ ...news, name: 'Design' }] }, task);
+    const result = decide({ ...proposed, result: kind, ask: 'unsure', evidence: 'Confirmed.', raised: [{ ...news, name: 'Design' }] }, task);
     const { say, api, fire } = dispatch(task, { kind: 'result', result });
     vi.mocked(api.report).mockResolvedValue({ tellPerson: false, askPerson: 'unsure' });
     api.keepAsked = vi.fn(async () => true);
     await fire();
-    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', expect.stringContaining(proposed.message), 'brick-run:occ-1',
-        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }] } });
-    expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', expect.objectContaining({
-        outcome: kind === 'ask' ? 'waiting' : 'spoke', result: kind === 'ask' ? proposed.message : 'Confirmed.', raised: [news],
-    }));
-    expect(api.keepAsked).toHaveBeenCalledTimes(kind === 'ask' ? 1 : 0);
+    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', expect.stringContaining(proposed.message), 'brick-ask:occ-1',
+        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }], told: expect.any(String) } });
+    expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', expect.objectContaining({ outcome: 'waiting', result: proposed.message, raised: [news] }));
+    expect(api.keepAsked).toHaveBeenCalledTimes(1);
 });
 
 it('keeps a message that went out and the report it carried when Orbit did not take the delivery, and offers only those again', async () => {

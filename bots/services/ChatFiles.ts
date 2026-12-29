@@ -21,6 +21,8 @@ export interface ChatUpload {
     mediaType?: string | null;
     sizeBytes?: number | null;
     lengthSeconds?: number | null;
+    /** In a nearby chat: the pusher saw the uploader's receipt for it, so it is the sender's own upload. */
+    uploadProven?: boolean;
 }
 
 /** A file the bot sent in a chat (#1508). */
@@ -41,6 +43,17 @@ export interface MadeWith {
 // As the uploader names a file it keeps: a UUID, with the file's extension (up to 16 characters)
 const UPLOADER_FILE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.[a-z0-9]{1,16})?$/i;
 const BUCKET = /^[a-z0-9][a-z0-9.\-_]{1,62}$/i;
+
+/** The uploader's id a location ends in, or null. */
+export function uploaderIdOf(location: string): string | null {
+    let last: string;
+    try {
+        last = decodeURIComponent(new URL(location).pathname.split('/').pop() ?? '');
+    } catch {
+        return null;
+    }
+    return UPLOADER_FILE_ID.test(last) ? last : null;
+}
 
 /**
  * Where to keep a file so it still opens next week. A signed link expires, so it is kept as the bucket and id behind
