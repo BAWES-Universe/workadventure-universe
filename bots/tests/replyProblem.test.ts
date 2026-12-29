@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { replyProblem, refusalReason } from '../ai/replyProblem';
+import { replyProblem, refusalReason, NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { providerErrorText } from '../ai/providers/ownKeyHttp';
 
 const quiet = { error: false, answered: false, outputTokens: 0, reasoningTokens: 0 };
@@ -151,5 +151,23 @@ describe('refusalReason (8 Dec)', () => {
         expect(refusalReason(`OpenAI API error: 400 ${'too long, unsupported parameter, tools not supported, Responses API, model not found, quota, ' .repeat(5)} max_tokens temperature top_p stream_options tools reasoning_effort prompt_cache_key`)!.length).toBeLessThanOrEqual(160);
         expect(refusalReason(undefined)).toBeUndefined();
         expect(refusalReason('')).toBeUndefined();
+    });
+});
+
+describe('a no-tools refusal is only an explicit lack of model support (#1568)', () => {
+    const body = (message: string) => JSON.stringify({ error: { message, type: 'invalid_request_error' } });
+
+    it.each([
+        'This model does not support tools. Use the Responses API.',
+        'Function calling is not supported on this route, use the responses api for tools.',
+        'This model does not support tools. Call /v1/responses instead.',
+    ])('"%s" is a redirect, not a lack of support', (message) => {
+        const reason = refusalReason(`OpenAI API error: 400 ${body(message)}`)!;
+        expect(reason).toContain('needs the Responses API');
+        expect(reason).not.toContain(NO_TOOLS_REFUSAL);
+    });
+
+    it.each(['This model does not support tools.', 'registry.example/model does not support function calling'])('"%s" still asks the owner to pick another model', (message) => {
+        expect(refusalReason(`OpenAI API error: 400 ${body(message)}`)!.split(';')[0]).toBe(NO_TOOLS_REFUSAL);
     });
 });

@@ -496,6 +496,35 @@ describe("the bot page's Mind group (#1375)", () => {
             expect(byTestId("bot-universe-ai-ask")).toHaveLength(0);
         });
 
+        it("keeps asking about Universe AI when another key's model list is opened and the person goes Back", async () => {
+            const second = {
+                id: "key-2",
+                name: "Second OpenAI",
+                provider: "openai",
+                mine: true,
+                status: "working",
+                refusedReplies: 0,
+                models: [
+                    { id: "gpt-a", tools: true },
+                    { id: "gpt-b", tools: true },
+                ],
+            };
+            const base = refusing();
+            const onChange = await mountRefusing({ ...base, keys: [...base.keys, second] } as unknown as BotAiOptions);
+            askBrickMind("b1", "universe-ai");
+            await settle();
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(1);
+
+            byTestId("bot-runs-on-mine")[1].click();
+            await settle();
+            expect(byTestId("bot-model-list")).toHaveLength(1);
+            byTestId("bot-model-back")[0].click();
+            await settle();
+
+            expect(onChange).not.toHaveBeenCalled();
+            expect(byTestId("bot-universe-ai-ask")).toHaveLength(1);
+        });
+
         it("a card's Pick another model button opens the model list for the key, saving nothing", async () => {
             const withModels = refusing({
                 models: [

@@ -13,7 +13,12 @@ vi.mock("../../../src/front/Stores/ErrorStore", () => ({
 }));
 vi.mock("../../../src/i18n/i18n-svelte", async () => {
     const { readable } = await import("svelte/store");
-    return { LL: readable({ warning: { cameraStalled: () => "Your camera stopped sending images" } }) };
+    const card = {
+        cameraStopped: () => "Your camera stopped",
+        cameraStoppedDetail: () => "Your camera stopped sending images",
+        turnOn: () => "Turn on",
+    };
+    return { LL: readable({ warning: { card } }) };
 });
 
 import { CameraStallDetector, MAX_RESTARTS, watchCameraForStalls } from "../../../src/front/WebRtc/CameraStallDetector";

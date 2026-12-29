@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import express from 'express';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
-import { MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
+import { MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE, OWED_ANSWERS_AFTER_MS } from '../matrix/MatrixDmBridge';
 import { createMatrixAppServiceRouter, type MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { botIdFromMatrixId, botMatrixId, readMatrixConfig } from '../matrix/MatrixConfig';
 import { PaidFenceError } from '../matrix/MatrixEventInbox';
@@ -1672,7 +1672,7 @@ describe('MatrixDmBridge', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The ship is in the harbour, come back later!');
         expect(noteStates()).toEqual(['resting']);
         expect(client.sendMessage.mock.calls[0][2].body).toBe(
-            "Guide is resting. The bot's owner turned it off for now, so it can't reply until it's back on."
+            "Guide is resting. The Brick's owner turned it off for now, so it can't reply until it's back on."
         );
 
         // A second message soon after: no second AI line and no second note.
@@ -3524,6 +3524,27 @@ describe('MatrixDmBridge', () => {
             expect(deps.reply).not.toHaveBeenCalled();
         });
 
+        it('tells the hearing which languages they write in, and asks for an unclear note again without acting on it', async () => {
+            deps.noteLanguages = vi.fn(async () => ['ar']);
+            deps.noteHearing.hear.mockImplementation(async (_bot: string, _id: string, _clip: unknown, _sender: unknown, onStart?: () => void) => {
+                onStart?.();
+                return { ok: false, reason: 'unclear', language: 'cy' };
+            });
+            await bridge.onEvent(note);
+            expect(deps.noteLanguages).toHaveBeenCalledWith(BOT, expect.objectContaining({ uuid: 'uuid-alice', isGuest: false }));
+            expect(deps.noteHearing.hear.mock.calls[0][2]).toMatchObject({ expect: ['ar'] });
+            expect(transcripts().at(-1)['m.new_content']['universe.transcript']).toEqual({ v: 1, for: '$note1', state: 'failed', why: 'unclear' });
+            expect(client.sendMessage.mock.calls.map((call: any[]) => call[2]?.body)).toContain('ما سمعت المقطع زين. ممكن تعيده أو تكتبه؟');
+            expect(deps.reply).not.toHaveBeenCalled();
+        });
+
+        it('asks again for a note with no words in it, in English for someone who never typed Arabic', async () => {
+            deps.noteHearing.hear.mockResolvedValue({ ok: true, text: '  ', provider: 'soniox', timings: {} });
+            await bridge.onEvent(note);
+            expect(client.sendMessage.mock.calls.map((call: any[]) => call[2]?.body)).toContain("I didn't hear it well. Can you say it again or type it?");
+            expect(deps.reply).not.toHaveBeenCalled();
+        });
+
         it('shows no row for a note refused before it was heard, and says so under it', async () => {
             deps.noteHearing.hear.mockResolvedValue({ ok: false, reason: 'busy' });
             await bridge.onEvent(note);
@@ -3629,6 +3650,12 @@ describe('MatrixDmBridge', () => {
     describe('a Brick on its owner\'s own key that could not answer (key-refused message)', () => {
         const refusedCards = () =>
             client.sendMessage.mock.calls.map((call: any[]) => call[2]).filter((content: any) => content?.['universe.key_refused']);
+        // The plain "Couldn't answer" notes only: the card carries the same status mark, so it is left out
+        const plainNotes = () =>
+            client.sendMessage.mock.calls
+                .map((call: any[]) => call[2])
+                .filter((content: any) => content?.[BOT_STATUS_KEY]?.state && !content['universe.key_refused'])
+                .map((content: any) => content[BOT_STATUS_KEY].state);
         const failure = (over: Record<string, unknown> = {}) => ({
             reason: 'model_refused',
             provider: 'OpenAI',
@@ -3718,6 +3745,104 @@ describe('MatrixDmBridge', () => {
             expect(noticeSent).not.toHaveBeenCalled();
             // It lets the notice go, so the next refusal is asked to send it again
             expect(noticeFailed).toHaveBeenCalledTimes(1);
+        });
+
+        it('takes the card back and sends the plain note when a third person joins while the card is on its way (CodeRabbit, release #2240)', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            // Two members when the card is checked; a third joins as the card goes in
+            client.sendMessage.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                return '$card';
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply']);
+            expect(client.redactEvent).toHaveBeenCalledTimes(1);
+            expect(client.redactEvent.mock.calls[0].slice(1, 3)).toEqual([ROOM, '$card']);
+            expect(plainNotes()).toEqual(['trouble']);
+        });
+
+        it('does the same when the third refusal\'s notice was due: no notice, the card is taken back, and the notice stays owed', async () => {
+            await bridge.onEvent(invite());
+            const noticeSent = vi.fn();
+            const noticeFailed = vi.fn();
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure({ noticeNow: true, noticeSent, noticeFailed }) });
+            client.sendMessage.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                return '$card';
+            });
+            await bridge.onEvent(message('hello?'));
+            expect(client.redactEvent).toHaveBeenCalledTimes(1);
+            expect(refusedCards().map((content: any) => content['universe.key_refused'].kind)).toEqual(['reply']);
+            expect(plainNotes()).toEqual(['trouble']);
+            expect(noticeSent).not.toHaveBeenCalled();
+            expect(noticeFailed).toHaveBeenCalledTimes(1);
+        });
+
+        it('still sends the plain note when the card could not be taken back', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            client.sendMessage.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                return '$card';
+            });
+            client.redactEvent.mockRejectedValueOnce(new Error('Synapse is busy'));
+            await bridge.onEvent(message('hello?'));
+            expect(client.redactEvent).toHaveBeenCalledTimes(1);
+            expect(plainNotes()).toEqual(['trouble']);
+        });
+
+        it('tries the plain note again, under one transaction id, when it did not get out after the card was taken back (CodeRabbit on #2267)', async () => {
+            (bridge as any).plainNoteRetryDelaysMs = [0, 0];
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            client.sendMessage
+                .mockImplementationOnce(async () => {
+                    client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                    return '$card';
+                })
+                .mockRejectedValueOnce(new Error('Synapse is busy'))
+                .mockRejectedValueOnce(new Error('Synapse is busy'));
+            await bridge.onEvent(message('hello?'));
+            expect(client.redactEvent).toHaveBeenCalledTimes(1);
+            // The card, then three tries of the note: two refused, the third in
+            const notes = client.sendMessage.mock.calls.filter((call: any[]) => call[2]?.[BOT_STATUS_KEY]?.state === 'trouble' && !call[2]['universe.key_refused']);
+            expect(notes).toHaveLength(3);
+            expect(new Set(notes.map((call: any[]) => call[3]))).toEqual(new Set(['key-refused-plain-$card']));
+        });
+
+        it('stops after the last try when the homeserver stays down, and never puts the card back', async () => {
+            (bridge as any).plainNoteRetryDelaysMs = [0, 0];
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            client.sendMessage
+                .mockImplementationOnce(async () => {
+                    client.getJoinedMembers.mockResolvedValue([ALICE, BOT_USER, '@carol:matrix.test']);
+                    return '$card';
+                })
+                .mockRejectedValue(new Error('Synapse is down'));
+            await bridge.onEvent(message('hello?'));
+            const notes = client.sendMessage.mock.calls.filter((call: any[]) => call[2]?.[BOT_STATUS_KEY]?.state === 'trouble' && !call[2]['universe.key_refused']);
+            expect(notes).toHaveLength(3);
+            expect(refusedCards()).toHaveLength(1);
+        });
+
+        it('keeps the card when the room is still the two after it went in, and when the members cannot be looked at just then', async () => {
+            await bridge.onEvent(invite());
+            deps.reply.mockResolvedValue({ text: '', media: [], failed: true, keyFailure: failure() });
+            await bridge.onEvent(message('hello?'));
+            expect(refusedCards()).toHaveLength(1);
+            expect(client.redactEvent).not.toHaveBeenCalled();
+            expect(plainNotes()).toEqual([]);
+            // A look that fails after the card is in takes nothing back: the members were confirmed right before it went
+            client.sendMessage.mockImplementationOnce(async () => {
+                client.getJoinedMembers.mockRejectedValueOnce(new Error('synapse busy'));
+                return '$card2';
+            });
+            await bridge.onEvent({ ...message('hello again?'), event_id: '$again' });
+            expect(refusedCards()).toHaveLength(2);
+            expect(client.redactEvent).not.toHaveBeenCalled();
+            expect(plainNotes()).toEqual([]);
         });
 
         it('does not start the notice when the hold on it is no longer this send\'s (it lapsed and another took it), and renews the hold as it goes', async () => {
@@ -5028,11 +5153,11 @@ describe('Bot status notes', () => {
         const note = statusNoteContent('unready', 'en', 'Gate Keeper');
         expect(note).toEqual({
             msgtype: 'm.notice',
-            body: "Gate Keeper isn't ready to chat yet. The bot's owner still needs to finish setting it up. Try again another day.",
+            body: "Gate Keeper isn't ready to chat yet. The Brick's owner still needs to finish setting it up. Try again another day.",
             [BOT_STATUS_KEY]: {
                 state: 'unready',
                 title: 'Not ready yet',
-                text: "The bot's owner still needs to finish setting it up. Try again another day.",
+                text: "The Brick's owner still needs to finish setting it up. Try again another day.",
                 lang: 'en',
             },
         });
@@ -5732,5 +5857,143 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use a file', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The payroll file has two problems.');
         expect(keep).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('how much a Brick says: the card and its Undo', () => {
+    let client: any;
+    let deps: any;
+    let bridge: MatrixDmBridge;
+    const before = { length: 'match' as const, topics: [] };
+    const after = { length: 'match' as const, topics: [{ topic: 'travel', length: 'full' as const }] };
+    const card = { v: 1, length: 'full', topic: 'travel', before, after, state: 'set' };
+    const tap = (sender = ALICE): MatrixEvent => ({
+        type: 'universe.answers.undo', room_id: ROOM, sender, event_id: `$u${Math.random()}`, content: { v: 1, 'm.relates_to': { rel_type: 'm.reference', event_id: '$card' } },
+    });
+    const sentContents = () => client.sendMessage.mock.calls.map((call: any[]) => call[2]);
+
+    beforeEach(async () => {
+        client = makeClient();
+        deps = makeDeps();
+        deps.undoAnswers = vi.fn(async () => 'undone');
+        bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.onEvent(invite());
+    });
+
+    it('puts the card under the words that confirm the change', async () => {
+        deps.reply.mockResolvedValue({ text: 'Full details for travel from now on.', media: [], bricks: [{ kind: 'answers', length: 'full', topic: 'travel', before, after }] });
+        await bridge.onEvent(message("you're too brief about travel"));
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Full details for travel from now on.');
+        expect(sentContents()).toContainEqual(expect.objectContaining({ msgtype: 'm.notice', body: 'Travel answers: detailed', 'universe.answers': card }));
+    });
+
+    const note = { kind: 'answers' as const, length: 'full' as const, topic: 'travel', before, after };
+    const cards = () => sentContents().filter((content: any) => content?.['universe.answers']);
+
+    it('does not try the card again once someone else is in the chat', async () => {
+        deps.reply.mockResolvedValue({ text: 'Full details for travel from now on.', media: [], bricks: [note] });
+        client.sendMessage.mockImplementation(async () => {
+            await bridge.onEvent(invite({ state_key: '@mallory:matrix.test', sender: '@mallory:matrix.test', event_id: '$j' }, { membership: 'join' }));
+            throw new Error('the homeserver did not answer');
+        });
+        await bridge.onEvent(message("you're too brief about travel"));
+        expect(cards()).toHaveLength(1);
+    });
+
+    it('sends a card that is still owed on its own, once it has waited', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        try {
+            deps.reply.mockImplementation(async (...args: any[]) => {
+                const hooks = args.find((one) => one?.answersSaved);
+                // Saved, and then the reply never brought the card back
+                await hooks.answersSaved(note);
+                return { text: 'Full details for travel from now on.', media: [] };
+            });
+            await bridge.onEvent(message("you're too brief about travel"));
+            await bridge.checkWaiting();
+            expect(cards()).toEqual([]);
+            vi.setSystemTime(Date.now() + OWED_ANSWERS_AFTER_MS + 1000);
+            await bridge.checkWaiting();
+            await bridge.checkWaiting();
+            expect(cards()).toEqual([expect.objectContaining({ body: 'Travel answers: detailed', 'universe.answers': card })]);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('sends the card a server that stopped had written down, and clears it', async () => {
+        const stored = new Map([['txn-1', JSON.stringify({ botId: BOT, roomId: ROOM, matrixUserId: ALICE, card, at: Date.now() - OWED_ANSWERS_AFTER_MS - 1000 })]]);
+        deps.rooms = {
+            ...deps.rooms,
+            owedAnswerCards: vi.fn(async () => [...stored].map(([txnId, value]) => ({ txnId, value }))),
+            clearOwedAnswerCard: vi.fn(async (txnId: string) => void stored.delete(txnId)),
+        };
+        await bridge.checkWaiting();
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'universe.answers': card }), 'txn-1');
+        expect(stored.size).toBe(0);
+    });
+
+    it('sends no owed card when someone joins while the room is searched for it', async () => {
+        const stored = new Map([['txn-1', JSON.stringify({ botId: BOT, roomId: ROOM, matrixUserId: ALICE, card, at: Date.now() - OWED_ANSWERS_AFTER_MS - 1000 })]]);
+        deps.rooms = {
+            ...deps.rooms,
+            owedAnswerCards: vi.fn(async () => [...stored].map(([txnId, value]) => ({ txnId, value }))),
+            clearOwedAnswerCard: vi.fn(async (txnId: string) => void stored.delete(txnId)),
+        };
+        client.getRecentMessages = vi.fn(async () => {
+            await bridge.onEvent(invite({ state_key: '@mallory:matrix.test', sender: '@mallory:matrix.test', event_id: '$j' }, { membership: 'join' }));
+            return [];
+        });
+        await bridge.checkWaiting();
+        expect(sentContents().filter((content: any) => content?.['universe.answers'])).toEqual([]);
+        // The next look drops it: the chat is no longer the person's and the Brick's alone
+        await bridge.checkWaiting();
+        expect(stored.size).toBe(0);
+    });
+
+    it('sends no card into a chat someone else joined while the Brick wrote: it names what the Brick was asked about', async () => {
+        deps.reply.mockImplementation(async () => {
+            await bridge.onEvent(invite({ state_key: '@mallory:matrix.test', sender: '@mallory:matrix.test', event_id: '$j' }, { membership: 'join' }));
+            return { text: 'Full details for travel from now on.', media: [], bricks: [{ kind: 'answers', length: 'full', topic: 'travel', before, after }] };
+        });
+        await bridge.onEvent(message("you're too brief about travel"));
+        expect(sentContents().filter((content: any) => content?.['universe.answers'])).toEqual([]);
+    });
+
+    it('puts back what was there when the owner taps Undo, and says so on the card', async () => {
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        await bridge.onEvent(tap());
+        expect(deps.undoAnswers).toHaveBeenCalledWith(BOT, 'uuid-alice', after, before, undefined);
+        const edit = sentContents().find((content: any) => content?.['m.new_content']);
+        expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card' });
+        expect(edit['m.new_content']).toEqual({ msgtype: 'm.notice', body: 'Travel answers: detailed (undone)', 'universe.answers': { ...card, state: 'undone' } });
+    });
+
+    it('names the change the card is of, so a later one with the same choices is left alone', async () => {
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': { ...card, change: 'change-1' } } }));
+        await bridge.onEvent(tap());
+        expect(deps.undoAnswers).toHaveBeenCalledWith(BOT, 'uuid-alice', after, before, 'change-1');
+    });
+
+    it('writes nothing into a chat someone else joined while the Undo was saved', async () => {
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        deps.undoAnswers.mockImplementation(async () => {
+            await bridge.onEvent(invite({ state_key: '@mallory:matrix.test', sender: '@mallory:matrix.test', event_id: '$j' }, { membership: 'join' }));
+            return 'undone';
+        });
+        await bridge.onEvent(tap());
+        expect(deps.undoAnswers).toHaveBeenCalled();
+        expect(sentContents().filter((content: any) => content?.['m.new_content'])).toEqual([]);
+    });
+
+    it("takes a card only from the bot itself, and does nothing when the save doesn't answer", async () => {
+        client.getEvent = vi.fn(async () => ({ sender: ALICE, content: { 'universe.answers': card } }));
+        await bridge.onEvent(tap());
+        expect(deps.undoAnswers).not.toHaveBeenCalled();
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        deps.undoAnswers.mockRejectedValue(new Error('down'));
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await bridge.onEvent(tap());
+        expect(sentContents().filter((content: any) => content?.['m.new_content'])).toEqual([]);
     });
 });

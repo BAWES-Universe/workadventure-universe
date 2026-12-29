@@ -11,12 +11,13 @@ import {
     UNKNOWN_PROVIDER,
     type KeyFailReason,
 } from '../ai/keyRefusal';
+import { refusalReason } from '../ai/replyProblem';
 import { keyRefusedContent, KEY_REFUSED_KEY, BOT_STATUS_KEY } from '../matrix/BotStatusNotes';
 
-describe('failReasonOf: the status of a failed reply on a person\'s own key, as one of six reasons (key-refused message)', () => {
+describe('failReasonOf: the status of a failed reply on a person\'s own key, as a fixed reason (key-refused message)', () => {
     it.each([
         [401, 'key_turned_down'],
-        [403, 'key_turned_down'],
+        [403, 'request_blocked'],
         [402, 'out_of_credit'],
         [404, 'model_not_found'],
         [400, 'model_refused'],
@@ -28,6 +29,31 @@ describe('failReasonOf: the status of a failed reply on a person\'s own key, as 
         [503, 'busy'],
     ])('%s is %s', (status, reason) => {
         expect(failReasonOf(status)).toBe(reason);
+    });
+
+    it.each([
+        'Parallel tool calls are not supported.',
+        'This model does not support tools. Remove reasoning_effort.',
+        'This model does not support tools. Use /v1/responses.',
+        'This model does not support tools. Check the schema.',
+        'This model does not support tools. Remove tool_choice.',
+        'Invalid schema for function tools',
+        'This model does not support tools with reasoning_effort.',
+        'Tool calls are not supported in streaming mode.',
+        'The parameter parallel_tool_calls is not supported.',
+        'Function tools with reasoning_effort are not supported in /v1/chat/completions. Use /v1/responses.',
+    ])('keeps other tool errors distinct from a model without tools (%s)', message => {
+        expect(failReasonOf(400, refusalReason(message))).toBe('model_refused');
+    });
+
+    it('keeps other statuses and the owner actions for an explicit refusal', () => {
+        const refusal = refusalReason('Tools are not supported by this model.');
+        expect(failReasonOf(400, refusal)).toBe('model_no_tools');
+        expect(failReasonOf(401, refusal)).toBe('key_turned_down');
+        expect(failReasonOf(429, refusal)).toBe('busy');
+        expect(failReasonOf(503, refusal)).toBe('busy');
+        expect(isRefusal('model_no_tools')).toBe(true);
+        expect(hasWayOut('model_no_tools')).toBe(true);
     });
 
     it('no status at all means nothing came back from the provider: busy', () => {
@@ -53,15 +79,15 @@ describe('failReasonOf: the status of a failed reply on a person\'s own key, as 
     });
 
     it('says the same thing as Orbit about what counts as the key being turned down or the model refusing', () => {
-        // Orbit's judgeFailedReply: 401/403 rejected, 402 credit, 404 model: each takes the key down. Other 4xx but 408/413/429 count nothing: the model refused.
+        // Orbit's judgeFailedReply: 401 rejected, 402 and 403 checked first, 404 model: these are about the key. Other 4xx but 408/413/429 count nothing: the model refused.
         for (const status of [401, 402, 403, 404]) expect(isRefusal(failReasonOf(status) as KeyFailReason)).toBe(false);
         expect(isRefusal(failReasonOf(400) as KeyFailReason)).toBe(true);
     });
 });
 
 describe('the way out', () => {
-    it('is offered for the first four reasons only', () => {
-        expect(['key_turned_down', 'out_of_credit', 'model_not_found', 'model_refused'].every((r) => hasWayOut(r as KeyFailReason))).toBe(true);
+    it('is offered for the reasons the owner can fix', () => {
+        expect(['key_turned_down', 'request_blocked', 'out_of_credit', 'model_not_found', 'model_refused'].every((r) => hasWayOut(r as KeyFailReason))).toBe(true);
         expect(hasWayOut('busy')).toBe(false);
         expect(hasWayOut('cut_off')).toBe(false);
     });
@@ -70,9 +96,11 @@ describe('the way out', () => {
 describe('the words', () => {
     it('are the mock\'s', () => {
         expect(reasonLine('key_turned_down', 'OpenAI')).toBe('Your key was turned down. Add it again, or use Universe AI.');
+        expect(reasonLine('request_blocked', 'OpenAI')).toBe('OpenAI blocked this request. If it keeps happening, check your key or pick another model.');
         expect(reasonLine('out_of_credit', 'OpenAI')).toBe('Your OpenAI account is out of credit.');
         expect(reasonLine('model_not_found', 'OpenAI')).toBe("OpenAI doesn't have this model for your key. Pick another.");
         expect(reasonLine('model_refused', 'OpenAI')).toBe("This model can't run a Brick yet. Pick another, or use Universe AI.");
+        expect(reasonLine('model_no_tools', 'OpenAI')).toBe("This model can't use tools. Pick another model.");
         expect(reasonLine('busy', 'OpenAI')).toBe('OpenAI is busy. Try again in a minute.');
         expect(reasonLine('cut_off', 'OpenAI')).toBe('The reply was cut off. Send it again, or ask for a shorter answer.');
     });
@@ -212,6 +240,16 @@ describe('keyRefusedContent', () => {
         // Also a status note, so the chat knows the Brick had trouble
         expect(content[BOT_STATUS_KEY]).toMatchObject({ state: 'trouble' });
         expect(content.body).not.toContain('Send it again in a minute');
+    });
+
+    it('puts the switch-model instruction in the Matrix notice for clients without a card', () => {
+        const content = keyRefusedContent({ ...card, kind: 'notice', reason: 'model_no_tools' });
+        expect(content.msgtype).toBe('m.notice');
+        expect(content.body).toBe(
+            "Your OpenAI key's model refused 3 replies. This model can't use tools. Pick another model."
+        );
+        expect(content[KEY_REFUSED_KEY]).toMatchObject({ kind: 'notice', reason: 'model_no_tools', wayOut: true });
+        expect(content[BOT_STATUS_KEY]).toBeUndefined();
     });
 
     it('the notice says it once and is not a status note', () => {

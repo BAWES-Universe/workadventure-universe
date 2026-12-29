@@ -64,6 +64,22 @@ describe("the key-refused card (8 Dec mock)", () => {
         expect(text()).not.toContain("once");
     });
 
+    it.each(["reply", "notice"])("asks the owner to switch models when tools are unsupported (%s)", async (kind) => {
+        const read = readBotKeyRefused(
+            "@bot_b-1:matrix.example",
+            {
+                msgtype: "m.notice",
+                "universe.key_refused": { kind, reason: "model_no_tools", wayOut: true },
+            },
+            "Nora"
+        );
+        expect(read).toBeDefined();
+        await show(read as BotKeyRefused);
+        expect(text()).toContain("This model can't use tools. Pick another model.");
+        expect(byId("botKeyRefusedPick")).not.toBeNull();
+        expect(openBrickMind).not.toHaveBeenCalled();
+    });
+
     it("turns into the deleted-message line, with no reason and no buttons, when the notice is deleted", async () => {
         const deleted = writable(false);
         await show(card(), undefined, deleted);
@@ -88,6 +104,11 @@ describe("the key-refused card (8 Dec mock)", () => {
 
     it.each([
         ["key_turned_down", "Your key was turned down. Add it again, or use Universe AI.", true],
+        [
+            "request_blocked",
+            "OpenAI blocked this request. If it keeps happening, check your key or pick another model.",
+            true,
+        ],
         ["out_of_credit", "Your OpenAI account is out of credit.", true],
         ["model_not_found", "OpenAI doesn't have this model for your key. Pick another.", true],
         ["busy", "OpenAI is busy. Try again in a minute.", false],

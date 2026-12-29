@@ -402,6 +402,44 @@ describe("the job controls on a Brick's computer", () => {
         expect(row("visa")).not.toBeNull();
     });
 
+    it("follows only a recorded retry in Activity and ignores the old attempt's late steps (#2249)", async () => {
+        let late!: (answer: unknown) => void;
+        game.getBrickComputerJobActivity.mockReturnValueOnce(
+            new Promise((resolve) => {
+                late = resolve;
+            })
+        );
+        await openJobs(computer({ job: { ...taxi, id: "first" } }));
+        inRow("first", "computerJobOpen")?.click();
+        await settle();
+        expect(game.getBrickComputerJobActivity).toHaveBeenCalledWith(BRICK, "first");
+
+        // A second job with the same title after the first ended is no reason to change the Activity being read.
+        const other = { ...taxi, id: "other" };
+        game.getBrickComputer.mockResolvedValue(computer({ job: other }));
+        await loadBrickComputer(BRICK);
+        await settle();
+        expect(game.getBrickComputerJobActivity).toHaveBeenCalledTimes(1);
+        expect(inSheet("computerJobPause")).toBeNull();
+
+        const retry = { ...taxi, id: "retry", continuesJobId: "first" };
+        game.getBrickComputerJobActivity.mockResolvedValue({ steps: [{ seq: 1, label: "Checked new booking" }] });
+        game.getBrickComputer.mockResolvedValue(
+            computer({ job: other, queued: [{ ...retry, status: "queued", queuedFor: "turn" }] })
+        );
+        await loadBrickComputer(BRICK);
+        await settle();
+        expect(game.getBrickComputerJobActivity).toHaveBeenLastCalledWith(BRICK, "retry");
+        game.getBrickComputer.mockResolvedValue(computer({ job: retry }));
+        await loadBrickComputer(BRICK);
+        late({ steps: [{ seq: 1, label: "Checked old booking" }] });
+        await settle();
+        expect(words(inSheet("computerJobActivity"))).toContain("Checked new booking");
+        expect(words(inSheet("computerJobActivity"))).not.toContain("Checked old booking");
+        expect(inSheet("computerJobPause")).not.toBeNull();
+        expect(game.brickComputerJobAction).not.toHaveBeenCalled();
+    });
+
     it("says when a job has done nothing yet", async () => {
         game.getBrickComputerJobActivity.mockResolvedValueOnce({ steps: [] });
         await openJobs(computer({ job: { ...taxi, id: "fresh" } }));
