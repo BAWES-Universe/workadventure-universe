@@ -24,6 +24,8 @@
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
+    import { lineOf } from "../../Calls/CallHistory";
+    import CallHistoryLine from "../../Calls/CallHistoryLine.svelte";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -60,6 +62,8 @@
     export let runStart = true;
     /** Words the game shows itself (a Brick's hello, #1995): drawn as a message, with nothing to do to it. */
     export let plain = false;
+
+    $: callLine = replyDepth === 0 && "privateCallLine" in message ? lineOf(message.privateCallLine) : undefined;
 
     let messageRef: HTMLDivElement | undefined;
     let bubbleRef: HTMLDivElement | undefined;
@@ -278,6 +282,9 @@
     );
 </script>
 
+{#if callLine && !$isDeleted && !unsent}
+    <CallHistoryLine line={callLine} mine={isMyMessage} {date} sender={sender?.chatId} />
+{:else}
 <!-- Hovering only decides where the hover bar goes; the bar's buttons are reachable with the keyboard. -->
 <!-- svelte-ignore a11y-no-static-element-interactions -->
 <div
@@ -585,6 +592,7 @@
         <MessageActionMenu {message} anchor={bubbleRef} onClose={() => (menuOpen = false)} />
     {/if}
 </div>
+{/if}
 
 <style>
     #message {

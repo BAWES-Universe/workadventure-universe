@@ -99,6 +99,7 @@ import { SocketsByIdentifier } from "./SocketsByIdentifier";
 import { BubbleSpaceGrants } from "./BubbleSpaceGrants";
 import { FriendsPresence } from "./FriendsPresence";
 import type { UniverseRoomsData } from "./UniverseRooms";
+import { PrivateCalls } from "./PrivateCalls/PrivateCalls";
 import { FriendsRings } from "./FriendsRings";
 import type { OrbitFriendSettings } from "./FriendsService";
 import {
@@ -139,6 +140,11 @@ export class SocketManager implements ZoneEventListener {
     public readonly friendsPresence = new FriendsPresence<Socket>({
         send: (socket, friendsUpdateMessage) => this.sendFriendsUpdate(socket, friendsUpdateMessage),
         lookupPlaces: (playUris) => friendsService.getPlaces(playUris),
+    });
+    public readonly privateCalls = new PrivateCalls<Socket>({
+        send: (client, update) => this.sendFriendsUpdate(client, { update }),
+        sockets: (uuid) => this.friendsPresence.socketsOf(uuid),
+        evict: (client, space) => this.handleLeaveSpace(client, `private:${space}`),
     });
     public readonly friendsRings = new FriendsRings<Socket>({
         send: (socket, friendsUpdateMessage) => this.sendFriendsUpdate(socket, friendsUpdateMessage),
@@ -661,6 +667,7 @@ export class SocketManager implements ZoneEventListener {
         }
         try {
             // After untrack: a ring ends once its friend has no tab left.
+            this.privateCalls.closed(client);
             this.friendsRings.closed(client);
         } catch (e) {
             Sentry.captureException(e);
@@ -778,6 +785,7 @@ export class SocketManager implements ZoneEventListener {
 
         this.forwardMessageToBack(client, pusherToBackMessage);
         this.friendsPresence.setStatus(client, playerDetailsMessage.availabilityStatus);
+        this.privateCalls.status(client, playerDetailsMessage.availabilityStatus);
 
         const spacePromises = Array.from(socketData.spaces).map(async (spaceName: string) => {
             const space = this.spaces.get(spaceName);
@@ -1599,6 +1607,9 @@ export class SocketManager implements ZoneEventListener {
                 seq,
                 seen,
             });
+            if (action === "block" || action === "block_requests" || action === "remove") {
+                this.privateCalls.relationshipChanged(userUuid, targetUuid, action !== "remove");
+            }
             if (action === "remove" || action === "block") {
                 this.friendsPresence.unlink(userUuid, targetUuid);
             }

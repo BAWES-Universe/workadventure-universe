@@ -1,10 +1,11 @@
 import crypto from "crypto";
 import type { FriendsUpdateMessage, RingAnswer, RingReplyAnswer } from "@workadventure/messages";
-import { AvailabilityStatus } from "@workadventure/messages";
+import type { AvailabilityStatus } from "@workadventure/messages";
 import type { SocketData } from "../models/Websocket/SocketData";
 import { cleanRoomName } from "./FriendsPresence";
 import type { FriendPlace, OrbitFriendRelationship } from "./FriendsService";
 import { FriendsError } from "./FriendsService";
+import { BUSY_STATUSES, DEFAULT_RING_MS, DEFAULT_WAITS_MS, DEFAULT_FORGET_AFTER_MS } from "./PrivateCalls/RingPolicy";
 
 type RingsSocketData = Pick<
     SocketData,
@@ -42,18 +43,7 @@ export interface FriendsRingsDependencies<S extends RingsSocket> {
     arrivalWatchMs?: number;
 }
 
-const DEFAULT_RING_MS = 30 * 1000;
-// The second invite works at once, the third and fourth each wait a minute, and from then on it is five minutes.
-const DEFAULT_WAITS_MS = [0, 60 * 1000, 60 * 1000, 5 * 60 * 1000];
-const DEFAULT_FORGET_AFTER_MS = 30 * 60 * 1000;
 const DEFAULT_ARRIVAL_WATCH_MS = 3 * 60 * 1000;
-
-// Someone set to one of these is not disturbed by an invite.
-const BUSY_STATUSES: AvailabilityStatus[] = [
-    AvailabilityStatus.BUSY,
-    AvailabilityStatus.DO_NOT_DISTURB,
-    AvailabilityStatus.BACK_IN_A_MOMENT,
-];
 
 interface Ring<S> {
     id: string;
