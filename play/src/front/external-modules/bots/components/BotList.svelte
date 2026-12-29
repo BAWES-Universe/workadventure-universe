@@ -83,7 +83,7 @@
             // The parent component manages the bots list
             // This function is mainly for retry scenarios
         } catch (e) {
-            error = e instanceof Error ? e.message : "Failed to load bots";
+            error = e instanceof Error ? e.message : "Failed to load Bricks";
             console.error("Error loading bots:", e);
         } finally {
             loading = false;
@@ -109,7 +109,7 @@
             if (isAuthError) {
                 // Show user-friendly error message
                 error = isSessionExpired
-                    ? "Your session has expired. Please re-authenticate to continue managing bots."
+                    ? "Your session has expired. Please re-authenticate to continue managing Bricks."
                     : "Authentication failed. Please ensure you are logged in.";
 
                 // Clear error after 5 seconds

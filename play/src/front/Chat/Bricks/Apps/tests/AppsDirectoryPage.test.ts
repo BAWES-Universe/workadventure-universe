@@ -1067,7 +1067,7 @@ describe("the Apps home and the page of an App that is not connected", () => {
             expect(byId("keyConnectGuide")?.getAttribute("href")).toBe("https://example.com/where");
             expect(byId("keyConnectGuide")?.getAttribute("rel")).toContain("noopener");
             expect(words(byId("keyConnectSafe"))).toBe(
-                "Goes straight to Stripe's secure sign-in, never saved by Universe. No Brick, bot, chat or page ever sees it."
+                "Goes straight to Stripe's secure sign-in, never saved by Universe. No Brick, chat or page ever sees it."
             );
         });
 
