@@ -13,12 +13,13 @@ vi.hoisted(() => {
 const game = vi.hoisted(() => ({
     connectListedApp: vi.fn<(key: string, secret?: string) => Promise<string>>(),
     loadMyApps: vi.fn<(afterChange?: boolean) => Promise<void>>(),
+    getAppCatalog: vi.fn<() => Promise<unknown>>(),
 }));
 // The tests run Svelte's server build, where onMount does nothing
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
-    botApiService: { connectListedApp: game.connectListedApp },
+    botApiService: { connectListedApp: game.connectListedApp, getAppCatalog: game.getAppCatalog },
 }));
 vi.mock("../AppsStore", () => ({ loadMyApps: game.loadMyApps }));
 // The other sheet the host draws (a Brick's "Replace key") is not under test, and it loads the whole chat
@@ -103,6 +104,7 @@ beforeEach(() => {
     game.connectListedApp.mockReset();
     game.loadMyApps.mockReset();
     game.loadMyApps.mockResolvedValue(undefined);
+    game.getAppCatalog.mockReset();
     target = document.body.appendChild(document.createElement("div"));
     host = new KeySheetHost({ target });
 });
@@ -159,6 +161,58 @@ describe("the key sheet of an App of Orbit's list", () => {
 
         await leave();
         expect(x).toEqual([{ status: "stopped" }]);
+    });
+
+    const listed = (connectionId: string | null) => ({ apps: [{ key: "maker-x", name: "Maker X", connectionId }] });
+    const lost: [string, Error][] = [
+        ["no answer in time", new Error("Orbit did not answer in time")],
+        ["a gateway's 502", Object.assign(new Error("bad gateway"), { status: 502 })],
+        ["a gateway's 504", Object.assign(new Error("gateway timeout"), { status: 504 })],
+    ];
+    const problem = () => document.querySelector('[data-testid="keyConnectProblem"]')?.textContent ?? "";
+
+    it.each(lost)("says connected after %s when the App is there now", async (_name, error) => {
+        game.connectListedApp.mockRejectedValue(error);
+        game.getAppCatalog.mockResolvedValue(listed("app-x"));
+        const x = watch(askListedKey({ key: "maker-x", name: "Maker X" }));
+        await settle();
+        await sendKey("key-for-x");
+
+        expect(x).toEqual([{ status: "connected", appId: "app-x" }]);
+        expect(game.loadMyApps).toHaveBeenCalledWith(true);
+    });
+
+    it.each([
+        ["is not there", () => game.getAppCatalog.mockResolvedValue(listed(null))],
+        ["cannot be read", () => game.getAppCatalog.mockRejectedValue(new Error("offline"))],
+    ])("says it could not reach the App when the list %s, and reads the Apps again on closing", async (_name, list) => {
+        game.connectListedApp.mockRejectedValue(new Error("Orbit did not answer in time"));
+        list();
+        const x = watch(askListedKey({ key: "maker-x", name: "Maker X" }));
+        await settle();
+        await sendKey("key-for-x");
+
+        expect(x).toEqual([]);
+        expect(problem()).toContain("Couldn't reach Maker X just now");
+        expect(problem()).not.toContain("Nothing was saved");
+        expect(game.loadMyApps).toHaveBeenCalledTimes(1);
+
+        await click('[data-testid="keyConnectCancel"]');
+        expect(x).toEqual([{ status: "stopped" }]);
+        expect(game.loadMyApps).toHaveBeenCalledTimes(2);
+    });
+
+    it("says nothing was saved only when Orbit itself answered", async () => {
+        game.connectListedApp.mockRejectedValue(Object.assign(new Error("broken"), { status: 500 }));
+        const x = watch(askListedKey({ key: "maker-x", name: "Maker X" }));
+        await settle();
+        await sendKey("key-for-x");
+        expect(problem()).toContain("Nothing was saved");
+
+        await click('[data-testid="keyConnectCancel"]');
+        expect(x).toEqual([{ status: "stopped" }]);
+        expect(game.getAppCatalog).not.toHaveBeenCalled();
+        expect(game.loadMyApps).not.toHaveBeenCalled();
     });
 
     it("never lets one App's late answer finish the ask that took its place, and reads the Apps again", async () => {

@@ -332,10 +332,21 @@ export function fieldsBody(
     return out;
 }
 
+/**
+ * No answer came from Orbit itself (a timeout, a dropped connection, a gateway's 502 or 504): it may still have saved what
+ * was sent.
+ */
+export function answerLost(error: unknown): boolean {
+    const status = (error as { status?: unknown } | null)?.status;
+    return typeof status !== "number" || status === 502 || status === 504;
+}
+
 /** Why connecting an App with a key did not work, by what Orbit answered (the key itself is never in an answer). */
 export type KeyProblem = "refused" | "missing" | "unavailable" | "setup" | "failed";
 
 export function keyProblemOf(error: unknown): KeyProblem {
+    // Nothing can be said about what was saved, so it is never said that nothing was
+    if (answerLost(error)) return "unavailable";
     const status = (error as { status?: unknown } | null)?.status;
     switch (status) {
         case 422:
