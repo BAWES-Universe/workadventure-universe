@@ -29,11 +29,12 @@
 
     // "Go on" for a task whose Brick has moved to an AI account of its owner's: it is listed first, with no time
     let going: string | undefined;
-    let problem = "";
+    // With the task it is about: it says nothing under another one
+    let problem: { itemId: string; words: string } | undefined;
     function goOn(item: GoalUsage["waiting"][number]) {
         if (!item.goOn || going) return;
         going = item.itemId;
-        problem = "";
+        problem = undefined;
         botApiService
             .tapBrickItem(item.brickId, item.itemId, "run", newTapKey(), item.goOn.key)
             .catch((error) => {
@@ -41,7 +42,8 @@
                 const code = (error as { code?: unknown } | null)?.code;
                 // Moved to another account meanwhile: the page is read again and names that one
                 if (code !== "account_changed") {
-                    problem = code === "busy" ? $LL.chat.brick.goals.runBusy() : $LL.chat.brick.goals.tapFailed();
+                    const words = code === "busy" ? $LL.chat.brick.goals.runBusy() : $LL.chat.brick.goals.tapFailed();
+                    problem = { itemId: item.itemId, words };
                 }
             })
             .then(refreshMyUsage)
@@ -105,8 +107,8 @@
                 {showTask ? text.hideTask() : text.seeTask()}
             </PageButton>
         </div>
-        {#if problem}
-            <div class="wm" role="status">{problem}</div>
+        {#if problem?.itemId === first.itemId}
+            <div class="wm" role="status">{problem.words}</div>
         {/if}
         {#if goals.waiting.length > 1}
             <div class="wm">{text.moreWaiting({ count: goals.waiting.length - 1 })}</div>

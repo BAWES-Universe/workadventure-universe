@@ -1658,6 +1658,17 @@ describe("the Usage page (#1999)", () => {
         expect(byId("usageWaitingGoOn")?.hasAttribute("disabled")).toBe(false);
     });
 
+    it("says nothing under another task when the one that was tapped is gone from the list", async () => {
+        game.getMyUsage.mockResolvedValue(forWord());
+        game.tapBrickItem.mockRejectedValue(new Error("the answer was lost"));
+        await open();
+        game.getMyUsage.mockResolvedValue(withGoals({ waiting: [waiting({ itemId: "i2" })] }));
+        byId("usageWaitingGoOn")?.click();
+        await settle();
+        expect(byId("usageWaiting")).not.toBeNull();
+        expect(byId("usageWaiting")?.querySelector('[role="status"]')).toBeNull();
+    });
+
     it("shows nothing for a wait for your word that says no account", async () => {
         game.getMyUsage.mockResolvedValue(withGoals({ waiting: [waiting({ reason: "needs_go_on" })] }));
         await open();
