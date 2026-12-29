@@ -30,22 +30,23 @@
     // "Go on" for a task whose Brick has moved to an AI account of its owner's: it is listed first, with no time
     let going: string | undefined;
     let problem = "";
-    async function goOn(item: GoalUsage["waiting"][number]) {
+    function goOn(item: GoalUsage["waiting"][number]) {
         if (!item.goOn || going) return;
         going = item.itemId;
         problem = "";
-        try {
-            await botApiService.tapBrickItem(item.brickId, item.itemId, "run", newTapKey(), item.goOn.key);
-        } catch (error) {
-            console.warn("Could not go on with the task", error);
-            const code = (error as { code?: unknown } | null)?.code;
-            // Moved to another account meanwhile: the page is read again and names that one
-            if (code !== "account_changed") {
-                problem = code === "busy" ? $LL.chat.brick.goals.runBusy() : $LL.chat.brick.goals.tapFailed();
-            }
-        }
-        await refreshMyUsage();
-        going = undefined;
+        botApiService
+            .tapBrickItem(item.brickId, item.itemId, "run", newTapKey(), item.goOn.key)
+            .catch((error) => {
+                console.warn("Could not go on with the task", error);
+                const code = (error as { code?: unknown } | null)?.code;
+                // Moved to another account meanwhile: the page is read again and names that one
+                if (code !== "account_changed") {
+                    problem = code === "busy" ? $LL.chat.brick.goals.runBusy() : $LL.chat.brick.goals.tapFailed();
+                }
+            })
+            .then(refreshMyUsage)
+            .catch((error) => console.warn("Could not read your usage again", error))
+            .finally(() => (going = undefined));
     }
 
     type Words = typeof $LL.chat.brick.usage.goals;
