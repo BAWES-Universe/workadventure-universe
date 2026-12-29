@@ -2097,22 +2097,39 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
     }
 
+    /** The profile writes of a Brick in the order they were asked for, one at a time. */
+    private profileOrder = new Map<string, Promise<void>>();
+
+    private inProfileOrder(botId: string, write: () => Promise<void>): Promise<void> {
+        const next = (this.profileOrder.get(botId) ?? Promise.resolve()).catch(() => undefined).then(write);
+        this.profileOrder.set(botId, next);
+        const done = () => {
+            if (this.profileOrder.get(botId) === next) this.profileOrder.delete(botId);
+        };
+        void next.then(done, done);
+        return next;
+    }
+
     private async ensureBotAccount(botId: string, config: BotConfiguration): Promise<void> {
         // A Brick being purged gets no profile written for it any more: the purge clears it and checks it stays clear
         if (this.purgedBots.has(botId)) return;
         const work = this.profileWriting(botId, async () => {
             await this.client.ensureRegistered(`${BOT_LOCALPART_PREFIX}${botId}`);
-            if (this.purgedBots.has(botId)) return;
-            // In the background: the picture never holds up an answer, and a failure is tried again next time.
-            if (this.avatars) void this.profileWriting(botId, () => (this.purgedBots.has(botId) ? Promise.resolve() : this.avatars!.update(this.botUserId(botId), config)));
-            const name = config.name;
-            if (name && this.botNames.get(botId) !== name) {
-                // Only a name that got through is remembered, so a failed one is tried again next time.
-                await this.client.setDisplayName(this.botUserId(botId), name).then(
-                    () => this.botNames.set(botId, name),
-                    (error) => console.warn(`[MatrixDmBridge] Could not set the display name of bot ${botId}:`, error?.message ?? error)
-                );
-            }
+            // One write at a time, with the Brick read at that moment: a message that read it before a rename cannot put the old name back.
+            await this.inProfileOrder(botId, async () => {
+                const latest = (await this.deps.getBotConfig(botId).catch(() => null)) ?? config;
+                if (this.purgedBots.has(botId)) return;
+                // In the background: the picture never holds up an answer, and a failure is tried again next time.
+                if (this.avatars) void this.profileWriting(botId, () => (this.purgedBots.has(botId) ? Promise.resolve() : this.avatars!.update(this.botUserId(botId), latest)));
+                const name = latest.name;
+                if (name && this.botNames.get(botId) !== name) {
+                    // Only a name that got through is remembered, so a failed one is tried again next time.
+                    await this.client.setDisplayName(this.botUserId(botId), name).then(
+                        () => this.botNames.set(botId, name),
+                        (error) => console.warn(`[MatrixDmBridge] Could not set the display name of bot ${botId}:`, error?.message ?? error)
+                    );
+                }
+            });
         });
         await work;
     }

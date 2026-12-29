@@ -31,6 +31,37 @@ function resolve(branch: unknown, root: Schema): Schema | undefined {
     return isObject(target) ? target : branch;
 }
 
+/** What a branch asks for, in words: its required arguments and any choice inside it. Empty when it asks for nothing. */
+function ruleOf(node: Schema, root: Schema, depth: number): string {
+    if (depth > MAX_DEPTH) return '';
+    const parts: string[] = [];
+    const required = stringsOf(node.required);
+    if (required.length > 0) parts.push(required.join(' with '));
+    for (const key of COMBINATORS) {
+        const branches = branchesOf(node, key, root);
+        const rules = branches.map((one) => ruleOf(one, root, depth + 1));
+        if (key === 'allOf') parts.push(...rules.filter(Boolean));
+        else if (branches.length === 1 && rules[0]) parts.push(rules[0]);
+        else {
+            const choice = choiceOf(key, rules);
+            if (choice) parts.push(`(${choice})`);
+        }
+    }
+    return parts.join(' and ');
+}
+
+/** "at least one of: a; b" for alternatives that each ask for something; nothing when one of them asks for nothing. */
+function choiceOf(key: 'anyOf' | 'oneOf', rules: string[]): string {
+    if (rules.length < 2 || rules.some((rule) => !rule)) return '';
+    return `${key === 'oneOf' ? 'exactly' : 'at least'} one of: ${rules.join('; ')}`;
+}
+
+function branchesOf(node: Schema, key: (typeof COMBINATORS)[number], root: Schema): Schema[] {
+    const list = node[key];
+    if (!Array.isArray(list)) return [];
+    return list.map((one) => resolve(one, root)).filter((one): one is Schema => !!one);
+}
+
 export function flattenToolSchema(schema: Schema): { schema: Schema; notes: string[] } {
     if (!hasTopLevelCombinator(schema)) return { schema, notes: [] };
 
@@ -55,15 +86,11 @@ export function flattenToolSchema(schema: Schema): { schema: Schema; notes: stri
         }
         if (always) for (const name of stringsOf(node.required)) required.add(name);
         for (const key of COMBINATORS) {
-            const list = node[key];
-            if (!Array.isArray(list)) continue;
-            const branches = list.map((one) => resolve(one, schema)).filter((one): one is Schema => !!one);
-            if (key !== 'allOf') {
-                const groups = branches.map((one) => stringsOf(one.required));
-                if (groups.length > 1 && groups.every((group) => group.length > 0)) {
-                    const listed = groups.map((group) => group.join(' with ')).join('; ');
-                    notes.push(`Give ${key === 'oneOf' ? 'exactly' : 'at least'} one of: ${listed}.`);
-                }
+            const branches = branchesOf(node, key, schema);
+            // A choice is said only where it holds for every call; one inside an alternative is part of that alternative's words
+            if (always && key !== 'allOf') {
+                const choice = choiceOf(key, branches.map((one) => ruleOf(one, schema, depth + 1)));
+                if (choice) notes.push(`Give ${choice}.`);
             }
             for (const branch of branches) walk(branch, always && key === 'allOf', depth + 1);
         }

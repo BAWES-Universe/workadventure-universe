@@ -24,8 +24,35 @@ describe('MatrixDmBridge: a renamed Brick', () => {
         await bridge.refreshProfile(BOT, 'owner');
         config.name = 'Midas';
         await bridge.refreshProfile(BOT, 'owner');
-        expect(getBotConfig).toHaveBeenLastCalledWith(BOT, true);
+        expect(getBotConfig).toHaveBeenCalledWith(BOT, true);
         expect(client.setDisplayName.mock.calls.map((call) => (call as unknown[])[1])).toEqual(['Tech Bro', 'Midas']);
+    });
+
+    it('does not take the old name back from a message that read the Brick before the rename', async () => {
+        const { bridge, client, config } = setup({ name: 'Tech Bro' });
+        const before = { ...config };
+        config.name = 'Midas';
+        await bridge.refreshProfile(BOT, 'owner');
+        await (bridge as unknown as { ensureBotAccount(botId: string, config: unknown): Promise<void> }).ensureBotAccount(BOT, before);
+        expect(client.setDisplayName.mock.calls.map((call) => (call as unknown[])[1])).toEqual(['Midas']);
+    });
+
+    it('ends on the new name when the rename arrives while the old one is still being written', async () => {
+        const { bridge, client, config } = setup({ name: 'Tech Bro' });
+        const written: string[] = [];
+        let release = () => {};
+        const held = new Promise<void>((resolve) => (release = resolve));
+        client.setDisplayName.mockImplementation((async (_user: string, name: string) => {
+            if (name === 'Tech Bro') await held;
+            written.push(name);
+        }) as never);
+        const first = bridge.refreshProfile(BOT, 'owner');
+        await vi.waitFor(() => expect(client.setDisplayName).toHaveBeenCalledTimes(1));
+        config.name = 'Midas';
+        const second = bridge.refreshProfile(BOT, 'owner');
+        release();
+        await Promise.all([first, second]);
+        expect(written).toEqual(['Tech Bro', 'Midas']);
     });
 
     it("writes nothing for someone else's Brick or a deleted one", async () => {

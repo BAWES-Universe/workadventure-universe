@@ -34,7 +34,12 @@
     import ProximitySessionRow from "../TopRow/ProximitySessionRow.svelte";
     import type { BrickCard } from "../../Bricks/Brick";
     import BrickRow from "../../Bricks/BrickRow.svelte";
-    import { myBricksByChatId, myDeletedBrickChatIds, withMyBricks } from "../../Bricks/MyBricksStore";
+    import {
+        myBricksByChatId,
+        myDeletedBrickChatIds,
+        withMyBrickNames,
+        withMyBricks,
+    } from "../../Bricks/MyBricksStore";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import type { OneListEntry } from "./OneListStore";
     import {
@@ -73,7 +78,9 @@
     // The person's own Bricks stand in no room: their name and picture come with them (#1995).
     const chatPeople = withMyBricks(currentChatPeople()?.store);
     // The name each person goes by in Universe, so a rename in the game shows in the chat.
-    const nameByChatId = createNameByChatIdStore(gameManager.getCurrentGameScene().userProviderMerger, chatPeople);
+    const nameByChatId = withMyBrickNames(
+        createNameByChatIdStore(gameManager.getCurrentGameScene().userProviderMerger, chatPeople)
+    );
 
     const entries = createOneListStore({
         directRooms: chat.directRooms,

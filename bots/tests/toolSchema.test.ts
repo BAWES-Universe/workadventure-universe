@@ -89,6 +89,14 @@ describe("flattenToolSchema", () => {
         expect(JSON.stringify(readPages)).toBe(before);
     });
 
+    it("says a choice inside an alternative as part of that alternative only", () => {
+        const { notes } = flattenToolSchema({
+            type: "object",
+            anyOf: [{ required: ["urls"] }, { oneOf: [{ required: ["x"] }, { required: ["y"] }] }],
+        });
+        expect(notes).toEqual(["Give at least one of: urls; (exactly one of: x; y)."]);
+    });
+
     it("keeps what allOf requires and the arguments only a branch names, through a $ref too", () => {
         const { schema } = flattenToolSchema({
             type: "object",
