@@ -56,7 +56,7 @@ function plural(count: number, one: string, many: string): string {
 /** "**6 people** · 21 bots", or "**6 people**" with no bots. */
 export function peopleAndBots(people: number, bots: number): string {
     const text = `**${plural(people, "person", "people")}**`;
-    return bots > 0 ? `${text} · ${plural(bots, "bot", "bots")}` : text;
+    return bots > 0 ? `${text} · ${plural(bots, "Brick", "Bricks")}` : text;
 }
 
 /** Shortens text to max characters, with "…" when it was cut. */
@@ -136,7 +136,7 @@ export function groupUniverses(
 function peopleOnline(people: number, bots: number, icons: ReportIcons): NonNullable<DiscordEmbed["fields"]>[number] {
     return {
         name: `${icon(icons, "people")}People online`,
-        value: bots > 0 ? `**${people}** · ${plural(bots, "bot", "bots")}` : `**${people}**`,
+        value: bots > 0 ? `**${people}** · ${plural(bots, "Brick", "Bricks")}` : `**${people}**`,
         inline: true,
     };
 }

@@ -64,4 +64,19 @@ describe("ComposerDraftStore", () => {
         drafts.clearIfUnchanged("!room-a", "with a file");
         expect(drafts.load("!room-a")?.message).toBe("something newer");
     });
+
+    it("adds a late reply only to the draft the asking box saved", () => {
+        const drafts = new ComposerDraftStore();
+        drafts.save("proximity", { message: "hello", replyingToMessageId: null, savedBy: "old" });
+        drafts.addReplyIfSavedBy("proximity", "old", "$event");
+        expect(drafts.load("proximity")?.replyingToMessageId).toBe("$event");
+
+        drafts.save("proximity", { message: "hello", replyingToMessageId: null, savedBy: "new" });
+        drafts.addReplyIfSavedBy("proximity", "old", "$event");
+        expect(drafts.load("proximity")?.replyingToMessageId).toBeNull();
+
+        drafts.clear("proximity");
+        drafts.addReplyIfSavedBy("proximity", "new", "$event");
+        expect(drafts.load("proximity")).toBeUndefined();
+    });
 });
