@@ -8,6 +8,8 @@ export type Topic = (typeof topics)[number];
 export interface Skill {
     id: string;
     topic: Topic;
+    /** The short name of a skill outside the five. Without one it reads as "a new skill". */
+    title?: string;
     taught?: number;
     from?: string;
     hidden?: boolean;
@@ -17,6 +19,7 @@ export interface Help {
     id: string;
     kind: "skill" | "app" | "page" | "markdown" | "svg";
     topic?: Topic;
+    title?: string;
     learner?: string;
     person: string;
     when: string;
@@ -75,7 +78,8 @@ export function parsePage(answer: unknown, wanted: string): Page | null {
     )
         throw new Error("Unexpected page response");
 
-    const allowed = (line: Skill | Help) => label(line.id) && (page.own || !line.hidden);
+    const allowed = (line: Skill | Help) =>
+        label(line.id) && (page.own || !line.hidden) && (line.title === undefined || label(line.title));
     const skills = page.skills.filter(
         (s) => allowed(s) && topics.includes(s.topic) && ((count(s.taught) && s.taught > 0) || label(s.from))
     );

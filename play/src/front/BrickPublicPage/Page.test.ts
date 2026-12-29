@@ -1,8 +1,17 @@
 // @vitest-environment jsdom
 import { tick } from "svelte";
+import type * as SvelteRuntime from "svelte";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Page as Answer } from "./model";
 import Page from "./Page.svelte";
+
+// Without this, vitest takes Svelte's server build, where onMount never runs and the page stays on "Opening".
+vi.mock("svelte", async (importOriginal) => {
+    const svelte = await importOriginal<typeof SvelteRuntime>();
+    // eslint-disable-next-line svelte/no-svelte-internal
+    const { onMount, onDestroy } = await import("svelte/internal");
+    return { ...svelte, onMount, onDestroy };
+});
 
 // No avatar in this fixture. The sprite catalog normally comes from the live game.
 vi.mock("../Chat/Bricks/BrickPicture.svelte", () => ({ default: class {} }));

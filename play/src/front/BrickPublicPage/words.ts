@@ -1,3 +1,4 @@
+import { doesSkill, toDoSkill } from "../Utils/SkillName";
 import type { Help, Skill, Topic } from "./model";
 
 const titles: Record<Topic, [string, string, string, string]> = {
@@ -22,12 +23,19 @@ export function words(language: string, now = new Date()) {
 
     function helpTitle(line: Help): string {
         const person = name(line.person);
-        if (line.kind === "skill" && line.topic && line.learner)
+        if (line.kind === "skill" && line.topic && line.learner) {
+            const named = line.topic === "custom" ? line.title : undefined;
+            if (named) {
+                const to = toDoSkill(named);
+                if (rtl) return `علّم ${name(line.learner)} مهارة: ${name(named)}`;
+                return to ? `Taught ${name(line.learner)} ${to}` : `Taught ${name(line.learner)}: ${name(named)}`;
+            }
             return rtl
                 ? `علّم ${name(line.learner)} ${titles[line.topic][3]}`
                 : line.topic === "custom"
                 ? `Taught ${name(line.learner)} a new skill`
                 : `Taught ${name(line.learner)} to ${titles[line.topic][2]}`;
+        }
         switch (line.kind) {
             case "app":
                 return rtl ? `صنع تطبيقًا لـ${person}` : `Made an app for ${person}`;
@@ -84,7 +92,8 @@ export function words(language: string, now = new Date()) {
         all: (n: number) => (rtl ? `عرض الكل (${number(n)})` : `See all ${number(n)}`),
         less: rtl ? "عرض أقل" : "Show less",
         team: rtl ? "نسخة الفريق" : "Team copy",
-        skillTitle: (s: Skill) => titles[s.topic][rtl ? 1 : 0],
+        skillTitle: (s: Skill) =>
+            s.topic === "custom" && s.title ? (rtl ? s.title : doesSkill(s.title)) : titles[s.topic][rtl ? 1 : 0],
         skillSubtitle: (s: Skill) =>
             s.from
                 ? rtl

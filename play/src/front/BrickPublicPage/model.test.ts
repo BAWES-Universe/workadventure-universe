@@ -93,4 +93,25 @@ describe("a Brick's page", () => {
         expect(arabic.good).toBe("يجيد");
         expect(arabic.skillTitle({ id: "b", topic: "price-menu", from: "Moss" })).toBe("تسعير قائمة الطعام");
     });
+    it("names a skill outside the five when the server gives its checked name", () => {
+        const skill = { id: "taught:custom:x", topic: "custom", title: "Fold a paper crane", taught: 1 } as const;
+        const line = {
+            id: "credit",
+            kind: "skill",
+            topic: "custom",
+            title: "Fold a paper crane",
+            learner: "Scout",
+            person: "Sky",
+            when: base.since,
+        } as const;
+        const page = { ...base, skills: [skill, { ...skill, id: "bad", title: 7 }], helped: [line] };
+        expect(parsePage({ page }, base.id)?.skills).toEqual([skill]);
+        expect(words("en").skillTitle(skill)).toBe("Folds a paper crane");
+        expect(words("en").helpTitle(line)).toBe("Taught \u2068Scout\u2069 to fold a paper crane");
+        expect(words("en").skillTitle({ ...skill, title: "Paper crane folding" })).toBe("Paper crane folding");
+        expect(words("en").helpTitle({ ...line, title: "Paper crane folding" })).toBe(
+            "Taught \u2068Scout\u2069: \u2068Paper crane folding\u2069"
+        );
+        expect(words("ar-SA").skillTitle({ ...skill, title: "طي طائر ورقي" })).toBe("طي طائر ورقي");
+    });
 });
