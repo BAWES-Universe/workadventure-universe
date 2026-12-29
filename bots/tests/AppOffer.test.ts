@@ -15,7 +15,7 @@ vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } })
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
 import { AdminApiService } from '../server/AdminApiService';
-import { APP_CONNECTED_EVENT, APP_CONNECTED_KEY, APP_OFFER_KEY, MatrixDmBridge, NOTICE_TXN_KEY, appConnectedLine, connectedAppOf } from '../matrix/MatrixDmBridge';
+import { APP_CONNECTED_EVENT, APP_CONNECTED_KEY, APP_OFFER_KEY, MatrixDmBridge, NOTICE_TXN_KEY, appConnectedLine, connectedAppOf, MEMORY_UPDATED_KEY } from '../matrix/MatrixDmBridge';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, runAppTool, topicOf } from '../ai/AppTools';
 import type { BrickNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
@@ -253,6 +253,21 @@ describe('An App offer in a Brick\'s chat', () => {
         expect(order).toEqual(['answer', 'card']);
         const { kind: _kind, ...card } = offer;
         expect(client.sendMessage.mock.calls[0]).toEqual([BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Connect your calendar?', [APP_OFFER_KEY]: card, [NOTICE_TXN_KEY]: expect.any(String) }, expect.any(String)]);
+    });
+
+    it('puts "Memory updated" right under the answer as a quiet notice, so the card after it stays the newest message (universe-ux #135)', async () => {
+        const { bridge, client, deps } = makeBridge();
+        const order: string[] = [];
+        client.sendText.mockImplementation(async () => (order.push('answer'), '$answer'));
+        client.sendMessage.mockImplementation(async (_from: string, _room: string, content: Record<string, unknown>) => (order.push(MEMORY_UPDATED_KEY in content ? 'saved' : 'card'), '$sent'));
+        const saveCorrection = vi.fn(async () => (order.push('kept'), { id: 'c1', text: 'Keep answers short.' }));
+        deps.reply.mockResolvedValue({ text: 'Short it is.', media: [], bricks: [offer], claimApp: vi.fn(async () => 'app google calendar'), saveCorrection });
+        await bridge.onEvent(invite());
+
+        await bridge.onEvent(message('Always keep it short. What is on my calendar?'));
+
+        expect(order).toEqual(['answer', 'kept', 'saved', 'card']);
+        expect(client.sendMessage.mock.calls[0][2]).toEqual({ msgtype: 'm.notice', body: 'Memory updated', [MEMORY_UPDATED_KEY]: { id: 'c1', text: 'Keep answers short.' } });
     });
 
     it('gives the claim back to Orbit when the card could not be sent even on the second try (GPT\'s fifth note, after release)', async () => {

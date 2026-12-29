@@ -427,6 +427,30 @@ export function readBrickOffer(
     return read.topic && read.ask && read.name ? read : undefined;
 }
 
+/** A Brick kept how its owner likes something done, with its answer (universe-ux #135): the quiet line under it. */
+export const MEMORY_UPDATED_KEY = "universe.memory_updated";
+
+/** What it kept, and its own id. */
+export interface MemoryUpdated {
+    id: string;
+    text: string;
+}
+
+const CORRECTION_MAX = 200;
+
+/** What a bot's message says it kept; undefined for anyone else's message or one that lacks a part. */
+export function readMemoryUpdated(
+    sender: string | null | undefined,
+    content: Record<string, unknown>
+): MemoryUpdated | undefined {
+    const saved = content[MEMORY_UPDATED_KEY];
+    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.notice") return undefined;
+    if (!saved || typeof saved !== "object") return undefined;
+    const { id, text: kept } = saved as Record<string, unknown>;
+    const said = text(kept, CORRECTION_MAX);
+    return typeof id === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(id) && said ? { id, text: said } : undefined;
+}
+
 /**
  * On a Brick's own message after an answer: Orbit would not carry a computer job on, so the person is offered a new one (GPT's sixth answer, finding 6). The chat shows one
  * button, "Start a new job"; why it cannot carry on is already in the answer's own words.
