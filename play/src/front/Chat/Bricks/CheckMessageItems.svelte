@@ -81,25 +81,24 @@
 
 {#if waiting}
     <div class="items" data-testid="checkPending">
+        {#each check.names as name, index (index)}
+            {#if name}
+                <div class="line">
+                    <bdi>{name}</bdi>
+                    <button
+                        type="button"
+                        class="more"
+                        disabled
+                        data-testid="checkPendingMore"
+                        aria-label={$LL.chat.brick.check.more({ name })}>⋯</button
+                    >
+                </div>
+            {/if}
+        {/each}
         {#if waiting.gaveUp}
-            <button type="button" data-testid="checkRetry" on:click={() => list.reload()}>
+            <button type="button" class="again" data-testid="checkRetry" on:click={() => list.reload()}>
                 {$LL.chat.brick.goals.retry()}
             </button>
-        {:else}
-            {#each check.names as name, index (index)}
-                {#if name}
-                    <div class="line">
-                        <bdi>{name}</bdi>
-                        <button
-                            type="button"
-                            class="more"
-                            disabled
-                            data-testid="checkPendingMore"
-                            aria-label={$LL.chat.brick.check.more({ name })}>⋯</button
-                        >
-                    </div>
-                {/if}
-            {/each}
         {/if}
     </div>
 {:else if rows.length}
@@ -234,6 +233,9 @@
         font-size: 14px;
         line-height: 1.35;
         font-weight: 600;
+    }
+    button.again {
+        color: #d6c9ff;
     }
     button.more {
         width: 36px;
