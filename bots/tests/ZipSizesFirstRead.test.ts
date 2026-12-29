@@ -9,10 +9,10 @@ vi.mock('@sentry/core', () => ({ _INTERNAL_setSpanForScope: vi.fn() }));
 vi.mock('../ai/PostHogClient', () => ({ captureAiGeneration: vi.fn(), captureAiTrace: vi.fn(), flushPostHog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
 
-import { AIService } from '../ai/AIService';
+import { AIService, readWebPageForTool } from '../ai/AIService';
 import { BaseBehavior, type BehaviorConfig } from '../behaviors/BaseBehavior';
 import { FileParser } from '../services/FileParser';
-import { setZipSizeLimits, zipSizeLimits } from '../services/filereading/limits';
+import { resetZipSizes, setZipSizeLimits, zipSizeLimits } from '../services/filereading/limits';
 import { makeZip } from './helpers/office';
 
 const MiB = 1024 * 1024;
@@ -55,8 +55,9 @@ describe("a ZIP is read under Orbit's sizes from the first message", () => {
     afterEach(() => {
         vi.useRealTimers();
         vi.unstubAllEnvs();
+        vi.restoreAllMocks();
         getBotAiCredentials.mockReset();
-        setZipSizeLimits({});
+        resetZipSizes();
     });
 
     it('holds both sizes on a fresh server, and the newest ones once it is warm', async () => {
@@ -139,4 +140,38 @@ describe("a ZIP is read under Orbit's sizes from the first message", () => {
         await cold;
         expect(opened).toBe(false);
     });
+
+    const readPage = () => FileParser.withLoadedFiles(new Map([[URL_OF_ZIP, file]]), () => readWebPageForTool(URL_OF_ZIP, 50_000, 'brick-1'));
+
+    it('asks before the web page tool opens a ZIP', async () => {
+        service();
+        getBotAiCredentials.mockRejectedValueOnce(new Error('down')).mockResolvedValueOnce(answer(small));
+        expect(await readPage()).toEqual({ url: URL_OF_ZIP, summary: 'ZIP file not read: it could not be read just now' });
+        const page = String((await readPage()).content);
+        expect(page).toContain('[1] minutes.txt — not read: it is 1.3 MB, over the 1 MB limit for one file inside a ZIP');
+        expect(page).toContain('2 MB limit for the whole ZIP');
+        expect(getBotAiCredentials).toHaveBeenLastCalledWith('brick-1');
+    }, 30_000);
+
+    it('keeps the newest ask’s sizes when another bot’s older answer lands late', async () => {
+        const shared = service();
+        let land!: (value: unknown) => void;
+        getBotAiCredentials.mockReturnValueOnce(new Promise((resolve) => { land = resolve; })).mockResolvedValueOnce(answer(small));
+        const older = shared.loadZipSizeLimits('brick-2');
+        await shared.loadZipSizeLimits('brick-3');
+        land(answer({ zipTotalBytes: 10 * MiB, zipFileBytes: 2 * MiB }));
+        await older;
+        getBotAiCredentials.mockRejectedValue(new Error('down'));
+        expect(await read(new Reader(shared))).toContain('[1] minutes.txt — not read');
+    }, 30_000);
+
+    it('reads under the sizes it was let in with, whatever lands while the file downloads', async () => {
+        const behavior = reader();
+        getBotAiCredentials.mockResolvedValue(answer(small));
+        vi.spyOn(FileParser as unknown as { fetchBuffer(): Promise<ArrayBuffer> }, 'fetchBuffer').mockImplementation(async () => {
+            setZipSizeLimits({ zipTotalBytes: 10 * MiB, zipFileBytes: 2 * MiB });
+            return bytes.slice(0);
+        });
+        expect(await read(behavior)).toContain('[1] minutes.txt — not read');
+    }, 30_000);
 });
