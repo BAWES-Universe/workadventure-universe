@@ -710,6 +710,8 @@ export class DmReplyService extends BaseBehavior {
         const held = this.conversationMemory?.getMemory(botId, playerId);
         const spoken = this.spokenTurn(botId, person, hooks);
         if (held) held.dmSpoken = spoken;
+        // Words said in a call are a transcript: marked on the line just kept, so they never pass for what the person types
+        if (!hooks.note && hooks.outLoud) this.conversationMemory?.markSpoken?.(botId, playerId);
         // Only words said now are stamped: a system line counted as spoken for want of a mark says nothing about what was said
         if (spoken && !hooks.note) (this.lastSpokenAt ??= new Map()).set(`${botId}|${person.matrixUserId}`, Date.now());
     }

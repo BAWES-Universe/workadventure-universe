@@ -167,6 +167,18 @@ describe('a line from the system after something said in a call (#2004)', () => 
     };
     const note = '[Gmail is connected now.]';
 
+    it('keeps a line said in a call marked as said, and a typed one unmarked', async () => {
+        const t = await chat();
+        const lines = () => (t.dm as any).conversationMemory.getMemory(BOT, (t.dm as any).playerIds.values().next().value).conversationHistory;
+        await t.say('book me a hotel', { outLoud: true });
+        await t.say('hello');
+        const said = lines().filter((line: any) => line.sender === 'person');
+        expect(said.map((line: any) => [line.message, line.spoken === true])).toEqual([
+            ['book me a hotel', true],
+            ['hello', false],
+        ]);
+    });
+
     it('takes the mark kept with what raised it, not what was said or typed since', async () => {
         const t = await chat();
         await t.say('book me a hotel', { outLoud: true });
