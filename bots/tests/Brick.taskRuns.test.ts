@@ -426,7 +426,7 @@ describe('a watch, a briefing or a goal runs on a model', () => {
         expect(reports[0].report).toEqual({ attempt: 2, state: 'done', outcome: 'waiting', result: 'The site shows Issued', ask: 'unsure', askAgain: true, progress: { statusLine: 'Done' } });
         expect(say).toHaveBeenCalledTimes(1);
         // The three answers are the card's buttons, which go with the message
-        expect(say.mock.calls[0][2]).toBe('The site shows Issued');
+        expect(say.mock.calls[0][2]).toBe('The site shows Issued\n\nYou can tell me: close it, keep going, or change it.');
         expect(say.mock.calls[0][4]).toMatchObject({ goalAsk: { v: 1, ask: 'unsure' } });
         expect(say.mock.calls[0][3]).toBe('brick-ask:run-1');
         expect(api.keepAsked).toHaveBeenCalledWith('run-1');
