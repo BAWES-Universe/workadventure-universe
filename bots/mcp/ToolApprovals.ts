@@ -25,8 +25,8 @@ import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
-import type { ToolServerEntry } from './MCPConnector';
-import type { ToolHeading } from './ToolCatalog';
+import { isOrbitStop, type ToolServerEntry } from './MCPConnector';
+import { stableJson, type ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
 import type { QuestionField } from './QuestionCard';
 import { QuestionCards, type Asked, type AskInput } from './QuestionCards';
@@ -284,7 +284,7 @@ export class ToolApprovals {
     async propose(input: ProposeInput): Promise<Proposed> {
         // The same call asked for twice at the same moment (a model repeating itself in one round) is one question
         // The App's grant is part of it: two Apps (or two grants) with the same action and inputs are two questions
-        const key = JSON.stringify([input.botId, input.roomId, input.person.uuid, input.entry.serverId, input.toolName, input.args, input.decision.fingerprint, input.decision.heading, input.decision.notReviewed, !!input.cardOnly, input.batch ?? null, input.task?.itemId ?? null]);
+        const key = JSON.stringify([input.botId, input.roomId, input.person.uuid, input.entry.serverId, input.toolName, argumentsKey(input.decision.heading, input.args), input.decision.fingerprint, input.decision.heading, input.decision.notReviewed, !!input.cardOnly, input.batch ?? null, input.task?.itemId ?? null]);
         const running = this.proposing.get(key);
         if (running) return running;
         const run = this.proposeNow(input).finally(() => {
@@ -527,7 +527,7 @@ export class ToolApprovals {
         decision: Extract<GateDecision, { kind: 'ask' }>,
         conversationKey: string
     ): Card | undefined {
-        const wanted = JSON.stringify(args);
+        const wanted = argumentsKey(decision.heading, args);
         for (const card of this.cards.values()) {
             const action = card.facts.action;
             if (!card.waiting || card.closing || card.botId !== botId || card.roomId !== roomId || card.person.uuid !== requesterKey) continue;
@@ -539,7 +539,7 @@ export class ToolApprovals {
             // A card that did not ask about a workflow is not the card for a call that changes one (nor the other way round)
             if ((action.coversWorkflows === true) !== (decision.coversWorkflows === true)) continue;
             if (!(Date.parse(action.reviewExpiresAt) > this.now())) continue;
-            if (JSON.stringify(action.arguments) === wanted) return card;
+            if (argumentsKey(decision.heading, action.arguments) === wanted) return card;
         }
         return undefined;
     }
@@ -858,7 +858,8 @@ export class ToolApprovals {
             }
             if (outcome === 'uncertain') return void (await finish('uncertain', { unknown: true }, 'unknown'));
             const why = errorLine(result);
-            return void (await finish(outcome, { result: why }, 'failed', why));
+            // Orbit's reason for stopping a call is for the Brick, which is told it: the card only says nothing was done (#2250)
+            return void (await finish(outcome, { result: isOrbitStop(result) ? NOTHING_DONE_LINE : why }, 'failed', why));
         } catch (error) {
             console.warn(`[ToolApprovals] Running ${id} stopped:`, errorText(error));
             if (!started) {
@@ -1200,9 +1201,17 @@ function randomKey(): string {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/**
+ * The inputs of a call as one text, to tell whether two asks are the same. A look-up is the same with its fields in any order
+ * (#2250; Orbit hands them back in its own order). Anything that makes, changes, sends or deletes is compared exactly as written.
+ */
+const argumentsKey = (heading: string, args: unknown): string => (heading === 'looksUp' ? stableJson(args) : JSON.stringify(args));
+
+const NOTHING_DONE_LINE = 'It did not work, so nothing was done.';
+
 function errorLine(result: unknown): string {
     const text = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
-    return typeof text === 'string' && text ? text.slice(0, 300) : 'It did not work, so nothing was done.';
+    return typeof text === 'string' && text ? text.slice(0, 300) : NOTHING_DONE_LINE;
 }
 
 /** A ready-made App's card links to what the Brick may do with that App (game "Ask, Do, Ignore" for Bricks). */
@@ -1261,7 +1270,7 @@ export function answerFor(action: SavedAction): AskAnswer {
         case 'couldntConfirm':
             return { option: 'approve', unknown: true };
         case 'failed':
-            return { option: 'approve', result: 'It did not work, so nothing was done.' };
+            return { option: 'approve', result: NOTHING_DONE_LINE };
         default:
             // approved, running or done: someone's tap got there first
             return { option: 'approve' };

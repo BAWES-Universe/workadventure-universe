@@ -4,11 +4,12 @@
  * again. Orbit is a small in-memory stand-in with the same moves (one winner per tap).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import axios from 'axios';
 import { ToolApprovals, answerFor, allowedMoreLine, type Outcome, type ProposeInput } from '../ToolApprovals';
 import { OrbitActionsUnavailable, type SavedAction } from '../OrbitActions';
 import { ASK_KEY, type AskField } from '../ApprovalCard';
 import type { GateDecision } from '../ToolGate';
-import type { ToolServerEntry } from '../MCPConnector';
+import { MCPConnector, type ToolServerEntry } from '../MCPConnector';
 
 const ROOM = '!dm:matrix.test';
 const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test', isGuest: false };
@@ -544,6 +545,62 @@ describe('Create (approve)', () => {
         expect(b.kind).toBe('waiting');
         expect(s.orbit.actions.size).toBe(1);
         expect(s.sent).toHaveLength(1);
+    });
+
+    const LOOK: Extract<GateDecision, { kind: 'ask' }> = { ...ASK, heading: 'looksUp' };
+    const ASKED = { team: 'WEB', filter: { state: 'open', labels: ['a', 'b'] } };
+    const REORDERED = { filter: { labels: ['a', 'b'], state: 'open' }, team: 'WEB' };
+
+    it('shows one card for the same look-up with its fields in another order, at once or later', async () => {
+        const [a, b] = await Promise.all([s.approvals.propose(input({ args: ASKED, decision: LOOK })), s.approvals.propose(input({ args: REORDERED, decision: LOOK }))]);
+        expect([a.kind, b.kind]).toEqual(['waiting', 'waiting']);
+        await s.approvals.propose(input({ args: REORDERED, decision: LOOK }));
+        expect(s.orbit.actions.size).toBe(1);
+        expect(s.sent).toHaveLength(1);
+        // The order inside a list still counts
+        await s.approvals.propose(input({ args: { team: 'WEB', filter: { state: 'open', labels: ['b', 'a'] } }, decision: LOOK }));
+        expect(s.orbit.actions.size).toBe(2);
+    });
+
+    it('finds the waiting look-up after Orbit hands its inputs back in another order', async () => {
+        const create = s.orbit.create.bind(s.orbit);
+        s.orbit.create = async (bot, saved) => create(bot, { ...saved, arguments: REORDERED });
+        await s.approvals.propose(input({ args: ASKED, decision: LOOK }));
+        await s.approvals.propose(input({ args: ASKED, decision: LOOK }));
+        expect(s.orbit.actions.size).toBe(1);
+        expect(s.sent).toHaveLength(1);
+    });
+
+    it.each(['makesNew', 'changesThings', 'deletesOrSends'] as const)('compares what %s asks exactly as written', async (heading) => {
+        const decision = { ...ASK, heading };
+        await s.approvals.propose(input({ args: ASKED, decision }));
+        await s.approvals.propose(input({ args: REORDERED, decision }));
+        expect(s.orbit.actions.size).toBe(2);
+        await Promise.all([s.approvals.propose(input({ args: { a: 1, b: 2 }, decision })), s.approvals.propose(input({ args: { b: 2, a: 1 }, decision }))]);
+        expect(s.orbit.actions.size).toBe(4);
+    });
+
+    it('records a call Orbit stopped as not sent: the Brick is told why, and the card only that nothing was done', async () => {
+        const why = 'Delete message is off for Nudge in Gmail. Nothing in this request was done.';
+        const post = vi.spyOn(axios, 'post').mockImplementation(async (_url, sent: any) =>
+            sent.message.method === 'tools/call'
+                ? { data: { status: 200, dispatch: 'refused', body: JSON.stringify({ jsonrpc: '2.0', id: '2', result: { isError: true, content: [{ type: 'text', text: why }] } }) } }
+                : { data: { status: 200 } }
+        );
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'fake-token');
+        try {
+            const stopped = await MCPConnector.executeToolCall('s1', '', 'create_issue', {}, 'none', undefined, undefined, undefined, undefined, undefined, { orbitUrl: 'https://orbit.example', botId: 'b1', serverId: 's1', callId: 'att_act_1' });
+            s.run.mockResolvedValueOnce(stopped as never);
+            await s.approvals.propose(input());
+            await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+            await vi.waitFor(() => expect(s.outcomes).toHaveLength(1));
+            expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'notSent' }]);
+            expect(field(s.sent.at(-1)!.content).answer!.result).toBe('It did not work, so nothing was done.');
+            expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: `Tool error: ${why}` });
+        } finally {
+            post.mockRestore();
+            vi.unstubAllEnvs();
+        }
     });
 
     it('does not run an approved, unstarted call because of a stale tap that said no', async () => {
