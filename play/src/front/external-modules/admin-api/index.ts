@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
 import type { ExtensionModule, ExtensionModuleOptions } from "../../ExternalModule/ExtensionModule";
 import { localUserStore } from "../../Connection/LocalUserStore";
-import { forgetDeviceLink, pendingDeviceLink } from "../../Url/deviceLink";
+import { deviceOfTap, forgetDeviceLink, ownDevicePage, pendingDeviceLink } from "../../Url/deviceLink";
 import { userIsConnected, adminDashboardActivatedStore, adminDashboardPendingStore } from "../../Stores/MenuStore";
 import { gameSceneIsLoadedStore } from "../../Stores/GameSceneStore";
 import { canvasSize } from "../../Stores/CoWebsiteStore";
@@ -754,6 +754,7 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
     // room join and reconnect, so opening here would bring Orbit back each time.
     adminDashboardActivatedStore.set(true);
     releaseOrbitButton();
+    listenForDeviceTaps();
     // A device's square still waiting comes before the page Orbit was on: a connection lost before the room showed
     // leaves it waiting
     if (options.reconnecting && !pendingDeviceLink()) {
@@ -763,15 +764,31 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
     }
 }
 
-/** The player came in from a device's square and is signed in: Orbit opens on it once the room is shown. */
+let deviceTap: ((event: MessageEvent<unknown>) => void) | undefined;
+
+/** A notification about a device, tapped while this window was open: the service worker says which one. */
+function listenForDeviceTaps(): void {
+    const worker = typeof navigator === "undefined" ? undefined : navigator.serviceWorker;
+    if (!worker) return;
+    if (deviceTap) worker.removeEventListener("message", deviceTap);
+    deviceTap = (event) => {
+        const device = deviceOfTap(event.data);
+        if (!device || !canOpenOrbit()) return;
+        const page = ownDevicePage(device);
+        openOrbitPage(page.path, page.fragment);
+    };
+    worker.addEventListener("message", deviceTap);
+}
+
+/** The player came in from a device's square or notification and is signed in: Orbit opens once the room is shown. */
 async function openDeviceLink(options: ExtensionModuleOptions): Promise<void> {
     if (!pendingDeviceLink()) return;
     await whenRoomIsShown();
     // Read again: the ten minutes may have run out while the room loaded
-    const secret = pendingDeviceLink();
-    if (!secret || extensionOptions !== options || !canOpenOrbit()) return;
+    const page = pendingDeviceLink();
+    if (!page || extensionOptions !== options || !canOpenOrbit()) return;
     forgetDeviceLink();
-    openOrbitPage("/admin/devices/link", `device=${secret}`);
+    openOrbitPage(page.path, page.fragment);
 }
 
 const adminExtensionModule: ExtensionModule = {

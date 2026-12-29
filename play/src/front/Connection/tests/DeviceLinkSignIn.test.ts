@@ -81,7 +81,7 @@ describe("arriving from a device's square", () => {
     });
 
     it("forgets the square when the person signs out", () => {
-        expect(pendingDeviceLink()).toBe(SECRET);
+        expect(pendingDeviceLink()).not.toBeNull();
         connectionManager.logout();
         expect(pendingDeviceLink()).toBeNull();
     });

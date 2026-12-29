@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { captureDeviceLink, forgetDeviceLink, pendingDeviceLink, takeDeviceLinkSignIn } from "../deviceLink";
+import {
+    captureDeviceLink,
+    deviceOfTap,
+    forgetDeviceLink,
+    pendingDeviceLink,
+    takeDeviceLinkSignIn,
+} from "../deviceLink";
 
 const SECRET = "q3Jr8vK1nB7yTzWm4cHs9dLp2aXe6fGu0oIiYyRrTt_";
+const SQUARE = { path: "/admin/devices/link", fragment: `device=${SECRET}` };
 
 describe("the address in a device's square", () => {
     beforeEach(() => {
@@ -16,7 +23,7 @@ describe("the address in a device's square", () => {
         captureDeviceLink();
         expect(window.location.hash).toBe("#start");
         expect(window.location.search).toBe("?a=1");
-        expect(pendingDeviceLink()).toBe(SECRET);
+        expect(pendingDeviceLink()).toEqual(SQUARE);
     });
 
     it("leaves an address without one alone, and keeps nothing from a broken one", () => {
@@ -36,7 +43,7 @@ describe("the address in a device's square", () => {
         captureDeviceLink();
         expect(takeDeviceLinkSignIn()).toBe(true);
         expect(takeDeviceLinkSignIn()).toBe(false);
-        expect(pendingDeviceLink()).toBe(SECRET);
+        expect(pendingDeviceLink()).toEqual(SQUARE);
 
         window.history.replaceState(null, "", `/#device=${SECRET}`);
         captureDeviceLink();
@@ -67,7 +74,7 @@ describe("the address in a device's square", () => {
         takeDeviceLinkSignIn();
         window.history.replaceState(null, "", "/");
         captureDeviceLink();
-        expect(pendingDeviceLink()).toBe(SECRET);
+        expect(pendingDeviceLink()).toEqual(SQUARE);
         expect(takeDeviceLinkSignIn()).toBe(false);
     });
 
@@ -92,7 +99,7 @@ describe("the address in a device's square", () => {
         window.history.replaceState(null, "", `/#start&device=nope&device=${SECRET}&device=${other}`);
         captureDeviceLink();
         expect(window.location.hash).toBe("#start");
-        expect(pendingDeviceLink()).toBe(SECRET);
+        expect(pendingDeviceLink()).toEqual(SQUARE);
     });
 
     it("does not send to sign in when it cannot note that it did", () => {
@@ -104,5 +111,24 @@ describe("the address in a device's square", () => {
         expect(takeDeviceLinkSignIn()).toBe(false);
         full.mockRestore();
         expect(takeDeviceLinkSignIn()).toBe(true);
+    });
+
+    it("keeps the device a tapped notification is about, to open its page", () => {
+        window.history.replaceState(null, "", "/#start&my-device=4f1c2a90-77aa");
+        captureDeviceLink();
+        expect(window.location.hash).toBe("#start");
+        expect(pendingDeviceLink()).toEqual({ path: "/admin/devices", fragment: "device-4f1c2a90-77aa" });
+    });
+
+    it("takes only a plain id from a notification, in the address or from the service worker", () => {
+        window.history.replaceState(null, "", "/#my-device=../../admin");
+        captureDeviceLink();
+        expect(window.location.hash).toBe("");
+        expect(pendingDeviceLink()).toBeNull();
+
+        expect(deviceOfTap({ type: "openDevice", data: { device: "abc-1" } })).toBe("abc-1");
+        expect(deviceOfTap({ type: "openDevice", data: { device: "a/b" } })).toBeNull();
+        expect(deviceOfTap({ type: "openChat", data: { chatRoomId: "abc" } })).toBeNull();
+        expect(deviceOfTap(null)).toBeNull();
     });
 });

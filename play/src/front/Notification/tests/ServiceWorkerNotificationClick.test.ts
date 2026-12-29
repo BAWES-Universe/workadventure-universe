@@ -123,6 +123,21 @@ describe("service worker: tapping a chat notification", () => {
         expect(openWindow).toHaveBeenCalledWith(`${ORIGIN}/`);
     });
 
+    it("tells an open window which device a notification is about, without reloading it", async () => {
+        const open = fakeWindow(ROOM);
+        const { openWindow } = await tap([open], { tabUrl: `${ORIGIN}/#my-device=abc-1` });
+
+        expect(openWindow).not.toHaveBeenCalled();
+        expect(open.focus).toHaveBeenCalled();
+        expect(open.postMessage).toHaveBeenCalledWith({ type: "openDevice", data: { device: "abc-1" } });
+    });
+
+    it("opens a new window on the address that names the device", async () => {
+        const { openWindow } = await tap([], { tabUrl: `${ORIGIN}/#my-device=abc-1` });
+
+        expect(openWindow).toHaveBeenCalledWith(`${ORIGIN}/#my-device=abc-1`);
+    });
+
     it("opens Universe's start for a notification without data", async () => {
         const { openWindow } = await tap([], undefined);
 

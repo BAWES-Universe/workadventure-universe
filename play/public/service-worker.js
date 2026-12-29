@@ -126,6 +126,11 @@ async function openFromNotification(chatRoomId, tabUrl) {
             // A window still on the release before this worker listens here instead, until it reloads.
             new BroadcastChannel("message").postMessage(openChatMessage(chatRoomId));
         }
+        // A new window reads this from its address; an open one is not reloaded, so it is told.
+        const device = deviceOf(url);
+        if (device) {
+            focused.postMessage({ type: "openDevice", data: { device } });
+        }
         return;
     }
 
@@ -135,6 +140,11 @@ async function openFromNotification(chatRoomId, tabUrl) {
         // Kept by the browser until the new page has loaded and listens (NotificationManager).
         opened.postMessage(openChatMessage(chatRoomId));
     }
+}
+
+// The device a notification is about, as Orbit writes it in the address it sends.
+function deviceOf(url) {
+    return /#my-device=([A-Za-z0-9_-]{1,64})$/.exec(url)?.[1];
 }
 
 function openChatMessage(chatRoomId) {
