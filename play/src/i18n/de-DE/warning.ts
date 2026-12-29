@@ -42,6 +42,7 @@ const warning: DeepPartial<Translation["warning"]> = {
         updateBrowser: "Browser aktualisieren",
         leave: "Verlassen",
     },
+    reload: "Neu laden",
 };
 
 export default warning;

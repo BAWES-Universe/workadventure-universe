@@ -15,6 +15,11 @@ on:
       - 'mobile/**'
       - '.github/workflows/mobile-ci.yml'
 
+# A newer push to a pull request replaces its older run. Every push to a branch keeps its own run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 # Read-only unless a job below says otherwise (#432)
 permissions:
   contents: read

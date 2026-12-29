@@ -5,6 +5,7 @@ import {
     parseBotSteps,
     readBotSteps,
     stepMore,
+    stepSignals,
     stepsClock,
     msUntilStale,
     stoppedIfStale,
@@ -266,5 +267,37 @@ describe("msUntilStale", () => {
         expect(msUntilStale(base, 1_000_000 + STEPS_STALE_AFTER_MS + 5000)).toBe(1);
         expect(msUntilStale({ ...base, state: "done" }, 1_000_000)).toBeUndefined();
         expect(msUntilStale({ ...base, startedAt: 0 }, 1_000_000)).toBeUndefined();
+    });
+});
+
+describe("stepSignals (Living Bricks)", () => {
+    const line = (state: "working" | "done" | "stopped", ...states: string[]) =>
+        parseBotSteps({
+            v: 1,
+            state,
+            line: "x",
+            startedAt: 1,
+            steps: states.map((stepState) => ({ doing: "Doing", done: "Done", state: stepState })),
+        })!;
+
+    it("calls a reply with every step done a success, and one with no steps nothing", () => {
+        expect(stepSignals(line("done", "done", "done"))).toEqual({
+            hadWork: true,
+            failed: false,
+            waiting: false,
+            allOk: true,
+        });
+        expect(stepSignals(line("done"))).toMatchObject({ hadWork: false, allOk: false });
+    });
+
+    it("counts a failed or unknown step, and a reply that stopped part-way, as failed", () => {
+        expect(stepSignals(line("done", "done", "failed"))).toMatchObject({ failed: true, allOk: false });
+        expect(stepSignals(line("done", "unknown"))).toMatchObject({ failed: true, allOk: false });
+        expect(stepSignals(line("stopped", "done"))).toMatchObject({ failed: true, allOk: false });
+    });
+
+    it("sees a card that waits for the OK, and no success until the line is done", () => {
+        expect(stepSignals(line("working", "done", "waiting"))).toMatchObject({ waiting: true, allOk: false });
+        expect(stepSignals(line("working", "done"))).toMatchObject({ failed: false, allOk: false });
     });
 });

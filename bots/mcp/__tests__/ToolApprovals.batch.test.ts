@@ -120,7 +120,7 @@ describe('the card before making more than the limit', () => {
         const card = field(s.sent[0]);
         expect(card.title).toBe('Make 2 more images');
         expect(card.options.map((option) => option.label)).toEqual(['Make 2 more', 'Stop at 4']);
-        expect(card.lines.slice(0, 2).map((line) => line.text)).toEqual(['4 images made for this request', '6 images, more than the 5 this bot makes without asking']);
+        expect(card.lines.slice(0, 2).map((line) => line.text)).toEqual(['4 images made for this request', '6 images, more than the 5 this Brick makes without asking']);
     });
 
     it('makes all of them on one tap, and counts them in the request', async () => {

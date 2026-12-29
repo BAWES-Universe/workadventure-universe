@@ -329,7 +329,8 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
             byId("filesDownloadAll")?.click();
             await settle();
             expect(game.warn).toHaveBeenCalledWith(
-                "Some files couldn't be added to the download. Try again to get them."
+                "Some files couldn't be added to the download. Try again to get them.",
+                expect.objectContaining({ title: "Some files are missing", stays: true })
             );
             game.warn.mockClear();
             game.zip.mockResolvedValueOnce({ added: 3, missed: 0, complete: true });
@@ -341,7 +342,8 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
             byId("filesDownloadAll")?.click();
             await settle();
             expect(game.warn).toHaveBeenCalledWith(
-                "Couldn't read the whole list of files, so the download is missing some. Try again to get all of them."
+                "Couldn't read the whole list of files, so the download is missing some. Try again to get all of them.",
+                expect.objectContaining({ title: "Some files are missing", stays: true })
             );
         });
 
@@ -665,7 +667,8 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
                 byId("filesDownloadAll")?.click();
                 await settle();
                 expect(game.warn).toHaveBeenCalledWith(
-                    "Couldn't read the whole list of files, so the download is missing some. Try again to get all of them."
+                    "Couldn't read the whole list of files, so the download is missing some. Try again to get all of them.",
+                    expect.objectContaining({ title: "Some files are missing", stays: true })
                 );
             });
 
