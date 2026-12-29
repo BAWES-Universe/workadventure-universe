@@ -65,6 +65,15 @@ describe('BotClient: hearing someone at their reply limit', () => {
         expect(send).not.toHaveBeenCalled();
     });
 
+    it('hears them three times for a card and then no more', async () => {
+        const { bot, send, spaces } = setup();
+        spaces.set(SPACE, 'room-1_12');
+        Object.assign(bot as unknown as { behavior: unknown }, { behavior: { cardWaits: () => true, replyLimitFor: async () => CARD } });
+        const heard = () => (bot as unknown as { atReplyLimit(space: string, playerId: number): Promise<boolean> }).atReplyLimit(SPACE, 7);
+        expect([await heard(), await heard(), await heard(), await heard()]).toEqual([false, false, false, true]);
+        expect(send).toHaveBeenCalledTimes(1);
+    });
+
     it('does not hear them when no card waits', async () => {
         const { heard, send } = atLimit(false);
         expect(await heard).toBe(true);
