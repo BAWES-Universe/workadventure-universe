@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import * as Sentry from "@sentry/svelte";
 import LL from "../../i18n/i18n-svelte";
+import { unwrapLinks } from "../Chat/LinkPreview/ChatLinks";
 import { SERVICE_WORKER_URL } from "../Network/ServiceWorker";
 import type { NotificationWA } from "./Notification";
 import { defaultOptions } from "./Notification";
@@ -18,8 +19,9 @@ export class MessageNotification implements NotificationWA {
             const registration = await navigator.serviceWorker.register(SERVICE_WORKER_URL);
 
             const numberOfChar = 60;
-            const messageToDisplay =
-                this.message.length > numberOfChar ? this.message.slice(0, numberOfChar) + "..." : this.message;
+            // A notification shows the words as they are: a link sent as <link> goes without its brackets
+            const message = unwrapLinks(this.message);
+            const messageToDisplay = message.length > numberOfChar ? message.slice(0, numberOfChar) + "..." : message;
             const body = `${get(LL).notification.message({ name: this.userName })}: ${messageToDisplay}`;
 
             const data = {

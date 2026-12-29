@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { isOwnUpload, noteOwnUpload } from '../services/OurUploads';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -27,18 +28,28 @@ import { sendGroupOf } from './SendGroup';
 import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
+import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, buildCardPictures, parseReplyBlocks, type ReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
+import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureReportLine, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
 import { tidyTranscript } from '../voice/NoteHearing';
+import { askAgainLine } from '../voice/NoteWords';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
+import type { AnswersNote } from '../ai/AnswerTools';
+import { ANSWERS_FIELD, ANSWERS_UNDO_EVENT, ANSWERS_VERSION, answersTitle, parseAnswersCard, parseAnswersUndo, type AnswersCard, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import { howItEndedNote, type Asker, type Outcome } from '../mcp/ToolApprovals';
-import type { AttachedFile, ComputerSpoke, FilesAnswer } from '../server/ComputerReports';
+import { hideSecretsInContent } from '../server/hideSecretsInChat';
+import { pictureSettlePolicy } from '../services/pictureSettlePolicy';
+import type { AttachedFile, ComputerSpoke, EarlierWords, FilesAnswer } from '../server/ComputerReports';
+import type { CheckMessage } from '../server/BrickCheckRecords';
 
+/** On a check's message: which check and run it is, and the short name of each item it tells, in order. */
+export const CHECK_KEY = 'universe.check';
 /** Marks what a Brick says on its own (a reminder, a goal's news), never an answer in a chat. Orbit reads it to show the news as the title on a locked phone; it counts only from our own bot. */
 export const OWN_INITIATIVE_KEY = 'net.bawes.universe.alone';
 
@@ -63,7 +74,7 @@ export const ROOM_LINK_KEY = 'universe.room_link';
 /** The words of a voice note the bot heard, carried by a notice that points at the note: `{ v: 1, for, state, text }`. */
 export const TRANSCRIPT_KEY = 'universe.transcript';
 /** What `hearNote` returns when the words heard look like a key (not a real transcript: it cannot be spoken). */
-const HEARD_A_KEY = '\u0000key';
+export const HEARD_A_KEY = '\u0000key';
 /** Marks the one copy, in a direct chat, of an answer its person got in nearby chat with others around (game #1993). */
 export const ANSWERED_NEARBY_KEY = 'universe.answered_nearby';
 /** On a person's message: the starter they tapped under a Brick's hello (game #1995). The message is the starter's own words. */
@@ -120,6 +131,8 @@ export function newJobOfferOf(value: unknown): { title: string } | null {
  * Universe team" under the answer, with what was sent and Take it back. Each carries the key that takes it back, so anyone in the chat can.
  */
 export const BRICK_REPORTS_KEY = 'universe.brick_reports';
+/** On the words of a Brick's answer: a note it tried to send may not have gone. The game says so under the answer; never "Sent". */
+export const BRICK_REPORT_UNCONFIRMED_KEY = 'universe.brick_report_unconfirmed';
 export const APP_OFFER_KEY = 'universe.app_offer';
 /**
  * The event the game sends once the person connected an App from that card and the Brick may use it: `{ app, name }`. The
@@ -140,6 +153,29 @@ export function connectedAppOf(value: unknown): { app: string; name: string } | 
     const { app, name } = value as Record<string, unknown>;
     if (typeof app !== 'string' || !app.trim() || typeof name !== 'string' || !name.trim()) return null;
     return { app: app.trim().slice(0, 80), name: name.replace(/\s+/g, ' ').trim().slice(0, 60) };
+}
+
+/**
+ * An abort signal that fires when any of these does (`AbortSignal.any` is not there on every runtime this runs on). `release` takes the listeners off the
+ * signals again: call it when the work that used the joined signal is over, so a long-lived one (the budget's) does not collect a listener for each use.
+ */
+function anySignal(...signals: AbortSignal[]): { signal: AbortSignal; release: () => void } {
+    const joined = new AbortController();
+    const listeners: Array<[AbortSignal, () => void]> = [];
+    const release = () => {
+        for (const [signal, listener] of listeners) signal.removeEventListener('abort', listener);
+        listeners.length = 0;
+    };
+    for (const signal of signals) {
+        if (signal.aborted) {
+            joined.abort();
+            break;
+        }
+        const listener = () => joined.abort();
+        signal.addEventListener('abort', listener, { once: true });
+        listeners.push([signal, listener]);
+    }
+    return { signal: joined.signal, release };
 }
 
 /** The Brick a tapped suggestion described, when the message carries one that is whole. */
@@ -196,7 +232,30 @@ export interface MatrixDmApprovals {
     newRequest?(botId: string, roomId: string, person: Asker): void;
 }
 
+/** The notice that carries the card of a change to how much a Brick says; its plain words are for other chat apps. */
+function answersNotice(card: AnswersCard): { msgtype: 'm.notice'; body: string; [ANSWERS_FIELD]: AnswersCard } {
+    return { msgtype: 'm.notice', body: answersTitle(card), [ANSWERS_FIELD]: card };
+}
+
+/** How long a card is left to the reply that made it before it is sent on its own, and how long it stays owed. */
+export const OWED_ANSWERS_AFTER_MS = 10 * 60 * 1000;
+const OWED_ANSWERS_FOR_MS = 24 * 60 * 60 * 1000;
+
+interface OwedAnswersCard {
+    botId: string;
+    roomId: string;
+    matrixUserId: string;
+    card: AnswersCard;
+    at: number;
+}
+
+function answersCardOf(note: AnswersNote): AnswersCard {
+    return { v: ANSWERS_VERSION, length: note.length, ...(note.topic ? { topic: note.topic } : {}), before: note.before, after: note.after, ...(note.change ? { change: note.change } : {}), state: 'set' };
+}
+
 export interface MatrixDmBridgeDeps {
+    /** "Undo" on the card of a change to how much the Brick says (Orbit saves it): `changed` when it was changed again since. */
+    undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'>;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
@@ -216,6 +275,10 @@ export interface MatrixDmBridgeDeps {
     confirmReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     releaseReadyApps?(botId: string, userUuid: string, keys: string[]): Promise<void>;
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null>;
+    /** What a bot posted on its own in a person's direct chat: kept in its conversation with them, so their answer is read against it. Never throws. */
+    keepPosted?(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string, posted?: number): Promise<boolean | void>;
+    /** The Forgets so far, taken before a post is sent and handed to keepPosted with it. Never throws. */
+    forgetMark?(botId: string): Promise<number>;
     /** Optional shared store so the bot still knows its rooms after a restart. */
     rooms?: {
         rememberDmRoom(roomId: string, botId: string): Promise<void>;
@@ -237,6 +300,11 @@ export interface MatrixDmBridgeDeps {
         /** All of them, so a room owed a forget is retried even when no purge is asked for again. */
         allPendingForgets?(): Promise<Array<{ matrixUserId: string; roomId: string }>>;
         clearPendingForget?(matrixUserId: string, roomId: string): Promise<void>;
+        /** Cards of a saved change to how much a Brick says that are still owed to the chat (BotRegistry). */
+        rememberOwedAnswerCard?(txnId: string, value: string): Promise<void>;
+        owedAnswerCards?(): Promise<Array<{ txnId: string; value: string }>>;
+        clearOwedAnswerCard?(txnId: string): Promise<void>;
+        claimOwedAnswerCard?(txnId: string, forMs: number): Promise<boolean>;
         /**
          * One device at a time makes the chat of a bot and a person (#1995): true for the first to ask while the claim
          * lasts, false for the others. Null when there is no shared store, and the bridge keeps its own claim. Held
@@ -257,6 +325,8 @@ export interface MatrixDmBridgeDeps {
     uploadAttachment?(data: Buffer, mimeType: string, filename: string): Promise<string | null>;
     /** Hearing for voice notes (#1979 follow-up): without it a note reaches the bot as the audio file it always was. */
     noteHearing?: Pick<NoteHearingService, 'hear' | 'canHear' | 'limits'>;
+    /** The languages this person writes to this bot in, for hearing their voice notes. Without it a note is heard among all languages. */
+    noteLanguages?(botId: string, person: { matrixUserId: string; uuid: string; isGuest: boolean }): Promise<string[]>;
     /** One short in-character "not now" from a resting bot, or '' to leave only the plain note. */
     restingLine?(config: BotConfiguration, text: string, asker?: string): Promise<string>;
     /** The bot's Woka as a PNG for its chat picture, or null when it has none. Without it bots keep no picture. */
@@ -629,6 +699,14 @@ async function withinMs(work: Promise<unknown>, ms: number): Promise<void> {
 /** One purge reads a room's history this many events at a time, and at most this many pages (a very long room fails, to be tried again). */
 const PURGE_PAGE_SIZE = 100;
 const PURGE_PAGES_MAX = 5000;
+/** Whether an error is an answer of Matrix that refused the request (a 4xx other than a timeout or a rate limit): nothing was taken. */
+function refusedByMatrix(error: unknown): boolean {
+    const status = (error as { response?: { status?: unknown } } | null)?.response?.status;
+    return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+/** Picture requests under way or ended with no answer, kept per room until their wait is over, and how many rooms are kept (memory only). At either number no new picture event is sent. */
+const UNANSWERED_PICTURES_PER_ROOM = 16;
+const UNANSWERED_PICTURE_ROOMS = 500;
 
 /**
  * Whether an event the Brick sent is one a purge redacts: every message-like event it sent (messages, reactions, stickers, anything it
@@ -670,6 +748,19 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private purgedBots = new Set<string>();
     /** Rooms being cleared right now per Brick (a chat closed for a gone Brick is cleared without its purge having begun): it says nothing meanwhile. */
     private clearingRooms = new Map<string, number>();
+    /** How many times the clearing of a room has begun in this process (never taken back): a pictures event made for words sent before it must not go out after it. */
+    private clearEpochs = new Map<string, number>();
+    /**
+     * Picture requests under way or whose end brought no answer from Matrix (the budget cut it off, or the network failed): the homeserver may still take one. Per room, by the
+     * transaction id of the request: null while it is under way (it holds its place), then the time it ended. Nothing is sent again (a repeated request could make the first copy
+     * of the event for a chat that has changed): a clearing of the room waits until the last of them is a minute old, and the history it then reads holds whatever was taken, to be
+     * redacted with the rest. In memory only; a restart forgets them, so a clearing also waits until this process is a minute old (`bootedAt`).
+     */
+    private unansweredPictures = new Map<string, Map<string, number | null>>();
+    /** Settable for tests: how long a clearing waits after the last unanswered picture request (the policy's length when not set). */
+    private pictureSettleMs: number | undefined;
+    /** When this bridge began: a request an earlier process left under way ended no later than this. */
+    private bootedAt = Date.now();
     /** Profile writes started for a Brick and not finished yet, so a purge can wait for them before it clears the profile. */
     private profileWork = new Map<string, Set<Promise<unknown>>>();
     /** Where a room's history was last read to by a purge that ran out of pages, so the next try goes on from there. */
@@ -678,6 +769,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private pendingForgets = new Set<string>();
     /** Rooms being cleared of a deleted Brick right now, so a chat closing and a purge never run on one room at once. */
     private roomPurges = new Map<string, Promise<void>>();
+    private owedAnswers = new Map<string, OwedAnswersCard>();
+    /** Owed cards the shared store did not take: written again with each look, while they are still owed. */
+    private unwrittenOwed = new Set<string>();
     /** Whether the last read of the rooms owed a forget failed, so an outage is logged once. */
     private owedStoreDown = false;
     /** Messages a drain has taken but not started on yet, per bot: on shutdown they go back in line. */
@@ -720,6 +814,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private directRooms = new Map<string, string>();
     /** By bot and chat id: who Orbit said that chat id is (their person id), as of their last message or tap here. A card that names a person by id only is shown in a room whose other member is this person. */
     private personOfChatId = new Map<string, string>();
+    /** Events this process posted on its own and already kept in the conversation: a run tried again is the same event, kept once. */
+    private keptPosts = new Set<string>();
+    /** The Forget mark each run was first posted with, by bot, person and transaction id (speakInDirectChat). */
+    private firstMarks = new Map<string, number>();
     /** By bot and person: answers they got in nearby chat that are not in their direct chat yet (#1993). */
     private nearbyAnswers = new Map<string, { text: string; at: number; txnId: string }[]>();
     /** Waits before looking again at a chat a person just made from an answer, which the bot may still be joining. */
@@ -818,6 +916,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (event.type === ANSWER_EVENT) {
             await this.onTap(event, hooks);
+            return;
+        }
+        if (event.type === ANSWERS_UNDO_EVENT) {
+            await this.onAnswersUndo(event, hooks);
             return;
         }
         if (event.type === APP_CONNECTED_EVENT) {
@@ -926,6 +1028,49 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // The tap is about to run what it approves (the card says what that is, and it can cost): this event is never handled a second time
         await hooks?.paid();
         await this.deps.approvals.handleTap(botId, event.room_id, { uuid: user.uuid, name: user.name, matrixUserId: event.sender, isGuest: user.isGuest }, tap);
+    }
+
+    /**
+     * "Undo" on the card of a change to how much the Brick says: the setting goes back to what it was, unless it was changed
+     * again since. The tap names only the card; what to put back is read from the bot's own card. Orbit lets only the owner.
+     */
+    private async onAnswersUndo(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
+        const undo = this.deps.undoAnswers;
+        if (!undo || botIdFromMatrixId(this.config.domain, event.sender)) return;
+        const tap = parseAnswersUndo(event.content);
+        if (!tap) return;
+        await this.handledOnce(event.event_id, hooks, async () => {
+            const botId = await this.botForRoom(event.room_id);
+            if (!botId) return;
+            const access = await this.access(botId, event.sender);
+            if (!mayChat(access)) return;
+            const botUserId = this.botUserId(botId);
+            try {
+                // Who is in the room is read first when it is not known (after a restart), so the card can be edited afterwards
+                if (!this.roomMembers.has(event.room_id)) this.roomMembers.set(event.room_id, await this.readMembers(botUserId, event.room_id));
+                if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
+                const sent = await this.client.getEvent(botUserId, event.room_id, tap.cardEventId);
+                if (!sent || sent.sender !== botUserId) return;
+                const card = parseAnswersCard(sent.content?.[ANSWERS_FIELD]);
+                if (!card || card.state !== 'set') return;
+                const state = await undo(botId, access.user!.uuid, card.after, card.before, card.change);
+                const content = answersNotice({ ...card, state });
+                // The edit carries what the Brick was asked about, like the card: only into a chat that is still theirs and the Brick's alone, asked right before it goes.
+                // What was taken back stays taken back
+                if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
+                await this.say(botId, () =>
+                    this.client.sendMessage(botUserId, event.room_id, {
+                        msgtype: 'm.notice',
+                        body: `* ${content.body}`,
+                        'm.new_content': content,
+                        'm.relates_to': { rel_type: 'm.replace', event_id: tap.cardEventId },
+                    })
+                );
+            } catch (error: any) {
+                // The card stays as it was, with its button: tapping again is the retry
+                console.warn(`[MatrixDmBridge] Could not undo how much bot ${botId} says:`, error?.message ?? error);
+            }
+        });
     }
 
     /**
@@ -1046,13 +1191,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Who is in the room now: what the homeserver says, with every join and leave that came while it was being asked. Throws when it can't be read. */
-    private async readMembers(botUserId: string, roomId: string): Promise<Set<string>> {
+    private async readMembers(botUserId: string, roomId: string, signal?: AbortSignal): Promise<Set<string>> {
         const meanwhile = new Map<string, boolean>();
         let looks = this.memberLooks.get(roomId);
         if (!looks) this.memberLooks.set(roomId, (looks = new Set()));
         looks.add(meanwhile);
         try {
-            const members = new Set(await this.client.getJoinedMembers(botUserId, roomId));
+            const members = new Set(await (signal ? this.client.getJoinedMembers(botUserId, roomId, signal) : this.client.getJoinedMembers(botUserId, roomId)));
             for (const [member, joined] of meanwhile) {
                 if (joined) members.add(member);
                 else members.delete(member);
@@ -1082,11 +1227,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Whether this room has exactly the bot and the person in it (asked afresh): null when that could not be looked at just now. */
-    private async isOnlyTheTwoOf(botId: string, matrixUserId: string, roomId: string): Promise<boolean | null> {
+    private async isOnlyTheTwoOf(botId: string, matrixUserId: string, roomId: string, signal?: AbortSignal): Promise<boolean | null> {
         const botUserId = this.botUserId(botId);
         // readMembers counts a join (or leave) seen while Matrix answers, so one that lands during the read still counts
-        const joined = await this.readMembers(botUserId, roomId).catch(() => null);
-        if (!joined) return null;
+        const joined = await this.readMembers(botUserId, roomId, signal).catch(() => null);
+        // A read that was cancelled (the picture work ran out of time, or its store step was stopped) is not applied, even if its answer came just then
+        if (!joined || signal?.aborted) return null;
         this.roomMembers.set(roomId, joined);
         return joined.size === 2 && joined.has(botUserId) && joined.has(matrixUserId);
     }
@@ -1295,11 +1441,18 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; check?: CheckMessage; again?: boolean }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
         if ('reason' in room) return { ok: false, reason: room.reason };
+        // A later try of the same run says what was made for its first one: a Forget between the two takes it too, so the first try's mark stands
+        const run = `${botId}|${matrixUserId}|${transactionId}`;
+        const forgets = this.firstMarks.get(run) ?? (await this.deps.forgetMark?.(botId));
+        // The mark can take a while: someone who joined meanwhile is not shown the line above the message either (it names the job)
+        if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
+        // When it was posted: taken before the send, so it is never later than what Orbit is told afterwards
+        const postedAt = Date.now();
         try {
             // A "Worked on its computer" line above what is said (a computer job that finished): a notice, so it never notifies on its own, under its own
             // transaction id so a retry is the same line. A lost line must not cost the person the message.
@@ -1313,11 +1466,28 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true }, transactionId));
+            const content = { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.check ? { [CHECK_KEY]: extra.check } : {}) };
+            if (forgets !== undefined) {
+                this.firstMarks.set(run, forgets);
+                if (this.firstMarks.size > DIRECT_ROOMS_MAX) this.firstMarks.delete(this.firstMarks.keys().next().value!);
+            }
+            const eventId = await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), room.roomId, content, transactionId));
             if (!eventId) return { ok: false, reason: 'unsure' };
+            // A try handed out again: Matrix keeps the first message of a transaction id, so these words may not be what is in the chat.
+            // One that cannot be read counts as other words: telling a thing twice is better than never
+            const inChat = extra?.again ? await this.client.getEvent(this.botUserId(botId), room.roomId, eventId) : null;
+            const words = typeof inChat?.content?.body === 'string' ? inChat.content.body : null;
+            const told = extra?.check?.told;
+            // The same words can still be about other things, which what they were told about shows
+            const sameThings = !!told && inChat?.content?.[CHECK_KEY]?.told === told;
+            const earlier: EarlierWords | undefined =
+                extra?.again && (words !== hideSecretsInContent(content).body || (!!told && !sameThings)) ? { words, sameThings } : undefined;
+            // The person may answer it, so it goes in the conversation: what is really in the chat, when an earlier try's words are there
+            // A try handed out again whose message cannot be read: these words may never have been in the chat, so they are not kept as said
+            if (!extra?.again || words !== null) this.keepPost(botId, matrixUserId, room.person, eventId, words ?? text, postedAt, forgets);
             // The files follow the message as file cards (the file card of a finished computer job). The message is out either way: what did not go is said back
             const files = extra?.files && extra.files.length > 0 ? await this.sendComputerFiles(botId, room.roomId, matrixUserId, transactionId, extra.files) : undefined;
-            return { ok: true, eventId, ...(files ? { files } : {}) };
+            return { ok: true, eventId, ...(earlier ? { earlier } : {}), ...(files ? { files } : {}) };
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not speak in the direct chat of bot ${botId}:`, error?.message ?? error);
             // The chat turned the message down for good (the bot may no longer speak there): trying it again will not change that. A server that did not answer is not this.
@@ -1384,8 +1554,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     async roomToSpeakIn(botId: string, matrixUserId: string): Promise<{ ok: true; roomId: string } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' }> {
         const room = await this.roomFor(botId, matrixUserId);
+        if (!('reason' in room)) return { ok: true, roomId: room.roomId };
         // Without a conversation to hold to there is no "origin gone"
-        return 'reason' in room && room.reason === 'origin_gone' ? { ok: false, reason: 'unsure' } : (room as { ok: true; roomId: string } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' });
+        return { ok: false, reason: room.reason === 'origin_gone' ? 'unsure' : room.reason };
     }
 
     /**
@@ -1397,7 +1568,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         botId: string,
         matrixUserId: string,
         expectedRoomId?: string
-    ): Promise<{ ok: true; roomId: string } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' | 'origin_gone' }> {
+    ): Promise<{ ok: true; roomId: string; person: DmAccessResult['user'] } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' | 'origin_gone' }> {
         let looked: { roomId: string | null; unsure: boolean };
         try {
             looked = await this.lookUpDirectRoom(botId, matrixUserId);
@@ -1438,7 +1609,26 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!mayChat(access)) return { ok: false, reason: 'not_allowed' };
         // Asked while this waited: someone else may have joined the room meanwhile, and then nothing goes there (the next try looks again and finds it is not theirs)
         if (!this.stillTheirs(looked.roomId, this.botUserId(botId), matrixUserId)) return { ok: false, reason: 'unsure' };
-        return { ok: true, roomId: looked.roomId };
+        return { ok: true, roomId: looked.roomId, person: access.user };
+    }
+
+    /** Hands a message the bot posted on its own to the conversation, once for each event. */
+    private keepPost(botId: string, matrixUserId: string, person: DmAccessResult['user'], eventId: string, words: string, at: number, forgets?: number): void {
+        if (!person || !this.deps.keepPosted || this.keptPosts.has(eventId)) return;
+        this.keptPosts.add(eventId);
+        if (this.keptPosts.size > DIRECT_ROOMS_MAX) this.keptPosts.delete(this.keptPosts.values().next().value!);
+        // Not waited for: it takes its turn behind a reply in progress, and the run that posted must not wait for that
+        const mark: [number?] = forgets === undefined ? [] : [forgets];
+        void this.deps.keepPosted(botId, { matrixUserId, uuid: person.uuid, isGuest: person.isGuest }, words, at, eventId, ...mark).then(
+            (kept) => {
+                // Not kept: the same event offered again is tried again
+                if (kept === false) this.keptPosts.delete(eventId);
+            },
+            (error: any) => {
+                this.keptPosts.delete(eventId);
+                console.warn(`[MatrixDmBridge] Could not keep what bot ${botId} posted:`, error?.message ?? error);
+            }
+        );
     }
 
     /**
@@ -1763,6 +1953,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * redactions are all in, and a link that cannot be dropped keeps the room joined so the next try finds it again.
      */
     private purgeRoom(botId: string, userId: string, roomId: string): Promise<void> {
+        // From the moment a room's clearing is asked for, what was made for words sent before it never goes out (even when this try fails and is run again)
+        this.clearEpochs.set(roomId, (this.clearEpochs.get(roomId) ?? 0) + 1);
+        void this.dropOwedAnswersIn(roomId).catch(() => undefined);
         // One at a time per room: a chat being closed and a purge reaching the same room share the one run
         const running = this.roomPurges.get(roomId);
         if (running) return running;
@@ -1787,6 +1980,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // Every way into a room's clearing (the purge, a chat closed for a gone bot, a person leaving) waits for what the Brick is sending or writing right now,
         // so nothing it says can land after the history was read and before it leaves
         await Promise.all([...(this.profileWork.get(botId) ?? [])]);
+        // A picture request that ended with no answer may still be taken: waited for here (nothing is sent), so what it made is in the history read below and redacted with the rest
+        await this.waitForUnansweredPictures(roomId);
         // Not swallowed while the Brick is in the room: without the members the links to this room in the shared store could not be dropped, and the room is gone from the Brick's joined list after the leave
         let members: string[];
         try {
@@ -1805,12 +2000,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         let from: string | undefined = this.purgeCursors.get(roomId);
         let finished = false;
+        const redactedHere = new Set<string>();
         for (let page = 0; page < PURGE_PAGES_MAX; page++) {
             const { events, end } = await this.client.getMessagesPage(userId, roomId, from, PURGE_PAGE_SIZE);
             for (const event of events) {
                 if (event.sender !== userId || !event.event_id || event.unsigned?.redacted_because) continue;
                 if (!ownEventToRedact(event, userId)) continue;
                 await this.client.redactEvent(userId, roomId, event.event_id, `purge-${event.event_id}`, 'Brick deleted');
+                redactedHere.add(event.event_id);
             }
             // No `end` is the oldest page. An empty page with an `end` that moves on is not the end; one that does not move on is a read that stalled
             if (!end) {
@@ -1824,6 +2021,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (!finished) throw new Error('The room history is longer than one purge reads: it goes on next time');
         this.purgeCursors.delete(roomId);
+        // A last look at the newest events right before the Brick leaves: what a request made while a long history was being read (a picture event the homeserver took late) is redacted too
+        const newest = await this.client.getMessagesPage(userId, roomId, undefined, PURGE_PAGE_SIZE);
+        for (const event of newest.events) {
+            if (event.sender !== userId || !event.event_id || event.unsigned?.redacted_because || redactedHere.has(event.event_id)) continue;
+            if (!ownEventToRedact(event, userId)) continue;
+            await this.client.redactEvent(userId, roomId, event.event_id, `purge-${event.event_id}`, 'Brick deleted');
+        }
         // Strict: a link that stays would outlive the Brick, so the purge is not done and the room stays joined for the next try
         await this.deps.rooms?.forgetDmRoom(roomId);
         this.roomBots.delete(roomId);
@@ -1905,6 +2109,99 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return this.purgedBots.has(botId) || this.clearingRooms.has(botId);
     }
 
+    /**
+     * The pictures event of a reply, sent as the Brick through `say` (nothing goes once a clearing has begun; a clearing waits for a request under way). `guard.still` is asked as
+     * the request starts, `guard.signal` ends the request when its time is up. The request holds a place in the list of requests that may still be taken before it starts, and keeps
+     * it when it ends with no answer from Matrix: the homeserver may still take it, and the clearing of the room waits for that before it reads the history
+     * (`waitForUnansweredPictures`). With the list full no new picture event is sent (the pictures are optional; a record is never dropped to make room).
+     */
+    private sendPicturesEvent(botId: string, botUserId: string, roomId: string, content: Record<string, unknown>, guard: { signal: AbortSignal; still: () => boolean }): Promise<string | undefined> {
+        return this.say(botId, async () => {
+            if (!guard.still()) return undefined;
+            const txnId = randomUUID();
+            if (!this.reservePicture(roomId, txnId)) {
+                console.log('[ReplyCards] picture_skipped:unanswered_limit');
+                return undefined;
+            }
+            try {
+                const eventId = await this.client.sendEvent(botUserId, roomId, CARD_PICTURES_EVENT, content, txnId, guard.signal);
+                this.releasePicture(roomId, txnId);
+                return eventId;
+            } catch (error) {
+                // Matrix said no: nothing was taken. No answer at all (cut off, network): it may still be, so it stays, with the time it ended
+                if (refusedByMatrix(error)) this.releasePicture(roomId, txnId);
+                else this.endedPicture(roomId, txnId);
+                throw error;
+            }
+        });
+    }
+
+    private settleMs(): number {
+        return this.pictureSettleMs ?? pictureSettlePolicy.settleMs;
+    }
+
+    /** Drops the records of a room whose wait is over (the history read by any clearing from now on holds what they made). A request under way is never dropped. */
+    private pruneUnansweredPictures(roomId: string, now: number): void {
+        const open = this.unansweredPictures.get(roomId);
+        if (!open) return;
+        for (const [txnId, endedAt] of [...open]) if (endedAt !== null && now - endedAt >= this.settleMs()) open.delete(txnId);
+        if (open.size === 0) this.unansweredPictures.delete(roomId);
+    }
+
+    /**
+     * Takes a place for a request before it starts (so requests that overlap cannot pass the limit together). False at a limit: no new picture event is sent, and no record is dropped
+     * to make room.
+     */
+    private reservePicture(roomId: string, txnId: string): boolean {
+        const now = Date.now();
+        this.pruneUnansweredPictures(roomId, now);
+        let open = this.unansweredPictures.get(roomId);
+        if (open) {
+            if (open.size >= UNANSWERED_PICTURES_PER_ROOM) return false;
+        } else {
+            if (this.unansweredPictures.size >= UNANSWERED_PICTURE_ROOMS) {
+                for (const other of [...this.unansweredPictures.keys()]) this.pruneUnansweredPictures(other, now);
+                if (this.unansweredPictures.size >= UNANSWERED_PICTURE_ROOMS) return false;
+            }
+            open = new Map();
+            this.unansweredPictures.set(roomId, open);
+        }
+        open.set(txnId, null);
+        return true;
+    }
+
+    /** The request was answered, or Matrix refused it: nothing was taken, nothing to wait for. */
+    private releasePicture(roomId: string, txnId: string): void {
+        const open = this.unansweredPictures.get(roomId);
+        if (!open) return;
+        open.delete(txnId);
+        if (open.size === 0) this.unansweredPictures.delete(roomId);
+    }
+
+    /** The request ended with no answer: it stays, with the time it ended. */
+    private endedPicture(roomId: string, txnId: string): void {
+        const open = this.unansweredPictures.get(roomId);
+        if (open?.has(txnId)) open.set(txnId, Date.now());
+    }
+
+    /**
+     * Before a room's history is read to be redacted: waits until the last picture request of it that ended with no answer is a minute old (and until this process is a minute
+     * old: a request an earlier process left under way has no record), then forgets them. Nothing is sent (a request sent now could make the first copy of the event, for a chat
+     * whose members have changed), so this cannot fail and the removal of the words never waits on pictures: what a late request made is in the history read afterwards, and goes
+     * with the rest.
+     */
+    private async waitForUnansweredPictures(roomId: string): Promise<void> {
+        const open = this.unansweredPictures.get(roomId);
+        const now = Date.now();
+        // A request still under way when the clearing begins counts as ending now
+        const latest = open ? Math.max(0, ...[...open.values()].map((endedAt) => endedAt ?? now)) : 0;
+        const wait = Math.max(latest, this.bootedAt) + this.settleMs() - now;
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+        if (!open) return;
+        for (const txnId of [...open.keys()]) if (open.get(txnId) !== null) open.delete(txnId);
+        if (open.size === 0 && this.unansweredPictures.get(roomId) === open) this.unansweredPictures.delete(roomId);
+    }
+
     /** For what the bot server sends as the Brick outside this class (the cards of its approvals): refused for a Brick being purged, waited for by its purge. */
     async sendAsBrick<T>(botId: string, send: () => Promise<T>): Promise<T> {
         const sent = await this.say(botId, send);
@@ -1932,7 +2229,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const known = this.botNames.get(botId);
         if (known) return known;
         const shown = await this.client.getDisplayName(this.botUserId(botId)).catch(() => null);
-        return shown || 'This bot';
+        return shown || 'This Brick';
     }
 
     /** True when this kind of note already went to this chat recently; otherwise records it as sent now. */
@@ -2674,7 +2971,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (read.note && this.deps.noteHearing) {
             // A voice note is heard once, here: the bot answers the words, and the note shows what was heard (or that it could not be)
-            const heard = await this.hearNote(botUserId, botId, event, read.note, { userId: user.uuid, isGuest: user.isGuest });
+            const expect = await this.deps.noteLanguages?.(botId, { matrixUserId: event.sender, uuid: user.uuid, isGuest: user.isGuest }).catch(() => undefined);
+            const heard = await this.hearNote(botUserId, botId, event, { ...read.note, ...(expect?.length ? { expect } : {}) }, { userId: user.uuid, isGuest: user.isGuest });
             if (heard === 'unheard') return;
             // Words heard in a note are screened like typed ones: never shown, remembered or given to the model
             if (heard === HEARD_A_KEY) {
@@ -2751,6 +3049,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
+                answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission
@@ -2880,28 +3179,56 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
             let wordsEvent: string | undefined;
             // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too
-            const reports = reply.bricks?.flatMap((note) => (note.kind === 'report' ? [{ id: note.id, key: note.key, kind: note.noteKind, area: note.area, title: note.title, failure: note.failure, retried: note.retried, ...(note.wordsDraft ? { wordsDraft: note.wordsDraft } : {}), sentAt: note.sentAt }] : [])) ?? [];
-            // Checked right before the words go (no wait between): a third person who joined while the reply was made must never get a note's
-            // take-back key or the person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them
+            const reports =
+                reply.bricks?.flatMap((note) =>
+                    note.kind === 'report'
+                        ? [
+                              {
+                                  id: note.id,
+                                  key: note.key,
+                                  kind: note.noteKind,
+                                  area: note.area,
+                                  title: note.title,
+                                  failure: note.failure,
+                                  retried: note.retried,
+                                  ...(note.wordsDraft ? { wordsDraft: note.wordsDraft } : {}),
+                                  sentAt: note.sentAt,
+                              },
+                          ]
+                        : []
+                ) ?? [];
+            // Reply cards: the field rides on the words event itself, with a letter tile for each item. The words never wait for a picture: the
+            // pictures are looked for after the words went out and sent as one event of their own, with no words (addCardPictures)
+            // The cards ride only into a chat that is still the person's and the Brick's alone (a member the bridge was told of while the reply was made gets the words, as before)
+            const cardsAlone = !!reply.text && !!reply.cards && this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+            if (reply.text && reply.cards && !cardsAlone) console.log('[ReplyCards] card_dropped:chat_not_theirs');
+            const cardsField = reply.text && reply.cards && cardsAlone ? this.cardsField(reply.text, reply.cards) : {};
+            // Which clearing of this room the words belong to: a clearing that begins after this point (even one that fails) ends the pictures for them
+            const clearEpoch = this.clearEpochs.get(event.room_id) ?? 0;
+            // Checked right before the words go: a third person who joined while the reply was made must never get a note's take-back key or the
+            // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The pictures event that follows
+            // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
-            const reportField = reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {};
+            const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed');
+            const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
                     msgtype: 'm.text',
                     body: reply.text,
                     [ROOM_LINK_KEY]: reply.roomLink,
+                    ...cardsField,
                     ...reportField,
                 });
             } else if (reply.text && reply.ideas) {
                 // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField });
             } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...reportField });
-            } else if (reply.text && reportsHere.length > 0) {
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
+            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD])) {
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
             }
@@ -2909,6 +3236,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+            // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
+            // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
+            // no item wants one
+            if (wordsEvent && reply.text && reply.cards && reply.cards.wanted.length > 0 && cardsField[REPLY_BLOCKS_FIELD] && !reply.usedReviewNotes) {
+                void this.addCardPictures(botUserId, botId, event.room_id, person.matrixUserId, clearEpoch, wordsEvent, reply.text, cardsField[REPLY_BLOCKS_FIELD], reply.cards, (content, guard) => this.sendPicturesEvent(botId, botUserId, event.room_id, content, guard));
+            }
             // The proof that the person was answered (GPT's seventh note G2): the link from this event to the reply Matrix took, kept on the durable entry. A server that takes the event over
             // after paid work began closes it quietly only with this link; without it (the answer never got out, or the link was not kept) the person is told once that it was not answered
             if (wordsEvent) await hooks?.answered?.(wordsEvent);
@@ -2941,6 +3274,28 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         // The card never reached the person: Orbit takes the claim back, so the topic is not spent on a card nobody saw
                         await reply.releaseOffer?.().catch(() => undefined);
                     });
+            }
+            // The card of a change to how much the Brick says, under the words that confirm it, with "Undo". A notice: it never notifies on its own
+            for (const note of reply.text ? reply.bricks ?? [] : []) {
+                if (note.kind !== 'answers') continue;
+                const txnId = note.txnId ?? randomUUID();
+                // It carries what the Brick was asked about, so it goes only into a chat that is still the person's and the Brick's alone
+                const theirs = () => this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+                if (!theirs()) {
+                    await this.answersCardSettled(txnId);
+                    continue;
+                }
+                const content = { ...answersNotice(answersCardOf(note)), [NOTICE_TXN_KEY]: txnId };
+                await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch((error) => {
+                        // Someone may have joined while the first try was out
+                        if (!theirs()) throw error;
+                        return out.sendMessage(botUserId, event.room_id, content, txnId);
+                    })
+                    // Still owed when both tries fail: the next look sends it (sendOwedAnswersCards)
+                    .then((sent) => (sent ? this.answersCardSettled(txnId) : undefined))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not show what bot ${botId} saved about its answers:`, error?.message ?? error));
             }
             // The button to start a job afresh that Orbit would not carry on (finding 6), after the answer like the one above. The words are already under the answer, so the card
             // carries only its title: the game draws the button from that
@@ -3059,7 +3414,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     fileEvent = id;
                     await landed(id);
                 };
-                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, ready.has(item) ? filesSend : undefined, ready.get(item)))).then(
+                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, alone, ready.has(item) ? filesSend : undefined, ready.get(item), { botId, person: user.uuid }))).then(
                     // Nothing was sent when the Brick was already silenced
                     (copy) => (began ? { copy } : null),
                     (error) => {
@@ -3881,10 +4236,101 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return [...new Set([...shared, ...this.localWaiting.keys()])];
     }
 
+    /** Written down as soon as the change is saved, so the card with its Undo still comes if this reply never sends it. */
+    private async oweAnswersCard(owed: OwedAnswersCard): Promise<string> {
+        const txnId = randomUUID();
+        this.owedAnswers.set(txnId, owed);
+        await this.writeOwedAnswersCard(txnId, owed);
+        return txnId;
+    }
+
+    private async writeOwedAnswersCard(txnId: string, owed: OwedAnswersCard): Promise<void> {
+        try {
+            await this.deps.rooms?.rememberOwedAnswerCard?.(txnId, JSON.stringify(owed));
+            this.unwrittenOwed.delete(txnId);
+        } catch (error: any) {
+            this.unwrittenOwed.add(txnId);
+            console.warn(`[MatrixDmBridge] Could not write down the card bot ${owed.botId} owes:`, error?.message ?? error);
+        }
+    }
+
+    private async answersCardSettled(txnId: string): Promise<void> {
+        this.owedAnswers.delete(txnId);
+        this.unwrittenOwed.delete(txnId);
+        await this.deps.rooms?.clearOwedAnswerCard?.(txnId).catch((error) => console.warn('[MatrixDmBridge] Could not clear an owed card:', error?.message ?? error));
+    }
+
+    /** Every card still owed: the ones this process made, and the ones written down in the shared store (also by a server that stopped). */
+    private async owedAnswersCards(): Promise<Map<string, OwedAnswersCard>> {
+        const owed = new Map(this.owedAnswers);
+        for (const { txnId, value } of (await this.deps.rooms?.owedAnswerCards?.().catch(() => [])) ?? []) {
+            if (owed.has(txnId)) continue;
+            try {
+                const read = JSON.parse(value) as OwedAnswersCard;
+                const card = parseAnswersCard(read.card);
+                if (card) owed.set(txnId, { ...read, card });
+                else await this.answersCardSettled(txnId);
+            } catch {
+                await this.answersCardSettled(txnId);
+            }
+        }
+        return owed;
+    }
+
+    /** A chat that is being cleared gets no card from before it. */
+    private async dropOwedAnswersIn(roomId: string): Promise<void> {
+        for (const [txnId, owed] of await this.owedAnswersCards()) if (owed.roomId === roomId) await this.answersCardSettled(txnId);
+    }
+
+    /** Cards whose reply never got them into the chat (the server stopped, or Matrix refused both tries) are sent on their own. */
+    private async sendOwedAnswersCards(): Promise<void> {
+        for (const txnId of this.unwrittenOwed) {
+            const owed = this.owedAnswers.get(txnId);
+            if (owed) await this.writeOwedAnswersCard(txnId, owed);
+            // Settled while it was being written: the store is told again, so no other server sends it
+            if (!this.owedAnswers.has(txnId)) await this.answersCardSettled(txnId);
+        }
+        // As the chats were when the cards were read: one whose clearing began since gets none of them
+        const cleared = new Map(this.clearEpochs);
+        for (const [txnId, { botId, roomId, matrixUserId, card, at }] of await this.owedAnswersCards()) {
+            const age = Date.now() - at;
+            if (age < OWED_ANSWERS_AFTER_MS) continue;
+            if (age >= OWED_ANSWERS_FOR_MS || this.purgedBots.has(botId)) {
+                await this.answersCardSettled(txnId);
+                continue;
+            }
+            try {
+                if ((await this.deps.rooms?.claimOwedAnswerCard?.(txnId, OWED_ANSWERS_AFTER_MS)) === false) continue;
+                const config = await this.deps.getBotConfig(botId, true);
+                if (!config || config.brick?.deleted) continue;
+                const botUserId = this.botUserId(botId);
+                if (!this.roomMembers.has(roomId)) this.roomMembers.set(roomId, await this.readMembers(botUserId, roomId));
+                if (!this.stillTheirs(roomId, botUserId, matrixUserId)) {
+                    await this.answersCardSettled(txnId);
+                    continue;
+                }
+                const there = await this.noticeInRoom(botUserId, roomId, txnId);
+                if (there === null) continue;
+                if (!there) {
+                    if (this.saysNothing(botId)) continue;
+                    // Someone may have joined while the room was read: asked again as the send starts. A card held back here is dropped by the next look
+                    const sent = await this.say(botId, async () =>
+                        this.stillTheirs(roomId, botUserId, matrixUserId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === (cleared.get(roomId) ?? 0) ? this.client.sendMessage(botUserId, roomId, { ...answersNotice(card), [NOTICE_TXN_KEY]: txnId }, txnId) : undefined
+                    );
+                    if (!sent) continue;
+                }
+                await this.answersCardSettled(txnId);
+            } catch (error: any) {
+                console.warn(`[MatrixDmBridge] Could not send the card bot ${botId} owes:`, error?.message ?? error);
+            }
+        }
+    }
+
     /** Every few minutes: bots with waiting messages that are back on answer them. */
     async checkWaiting(): Promise<void> {
         // A room a deleted Brick left whose forget did not go through is finished here, whether or not a purge is asked for again
         await this.retryOwedForgets();
+        await this.sendOwedAnswersCards();
         // Messages kept in this process expire like the shared store's, so a bot that stays off holds nothing.
         for (const [botId, rooms] of this.localWaiting) {
             for (const [roomId, kept] of rooms) {
@@ -4038,7 +4484,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         botUserId: string,
         botId: string,
         event: MatrixEvent,
-        note: { data: Buffer; filename: string; seconds?: number },
+        note: { data: Buffer; filename: string; seconds?: number; expect?: string[] },
         sender: { userId?: string; isGuest?: boolean }
     ): Promise<string> {
         const hearing = this.deps.noteHearing;
@@ -4046,9 +4492,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!hearing || !(await hearing.canHear(botId))) return '';
         const roomId = event.room_id;
         let shownId: string | undefined;
-        const show = async (state: 'listening' | 'heard' | 'failed', words?: string): Promise<void> => {
-            const field = { v: 1, for: event.event_id, state, ...(words ? { text: words } : {}) };
-            const content = { msgtype: 'm.notice', body: words || (state === 'failed' ? 'Could not listen to this voice note.' : 'Listening…'), [TRANSCRIPT_KEY]: field };
+        const show = async (state: 'listening' | 'heard' | 'failed', words?: string, why?: 'unclear'): Promise<void> => {
+            const field = { v: 1, for: event.event_id, state, ...(words ? { text: words } : {}), ...(why ? { why } : {}) };
+            const said = why ? 'Not heard well.' : state === 'failed' ? 'Could not listen to this voice note.' : 'Listening…';
+            const content = { msgtype: 'm.notice', body: words || said, [TRANSCRIPT_KEY]: field };
             try {
                 if (!shownId) {
                     shownId = await this.say(botId, () => this.client.sendMessage(botUserId, roomId, content));
@@ -4073,22 +4520,31 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const heard = await hearing.hear(
             botId,
             event.event_id,
-            { bytes: note.data, filename: note.filename, ...(note.seconds !== undefined ? { seconds: note.seconds } : {}) },
+            { bytes: note.data, filename: note.filename, ...(note.seconds !== undefined ? { seconds: note.seconds } : {}), ...(note.expect ? { expect: note.expect } : {}) },
             sender,
             () => {
                 listening ??= show('listening');
             }
         );
         await listening;
+        // Not heard well: said under the note, and the bot asks for it again. Nothing is done with a guess, and no model is asked
+        const askAgain = async (heardAs?: string): Promise<'unheard'> => {
+            await show('failed', undefined, 'unclear');
+            try {
+                await this.say(botId, () => this.client.sendMessage(botUserId, roomId, { msgtype: 'm.text', body: askAgainLine(note.expect ?? [], heardAs) }));
+            } catch (error: any) {
+                console.warn(`[MatrixDmBridge] Could not ask for a voice note again in ${roomId}:`, error?.message ?? error);
+            }
+            return 'unheard';
+        };
+        if ('reason' in heard && heard.reason === 'unclear') return askAgain(heard.language);
         // The person's replies are used up: nothing was heard, and the reply path shows the usual limit card for the note
         // Not the same as reason 'allowance' (the person's listening minutes, or the hearing provider's own limit, were used up): that one means the note could not be heard, so it shows as a failed transcript below, on purpose.
         if ('reason' in heard && heard.reason === 'reply-limit') return '';
         if (heard.ok) {
             const words = tidyTranscript(heard.text, hearing.limits.maxChars);
-            if (!words) {
-                await show('failed');
-                return 'unheard';
-            }
+            // Heard, with no words in it
+            if (!words) return askAgain();
             // A key read out loud is held back like a typed one: the transcript row is not shown with it, and the bot never gets it.
             // The whole transcript is read, before it is cut to fit: a key past the cut (or across it) must not slip by.
             if (holdsAKey(heard.text)) {
@@ -4165,6 +4621,147 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /**
+     * The `universe.blocks` field of a reply's cards, as it goes out WITH the words: letter tiles for every item, no picture yet (the words never
+     * wait for a picture; `addCardPictures` adds them afterwards, once). The field is read back with the parser the game uses: if it would not draw,
+     * the words go alone. Never throws.
+     */
+    private cardsField(text: string, cards: ReplyCardsToSend): Record<string, ReplyBlocks> {
+        try {
+            const read = parseReplyBlocks(text, cards.blocks);
+            if (read.dropped.length > 0 || !read.hasCards) {
+                console.log(`[ReplyCards] card_dropped:${read.dropped[0] ?? 'no_cards'}`);
+                return {};
+            }
+            return { [REPLY_BLOCKS_FIELD]: cards.blocks };
+        } catch {
+            console.log('[ReplyCards] card_dropped:build_failed');
+            return {};
+        }
+    }
+
+    /** How long the picture work of one reply may take, counted from the words (tests shorten it). PROVISIONAL, see CARD_PICTURES_BUDGET_MS. */
+    private cardPicturesBudgetMs = CARD_PICTURES_BUDGET_MS;
+
+    /**
+     * The pictures of a reply whose words are already in the chat (agreed rules D5). It looks for each item's own picture, stores what it found in this chat (an
+     * `mxc://` reference: on Matrix anyone signed in who knows the address can open it, so only pictures that are public anyway, shop photos, are stored this way)
+     * and sends ONE event of its own (`app.universe.card_pictures`) that points at the words and carries nothing but those picture references: no word of the reply is
+     * repeated, so it can show nobody anything the reply did not. It runs in the background after the words went out: the reply never waits for it, and when
+     * anything is late, refused or does not pass the rule (`applyCardPictures`: only pictures added to items that had none), nothing is sent and the tiles stay.
+     * Never throws.
+     */
+    private async addCardPictures(
+        botUserId: string,
+        botId: string,
+        roomId: string,
+        matrixUserId: string,
+        clearEpoch: number,
+        wordsEventId: string,
+        body: string,
+        blocks: ReplyBlocks,
+        cards: ReplyCardsToSend,
+        send: (content: Record<string, unknown>, guard: { signal: AbortSignal; still: () => boolean }) => Promise<unknown>
+    ): Promise<void> {
+        let stored = 0;
+        let outcomeReason = 'update_failed';
+        // Nothing is stored or sent into a chat that was cleared since the words (or is being cleared, even by a try that failed), of a Brick being deleted, or that is
+        // no longer the person's and the Brick's alone (asked of the homeserver again right before each step, as for every send to that person): the pictures would be for
+        // nothing there, and they show what the reply was about to anyone else in the room
+        const stillOurs = () => !this.saysNothing(botId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === clearEpoch && this.stillTheirs(roomId, botUserId, matrixUserId);
+        // One budget for all the picture work, counted from the moment the words were sent (this method starts right after): the reads of who is in the chat are
+        // part of it, so a slow homeserver cannot give the lookup a second budget or hold the event back past the first. The words are never affected.
+        const startedAt = Date.now();
+        const timeLeft = () => this.cardPicturesBudgetMs - (Date.now() - startedAt);
+        // Ends when the budget does: a read of who is in the chat, or the picture event itself, that is still running then is cancelled (the request is stopped here; a send
+        // Matrix had already taken stays taken), and an answer that comes after is not applied
+        const job = new AbortController();
+        const deadline = setTimeout(() => job.abort(), Math.max(0, timeLeft()));
+        deadline.unref?.();
+        // `signal` is the step's own (the upload's): a read in that step ends with it too
+        // In time: there is budget left and the budget's signal has not fired (an answer that settles after the deadline but before the timer's callback runs sees an unfired signal)
+        const inTime = () => timeLeft() > 0 && !job.signal.aborted;
+        const aloneNow = async (signal?: AbortSignal) => {
+            if (!stillOurs()) return false;
+            const joined = signal ? anySignal(job.signal, signal) : undefined;
+            try {
+                return (await this.isOnlyTheTwoOf(botId, matrixUserId, roomId, joined?.signal ?? job.signal)) === true && inTime() && stillOurs();
+            } finally {
+                joined?.release();
+            }
+        };
+        // A timer can fire a millisecond before the clock says the budget is spent: the job's own deadline signal counts as the end too, and so does the timer
+        // of a last look that was given everything left (it can fire first, with the signal still unfired)
+        let lookTimedOut = false;
+        const budgetEnded = () => lookTimedOut || timeLeft() <= 0 || job.signal.aborted;
+        const aloneWithin = async (ms: number): Promise<boolean> => {
+            if (ms <= 0) return false;
+            let timer: NodeJS.Timeout | undefined;
+            try {
+                return await Promise.race([
+                    aloneNow(),
+                    new Promise<boolean>((resolve) => {
+                        timer = setTimeout(() => {
+                            lookTimedOut = true;
+                            // The deadline's own timer is cleared once this method returns, so end the job here or the slow read is never cancelled
+                            job.abort();
+                            resolve(false);
+                        }, ms);
+                    }),
+                ]);
+            } finally {
+                if (timer) clearTimeout(timer);
+            }
+        };
+        try {
+            if (!(await aloneWithin(timeLeft()))) {
+                outcomeReason = budgetEnded() ? 'budget' : 'chat_not_theirs';
+                console.log(`[ReplyCards] picture_refused:${outcomeReason}`);
+                return;
+            }
+            const outcome = await addPictures(
+                { body, blocks },
+                cards.wanted,
+                {
+                    store: async (picture, signal) => {
+                        // Nothing is put in a chat that is being cleared, or of a Brick being deleted: the event that would use it is refused by then, and the file would stay.
+                        // Who is in the chat is asked of the homeserver again before EACH upload (a third person can have joined before the bridge was told by an event), and
+                        // the checks that can change while that is asked are made again after it
+                        // the purge gate and the epoch are read again synchronously after the awaited answer, right before the upload starts
+                        if (!(await aloneNow(signal)) || !inTime() || !stillOurs() || signal.aborted) return null;
+                        return this.client.uploadMedia(botUserId, picture.thumbnail.data, picture.thumbnail.mime, 'picture.jpg', signal);
+                    },
+                    // What is left of the one budget, less the share kept for the last look at the chat
+                    budgetMs: Math.max(0, timeLeft() - FINAL_CHECK_RESERVE_MS),
+                }
+            );
+            stored = outcome.report.stored;
+            console.log(pictureReportLine(outcome.report));
+            if (!outcome.pictures) {
+                outcomeReason = 'not_used';
+                return;
+            }
+            // A send that was refused (the chat was cleared meanwhile) gives nothing back: the pictures were stored for nothing. Out of time counts as refused.
+            if (!(await aloneWithin(timeLeft()))) {
+                outcomeReason = budgetEnded() ? 'budget' : 'chat_not_theirs';
+                console.log(`[ReplyCards] picture_refused:${outcomeReason}`);
+                return;
+            }
+            // The last look is the send's own: `still` is asked as the request starts (nothing awaited between it and the request), and the request is bounded by
+            // the budget's signal, so a join recorded since, a clearing begun since, or no time left, and nothing goes
+            const sent = await send(buildCardPictures(wordsEventId, outcome.pictures) as unknown as Record<string, unknown>, { signal: job.signal, still: () => inTime() && stillOurs() });
+            if (sent === undefined) outcomeReason = 'event_suppressed';
+            else stored = 0;
+        } catch {
+            // A lost picture event costs the person nothing: the words and the tiles are already there. Reason code only, never a word or an address
+            console.log('[ReplyCards] picture_refused:update_failed');
+        } finally {
+            clearTimeout(deadline);
+            // Pictures that reached the chat's media but not an event are counted, so a deployment where they pile up is seen (a Matrix client cannot delete a file)
+            if (stored > 0) console.log(`[ReplyCards] picture_unused:${outcomeReason}=${stored}`);
+        }
+    }
+
+    /**
      * A file made ready to send: read through the one address rulebook and uploaded to Matrix. Nothing is said in the chat yet, so a reply of several files knows how many
      * will go before the first does. The copy on our uploader (the one place the file's list keeps it) is made after the file is sent, as it always was.
      */
@@ -4189,7 +4786,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Sends the file (made ready here unless it already is); returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
-    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }, prepared?: PreparedMedia): Promise<string | null> {
+    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }, prepared?: PreparedMedia, owner?: { botId: string; person: string }): Promise<string | null> {
         const file = prepared ?? (await this.prepareMedia(botUserId, item))!;
         // The download and the upload take time: whether the chat is still only theirs is asked again right before the file's message goes
         if (mayGo && !mayGo()) throw new Error('Someone else joined the chat, so the file was not sent');
@@ -4204,19 +4801,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
         });
         // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted. Counting it never fails the send
         if (typeof sentAs === 'string' && sentAs) await Promise.resolve(onSent?.(sentAs)).catch(() => undefined);
-        return this.keepCopy(item, file.data, file.mimeType, file.filename);
+        return this.keepCopy(item, file.data, file.mimeType, file.filename, owner);
     }
 
     /**
      * A copy of a sent file on our uploader, the same place nearby chat keeps it. A file already on the uploader, one
      * sent again from the list and a failed copy keep what they have: the file reached the person, so this never fails the send.
      */
-    private async keepCopy(item: PendingMedia, data: Buffer, mimeType: string, filename: string): Promise<string | null> {
+    private async keepCopy(item: PendingMedia, data: Buffer, mimeType: string, filename: string, owner?: { botId: string; person: string }): Promise<string | null> {
+        // This Brick's own upload for this person (a file it made, a tool's picture): the list names that one as it is, with no second copy
+        if (owner && isOwnUpload(item.url, owner.botId, owner.person)) return null;
         const uploaderUrl = process.env.UPLOADER_URL;
         // Already on our uploader only by its parsed address (same scheme, host and port, path inside), never a text prefix
         if (item.again || !this.deps.uploadAttachment || isOurFileAddress(item.url, [uploaderUrl])) return null;
         try {
-            return await this.deps.uploadAttachment(data, mimeType, filename);
+            const copy = await this.deps.uploadAttachment(data, mimeType, filename);
+            if (copy && owner) noteOwnUpload(copy, owner.botId, owner.person);
+            return copy;
         } catch (error) {
             console.warn('[MatrixDmBridge] Could not copy a sent file to the uploader:', (error as Error)?.message ?? error);
             return null;

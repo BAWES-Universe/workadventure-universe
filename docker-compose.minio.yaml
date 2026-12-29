@@ -3,10 +3,10 @@ services:
     networks:
       default:
         aliases:
-          - 'cdn-mapstorage.workadventure.localhost'
+          - "cdn-mapstorage.workadventure.localhost"
 
   minio-mapstorage:
-    image: bitnamilegacy/minio:2022.9.7
+    image: bitnamilegacy/minio:2025.4.22
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.minio-mapstorage.rule=Host(`minio-mapstorage.workadventure.localhost`)"
@@ -20,10 +20,27 @@ services:
     environment:
       MINIO_ROOT_USER: "minio-access-key"
       MINIO_ROOT_PASSWORD: "minio-secret-access-key"
-      MINIO_DEFAULT_BUCKETS: "mapstorage:public"
+      MINIO_DEFAULT_BUCKETS: "mapstorage"
       MINIO_SITE_REGION: "eu-west-1"
+      # For local development only. The bucket stays private: the public reads maps through map-storage.
     volumes:
-      - minio-mapstorage:/data
+      # Where this image keeps its data, so that a new volume is one it can write to. A volume filled by the
+      # 2022.9.7 image that was mounted at /data is read here as it is.
+      #
+      # A volume first made by a MinIO older than mid 2022 is in the "fs" format (see "format" in its
+      # .minio.sys/format.json), which this image refuses. To move its maps, with the stack down and <volume>
+      # being its name in "docker volume ls":
+      #   AUTH="-e MINIO_ROOT_USER=minio-access-key -e MINIO_ROOT_PASSWORD=minio-secret-access-key"
+      #   ALIAS="mc alias set me http://localhost:9000 minio-access-key minio-secret-access-key"
+      #   docker run -d --name old-minio $AUTH -v <volume>:/data bitnamilegacy/minio:2022.9.7
+      #   docker exec old-minio sh -c "$ALIAS && mc mirror me/mapstorage /tmp/mapstorage"
+      #   docker cp old-minio:/tmp/mapstorage ./mapstorage-backup && docker rm -f old-minio
+      # Check that ./mapstorage-backup holds your maps (keep it until the end), then "docker volume rm <volume>",
+      # start the stack again and, with COMPOSE="docker compose -f docker-compose.yaml -f docker-compose.minio.yaml":
+      #   $COMPOSE cp ./mapstorage-backup minio-mapstorage:/tmp/mapstorage
+      #   $COMPOSE exec minio-mapstorage sh -c "$ALIAS && mc mirror /tmp/mapstorage me/mapstorage && mc diff /tmp/mapstorage me/mapstorage"
+      # The last command prints no differences when every file is back.
+      - minio-mapstorage:/bitnami/minio/data
 
   map-storage:
     environment:

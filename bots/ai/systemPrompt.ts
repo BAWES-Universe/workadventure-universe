@@ -17,7 +17,7 @@
  */
 
 import { fileNote, type FileKind } from '../services/ChatFiles';
-import { BRICK_CLOSING_REMINDER, BRICK_PERSONALITY_WRAPPER, BRICK_WORK_RULES, brickInRoomRules, brickNoRoomRules } from './brickRules';
+import { BRICK_CLOSING_REMINDER, CARDS_RULE, BRICK_PERSONALITY_WRAPPER, BRICK_WORK_RULES, brickInRoomRules, brickNoRoomRules } from './brickRules';
 
 const PERSONALITY_WRAPPER = `\n\n**YOUR PERSONALITY:**
 The instructions above define your personality and behavior. Follow them strictly. Your personality should be reflected in ALL responses.
@@ -216,6 +216,8 @@ export interface SystemPromptParts {
     recentFiles?: string;
     /** Only a voice bot with other people in the bubble (#1670): how the bot tells that this person is done talking with it. */
     endFollowUp?: boolean;
+    /** How much the Brick says, as words to the model (ai/answerLength.ts). The same for every message of that Brick. */
+    answerRule?: string;
 }
 
 /**
@@ -338,11 +340,14 @@ export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystem
     // takes precedence — these are guidelines for natural conversation.
     if (brick) {
         systemPrompt += BRICK_WORK_RULES;
+        // Only where the tool is offered (a Brick's direct message), so a Brick is told nothing about a tool it was not given
+        if (channel === 'dm') systemPrompt += CARDS_RULE;
         systemPrompt += noRoom === true ? brickNoRoomRules(ROOM_CARD_MARK) : brickInRoomRules(ROOM_CARD_MARK);
     } else {
         systemPrompt += HUMAN_LIKE_RULES;
         systemPrompt += naturalConversationRules(channel, channel === 'dm' && noRoom === true);
     }
+    if (parts.answerRule) systemPrompt += parts.answerRule;
     const cacheEnds = [systemPrompt.length];
 
     if (mapContextInfo) {

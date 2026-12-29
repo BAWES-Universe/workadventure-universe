@@ -14,4 +14,6 @@ export function hideHelpCameraSettings() {
 }
 
 export const helpWebRtcSettingsVisibleStore = writable<"pending" | "error" | "hidden">("hidden");
+/** The warning left on the card when that popup is not to be shown again: it goes once the relay answers. */
+export const VIDEO_RELAY_WARNING_ID = "video-relay-unreachable";
 export const helpNotificationSettingsVisibleStore = writable(false);
