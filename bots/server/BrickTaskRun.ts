@@ -49,7 +49,10 @@ export interface GoalAskField {
     words: string;
     /** A word or two for what the goal is about, for the card's title ("Is your visa goal done?"). */
     topic?: string;
+    /** The line that ends the message and says how to answer in words: the game leaves it out while the card is under it. */
+    answers: string;
 }
+export const ASK_ANSWERS_LINE = 'You can tell me: close it, keep going, or change it.';
 export const GOAL_ASKS: readonly GoalAsk[] = ['unsure', 'date_passed'];
 
 export interface TaskProgress {

@@ -1,9 +1,9 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { onDestroy, onMount } from "svelte";
     import LL from "../../../../i18n/i18n-svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import type { BotAsk, BotAskTap } from "../../Bots/BotAsk";
-    import type { GoalAskNote } from "../../Bots/GoalAsk";
+    import { goalAskCardShownStore, type GoalAskNote } from "../../Bots/GoalAsk";
     import { myGoalsList, parseGoalItems } from "../../Bricks/BrickGoals";
     import { ownCard } from "../../Bricks/BrickHello";
     import { closeBrickCard, closedBrickCards } from "../../Bricks/ClosedBrickCards";
@@ -86,6 +86,13 @@
     $: card = $LL && cardOf(answered);
     $: closed = $closedBrickCards.has(cardKey);
     $: waiting = open && !closed && answered === undefined;
+    // The message above leaves out its line on how to answer only while the card is really there
+    $: if (open && !closed) goalAskCardShownStore.set(cardKey);
+    else release();
+    function release() {
+        goalAskCardShownStore.update((shown) => (shown === cardKey ? undefined : shown));
+    }
+    onDestroy(release);
 
     async function tap(_card: BotAsk, tapped: BotAskTap): Promise<boolean> {
         if (tapped.action === "close") {

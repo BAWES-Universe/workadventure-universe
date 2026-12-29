@@ -264,9 +264,10 @@ describe('a watch, a briefing or a goal runs on a model', () => {
             await runner.idle();
             expect(reports[0].report).toMatchObject({ state: 'done', outcome: 'waiting', ask: 'unsure', result: 'The site shows Pending, not Issued. Is the visa in hand?', progress: { statusLine: 'Waiting on the decision' } });
             expect(say).toHaveBeenCalledTimes(1);
-            // The message is what it found; the three answers go with it for the card the game draws under it
-            expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'The site shows Pending, not Issued. Is the visa in hand?', 'brick-ask:run-1', {
-                goalAsk: { v: 1, itemId: expect.any(String), run: expect.any(String), ask: 'unsure', words: expect.any(String) },
+            // The message is what it found and how to answer in words, which stays readable when no card is under it (an unrelated
+            // message came after, or another card is in the way); the answers go with it for the card the game draws there
+            expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', 'The site shows Pending, not Issued. Is the visa in hand?\n\nYou can tell me: close it, keep going, or change it.', 'brick-ask:run-1', {
+                goalAsk: { v: 1, itemId: expect.any(String), run: expect.any(String), ask: 'unsure', words: expect.any(String), answers: 'You can tell me: close it, keep going, or change it.' },
             });
             expect(api.keepAsked).toHaveBeenCalledWith('run-1');
             const order = [(api.report as any).mock.invocationCallOrder[0], say.mock.invocationCallOrder[0], (api.keepAsked as any).mock.invocationCallOrder[0]];
@@ -425,7 +426,7 @@ describe('a watch, a briefing or a goal runs on a model', () => {
         expect(reports[0].report).toEqual({ attempt: 2, state: 'done', outcome: 'waiting', result: 'The site shows Issued', ask: 'unsure', askAgain: true, progress: { statusLine: 'Done' } });
         expect(say).toHaveBeenCalledTimes(1);
         // The three answers are the card's buttons, which go with the message
-        expect(say.mock.calls[0][2]).toBe('The site shows Issued');
+        expect(say.mock.calls[0][2]).toBe('The site shows Issued\n\nYou can tell me: close it, keep going, or change it.');
         expect(say.mock.calls[0][4]).toMatchObject({ goalAsk: { v: 1, ask: 'unsure' } });
         expect(say.mock.calls[0][3]).toBe('brick-ask:run-1');
         expect(api.keepAsked).toHaveBeenCalledWith('run-1');

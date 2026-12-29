@@ -17,12 +17,14 @@
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
+    import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
     import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
+    import { bodyAboveGoalCard, goalAskCardKey, goalAskCardShownStore } from "../../Bots/GoalAsk";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -171,6 +173,9 @@
     // A bot's steps line (#1545) is drawn without a bubble and takes no replies or reactions
     const steps = message.steps ?? readable(undefined);
     $: isSteps = $steps !== undefined && replyDepth === 0 && !isQuotedMessage;
+    // The card of a change to how much a Brick says is its own surface: no bubble around it, no replies or reactions
+    const answers = message.answers ?? readable(undefined);
+    $: isAnswers = $answers !== undefined && replyDepth === 0 && !isQuotedMessage;
 
     // A message still on its way to the chat server (words written while a Brick's chat was being made): faded until it is there
     const sending = message.sending ?? readable(false);
@@ -186,6 +191,7 @@
         !plain &&
         !unsent &&
         !isSteps &&
+        !isAnswers &&
         replyDepth === 0 &&
         !isQuotedMessage &&
         !$isDeleted &&
@@ -257,12 +263,15 @@
     // A video or app link that ends the message is shown by its card, not as a long address. Only what is shown
     // changes: the message keeps its link for copying, replies and bots.
     // Some messages (images, files, deleted ones, some bots') come without a text body: they are shown as they are.
-    const shownContent = derived(content, (value) =>
+    const shownContent = derived([content, goalAskCardShownStore], ([value, askShown]) => {
+        if (!value || typeof value.body !== "string") return value;
+        // A goal's question says how to answer only while the card with the buttons is not under it
+        if (message.goalAsk && askShown === goalAskCardKey(message.id)) {
+            return { ...value, body: bodyAboveGoalCard(value.body, message.goalAsk) };
+        }
         // A reply with cards keeps every link in its words: the one at the end may be a card's, which gets no card below
-        value && typeof value.body === "string" && message.wordsOutsideCards === undefined
-            ? { ...value, body: bodyShownWithCard(value.body) }
-            : value
-    );
+        return message.wordsOutsideCards === undefined ? { ...value, body: bodyShownWithCard(value.body) } : value;
+    });
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
 
     const reactionsWithUsers = derived(
@@ -353,10 +362,16 @@
             class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
-                    {!isMyMessage && !messageFromSystem && !$isDeleted && !isSteps && replyDepth === 0
+                    {!isMyMessage &&
+            !messageFromSystem &&
+            !$isDeleted &&
+            !isSteps &&
+            !isAnswers &&
+            !artifactCard &&
+            replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
-                    {isMyMessage && !messageFromSystem && !$isDeleted && replyDepth === 0 && !notSent
+                    {isMyMessage && !messageFromSystem && !$isDeleted && !artifactCard && replyDepth === 0 && !notSent
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
@@ -396,13 +411,23 @@
 
                 {#if isSteps}
                     <BotStepsLine {steps} />
+                {:else if isAnswers}
+                    <BotAnswersCard
+                        {answers}
+                        undo={message.undoAnswers && (() => message.undoAnswers?.() ?? Promise.resolve())}
+                    />
                 {:else if !notSent}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
                     {/if}
                     {#if artifactCard}
                         <div class="artifact-card-holder">
-                            <ArtifactCardView card={artifactCard} makerName={sender?.username} />
+                            <ArtifactCardView
+                                card={artifactCard}
+                                makerName={sender?.username}
+                                mine={isMyMessage}
+                                senderUuid={sender?.uuid}
+                            />
                         </div>
                     {:else if cardsDrawn && replyCards}
                         <ReplyCards
@@ -420,6 +445,7 @@
                                 mine={isMyMessage}
                                 alone={false}
                                 brick={message.brickDirect === true}
+                                senderUuid={sender?.uuid}
                                 cardedRoomUrl={message.roomLink?.url}
                             />
                         {/if}
@@ -443,6 +469,7 @@
                             mine={isMyMessage}
                             alone={shownBody === ""}
                             brick={message.brickDirect === true}
+                            senderUuid={sender?.uuid}
                             cardedRoomUrl={message.roomLink?.url}
                             linkHidden={shownBody !== $content?.body?.trim()}
                         />
@@ -540,7 +567,7 @@
                 {#if $reactionsWithUsers.length > 0}
                     <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
-                {#if $isModified && !isSteps}
+                {#if $isModified && !isSteps && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
                         ({$LL.chat.messageEdited()})
                     </div>
@@ -771,11 +798,10 @@
         min-width: 0;
     }
 
-    /* A bot's artifact card sits inside its message like a link's preview: as wide, with the same edge (game #1494). */
+    /* A bot's artifact card stands on its own, with no bubble behind it: its frame is its edge. */
     .artifact-card-holder {
-        width: 300px;
-        max-width: calc(100% - 16px);
-        margin: 8px;
+        width: 318px;
+        max-width: 100%;
     }
 
     .message {
