@@ -347,11 +347,11 @@ describe('PersistentMemory: numbered Forgets', () => {
         void next.keepForNextServer(new HeldSaves(() => client)).then(() => (kept = true));
         await vi.advanceTimersByTimeAsync(100);
         expect(kept).toBe(true);
-        expect([...hash.keys()].some((field) => field.includes('ben'))).toBe(true);
+        expect((await new HeldSaves(() => client).take()).map((one) => one.userUuid)).toContain('ben');
         // The older copy stays for the next server, whatever comes back now
         answer();
         await vi.advanceTimersByTimeAsync(100);
-        expect([...hash.keys()].some((field) => field.includes('anna'))).toBe(true);
+        expect((await new HeldSaves(() => client).take()).map((one) => one.userUuid)).toContain('anna');
         expect(next.getMemoryByUserUuid(BOT, 'anna')).toBeNull();
     });
 

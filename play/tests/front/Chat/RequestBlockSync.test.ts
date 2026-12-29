@@ -110,6 +110,18 @@ describe("startRequestBlockSync", () => {
         vi.useRealTimers();
     });
 
+    it("keeps a choice an older server does not know yet, and sends it again later", async () => {
+        vi.useFakeTimers();
+        const { act, blocks } = setup();
+        act.mockResolvedValueOnce({ relationship: "", error: "unknown_action" });
+        blocks.blackList("omar");
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(act.mock.calls).toHaveLength(2);
+        await vi.advanceTimersByTimeAsync(600_000);
+        expect(act.mock.calls).toHaveLength(2);
+        vi.useRealTimers();
+    });
+
     it("lifts a block it put back once the list drops it, but not one chosen here", async () => {
         const { state, blocks, act } = setup();
         blocks.blackList("lina");
