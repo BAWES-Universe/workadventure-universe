@@ -152,3 +152,33 @@ export function lockedWorkbook(): Uint8Array {
     CFB.utils.cfb_add(cfb, 'EncryptedPackage', Buffer.alloc(4096, 1));
     return new Uint8Array(CFB.write(cfb, { type: 'buffer' }));
 }
+
+/** A zlib stream of `size` spaces in one Flate block (a real compressor would end a block long before that). */
+export function oneBlock(size: number, ended = true): Buffer {
+    const out: number[] = [0x78, 0x9c];
+    let held = 0;
+    let bits = 0;
+    const put = (value: number, length: number) => {
+        held |= value << bits;
+        bits += length;
+        while (bits >= 8) {
+            out.push(held & 0xff);
+            held >>>= 8;
+            bits -= 8;
+        }
+    };
+    // A Huffman code goes in from its first bit
+    const code = (value: number, length: number) => {
+        for (let i = length - 1; i >= 0; i--) put((value >> i) & 1, 1);
+    };
+    put(1, 1); // the last block
+    put(1, 2); // with the fixed codes
+    code(0x30 + 0x20, 8); // one space
+    for (let i = 0; i < Math.ceil(size / 258); i++) {
+        code(0xc5, 8); // 258 more
+        code(0, 5); // of the byte before
+    }
+    if (ended) code(0, 7);
+    put(0, 7);
+    return Buffer.from(out);
+}

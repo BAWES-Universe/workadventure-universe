@@ -39,7 +39,7 @@
 
     $: text = $LL.mapEditor.edit.bots.page.tools;
     $: words = $LL.chat.brick.apps.control;
-    $: botName = bot.name || "Bot";
+    $: botName = bot.name || "Brick";
     $: held = $botToolsStore && $botToolsStore.botId === bot.id ? $botToolsStore : undefined;
     $: server = held?.servers?.find((one) => one.id === serverId);
     $: data = held?.tools[serverId];

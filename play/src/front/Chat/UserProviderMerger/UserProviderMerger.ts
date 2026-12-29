@@ -10,71 +10,29 @@ import type { AnyKindOfUser, ChatId, ChatUser, PartialAnyKindOfUser, UserUuid } 
  */
 export type playUri = string;
 
+export type UsersByRoom = Map<
+    playUri | undefined,
+    {
+        roomName: string | undefined;
+        users: ChatUser[];
+    }
+>;
+
 export class UserProviderMerger {
-    usersByRoomStore: Readable<
-        Map<
-            playUri | undefined,
-            {
-                roomName: string | undefined;
-                users: ChatUser[];
-            }
-        >
-    >;
+    /** The rows: those the search finds. */
+    usersByRoomStore: Readable<UsersByRoom>;
+    /** Everyone, whatever is typed in the search: the counts are made from this. */
+    allUsersByRoomStore: Readable<UsersByRoom>;
 
     constructor(private userProviders: UserProviderInterface[]) {
         this.usersByRoomStore = derived(
             this.userProviders.map((up) => up.users),
-            (users) => {
-                const usersByChatId = new Map<ChatId | UserUuid, PartialAnyKindOfUser[]>();
-
-                // Step one: sort users by chatId
-                for (const usersList of users) {
-                    for (const user of usersList) {
-                        const uniqueId = (user.chatId as ChatId) ?? (user.uuid as UserUuid);
-                        if (!uniqueId) {
-                            throw new Error("Impossible. A user must have at least a chatId or a uuid.");
-                        }
-                        const chatUserList = usersByChatId.get(uniqueId);
-                        if (!chatUserList) {
-                            usersByChatId.set(uniqueId, [user]);
-                        } else {
-                            chatUserList.push(user);
-                        }
-                    }
-                }
-
-                // Step 2: merge users with same chatId
-                // Keyed by chat id or uuid, suffixed with the space user id for extra tabs of the same account.
-                const mergedUsers = new Map<string, AnyKindOfUser>();
-                for (const [uniqueId, chatUserList] of usersByChatId.entries()) {
-                    for (const [key, entries] of splitBySpaceUser(uniqueId, chatUserList)) {
-                        mergedUsers.set(key, mergeEntries(entries));
-                    }
-                }
-
-                // Step 3: sort users by room
-                const usersByRoom = new Map<
-                    playUri | undefined,
-                    {
-                        roomName: string | undefined;
-                        users: AnyKindOfUser[];
-                    }
-                >();
-                for (const user of mergedUsers.values()) {
-                    const playUri = user.playUri;
-                    const usersInRoom = usersByRoom.get(playUri);
-                    if (usersInRoom) {
-                        usersInRoom.users.push(user);
-                    } else {
-                        usersByRoom.set(playUri, {
-                            roomName: user.roomName,
-                            users: [user],
-                        });
-                    }
-                }
-
-                return usersByRoom;
-            },
+            mergeByRoom,
+            new Map()
+        );
+        this.allUsersByRoomStore = derived(
+            this.userProviders.map((up) => up.allUsers),
+            mergeByRoom,
             new Map()
         );
     }
@@ -89,6 +47,58 @@ export class UserProviderMerger {
             this.userProviders.map((userProvider) => userProvider.refreshIfStale?.() ?? Promise.resolve())
         );
     }
+}
+
+function mergeByRoom(users: PartialAnyKindOfUser[][]): UsersByRoom {
+    const usersByChatId = new Map<ChatId | UserUuid, PartialAnyKindOfUser[]>();
+
+    // Step one: sort users by chatId
+    for (const usersList of users) {
+        for (const user of usersList) {
+            const uniqueId = (user.chatId as ChatId) ?? (user.uuid as UserUuid);
+            if (!uniqueId) {
+                throw new Error("Impossible. A user must have at least a chatId or a uuid.");
+            }
+            const chatUserList = usersByChatId.get(uniqueId);
+            if (!chatUserList) {
+                usersByChatId.set(uniqueId, [user]);
+            } else {
+                chatUserList.push(user);
+            }
+        }
+    }
+
+    // Step 2: merge users with same chatId
+    // Keyed by chat id or uuid, suffixed with the space user id for extra tabs of the same account.
+    const mergedUsers = new Map<string, AnyKindOfUser>();
+    for (const [uniqueId, chatUserList] of usersByChatId.entries()) {
+        for (const [key, entries] of splitBySpaceUser(uniqueId, chatUserList)) {
+            mergedUsers.set(key, mergeEntries(entries));
+        }
+    }
+
+    // Step 3: sort users by room
+    const usersByRoom = new Map<
+        playUri | undefined,
+        {
+            roomName: string | undefined;
+            users: AnyKindOfUser[];
+        }
+    >();
+    for (const user of mergedUsers.values()) {
+        const playUri = user.playUri;
+        const usersInRoom = usersByRoom.get(playUri);
+        if (usersInRoom) {
+            usersInRoom.users.push(user);
+        } else {
+            usersByRoom.set(playUri, {
+                roomName: user.roomName,
+                users: [user],
+            });
+        }
+    }
+
+    return usersByRoom as UsersByRoom;
 }
 
 /**

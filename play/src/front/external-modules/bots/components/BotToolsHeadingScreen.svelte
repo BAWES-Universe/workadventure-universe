@@ -33,7 +33,7 @@
     export let appMode = false;
 
     $: text = $LL.mapEditor.edit.bots.page.tools;
-    $: botName = bot.name || "Bot";
+    $: botName = bot.name || "Brick";
     $: held = $botToolsStore && $botToolsStore.botId === bot.id ? $botToolsStore : undefined;
     $: serverName = held?.servers?.find((one) => one.id === serverId)?.name ?? "";
     $: data = held?.tools[serverId];
