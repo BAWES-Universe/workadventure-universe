@@ -184,6 +184,8 @@ import { noteOwnUpload } from '../services/OurUploads';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
+import { ASK_FRIEND_DEFINITION, ASK_FRIEND_TOOL, takeFriendAsk } from '../server/FriendAskTool';
+import { draftFor, type FriendQuestion, type Preview } from '../server/FriendAskDraft';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
@@ -2435,13 +2437,19 @@ export class AIService {
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
-            const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
+            const canAnnounce = (name: string) => name !== ASK_FRIEND_TOOL && canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
             if (brickChat && (computerTurn.control || computerTurn.rejected || computerTurn.readOnly || computerTurn.carriesOn || computerTurn.conditionalControl || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
                 for (let at = tools.length - 1; at >= 0; at--) {
                     if (!canOffer(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
                 }
             }
             if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
+            // Asking a friend's Brick: only in a turn its own person typed or said (FriendAskTool.ts), and only in the first round, so
+            // nothing a tool, a file or a page brought back can start one
+            const friendAsk = brickChat && !isRetry && !botClient && !options?.shared && turnMemory?.friendAsk &&
+                turnMemory.friendAsk.botId === botId && turnMemory.friendAsk.eventId === turnMemory.dmEventId &&
+                turnMemory.friendAsk.ownerUuid === talker.userId && !toolServerMap.has(ASK_FRIEND_TOOL) ? turnMemory.friendAsk : undefined;
+            if (friendAsk) tools.push(ASK_FRIEND_DEFINITION);
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
             // Never for an answer for one person alone or for a Brick standing in for others: they use none of the owner's apps (#1993, #2005)
             const toolSignIn = options?.onlyForThem || forOthers ? undefined : await this.toolSignInFor(botId, toolIssues, channel, botClient, spaceName, playerId);
@@ -2745,6 +2753,20 @@ export class AIService {
                     const begun = this.beginSteps(toolCallAccumulator, toolServerMap, canAnnounce);
                     if (begun.length) yield {content: '', done: false, toolSteps: begun};
 
+                    // The friend's question only makes a card, so it never needs a second model call
+                    if (chunk.done && friendAsk) {
+                        const at = tools.indexOf(ASK_FRIEND_DEFINITION);
+                        if (at >= 0) tools.splice(at, 1);
+                        const asked = takeFriendAsk(toolCallAccumulator, !!(chunk.metadata?.truncated || chunk.metadata?.error || chunk.metadata?.cancelled));
+                        if (asked) {
+                            friendAsk.asked = asked;
+                            if (!toolCallAccumulator.size && !accumulatedContent && !chunk.content) {
+                                // Replaced by the card, or by why there is none, before anything is sent
+                                accumulatedContent = firstCallContent = asked.question;
+                                yield { content: asked.question, done: false };
+                            }
+                        }
+                    }
                     // If we have tool calls and chunk is done, execute them BEFORE yielding any content
                     if (chunk.done && toolCallAccumulator.size > 0) {
                         // This done chunk carries the initial call's token usage. Read it
@@ -4261,6 +4283,51 @@ ${toolsOffClosing()}`;
                 console.error('[AIService] Error stack:', error.stack);
             }
         }
+    }
+
+    /**
+     * The draft a Brick writes for its own person when a friend's Brick asks them something: one call with no tools,
+     * nothing saved to memory. It runs on what the Brick runs on for its owner and counts, under the Brick's limit per
+     * person, for the friend who asked. At a limit, or with the key down, nothing is called and there is no draft.
+     */
+    async draftForFriend(botId: string, providerId: string, ownerUuid: string, job: FriendQuestion): Promise<Preview> {
+        return draftFor({ ...job, brickName: this.brickNameOf(botId) }, async (system, user) => {
+            try {
+                const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, ownerUuid));
+                if (resolved.resting || !job.askerUuid) return null;
+                const talker = { userId: job.askerUuid, isGuest: false };
+                const allowance = await this.adminApiService.checkReplyAllowance(botId, { ...talker, source: resolved.source });
+                if (allowance && 'limit' in allowance) return null;
+                const config = resolved.config;
+                const ledger = new UsageLedger();
+                const startedAt = Date.now();
+                let content = '';
+                let meta: AIStreamChunk['metadata'] | undefined;
+                // Well inside Orbit's lease on the delivery
+                for await (const chunk of this.meteredStream(ledger, config.providerId, system, user, config, [], AbortSignal.timeout(30_000))) {
+                    content += chunk.content ?? '';
+                    if (chunk.done) meta = chunk.metadata;
+                }
+                const failed = !meta || !!meta.error || !!meta.cancelled;
+                await this.trackUsage(
+                    botId,
+                    config.providerId,
+                    {
+                        tokensUsed: meta?.tokensUsed ?? 0,
+                        promptTokens: meta?.promptTokens ?? 0,
+                        completionTokens: meta?.completionTokens ?? 0,
+                        latency: Date.now() - startedAt,
+                        error: failed,
+                    },
+                    ledger.summary(),
+                    { channel: 'dm', ...talker, eventId: `friend-ask-${job.askId}` }
+                );
+                return failed ? null : content;
+            } catch (error) {
+                console.warn(`[AIService] No draft for a friend's question: ${providerErrorText(error)}`);
+                return null;
+            }
+        });
     }
 
     /**
