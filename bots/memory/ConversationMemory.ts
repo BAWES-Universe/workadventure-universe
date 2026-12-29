@@ -57,6 +57,8 @@ export interface ConversationMessage {
     mimeType?: string;
     /** Where it was said and who else was there (#1993). None: from before this was kept, so private. */
     heard?: Heard;
+    /** Said out loud and transcribed, not typed: it does not show which language the person writes in. */
+    spoken?: true;
     /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
     fromReview?: boolean;
     /** A line the system wrote in the person's turn (a note about a card they tapped): not words they typed. */
@@ -219,6 +221,8 @@ export interface BotPlayerMemory {
     dmEventTs?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
+    /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */
+    answersSaved?: (note: import('../ai/AnswerTools').AnswersNote) => Promise<string | undefined>;
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
@@ -563,6 +567,16 @@ export class ConversationMemory {
     /**
      * Add a message to conversation history
      */
+    /** The person's newest line was said out loud. */
+    markSpoken(botId: string, playerId: number): void {
+        const history = this.getMemory(botId, playerId)?.conversationHistory ?? [];
+        for (let i = history.length - 1; i >= 0; i--) {
+            if (history[i].sender !== 'person') continue;
+            history[i].spoken = true;
+            return;
+        }
+    }
+
     addMessage(
         botId: string,
         playerId: number,

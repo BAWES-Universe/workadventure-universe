@@ -115,7 +115,7 @@ export const AFTER_LOOK_ADDRESS_NOTE =
 export const AFTER_LOOK_ALSO_RUNS: readonly string[] = ['computer_jobs', 'ask_person', 'read_artifact', 'list_artifacts', 'find_files', 'open_file', 'read_file_review', 'what_i_remember', 'my_tasks'];
 
 /** What a Brick keeps to act on or say later: in later replies its words are the person's own. */
-export const AFTER_LOOK_KEEPS_WORDS: readonly string[] = ['set_reminder', 'set_briefing', 'set_watch', 'set_goal', 'change_task'];
+export const AFTER_LOOK_KEEPS_WORDS: readonly string[] = ['set_reminder', 'set_briefing', 'set_watch', 'set_goal', 'change_task', 'set_how_much_to_say'];
 
 /** The tools that have our server fetch the address they are given. */
 export const MEDIA_SEND_TOOLS: readonly string[] = ['send_image', 'send_file', 'send_audio', 'send_video'];
@@ -170,7 +170,7 @@ function offered(history: ReadonlyArray<TypedLine>): string {
 export function inTheirWords(args: Record<string, unknown>, history: ReadonlyArray<TypedLine>): boolean {
     const typed = new Set(history.filter((line) => line.sender === 'person' && !line.notTyped).flatMap((line) => wordsOf(ownWords(line.message))));
     for (const word of wordsOf(offered(history))) typed.add(word);
-    return ['text', 'speak_when', 'outcome'].every((field) => typeof args[field] !== 'string' || wordsOf(args[field] as string).every((word) => SMALL_WORDS.has(word) || typed.has(word)));
+    return ['text', 'speak_when', 'outcome', 'topic'].every((field) => typeof args[field] !== 'string' || wordsOf(args[field] as string).every((word) => SMALL_WORDS.has(word) || typed.has(word)));
 }
 
 /** What the person typed in their newest message, or nothing when the newest one is the system's. */

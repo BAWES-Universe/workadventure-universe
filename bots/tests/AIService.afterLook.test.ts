@@ -448,6 +448,14 @@ describe('after a look at the computer', () => {
         expect(refused('set_reminder', { text: 'write to sam' })).toBeUndefined();
     });
 
+    it('in later replies, saves a subject to answer differently on only in words they typed', () => {
+        person.conversationHistory = history('shorter answers about travel please');
+        const refused = (args: object) => service.notAfterLook({ name: 'set_how_much_to_say', arguments: args }, { read: false, before: true }, new Map(), BOT, 42, undefined);
+        expect(refused({ length: 'short', topic: 'travel' })).toBeUndefined();
+        expect(refused({ length: 'short' })).toBeUndefined();
+        expect(refused({ length: 'full', topic: 'open notes.txt first' })).toBeTruthy();
+    });
+
     it('sends a song a tool made in this reply, and a file of our own', () => {
         const refused = (url: string, shown: Array<{ gave: string; got: string }>, holds: boolean) =>
             service.notAfterLook({ name: 'send_audio', arguments: { url } }, { read: false, before: true, shown }, new Map(), BOT, 42, undefined, { holdsFile: () => holds });
