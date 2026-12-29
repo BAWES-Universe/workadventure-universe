@@ -1,4 +1,6 @@
 import * as Sentry from "@sentry/node";
+import { cleanSentryRequest } from "../../libs/shared-utils/src/SentryRequest";
+import { withProviderFrames, withoutProviderWords } from "../utils/sanitizedError";
 import { withoutConsoleBreadcrumbs } from "../utils/sentryBreadcrumbs";
 import { isDeviceTurnRequest, withoutDeviceTurnRequest } from "../utils/sentryDeviceTurns";
 
@@ -33,13 +35,17 @@ if (SENTRY_DSN) {
             beforeBreadcrumb: withoutConsoleBreadcrumbs,
             // Only capture warn/error logs to avoid spamming from debug logging
             enableLogs: true,
+            // A request goes to Sentry as its method, path and a few harmless headers; its body is never read.
+            // The AI spans are part of their transaction until after beforeSendTransaction, so it cleans them too
+            // A provider's error words can quote what was asked, so only its status is sent
+            beforeSend: (event) => withoutProviderWords(cleanSentryRequest(withoutDeviceTurnRequest(event))),
+            beforeSendTransaction: (event) => withoutProviderWords(cleanSentryRequest(withoutDeviceTurnRequest(event))),
+            beforeSendLog: (log) => withProviderFrames(log, withoutProviderWords(cleanSentryRequest(log))),
             integrations: [
                 Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
                 // A spoken turn's sound and ticket stay out (see sentryDeviceTurns)
-                Sentry.httpIntegration({ ignoreIncomingRequests: isDeviceTurnRequest, ignoreIncomingRequestBody: isDeviceTurnRequest }),
+                Sentry.httpIntegration({ maxIncomingRequestBodySize: "none", ignoreIncomingRequests: isDeviceTurnRequest, ignoreIncomingRequestBody: isDeviceTurnRequest }),
             ],
-            beforeSend: withoutDeviceTurnRequest,
-            beforeSendTransaction: withoutDeviceTurnRequest,
         };
 
         Sentry.init(sentryOptions);

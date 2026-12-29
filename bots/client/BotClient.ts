@@ -1837,8 +1837,8 @@ export class BotClient {
             });
 
             if (!uploadResponse.ok) {
-                const errorText = await uploadResponse.text();
-                throw new Error(`[BotClient] Upload failed: ${uploadResponse.status} — ${errorText}`);
+                void uploadResponse.body?.cancel().catch(() => undefined);
+                throw new Error(`[BotClient] Upload failed: ${uploadResponse.status}`);
             }
         } finally {
             clearTimeout(uploadTimeoutId);
