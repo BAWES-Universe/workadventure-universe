@@ -85,7 +85,7 @@ export type GuestBrickAnswer =
      * service is busy or the note could not be read ("Couldn't listen to this note. Type it instead."), a try that may have
      * finished on a server that is gone ("Couldn't finish this one. Send it again."), or an answer no longer kept.
      */
-    | { kind: 'unheard'; why: 'too-long' | 'busy' | 'failed' | 'uncertain' | 'expired'; longestSeconds?: number }
+    | { kind: 'unheard'; why: 'too-long' | 'busy' | 'failed' | 'unclear' | 'uncertain' | 'expired'; longestSeconds?: number }
     /** A file or note could not be read: `expired` receipts are renewed and sent again; `refused` ones are gone. */
     | { kind: 'upload'; why: 'expired' | 'refused' | 'too-big' };
 
