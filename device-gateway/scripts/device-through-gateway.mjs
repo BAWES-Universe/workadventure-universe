@@ -6,6 +6,10 @@
 // It starts a link, prints the address and the six digits, waits while you approve it in Orbit, presses Link (or No with
 // --no), drops the connection, signs in again with its key and then prints every change until you stop it. Key and
 // secrets live only in this run. For a test server and a test account.
+//
+// --session makes a second key for the run, as a board that needs its owner's OK after a restart does. --restart (which
+// implies it) makes a new one for the sign-in after the drop, so the script waits, asks for the OK and shows its four
+// digits.
 import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
 import { WebSocket } from "ws";
 
@@ -20,6 +24,21 @@ const digest = (secret) => createHash("sha256").update(secret).digest("hex");
 const newSecret = () => randomBytes(32).toString("base64url");
 const model = "Test device (script)";
 const firmwareVersion = "0.0.0";
+const restart = process.argv.includes("--restart");
+function newSession() {
+    const made = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const key = made.publicKey.export({ type: "spki", format: "der" }).toString("base64url");
+    const proof = (about) => ({
+        sessionKey: key,
+        sessionSignature: sign(
+            "sha256",
+            Buffer.from(["universe-device:v1", "session", about, publicKey, key].join("\n")),
+            made.privateKey
+        ).toString("base64url"),
+    });
+    return { key, proof };
+}
+let session = restart || process.argv.includes("--session") ? newSession() : null;
 let secret = newSecret();
 let pending = null;
 let deviceCode = null;
@@ -56,7 +75,15 @@ function connect(begin) {
                     challenge,
                     secret,
                     nextDigest,
-                    signature: signed("signin", [challenge, publicKey, firmwareVersion, digest(secret), nextDigest]),
+                    signature: signed("signin", [
+                        challenge,
+                        publicKey,
+                        firmwareVersion,
+                        digest(secret),
+                        nextDigest,
+                        ...(session ? [session.key] : []),
+                    ]),
+                    ...session?.proof(challenge),
                 });
             }
             case "pairing":
@@ -72,7 +99,14 @@ function connect(begin) {
                     answer,
                     approval: message.approval,
                     nextDigest,
-                    signature: signed("confirm", [deviceCode, answer, message.approval, nextDigest]),
+                    signature: signed("confirm", [
+                        deviceCode,
+                        answer,
+                        message.approval,
+                        nextDigest,
+                        ...(session && answer === "link" ? [session.key] : []),
+                    ]),
+                    ...(answer === "link" ? session?.proof(deviceCode) : {}),
                 });
             }
             case "linked":
@@ -82,9 +116,19 @@ function connect(begin) {
                     linkedOnce = true;
                     ws.removeAllListeners("message");
                     ws.close();
+                    if (restart) session = newSession();
                     connect("signin");
                 }
                 return;
+            case "waiting":
+                if (pending) [secret, pending] = [pending, null];
+                say("Waiting for the owner's OK. Nothing of theirs is sent.");
+                if (!message.asking) send({ t: "ask" });
+                return;
+            case "request":
+                return say(`Type on the phone: ${message.code} (${message.expiresIn} seconds)`);
+            case "open":
+                return say(`Let in as “${message.name}”: ${message.seats.map((seat) => seat.name).join(", ")}`);
             case "bricks":
                 return say(`Now “${message.name}”: ${message.seats.map((seat) => seat.name).join(", ")}`);
             default:

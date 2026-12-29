@@ -86,6 +86,9 @@ A device that makes a new key pair each time it starts sends `sessionKey` and `s
 A device keeps its next secret on `linked` and `waiting` only, which answer a sign-in or the press. `open` and `locked`
 can cross a sign-in on its way. While it waits, `ask` is all it may add.
 
+A link that needs the OK takes no device without a session key: Orbit answers `update`. A connection that waits closes
+no open one of the same device: it stands beside it, and takes over only when the owner says yes.
+
 `refused` and `unlinked` are the only messages that make a device forget its link, and they are sent only for Orbit's
 own refusal. A `challenge` may come at any time and replaces the one before it.
 

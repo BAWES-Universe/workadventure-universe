@@ -53,9 +53,12 @@ export interface Host {
     readonly timings: Timings;
     /**
      * This connection now holds this device: an older one for the same key is closed. False when a newer one already
-     * holds it; then this one is closed instead.
+     * holds it; then this one is closed instead. A connection that waits for the owner's OK closes no open one: it
+     * stands beside it until it is let in.
      */
-    hold(publicKey: string, connection: Connection): boolean;
+    hold(publicKey: string, connection: Connection, open: boolean): boolean;
+    /** The owner let this one in: it holds the device now, however old it is. */
+    takeOver(publicKey: string, connection: Connection): void;
     release(publicKey: string, connection: Connection): void;
 }
 
@@ -114,6 +117,11 @@ export class Connection {
         ws.on("message", (data, isBinary) => this.receive(data, isBinary));
         ws.on("close", () => this.gone());
         ws.on("error", () => undefined);
+    }
+
+    /** Told what is its owner's. */
+    get isOpen(): boolean {
+        return !!this.linked;
     }
 
     /** Closed by the gateway. The device keeps what it holds and connects again. */
@@ -384,6 +392,11 @@ export class Connection {
             ...(sessionKey === undefined ? {} : { sessionKey, sessionSignature }),
         });
         if (answer.kind === "busy") return this.busy(answer.retryIn);
+        // A board without a session key, on an account that needs one: nothing was taken
+        if (answer.kind === "outdated") {
+            this.stopPairing();
+            return this.turnedDown(answer);
+        }
         if (answer.kind === "ok") {
             if (answer.data.linked === true) return this.enter(answer.data, "linked");
             return this.ended();
@@ -430,7 +443,7 @@ export class Connection {
         this.greeted = true;
         clearTimeout(this.deadline);
         this.settle();
-        if (!this.host.hold(this.publicKey!, this)) return;
+        if (!this.host.hold(this.publicKey!, this, data.waiting !== true)) return;
         this.host.counts.add(event);
         if (data.waiting === true) {
             this.wait(session);
@@ -465,7 +478,8 @@ export class Connection {
         if (answer.kind !== "ok") return this.busy(answer.kind === "busy" ? answer.retryIn : undefined);
         if (answer.data.open === true) return this.poll(locked);
         const { code, expiresIn } = answer.data;
-        if (typeof code !== "string" || !/^\d{4}$/.test(code)) return this.busy();
+        // Orbit chooses what the screen shows: here it is only kept short and plain
+        if (typeof code !== "string" || !/^[\w-]{1,32}$/.test(code)) return this.busy();
         locked.asking = true;
         this.host.counts.add("asked");
         this.send({ t: "request", code, expiresIn: Math.max(1, Math.round(Number(expiresIn)) || 600) });
@@ -521,6 +535,8 @@ export class Connection {
             return;
         }
         if ("asking" in state) {
+            // The owner said yes to this one: it takes the device over from whichever had it
+            this.host.takeOver(this.publicKey!, this);
             this.host.counts.add("let_in");
             return this.open({ token, tokenEnds, askedAt }, answer.data, "open");
         }

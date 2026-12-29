@@ -72,6 +72,8 @@ export class DeviceGateway implements Host {
     });
     private readonly connections = new Set<Connection>();
     private readonly held = new Map<string, Connection>();
+    /** A connection waiting for the owner's OK while another of the same device is let in. */
+    private readonly beside = new Map<string, Connection>();
     private readonly unlinked = new Map<string, number>();
     private unlinkedTotal = 0;
     private accepted = 0;
@@ -119,23 +121,39 @@ export class DeviceGateway implements Host {
         await new Promise((resolve) => this.server.close(resolve));
     }
 
-    hold(publicKey: string, connection: Connection): boolean {
+    hold(publicKey: string, connection: Connection, open: boolean): boolean {
         const other = this.held.get(publicKey);
+        if (!open && other && other !== connection && other.isOpen) {
+            this.replace(this.beside.get(publicKey), connection);
+            this.beside.set(publicKey, connection);
+            return true;
+        }
         if (other && other.order > connection.order) {
-            this.counts.add("replaced");
-            connection.close(4000);
+            this.replace(connection, other);
             return false;
         }
-        this.held.set(publicKey, connection);
-        if (other && other !== connection) {
-            this.counts.add("replaced");
-            other.close(4000);
-        }
+        this.takeOver(publicKey, connection);
+        // One waiting device at most: the newest
+        if (!open) this.replace(this.beside.get(publicKey), connection);
         return true;
+    }
+
+    takeOver(publicKey: string, connection: Connection): void {
+        const other = this.held.get(publicKey);
+        this.held.set(publicKey, connection);
+        if (this.beside.get(publicKey) === connection) this.beside.delete(publicKey);
+        this.replace(other, connection);
+    }
+
+    private replace(old: Connection | undefined, by: Connection): void {
+        if (!old || old === by) return;
+        this.counts.add("replaced");
+        old.close(4000);
     }
 
     release(publicKey: string, connection: Connection): void {
         if (this.held.get(publicKey) === connection) this.held.delete(publicKey);
+        if (this.beside.get(publicKey) === connection) this.beside.delete(publicKey);
     }
 
     private onHttp(req: http.IncomingMessage, res: http.ServerResponse): void {

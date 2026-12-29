@@ -636,6 +636,50 @@ describe("a link that needs its owner's OK", () => {
         await who.next("unlinked");
     });
 
+    it("closes no open connection of the same device until its owner says yes", async () => {
+        orbit.openSessionKey = "first";
+        const first = device();
+        first.signIn(await first.hello(), { ...session, sessionKey: "first" });
+        await first.next("linked");
+        const second = device();
+        second.signIn(await second.hello(), { ...session, sessionKey: "second" });
+        await second.next("waiting");
+        second.ask();
+        await second.next("request");
+        // The open one is still there and followed, and the waiting one hears none of it
+        orbit.seats = [{ seat: "seat-2", name: "Dot", look: null }];
+        await first.next("bricks");
+        await second.quiet();
+        expect(first.closeCode).toBeUndefined();
+        orbit.openSessionKey = "second";
+        await second.next("open");
+        expect(await first.closed()).toBe(4000);
+    });
+
+    it("keeps one waiting connection beside the open one: the newest", async () => {
+        orbit.openSessionKey = "first";
+        const first = device();
+        first.signIn(await first.hello(), { ...session, sessionKey: "first" });
+        await first.next("linked");
+        const older = device();
+        older.signIn(await older.hello(), { ...session, sessionKey: "second" });
+        await older.next("waiting");
+        const newer = device();
+        newer.signIn(await newer.hello(), { ...session, sessionKey: "third" });
+        await newer.next("waiting");
+        expect(await older.closed()).toBe(4000);
+        expect(first.closeCode).toBeUndefined();
+    });
+
+    it("says `update` when Orbit takes no press without a session key", async () => {
+        const who = await pairing();
+        orbit.pairing = "confirm";
+        await who.next("confirm");
+        orbit.faults.set("confirm", { status: 426, error: "Update needed" });
+        who.answer();
+        await who.next("update");
+    });
+
     it("may only ask once it has signed in", async () => {
         const who = device();
         await who.hello();
