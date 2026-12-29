@@ -1174,6 +1174,11 @@ export class AIService {
         }
     }
 
+    /** Whether a card of this person's waits for their answer in this bubble (ToolApprovals). */
+    cardWaits(botId: string, spaceName: string, person: { uuid: string; name: string | null; playerId: number }): boolean {
+        return !!this.approvals?.waitingLabel(botId, spaceName, person);
+    }
+
     /**
      * The reply limit this person is at with this bot (#1159), asked as a reply asks before any AI call; null when they may
      * have one more, or it cannot be told. Only asks: nothing is counted.

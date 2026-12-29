@@ -664,6 +664,8 @@ export class BotClient {
 
     /** Whether this person's replies are used up (#1159); if so they are shown the limit card, as a reply would show it. */
     private async atReplyLimit(spaceName: string, playerId: number): Promise<boolean> {
+        // A yes or a no to a card of theirs that waits is still heard
+        if (this.behavior?.cardWaits?.(playerId, spaceName)) return false;
         const limit = await this.behavior?.replyLimitFor?.(playerId);
         if (!limit) return false;
         this.sendReplyLimitCard(spaceName, playerId, limit);
