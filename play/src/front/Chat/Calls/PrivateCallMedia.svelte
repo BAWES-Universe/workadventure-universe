@@ -129,7 +129,7 @@
         else requestedCameraState.enableWebcam();
     }
 
-    $: ar = $locale === "ar";
+    $: ar = $locale === "ar-SA";
     $: name = $privateCall?.name ?? "";
     $: title = ar ? `مكالمة خاصة مع ${name}` : `Private call with ${name}`;
     $: line =

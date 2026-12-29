@@ -100,6 +100,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>(),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>(),
                 spaceStreamToBackPromise: Promise.resolve(mockBackSpaceConnection),
@@ -227,6 +228,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>(),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>(),
                 spaceStreamToBackPromise: Promise.resolve(mockBackSpaceConnection),
@@ -284,6 +286,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>([["foo_1", mockSocket]]),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>(),
                 spaceStreamToBackPromise: Promise.resolve(mockBackSpaceConnection),
@@ -325,6 +328,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>(),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>(),
                 spaceStreamToBackPromise: Promise.resolve(mockBackSpaceConnection),
@@ -360,6 +364,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>([["foo_1", mockSocket]]),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>(),
                 spaceStreamToBackPromise: Promise.resolve(mockBackSpaceConnection),
@@ -398,6 +403,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>([["foo_1", mockSocket]]),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>(),
                 spaceStreamToBackPromise: Promise.resolve(mockBackSpaceConnection),
@@ -433,6 +439,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>(),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>(),
                 spaceStreamToBackPromise: Promise.resolve(mockBackSpaceConnection),
@@ -470,6 +477,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>([["foo_1", mockSocket]]),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>(),
                 _localWatchers: new Map<string, Socket>(),
@@ -519,6 +527,7 @@ describe("SpaceToBackForwarder", () => {
             });
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>([
                     ["foo_1", mockSocket],
                     ["foo_2", mockSocket],
@@ -632,6 +641,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>(),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>(),
                 _localWatchers: new Map<string, Socket>(),
@@ -684,6 +694,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>(),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>(),
                 _localWatchers: new Map<string, Socket>(),
@@ -733,6 +744,7 @@ describe("SpaceToBackForwarder", () => {
 
             const mockSpace = {
                 name: "test",
+                localName: "test",
                 _localConnectedUser: new Map<string, Socket>([["foo_1", mockSocket]]),
                 _localWatchers: new Map<string, Socket>(),
                 _localConnectedUserWithSpaceUser: new Map<Socket, SpaceUser>([[mockSocket, spaceUser]]),

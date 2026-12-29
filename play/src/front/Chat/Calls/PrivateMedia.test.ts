@@ -42,8 +42,8 @@ function fixture() {
         endBrick: vi.fn(() => setCallMicGate(undefined)),
         endCall: vi.fn(),
         toggleMute: vi.fn(),
-        join: vi.fn(async (_registry: string, name: string, _signal: AbortSignal) => name),
-        leave: vi.fn(async (_registry: string, _name: string) => undefined),
+        join: vi.fn((_registry: string, name: string, _signal: AbortSignal) => Promise.resolve(name)),
+        leave: vi.fn((_registry: string, _name: string) => Promise.resolve(undefined)),
         watch: vi.fn((_space: string, onReady: (up: boolean) => void) => ready.subscribe(onReady)),
         status: vi.fn(),
     };
