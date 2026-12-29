@@ -34,7 +34,8 @@
     import ProximitySessionRow from "../TopRow/ProximitySessionRow.svelte";
     import type { BrickCard } from "../../Bricks/Brick";
     import BrickRow from "../../Bricks/BrickRow.svelte";
-    import { myDeletedBrickChatIds, withMyBricks } from "../../Bricks/MyBricksStore";
+    import { myBricksByChatId, myDeletedBrickChatIds, withMyBricks } from "../../Bricks/MyBricksStore";
+    import { localUserStore } from "../../../Connection/LocalUserStore";
     import type { OneListEntry } from "./OneListStore";
     import {
         ONE_LIST_FREEZE_CONTEXT,
@@ -42,6 +43,7 @@
         createOneListStore,
         directRoomsWithStore,
         freezeWhileHeld,
+        shownChatNames,
     } from "./OneListStore";
 
     type ManagedRoom = ChatRoom & ChatRoomMembershipManagement & ChatRoomModeration & ChatRoomNotificationControl;
@@ -66,6 +68,13 @@
         ([$area, $deleted]) => ($deleted.length === 0 ? $area : new Set([...$area, ...$deleted]))
     );
 
+    // One lookup for every row: direct chats show the other person's woka when the room has no picture.
+    // People outside the world (a direct chat with someone away) are asked of Orbit and fill in what the world lacks.
+    // The person's own Bricks stand in no room: their name and picture come with them (#1995).
+    const chatPeople = withMyBricks(currentChatPeople()?.store);
+    // The name each person goes by in Universe, so a rename in the game shows in the chat.
+    const nameByChatId = createNameByChatIdStore(gameManager.getCurrentGameScene().userProviderMerger, chatPeople);
+
     const entries = createOneListStore({
         directRooms: chat.directRooms,
         rooms: chat.rooms,
@@ -74,6 +83,10 @@
         // Area chat rooms have their own row under the top row and never show here, even while joining or leaving.
         hiddenRoomIds,
         search: chatSearchBarValue,
+        // Search goes by the names the rows show, so a renamed Brick is found by its new one
+        shownName: derived([nameByChatId, myBricksByChatId], ([$names, $bricks]) =>
+            shownChatNames($names, new Set($bricks.keys()), localUserStore.getChatId())
+        ),
         extraEntries,
     });
 
@@ -81,19 +94,11 @@
     // Per tab and in memory, like everything else in the list.
     const orderFreeze = new OrderFreeze();
     setContext(ONE_LIST_FREEZE_CONTEXT, orderFreeze);
-    // One lookup for every row: direct chats show the other person's woka when the room has no picture.
-    // People outside the world (a direct chat with someone away) are asked of Orbit and fill in what the world lacks.
-    // The person's own Bricks stand in no room: their name and picture come with them (#1995).
-    const chatPeople = withMyBricks(currentChatPeople()?.store);
     setContext(
         WOKA_BY_CHAT_ID_CONTEXT,
         createWokaByChatIdStore(gameManager.getCurrentGameScene().userProviderMerger, chatPeople)
     );
-    // The name each person goes by in Universe, so a rename in the game shows in the chat.
-    setContext(
-        NAME_BY_CHAT_ID_CONTEXT,
-        createNameByChatIdStore(gameManager.getCurrentGameScene().userProviderMerger, chatPeople)
-    );
+    setContext(NAME_BY_CHAT_ID_CONTEXT, nameByChatId);
     // A direct chat's row shows the other person's woka on their colour from People, as inside the chat.
     setContext<Readable<PersonColourOf>>(
         PERSON_COLOUR_CONTEXT,

@@ -2082,6 +2082,21 @@ export class MatrixDmBridge implements MatrixEventHandler {
         for (const [room, bot] of [...this.unkeptRoomBots]) if (bot === botId) this.unkeptRoomBots.delete(room);
     }
 
+    /**
+     * The owner changed their Brick: its chat name and picture follow now, not at the next message. Chat apps show the name the
+     * account has (the list's search, "is typing", notifications), so a renamed Brick kept its old name there. Never throws.
+     */
+    async refreshProfile(botId: string, ownerId: string): Promise<void> {
+        try {
+            const config = await this.deps.getBotConfig(botId, true);
+            // Only the owner's own Brick, so a request about anyone else's writes nothing
+            if (!config || config.brick?.deleted || config.brick?.ownerId !== ownerId) return;
+            await this.ensureBotAccount(botId, config);
+        } catch (error: any) {
+            console.warn(`[MatrixDmBridge] Could not refresh the chat profile of bot ${botId}:`, error?.message ?? error);
+        }
+    }
+
     private async ensureBotAccount(botId: string, config: BotConfiguration): Promise<void> {
         // A Brick being purged gets no profile written for it any more: the purge clears it and checks it stays clear
         if (this.purgedBots.has(botId)) return;
@@ -2873,11 +2888,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         // The purge began while the cards were closing: nothing more is answered or written for this Brick
         if (this.purgedBots.has(botId)) return;
-        // Chats started before bots had pictures get theirs with the next message; after that this costs nothing.
-        // Tracked like every profile write, and skipped once a purge has begun, so a message in flight cannot put the picture back after it is cleared
-        if (this.avatars && !this.purgedBots.has(botId)) {
-            void this.profileWriting(botId, () => (this.purgedBots.has(botId) ? Promise.resolve() : this.avatars!.update(this.botUserId(botId), config))).catch(() => undefined);
-        }
+        // Chats started before bots had pictures get theirs with the next message, and a rename or new look made elsewhere (on the
+        // web) reaches the chat the same way; after that this costs nothing. In the background, so it never holds up the answer.
+        // Tracked like every profile write, and skipped once a purge has begun, so a message in flight cannot put them back after they are cleared
+        void this.ensureBotAccount(botId, config).catch((error: any) =>
+            console.warn(`[MatrixDmBridge] Could not bring the chat profile of bot ${botId} up to date:`, error?.message ?? error)
+        );
         // A key typed into the chat (game #2044): never answered, never remembered (not even for a resting Brick), never given to the
         // model. The Brick says where keys go.
         const refuseKey = async () => {
