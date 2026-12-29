@@ -15,8 +15,9 @@ import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCred
 import { KEY_NOT_LENT_LINE, reachFor } from '../server/AdminApiService';
 import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
-import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall } from './types';
+import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
+import { setZipSizeLimits } from '../services/filereading/limits';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
 import { AIProviderRegistry } from './AIProviderRegistry';
@@ -43,11 +44,13 @@ import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
+import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
 import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
+import { heldContinuation, holdToolsOff, toolsOffClosing, type HeldToolsOff, type ToolsOffOutcome } from './ToolsOffAnswer';
 import { jsonrepair } from 'jsonrepair';
 import { resolveVisionSupport } from './providers/visionModels';
 import { normalizeWebUrl } from '../utils/chatLinks';
@@ -88,6 +91,16 @@ export function readsData(name: string, servers: Map<string, ToolServerEntry>): 
     return isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
 }
 
+/**
+ * A web lookup of the Brick's own: its page reader, or a research App that Orbit marks as one (Instant's `research` kind). A tool server the owner
+ * added (their mail, files or chat, a search App of their own) is never one, whatever its tools are called: it may carry the person's own sign-in,
+ * and a name says nothing about whose data it reads.
+ */
+export function seesTheWebWith(name: string, listing: InstantListing | null): boolean {
+    if (name === READ_WEB_PAGE_TOOL) return true;
+    return InstantOffers.toolNamed(listing, name)?.kind === 'research';
+}
+
 /** What the bot asked a tool for: its prompt (or text) when it has one, else all it was given. */
 export function promptOfToolCall(args: string | undefined): string | null {
     if (!args) return null;
@@ -124,8 +137,10 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 // PostHog LLM Analytics — captures $ai_trace + $ai_generation events alongside Sentry
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
-import { UsageLedger, priceMetadata, type TurnCost } from './pricing/ledger';
+import { UsageLedger, priceMetadata, estimateStoppedCall, hasFigure, type TurnCost } from './pricing/ledger';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
+import { answerRule, answerSettingOf } from './answerLength';
+import { ANSWER_LENGTH_TOOL, answerToolDefinition, isAnswerTool, runAnswerTool } from './AnswerTools';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
 import { KeyFailureRuns } from './keyFailureRuns';
@@ -144,10 +159,13 @@ import {
     CHANGE_ARTIFACT_TOOL,
     LIST_ARTIFACTS_TOOL,
     writesArtifact,
+    ARTIFACT_TOOL_NAMES,
+    MAKE_ARTIFACT_TOOL,
     artifactCutOffResult,
     cutOffRetryMessage,
     fileCutOffRetryMessage,
     NO_FILE_SENT_LINE,
+    cutOffStepDone,
     STILL_CUT_OFF_BOTH_SAID,
     STILL_CUT_OFF_FILE_SAID,
     STILL_CUT_OFF_SAID,
@@ -162,6 +180,7 @@ import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
+import { noteOwnUpload } from '../services/OurUploads';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
@@ -205,6 +224,8 @@ import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type Reply
 
 /** The case an Instant App's run is sent to in the tool switch: its tool names are made from Orbit's list, so none is known ahead. */
 const INSTANT_RUN_CASE = '\u0000instant-run';
+/** What a retry without tools says when it has no answer to give (the sentence the no-content follow-up retry has always said). */
+const NO_ANSWER_LINE = 'Let me check on that for you.';
 
 /** How long after someone joins a space the game has said who they are (the cards wait as long, see NearbyAsks). */
 /** When a shared try that Orbit did not take is told to it again: three more times, then it stays as it is, counted. */
@@ -488,11 +509,17 @@ export class AIService {
     private ownerNotes?: (botId: string, note: OwnerNote) => Promise<void>;
     /** The replies only one person saw, where other people were (#1993). */
     private readonly privateAnswers = new PrivateAnswers();
-    /** Sorts a ready-made App's actions that nothing else could, a batch at a time (Orbit #1042). */
-    private readonly appActionSorter = new AppActionSorter(() => {
-        const serviceToken = process.env.BOT_SERVICE_TOKEN;
-        return this.adminApiUrl && serviceToken ? { adminApiUrl: this.adminApiUrl, serviceToken } : null;
-    });
+    /**
+     * Sorts a ready-made App's actions that nothing else could, a batch at a time (Orbit #1042). The list is Universe's, so it is
+     * always sorted on Universe AI's own Default, asked for by that name alone: never by a Brick, so never on a person's own key.
+     */
+    private readonly appActionSorter = new AppActionSorter(
+        () => {
+            const serviceToken = process.env.BOT_SERVICE_TOKEN;
+            return this.adminApiUrl && serviceToken ? { adminApiUrl: this.adminApiUrl, serviceToken } : null;
+        },
+        (system, user) => this.quickGenerate(UNIVERSE_AI_REF, system, user, undefined, TOOL_SUGGEST_TIMEOUT_MS)
+    );
 
     constructor(
         conversationMemory: ConversationMemory,
@@ -771,7 +798,7 @@ export class AIService {
                 // and returning CDN URLs so the AI can use send_image/send_audio/etc.
                 const narrowed = shared ? narrowToReturns(rawResult, shared.returns) : rawResult;
                 if (Array.isArray(narrowed)) {
-                    const processed = await this.processMcpResourceContent(narrowed);
+                    const processed = await this.processMcpResourceContent(narrowed, use?.botId && playerUuid ? { botId: use.botId, person: playerUuid } : undefined);
                     return processed.content;
                 }
                 return narrowed;
@@ -1097,6 +1124,11 @@ export class AIService {
                         staleUntil: Date.now() + this.BOT_CREDENTIAL_TTL + this.BOT_CREDENTIAL_STALE_GRACE,
                     });
                 }
+                // The ZIP sizes are Orbit's for all bots: an answer without them (or without any limits) puts this server's own back
+                if (current && 'config' in resolved) {
+                    setZipSizeLimits(resolved.config.limits ?? {});
+                    this.zipSizesKnown = true;
+                }
                 if (current && !resolved.resting && resolved.config.limits) {
                     this.botLimits.set(botId, resolved.config.limits);
                     if (this.botLimits.get(botId)?.files === true) this.orbitKeepsFiles = true;
@@ -1151,6 +1183,46 @@ export class AIService {
         return route;
     }
 
+    /** Whether Orbit has told this server its ZIP sizes, or that it has none, since it started. */
+    private zipSizesKnown = false;
+    /** The ask on its way for each bot: a message with several ZIPs, or several people at once, share it. */
+    private zipSizeAsks = new Map<string, Promise<void>>();
+    /** How long a ZIP waits for a newer answer once there are sizes to go by. */
+    private static readonly ZIP_SIZES_WAIT_MS = 2000;
+
+    /**
+     * Orbit's ZIP sizes, asked for before a ZIP is read: a bot's first message is read before anything else has brought them.
+     * An older Orbit (no limits) leaves this server's own; when Orbit cannot be asked, or is slow to answer, the last sizes
+     * stand. False when there are none to go by (Orbit has not answered since start): the ZIP is not to be opened.
+     */
+    async loadZipSizeLimits(botId?: string): Promise<boolean> {
+        if (!botId) return true;
+        let ask = this.zipSizeAsks.get(botId);
+        if (!ask) {
+            ask = this.askZipSizeLimits(botId).finally(() => this.zipSizeAsks.delete(botId));
+            this.zipSizeAsks.set(botId, ask);
+        }
+        if (!this.zipSizesKnown) {
+            await ask;
+            return this.zipSizesKnown;
+        }
+        let timer: NodeJS.Timeout | undefined;
+        await Promise.race([ask, new Promise<void>((done) => { timer = setTimeout(done, AIService.ZIP_SIZES_WAIT_MS); })]);
+        clearTimeout(timer);
+        return true;
+    }
+
+    private async askZipSizeLimits(botId: string): Promise<void> {
+        try {
+            const answer = await this.adminApiService?.getBotAiCredentials(botId);
+            if (answer?.source === 'resting') return;
+            if (answer) setZipSizeLimits(readBotLimits('limits' in answer ? answer.limits : undefined));
+            this.zipSizesKnown = true;
+        } catch (error) {
+            console.warn(`[AIService] Bot ${botId}: could not ask Orbit for the ZIP sizes:`, error instanceof Error ? error.message : error);
+        }
+    }
+
     /** A bot's limits as Orbit last served them, the recommended ones until it has (Orbit #666). */
     private limitsFor(botId?: string): BotLimits {
         return (botId && this.botLimits.get(botId)) || BOT_LIMIT_DEFAULTS;
@@ -1175,7 +1247,11 @@ export class AIService {
             // Orbit always says; if it ever didn't, the safe reading is that the person typed the address
             // The number of the Brick's choice that Orbit served this for. Not kept when the answer is for someone else: a reply
             // served to them (on a model a lend may have narrowed) says nothing about the Brick's own choice
-            config.ownKey = { addressTyped: answer.keyAddressTyped !== false, ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}) };
+            config.ownKey = {
+                addressTyped: answer.keyAddressTyped !== false,
+                ...(typeof answer.assignment === 'number' && !answer.forOthers ? { assignment: answer.assignment } : {}),
+                ...(shortText(answer.keyVersion, 64) ? { keyVersion: answer.keyVersion } : {}),
+            };
         }
         return { resting: false, config, source: answer.source, ...(answer.forOthers ? { forOthers: true } : {}), vision: this.visionFromAnswer(answer.vision) };
     }
@@ -1356,13 +1432,13 @@ export class AIService {
 
     /**
      * A look Universe AI's vision took at an image, reported as the person's Universe AI use (G7): priced from what the provider said, on the
-     * provider that looked, and marked so Orbit never counts it as a reply. A look that was stopped (the reply was cut short) is not reported,
-     * as a stopped reply is not. Never throws and never holds up the reply.
+     * provider that looked, and marked so Orbit never counts it as a reply. A look that was stopped before it answered has no figure and is
+     * not reported; one that answered was paid for, so it is, even when the reply was then cut short. Never throws and never holds up the reply.
      */
     private trackImageRead(readFor: ImageReadFor, call: DescribeCall, abortSignal?: AbortSignal): void {
         try {
-            if (abortSignal?.aborted) return;
             const { response, config, sentAt } = call;
+            if (abortSignal?.aborted && (!response || response.error === true)) return;
             const failed = !response || response.error === true;
             const ledger = new UsageLedger();
             ledger.add(priceMetadata(config, response ? { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error } : { error: true }, sentAt));
@@ -1433,6 +1509,8 @@ export class AIService {
         const instantTurn = isRetry ? (memory ? (memory.instantTurn ??= { tasks: [] }) : undefined) : this.startInstantTurn(botId, memory, adminApiService);
         // A reply written again is the same turn, running again
         if (instantTurn) instantTurn.over = false;
+        // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
+        if (isRetry && memory) delete memory.pendingCards;
         try {
             yield* this.streamBotResponse(...args);
         } finally {
@@ -1570,7 +1648,10 @@ export class AIService {
             };
             // The second try is held the same way: cut off again with nothing saved, its words are never shown, only one fixed sentence
             const again: CutOffOutcome = { dropped: false };
-            const secondTry = this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
+            // The held first try's words are dropped with its cards, so the second try may show its own (show_cards refuses a second set)
+            const heldAttempt = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+            if (heldAttempt) delete heldAttempt.pendingCards;
+            const secondTry =this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
             for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
                 if (chunk.done) {
@@ -1618,12 +1699,53 @@ export class AIService {
         yield { content: '', done: false, reset: true, toolNames: [] };
         // What the first answer was made from is what this one is made from too: someone who walks up meanwhile is not sent it
         const second: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false, fileDerived: turn.fileDerived };
+        // The cards of the superseded attempt are dropped with it, so the retry may show its own (show_cards refuses a second set)
+        const superseded = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (superseded) delete superseded.pendingCards;
         for await (const chunk of this.heldForGroup(attempt(nothingSavedRetryMessage(message, said), true, second), second, abortSignal)) {
             if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
             if (chunk.done) hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
             yield chunk;
             if (chunk.done) return;
         }
+    }
+
+    /** The tools a tools-off answer is checked against: the ones this turn offered, and the ones the bot server can always offer. */
+    private toolsOffNames(tools: readonly any[] | undefined, toolServerMap?: Map<string, unknown>): string[] {
+        const names = new Set<string>([...ARTIFACT_TOOL_NAMES, MAKE_FILE_TOOL]);
+        for (const tool of tools ?? []) if (tool?.function?.name) names.add(tool.function.name);
+        for (const name of toolServerMap?.keys() ?? []) names.add(name);
+        return [...names];
+    }
+
+    /**
+     * What the person reads in place of a tools-off answer that was a written tool call or a whole page: never its words. When an artifact (or a
+     * file) was the aim, the step ends "Couldn't finish the artifact" and the chat says the fixed line of #2211 ("No new version was saved." /
+     * "No file was sent."), whether or not "Say when nothing was saved" is on: the answer was held, so this is the only thing said. Any other held
+     * answer says nothing here and the caller's plain fallback stands. Logs the reason only, never the text. Returns the words said.
+     */
+    private *saidInsteadOfHeld(botId: string, held: HeldToolsOff, turn: TurnFacts | undefined, before = ''): Generator<AIStreamChunk, string> {
+        const named = held.tool !== undefined && writesArtifact(held.tool) ? held.tool : undefined;
+        const page = held.reason === 'whole page';
+        // An artifact was the aim only when its call was written out, or a whole page was held while the bot could make artifacts: a written call
+        // to any other tool, or a page nobody could have meant as an artifact, gets the call's plain fallback. A page that names no tool, in a turn
+        // that could make files and not artifacts, was a file's aim. A tool the held answer names is always the aim it names.
+        let aim: 'file' | 'artifact' | undefined =
+            held.tool === MAKE_FILE_TOOL ? 'file' : named || (page && turn?.artifactTools) ? 'artifact' : page && turn?.fileTools ? 'file' : undefined;
+        // "No new version was saved." / "No file was sent." are only true while nothing of that kind was saved in this turn: after a real
+        // save or send the words would deny it, so the call's plain fallback stands
+        const doneAlready = (aim === 'artifact' && turn?.artifactSaved) || (aim === 'file' && turn?.fileMade);
+        if (doneAlready) aim = undefined;
+        console.warn(`[AIService] Bot ${botId} held an answer written without tools (${held.reason}, ${aim ? `${aim} was the aim` : doneAlready ? 'one was already made this turn' : 'no artifact or file was the aim'}); the person reads the fixed line, never its words`);
+        if (!aim) return '';
+        const file = aim === 'file';
+        const id = `held-${crypto.randomUUID()}`;
+        const name = file ? MAKE_FILE_TOOL : named ?? MAKE_ARTIFACT_TOOL;
+        yield { content: '', done: false, toolSteps: [describeStep({ id, name, arguments: {} })] };
+        yield { content: '', done: false, toolStepResults: [{ id, ok: false, done: aim === 'file' ? "Couldn't finish the file" : cutOffStepDone(name) }] };
+        const line = aim === 'file' ? NO_FILE_SENT_LINE : NOTHING_SAVED_LINE;
+        yield { content: `${before}${line}`, done: false };
+        return line;
     }
 
     /**
@@ -1903,6 +2025,8 @@ export class AIService {
         // What each call to the provider cost, priced as it finishes; the reply's cost is their sum (#1173). Two answers
         // to one message add to the same one.
         const ledger = options?.usage?.ledger ?? new UsageLedger();
+        // The reply ended by breaking, not by finishing or being stopped
+        let replyThrew = false;
         // Whether the reply's usage has been recorded, so a failure after that is not recorded with the same cost again
         let usageRecorded = false;
         // The confirmations of the computer jobs an EARLIER answer named are dropped when a new answer is begun (a newer message, or this one asked again): only the answer that is delivered
@@ -2258,6 +2382,9 @@ export class AIService {
                 // A direct message with a bot that lives in no room, a Brick (#1995)
                 noRoom: channel === 'dm' && !roomUrl,
                 brick: brickChat,
+                // How much the Brick says: on the map what its running client holds, in a direct message what was last read for it. The subjects
+                // its owner asked about in chat go in only when it is the owner alone who is answered
+                answerRule: answerRule(botClient?.getFullConfig?.() ? botClient.getFullConfig()?.behaviorConfig : botId ? this.answerSettings.get(botId) : undefined, { subjects: brickChat }),
                 recentFiles: await recentFiles,
                 // A voice bot with others in the bubble tells, by its own judgement, when this person is done talking with it (#1670)
                 endFollowUp: channel === 'world' && !!spaceName && playerId !== undefined && !!botClient?.mayEndFollowUp?.(spaceName, playerId),
@@ -2303,7 +2430,7 @@ export class AIService {
                         tools[at] = narrowedToInputs(tools[at], sharedJob.inputs);
                         continue;
                     }
-                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name)) tools.splice(at, 1);
+                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name) || isAnswerTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
@@ -2723,17 +2850,19 @@ export class AIService {
                             // silently drop the retry's truncated flag.
                             let retryTruncated = false;
                             let retryMeta: AIStreamChunk['metadata'] | undefined;
+                            // The answer is held until it is whole and checked: a written tool call or a whole page is never said
+                            const retryAnswer: ToolsOffOutcome = { text: '' };
                             try {
-                                for await (const retryChunk of this.meteredStream(
+                                for await (const retryChunk of holdToolsOff(this.meteredStream(
                                     ledger,
                                     providerId,
                                     systemPrompt,
-                                    userMessageForQwen,
+                                    isQwenModel ? `${message}\n\n${toolsOffClosing()}\n\n/no_think` : `${message}\n\n${toolsOffClosing()}`,
                                     configWithParent,
                                     [], // No tools — force a direct answer
                                     abortSignal,
                                     visionImages
-                                )) {
+                                ), retryAnswer, this.toolsOffNames(tools, toolServerMap))) {
                                     if (abortSignal?.aborted) break;
                                     if (retryChunk.content) {
                                         retryProducedContent = true;
@@ -2759,12 +2888,27 @@ export class AIService {
                                     console.error('[AIService] Empty-name retry call failed:', retryError);
                                 }
                             }
+                            // A held answer (a written tool call or a page) is never said and never continued: the fixed words stand in for it
+                            // Words said before this call that already claim a save are the saved-artifact check's to answer (it says the fixed line
+                            // once, and tries again): not said here as well. On a regeneration (`isRetry`: the anti-repetition second run of the
+                            // reply) that check is skipped, so the fixed line is said here
+                            const leftToCheck = !isRetry && !!turn?.guard && !!turn.artifactTools && !turn.artifactSaved && claimsArtifactSaved(accumulatedContent) && retryAnswer.held?.tool !== MAKE_FILE_TOOL;
+                            if (retryAnswer.held && !leftToCheck && !abortSignal?.aborted) {
+                                let instead = yield* this.saidInsteadOfHeld(botId, retryAnswer.held, turn, accumulatedContent ? '\n\n' : '');
+                                // Nothing said before, and no artifact or file was the aim: the plain sentence, never an empty reply
+                                if (!instead && !accumulatedContent) {
+                                    instead = NO_ANSWER_LINE;
+                                    yield {content: instead, done: false};
+                                }
+                                accumulatedContent += instead;
+                                firstCallContent += instead;
+                            }
                             // finish_reason='length': the retry itself hit the
                             // max_tokens cap mid-sentence. Auto-continue so the
                             // answer completes — without this, the retry's
                             // truncated flag is lost and the response is cut off
                             // with no continuation.
-                            if (retryTruncated && !abortSignal?.aborted && accumulatedContent) {
+                            if (retryTruncated && !retryAnswer.held && !abortSignal?.aborted && accumulatedContent) {
                                 for await (const contText of this.runTruncationContinuation(
                                     providerId,
                                     systemPrompt,
@@ -2782,7 +2926,8 @@ export class AIService {
                                         promptTokens += prompt;
                                         completionTokens += completion;
                                         cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
-                                    }
+                                    },
+                                    this.toolsOffNames(tools, toolServerMap)
                                 )) {
                                     yield {content: contText, done: false, metadata: undefined};
                                 }
@@ -2840,6 +2985,8 @@ export class AIService {
                         let roundReasoning = chunk.reasoning;
                         // How to carry on, the last line after the steps
                         let followUpAfter = '';
+                        // How a call with no tools carries on from the same steps: the same rules, no media notice, and plainly that tools are off
+                        let followUpToolsOffAfter = '';
                         // Track what the model said in the previous round, for telemetry when the last tool calls are dropped
                         let previousRoundContent = firstCallContent || '';
                         // Track token counts and start time from the previous round for telemetry restoration
@@ -2909,6 +3056,8 @@ export class AIService {
                             const sharedLineIds = sharedLineIdsOf(toolResults);
                             // Which tool made each file, and what it was asked for, for the bot's list of files (#1508)
                             this.noteMadeMedia(pendingToolCalls, toolResults);
+                            // The addresses the Brick's own web lookups showed it (for the pictures of a card: only those are opened)
+                            this.noteSeenLinks(botId, playerId, toolResults, instantListing);
                             // The steps line marks each shown call done or failed before the bot carries on (#1545). Each call by the name it
                             // was shown under: a share address asked of read_web_page ran as read_artifact, and its "Reading" step still ends
                             const shownAs = (tr: { id: string; name: string }) => pendingToolCalls.find((call) => call.id === tr.id)?.name ?? tr.name;
@@ -2986,6 +3135,7 @@ export class AIService {
                             // If the generator is cancelled before autoSendMedia runs
                             // (user leaves mid-turn), the URLs are already persisted
                             // and will be delivered by flushPendingMedia on re-entry.
+                            // A card result of the built-in tool carries no media to send (its name is ours, so an App's own tool of any other name is never taken for it)
                             this.preQueueToolResults(toolResults, iterationSentUrls, botId, playerId, channel === 'dm', sentOnlyTo(options, playerId));
                             // Before the auto-send below replaces results that carried media with a short note
                             const turnMediaSoFar = this.noteTurnMedia(toolResults, turnMedia);
@@ -3034,6 +3184,7 @@ export class AIService {
                             // The whole turn's list every round: a song made two steps back must still be one it can put in a page
                             const followUpRulesWithMedia = turnMediaSoFar.length > 0 ? `${followUpRules}\n\n${turnMediaNotice(turnMediaSoFar)}` : followUpRules;
                             followUpAfter = isQwenModel ? followUpRulesWithMedia + '\n\n/no_think' : followUpRulesWithMedia;
+                            followUpToolsOffAfter = isQwenModel ? `${toolsOffClosing(followUpRules)}\n\n/no_think` : toolsOffClosing(followUpRules);
                             const followUpSteps: ReplySteps = { steps: stepRoom.steps, after: followUpAfter };
                             // Telemetry reads this round's results and rules, as before the steps went back as messages
                             followUpInput = `${step.results.map((result) => result.content).join('\n')}\n\n${followUpAfter}`;
@@ -3284,7 +3435,7 @@ export class AIService {
                             // The steps line already shows these calls: they never ran, so they end as not done (#1545)
                             const notRun = pendingToolCalls
                                 .filter((tc) => canAnnounce(tc.name) && showsAsStep(tc.name, toolServerMap.has(tc.name)))
-                                .map((tc) => ({ id: tc.id, ok: false, note: 'Not run: the bot reached its step limit' }));
+                                .map((tc) => ({ id: tc.id, ok: false, note: 'Not run: the Brick reached its step limit' }));
                             if (notRun.length) yield {content: '', done: false, toolStepResults: notRun};
                             toolCallAccumulator.clear();
                             pendingToolCalls = [];
@@ -3316,7 +3467,9 @@ ${stepsAsText(stepRoom.steps)}
 
 The user's original question was: "${message}"
 
-Based on ALL of the above, provide a complete, coherent answer to the user's question. Synthesize everything into a natural response. Do NOT call any more tools.`;
+Based on ALL of the above, provide a complete, coherent answer to the user's question. Synthesize everything into a natural response. Do NOT call any more tools.
+
+${toolsOffClosing()}`;
                                 let lastSynthMeta: { tokensUsed?: number; promptTokens?: number; completionTokens?: number } | undefined;
                                 // Track synthesis-specific data for telemetry
                                 let synthContent = '';
@@ -3325,8 +3478,10 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 let synthCached: number | undefined;
                                 let synthCompletion = 0;
                                 const synthStartTime = Date.now();
+                                // The answer is held until it is whole and checked: a written tool call or a whole page is never said
+                                const synthAnswer: ToolsOffOutcome = { text: '' };
                                 try {
-                                    for await (const synthChunk of this.meteredStream(
+                                    for await (const synthChunk of holdToolsOff(this.meteredStream(
                                         ledger,
                                         providerId,
                                         systemPrompt,
@@ -3335,7 +3490,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         [], // No tools — force direct answer
                                         abortSignal,
                                         visionImages
-                                    )) {
+                                    ), synthAnswer, this.toolsOffNames(tools, toolServerMap))) {
                                         // Mid-stream interruption: stop the synthesis call.
                                         if (abortSignal?.aborted) break;
                                         if (synthChunk.content) {
@@ -3360,6 +3515,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         if (synthChunk.metadata) {
                                             lastSynthMeta = synthChunk.metadata;
                                         }
+                                    }
+                                    // A held answer (a written tool call or a page) is never said: the fixed words stand in for it, or the plain
+                                    // sentence the failed synthesis already says
+                                    if (synthAnswer.held && !abortSignal?.aborted) {
+                                        let instead = yield* this.saidInsteadOfHeld(botId, synthAnswer.held, turn);
+                                        if (!instead) {
+                                            instead = "I've gathered information. One moment while I put it together.";
+                                            yield {content: instead, done: false};
+                                        }
+                                        accumulatedContent += instead;
+                                        synthContent += instead;
                                     }
                                     // Propagate synthesis data to follow-up telemetry vars FIRST
                                     // (must be set before the done:true yield so consumers that
@@ -3405,13 +3571,16 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 // silently drop the retry's truncated flag.
                                 let retryTruncated = false;
                                 let retryMeta: AIStreamChunk['metadata'] | undefined;
+                                // The answer is held until it is whole and checked: a written tool call or a whole page is never said
+                                const retryAnswer: ToolsOffOutcome = { text: '' };
                                 try {
                                     // Every step of this reply as text after the person's message, since a call
                                     // without tools takes no tool messages
+                                    // Its closing line names no tool and no media: with no tool to call, the model typed them out (16 Dec)
                                     const retryMessage = stepRoom.steps.length > 0
-                                        ? withStepsAsText(userMessageForQwen, { steps: stepRoom.steps, after: followUpAfter })
-                                        : followUpInput || message;
-                                    for await (const retryChunk of this.meteredStream(
+                                        ? withStepsAsText(userMessageForQwen, { steps: stepRoom.steps, after: followUpToolsOffAfter })
+                                        : `${message}\n\n${followUpToolsOffAfter}`;
+                                    for await (const retryChunk of holdToolsOff(this.meteredStream(
                                         ledger,
                                         providerId,
                                         systemPrompt,
@@ -3420,7 +3589,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         [], // No tools — force a direct answer
                                         abortSignal,
                                         visionImages
-                                    )) {
+                                    ), retryAnswer, this.toolsOffNames(tools, toolServerMap))) {
                                         if (abortSignal?.aborted) break;
                                         if (retryChunk.content) {
                                             retryProducedContent = true;
@@ -3457,9 +3626,20 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         console.error('[AIService] No-content follow-up retry failed:', retryError);
                                     }
                                 }
+                                // A held answer (a written tool call or a page) is never said and never continued: the fixed words stand in for it.
+                                // Without any, the plain fallback below stands in
+                                if (retryAnswer.held && !abortSignal?.aborted) {
+                                    const instead = yield* this.saidInsteadOfHeld(botId, retryAnswer.held, turn);
+                                    if (instead) {
+                                        retryProducedContent = true;
+                                        accumulatedContent += instead;
+                                        followUpContent += instead;
+                                        followUpContentBuffer += instead;
+                                    }
+                                }
                                 // finish_reason='length': the retry itself hit the max_tokens cap
                                 // mid-sentence. Auto-continue so the answer completes.
-                                if (retryTruncated && !abortSignal?.aborted && followUpContent) {
+                                if (retryTruncated && !retryAnswer.held && !abortSignal?.aborted && followUpContent) {
                                     for await (const contText of this.runTruncationContinuation(
                                         providerId,
                                         systemPrompt,
@@ -3482,7 +3662,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                             promptTokens += prompt;
                                             completionTokens += completion;
                                             cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
-                                        }
+                                        },
+                                        this.toolsOffNames(tools, toolServerMap)
                                     )) {
                                         yield {content: contText, done: false, metadata: undefined};
                                     }
@@ -3502,7 +3683,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                 } else {
                                     // Send a fallback so the user sees something happened instead of
                                     // an empty bubble that gets silently dropped by the frontend.
-                                    yield {content: "Let me check on that for you.", done: false, metadata: retryMeta || lastFollowUpDoneChunk?.metadata};
+                                    yield {content: NO_ANSWER_LINE, done: false, metadata: retryMeta || lastFollowUpDoneChunk?.metadata};
                                     yield {content: '', done: true, metadata: retryMeta || lastFollowUpDoneChunk?.metadata};
                                     lastFollowUpDoneChunk = null;
                                 }
@@ -3536,7 +3717,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                                         promptTokens += prompt;
                                         completionTokens += completion;
                                         cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
-                                    }
+                                    },
+                                    this.toolsOffNames(tools, toolServerMap)
                                 )) {
                                     yield {content: contText, done: false, metadata: undefined};
                                 }
@@ -3648,27 +3830,28 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         // mid-sentence. Auto-continue so the response completes
                         // instead of silently truncating.
                         if (chunk.metadata?.truncated && !abortSignal?.aborted && accumulatedContent) {
-                            const contTokens: { used: number; prompt: number; completion: number; cached?: number } = { used: 0, prompt: 0, completion: 0 };
-                            for await (const contChunk of this.continueTruncatedResponse(
+                            for await (const contText of this.runTruncationContinuation(
                                 providerId,
                                 systemPrompt,
                                 accumulatedContent,
                                 configWithParent,
                                 abortSignal,
-                                contTokens,
                                 ledger,
-                                visionImages
+                                visionImages,
+                                (text) => {
+                                    accumulatedContent += text;
+                                    firstCallContent += text;
+                                },
+                                (used, prompt, completion, cached) => {
+                                    tokensUsed += used;
+                                    promptTokens += prompt;
+                                    completionTokens += completion;
+                                    cachedPromptTokens = addCachedTokens(cachedPromptTokens, cached);
+                                },
+                                this.toolsOffNames(tools, toolServerMap)
                             )) {
-                                if (contChunk.content) {
-                                    accumulatedContent += contChunk.content;
-                                    firstCallContent += contChunk.content;
-                                    yield {content: contChunk.content, done: false, metadata: undefined};
-                                }
+                                yield {content: contText, done: false, metadata: undefined};
                             }
-                            tokensUsed += contTokens.used;
-                            promptTokens += contTokens.prompt;
-                            completionTokens += contTokens.completion;
-                            cachedPromptTokens = addCachedTokens(cachedPromptTokens, contTokens.cached);
                         }
                         // No tool calls seen — content was already streamed word-by-word
                         // via per-chunk yields above. Just yield the done signal.
@@ -3680,6 +3863,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // $ai_generation for non-tool-call flow captured in finally block
                 // (must be there because the for-await loop may throw after the last chunk)
                 
+            } catch (broke) {
+                replyThrew = true;
+                throw broke;
             } finally {
                 // Capture $ai_generation (per-call) in finally block — the for-await
                 // loop may throw after the last chunk, so code after the loop never
@@ -3878,6 +4064,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 usageRecorded = true;
                 // With an earlier answer to the same message, its figures are added: one message, one row (#1993)
                 const before = options?.usage?.held;
+                // Count nothing when the fault is ours: a reply that broke, or that a failed call left unanswered, is not one of the
+                // person's replies. One they stopped themselves is, whatever the stop did to the call.
+                const ourFault = abortSignal?.aborted !== true && (replyThrew || ledger.leftUnanswered());
                 const figures = {
                     providerId: usageProviderId,
                     latency,
@@ -3886,9 +4075,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     completionTokens: completionTokens + (before?.completionTokens ?? 0),
                     cacheReadTokens: cacheLedger.read + (before?.cacheReadTokens ?? 0),
                     cacheWriteTokens: cacheLedger.write + (before?.cacheWriteTokens ?? 0),
-                    error,
+                    error: error || ourFault,
                 };
-                if (options?.usage?.hold) {
+                if (options?.usage?.hold && !replyThrew) {
                     // A second answer follows: it records both
                     options.usage.held = figures;
                 } else {
@@ -3899,7 +4088,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         completionTokens: figures.completionTokens,
                         ...(figures.cacheReadTokens || figures.cacheWriteTokens ? { cacheReadTokens: figures.cacheReadTokens, cacheWriteTokens: figures.cacheWriteTokens } : {}),
                         latency,
-                        error,
+                        error: figures.error,
                     }, ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(err => {
                         // Always log errors, even without debug mode
                         console.error('[AIService] Failed to track usage:', err);
@@ -3910,7 +4099,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 }
 
                 // A reply through a person's own key: tell Orbit how it went (a cancelled one says nothing either way).
-                // 401 and 403 mean the provider rejected the key, which marks it Down at once.
+                // 401 and 403 are sent as `rejected`. Orbit marks the key Down on a 401, and checks it first after a 403.
                 const status = errorStatus ?? followUpErrorStatus;
                 // Turned down for asking too often while the length guard asked again: that was us, not the key
                 const rateLimitedByGuard = askedAgainForLength && status === 429;
@@ -3927,6 +4116,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
                         ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
                         ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+                        // Health is kept for each model of a key, so every reply names the one it went out on, and which version of the key
+                        ...(shortText(config.providerId, 100) && shortText(config.model, 255) ? { sentModel: config.model } : {}),
+                        ...(config.ownKey?.keyVersion ? { keyVersion: config.ownKey.keyVersion } : {}),
                     };
                     this.adminApiService
                         .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
@@ -4029,13 +4221,18 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 console.log(`[AIService] trackUsage called: botId=${botId}, providerId=${providerId}, tokensUsed=${metadata.tokensUsed}, cost=${cost.micros} micro-dollars (${cost.basis})`);
             }
 
+            // A stopped call has no token counts of its own, so the row takes the ledger's, whether or not its cost could be worked out
+            const estimate = cost.counted ? cost.usage : null;
+            const promptTokens = Math.max(metadata.promptTokens || 0, estimate ? estimate.inputTokens + estimate.cachedTokens + estimate.cacheWriteTokens : 0);
+            const completionTokens = Math.max(metadata.completionTokens || 0, estimate ? estimate.outputTokens + estimate.reasoningTokens : 0);
+
             // Track via Admin API
             await this.adminApiService.trackAIUsage({
                 botId,
                 providerId,
-                tokensUsed: metadata.tokensUsed || 0,
-                promptTokens: metadata.promptTokens || 0,
-                completionTokens: metadata.completionTokens || 0,
+                tokensUsed: Math.max(metadata.tokensUsed || 0, estimate ? promptTokens + completionTokens : 0),
+                promptTokens,
+                completionTokens,
                 ...(metadata.cacheReadTokens ? { cacheReadTokens: metadata.cacheReadTokens } : {}),
                 ...(metadata.cacheWriteTokens ? { cacheWriteTokens: metadata.cacheWriteTokens } : {}),
                 apiCalls: 1,
@@ -4069,7 +4266,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     /**
      * One call to a provider, priced as it finishes and added to the reply's ledger (#1173). Passes every chunk through
      * unchanged. The time the call was sent picks DeepSeek's peak or off-peak price; the call's own context picks a
-     * long-context tier. A call that is stopped before it finishes adds nothing, as it recorded no tokens before either.
+     * long-context tier. A call that is stopped before the provider said what it used is added as an estimate from the
+     * text, marked as one: it was paid for all the same.
      */
     private async *meteredStream(
         ledger: UsageLedger,
@@ -4083,10 +4281,20 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         steps?: ReplySteps
     ): AsyncGenerator<AIStreamChunk> {
         const sentAt = new Date();
+        // A call already stopped before it could be sent cost nothing
+        const sent = !signal?.aborted;
+        let added = false;
+        let received = '';
+        const soFar: UsageSoFar = {};
+        // Only a call that can be stopped needs telling what it has used before it ends
+        const watched: AIProviderConfig = signal ? { ...config, onUsageSoFar: (now) => Object.assign(soFar, now) } : config;
         try {
-            for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, config, tools, signal, images, steps)) {
-                // A call that was stopped before it said what it used has no figure to add; the calls that finished keep theirs
-                if (chunk.done && !chunk.metadata?.cancelled) {
+            for await (const chunk of this.providerRegistry.generateStream(providerId, systemPrompt, userMessage, watched, tools, signal, images, steps)) {
+                received += chunk.content ?? '';
+                for (const call of chunk.toolCalls ?? []) received += (call.name ?? '') + (call.arguments ?? '');
+                // A call that was stopped before it said what it used has no figure here: it is estimated below
+                if (chunk.done && !chunk.metadata?.cancelled && !(signal?.aborted && !hasFigure(chunk.metadata))) {
+                    added = true;
                     ledger.add(priceMetadata(config, chunk.metadata, sentAt));
                     const meta = chunk.metadata;
                     ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal } : { failed: false });
@@ -4096,6 +4304,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         } catch (error) {
             if (!signal?.aborted) ledger.noteOutcome({ failed: true, errorText: providerErrorText(error), refusal: refusalReason(error instanceof Error ? error.message : undefined) });
             throw error;
+        } finally {
+            // Also reached when the reader of this stream walks away from it, which is how most stops arrive
+            if (sent && !added && signal?.aborted) {
+                const sentTexts = [systemPrompt, userMessage, tools ? JSON.stringify(tools) : '', steps ? JSON.stringify(steps) : ''];
+                const estimate = estimateStoppedCall(config, sentTexts, received + (soFar.pendingText ?? ''), sentAt, soFar);
+                // An estimate nobody can price must not take away the figure the reply's finished calls already have
+                if (estimate.cost.basis !== 'unknown' || !ledger.summary()) ledger.add(estimate);
+                else ledger.leftOneOut(estimate.usage);
+            }
         }
     }
 
@@ -4133,6 +4350,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 `apologize, or add a closing line — just continue the response from the last sentence.`;
 
             let stillTruncated = false;
+            // The person already has words of this answer: a call that fails while finishing it takes nothing away from them
+            // (An emotion block alone is not words, whole or cut off: the chat strips it.)
+            const answered = !!parseEmotionsFromResponse(content).cleanedResponse.split(/\[EMOTION_UPDATE/i)[0].trim();
             try {
                 for await (const chunk of this.meteredStream(
                     ledger,
@@ -4155,9 +4375,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     tokenSink.cached = addCachedTokens(tokenSink.cached, chunk.metadata?.cachedPromptTokens);
                     if (chunk.done) {
                         stillTruncated = !!chunk.metadata?.truncated;
+                        if (answered && chunk.metadata?.error) ledger.keepAnswer();
                     }
                 }
             } catch (continuationError) {
+                if (answered) ledger.keepAnswer();
                 // Continuation is best-effort: a provider failure mid-continuation
                 // must NOT propagate to the outer turn handler — that would yield
                 // an error done chunk after real content was already streamed,
@@ -4174,10 +4396,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
     /**
      * Run a truncation continuation and fold its output into the caller's
-     * accumulators. Shared by the three retry/truncated paths (empty-name
-     * retry, no-content follow-up retry, follow-up truncation) which used to
-     * duplicate this loop. The continuation is best-effort: provider errors
-     * are swallowed inside continueTruncatedResponse, so this never throws.
+     * accumulators. Shared by every cut-off path (first reply, empty-name
+     * retry, no-content follow-up retry, follow-up truncation). The
+     * continuation is best-effort: provider errors are swallowed inside
+     * continueTruncatedResponse, so this never throws.
+     *
+     * A continuation is a call with no tools, so its words are held until it
+     * is whole and checked: a written tool call or a page is dropped, and
+     * what was said before it stands.
      *
      * @param accumulateContent callback receiving each continuation content
      *        chunk so the caller can append it to its own accumulators
@@ -4194,9 +4420,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         ledger: UsageLedger,
         visionImages: string[] | undefined,
         accumulateContent: (text: string) => void,
-        accumulateTokens: (used: number, prompt: number, completion: number, cached: number | undefined) => void
+        accumulateTokens: (used: number, prompt: number, completion: number, cached: number | undefined) => void,
+        toolsOffNames: readonly string[]
     ): AsyncGenerator<string> {
         const contTokens: { used: number; prompt: number; completion: number; cached?: number } = { used: 0, prompt: 0, completion: 0 };
+        let heldBack = '';
         for await (const contChunk of this.continueTruncatedResponse(
             providerId,
             systemPrompt,
@@ -4207,12 +4435,17 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             ledger,
             visionImages
         )) {
-            if (contChunk.content) {
-                accumulateContent(contChunk.content);
-                yield contChunk.content;
-            }
+            if (contChunk.content) heldBack += contChunk.content;
         }
         accumulateTokens(contTokens.used, contTokens.prompt, contTokens.completion, contTokens.cached);
+        if (!heldBack || abortSignal?.aborted) return;
+        const held = heldContinuation(partialContent, heldBack, toolsOffNames);
+        if (held) {
+            console.warn(`[AIService] A continuation written without tools was held (${held.reason}); its words are not said`);
+            return;
+        }
+        accumulateContent(heldBack);
+        yield heldBack;
     }
 
     /**
@@ -4459,6 +4692,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             });
         }
 
+        // Tool: answer with words and a card (reply cards). A Brick's direct messages only: a bot that is not a Brick (a room bot, one Orbit let chat in a direct message) gets no cards
+        if (channel === 'dm' && !botClient && this.cardsAllowedFor(botId)) tools.push(showCardsDefinition());
+
         // Tool: ask which way to go on a card (#1661). Only for a signed-in person (a guest has no cards), with question cards
         // set up, and not when the bot's setting is Never.
         if ((botClient || channel === 'dm') && botId && asking?.signedIn && this.approvals?.asksQuestions) {
@@ -4480,6 +4716,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
         // Tools: make another Brick, and suggest one (game #1996). Only a person's own first Brick has them, in its owner's direct messages.
         if (channel === 'dm' && this.brickToolsOn(botId, botClient, adminApiService)) tools.push(...brickToolDefinitions());
+
+        // Tool: save how much the person wants it to say, when they tell it in chat. Any of a person's own Bricks, in its owner's direct messages.
+        if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(answerToolDefinition());
 
         // Tool: offer to connect an App from the chat (game #2001). Any of a person's own Bricks, in its owner's direct messages.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...appToolDefinitions());
@@ -4514,9 +4753,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 );
                 // An Instant App's name is ours (`instant_app_<slug>`): when a tool server has a tool of that very name, the Instant App is the one
                 // offered and the one run, so the definition the model reads and the call that runs always belong together
+                // The same for universe_show_cards when it is offered (it was added above only in a Brick's direct message): this namespaced name is reserved
+                // for the built-in tool, and an App's own tool called show_cards is a different tool that stays offered and callable beside it.
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -4524,9 +4765,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 for (const [key, value] of mcpResult.toolServerMap) {
                     if (!instantNames.has(key)) toolServerMap.set(key, value);
                 }
-                // A ready-made App came along: its actions that are still waiting to be sorted are sorted now, on this Brick's own provider
-                // as its own tools are, without making the reply wait
-                if ([...mcpResult.toolServerMap.values()].some((entry) => appsOf(entry).some((app) => app.readyMade))) void this.appActionSorter.maybeSort(this.toolSuggesterFor(providerId, botId));
+                // A tool server's tool of the same name as ours for how much to say was there first: ours is not offered beside it, so the
+                // definition the model reads and the call that runs belong together
+                if (toolServerMap.has(ANSWER_LENGTH_TOOL)) {
+                    const ours = tools.findIndex((tool) => tool.function?.name === ANSWER_LENGTH_TOOL);
+                    if (ours >= 0) tools.splice(ours, 1);
+                }
+                // A ready-made App came along: its actions that are still waiting to be sorted are sorted now, on Universe AI (never this
+                // Brick's provider or key: the list is everyone's), without making the reply wait
+                if ([...mcpResult.toolServerMap.values()].some((entry) => appsOf(entry).some((app) => app.readyMade))) void this.appActionSorter.maybeSort();
 
                 // Tools this person can't use are not offered to the model (#1656). The call is checked again when it is made.
                 const offered = new Set<string>();
@@ -4838,6 +5085,15 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      * another Brick and suggest one. Told by whoever reads the bot's settings before a reply (DmReplyService).
      */
     private helperBricks = new Set<string>();
+
+    /** How much each Brick is set to say, as last read with its settings before a direct message (ai/answerLength.ts). */
+    private answerSettings = new Map<string, { answerLength?: unknown; answerTopics?: unknown }>();
+
+    noteAnswerLength(botId: string, behaviorConfig: unknown): void {
+        const { length, topics } = answerSettingOf(behaviorConfig);
+        if (length || topics.length) this.answerSettings.set(botId, { answerLength: length, answerTopics: topics });
+        else this.answerSettings.delete(botId);
+    }
 
     noteBrick(botId: string, brick: { isDefault: boolean; deleted?: boolean; ownerId?: string; ownerUuid?: string } | undefined, name?: string): void {
         // Its name, for the words of what it may not do with an App ("Delete for good is off for Sam in Gmail.")
@@ -5228,6 +5484,30 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         return reviewAppSteps(results, appOf, counts, ask, () => !!abortSignal?.aborted);
     }
 
+    /**
+     * Keeps the web addresses that this turn's web lookups of the Brick's own (reading a page, a research App Orbit marks as one) answered. Anything else (an App or a tool
+     * server for the person's own accounts: mail, chat, files) is not one: its addresses were made for the person, and are never opened for a picture.
+     */
+    private noteSeenLinks(botId: string | undefined, playerId: number | undefined, toolResults: Array<{ name: string; result?: unknown }>, listing: InstantListing | null): void {
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (!memory) return;
+        for (const tr of toolResults) {
+            if (!seesTheWebWith(tr.name, listing)) continue;
+            let text: string;
+            try {
+                text = JSON.stringify(tr.result ?? '') ?? '';
+            } catch {
+                continue;
+            }
+            linksIn(text, (memory.linksSeen ??= new Set<string>()));
+        }
+    }
+
+    /** Reply cards are for a Brick's chat only (agreed rule): a bot that is not a live Brick never gets the tool, whatever else lets it chat in a direct message. */
+    private cardsAllowedFor(botId?: string): boolean {
+        return !!botId && this.ownBricks.has(botId);
+    }
+
     /** Whether this reply has the two Brick tools: a person's own first Brick, in a direct message, with Orbit to ask. */
     private brickToolsOn(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService): boolean {
         const admin = adminApiService ?? this.adminApiService;
@@ -5248,14 +5528,18 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         tools: any[];
         maxSteps: number;
         signal?: AbortSignal;
-        permit: () => Promise<boolean>;
-        runTool: (name: string, args: Record<string, unknown>) => Promise<string>;
+        /** `paidBy` says Universe AI pays for the model reached, so Orbit can check the usage of a run it did not check for that. */
+        permit: (paidBy?: 'universe') => Promise<boolean>;
+        runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
-        const resolved = await this.resolveProvider(opts.providerId, opts.botId);
+        // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
+        // Universe AI for a check on its owner's own key
+        const resolved = await this.resolveProvider(opts.providerId, opts.botId, opts.usage.userId ? { asker: opts.usage.userId } : undefined);
         if (resolved.resting) return { ended: 'resting' };
         const config = resolved.config;
+        const paidBy = 'source' in resolved && resolved.source === 'own-key' ? undefined : ('universe' as const);
         // The rounds of a run keep the room a chat reply's steps have ("Room for tool results in one reply"): older results are set aside
         // to a line and what still passes the room together is cut from the newest answer, saying so, so eight rounds of long answers never outgrow the model's context
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
@@ -5265,7 +5549,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         let nudged = false;
         for (let round = 1; round <= opts.maxSteps; round++) {
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
-            if (!(await opts.permit())) return { ended: 'not_permitted' };
+            if (!(await opts.permit(paidBy))) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
             const ledger = new UsageLedger();
             const startedAt = Date.now();
@@ -5332,11 +5616,11 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
             for (const call of pending) {
-                if (!(await opts.permit())) return { ended: 'not_permitted' };
+                if (!(await opts.permit(paidBy))) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    text = await opts.runTool(call.name, args);
+                    text = await opts.runTool(call.name, args, round >= opts.maxSteps);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);
@@ -5422,6 +5706,21 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
         return runBrickTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, notes: (memory.pendingBricks ??= []) });
+    }
+
+    /** Saves how much the person asked this Brick to say, and holds it for the next message's words to the model. */
+    private async runAnswerToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
+        const notes = (memory.pendingBricks ??= []) as { kind: string }[];
+        const { saved, card, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes });
+        if (saved && card) {
+            this.noteAnswerLength(where.botId, { answerLength: saved.length, answerTopics: saved.topics });
+            // Saved: from here on its card is owed, whether or not this reply gets as far as sending it
+            if (memory.answersSaved) card.txnId = await memory.answersSaved(card).catch(() => undefined);
+        }
+        return result;
     }
 
     /** Whether this reply has offer_app: any of a person's own Bricks (one that lives in no room), in a direct message, with Orbit to ask. */
@@ -5565,7 +5864,12 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         // Marked as a replay: the same file asked for again is not a new one, so it never makes up for a file that was cut off earlier in the turn
         if (earlier) return { ...(await earlier), replayed: true };
         const making = runMakeFile(args, {
-            upload: async (file) => (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null,
+            upload: async (file) => {
+                const location = (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null;
+                // A direct chat's file is this Brick's own upload for this person (a bubble's needs no saying)
+                if (location && !botClient && memory?.userUuid) noteOwnUpload(location, botId, memory.userUuid);
+                return location;
+            },
             send: async (file, url) => {
                 if (this.someoneCameSince(botClient, spaceName, playerId, present)) return SOMEONE_CAME;
                 return this.sendMadeFile(file, url, {
@@ -6024,7 +6328,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (validToolCalls.length !== toolCalls.length) {
             const invalidCalls = toolCalls.filter(tc => !tc || !tc.name || tc.name.trim() === '');
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.warn(`[AIService] Filtered out ${invalidCalls.length} invalid tool calls:`, invalidCalls);
+                console.warn(`[AIService] Filtered out ${invalidCalls.length} invalid tool calls`);
             }
         }
         
@@ -6058,7 +6362,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 // never offered next to it (the Instant App is), so a name that is in the server map is that server's alone
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
-                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || isTaskTool(toolCall.name) || instantRun;
+                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || (isAnswerTool(toolCall.name) && !toolServerMap?.has(toolCall.name)) || isTaskTool(toolCall.name) || instantRun;
                 let acceptedTask: string | undefined;
                 if (!forOthers && !botClient && this.ownBricks?.has(botId ?? '') && playerId !== undefined &&
                     (isComputerTool(toolCall.name) || toolCall.name === 'make_artifact' || toolCall.name === 'change_artifact')) {
@@ -6085,7 +6389,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6445,6 +6749,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         );
                         break;
 
+                    case ANSWER_LENGTH_TOOL:
+                        result = await this.runAnswerToolCall(
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { adminApiService, botId, playerId }
+                        );
+                        break;
+
                     case ASK_FOR_KEY_TOOL:
                     case PAYMENT_TOOL:
                         result = await this.runKeyToolCall(
@@ -6513,6 +6824,21 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     case STOP_COMPUTER_TOOL:
                     case TELL_JOB_TOOL:
                         result = await this.runComputerControlCall(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
+                        break;
+
+                    case SHOW_CARDS_TOOL:
+                        // A reply cut off at its length cap can end inside a card's link, and the cut arguments are mended before they are read: a card
+                        // that may hold a shortened link is never shown
+                        if (replyCutOff) {
+                            result = { success: false, error: 'That reply was cut off before the card was complete, so no card was shown. Answer in words instead.' };
+                            break;
+                        }
+                        result = await this.showCards(
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            botId,
+                            playerId,
+                            validToolCalls.length === 1
+                        );
                         break;
 
                     case ASK_PERSON_TOOL:
@@ -6657,7 +6983,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         } else {
                             // Log unknown tool for debugging
                             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                                console.warn(`[AIService] Unknown tool called: ${toolCall.name || '(empty)'}`, toolCall);
+                                console.warn(`[AIService] Unknown tool called: ${toolCall.name || '(empty)'}`);
                             }
                             result = { error: `Unknown tool: ${toolCall.name || '(empty name)'}` };
                         }
@@ -6747,6 +7073,31 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     /** What the model is told when the gate did not let a tool run: the line the person can be told as it is. */
     private toolNotRun(verdict: Extract<GateDecision, { kind: 'refuse' }>): { error: string } {
         return { error: `${verdict.line} This was not done, and it cannot be done another way. Tell the person.` };
+    }
+
+    /**
+     * The model answers with words and cards (reply cards). The reply is the body the cards were built with, said as it is: the result
+     * carries it as the line everyone reads, so the turn ends there with no second model call. The cards wait in the turn's memory until
+     * the reply is sent. Never throws; a reply that cannot be cards is told to the model, which answers in words.
+     */
+    private async showCards(args: Record<string, unknown>, botId: string | undefined, playerId: number | undefined, alone: boolean): Promise<Record<string, unknown>> {
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (!memory) return { success: false, error: 'Cards cannot be shown here. Answer in words.' };
+        // What the model needs from another call of this round (an App's answer, a file) is lost when the turn ends with the cards
+        if (!alone)
+            return {
+                success: false,
+                error: 'Call universe_show_cards alone, as your last step. Answer in words, or call it again by itself.',
+            };
+        if (memory.pendingCards)
+            return {
+                success: false,
+                error: 'Cards were already shown in this reply. Write nothing more.',
+            };
+        const outcome = await runShowCards(args, memory.linksSeen);
+        console.log(reportLine(outcome.report));
+        if (outcome.cards) memory.pendingCards = outcome.cards;
+        return outcome.result;
     }
 
     /**
@@ -7262,8 +7613,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
         for (const tr of toolResults) {
             // Skip results from media tools and built-in tools — they don't produce URLs to extract
-            if (['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map',
-                 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) || (isArtifactTool(tr.name) && artifactsEnabled()) || isFileTool(tr.name) || isMemoryTool(tr.name) || isTaskTool(tr.name)) {
+            if (
+                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) ||
+                (isArtifactTool(tr.name) && artifactsEnabled()) ||
+                isFileTool(tr.name) ||
+                isMemoryTool(tr.name) ||
+                isTaskTool(tr.name) ||
+                isShowCardsTool(tr.name)
+            ) {
                 continue;
             }
 
@@ -7339,8 +7696,14 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
 
         for (const tr of toolResults) {
             // Skip results from our own media tools (they already handled sending)
-            if (['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map',
-                 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) || (isArtifactTool(tr.name) && artifactsEnabled()) || isFileTool(tr.name) || isMemoryTool(tr.name) || isTaskTool(tr.name)) {
+            if (
+                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) ||
+                (isArtifactTool(tr.name) && artifactsEnabled()) ||
+                isFileTool(tr.name) ||
+                isMemoryTool(tr.name) ||
+                isTaskTool(tr.name) ||
+                isShowCardsTool(tr.name)
+            ) {
                 continue;
             }
 
@@ -8037,7 +8400,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
      *          interceptor.
      */
     private async processMcpResourceContent(
-        content: any[]
+        content: any[],
+        /** The Brick and the person the call runs for, when both are known: each upload is noted as theirs. */
+        owner?: { botId: string; person: string }
     ): Promise<{ content: any[]; mediaUrls: string[] }> {
         const uploaderUrl = process.env.UPLOADER_URL;
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
@@ -8098,8 +8463,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                 }
 
                 if (!uploadResponse.ok) {
-                    const errorText = await uploadResponse.text();
-                    console.warn(`[AIService] MCP resource blob upload failed (${uploadResponse.status}): ${errorText}`);
+                    void uploadResponse.body?.cancel().catch(() => undefined);
+                    console.warn(`[AIService] MCP resource blob upload failed (${uploadResponse.status})`);
                     // Keep the original item on failure — better than silently dropping
                     processed.push(item);
                     continue;
@@ -8114,6 +8479,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                     processed.push(item);
                     continue;
                 }
+
+                if (owner) noteOwnUpload(cdnUrl, owner.botId, owner.person);
 
                 // Deduplicate: if multiple content items resolved to the same CDN
                 // URL, only emit one text reference so the AI isn't flooded with

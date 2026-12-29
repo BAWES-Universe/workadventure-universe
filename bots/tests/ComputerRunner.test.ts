@@ -22,6 +22,8 @@ import {
     whyOf,
     continuePrompt,
     jobPrompt,
+    GIT_RULE,
+    GIT_RULE_READ_ONLY,
     WATCH_RULE_LOOK_ONLY,
     outputFolderOf,
     probeRelay,
@@ -151,6 +153,21 @@ describe('how the agent says its turn ended', () => {
         expect(jobPrompt({ ...JOB, jobId: 'job-2' })).toContain('Outputs/job-2');
         expect(jobPrompt({ ...JOB, jobId: 'job-2' })).not.toContain('Outputs/job-1');
         expect(jobPrompt({ ...JOB, writes: false })).not.toContain('Outputs/');
+    });
+
+    it('tells the agent git already works as the person, what a push may do, and that no key is there to find; a look-only job may only read', () => {
+        const prompt = jobPrompt(JOB);
+        expect(prompt).toContain(GIT_RULE);
+        expect(prompt).toContain('git clone https://github.com/OWNER/REPO');
+        expect(prompt).toMatch(/force push.*refused/);
+        expect(prompt).toContain('python3 ~/.universe/open-pr OWNER/REPO BRANCH');
+        expect(prompt).toContain('that address and the branch name in your last reply');
+        expect(GIT_RULE_READ_ONLY).not.toContain('open-pr');
+        expect(prompt).toMatch(/no key or token on this computer/);
+        const lookOnly = jobPrompt({ ...JOB, writes: false });
+        expect(lookOnly).toContain(GIT_RULE_READ_ONLY);
+        expect(lookOnly).not.toContain(GIT_RULE);
+        expect(lookOnly).toContain('Pushing is refused');
     });
 });
 
