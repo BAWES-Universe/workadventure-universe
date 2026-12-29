@@ -69,6 +69,8 @@ describe("private call entry points", () => {
         }
         expect(doorWords("fr").who).toBe("Who can call you");
         expect(doorWords("ar").allow).toBe("السماح بالاتصال");
+        // The code the game actually uses for Arabic.
+        expect(doorWords("ar-SA").allow).toBe("السماح بالاتصال");
         const now = new Date(2026, 11, 29, 12).getTime();
         const day = allowedWhen(now, now, "fr");
         expect(doorWords("fr").granted(day)).toBe("You allowed calls today");

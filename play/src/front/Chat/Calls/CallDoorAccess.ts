@@ -53,7 +53,7 @@ export function accessFor(candidate: string | undefined): Readable<Access> {
                     if (!answer) {
                         // Same recovery schedule as the friends list. A missing Orbit route never shows a button.
                         retry = setTimeout(
-                            read,
+                            () => void read(),
                             FRIENDS_RETRY_DELAYS_MS[Math.min(failures, FRIENDS_RETRY_DELAYS_MS.length - 1)]
                         );
                         failures++;

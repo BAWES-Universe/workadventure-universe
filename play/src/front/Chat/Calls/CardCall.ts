@@ -34,17 +34,15 @@ async function callFromAvatar(uuid: string) {
     if (!scene) return;
     const merger = await scene.userProviderMerger;
     if (scene !== get(gameSceneStore)) return;
-    for (const { users } of get(merger.usersByRoomStore).values()) {
-        const person = users.find((candidate) => candidate.uuid === uuid && candidate.chatId);
-        if (person?.chatId) {
-            const checked = await checkCall(person.chatId);
-            if (checked?.allowed && checked.targetUuid === uuid && scene === get(gameSceneStore)) {
-                startCall(person.chatId);
-            }
-            return;
-        }
+    const chatId = Array.from(get(merger.usersByRoomStore).values())
+        .flatMap(({ users }) => users)
+        .find((candidate) => candidate.uuid === uuid && candidate.chatId)?.chatId;
+    if (!chatId) {
+        startCall(uuid);
+        return;
     }
-    startCall(uuid);
+    const checked = await checkCall(chatId);
+    if (checked?.allowed && checked.targetUuid === uuid && scene === get(gameSceneStore)) startCall(chatId);
 }
 
 export function callFromCard(tile: CardAction, check: CallCheck | undefined, blocked: boolean): boolean {

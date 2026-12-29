@@ -7,24 +7,31 @@
     const choices = ["friends", "nobody"] as const;
     let saving = false;
     let failed = false;
+    // Shown as chosen while it saves. A refused save falls back to what is stored.
+    let choosing: "friends" | "nobody" | undefined;
     $: words = doorWords($locale);
-    $: selected = $callSettings?.callFrom;
+    $: selected = choosing ?? $callSettings?.callFrom;
 
-    async function save(action: "set" | "stop", target?: string, from?: "friends" | "nobody") {
+    function save(action: "set" | "stop", target?: string, from?: "friends" | "nobody") {
         if (saving) return;
         saving = true;
-        if (from) selected = from;
-        failed = !(await updateCalls(action, target, from).catch(() => false));
-        selected = $callSettings?.callFrom;
-        saving = false;
+        choosing = from;
+        updateCalls(action, target, from)
+            .catch(() => false)
+            .then((saved) => {
+                failed = !saved;
+                choosing = undefined;
+                saving = false;
+            })
+            .catch(() => undefined);
     }
 </script>
 
 {#if $callReady && $callSettings}
-    <div class="calls" dir={$locale === "ar" ? "rtl" : "ltr"} data-testid="private-call-settings">
+    <div class="calls" dir={$locale === "ar-SA" ? "rtl" : "ltr"} data-testid="private-call-settings">
         <fieldset disabled={saving}>
             <legend>{words.who}</legend>
-            {#each choices as choice}
+            {#each choices as choice (choice)}
                 <label class:active={selected === choice}>
                     <input
                         type="radio"

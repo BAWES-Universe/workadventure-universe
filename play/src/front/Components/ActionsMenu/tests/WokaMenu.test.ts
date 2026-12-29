@@ -22,6 +22,12 @@ vi.mock("../../../Chat/Stores/FriendsStore", () => ({
     relationshipsStore: readable(new Map()),
     friendsEnabledStore: readable(false),
 }));
+// The card's Call button has its own tests (Chat/Calls)
+vi.mock("../../../Chat/Calls/CardCall", () => ({
+    cardAccess: () => readable({ loading: false }),
+    cardTiles: (actions: unknown[]) => actions,
+    callFromCard: () => false,
+}));
 vi.mock("../../../Chat/Bots/BotStatusStore", () => ({ botStatusCache: { store: () => readable(undefined) } }));
 const botInfo = writable<{ loading: boolean; description?: string; emotions?: null }>({ loading: true });
 vi.mock("../../../external-modules/bots/botCardInfo", () => ({ botCardInfo: () => botInfo }));

@@ -1,5 +1,5 @@
 export function doorWords(locale: string) {
-    return locale === "ar"
+    return locale.startsWith("ar")
         ? {
               call: "اتصال",
               callPerson: (name: string) => `اتصل بـ${name}`,
@@ -45,7 +45,7 @@ export function doorWords(locale: string) {
 export function allowedWhen(time: number, now: number, locale: string): string {
     const day = new Date(time);
     const today = new Date(now);
-    const lang = locale === "ar" ? "ar" : "en";
+    const lang = locale.startsWith("ar") ? "ar" : "en";
     return day.toDateString() === today.toDateString()
         ? new Intl.RelativeTimeFormat(lang, { numeric: "auto" }).format(0, "day")
         : day.toLocaleDateString(lang, { dateStyle: "medium" });

@@ -16,8 +16,8 @@
         ringClockStore,
         ringStore,
     } from "../../Stores/RingStore";
-    import PersonActionButton from "./PersonActionButton.svelte";
     import CallDoor from "../../Calls/CallDoor.svelte";
+    import PersonActionButton from "./PersonActionButton.svelte";
     import FriendAvatar from "./FriendAvatar.svelte";
     import FriendMenuButton from "./FriendMenuButton.svelte";
     import type { PlacedFriend } from "./Friends";

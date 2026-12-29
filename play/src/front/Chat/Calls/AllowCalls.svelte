@@ -64,21 +64,26 @@
     $: access = accessFor(accepted && !friend ? chatId : undefined);
     $: offer = showAllow($access.check, $callSettings?.callFrom, accepted, false, friend);
 
-    async function allow() {
+    function allow() {
         if (saving || !offer) return;
         saving = true;
-        failed = !(await updateCalls("allow", chatId).catch(() => false));
-        saving = false;
+        updateCalls("allow", chatId)
+            .catch(() => false)
+            .then((saved) => {
+                failed = !saved;
+                saving = false;
+            })
+            .catch(() => undefined);
     }
 </script>
 
 {#if isCurrentChat($privateCall, uuid, chatId)}
-    <div class="live" role="status" dir={$locale === "ar" ? "rtl" : "ltr"}>
+    <div class="live" role="status" dir={$locale === "ar-SA" ? "rtl" : "ltr"}>
         <IconPhoneCall font-size="16" color="#83e8ad" aria-hidden="true" />
-        {$locale === "ar" ? "مكالمة خاصة، الآن" : "Private call, now"}
+        {$locale === "ar-SA" ? "مكالمة خاصة، الآن" : "Private call, now"}
     </div>
 {:else if offer}
-    <aside class="consent" dir={$locale === "ar" ? "rtl" : "ltr"}>
+    <aside class="consent" dir={$locale === "ar-SA" ? "rtl" : "ltr"}>
         <div>{words.accepted}</div>
         <div>{words.cannotCall(name)}</div>
         <button type="button" on:click={allow} disabled={saving} data-testid="allow-private-calls">
