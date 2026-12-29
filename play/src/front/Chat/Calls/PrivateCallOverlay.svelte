@@ -19,7 +19,7 @@
 
     onMount(mountPrivateCalls);
     let lastSound = "";
-    $: ar = $locale === "ar";
+    $: ar = $locale === "ar-SA";
     $: call = $privateCall;
     $: name = call?.name || (ar ? "صديق" : "Friend");
     $: incoming = call?.phase === "incoming";
