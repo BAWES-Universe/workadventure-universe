@@ -380,7 +380,13 @@ async function setupMatrix(): Promise<void> {
     directChat = (botId, chatId) => bridge.directChatFor(botId, chatId);
     // A Brick that was just deleted, or taken back with Undo, is read again before its next message (#1996)
     // On every bot server, not only this one
-    brickChanged = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
+    const forgetEverywhere = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
+    brickChanged = (botId, ownerId) => {
+        const held = forgetEverywhere(botId, ownerId);
+        // Only here, where the change arrived, so one server writes the new chat name and picture
+        void bridge.refreshProfile(botId, ownerId);
+        return held;
+    };
     // ...and one whose settings were saved from its chat, which only this server knows of
     adminApiService.onBrickSaved = (botId) => dmReplyService.brickSaved(botId, brickChanged);
     // A guest's chat is brought into the Brick they now have (#1997), and only into the one Brick everyone gets
