@@ -22,6 +22,7 @@ import {
     type NoteLanguage,
 } from './BotStatusNotes';
 import { KEY_REDACTED_FIELD, holdsAKey, holdsAKeyAnywhere, keyInChatReply } from './KeyInChat';
+import { directLesson, type LessonRequest } from '../server/BrickTeachingRequest';
 import { FORWARDED_KEY, forwardedForKeeping, forwardedHeard, forwardedOf, forwardedText, tidyForwardedName } from './Forwarded';
 import { PaidFenceError, type ClosedWhy } from './MatrixEventInbox';
 import { sendGroupOf } from './SendGroup';
@@ -327,6 +328,7 @@ export interface MatrixDmBridgeDeps {
     uploadAttachment?(data: Buffer, mimeType: string, filename: string): Promise<string | null>;
     /** Hearing for voice notes (#1979 follow-up): without it a note reaches the bot as the audio file it always was. */
     noteHearing?: Pick<NoteHearingService, 'hear' | 'canHear' | 'limits'>;
+    offerLesson?(request: LessonRequest): Promise<void>;
     /** The languages this person writes to this bot in, for hearing their voice notes. Without it a note is heard among all languages. */
     noteLanguages?(botId: string, person: { matrixUserId: string; uuid: string; isGuest: boolean }): Promise<string[]>;
     /** One short in-character "not now" from a resting bot, or '' to leave only the plain note. */
@@ -3069,7 +3071,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
+            // This handle lives for one authenticated, single-person turn, never for an App, retry or file.
+            const lesson = this.deps.offerLesson && config.brick && this.stillTheirs(event.room_id, botUserId, event.sender)
+                ? directLesson({
+                    botId, userUuid: person.uuid, ownerUuid: config.brick.ownerUuid ?? config.brick.ownerId, requestId: event.event_id,
+                    origin: 'owner_dm', content, guest: person.isGuest, names: [person.name, config.name],
+                    synthetic: !!(catchUp || keptRecords.has(event) || connectedApp || forwardedOf(content) || attachments.length ||
+                        read.note || content[STARTER_KEY] || content[BRICK_MAKE_KEY] || content[COMPUTER_NEW_JOB_KEY]),
+                })
+                : undefined;
             const reply = await this.deps.reply(botId, person, text, attachments, {
+                ...(lesson ? { lesson } : {}),
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
@@ -3195,6 +3207,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 reply.newJob = undefined;
                 // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
                 reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
+            }
+            if (lesson?.request && this.deps.offerLesson && !reply.usedReviewNotes &&
+                !this.saysNothing(botId) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
+                void this.deps.offerLesson(lesson.request).catch(() => undefined);
             }
             // A reply made from a review's notes is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
             const alone = (): boolean => !reply.usedReviewNotes || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);

@@ -1569,6 +1569,17 @@ export class BotApiService {
         );
     }
 
+    async teachingInbox(botId: string, change: Record<string, unknown>): Promise<unknown> {
+        return this.brickWrite(`/api/bricks/${encodeURIComponent(botId)}/teaching`, {
+            method: "POST",
+            body: JSON.stringify(change),
+        });
+    }
+
+    async lessonThanks(id: string, action: "thank" | "undo"): Promise<unknown> {
+        return this.brickWrite("/api/brick-thanks", { method: "POST", body: JSON.stringify({ id, action }) });
+    }
+
     /**
      * Looks at a link or a file, or adds, switches, removes or saves a skill. A look answers `{ id }`; the rest answer with the
      * skills as they are now. Throws with Orbit's word for why as `code`.
