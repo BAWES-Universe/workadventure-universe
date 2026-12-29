@@ -3,6 +3,7 @@
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
     import { chatFileOpensInViewer } from "../../../../FileViewer/fileKinds";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import ViewableFileCard from "./ViewableFileCard.svelte";
 
     export let content: Readable<ChatMessageContent>;
@@ -116,5 +117,5 @@
 
 <!-- Caption/text below file card -->
 {#if hasCaption}
-    <div class="px-2 py-1 text-sm text-white/90">{$content.body}</div>
+    <div dir="auto" class="px-2 py-1 text-sm text-white/90">{unwrapLinks($content.body)}</div>
 {/if}

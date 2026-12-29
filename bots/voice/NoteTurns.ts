@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { decryptApiKey } from '../ai/encryption';
-import { HearingError, type ClipHearer, type HeardNote, type HearHooks } from './NoteHearing';
+import { HearingError, hearingScore, isUnclear, type ClipHearer, type HeardNote, type HearHooks } from './NoteHearing';
 import type { NoteLength } from './NoteLength';
 import type { CleanupJob, NoteHearingAnswer, Reservation, TurnEvent, VoiceNoteCapabilities, VoiceNoteOrbit } from './VoiceNoteOrbit';
 import type { RecognitionConfig } from './protocol';
@@ -38,7 +38,7 @@ export type GuestNoteTurn =
     /** Answered before: the kept answer, sent again without running anything. */
     | { kind: 'answered'; turnId: string; transcript: string; answer: string }
     /** Not heard, and nothing is pending: "This note is over N minutes", or "Couldn't listen to this note". */
-    | { kind: 'refused'; why: 'too-long' | 'busy' | 'failed'; longestSeconds?: number }
+    | { kind: 'refused'; why: 'too-long' | 'busy' | 'failed' | 'unclear'; longestSeconds?: number }
     /** Its answer is no longer kept: "This answer is no longer available. Send it again." */
     | { kind: 'expired' }
     /** It may have been heard or answered by a server that is gone: never run again on its own. "Couldn't finish this one." */
@@ -67,8 +67,10 @@ export interface NoteTurnsOptions {
     /** The longest voice note now (Orbit's Limits), in seconds; undefined when Orbit can't say. */
     longestSeconds: () => Promise<number | undefined>;
     maxBytes: number;
+    /** The median confidence under which words are not acted on (NoteWords.ts); none when left out. */
+    unclearBelow?: number;
     /** How a person's key did, for its health. */
-    report?: (botId: string, providerId: string, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }) => void;
+    report?: (botId: string, providerId: string, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }, keyVersion?: string) => void;
     timeoutMs?: number;
     log?: (message: string) => void;
     now?: () => number;
@@ -151,7 +153,7 @@ export class NoteTurns {
      * Hears one note for a bot. `turnId` is the chat's own id for the note, the same on every try. `onStart` is called once the note
      * is reserved and this server holds its hearing, just before the provider gets it ("Listening…"); never for a refused note.
      */
-    hear(botId: string, turnId: string, clip: { url?: string; bytes?: Uint8Array }, sender: NoteSender, onStart?: () => void): Promise<TurnHeard> {
+    hear(botId: string, turnId: string, clip: { url?: string; bytes?: Uint8Array; expect?: string[] }, sender: NoteSender, onStart?: () => void): Promise<TurnHeard> {
         const key = `${botId}|${turnId}`;
         const now = this.now();
         for (const [id, entry] of this.done) {
@@ -186,7 +188,7 @@ export class NoteTurns {
         };
     }
 
-    private async run(botId: string, turnId: string, clip: { url?: string; bytes?: Uint8Array }, sender: NoteSender, onStart?: () => void): Promise<TurnHeard> {
+    private async run(botId: string, turnId: string, clip: { url?: string; bytes?: Uint8Array; expect?: string[] }, sender: NoteSender, onStart?: () => void): Promise<TurnHeard> {
         const started = this.now();
         // A burst of notes never starts more ffmpeg runs than the server takes: one more is "busy", asked again later
         const free = this.admit();
@@ -239,16 +241,16 @@ export class NoteTurns {
             return words !== null ? { ok: true, text: words, provider: 'kept', clipSeconds: measured.seconds, timings: { downloadMs, uploadMs: 0, waitMs: 0, totalMs: this.now() - started } } : { ok: false, reason: 'failed' };
         }
         if (turn.state !== 'reserved' && turn.state !== 'hearing') return { ok: false, reason: 'failed' };
-        return this.hearStage(turn.id, measured, { started, downloadMs, botId, onStart });
+        return this.hearStage(turn.id, measured, { started, downloadMs, botId, onStart, expect: clip.expect });
     }
 
     /** Takes the hearing stage of a reserved turn and hears its normalized copy; the words are kept at Orbit. */
     private async hearStage(
         turnId: string,
         measured: { seconds: number; bytes: Uint8Array; filename: string },
-        context: { started: number; downloadMs: number; botId?: string; onStart?: () => void; stillOn?: () => Promise<boolean> }
+        context: { started: number; downloadMs: number; botId?: string; onStart?: () => void; stillOn?: () => Promise<boolean>; expect?: string[] }
     ): Promise<HeardNote> {
-        const { started, downloadMs, botId, onStart } = context;
+        const { started, downloadMs, botId, onStart, expect } = context;
         const turn = { id: turnId };
         const lease = await this.options.orbit.leaseVoiceNote(turn.id, { stage: 'hearing', adapters: this.adapters() }, this.timeoutMs);
         if ('reason' in lease) return { ok: false, reason: lease.reason === 'held' ? 'busy' : lease.reason === 'no-hearing' ? 'none' : 'failed' };
@@ -337,8 +339,16 @@ export class NoteTurns {
         }
         onStart?.();
         try {
-            const heard = lease.reconcile && hearer.reconcile ? await hearer.reconcile(settings, lease.reconcile, hooks) : await hearer.hear(settings, { bytes: measured.bytes, filename: measured.filename }, hooks);
-            if (owner && botId) this.options.report?.(botId, providerId, { ok: true });
+            const heard = lease.reconcile && hearer.reconcile ? await hearer.reconcile(settings, lease.reconcile, hooks) : await hearer.hear(settings, { bytes: measured.bytes, filename: measured.filename, ...(expect?.length ? { expect } : {}) }, hooks);
+            const version = hearing.provider.keyVersion ? [hearing.provider.keyVersion] : [];
+            if (owner && botId) this.options.report?.(botId, providerId, { ok: true }, ...version);
+            this.log(hearingScore(heard, this.options.unclearBelow));
+            // Words too unsure to act on are never kept as heard, so no later try reads them back. The provider did the work: it stays counted
+            if (isUnclear(heard, this.options.unclearBelow)) {
+                await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: 'yes' });
+                await letGo();
+                return { ok: false, reason: 'unclear', ...(heard.language ? { language: heard.language } : {}) };
+            }
             await this.tellSurely(turn.id, { event: 'heard', generation: lease.generation, transcript: heard.text, seconds: Math.max(0, Math.ceil(heard.seconds ?? measured.seconds)) });
             // Kept, or Orbit still could not be told after the tries above (logged): nothing stays at the provider either way, as
             // the plan says. Without the words at Orbit a guest's turn is not answered, and the guest sends the note again
@@ -352,12 +362,15 @@ export class NoteTurns {
                 await letGo();
                 return { ok: false, reason: 'failed' };
             }
-            // Taken by the provider, or cut off by the clock: it may have been charged, so it stays counted
-            const charged = submitted ? 'yes' : error instanceof HearingError && error.status !== 504 && error.status !== undefined ? 'no' : 'unknown';
+            // Only a refusal before the provider took the note is surely free. Anything else may have been charged, so its seconds stay
+            // counted, and nothing says it was, so Orbit books nothing ('yes' is for a note the provider returned words for)
+            const refused = !submitted && error instanceof HearingError && error.status !== 504 && error.status !== undefined;
+            const charged = refused ? 'no' : 'unknown';
             await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged });
             await letGo();
             if (error instanceof HearingError) {
-                if (owner && botId) this.options.report?.(botId, providerId, { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) });
+                const version = hearing.provider.keyVersion ? [hearing.provider.keyVersion] : [];
+                if (owner && botId) this.options.report?.(botId, providerId, { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) }, ...version);
                 if (error.rejected) return { ok: false, reason: 'rejected', status: error.status };
                 return { ok: false, reason: 'failed', ...(error.status !== undefined ? { status: error.status } : {}) };
             }
@@ -431,13 +444,13 @@ export class NoteTurns {
         measured: { seconds: number; bytes: Uint8Array; filename: string },
         botId?: string,
         stillOn?: () => Promise<boolean>
-    ): Promise<Extract<GuestNoteTurn, { kind: 'heard' | 'answered' | 'expired' | 'uncertain' }> | { kind: 'refused'; why: 'busy' | 'failed' }> {
+    ): Promise<Extract<GuestNoteTurn, { kind: 'heard' | 'answered' | 'expired' | 'uncertain' }> | { kind: 'refused'; why: 'busy' | 'failed' | 'unclear' }> {
         const turn = reservation.turn;
         if (reservation.answer?.answer !== undefined) return { kind: 'answered', turnId: turn.id, transcript: reservation.answer.transcript, answer: reservation.answer.answer };
         if (turn.state === 'reserved' || turn.state === 'hearing') {
             const started = this.now();
             const heard = await this.hearStage(turn.id, measured, { started, downloadMs: 0, ...(botId ? { botId } : {}), ...(stillOn ? { stillOn } : {}) });
-            if ('reason' in heard) return { kind: 'refused', why: heard.reason === 'busy' ? 'busy' : 'failed' };
+            if ('reason' in heard) return { kind: 'refused', why: heard.reason === 'busy' || heard.reason === 'unclear' ? heard.reason : 'failed' };
         } else if (turn.state === 'answering') {
             return { kind: 'refused', why: 'busy' };
         } else if (turn.state === 'answered' || turn.state === 'delivered') {
@@ -516,7 +529,9 @@ export class NoteTurns {
                         return { kind: 'refused', why: 'failed' };
                 }
             }
-            return await this.holdAnswer(reservation, measured, input.botId, input.stillOn);
+            const held = await this.holdAnswer(reservation, measured, input.botId, input.stillOn);
+            // Words too unsure to act on: the device has no line of its own for that, so the turn failed and is said again
+            return held.kind === 'refused' && held.why === 'unclear' ? { kind: 'refused', why: 'failed' } : (held as SpokenTurn);
         } catch (error) {
             this.log(`could not hear a spoken turn (${describe(error)})`);
             return { kind: 'refused', why: 'failed' };

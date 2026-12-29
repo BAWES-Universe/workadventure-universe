@@ -35,7 +35,9 @@ describe('talk alone', () => {
         const h = harness();
         expect(await h.talk()).toEqual({ text: 'It is noon.' });
         const [providerId, instructions, words, config, tools, , images] = h.asked[0];
-        expect([providerId, instructions, words, config]).toEqual(['p', 'Be brief.', 'what time is it', CONFIG]);
+        expect([providerId, instructions, words]).toEqual(['p', 'Be brief.', 'what time is it']);
+        // Every metered call with a stop also asks the provider for its usage so far, for a reply cut off part-way
+        expect(config).toEqual({ ...CONFIG, onUsageSoFar: expect.any(Function) });
         expect(tools).toBeUndefined();
         expect(images).toBeUndefined();
         expect(h.trackUsage).toHaveBeenCalledTimes(1);
