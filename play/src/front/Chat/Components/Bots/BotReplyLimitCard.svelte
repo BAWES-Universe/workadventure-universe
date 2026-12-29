@@ -201,9 +201,10 @@
     /** Only what is held is told: "run" on any other would start it at once. */
     async function tellToGoOn(botId: string, itemId: string) {
         const now = readWaitingWork(await botApiService.getBrickItems(botId), botId);
-        if (now.some(({ item }) => item.id === itemId && item.heldSince !== null)) {
-            await botApiService.tapBrickItem(botId, itemId, "run");
-        }
+        const held = now.find(({ item }) => item.id === itemId && item.heldSince !== null);
+        if (!held) return;
+        if (held.goOnKey === undefined) await botApiService.tapBrickItem(botId, itemId, "run");
+        else await botApiService.tapBrickItem(botId, itemId, "run", undefined, held.goOnKey);
     }
 
     /** Moves the Brick to the key, once, and then lets the one tapped go on. With none, it is for chat. */

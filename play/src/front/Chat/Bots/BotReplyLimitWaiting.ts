@@ -8,14 +8,16 @@ export interface WaitingWork {
     item: GoalItem;
     /** It ran at least once. */
     started: boolean;
+    /** It waits for the person's word on their own account: what goes back with "Go on", so the word is for that account. */
+    goOnKey?: string;
 }
 
-/** The ids of the rows that ran at least once, the checks listed under a goal included. */
-function ranIds(rows: unknown, into = new Set<string>()): Set<string> {
+/** Every row by its id as Orbit sent it, the checks listed under a goal included. */
+function rowsById(rows: unknown, into = new Map<string, Record<string, unknown>>()) {
     for (const one of Array.isArray(rows) ? rows : []) {
-        const { id, lastRunAt, checks } = (one ?? {}) as Record<string, unknown>;
-        if (typeof id === "string" && typeof lastRunAt === "string") into.add(id);
-        ranIds(checks, into);
+        const row = (one ?? {}) as Record<string, unknown>;
+        if (typeof row.id === "string") into.set(row.id, row);
+        rowsById(row.checks, into);
     }
     return into;
 }
@@ -27,12 +29,20 @@ const repeats = (item: GoalItem) => item.cadence.type === "daily" || item.cadenc
  * waiting first; then the jobs, the soonest first. A reminder uses no AI.
  */
 export function readWaitingWork(value: unknown, botId: string): WaitingWork[] {
-    const ran = ranIds((value as { items?: unknown } | null)?.items);
+    const rows = rowsById((value as { items?: unknown } | null)?.items);
     const place = (item: GoalItem) => item.heldSince ?? Number.MAX_SAFE_INTEGER;
     return parseGoalItems(value, botId)
         .filter((item) => item.state === "on" && item.kind !== "reminder" && (item.heldSince !== null || repeats(item)))
         .sort((a, b) => place(a) - place(b) || (a.nextDueAt ?? 0) - (b.nextDueAt ?? 0))
-        .map((item) => ({ item, started: ran.has(item.id) }));
+        .map((item) => {
+            const row = rows.get(item.id);
+            const key = (row?.goOn as { key?: unknown } | undefined)?.key;
+            return {
+                item,
+                started: typeof row?.lastRunAt === "string",
+                ...(typeof key === "string" && key ? { goOnKey: key } : {}),
+            };
+        });
 }
 
 /** Runs on each of the seven days. */

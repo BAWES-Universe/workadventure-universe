@@ -11,7 +11,8 @@ const game = vi.hoisted(() => ({
     updateBot: vi.fn<(botId: string, data: unknown) => Promise<unknown>>(),
     changeMyBrick: vi.fn<(botId: string, change: unknown) => Promise<unknown>>(),
     getBrickItems: vi.fn<(botId: string) => Promise<unknown>>(),
-    tapBrickItem: vi.fn<(botId: string, itemId: string, action: string, key?: string) => Promise<unknown>>(),
+    tapBrickItem:
+        vi.fn<(botId: string, itemId: string, action: string, key?: string, onKey?: string) => Promise<unknown>>(),
     openOrbitPage: vi.fn<(path: string) => void>(),
     canOpenOrbit: vi.fn(() => true),
 }));
@@ -259,11 +260,15 @@ describe("the reply limit card (approved 27 Dec)", () => {
         expect(button("botReplyLimitJustChat")).toBe("Just use it for chat These two wait for you");
         // Orbit holds the job when the Brick moves
         game.getBrickItems.mockResolvedValue({
-            items: [{ ...news, heldSince: "2026-12-28T09:00:00.000Z" }, waits("t-1", "Three hotels")],
+            items: [
+                { ...news, heldSince: "2026-12-28T09:00:00.000Z", goOn: { account: "OpenAI", key: "key-1" } },
+                waits("t-1", "Three hotels"),
+            ],
         });
         rows()[1].click();
         await comeBack();
-        expect(game.tapBrickItem).toHaveBeenCalledExactlyOnceWith("b-1", "j-1", "run");
+        // The job names the account it may go on with, so that goes back with the tap
+        expect(game.tapBrickItem).toHaveBeenCalledExactlyOnceWith("b-1", "j-1", "run", undefined, "key-1");
         expect(rows().map((row) => row.disabled)).toEqual([false, true]);
         expect(byId("botReplyLimitNotNow")).toBeNull();
         rows()[0].click();
