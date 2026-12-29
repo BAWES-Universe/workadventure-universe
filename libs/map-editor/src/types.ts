@@ -63,10 +63,28 @@ export const StartPropertyData = PropertyBase.extend({
     isDefault: z.boolean().optional(),
 });
 
+/** How a door looks on the map. An exit that has one is drawn; without it the exit stays invisible, as before. */
+export const DoorLook = z.object({
+    /** One of the built-in doors (play/public/resources/doors), or "own" with `image`. */
+    style: z.string(),
+    color: z.string().optional(),
+    size: z.enum(["s", "m", "l"]).optional(),
+    /** Turned to face the other way. */
+    turned: z.boolean().optional(),
+    /** The picture of an uploaded door. */
+    image: z.string().optional(),
+    /** The name shown above it: where it goes. */
+    label: z.string().optional(),
+    /** Added by "Door back" from the room it leads to, so turning that off takes it away again. */
+    back: z.boolean().optional(),
+});
+
 export const ExitPropertyData = PropertyBase.extend({
     type: z.literal("exit"),
     url: z.string(),
     areaName: z.string(),
+    // An older game drops this field and keeps the exit.
+    door: DoorLook.optional(),
 });
 
 // Jitsi is no longer supported (#1688). The type stays so that a saved map that still has one can be read; the WAM
@@ -492,6 +510,7 @@ export type AreaDataProperty = z.infer<typeof AreaDataProperty>;
 export type AreaDataPropertiesKeys = AreaDataProperty["type"];
 export type ActionsMenuData = z.infer<typeof PropertyBase>;
 export type ExitPropertyData = z.infer<typeof ExitPropertyData>;
+export type DoorLook = z.infer<typeof DoorLook>;
 export type StartPropertyData = z.infer<typeof StartPropertyData>;
 export type SilentPropertyData = z.infer<typeof SilentPropertyData>;
 export type FocusablePropertyData = z.infer<typeof FocusablePropertyData>;

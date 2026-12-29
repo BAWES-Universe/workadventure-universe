@@ -29,6 +29,7 @@ import type { FrontCommand } from "./Commands/FrontCommand";
 import { TrashEditorTool } from "./Tools/TrashEditorTool";
 import { ExplorerTool } from "./Tools/ExplorerTool";
 import { CloseTool } from "./Tools/CloseTool";
+import { DoorEditorTool } from "./Tools/DoorEditorTool";
 import { UpdateAreaFrontCommand } from "./Commands/Area/UpdateAreaFrontCommand";
 import { UpdateWAMSettingFrontCommand } from "./Commands/WAM/UpdateWAMSettingFrontCommand";
 
@@ -37,6 +38,7 @@ export enum EditorToolName {
     FloorEditor = "FloorEditor",
     EntityEditor = "EntityEditor",
     TrashEditor = "TrashEditor",
+    DoorEditor = "DoorEditor",
     ExploreTheRoom = "ExploreTheRoom",
     CloseMapEditor = "CloseMapEditor",
 }
@@ -99,6 +101,7 @@ export class MapEditorModeManager {
             [EditorToolName.EntityEditor]: new EntityEditorTool(this),
             [EditorToolName.FloorEditor]: new FloorEditorTool(this),
             [EditorToolName.TrashEditor]: new TrashEditorTool(this, areaEditorTool),
+            [EditorToolName.DoorEditor]: new DoorEditorTool(this, areaEditorTool),
             [EditorToolName.ExploreTheRoom]: new ExplorerTool(this, this.scene),
             [EditorToolName.CloseMapEditor]: new CloseTool(),
         };
@@ -309,6 +312,11 @@ export class MapEditorModeManager {
             case "3": {
                 if (!mapEditorModeActivated) break;
                 this.equipTool(EditorToolName.EntityEditor);
+                break;
+            }
+            case "4": {
+                if (!mapEditorModeActivated) break;
+                this.equipTool(EditorToolName.DoorEditor);
                 break;
             }
             case "5": {

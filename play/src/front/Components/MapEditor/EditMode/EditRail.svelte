@@ -8,7 +8,7 @@
     import { mapEditorActivated, mapEditorActivatedForThematics } from "../../../Stores/MenuStore";
     import { editHintSeenStore, editToolsStore } from "../../../Stores/EditModeStore";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
-    import { IconLamp, IconTexture, IconTrash } from "@wa-icons";
+    import { IconDoor, IconLamp, IconTexture, IconTrash } from "@wa-icons";
 
     $: canEditAreas = $mapEditorActivated;
     $: canEditObjects = $mapEditorActivated || $mapEditorActivatedForThematics;
@@ -68,6 +68,18 @@
             </div>
         {/if}
         {#if canEditAreas}
+            <div class="tool-button em-it" class:on={$mapEditorSelectedToolStore === EditorToolName.DoorEditor}>
+                <button
+                    type="button"
+                    id={EditorToolName.DoorEditor}
+                    class="em-circ"
+                    aria-pressed={$mapEditorSelectedToolStore === EditorToolName.DoorEditor}
+                    on:click|preventDefault={() => pick(EditorToolName.DoorEditor)}
+                >
+                    <IconDoor font-size="22" />
+                </button>
+                <span>{$LL.mapEditor.edit.tools.doors()}</span>
+            </div>
             <div class="tool-button em-it" class:on={$mapEditorSelectedToolStore === EditorToolName.AreaEditor}>
                 <button
                     type="button"

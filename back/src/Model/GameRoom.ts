@@ -120,6 +120,43 @@ async function storageHasNoWam(roomUrl: string): Promise<boolean> {
     }
 }
 
+/** Who asked for an edit of a room they are not in, with their rights there. */
+export interface ElsewhereEditor {
+    tags: string[];
+    canEdit: boolean;
+    uuid: string;
+    name: string;
+}
+
+/** Saves one edit of a room's map, and returns it as map-storage accepted it. */
+export function saveEditForRoom(
+    wamUrl: string,
+    message: EditMapCommandMessage,
+    editor: ElsewhereEditor
+): Promise<EditMapCommandMessage> {
+    return new Promise<EditMapCommandMessage>((resolve, reject) => {
+        getMapStorageClient().handleEditMapCommandWithKeyMessage(
+            {
+                mapKey: wamUrl,
+                editMapCommandMessage: message,
+                connectedUserTags: editor.tags,
+                userCanEdit: editor.canEdit,
+                userUUID: editor.uuid,
+                userName: editor.name,
+            },
+            (err: unknown, saved: EditMapCommandMessage) => {
+                if (err) {
+                    reject(asError(err));
+                } else if (saved.editMapMessage?.message?.$case === "errorCommandMessage") {
+                    reject(new Error(saved.editMapMessage.message.errorCommandMessage.reason));
+                } else {
+                    resolve(saved);
+                }
+            }
+        );
+    });
+}
+
 export class GameRoom implements BrothersFinder {
     public readonly id: string;
     // Users, sorted by ID
@@ -1576,77 +1613,7 @@ export class GameRoom implements BrothersFinder {
                             resolve();
                             return;
                         }
-                        if (editMapCommandMessage.editMapMessage?.message?.$case === "updateWAMSettingsMessage") {
-                            if (!this._wamSettings) {
-                                this._wamSettings = {};
-                            }
-                            if (
-                                editMapCommandMessage.editMapMessage.message.updateWAMSettingsMessage.message?.$case ===
-                                "updateMegaphoneSettingMessage"
-                            ) {
-                                const update =
-                                    editMapCommandMessage.editMapMessage.message.updateWAMSettingsMessage.message
-                                        .updateMegaphoneSettingMessage;
-                                this.wamSettingsVersion++;
-                                this._wamSettings.megaphone = {
-                                    enabled: update.enabled,
-                                    title: update.title,
-                                    scope: update.scope,
-                                    rights: update.rights,
-                                    scopes: update.scopes?.scopes,
-                                };
-                                void this.sendMegaphoneSettingsToUsers();
-                            }
-                        }
-                        if (editMapCommandMessage.editMapMessage?.message?.$case === "modifyAreaMessage") {
-                            // If the area is modified, we need to reset the WAM and the moderator tag finder.
-                            // So that the next call to getModeratorTagForJitsiRoom will reload the map and the WAM.
-                            // We also check if the settings like jitsi admin tag have been modified.
-                            // IMPROVE ME: We could imagine directly updating the jitsi admin tag in the finder moderator tag and don't have useless reloads or calls to get the WAM file.
-                            this.wamPromise = undefined;
-                            this.jitsiModeratorTagFinderPromise = undefined;
-                        }
-                        const editedCase = editMapCommandMessage.editMapMessage?.message?.$case;
-                        if (
-                            editedCase === "modifyAreaMessage" ||
-                            editedCase === "createAreaMessage" ||
-                            editedCase === "deleteAreaMessage"
-                        ) {
-                            // Who may join which meeting room depends on the areas: read them again and tell the users.
-                            this.wamPromise = undefined;
-                            void this.sendMegaphoneSettingsToUsers();
-                            void this.refreshAreaOccupancy();
-                        }
-                        if (editedCase === "createEntityMessage" || editedCase === "deleteEntityMessage") {
-                            // Which objects have a sound other people hear is read from the saved map (#1627)
-                            this.wamPromise = undefined;
-                        }
-                        if (editMapCommandMessage.editMapMessage?.message?.$case === "deleteEntityMessage") {
-                            // A deleted object's sound is no longer playing
-                            this.objectSounds.forget(
-                                editMapCommandMessage.editMapMessage.message.deleteEntityMessage.id
-                            );
-                        }
-                        if (editMapCommandMessage.editMapMessage?.message?.$case === "modifyEntityMessage") {
-                            // If the area is modified, we need to reset the WAM and the moderator tag finder.
-                            // So that the next call to getModeratorTagForJitsiRoom will reload the map and the WAM.
-                            // We also check if the settings like jitsi admin tag have been modified.
-                            // IMPROVE ME: We could imagine directly updating the jitsi admin tag in the finder moderator tag and don't have useless reloads or calls to get the WAM file.
-                            this.wamPromise = undefined;
-                            this.jitsiModeratorTagFinderPromise = undefined;
-                        }
-                        if (editMapCommandMessage.editMapMessage?.message?.$case === "deleteCustomEntityMessage") {
-                            // The copies are gone from the saved maps: read them again, so their sounds count as gone
-                            // too (#1627). The people in the other rooms of the world are told by map-storage, through
-                            // every back server (#1722).
-                            this.wamPromise = undefined;
-                        }
-                        this.dispatchRoomMessage({
-                            message: {
-                                $case: "editMapCommandMessage",
-                                editMapCommandMessage,
-                            },
-                        });
+                        this.applySavedEdit(editMapCommandMessage);
                         resolve();
                     }
                 );
@@ -1655,6 +1622,112 @@ export class GameRoom implements BrothersFinder {
                 emitError(user.socket, error.message);
             })
         );
+    }
+
+    /** What follows an edit map-storage saved: forget what it changed, and show it to the people here. */
+    private applySavedEdit(editMapCommandMessage: EditMapCommandMessage): void {
+        if (editMapCommandMessage.editMapMessage?.message?.$case === "updateWAMSettingsMessage") {
+            if (!this._wamSettings) {
+                this._wamSettings = {};
+            }
+            if (
+                editMapCommandMessage.editMapMessage.message.updateWAMSettingsMessage.message?.$case ===
+                "updateMegaphoneSettingMessage"
+            ) {
+                const update =
+                    editMapCommandMessage.editMapMessage.message.updateWAMSettingsMessage.message
+                        .updateMegaphoneSettingMessage;
+                this.wamSettingsVersion++;
+                this._wamSettings.megaphone = {
+                    enabled: update.enabled,
+                    title: update.title,
+                    scope: update.scope,
+                    rights: update.rights,
+                    scopes: update.scopes?.scopes,
+                };
+                void this.sendMegaphoneSettingsToUsers();
+            }
+        }
+        if (editMapCommandMessage.editMapMessage?.message?.$case === "modifyAreaMessage") {
+            // If the area is modified, we need to reset the WAM and the moderator tag finder.
+            // So that the next call to getModeratorTagForJitsiRoom will reload the map and the WAM.
+            // We also check if the settings like jitsi admin tag have been modified.
+            // IMPROVE ME: We could imagine directly updating the jitsi admin tag in the finder moderator tag and don't have useless reloads or calls to get the WAM file.
+            this.wamPromise = undefined;
+            this.jitsiModeratorTagFinderPromise = undefined;
+        }
+        const editedCase = editMapCommandMessage.editMapMessage?.message?.$case;
+        if (
+            editedCase === "modifyAreaMessage" ||
+            editedCase === "createAreaMessage" ||
+            editedCase === "deleteAreaMessage"
+        ) {
+            // Who may join which meeting room depends on the areas: read them again and tell the users.
+            this.wamPromise = undefined;
+            void this.sendMegaphoneSettingsToUsers();
+            void this.refreshAreaOccupancy();
+        }
+        if (editedCase === "createEntityMessage" || editedCase === "deleteEntityMessage") {
+            // Which objects have a sound other people hear is read from the saved map (#1627)
+            this.wamPromise = undefined;
+        }
+        if (editMapCommandMessage.editMapMessage?.message?.$case === "deleteEntityMessage") {
+            // A deleted object's sound is no longer playing
+            this.objectSounds.forget(editMapCommandMessage.editMapMessage.message.deleteEntityMessage.id);
+        }
+        if (editMapCommandMessage.editMapMessage?.message?.$case === "modifyEntityMessage") {
+            // If the area is modified, we need to reset the WAM and the moderator tag finder.
+            // So that the next call to getModeratorTagForJitsiRoom will reload the map and the WAM.
+            // We also check if the settings like jitsi admin tag have been modified.
+            // IMPROVE ME: We could imagine directly updating the jitsi admin tag in the finder moderator tag and don't have useless reloads or calls to get the WAM file.
+            this.wamPromise = undefined;
+            this.jitsiModeratorTagFinderPromise = undefined;
+        }
+        if (editMapCommandMessage.editMapMessage?.message?.$case === "deleteCustomEntityMessage") {
+            // The copies are gone from the saved maps: read them again, so their sounds count as gone
+            // too (#1627). The people in the other rooms of the world are told by map-storage, through
+            // every back server (#1722).
+            this.wamPromise = undefined;
+        }
+        this.dispatchRoomMessage({
+            message: {
+                $case: "editMapCommandMessage",
+                editMapCommandMessage,
+            },
+        });
+    }
+
+    /**
+     * An edit made for this room by someone who is in another one ("door back"): saved and shown as any edit is, once
+     * their rights in this room have been checked.
+     */
+    public editFromElsewhere(message: EditMapCommandMessage, editor: ElsewhereEditor): Promise<void> {
+        const saved = this.mapStorageLock.then(async () => {
+            if (!this._wamUrl) {
+                throw new Error("WAM file url is undefined. Cannot edit map without WAM file.");
+            }
+            this.applySavedEdit(await saveEditForRoom(this._wamUrl, message, editor));
+        });
+        // A refused edit must not keep the lock: the edits that follow it still have to be saved.
+        this.mapStorageLock = saved.catch(() => undefined);
+        return saved;
+    }
+
+    /** The saved areas and map of a room, which may have nobody in it. Undefined when it has no editable map. */
+    public static async readSavedMap(
+        roomUrl: string
+    ): Promise<{ wamUrl: string; wam: WAMFileFormat; map: ITiledMap } | undefined> {
+        const { wamUrl } = await GameRoom.getMapDetails(roomUrl);
+        if (!wamUrl) return undefined;
+        const wam = await mapFetcher.fetchWamFile(wamUrl, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX);
+        const mapUrl = new URL(wam.mapUrl, wamUrl).toString();
+        // A map kept in map-storage is read from there, as its areas file is; any other goes through the usual checks.
+        const map =
+            PUBLIC_MAP_STORAGE_URL && new URL(mapUrl).origin === new URL(PUBLIC_MAP_STORAGE_URL).origin
+                ? ((await mapFetcher.fetchFile(mapUrl, true, true, INTERNAL_MAP_STORAGE_URL, PUBLIC_MAP_STORAGE_PREFIX))
+                      .data as ITiledMap)
+                : await mapFetcher.fetchMap(mapUrl, wamUrl, false, STORE_VARIABLES_FOR_LOCAL_MAPS);
+        return { wamUrl, wam, map };
     }
 
     /**

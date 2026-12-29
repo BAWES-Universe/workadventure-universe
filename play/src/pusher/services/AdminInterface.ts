@@ -36,7 +36,8 @@ export interface AdminInterface {
         tags?: string[],
         chatID?: string,
         guestName?: string,
-        previousGuestUuid?: string
+        previousGuestUuid?: string,
+        recordVisit?: boolean
     ): Promise<FetchMemberDataByUuidResponse>;
 
     /**
