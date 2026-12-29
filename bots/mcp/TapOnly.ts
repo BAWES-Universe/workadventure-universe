@@ -13,8 +13,15 @@ import { isBatchTool } from './AppActions';
 import { batchCalls } from './AppBatch';
 import {
     asksForMoney,
+    atMoneyApp,
+    atShop,
+    besideItsFields,
+    holdsAnAmount,
     knownLookUp,
     knownPlain,
+    makesARequest,
+    MONEY_APPS,
+    namedAsReading,
     namesAnOperation,
     namesMoney,
     ordersIn,
@@ -63,12 +70,12 @@ const JOB_PAYS_PHRASE = / (?:TOP UP|CHECK OUT) /;
 const UNIT = '(?:KD|KWD|USD|EUR|GBP|SAR|AED|QAR|BHD|OMR|EGP|INR|DOLLARS?|EUROS?|POUNDS?|DINARS?|RIYALS?|DIRHAMS?|FILS|BUCKS)';
 const JOB_SENDS_AMOUNT = new RegExp(` (?:SEND|SENDS|SENDING|GIVE|GIVES|GIVING|MOVE|PASS)(?: \\S+){0,3} (?:\\p{N}+ (?:\\p{N}+ )?${UNIT}|${UNIT} \\p{N}+|\\p{N}+${UNIT}) `, 'u');
 const ARABIC_SENDS_AMOUNT = / [وف]?(?:ارسل|رسل|ابعث|ابعت|دز|اعط|عط)\S*(?: \S+){0,3} (?:\p{N}+ )*(?:دينار|دنانير|دك|د ك|ريال|درهم|دولار|يورو|جنيه) /u;
-const JOB_DELETES_PHRASE = / (?:GET RID|THROW(?: \S+)? (?:AWAY|OUT)|CLEAN(?:S|ED|ING)?(?: \S+){0,3} (?:OUT|UP)|(?:CLOSE|CLOSES|CLOSING|SHUT DOWN)(?: \S+){0,4} ACCOUNTS?) /;
+const JOB_DELETES_PHRASE = / (?:GET RID|THROW(?: \S+)? (?:AWAY|OUT)|CLEAN(?:S|ED|ING)?(?: \S+){0,3} (?:OUT|UP)|(?:CLOSE|CLOSES|CLOSING|SHUT DOWN)(?: \S+){0,4} ACCOUNTS?|RECYCLE BIN|(?:TO|IN|INTO) THE BIN) /;
 const JOB_DELETES =
     /^(?:DELETING|DELETED|DELETION|DELETIONS|REMOVING|REMOVED|REMOVAL|ERASES|ERASING|ERASED|ERASURE|WIPES|WIPING|WIPED|CLEARS|CLEARING|CLEARED|PURGES|PURGING|TRASHING|EMPTYING|DESTROYS|DESTROYING|DROPPING|UNINSTALL|UNINSTALLS|UNINSTALLING|DISCARD|DISCARDING|CANCEL|CANCELS|CANCELLING|CANCELING|CANCELLATION|UNSUBSCRIBE|UNSUBSCRIBING|DEACTIVATE|DEACTIVATING|TERMINATE|TERMINATING)$/;
 /** The same in Arabic, by stem: with what is joined in front ("and", "for the", "will") and behind ("it"). */
 const ARABIC_PAYS = /^[وف]?[لب]?(?:ال|ل)?[سح]?(?:[ايتن]?(?:دفع|شتر|شرا|شري|حجز|طلب|سدد|تبرع|جدد)|تحويل|[ايتن]?حول(?:ي|ه|ها|وا|لي|له)?$|فلوس|مبلغ)/;
-const ARABIC_DELETES = /^[وف]?[لب]?(?:ال|ل)?(?:تنظيف|[سح]?[ايتن]?(?:حذف|مسح|شيل|ازل|زيل|ازال|تخلص|نظف|نضف)|[سح]?(?:الغ|[ايتن]?لغ)(?:ي|ه|و|ا[ءئو]|$)|امح(?:ي|ه|ها)?$)/;
+const ARABIC_DELETES = /^[وف]?[لب]?(?:ال|ل)?(?:تنظيف|[سح]?[ايتن]?(?:حذف|مسح|شيل|ازل|زيل|ازال|تخلص|نظف|نضف)|[سح]?(?:الغ|[ايتن]?لغ)(?:ي|ه|و|ا[ءئو]|$)|امح(?:ي|ه|ها)?$|(?:مهملات|محذوفات)$)/;
 
 /**
  * Whether the words a job is given say to pay or to delete. A note wins over the job's own rules (it stops before it pays, and
@@ -119,8 +126,6 @@ const APP_PREFIXES = set(
     'GMAIL OUTLOOK SLACK SLACKBOT DISCORD DISCORDBOT TELEGRAM WHATSAPP TEAMS MSTEAMS GOOGLECHAT LINKEDIN TWITTER X FACEBOOK INSTAGRAM REDDIT ' +
         'GITHUB GITLAB GOOGLECALENDAR GOOGLEDRIVE GOOGLEDOCS GOOGLESHEETS NOTION TRELLO ASANA LINEAR JIRA ZOOM DROPBOX'
 );
-/** Apps that hold or move money: there, only a look-up is harmless. */
-const MONEY_APPS = set('STRIPE PAYPAL SQUARE RAZORPAY ADYEN BREX RAMP WISE COINBASE PLAID VENMO BINANCE QUICKBOOKS XERO');
 
 const SEND_VERBS = set('SEND SENDS REPLY FORWARD POST PUBLISH SHARE SHARING INVITE COMMENT TWEET RETWEET REPOST REACT RSVP ANNOUNCE');
 const MAKE_VERBS = set('CREATE ADD NEW CREATION SCHEDULE INSERT QUICK UPLOAD');
@@ -131,7 +136,7 @@ const GATHERINGS = set('EVENT EVENTS MEETING MEETINGS');
 const SENT_THINGS = set(
     'EMAIL EMAILS MAIL MESSAGE MESSAGES MSG DM SMS TEXT CHAT REPLY THREAD POST TWEET COMMENT COMMENTS INVITE INVITES INVITATION INVITATIONS ' +
         'NOTIFICATION ANNOUNCEMENT DRAFT REACTION FILE FILES DOCUMENT DOC PHOTO IMAGE VIDEO AUDIO ATTACHMENT LINK LOCATION CONTACT STICKER POLL ' +
-        'REPORT REMINDER EVENT EVENTS MEETING MEETINGS PAGE NOTE SHEET FOLDER ISSUE PULL REQUEST DISCUSSION GIST REVIEW CHANNEL USERS USER MEMBER ' +
+        'REPORT REMINDER EVENT EVENTS MEETING MEETINGS PAGE NOTE SHEET FOLDER ISSUE PULL DISCUSSION GIST REVIEW CHANNEL USERS USER MEMBER ' +
         'MEMBERS ASSIGNEES ATTENDEES PERMISSION CONTACTS BUTTONS'
 );
 /** Words that only say which one, or how. */
@@ -175,7 +180,10 @@ function withoutAppAnywhere(name: string, app: string): { words: string[]; apps:
 
 /** Whether every word of the name is one of sending something: a word this doesn't know says it may be more than a send. */
 function plainSend(name: string, app: string, args: unknown): boolean {
-    const { words, apps } = withoutAppAnywhere(name, app);
+    const named = withoutAppAnywhere(name, app);
+    const { apps } = named;
+    // A "request" is something sent only as a pull request: elsewhere it may order a ride or a job
+    const words = named.words.filter((word, at) => !(/^REQUESTS?$/.test(word) && named.words[at - 1] === 'PULL'));
     const chat = apps.some((one) => CHATS.has(one));
     const only = (...of: ReadonlyArray<ReadonlySet<string>>) => words.every((word) => of.some((list) => list.has(word)));
     const has = (of: ReadonlySet<string>) => words.some((word) => of.has(word));
@@ -197,22 +205,6 @@ function plainSend(name: string, app: string, args: unknown): boolean {
     return has(CHANGE_VERBS) && (has(GATHERINGS) || (chat && has(set('MESSAGE MESSAGES MSG'))));
 }
 
-/** Apps that keep records: a price or a total written in one is what is noted down, and no money moves. */
-const RECORD_APPS = set('AIRTABLE NOTION GOOGLESHEETS EXCEL MONDAY CLICKUP CODA SMARTSHEET HUBSPOT SALESFORCE PIPEDRIVE ZOHO');
-const RECORDS = set('RECORD RECORDS ROW ROWS PAGE PAGES DEAL DEALS LEAD LEADS CONTACT CONTACTS ENTRY ENTRIES');
-const KEEPING = set('CREATE ADD APPEND INSERT UPDATE UPSERT EDIT PATCH');
-/** The inputs that hold a record's own fields. */
-const RECORD_DATA = set('fields properties values cells record records rows');
-
-/** A record's inputs without the record's own fields, for the money checks: only for making or changing one in such an App. */
-function besideItsFields(name: string, args: unknown, title: string, app: string): unknown {
-    const words = [...wordsOf(name), ...wordsOf(title)];
-    const keeps = RECORD_APPS.has(wordsOf(app).join('')) || RECORD_APPS.has(wordsOf(name)[0] ?? '');
-    if (!keeps || !words.some((word) => KEEPING.has(word)) || !words.some((word) => RECORDS.has(word)) || spendKind(name, title) !== null) return args;
-    if (!args || typeof args !== 'object' || Array.isArray(args)) return args;
-    return Object.fromEntries(Object.entries(args).filter(([key]) => !RECORD_DATA.has(key.toLowerCase())));
-}
-
 /** The only words the name of a call that publishes a payment page may hold: others pay on it later, nothing is paid now. */
 const PAGE_WORDS = set('CREATE NEW MAKE PUBLISH SEND SHARE A AN THE PAYMENT LINK LINKS PAGE');
 
@@ -221,6 +213,21 @@ function publishesPayPage(name: string, app: string): boolean {
     if (MONEY_APPS.has(words[0] ?? '')) words = words.slice(1);
     return words.every((word) => PAGE_WORDS.has(word)) && words.includes('PAYMENT') && words.some((word) => ['LINK', 'LINKS', 'PAGE'].includes(word));
 }
+
+/** Whether one call pays or buys: an order inside its inputs, its name or title, or money named or written in its inputs. */
+function pays(call: HeldCall): boolean {
+    const { name, args, title = '', app = '' } = call;
+    // A record's own fields are what is noted down, not money that moves
+    const spent = besideItsFields(name, args, title, app);
+    // An order to buy given inside the inputs ("submit" at a shop), whatever the call is named
+    if (ordersIn(name, spent, app) === 'pay') return true;
+    // Asking someone else for money, and publishing a page others pay on, are sending
+    if (asksForMoney(name, args, title, app) || publishesPayPage(name, app)) return false;
+    return spendsMoney(name, spent, title) || spendKind(name, title) !== null || namesMoney(spent) || holdsAnAmount(name, args, title, app);
+}
+
+/** A reviewed look-up whose name and inputs say nothing else. */
+const isLookUp = ({ name, args, title, app, heading, notReviewed }: HeldCall): boolean => !notReviewed && heading === 'looksUp' && knownLookUp(name, args, title, app);
 
 function oneCall(call: HeldCall): TapKind | null {
     const { name, args, title = '', app = '' } = call;
@@ -231,20 +238,18 @@ function oneCall(call: HeldCall): TapKind | null {
         return words.some((word) => word === 'CANCEL' || word === 'CANCELS') && !words.some((word) => DELETING.has(word)) ? 'confirm' : 'delete';
     }
     if (words.includes('FORGET')) return 'delete';
-    // A record's own fields are what is noted down, not money that moves
     const spent = besideItsFields(name, args, title, app);
-    // An order to buy given inside the inputs ("submit" at a shop), whatever the call is named
     const order = ordersIn(name, spent, app);
     if (order === 'pay') return 'pay';
     // Reading is harmless, whatever it reads about ("list payments")
-    if (!call.notReviewed && call.heading === 'looksUp' && knownLookUp(name, args, title)) return null;
+    if (isLookUp(call)) return null;
+    if (pays(call)) return 'pay';
+    // At a shop, a ride or a booking App anything else may order or book, and so may a request that is made anywhere
+    if (call.notReviewed || order || overwritesOrReachesOut(name, args) || atShop(name, app) || makesARequest(words)) return 'confirm';
     // Asking someone else for money, and publishing a page others pay on, are sending
-    const asking = asksForMoney(name, args, title, app) || publishesPayPage(name, app);
-    if (!asking && (spendsMoney(name, spent, title) || spendKind(name, title) !== null || namesMoney(spent))) return 'pay';
-    if (call.notReviewed || order || overwritesOrReachesOut(name, args)) return 'confirm';
-    if (asking) return namesAnOperation(args) ? 'confirm' : null;
-    if (knownPlain(name, spent, title)) return null;
-    if (words.some((word) => MONEY_APPS.has(word))) return 'confirm';
+    if (asksForMoney(name, args, title, app) || publishesPayPage(name, app)) return namesAnOperation(args) ? 'confirm' : null;
+    if (knownPlain(name, spent, title, app)) return null;
+    if (atMoneyApp(name, app) || words.some((word) => MONEY_APPS.has(word))) return 'confirm';
     return !namesAnOperation(args) && plainSend(name, app, args) ? null : 'confirm';
 }
 
@@ -262,42 +267,90 @@ export function tapKind(call: HeldCall): TapKind | null {
 }
 
 /**
- * A step nobody is watching (a goal's, watch's or briefing's run) that would pay, delete, or use a tool its server flags as
- * destructive: it asks on a card, whatever the setting says. A look-up that is known to be one is left alone.
+ * A step nobody is watching (a goal's, watch's or briefing's run) that would pay, delete, cancel something that can't be had
+ * back, use a tool its server flags as destructive, or do anything the code can't tell about at a shop or a money App: it asks
+ * on a card, whatever the setting says. A look-up that is known to be one is left alone.
  */
 export function unwatchedTap(step: HeldCall): boolean {
     // A ready-made App's action is named inside its batch call, not by the call
     const calls = batchCalls(step.args);
-    const names = calls?.map((one) => one.slug) ?? [step.name];
-    // A calendar's events are moved and removed as the App's own setting says
-    if (names.every((name) => isCalendarEvent(name, step.app))) return false;
+    if (calls?.length) return calls.some((one) => asksUnwatched({ ...step, name: one.slug, args: one.args, title: '' }));
+    // A batch whose actions can't be read could hold anything
+    return (isBatchTool(step.name) && step.heading !== 'looksUp') || asksUnwatched(step);
+}
+
+function asksUnwatched(step: HeldCall): boolean {
+    const { name, args, title = '', app = '' } = step;
+    const words = [...wordsOf(name), ...wordsOf(title)];
+    // A tool filed as a look-up whose name ends something ("CLOSE_ACCOUNT") is not taken for one unless it is named as reading
+    const lookUp = isLookUp(step) && (namedAsReading(name) || !endsSomething(words));
+    // Paying comes first, also for what reads like a change to a calendar
+    if (!lookUp && pays(step)) return true;
+    // One event of the person's calendar is made, moved and removed as the App's own setting says: it can be brought back
+    if (changesOneEvent(step)) return false;
     if (step.destructive) return true;
-    if (step.heading === 'looksUp' && knownLookUp(step.name, step.args, step.title)) return false;
+    if (lookUp) return false;
     const kind = tapKind(step);
     if (kind === 'pay' || kind === 'delete') return true;
-    return step.heading !== 'looksUp' && names.some((name) => cancelsForGood(name, step.app));
+    // Any cancel asks, unless what it cancels is known to be had back
+    if (endsSomething(words)) return !cancelsAReminder(step);
+    // At a shop, a ride, a booking or a money App the code can't tell what else orders or pays
+    return kind === 'confirm' && (atShop(name, app) || atMoneyApp(name, app)) && !(namedAsReading(name) && knownLookUp(name, args, title, app));
 }
 
-/** An event in a calendar: it can be brought back. A whole calendar is not one. */
-function isCalendarEvent(name: string, app = ''): boolean {
-    const words = wordsOf(name);
-    return /calendar/i.test(`${app} ${name}`) && words.some((word) => word === 'EVENT' || word === 'EVENTS');
+/** The calendar Apps, by the App's name or by what opens the tool's name. */
+const CALENDAR_APPS = set('GOOGLECALENDAR OUTLOOK OUTLOOKCALENDAR MICROSOFTOUTLOOK MICROSOFTOUTLOOKCALENDAR APPLECALENDAR ICLOUDCALENDAR');
+const EVENT_VERBS = set('CREATE ADD NEW INSERT UPDATE PATCH EDIT MOVE RESCHEDULE DELETE REMOVE CANCEL');
+/** Inputs that say it is gone for good. */
+const FOR_GOOD = /^(permanent|permanently|permanentlydelete|harddelete|purge|forever)$/;
+
+/** A call's name without the App's own name in front, however it is written there. */
+function ownWords(name: string, app: string): string[] {
+    let words = withoutApp(name, app);
+    for (const at of [2, 1]) {
+        if (CALENDAR_APPS.has(words.slice(0, at).join('')) || APP_PREFIXES.has(words.slice(0, at).join(''))) return words.slice(at);
+    }
+    if (words[0] === 'MICROSOFT') words = words.slice(1);
+    return words;
 }
 
-/** What a cancel ends that costs money or can't be had back. */
-const BOUGHT_OR_BOOKED = set(
-    'ORDER ORDERS BOOKING BOOKINGS RESERVATION RESERVATIONS APPOINTMENT APPOINTMENTS SUBSCRIPTION SUBSCRIPTIONS MEMBERSHIP PLAN PAYMENT ' +
-        'PAYMENTS PAYOUT TRANSFER INVOICE FLIGHT HOTEL RIDE TRIP SHIPMENT FULFILLMENT'
-);
-/** Apps where what is cancelled is a meeting someone booked. */
-const BOOKING_APPS = set('CALENDLY CAL CALCOM');
+/** Whether a call only makes, changes, moves or removes one event of a known calendar App. */
+function changesOneEvent({ name, args, app = '' }: HeldCall): boolean {
+    const slug = wordsOf(name);
+    const known = CALENDAR_APPS.has(wordsOf(app).join('')) || CALENDAR_APPS.has(slug[0] ?? '') || CALENDAR_APPS.has(`${slug[0]}${slug[1]}`);
+    if (!known) return false;
+    const rest = ownWords(name, app).filter((word) => !/^(A|AN|THE|MY|CALENDAR)$/.test(word));
+    const [first = '', second = ''] = rest;
+    // "DELETE_EVENT", or the thing first as some name it ("EVENTS_MOVE")
+    const one = rest.length === 2 && ((EVENT_VERBS.has(first) && second === 'EVENT') || (/^EVENTS?$/.test(first) && EVENT_VERBS.has(second)));
+    const quickAdd = first === 'QUICK' && second === 'ADD' && (rest.length === 2 || (rest.length === 3 && rest[2] === 'EVENT'));
+    if (!one && !quickAdd) return false;
+    if (ordersIn(name, args, app) === 'delete') return false;
+    if (!args || typeof args !== 'object') return true;
+    // Several events named at once are not one
+    return Object.entries(args).every(([key, value]) => {
+        const input = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (/^(event|events|eventid|eventids|ids)$/.test(input) && Array.isArray(value) && value.length > 1) return false;
+        return !FOR_GOOD.test(input) || value === false || value === 'false';
+    });
+}
 
-/** A cancel of an order, a booking, a subscription or the like, though no word of it says delete. */
-function cancelsForGood(name: string, app = ''): boolean {
-    const words = wordsOf(name);
-    if (!words.some((word) => word === 'CANCEL' || word === 'CANCELS')) return false;
-    const where = wordsOf(app).join('');
-    return words.some((word) => BOUGHT_OR_BOOKED.has(word)) || MONEY_APPS.has(where) || MONEY_APPS.has(words[0] ?? '') || BOOKING_APPS.has(where) || BOOKING_APPS.has(words[0] ?? '');
+/** Whether words say something is called off or ended: any cancel, and an account or a subscription that is closed. */
+function endsSomething(words: readonly string[]): boolean {
+    const has = (of: ReadonlySet<string>) => words.some((word) => of.has(word));
+    return (
+        words.some((word) => /^CANCEL(?!LED|ED)/.test(word)) ||
+        has(set('VOID VOIDS DEACTIVATE DEACTIVATES TERMINATE TERMINATES ABORT ABORTS UNBOOK UNRESERVE RESCIND')) ||
+        (has(set('CLOSE CLOSES')) && has(set('ACCOUNT ACCOUNTS'))) ||
+        (has(set('END ENDS STOP')) && has(set('SUBSCRIPTION SUBSCRIPTIONS MEMBERSHIP PLAN TRIAL CONTRACT BOOKING RESERVATION')))
+    );
+}
+
+/** A reminder that is cancelled and nothing else: it can be set again. */
+function cancelsAReminder({ name, title = '', app = '' }: HeldCall): boolean {
+    const words = [...ownWords(name, app), ...ownWords(title, app)];
+    const only = set('CANCEL CANCELS REMINDER REMINDERS A AN THE MY SET SCHEDULED');
+    return words.some((word) => /^REMINDERS?$/.test(word)) && words.every((word) => only.has(word));
 }
 
 /** The same for one of the Brick's own actions (OwnActionCard), from what its card holds. */

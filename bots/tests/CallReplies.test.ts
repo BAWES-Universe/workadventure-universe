@@ -5,6 +5,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { newJobCard, rememberNewJobCard } from '../ai/ComputerRequest';
 import { BotClient } from '../client/BotClient';
+import { BotManager } from '../server/BotManager';
+import { AvailabilityStatus } from '@workadventure/messages';
 import { CALL_ASK_KEY, rememberingAsks, SAID_WAIT_MS, sayingCallReplies } from '../server/CallReplies';
 import { DmReplyService, type DmPerson, type DmReply } from '../server/DmReplyService';
 import { callSpaceName, callSpokenOf } from '../../libs/shared-utils/src/Space/callSpaceName';
@@ -444,11 +446,33 @@ describe('a question asked out loud before an action', () => {
 });
 
 describe('a caller someone walked up to', () => {
-    const bot = (userIds: number[]) => {
+    const bot = (userIds: number[], availabilityStatus: AvailabilityStatus = AvailabilityStatus.ONLINE, connected = true) => {
         const client = Object.create(BotClient.prototype) as BotClient;
-        Object.assign(client, { config: { roomUrl: 'room-company' }, players: new Map([[7, { userId: 7, uuid: 'uuid-1' }]]), bubbles: new Map([[1, userIds]]) });
+        Object.assign(client, { connected, config: { roomUrl: 'room-company' }, players: new Map([[7, { userId: 7, uuid: 'uuid-1', availabilityStatus }]]), bubbles: new Map([[1, userIds]]) });
         return client;
     };
+    const manager = (...clients: BotClient[]) => {
+        const bots = Object.create(BotManager.prototype) as BotManager;
+        Object.assign(bots, { bots: new Map(clients.map((client, at) => [`b${at}`, { client }])) });
+        return bots;
+    };
+
+    it('counts as in company where no bot can see them', () => {
+        expect(manager().callerInCompany('uuid-1')).toBe(true);
+        expect(manager(bot([8, 9])).callerInCompany('uuid-2')).toBe(true);
+        // A bot that lost its connection holds what it saw before, which says nothing of now
+        expect(manager(bot([], AvailabilityStatus.ONLINE, false)).callerInCompany('uuid-1')).toBe(true);
+    });
+
+    it('is alone only where a bot sees them with nobody', () => {
+        expect(manager(bot([])).callerInCompany('uuid-1')).toBe(false);
+        expect(manager(bot([8, 9])).callerInCompany('uuid-1')).toBe(false);
+        expect(manager(bot([]), bot([7, 8])).callerInCompany('uuid-1')).toBe(true);
+    });
+
+    it.each([AvailabilityStatus.JITSI, AvailabilityStatus.BBB, AvailabilityStatus.LIVEKIT, AvailabilityStatus.SPEAKER, AvailabilityStatus.LISTENER])('counts a meeting or a stage as company (%s)', (status) => {
+        expect(manager(bot([], status)).callerInCompany('uuid-1')).toBe(true);
+    });
 
     it('is seen in company only when another person is in their bubble', () => {
         expect(bot([7, 8]).seesInCompany('uuid-1')).toBe(true);

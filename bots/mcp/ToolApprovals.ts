@@ -1886,6 +1886,7 @@ function gateCall(botId: string, toolName: string, entry: ToolServerEntry, perso
         voice: false,
         // A card that holds several actions of a ready-made App is judged again by each of them (game "Ask, Do, Ignore" for Bricks)
         ...(args !== undefined ? { args } : {}),
+        ...(entry.serverName ? { serverName: entry.serverName } : {}),
         ...(entry.readyMade && entry.serverName ? { appName: entry.serverName } : {}),
     };
 }

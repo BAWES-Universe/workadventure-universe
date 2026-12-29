@@ -158,9 +158,11 @@ describe('a cancel or removal that can be had back follows the App’s setting i
         expect(unwatchedTap({ ...step, name: 'CALENDLY_CANCEL_EVENT', title: 'Calendly', app: 'Calendly' })).toBe(true);
         expect(unwatchedTap({ ...step, name: 'STRIPE_CANCEL_SUBSCRIPTION', title: 'Stripe', app: 'Stripe' })).toBe(true);
     });
-    it('leaves a calendar event and a scheduled message alone', () => {
+    it('leaves a calendar event and a reminder alone, and asks for any other cancel', () => {
         expect(unwatchedTap({ ...step, name: 'GOOGLECALENDAR_DELETE_EVENT', title: 'Google Calendar', app: 'Google Calendar', destructive: true })).toBe(false);
-        expect(unwatchedTap({ ...step, name: 'SLACK_CANCEL_SCHEDULED_MESSAGE', title: 'Slack', app: 'Slack' })).toBe(false);
+        expect(unwatchedTap({ ...step, name: 'SLACK_CANCEL_REMINDER', title: 'Slack', app: 'Slack' })).toBe(false);
+        // A message cancelled before it goes is not on the list of what can surely be had back
+        expect(unwatchedTap({ ...step, name: 'SLACK_CANCEL_SCHEDULED_MESSAGE', title: 'Slack', app: 'Slack' })).toBe(true);
         expect(unwatchedTap({ ...step, name: 'GOOGLECALENDAR_DELETE_CALENDAR', title: 'Google Calendar', app: 'Google Calendar' })).toBe(true);
     });
 });

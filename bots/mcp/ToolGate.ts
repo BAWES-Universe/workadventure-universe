@@ -85,6 +85,8 @@ export interface GateCall {
     args?: unknown;
     /** The App's name, for the words of an App action's refusal ("Delete for good is off for Sam in Gmail."). */
     appName?: string;
+    /** The tool server's name, ready-made or not: whether it is a shop or holds money is read from it (SaidBack.ts). */
+    serverName?: string;
     /** The requester key the call itself runs with (a guest's `guest:` key included), when the caller knows it: Orbit's checks use the same. */
     runsAs?: string;
 }
@@ -121,6 +123,7 @@ const REPORT_EVERY_MS = 60_000;
 export const CANNOT_CHECK_TOOL_LINE = "I can't check that tool right now. Try again soon.";
 
 const nameOf = (call: GateCall) => call.toolTitle || call.toolName;
+const appOf = (call: GateCall) => call.appName || call.serverName || '';
 
 const refusal = (why: GateRefusal, line: string): GateDecision => ({ kind: 'refuse', why, line });
 
@@ -224,11 +227,11 @@ export class ToolGate {
         const refused = await this.missingPermission(call, heading);
         if (refused) return refused;
 
-        const saidBack = heading === 'looksUp' && !knownLookUp(call.toolName, call.args, call.toolTitle) ? { saidBack: true } : {};
+        const saidBack = heading === 'looksUp' && !knownLookUp(call.toolName, call.args, call.toolTitle, appOf(call)) ? { saidBack: true } : {};
         if (setting === 'asksFirst') {
             return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...saidBack };
         }
-        const fromSpeech = knownPlain(call.toolName, call.args, call.toolTitle) && ownerChoseRightAway(tool.setting, policy.settings[heading], heading, call.toolName);
+        const fromSpeech = knownPlain(call.toolName, call.args, call.toolTitle, appOf(call)) && ownerChoseRightAway(tool.setting, policy.settings[heading], heading, call.toolName);
         return { kind: 'run', heading, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...(fromSpeech ? { fromSpeech } : {}), ...saidBack };
     }
 
@@ -338,11 +341,11 @@ export class ToolGate {
         const fingerprint = call.fingerprint ?? '';
         const aloud =
             verdict.heading !== 'deletesOrSends' &&
-            knownPlain(part.slug, part.args, verdict.title) &&
+            knownPlain(part.slug, part.args, verdict.title, appOf(call)) &&
             (ownerChoseRightAway(verdict.own, policy.settings[verdict.heading], verdict.heading, part.slug) || hasWayBack(part.slug, part.args))
                 ? { fromSpeech: true }
                 : {};
-        const saidBack = verdict.heading === 'looksUp' && !knownLookUp(part.slug, part.args, verdict.title) ? { saidBack: true } : {};
+        const saidBack = verdict.heading === 'looksUp' && !knownLookUp(part.slug, part.args, verdict.title, appOf(call)) ? { saidBack: true } : {};
         if (verdict.setting === 'asksFirst') return judged({ kind: 'ask', heading: verdict.heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint, ...aloud, ...saidBack });
         return judged({ kind: 'run', heading: verdict.heading, policyRevision: policy.policyRevision, ...(fingerprint ? { fingerprint } : {}), ...aloud, ...saidBack });
     }

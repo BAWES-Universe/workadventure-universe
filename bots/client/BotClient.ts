@@ -110,6 +110,15 @@ const CALL_ONLY_SPACE_USER_PREFIX = 'call_';
 
 /** A view wide enough for any map: the whole room. */
 const WHOLE_ROOM_RADIUS = 100_000;
+/** Statuses of a person who is in a meeting or on a stage: others may hear what they say. */
+const IN_A_MEETING: ReadonlySet<number> = new Set([
+    AvailabilityStatus.JITSI,
+    AvailabilityStatus.BBB,
+    AvailabilityStatus.SPEAKER,
+    AvailabilityStatus.LIVEKIT,
+    AvailabilityStatus.LISTENER,
+]);
+
 /** How many streamed replies are read at once at most (a reply that is cut off or replaced never sends its last piece). */
 const MAX_STREAM_HIDERS = 64;
 
@@ -3106,12 +3115,22 @@ export class BotClient {
         return undefined;
     }
 
-    /** Whether this bot sees the person with this uuid in a bubble with another person: false also when it cannot see them. */
+    /**
+     * Whether this bot sees the person with this uuid with others: in a bubble with another person, or in a meeting or on a
+     * stage, where who else is there is not known. False also when it cannot see them.
+     */
     seesInCompany(uuid: string): boolean {
         const bots = BotClient.botUserIdsByRoom.get(this.config.roomUrl);
         return [...this.players.values()].some(
-            (player) => player.uuid === uuid && this.getBubbleUserIds(player.userId)?.some((id) => id !== player.userId && !bots?.has(id)) === true
+            (player) =>
+                player.uuid === uuid &&
+                (IN_A_MEETING.has(player.availabilityStatus) || this.getBubbleUserIds(player.userId)?.some((id) => id !== player.userId && !bots?.has(id)) === true)
         );
+    }
+
+    /** Whether this bot sees the person with this uuid now, and nobody with them. */
+    seesAlone(uuid: string): boolean {
+        return this.connected && [...this.players.values()].some((player) => player.uuid === uuid) && !this.seesInCompany(uuid);
     }
 
     /**

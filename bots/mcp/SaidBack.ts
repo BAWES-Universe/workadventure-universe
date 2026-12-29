@@ -8,13 +8,21 @@
 import { isBatchTool, nameRule } from './AppActions';
 import { batchCalls } from './AppBatch';
 
-/** The words of a name (GMAIL_SEND_EMAIL, place_order, createOrder), in capitals. */
+/**
+ * The words of a name (GMAIL_SEND_EMAIL, place_order, createOrder), in capitals. "Check out" and "check in" are one word each:
+ * they are things done, so no list takes their "check" for only looking.
+ */
 export const wordsOf = (text: string): string[] =>
     text
         .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
         .toUpperCase()
         .split(/[^A-Z0-9]+/)
-        .filter(Boolean);
+        .filter(Boolean)
+        .reduce<string[]>((words, word) => {
+            if (/^(OUT|IN)S?$/.test(word) && /^CHECK(S|ING)?$/.test(words[words.length - 1] ?? '')) words[words.length - 1] = `CHECK${word}`;
+            else words.push(word);
+            return words;
+        }, []);
 
 const set = (words: string): ReadonlySet<string> => new Set(words.split(' '));
 const has = (words: readonly string[], of: ReadonlySet<string>) => words.some((word) => of.has(word));
@@ -255,25 +263,70 @@ function makesPaidMedia(words: readonly string[]): boolean {
 /** Words that say something is taken away, undone or ended. */
 const DELETES = set(
     'DELETE DELETES DEL REMOVE REMOVES RM RMDIR TRASH CLEAR CLEARS PURGE PURGES WIPE WIPES ERASE ERASES DESTROY DESTROYS DROP DROPS ' +
-        'EMPTY TRUNCATE RESET RESETS TERMINATE TERMINATES REVOKE REVOKES UNSUBSCRIBE CANCEL CANCELS'
+        'EMPTY TRUNCATE RESET RESETS TERMINATE TERMINATES REVOKE REVOKES UNSUBSCRIBE CANCEL CANCELS RECYCLE RECYCLES'
 );
 /** The same inside one run-together word (deletecard, purgequeue). The exceptions are other words: swipe, preset, dropbox, Clearbit. */
 const DELETES_INSIDE =
     /DELETE|REMOVE|PURGE|DESTROY|TRASH|TRUNCATE|TERMINATE|REVOKE|UNSUBSCRIBE|ERASE|CANCEL|(?<!S)WIPE|CLEAR(?!BIT|ANCE|ANCING|LY|VIEW|SCOPE|WATER|WAY|IF|INGHOUSE)|^DROP(?!BOX|DOWN|LET|SHIP|SHOT|OFF|IN|CONTACT)|(?<!P)RESET|EMPTY(TRASH|FOLDER|BIN|BUCKET|CART|ALL)/;
 /** Inputs that, when set, delete. */
-const DELETE_FLAGS = set('trashed deleted istrashed isdeleted trash delete remove purge erase destroy wipe clear clearall permanent permanentlydelete harddelete movetotrash intrash isintrash totrash movetobin');
-const TRASH_PLACE = /^(\[gmail\]\/)?(trash|spam|junk( ?e-?mail)?|deleted ?items?|bin)$/i;
-const DELETED_STATE = /^(deleted|trash|trashed|cancell?ed|removed)$/i;
+const DELETE_FLAGS = set(
+    'trashed deleted istrashed isdeleted trash delete remove purge erase destroy wipe clear clearall permanent permanentlydelete harddelete movetotrash intrash isintrash totrash movetobin ' +
+        'recycle recycled movetorecyclebin torecyclebin'
+);
+const TRASH_PLACE = /^(\[g(oogle ?)?mail\]\/)?(inbox\.)?(the )?(spam|junk( ?e-?mail)?|bin|deleted|البريد (المزعج|العشوائي|غير الهام))$/i;
+/** Names that are only ever a bin, so one anywhere in a path says it ("/home/sam/.Trash/a.txt"). */
+const BIN_NAME =
+    /^(\[g(oogle ?)?mail\]\/)?(inbox\.)?(the )?(\$?recycle[ ._-]?bin|recycle|recycled|(recycling|rubbish|waste|trash|garbage|dust)[ _-]?(bin|can|folder|basket)|waste[ _-]?paper[ _-]?basket|\.?trash(es)?|rubbish|recently[ _-]?deleted|deleted[ _-]?(items?|files?|messages?|mail|e?mails?)|corbeille|papelera|papierkorb|(سل[ةه] )?(ال)?(مهملات|محذوفات|نفايات|قمام[ةه])|(ال)?(عناصر|رسايل|رسائل|ملفات) ?(ال)?محذوف[ةه]|المحذوف[ةه]?)$/i;
+
+/** Whether an input's value names the bin, as a folder or label, or somewhere along a path. Accents and vowel marks are dropped. */
+function namesTheBin(value: string): boolean {
+    const plain = value.normalize('NFKD').replace(/[\u0300-\u036f\u0640\u064b-\u065f]/g, '').trim();
+    const whole = plain.replace(/^[\\/]+|[\\/]+$/g, '');
+    return TRASH_PLACE.test(whole) || BIN_NAME.test(whole) || whole.split(/[\\/]+/).some((part) => BIN_NAME.test(part.trim()));
+}
+const DELETED_STATE = /^(deleted|trash|trashed|cancell?ed|removed|recycled|binned)$/i;
 /** Inputs that carry a statement for a database. */
 const STATEMENT_INPUTS = set('sql query statement command script code');
 const STATEMENT_DELETES = /\bdelete\s+from\b|\bdrop\s+(table|database|schema|view|index|column|constraint|trigger|function|procedure|type|role|user)\b|\btruncate\b/i;
 
 /* ------------------------------------ orders inside the inputs ------------------------------------ */
 
-/** Shops and booking Apps: what is "submitted" there is an order. */
+/** Shops, ride Apps and booking Apps: what is made or "submitted" there is an order. */
 const SHOPS = set(
-    'INSTACART DOORDASH UBEREATS UBER TALABAT DELIVEROO CAREEM GLOVO GRUBHUB AMAZON SHOPIFY WOOCOMMERCE EBAY NOON OPENTABLE RESY AIRBNB EXPEDIA TICKETMASTER'
+    'INSTACART DOORDASH UBEREATS UBER TALABAT DELIVEROO CAREEM GLOVO GRUBHUB AMAZON SHOPIFY WOOCOMMERCE EBAY NOON OPENTABLE RESY AIRBNB EXPEDIA TICKETMASTER ' +
+        'LYFT BOLT INDRIVE GETT CABIFY TASKRABBIT THUMBTACK FIVERR UPWORK POSTMATES SEAMLESS JUSTEAT FOODPANDA SWIGGY ZOMATO HUNGERSTATION JAHEZ KEETA MRSOOL GOPUFF CHOWNOW ' +
+        'ETSY ALIEXPRESS ALIBABA WALMART COSTCO BESTBUY NAMSHI OUNASS SHEIN TEMU BOOKINGCOM AGODA KAYAK SKYSCANNER VIATOR KLOOK HOTELSCOM MARRIOTT HILTON SEVENROOMS ' +
+        'STUBHUB SEATGEEK VIVIDSEATS FANDANGO TRAINLINE FLIXBUS FLYNAS FLYADEAL'
 );
+/** Words of an App's own name that say it is one of those. Read in the App's name only: in a tool's name they are ordinary words. */
+const SHOP_APP_WORDS = set(
+    'SHOP SHOPPING STORE MARKETPLACE TAXI TAXIS CAB CABS RIDE RIDES GRAB TARGET GROCERY GROCERIES PHARMACY FOOD DELIVERY FLIGHT FLIGHTS AIRLINE AIRLINES AIRWAYS HOTEL HOTELS ' +
+        'TICKETS TICKETING BOOKING BOOKINGS RESERVATIONS'
+);
+/** Apps that hold or move money: there, only a look-up is harmless. */
+export const MONEY_APPS = set(
+    'STRIPE PAYPAL SQUARE RAZORPAY ADYEN BREX RAMP WISE COINBASE PLAID VENMO BINANCE QUICKBOOKS XERO CASHAPP ZELLE REVOLUT MONZO N26 PAYONEER SKRILL NETELLER TRANSFERWISE ' +
+        'WESTERNUNION MONEYGRAM REMITLY APPLEPAY GOOGLEPAY GPAY SAMSUNGPAY STCPAY BENEFITPAY KNET MYFATOORAH TAPPAYMENTS UPAYMENTS HESABE PAYTABS HYPERPAY FAWRY TABBY TAMARA ' +
+        'KLARNA AFTERPAY AFFIRM BRAINTREE MOLLIE PADDLE CHARGEBEE PAYSTACK FLUTTERWAVE LEMONSQUEEZY GOCARDLESS DWOLLA SPLITWISE ROBINHOOD KRAKEN METAMASK ALIPAY WECHATPAY ' +
+        'MPESA PAYTM PHONEPE PAYPAY MERCADOPAGO BANK WALLET'
+);
+const MONEY_APP_WORDS = set('CASH PAY PAYMENT PAYMENTS BANK BANKING WALLET MONEY CRYPTO');
+
+/** The names an App goes by: the whole of its name, each word of it, and each two words of it run together. */
+function namesOfApp(app: string): string[] {
+    const own = wordsOf(app);
+    return [own.join(''), ...own, ...own.slice(1).map((word, at) => `${own[at]}${word}`)];
+}
+
+/** Whether a call goes to an App of a list, by the App's name or by what opens the tool's name ("UBER_EATS_…"). */
+function goesTo(name: string, app: string, apps: ReadonlySet<string>, appWords: ReadonlySet<string>): boolean {
+    const [first = '', second = ''] = wordsOf(name);
+    const own = namesOfApp(app);
+    return has(own, apps) || has(own, appWords) || apps.has(first) || apps.has(`${first}${second}`);
+}
+
+export const atShop = (name: string, app = ''): boolean => goesTo(name, app, SHOPS, SHOP_APP_WORDS);
+export const atMoneyApp = (name: string, app = ''): boolean => goesTo(name, app, MONEY_APPS, MONEY_APP_WORDS);
 /** Words before the verb in an input's name that only say how: "should_delete", "permanently_remove". */
 const ORDER_HOW = set('SHOULD DO ALSO FORCE HARD SOFT PERMANENTLY PERMANENT CONFIRM AUTO INSTANT BULK BATCH AND THEN');
 const DELETE_ORDERS = set('DELETE REMOVE PURGE ERASE DESTROY WIPE TRASH TRUNCATE CLEAR EMPTY DROP');
@@ -359,7 +412,7 @@ function onlyReads(name: string): boolean {
  * the code can't tell what. `app`: the App it goes through.
  */
 export function ordersIn(name: string, args: unknown, app = ''): Order | null {
-    const shop = SHOPS.has(wordsOf(app).join('')) || SHOPS.has(wordsOf(name)[0] ?? '');
+    const shop = atShop(name, app);
     const reads = onlyReads(name);
     const found = new Set(orderInputs(args).map(([written, value]) => orderByName(written, value, shop, reads) ?? (reads ? null : orderByValue(written, value))));
     return found.has('delete') ? 'delete' : found.has('pay') ? 'pay' : found.has('confirm') ? 'confirm' : null;
@@ -372,6 +425,8 @@ function deletesByWords(words: readonly string[]): boolean {
         // "Create an empty sheet" and "create a drop down" take nothing away
         if (makes && word === 'EMPTY') return false;
         if (word === 'DROP' && ['DOWN', 'OFF', 'SHIP'].includes(words[at + 1] ?? '')) return false;
+        // "Move to bin" says trash in other words
+        if (word === 'BIN' && ['TO', 'INTO'].includes(words[at - 1] === 'THE' ? (words[at - 2] ?? '') : (words[at - 1] ?? ''))) return true;
         return DELETES.has(word) || DELETES_INSIDE.test(word);
     });
 }
@@ -379,7 +434,7 @@ function deletesByWords(words: readonly string[]): boolean {
 /** Whether the inputs say so: a trashed flag, the Trash label, a deleted state, a DELETE or DROP statement, or a delete, spend or send operation (`acts` false: deleting alone). */
 function inputsDeleteOrAct(name: string, args: unknown, acts = true): boolean {
     const sql = /SQL/i.test(name);
-    const moves = wordsOf(name).includes('MOVE');
+    const moves = has(wordsOf(name), set('MOVE MOVES RENAME RELOCATE'));
     const order = ordersIn(name, args);
     if (order === 'delete' || (acts && order)) return true;
     return inputsOf(args).some(([key, value]) => {
@@ -393,7 +448,7 @@ function inputsDeleteOrAct(name: string, args: unknown, acts = true): boolean {
         const place = /label|folder|mailbox|destination|parent/.test(key) || (moves && /^(to|toid|into|target|targetid|targetpath|dest|destid|location|path|newpath|newlocation)$/.test(key));
         // Several labels may be written in one string ("TRASH,UNREAD")
         const places = key.includes('label') ? [value, ...value.split(/[,;\s]+/)] : [value];
-        if (place && !key.startsWith('remove') && places.some((one) => TRASH_PLACE.test(one.trim().replace(/^\/+|\/+$/g, '')))) return true;
+        if (place && !key.startsWith('remove') && places.some(namesTheBin)) return true;
         if (!VERB_INPUTS.has(key)) return false;
         const words = wordsOf(value);
         // "list_orders" reads; what it names is not what it does
@@ -404,11 +459,99 @@ function inputsDeleteOrAct(name: string, args: unknown, acts = true): boolean {
 /* ------------------------------------ for TapOnly.ts ------------------------------------ */
 
 /** Inputs that hold an amount of money, beside MONEY_INPUTS. */
-const MONEY_NAMED = /amount|price|^(total|totalcost|grandtotal|cost|tip|fee|credits?|currencycode)$/;
+const MONEY_NAMED = /amount|price|^(total|totalcost|grandtotal|cost|tip|fee|credits?|currencycode|sum|sumtotal|totalsum|amt)$/;
 
 /** Whether any input, however deep, is named as money. */
 export const namesMoney = (args: unknown): boolean =>
     inputsOf(args).some(([key, value]) => (MONEY_INPUTS.has(key) || MONEY_NAMED.test(key)) && !saysNothing(value) && !saysNo(value));
+
+/** Currencies by their codes. "TRY" and "MAD" are words too, so those two count only in capitals. */
+const CURRENCY_CODE =
+    'KWD|USD|EUR|GBP|SAR|AED|QAR|BHD|OMR|EGP|INR|JOD|LBP|IQD|PKR|CHF|CAD|AUD|JPY|CNY|HKD|SGD|NZD|SEK|NOK|DKK|ZAR|NGN|KES|GHS|BRL|MXN|ARS|CLP|COP|RUB|UAH|PLN|CZK|HUF|RON|ILS|THB|MYR|IDR|PHP|VND|KRW|TWD|BDT|LKR|NPR|TND|DZD|LYD|SDG|SYP|YER|BTC|ETH|USDT|USDC';
+const ONLY_A_CODE = new RegExp(`^(${CURRENCY_CODE}|TRY|MAD)$`);
+const A_CODE_IN_ANY_CASE = new RegExp(`^(${CURRENCY_CODE}|TRY|MAD|KD)$`, 'i');
+/** A currency as it is written beside a number: a code, a sign or its name. */
+const CURRENCY = `(?:${CURRENCY_CODE}|KD|K\\.D\\.?|DINARS?|DOLLARS?|EUROS?|POUNDS?|RIYALS?|DIRHAMS?|RUPEES?|FILS|BUCKS|BITCOINS?|[$€£¥₹₽₩₺₫₪﷼]|(?:ال)?(?:دينار|دنانير|ريال|ريالات|درهم|دراهم|دولار|دولارات|يورو|جنيه|فلس)|د\\.?\\s?ك\\.?)`;
+const NUMBER = '\\p{Nd}+(?:[.,٫٬]\\p{Nd}+)*';
+/** Whose money it is, as it is sometimes said between the number and the currency. */
+const WHOSE = '(?:(?:KUWAITI|SAUDI|US|BAHRAINI|QATARI|OMANI|EGYPTIAN|JORDANIAN|EMIRATI|BRITISH|CANADIAN|AUSTRALIAN)\\s+)?';
+/** A currency before or after a number, and not a part of a longer word or an id ("a1-aed4-…"). */
+const amountWith = (currency: string): string =>
+    `(?:(?<![\\p{L}\\p{N}_-])${currency}\\s?${NUMBER}(?![\\p{L}\\p{N}_-])|(?<![\\p{L}_])${NUMBER}\\s?${WHOSE}${currency}(?![\\p{L}\\p{N}_]))`;
+const AN_AMOUNT_WITH_A_CURRENCY = new RegExp(amountWith(CURRENCY), 'iu');
+const CAPITALS_ONLY_AMOUNT = new RegExp(amountWith('(?:TRY|MAD)'), 'u');
+/** An input named after a currency ("kwd", "total_usd", "fils") holds that money. */
+const NAMES_A_CURRENCY = new RegExp(`^(${CURRENCY_CODE}|KD|DINARS?|DOLLARS?|EUROS?|RIYALS?|DIRHAMS?|FILS)$`);
+/** Inputs that hold what a person writes to someone or about something: a price mentioned there is only said, not paid. */
+const WRITTEN_WORDS = /(text|body|message|content|caption|comment|subject|title|name|summary|description|note|notes|prompt|query|instructions|reason|details|commentary|markdown|html)$|^(q|msg|reply)$/;
+/** Units that are surely not money, beside a "value". */
+const NOT_MONEY_UNIT = /^(°?[cfk]|celsius|fahrenheit|percent|%|kg|g|lbs?|km|m|mi|cm|mm|ft|in|l|ml|oz|km\/h|mph|px|pt|em|ms|s|sec|seconds?|min|mins|minutes?|h|hr|hours?|days?|weeks?|months?|years?|degrees?|level|steps?|times|count|pieces?|items?|reps?|sets?|k?cal|calories|cups?|glasses|tbsp|tsp|[kmg]b)$/i;
+const isANumber = (value: unknown): boolean => typeof value === 'number' || (typeof value === 'string' && /^\s*\p{Nd}+([.,٫٬]\p{Nd}+)*\s*$/u.test(value));
+
+/** A short value that reads as an amount of money ("50 KWD", "$5"). A longer one is a sentence, which only mentions it. */
+const readsAsMoney = (value: unknown): boolean => {
+    if (typeof value !== 'string') return false;
+    const text = value.trim();
+    return text.length <= 40 && text.split(/\s+/).length <= 5 && (AN_AMOUNT_WITH_A_CURRENCY.test(text) || CAPITALS_ONLY_AMOUNT.test(text));
+};
+
+/** Whether these inputs, or any inside them, give money under a name that says nothing of it. */
+function moneyInside(value: unknown, key = '', depth = 0): boolean {
+    if (depth > MAX_DEPTH) return false;
+    if (typeof value === 'string') {
+        if (/^\s*[[{]/.test(value)) {
+            try {
+                return moneyInside(JSON.parse(value), key, depth + 1);
+            } catch {
+                // Words that start like data
+            }
+        }
+        // An id or an address is read by nobody as money
+        return !WRITTEN_WORDS.test(key) && !/(ids?|url|uri|path)$/.test(key) && readsAsMoney(value);
+    }
+    if (!value || typeof value !== 'object') return false;
+    if (Array.isArray(value)) return value.some((item) => moneyInside(item, key, depth + 1));
+    if (Object.entries(value).some(([name, inner]) => isANumber(inner) && !saysNo(inner) && wordsOf(name).some((word) => NAMES_A_CURRENCY.test(word)))) return true;
+    const entries = Object.entries(value).map(([name, inner]) => [name.toLowerCase().replace(/[^a-z0-9]/g, ''), inner] as const);
+    const beside = entries.some(([, inner]) => isANumber(inner));
+    const unit = entries.find(([name]) => /^(unit|units)$/.test(name))?.[1];
+    return entries.some(([name, inner]) => {
+        if (typeof inner === 'string' && !WRITTEN_WORDS.test(name)) {
+            const code = inner.trim();
+            // A unit that is a currency, or a currency's code beside a number
+            if (/^(unit|units|ccy|curr)$/.test(name) && (A_CODE_IN_ANY_CASE.test(code) || readsAsMoney(`1 ${code}`))) return true;
+            if (beside && (ONLY_A_CODE.test(code) || (/code|currency|iso/.test(name) && A_CODE_IN_ANY_CASE.test(code)))) return true;
+        }
+        if (name === 'value' && isANumber(inner) && typeof unit === 'string' && !saysNothing(unit) && !NOT_MONEY_UNIT.test(unit.trim())) return true;
+        return moneyInside(inner, name, depth + 1);
+    });
+}
+
+/* ------------------------------------ records ------------------------------------ */
+
+/** Apps that keep records: a price or a total written in one is what is noted down, and no money moves. */
+const RECORD_APPS = set('AIRTABLE NOTION GOOGLESHEETS EXCEL MONDAY CLICKUP CODA SMARTSHEET HUBSPOT SALESFORCE PIPEDRIVE ZOHO');
+const RECORDS = set('RECORD RECORDS ROW ROWS PAGE PAGES DEAL DEALS LEAD LEADS CONTACT CONTACTS ENTRY ENTRIES');
+const KEEPING = set('CREATE ADD APPEND INSERT UPDATE UPSERT EDIT PATCH');
+/** The inputs that hold a record's own fields. */
+const RECORD_DATA = set('fields properties values cells record records rows');
+
+/** Whether a call makes or changes something in an App that keeps records, and spends nothing by its name or title. */
+const keepsRecords = (name: string, title: string, app: string): boolean =>
+    (RECORD_APPS.has(wordsOf(app).join('')) || RECORD_APPS.has(wordsOf(name)[0] ?? '')) && has([...wordsOf(name), ...wordsOf(title)], KEEPING) && spendKind(name, title) === null;
+
+const withoutRecordData = (args: unknown): unknown =>
+    !args || typeof args !== 'object' || Array.isArray(args) ? args : Object.fromEntries(Object.entries(args).filter(([key]) => !RECORD_DATA.has(key.toLowerCase())));
+
+/** A record's inputs without the record's own fields, for the money checks: only for making or changing one in such an App. */
+export const besideItsFields = (name: string, args: unknown, title: string, app: string): unknown =>
+    keepsRecords(name, title, app) && has([...wordsOf(name), ...wordsOf(title)], RECORDS) ? withoutRecordData(args) : args;
+
+/**
+ * Whether an input gives an amount of money though its name says nothing of money ({value:"50 KWD"}, {unit:"KWD"}). What a
+ * person writes to someone is not read for it, nor is what is noted down in a record.
+ */
+export const holdsAnAmount = (name: string, args: unknown, title = '', app = ''): boolean => moneyInside(keepsRecords(name, title, app) ? withoutRecordData(args) : args);
 
 /** Whether any input says what to run: an operation, an HTTP method, a command or a statement. The name alone then says too little. */
 export const namesAnOperation = (args: unknown): boolean =>
@@ -430,7 +573,7 @@ const LISTED = set(
         'INVOICES ORDERS PAYOUTS PURCHASES SUBSCRIPTIONS BOOKINGS REFUNDS TRANSFERS TRANSACTIONS CALLS FOLLOWERS WATCHERS WEBHOOKS WORKFLOWS ALERTS ROLES INSTANCES DELIVERIES'
 );
 /** What it does, as a verb: these win over a word further on that says reading ("PAY_AND_GET_RECEIPT"). */
-const ACT_VERBS = set('SEND DELETE REMOVE PAY BUY PURCHASE CHARGE BOOK PLACE SUBMIT REFUND TRANSFER WITHDRAW DONATE SUBSCRIBE PUBLISH POST CANCEL SHARE INVITE REPLY FORWARD ENRICH PURGE WIPE ERASE DESTROY DROP TRUNCATE TERMINATE REVOKE SELL SELLS REMIT REMITS RESTART RESTARTS REBOOT REBOOTS SHUTDOWN');
+const ACT_VERBS = set('SEND DELETE REMOVE PAY BUY PURCHASE CHARGE BOOK PLACE SUBMIT REFUND TRANSFER WITHDRAW DONATE SUBSCRIBE PUBLISH POST CANCEL SHARE INVITE REPLY FORWARD ENRICH PURGE WIPE ERASE DESTROY DROP TRUNCATE TERMINATE REVOKE SELL SELLS REMIT REMITS RESTART RESTARTS REBOOT REBOOTS SHUTDOWN CHECKOUT CHECKIN');
 
 /** Whether words with no read verb among them say the call sends, spends or deletes. */
 const actsByWords = (words: readonly string[]): boolean => {
@@ -720,6 +863,14 @@ function onlyMarksRead(name: string, args: unknown): boolean {
     return inputs.some(([key]) => key === 'isread') && inputs.every(([key]) => READ_MARK_INPUTS.has(key));
 }
 
+/**
+ * Whether a name or title says a request is made ("create_request", "new request"): at a ride or a task App that is an order. A
+ * pull request and asking for money are not one.
+ */
+export const makesARequest = (words: readonly string[]): boolean =>
+    has(words, set('CREATE NEW MAKE ADD SUBMIT')) &&
+    words.some((word, at) => /^REQUESTS?$/.test(word) && !/^(PULL|MONEY|PAYMENT)$/.test(words[at - 1] ?? '') && !/^(MONEY|PAYMENT)$/.test(words[at + 1] ?? ''));
+
 /** Whether this call is said back and needs a yes when asked for aloud. A batch is when any of its actions is. */
 export function alwaysSaidBack(name: string, args?: unknown, title = ''): boolean {
     // What can't be read whole could hold anything
@@ -934,11 +1085,18 @@ function riskyInput(name: string, args: unknown): boolean {
     });
 }
 
-/** Whether a call that makes or changes something is known to be plain. A batch is when each of its actions is. */
-export function knownPlain(name: string, args?: unknown, title = ''): boolean {
+/**
+ * Whether a call that makes or changes something is known to be plain. A batch is when each of its actions is. `app`: the App it
+ * goes through.
+ */
+export function knownPlain(name: string, args?: unknown, title = '', app = ''): boolean {
     const calls = batchCalls(args);
-    if (calls) return calls.every((call) => knownPlain(call.slug, call.args));
+    if (calls) return calls.every((call) => knownPlain(call.slug, call.args, '', app));
     if (isBatchTool(name) || tooBigToRead(args)) return false;
+    // At a shop, a ride or a booking App, or one that holds money, nothing that is made or changed is plain
+    if (atShop(name, app) || atMoneyApp(name, app) || has(namesOfApp(app), NEVER_PLAIN_APPS)) return false;
+    if (makesARequest([...wordsOf(name), ...wordsOf(title)])) return false;
+    if (namesMoney(besideItsFields(name, args, title, app)) || holdsAnAmount(name, args, title, app)) return false;
     if (lightSwitch(name, args) || onlyMarksRead(name, args)) return true;
     const spread = apart(name);
     if (alwaysSaidBack(name, args, title) || alwaysSaidBack(spread, args, title)) return false;
@@ -990,16 +1148,35 @@ function runsAReading(words: readonly string[], args: unknown): boolean {
     return has(words, set('QUERY SQL')) && statements.length > 0 && statements.every(plainSelect);
 }
 
+const readsAt = (words: readonly string[]): number => words.findIndex((word) => READS.has(word) || READS_TOO.has(word) || READS_AT_THE_START.test(word));
+
+/** Words of doing something, for an App where only a look-up is harmless. */
+const DOING: ReadonlySet<string> = new Set([...PLAIN_VERBS, ...ACT_VERBS, ...ALSO_DOES, 'NEW', 'CONFIRM', 'RESERVE', 'SCHEDULE', 'REQUEST', 'HAIL', 'REBOOK']);
+
+/** Whether a tool's name says it does something, before any word of reading in it. */
+function namedAsDoing(name: string, app: string): boolean {
+    const words = placeless(withoutApp(name, app));
+    const read = readsAt(words);
+    // "LIST_ADD_ITEM" adds to a list: the list is no reading there
+    if (words[read] === 'LIST' && words.slice(read + 1).some((word) => /^(ADD|CREATE|NEW|INSERT|UPDATE)$/.test(word))) return true;
+    return words.slice(0, read < 0 ? words.length : read).some((word, at) => DOING.has(word) && !(at === words.length - 1 && LISTED.has(word)));
+}
+
+/** Whether a tool's name says it reads ("GET_…", "SEARCH_…"). */
+export const namedAsReading = (name: string): boolean => readsAt(placeless(wordsOf(name))) >= 0;
+
 /**
  * Whether a look-up (a tool filed under "Looks things up") may run from speech: it does, unless a word in its name, an HTTP
  * method or a statement among its inputs says it writes, sends or runs something. A batch is when each of its actions is.
+ * `app`: the App it goes through. At a shop or a money App, no name that says something is done is a look-up.
  */
-export function knownLookUp(name: string, args?: unknown, title = ''): boolean {
+export function knownLookUp(name: string, args?: unknown, title = '', app = ''): boolean {
     const calls = batchCalls(args);
-    if (calls) return calls.every((call) => knownLookUp(call.slug, call.args));
-    if (isBatchTool(name) || tooBigToRead(args) || lookUpActs(name, args, title) || ordersIn(name, args)) return false;
+    if (calls) return calls.every((call) => knownLookUp(call.slug, call.args, '', app));
+    if (isBatchTool(name) || tooBigToRead(args) || lookUpActs(name, args, title) || ordersIn(name, args, app)) return false;
+    if ((!namedAsReading(name) && makesARequest(wordsOf(name))) || ((atShop(name, app) || atMoneyApp(name, app)) && namedAsDoing(name, app))) return false;
     const words = placeless(wordsOf(name));
-    const read = words.findIndex((word) => READS.has(word) || READS_TOO.has(word) || READS_AT_THE_START.test(word));
+    const read = readsAt(words);
     const about = ABOUT.has(words[words.length - 1] ?? '') || looksAt(words);
     // "run_query" runs what it is given, though "query" reads: it passes only when what it is given only reads
     if (has(read < 0 ? words : words.slice(0, read), LOOK_UP_RUNNERS) && !looksAt(words) && !runsAReading(words, args)) return false;

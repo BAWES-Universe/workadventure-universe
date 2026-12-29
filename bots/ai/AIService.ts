@@ -1069,6 +1069,7 @@ export class AIService {
             ...(flaggedDestructive(entry, toolName) ? { destructive: true } : {}),
             // A ready-made App's batch call is judged by each action inside it (game "Ask, Do, Ignore" for Bricks)
             ...(args !== undefined ? { args } : {}),
+            ...(entry.serverName ? { serverName: entry.serverName } : {}),
             ...(entry.readyMade && entry.serverName ? { appName: entry.serverName } : {}),
         };
     }

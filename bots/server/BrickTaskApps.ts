@@ -158,6 +158,7 @@ export class TaskApps {
             // What the call asks for, where it changes the verdict: a batch's actions, reconnecting an App
             ...(args !== undefined ? { args } : {}),
             ...(entry.title ? { toolTitle: entry.title } : {}),
+            ...(entry.serverName ? { serverName: entry.serverName } : {}),
             serverId: entry.serverId,
             ...(entry.fingerprint ? { fingerprint: entry.fingerprint } : {}),
             // The owner, whose Brick it is: a run is theirs, never a visitor's
