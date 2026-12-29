@@ -5,6 +5,8 @@ services:
       dockerfile: bots/Dockerfile
     command: npm run dev
     working_dir: /usr/src/app/bots
+    # Stopping waits up to 8 s for chat replies and 5 s more for a last memory save; Docker's default of 10 s is too short
+    stop_grace_period: 30s
     volumes:
       - .:/usr/src/app
     environment:
@@ -19,6 +21,7 @@ services:
       ADMIN_URL: ${ADMIN_URL:-}
       ADMIN_API_TOKEN: ${ADMIN_API_TOKEN}
       BOT_SERVICE_TOKEN: ${BOT_SERVICE_TOKEN}
+      BOT_TEST_TOKEN: ${BOT_TEST_TOKEN:-}
       BOT_ARTIFACTS_ENABLED: ${BOT_ARTIFACTS_ENABLED:-false}
       UPLOADER_URL: ${UPLOADER_URL:-http://uploader:8080}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY}
