@@ -226,6 +226,8 @@ describe('a tool the model calls on words said out loud', () => {
             ['take_payments_on_page', { artifact: 'a', app: 'x', amount: '1', currency: 'KWD' }],
             // Deleting what is remembered has no card and cannot be undone
             ['forget_memory', { about: 'my birthday' }],
+            // How much the Brick says is saved at once, its Undo only afterwards
+            ['set_how_much_to_say', { length: 'short' }],
         ] as const) {
             expect(await t.call(name, args)).toEqual({ success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE });
         }

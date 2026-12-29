@@ -218,6 +218,8 @@ export interface SystemPromptParts {
     endFollowUp?: boolean;
     /** Only a voice bot, where a reply can be read to this person: it can be asked to read one in full. */
     speaking?: boolean;
+    /** How much the Brick says, as words to the model (ai/answerLength.ts). The same for every message of that Brick. */
+    answerRule?: string;
 }
 
 /**
@@ -355,6 +357,7 @@ export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystem
         systemPrompt += HUMAN_LIKE_RULES;
         systemPrompt += naturalConversationRules(channel, channel === 'dm' && noRoom === true);
     }
+    if (parts.answerRule) systemPrompt += parts.answerRule;
     const cacheEnds = [systemPrompt.length];
 
     if (mapContextInfo) {

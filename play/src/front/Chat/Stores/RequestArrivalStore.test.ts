@@ -20,7 +20,7 @@ function request(name: string, at: string): FriendRequest {
 }
 
 function ready(incoming: FriendRequest[]): FriendsState {
-    return { status: "ready", list: { friends: [], incoming, outgoing: [], blocked: [] } };
+    return { status: "ready", list: { friends: [], incoming, outgoing: [], blocked: [], requestBlocked: [] } };
 }
 
 describe("requestArrival", () => {

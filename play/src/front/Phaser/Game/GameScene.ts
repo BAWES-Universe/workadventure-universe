@@ -192,6 +192,7 @@ import type { SpaceRegistryInterface } from "../../Space/SpaceRegistry/SpaceRegi
 import { WorldUserProvider } from "../../Chat/UserProvider/WorldUserProvider";
 import { ChatUserProvider } from "../../Chat/UserProvider/ChatUserProvider";
 import { startChatBlockSync } from "../../Chat/Services/ChatBlockSync";
+import { ensureRequestBlockSync } from "../../Chat/Services/RequestBlockSync";
 import { UserProviderMerger } from "../../Chat/UserProviderMerger/UserProviderMerger";
 import { AdminUserProvider } from "../../Chat/UserProvider/AdminUserProvider";
 import { ExtensionModuleStatusSynchronization } from "../../Rules/StatusRules/ExtensionModuleStatusSynchronization";
@@ -2231,6 +2232,7 @@ export class GameScene extends DirtyScene {
                 // A new connection has not checked any chat ID yet.
                 this.chatIdProofSent = undefined;
                 exploreStore.load(this.connection);
+                ensureRequestBlockSync();
                 friendsStore.attach(this.connection, localUserStore.isLogged());
                 ringStore.attach(this.connection);
                 // The card of a friend link that brought the player here.
@@ -2280,6 +2282,10 @@ export class GameScene extends DirtyScene {
                     })
                     .then((chatConnection) => {
                         this._chatConnection = chatConnection;
+                        ensureRequestBlockSync().watchChatBlocks(
+                            chatConnection.ignoredUsers,
+                            () => get(chatConnection.connectionStatus) === "ONLINE"
+                        );
                         const connection = this.connection;
                         const allUserSpace = this.allUserSpace;
 
@@ -3945,6 +3951,21 @@ export class GameScene extends DirtyScene {
     }
 
     /**
+     * A link to a place or a person in the room the player is already in ("#moveTo=…", "#moveToUser=…"): walks there,
+     * as arriving by the link would. False when the link names neither.
+     */
+    public goToSpotInRoom(url: string): boolean {
+        const hash = new URL(url).hash;
+        if (!/[#&](moveTo|moveToUser)=/.test(hash)) return false;
+        urlManager.pushStartLayerNameToUrl(hash);
+        this.tryMovePlayerWithMoveToParameter();
+        this.tryMovePlayerWithMoveToUserParameter();
+        // A place the map does not have leaves its "#moveTo=" behind: cleared, or a reload would try it again.
+        urlManager.clearHashParameter();
+        return true;
+    }
+
+    /**
      * Walk the player to a floor/click position in game pixels (before the Player's collider offset).
      */
     public async moveTo(
@@ -4366,6 +4387,7 @@ export class GameScene extends DirtyScene {
         if (player === undefined) {
             console.error("Cannot find user with id ", userId);
         } else {
+            this.activatablesManager.removeActivatableObject(player);
             player.destroy();
 
             if (player.companion) {

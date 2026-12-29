@@ -43,8 +43,9 @@ const FROM_SPEECH: readonly string[] = [
 ];
 
 /**
- * Whether one of the Brick's own tools is not run straight from speech: it takes money, spends, deletes for good or sends
- * something out. A tool this list does not know waits too. Cancel is the one change to a kept thing that can't be undone.
+ * Whether one of the Brick's own tools is not run straight from speech: it takes money, spends, deletes for good, sends
+ * something out, or changes a setting of the Brick (how much it says: its card offers Undo, but only after it was saved).
+ * A tool this list does not know waits too. Cancel is the one change to a kept thing that can't be undone.
  */
 export function waitsForTyping(name: string, args: Record<string, unknown> | null | undefined): boolean {
     if (name === CHANGE_TASK_TOOL) return args?.action === 'cancel';

@@ -7,6 +7,7 @@ import type { SpaceRegistryInterface } from "../../../../Space/SpaceRegistry/Spa
 import type { RemotePlayersRepository } from "../../../../Phaser/Game/RemotePlayersRepository";
 import { blackListManager } from "../../../../WebRtc/BlackListManager";
 import { iframeListener } from "../../../../Api/IframeListener";
+import { botFeeling } from "../../../Bots/BotMood";
 
 // The front reads its configuration from window.env at import time.
 vi.hoisted(() => {
@@ -341,6 +342,19 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
             const [greeting] = botLines();
             expect(get(greeting.stoppedBySpeech)).toBe(true);
             expect(get(greeting.content).body).toBe("Welcome back!");
+        });
+
+        it("tells the Brick's tile to end its speaking pose, once, and only for the bot that wrote the reply", () => {
+            reply("r-1", "A long answer.");
+            const quiet = () => get(botFeeling(nora.spaceUserId))?.quietSeq ?? 0;
+            const before = quiet();
+            emitStream(stream("r-1", { stoppedBySpeech: true }, sara));
+            emitStream(
+                stream("r-1", { stoppedBySpeech: true }, { ...nora, spaceUserId: "room_5" } as SpaceUserExtended)
+            );
+            expect(quiet()).toBe(before);
+            emitStream(stream("r-1", { stoppedBySpeech: true }));
+            expect(quiet()).toBeGreaterThan(before);
         });
 
         it("believes only the bot that wrote the reply", () => {

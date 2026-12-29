@@ -112,8 +112,9 @@ export class IoSocketController {
                             console.error(err.issues);
                             Sentry.captureException(err.issues);
                         }
-                        Sentry.captureException(`Invalid message received. ${JSON.stringify(message)}`);
-                        console.error("Invalid message received.", message);
+                        // Not the message itself: it holds the sign-in token of whoever sent it.
+                        Sentry.captureException("Invalid message received on the admin socket");
+                        console.error("Invalid message received on the admin socket");
                         ws.send(
                             JSON.stringify({
                                 type: "Error",
@@ -154,10 +155,12 @@ export class IoSocketController {
                         );
 
                         if (notAuthorizedRoom.length > 0) {
+                            const rooms = JSON.stringify(notAuthorizedRoom);
+                            // The visitor's address stays in the server log and out of the report.
+                            Sentry.captureException(`Admin socket refused, listening of: ${rooms}`);
                             const errorMessage = `Admin socket refused for client on ${Buffer.from(
                                 ws.getRemoteAddressAsText()
-                            ).toString()} listening of : \n${JSON.stringify(notAuthorizedRoom)}`;
-                            Sentry.captureException(errorMessage);
+                            ).toString()} listening of : \n${rooms}`;
                             console.error(errorMessage);
                             ws.send(
                                 JSON.stringify({
@@ -746,7 +749,9 @@ export class IoSocketController {
             message: (ws, arrayBuffer): void => {
                 const socket = ws as Socket;
                 Sentry.withIsolationScope(() => {
-                    Sentry.setTag("userUuid", socket.getUserData().userUuid);
+                    // A signed-in person can be known by their email address, which is not sent.
+                    const { userUuid } = socket.getUserData();
+                    if (!userUuid.includes("@")) Sentry.setTag("userUuid", userUuid);
                     Sentry.setTag("roomId", socket.getUserData().roomId);
                     Sentry.setTag("world", socket.getUserData().world);
                     (async () => {
@@ -822,9 +827,7 @@ export class IoSocketController {
                                     .record(z.string(), z.unknown())
                                     .safeParse(JSON.parse(message.message.updateSpaceMetadataMessage.metadata));
                                 if (!isMetadata.success) {
-                                    Sentry.captureException(
-                                        `Invalid metadata received. ${message.message.updateSpaceMetadataMessage.metadata}`
-                                    );
+                                    Sentry.captureException("Invalid metadata received.");
                                     console.error(
                                         "Invalid metadata received.",
                                         message.message.updateSpaceMetadataMessage.metadata
