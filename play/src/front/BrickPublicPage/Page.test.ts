@@ -83,7 +83,7 @@ describe("viewing a Brick", () => {
         expect(document.querySelector("img")).toBeNull();
     });
     it("gives the owner an Arabic empty state, without visitor buttons or an invented thanks count", async () => {
-        await show(async () => ({ ...visible, own: true, visibility: "onlyMe", work: [] }), "ar-SA");
+        await show(() => Promise.resolve({ ...visible, own: true, visibility: "onlyMe", work: [] }), "ar-SA");
         expect(document.querySelector("section")?.dir).toBe("rtl");
         expect(document.body.textContent).toContain("لا شيء هنا بعد");
         expect(document.querySelector(".visit")).toBeNull();

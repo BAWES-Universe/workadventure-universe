@@ -1,10 +1,11 @@
-import { get } from "svelte/store";
+import { get, readable } from "svelte/store";
 import { locale } from "../../i18n/i18n-svelte";
 import { ownBrickInChat } from "../Chat/Bricks/Brick";
 import { myBricksByChatId } from "../Chat/Bricks/MyBricksStore";
 import { navChat } from "../Chat/Stores/ChatStore";
 import { openProfileRoomIdStore } from "../Chat/Stores/PartnerProfileStore";
 import { selectedRoomStore } from "../Chat/Stores/SelectRoomStore";
+import type { ChatRoomMembershipManagement } from "../Chat/Connection/ChatConnection";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { botApiService } from "../external-modules/bots/services/BotApiService";
 import { chatVisibilityStore } from "../Stores/ChatStore";
@@ -73,7 +74,8 @@ export function installBrickPages(adminUrl: string | undefined) {
         const room = get(selectedRoomStore);
         if (!room || room.id !== roomId || !get(userIsConnected)) return;
         const brick = ownBrickInChat(
-            get(room.members).map((member) => member.id),
+            // Only a chat on the chat server has members to give
+            get((room as Partial<ChatRoomMembershipManagement>).members ?? readable([])).map((member) => member.id),
             localUserStore.getChatId(),
             get(myBricksByChatId)
         );

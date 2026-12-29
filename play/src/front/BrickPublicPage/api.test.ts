@@ -23,27 +23,27 @@ describe("Brick page requests", () => {
         vi.resetAllMocks();
     });
     it("sends only the Orbit session and asks again for every visitor read", async () => {
-        fetchPage.mockImplementation(async () => Response.json({ page: null }));
+        fetchPage.mockImplementation(() => Promise.resolve(Response.json({ page: null })));
         const read = pageReader(orbit);
         await read("scout");
         await read("scout");
         expect(fetchPage).toHaveBeenCalledTimes(2);
         const [url, options] = fetchPage.mock.calls[0];
-        expect(String(url)).toBe(orbit + "/api/brick-page?id=scout");
+        expect((url as URL).href).toBe(orbit + "/api/brick-page?id=scout");
         expect(options?.cache).toBe("no-store");
         expect(options?.headers).toEqual({ Authorization: "fixture", "Content-Type": "application/json" });
     });
     it("writes the selected line id and visibility change without any display text", async () => {
-        fetchPage.mockImplementation(async () => Response.json({ page: null }));
+        fetchPage.mockImplementation(() => Promise.resolve(Response.json({ page: null })));
         const read = pageReader(orbit);
         await read("scout", { lineId: "line", hidden: true });
         await read("scout", { visibility: "onlyMe" });
-        expect(fetchPage.mock.calls.map(([, options]) => [options?.method, JSON.parse(String(options?.body))])).toEqual(
-            [
-                ["POST", { id: "scout", lineId: "line", hidden: true }],
-                ["POST", { id: "scout", visibility: "onlyMe" }],
-            ]
-        );
+        expect(
+            fetchPage.mock.calls.map(([, options]) => [options?.method, JSON.parse(options?.body as string)])
+        ).toEqual([
+            ["POST", { id: "scout", lineId: "line", hidden: true }],
+            ["POST", { id: "scout", visibility: "onlyMe" }],
+        ]);
     });
     it("treats an old server as unavailable and permits a retry", async () => {
         fetchPage

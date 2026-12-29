@@ -1,9 +1,9 @@
 <script lang="ts">
     import { onMount, tick } from "svelte";
+    import BrickPicture from "../Chat/Bricks/BrickPicture.svelte";
     import { choices, gameLink, latestPage, roomPath, type Change, type Page, type Work } from "./model";
     import { words } from "./words";
     import Glyph from "./Glyph.svelte";
-    import BrickPicture from "../Chat/Bricks/BrickPicture.svelte";
     import type { ReadPage } from "./api";
 
     export let id: string;

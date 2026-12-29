@@ -55,8 +55,15 @@ describe("a Brick's page", () => {
         const accept = vi.fn();
         const fail = vi.fn();
         let finish!: (page: Page) => void;
-        const old = view.read(() => new Promise<Page>((resolve) => (finish = resolve)), accept, fail);
-        await view.read(async () => null, accept, fail);
+        const old = view.read(
+            () =>
+                new Promise<Page>((resolve) => {
+                    finish = resolve;
+                }),
+            accept,
+            fail
+        );
+        await view.read(() => Promise.resolve(null), accept, fail);
         finish(base);
         await old;
         expect(accept.mock.calls).toEqual([[null]]);
@@ -65,7 +72,7 @@ describe("a Brick's page", () => {
     it("dismisses outstanding reads on account change or close", async () => {
         const view = latestPage();
         const accept = vi.fn();
-        const active = view.read(async () => base, accept, vi.fn());
+        const active = view.read(() => Promise.resolve(base), accept, vi.fn());
         view.stop();
         await active;
         expect(accept).not.toHaveBeenCalled();
