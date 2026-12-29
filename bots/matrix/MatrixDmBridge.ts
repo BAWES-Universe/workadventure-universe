@@ -860,7 +860,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!botId) return false;
         const config = await this.deps.getBotConfig(botId);
         if (!config) return false;
-        await this.ensureBotAccount(botId, config);
+        await this.ensureBotAccount(botId);
         return true;
     }
 
@@ -2091,7 +2091,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const config = await this.deps.getBotConfig(botId, true);
             // Only the owner's own Brick, so a request about anyone else's writes nothing
             if (!config || config.brick?.deleted || config.brick?.ownerId !== ownerId) return;
-            await this.ensureBotAccount(botId, config);
+            await this.ensureBotAccount(botId);
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not refresh the chat profile of bot ${botId}:`, error?.message ?? error);
         }
@@ -2110,15 +2110,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return next;
     }
 
-    private async ensureBotAccount(botId: string, config: BotConfiguration): Promise<void> {
+    private async ensureBotAccount(botId: string): Promise<void> {
         // A Brick being purged gets no profile written for it any more: the purge clears it and checks it stays clear
         if (this.purgedBots.has(botId)) return;
         const work = this.profileWriting(botId, async () => {
             await this.client.ensureRegistered(`${BOT_LOCALPART_PREFIX}${botId}`);
             // One write at a time, with the Brick read at that moment: a message that read it before a rename cannot put the old name back.
             await this.inProfileOrder(botId, async () => {
-                const latest = (await this.deps.getBotConfig(botId).catch(() => null)) ?? config;
-                if (this.purgedBots.has(botId)) return;
+                const latest = await this.deps.getBotConfig(botId).catch(() => null);
+                // No read, no write: an older copy could be from before a rename, and the next message tries again.
+                if (!latest || this.purgedBots.has(botId)) return;
                 // In the background: the picture never holds up an answer, and a failure is tried again next time.
                 if (this.avatars) void this.profileWriting(botId, () => (this.purgedBots.has(botId) ? Promise.resolve() : this.avatars!.update(this.botUserId(botId), latest)));
                 const name = latest.name;
@@ -2586,7 +2587,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         let config: BotConfiguration | null;
         try {
             config = await this.deps.getBotConfig(botId);
-            if (config) await this.ensureBotAccount(botId, config);
+            if (config) await this.ensureBotAccount(botId);
         } catch (error: any) {
             // Synapse sends the invite only once, so decline it rather than leave the bot invited and silent; the
             // person can invite it again.
@@ -2908,7 +2909,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // Chats started before bots had pictures get theirs with the next message, and a rename or new look made elsewhere (on the
         // web) reaches the chat the same way; after that this costs nothing. In the background, so it never holds up the answer.
         // Tracked like every profile write, and skipped once a purge has begun, so a message in flight cannot put them back after they are cleared
-        void this.ensureBotAccount(botId, config).catch((error: any) =>
+        void this.ensureBotAccount(botId).catch((error: any) =>
             console.warn(`[MatrixDmBridge] Could not bring the chat profile of bot ${botId} up to date:`, error?.message ?? error)
         );
         // A key typed into the chat (game #2044): never answered, never remembered (not even for a resting Brick), never given to the
