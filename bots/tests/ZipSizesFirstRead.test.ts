@@ -12,11 +12,12 @@ vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
 import { AIService } from '../ai/AIService';
 import { BaseBehavior, type BehaviorConfig } from '../behaviors/BaseBehavior';
 import { FileParser } from '../services/FileParser';
-import { setZipSizeLimits } from '../services/filereading/limits';
+import { setZipSizeLimits, zipSizeLimits } from '../services/filereading/limits';
 import { makeZip } from './helpers/office';
 
 const MiB = 1024 * 1024;
 const URL_OF_ZIP = 'https://cdn.test/papers.zip';
+const URL_OF_ANOTHER = 'https://cdn.test/more.zip';
 
 class Reader extends BaseBehavior {
     constructor(service: AIService) {
@@ -27,8 +28,8 @@ class Reader extends BaseBehavior {
     onChatMessage(): Promise<void> { return Promise.resolve(); }
     getConversationMemory(): null { return null; }
     generateAIResponseStream(): Promise<void> { return Promise.resolve(); }
-    read(): Promise<string> {
-        return this.formatParsedAttachment('here', URL_OF_ZIP, 'application/zip', 'file', undefined, 'brick-1');
+    read(more?: string[]): Promise<string> {
+        return this.formatParsedAttachment('here', URL_OF_ZIP, 'application/zip', 'file', more, 'brick-1');
     }
 }
 
@@ -46,10 +47,14 @@ const small = { zipTotalBytes: 2 * MiB, zipFileBytes: MiB };
 
 describe("a ZIP is read under Orbit's sizes from the first message", () => {
     const getBotAiCredentials = vi.fn();
-    const reader = () => new Reader(new AIService({ setHistoryWindow: vi.fn() } as never, { isConfigured: () => true, getBotAiCredentials } as never, 'http://admin.local'));
-    const read = (behavior: Reader) => FileParser.withLoadedFiles(new Map([[URL_OF_ZIP, { bytes, type: 'application/zip' }]]), () => behavior.read());
+    const service = () => new AIService({ setHistoryWindow: vi.fn() } as never, { isConfigured: () => true, getBotAiCredentials } as never, 'http://admin.local');
+    const reader = () => new Reader(service());
+    const file = { bytes, type: 'application/zip' };
+    const read = (behavior: Reader, more?: string[]) => FileParser.withLoadedFiles(new Map([[URL_OF_ZIP, file], [URL_OF_ANOTHER, file]]), () => behavior.read(more));
 
     afterEach(() => {
+        vi.useRealTimers();
+        vi.unstubAllEnvs();
         getBotAiCredentials.mockReset();
         setZipSizeLimits({});
     });
@@ -91,4 +96,47 @@ describe("a ZIP is read under Orbit's sizes from the first message", () => {
         await read(behavior);
         expect(await read(behavior)).toContain('[1] minutes.txt — not read');
     }, 30_000);
+
+    it('asks Orbit once for a message with several ZIPs, and not at all while ZIP reading is off', async () => {
+        getBotAiCredentials.mockResolvedValue(answer(small));
+        const both = await read(reader(), [URL_OF_ANOTHER]);
+        expect(both.match(/\[1\] minutes\.txt — not read/g)).toHaveLength(2);
+        expect(getBotAiCredentials).toHaveBeenCalledTimes(1);
+
+        getBotAiCredentials.mockReset().mockRejectedValue(new Error('down'));
+        vi.stubEnv('BOT_ZIP_READING', 'off');
+        expect(await read(reader())).toContain('reading is switched off');
+        expect(getBotAiCredentials).not.toHaveBeenCalled();
+    }, 30_000);
+
+    it('waits only briefly for a slow Orbit once there are sizes, and takes its answer when it lands', async () => {
+        vi.useFakeTimers();
+        const warm = service();
+        getBotAiCredentials.mockResolvedValueOnce(answer(small));
+        await warm.loadZipSizeLimits('brick-1');
+
+        let land!: (value: unknown) => void;
+        getBotAiCredentials.mockReturnValueOnce(new Promise((resolve) => { land = resolve; }));
+        const slow = warm.loadZipSizeLimits('brick-1');
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(await slow).toBe(true);
+        expect(zipSizeLimits().maxTotalBytes).toBe(2 * MiB);
+
+        land(answer({ zipTotalBytes: 10 * MiB, zipFileBytes: 2 * MiB }));
+        await vi.advanceTimersByTimeAsync(0);
+        expect(zipSizeLimits().maxTotalBytes).toBe(10 * MiB);
+    });
+
+    it('waits for a slow Orbit on a fresh server, and does not open the ZIP if it never answers', async () => {
+        vi.useFakeTimers();
+        let fail!: (error: Error) => void;
+        getBotAiCredentials.mockReturnValueOnce(new Promise((_resolve, reject) => { fail = reject; }));
+        let opened: boolean | undefined;
+        const cold = service().loadZipSizeLimits('brick-1').then((value) => { opened = value; });
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(opened).toBeUndefined();
+        fail(new Error('timeout'));
+        await cold;
+        expect(opened).toBe(false);
+    });
 });
