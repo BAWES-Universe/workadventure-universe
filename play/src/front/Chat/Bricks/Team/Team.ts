@@ -56,9 +56,11 @@ export interface TeamLists {
     former: FormerBrick[];
     /** How many people are in each of the person's own Bricks that is shared, by Brick id. */
     ownShared: Map<string, number>;
+    /** The room of each Brick's team chat (step 2), by Brick id, for the Bricks the person is in. */
+    teamChats: Map<string, string>;
 }
 
-export const NO_TEAM: TeamLists = { shared: [], invites: [], former: [], ownShared: new Map() };
+export const NO_TEAM: TeamLists = { shared: [], invites: [], former: [], ownShared: new Map(), teamChats: new Map() };
 
 export interface BrickPerson {
     uuid: string;
@@ -177,7 +179,11 @@ export function parseTeamLists(value: unknown): TeamLists {
     for (const [id, count] of Object.entries(rec(answer.ownShared))) {
         if (typeof count === "number" && count > 0) ownShared.set(id, count);
     }
-    return { shared, invites, former, ownShared };
+    const teamChats = new Map<string, string>();
+    for (const [id, roomId] of Object.entries(rec(answer.teamChats))) {
+        if (typeof roomId === "string" && roomId.startsWith("!")) teamChats.set(id, roomId);
+    }
+    return { shared, invites, former, ownShared, teamChats };
 }
 
 export function parsePeople(value: unknown): BrickPeople | undefined {

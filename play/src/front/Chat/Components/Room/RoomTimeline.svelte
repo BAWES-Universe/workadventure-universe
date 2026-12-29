@@ -155,6 +155,11 @@
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
+    import BrickChatTabs from "../../Bricks/Team/BrickChatTabs.svelte";
+    import TeamChatTitle from "../../Bricks/Team/TeamChatTitle.svelte";
+    import { openingTeamChat, openTeamChat, teamChatBricks } from "../../Bricks/Team/TeamChatStore";
+    import { openBrickChat } from "../../Bricks/BrickChat";
+    import { openBrickPage } from "../../Bricks/Templates/OpenBrick";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
     import Message from "./Message.svelte";
     import { sentAt, withNotSent } from "./withNotSent";
@@ -691,6 +696,20 @@
         ($sharedBricksByChatId.has(partner.id) || (ownBrick && $myTeamBricksStore.ownShared.has(ownBrick.id)))
             ? $LL.chat.brick.team.onlyYouSee()
             : undefined;
+    // A shared Brick's two chats (step 2): the person's own with it, and the team chat everyone in it reads
+    $: teamBrick = matrixRoom ? $teamChatBricks.get(matrixRoom.id) : undefined;
+    $: sharedChatBrickId =
+        partner &&
+        partnerBotId &&
+        ($sharedBricksByChatId.has(partner.id) || $myTeamBricksStore.ownShared.has(partnerBotId))
+            ? partnerBotId
+            : undefined;
+    function showOwnChat() {
+        if (teamBrick) openBrickChat(teamBrick.id).catch((error) => console.error(error));
+    }
+    function showTeamChat() {
+        if (sharedChatBrickId) openTeamChat(sharedChatBrickId).catch((error) => console.error(error));
+    }
     $: formerBrick = partner ? $formerBricksByChatId.get(partner.id) : undefined;
     $: brickAnswers = botState !== "resting" && botState !== "unready" && !botClosed;
     // A chat that is being brought along from the guest's time says its own words: the hello waits for them
@@ -1607,6 +1626,12 @@
                         <GuestBrickTitle brick={guestBrick} />
                     {:else if pendingRoom && $pendingBrick}
                         <PendingBrickTitle brick={$pendingBrick} />
+                    {:else if matrixRoom && teamBrick}
+                        <TeamChatTitle
+                            brick={teamBrick}
+                            {memberCount}
+                            onOpen={() => teamBrick && openBrickPage(teamBrick.id)}
+                        />
                     {:else if matrixRoom && $directPartner}
                         <DirectChatTitle
                             room={matrixRoom}
@@ -1688,6 +1713,19 @@
                             directPartner ? openProfileRoomIdStore.set(room.id) : openRoomDetailsIdStore.set(room.id)}
                     />
                 {/key}
+            {/if}
+            {#if teamBrick || sharedChatBrickId}
+                <BrickChatTabs
+                    team={teamBrick !== undefined}
+                    busy={$openingTeamChat !== undefined}
+                    onOwn={showOwnChat}
+                    onTeam={showTeamChat}
+                />
+            {/if}
+            {#if teamBrick && !showLoading && $messages.length === 0}
+                <p class="m-0 px-4 text-center text-xs text-white/60" data-testid="teamChatHow">
+                    {$LL.chat.brick.team.howToAsk({ name: teamBrick.name })}
+                </p>
             {/if}
             {#if callHere}
                 <!-- The call bar, at the top of this bot's chat (#2004); with another chat open it floats on screen -->

@@ -79,8 +79,12 @@ const NOT_A_TEAM_MAX = 1000;
 export const TEAM_SWEEP_MS = 60 * 1000;
 export const LEFT_BRICK_REASON = 'No longer in this Brick';
 
-/** The room a team chat is made as: invite only, nobody but the Brick can invite, remove or rename, and new teammates see what was said. */
-export function teamRoomBody(botUserId: string, botId: string, name: string): Record<string, unknown> {
+/**
+ * The room a team chat is made as: invite only, nobody but the Brick can invite, remove or rename, and new teammates see
+ * what was said. The Brick is not named among the power levels: the server gives the maker full power itself, and newer
+ * room versions refuse a room that names them.
+ */
+export function teamRoomBody(botId: string, name: string): Record<string, unknown> {
     return {
         preset: 'private_chat',
         visibility: 'private',
@@ -91,7 +95,7 @@ export function teamRoomBody(botUserId: string, botId: string, name: string): Re
             { type: 'm.room.guest_access', state_key: '', content: { guest_access: 'forbidden' } },
             { type: 'universe.team_chat', state_key: '', content: { bot_id: botId } },
         ],
-        power_level_content_override: { users: { [botUserId]: 100 }, users_default: 0, events_default: 0, state_default: 50, invite: 50, kick: 50, ban: 50, redact: 50 },
+        power_level_content_override: { users_default: 0, events_default: 0, state_default: 50, invite: 50, kick: 50, ban: 50, redact: 50 },
     };
 }
 
@@ -164,7 +168,7 @@ export class TeamRooms {
                 roomId = null;
             }
             if (!roomId) {
-                const made = await this.deps.client.createRoom(botUserId, teamRoomBody(botUserId, botId, roster.name));
+                const made = await this.deps.client.createRoom(botUserId, teamRoomBody(botId, roster.name));
                 roomId = await this.deps.orbit.keepTeamRoom(botId, made, replaces);
                 if (replaces) this.rooms.delete(replaces);
                 if (roomId !== made) await this.deps.client.leaveRoom(botUserId, made).catch(() => undefined);

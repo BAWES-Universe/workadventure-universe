@@ -94,7 +94,7 @@ describe('opening a team chat', () => {
         const opened = await w.bridge.openTeamChat(BOT, 'uuid-omar');
         expect(opened).toEqual({ roomId: '!team1:matrix.test' });
         expect(w.client.createRoom).toHaveBeenCalledTimes(1);
-        expect(w.client.createRoom.mock.calls[0]).toEqual([BOT_USER, expect.objectContaining({ name: 'Social Brick', is_direct: false, power_level_content_override: expect.objectContaining({ invite: 50, kick: 50, users: { [BOT_USER]: 100 } }) })]);
+        expect(w.client.createRoom.mock.calls[0]).toEqual([BOT_USER, expect.objectContaining({ name: 'Social Brick', is_direct: false, power_level_content_override: expect.objectContaining({ invite: 50, kick: 50 }) })]);
         expect(w.roster.roomId).toBe('!team1:matrix.test');
         for (const who of [SARA, OMAR, LINA]) expect(w.membership(who)).toBe('invite');
         await w.bridge.openTeamChat(BOT, 'uuid-sara');
