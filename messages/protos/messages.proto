@@ -753,6 +753,13 @@ message FriendSettingsAnswer {
   FriendSettings settings = 1;
 }
 
+// One direct chat's transient Game stream. Never a room, presence or chat-history event.
+message LiveWordsMessage {
+  string replyId = 1;
+  string state = 2; // writing | final | stopped | clear
+  string body = 3;
+}
+
 // Pushed to a player while they are connected.
 message FriendsUpdateMessage {
   oneof update {
