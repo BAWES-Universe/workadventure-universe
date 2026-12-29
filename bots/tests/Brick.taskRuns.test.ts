@@ -570,6 +570,13 @@ describe('what waits for usage is said once', () => {
         expect(heldText(notice)).not.toMatch(/carries on|11:20/);
     });
 
+    it('offers no way back for a person with no usage at all, since more of nothing is nothing', async () => {
+        const notice = heldNotice({ noUsage: true });
+        const { runner, say } = setUp([], result({ kind: 'unsure' }), { held: [notice] });
+        await runner.tick();
+        expect(say).toHaveBeenCalledWith('brick-1', '@sara:matrix.test', heldText(notice), 'brick-held:item-9:wait-1', undefined);
+    });
+
     it('does not keep it as told when it could not be said just now, so it is handed out again', async () => {
         const blip = setUp([], result({ kind: 'unsure' }), { held: [heldNotice()], say: async () => ({ ok: false, reason: 'unsure' }) });
         await blip.runner.tick();

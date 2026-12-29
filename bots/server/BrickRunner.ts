@@ -841,7 +841,8 @@ export class BrickRunner {
             await this.api.keepHeldTold(notice.itemId, notice.waitId);
             return;
         }
-        const extra = notice.type === 'gift' || notice.type === 'back' ? undefined : {
+        // With no usage at all there is nothing to ask more of, so that notice is plain words with no way-back buttons
+        const extra = notice.type === 'gift' || notice.type === 'back' || notice.noUsage ? undefined : {
             usage: { product: notice.product ?? 'goals', resumesAt: notice.resumesAt },
         };
         const spoke = await this.speaker.say(notice.brickId, notice.matrixUserId, heldText(notice), transactionIdOfHeld(notice.itemId, notice.waitId), extra);
