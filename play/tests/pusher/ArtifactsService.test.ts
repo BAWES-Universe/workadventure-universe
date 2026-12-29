@@ -261,6 +261,26 @@ describe("ArtifactsService", () => {
         expect(answer.version).not.toHaveProperty("urlHasMedia");
     });
 
+    it("copies a version as the viewer, says when it may be counted, and keeps nothing of the copy's file", async () => {
+        const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data: opened })) };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const answer = await service.copy(ID, 2, viewer);
+        expect(http.post).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/copy`,
+            { viewer, version: 2 },
+            { headers: { Authorization: "secret" } }
+        );
+        expect(answer.artifact.title).toBe("Quests board");
+
+        await service.copy(ID, 2, viewer, true);
+        expect(http.post).toHaveBeenLastCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/copy`,
+            { viewer, version: 2 },
+            { headers: { Authorization: "secret", "X-Artifact-Privacy": "allowed" } }
+        );
+        expect(answer).not.toHaveProperty("version");
+    });
+
     it("keeps only a valid receipt for a non-owner window, without breaking older or malformed replies", async () => {
         const renderToken = `22222222-2222-4222-8222-222222222222.2.1700000000000.${"a".repeat(43)}.${"b".repeat(43)}`;
         const other = { ...opened, you: { ...opened.you, owner: false }, renderToken };
@@ -301,6 +321,18 @@ describe("ArtifactsService", () => {
                 { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data })) },
                 () => NOW
             );
+
+        it("says files sit beside the page, when it is opened and when it is restored, without listing them", async () => {
+            for (const media of [[], [song]]) {
+                const service = serviceAnswering(openedPrivately({ media }));
+                // eslint-disable-next-line no-await-in-loop -- One case after the other
+                for (const answer of await Promise.all([service.open(ID, viewer), service.restore(ID, 1, viewer)])) {
+                    expect(answer.version.hasMedia).toBe(media.length ? true : undefined);
+                    expect(answer.version).not.toHaveProperty("media");
+                    expect(answer.version).not.toHaveProperty("urlExpiresAt");
+                }
+            }
+        });
 
         it("tells its owner how long the address of this one opening goes on working, as a length of time", async () => {
             const answer = await serviceAnswering(openedPrivately({ media: [] })).open(ID, viewer);

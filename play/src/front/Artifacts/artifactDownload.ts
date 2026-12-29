@@ -296,6 +296,14 @@ export function markdownFile(markdown: string): Blob {
 }
 
 /**
+ * A page or an app as one HTML file, the code as it is. It starts with a byte order mark so that a browser opening it from
+ * the disk reads it as UTF-8 even where the code names no character set (Arabic would come out garbled).
+ */
+export function pageFile(html: string): Blob {
+    return new Blob([html.startsWith("\uFEFF") ? html : `\uFEFF${html}`], { type: "text/html;charset=utf-8" });
+}
+
+/**
  * A spreadsheet file with one tab for each table. Every cell is written as plain text: a cell that says "=1+1" is the
  * words "=1+1", never a formula, and a number-like text stays as written. The sheet code is loaded only now, when someone
  * asked for the file.

@@ -30,6 +30,8 @@ export interface ArtifactVersionInfo {
     urlLifeMs?: number;
     /** The page has songs, pictures or videos beside it, which it may fetch from that address at any moment. */
     urlHasMedia?: boolean;
+    /** The same files, wherever the address is: a downloaded copy of the page does not have them. */
+    hasMedia?: boolean;
 }
 
 /** The version the owner published: people who open the artifact only by its link see this one. */
@@ -244,6 +246,28 @@ export async function unpublishArtifact(
     return (await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/unpublish`, { chat }))
         .artifact;
 }
+
+/** Make a copy: the person's own artifact, made from the version they are looking at, in no chat. */
+export function copyArtifact(
+    id: string,
+    version: number,
+    chat: ArtifactChat | undefined
+): Promise<OpenedArtifact["artifact"]> {
+    // A window closed and opened again while its copy is being made joins that request, so it is not made twice
+    // Who is asking (another tab may have signed in as someone else) and the chat are part of what Orbit checks access
+    // with: only a request that matches in both is the same request
+    const key = JSON.stringify([localUserStore.getAuthToken(), id, version, chat?.kind, chat?.ref]);
+    let request = copying.get(key);
+    if (!request) {
+        request = post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/copy`, { chat, version })
+            .then((answer) => answer.artifact)
+            .finally(() => copying.delete(key));
+        copying.set(key, request);
+    }
+    return request;
+}
+
+const copying = new Map<string, Promise<OpenedArtifact["artifact"]>>();
 
 /** The page "Anyone with the link" opens: Orbit's, view only and without signing in. None without Orbit. */
 export function artifactLink(id: string, orbitUrl: string | undefined = ADMIN_URL): string | undefined {

@@ -90,6 +90,7 @@ export function parsePayBody(
     return { chat, request };
 }
 const UnpublishBody = z.object({ chat: Chat.optional() }).strict();
+const CopyBody = z.object({ chat: Chat.optional(), version: z.number().int().min(1).optional() }).strict();
 const PublishBody = z
     .object({
         chat: Chat.optional(),
@@ -190,6 +191,9 @@ export class ArtifactController extends BaseHttpController {
             res.status(200).send("");
         });
         this.app.options("/artifacts/:id/unpublish", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
+        this.app.options("/artifacts/:id/copy", (req: Request, res: Response) => {
             res.status(200).send("");
         });
         this.app.options("/artifacts/:id/pay", (req: Request, res: Response) => {
@@ -447,6 +451,30 @@ export class ArtifactController extends BaseHttpController {
                 });
             }
         );
+
+        /**
+         * @openapi
+         * /artifacts/{id}/copy:
+         *   post:
+         *     description: Make a copy. The signed-in person gets their own artifact, made from the version named (the latest
+         *       when none is), in no chat, to change with any Brick. Answers { artifact }.
+         *     responses:
+         *       200:
+         *         description: The copy
+         *       403:
+         *         description: A guest ("sign_in_required")
+         *       404:
+         *         description: No such artifact or version, or the person may not open it
+         *       429:
+         *         description: Too many requests; try again in a minute
+         */
+        this.app.post("/artifacts/:id/copy", [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
+            await this.answer(req, res, "copy", async (viewer, id, measure) => {
+                const body = CopyBody.safeParse(req.body ?? {});
+                if (!body.success) throw new ArtifactsError("invalid_request", 400);
+                return artifactsService.copy(id, body.data.version, viewer(body.data.chat), measure);
+            });
+        });
 
         /**
          * @openapi

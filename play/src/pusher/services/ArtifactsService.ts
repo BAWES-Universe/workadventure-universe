@@ -107,7 +107,8 @@ export interface ArtifactAddressLife {
     urlHasMedia?: boolean;
 }
 export type OpenedArtifact = Omit<z.infer<typeof Opened>, "version"> & {
-    version: ArtifactVersionView & ArtifactAddressLife;
+    /** `hasMedia`: the page has songs, pictures or videos as files beside it, which a downloaded copy of it lacks. */
+    version: ArtifactVersionView & ArtifactAddressLife & { hasMedia?: boolean };
     renderToken?: string;
 };
 
@@ -281,6 +282,7 @@ export class ArtifactsService {
             ...(renderToken && intent === "window" && !answer.you.owner ? { renderToken } : {}),
             version: {
                 ...shown,
+                ...(media?.length ? { hasMedia: true } : {}),
                 ...(Number.isFinite(life) && life > 0
                     ? { urlLifeMs: life, ...(media?.length ? { urlHasMedia: true } : {}) }
                     : {}),
@@ -309,14 +311,17 @@ export class ArtifactsService {
     }
 
     /** The owner makes an older version the latest again: a new version with its file, so nothing is lost. */
-    restore(id: string, number: number, viewer: ArtifactViewer, measure = false): Promise<OpenedArtifact> {
-        return this.call(
+    async restore(id: string, number: number, viewer: ArtifactViewer, measure = false): Promise<OpenedArtifact> {
+        const answer = await this.call(
             `/api/artifacts/${encodeURIComponent(id)}/restore`,
             { viewer, number },
-            Opened,
+            Opened.extend({ version: OpenedVersionAnswer }),
             "post",
             measuredHeaders(measure)
         );
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Only an opening tells how long an address lives
+        const { urlExpiresAt, media, ...shown } = answer.version;
+        return { ...answer, version: { ...shown, ...(media?.length ? { hasMedia: true } : {}) } };
     }
 
     /** The owner says who can open it and who can ask for changes; the answer is the artifact as it now is. */
@@ -356,6 +361,20 @@ export class ArtifactsService {
         return this.call(
             `/api/artifacts/${encodeURIComponent(id)}/unpublish`,
             { viewer },
+            Shared,
+            "post",
+            measuredHeaders(measure)
+        );
+    }
+
+    /**
+     * Make a copy (game #1422): the person's own artifact from the version named, the latest when none is. Orbit decides
+     * whether they may open the original; the copy is in no chat.
+     */
+    copy(id: string, version: number | undefined, viewer: ArtifactViewer, measure = false): Promise<SharedArtifact> {
+        return this.call(
+            `/api/artifacts/${encodeURIComponent(id)}/copy`,
+            { viewer, version },
             Shared,
             "post",
             measuredHeaders(measure)
