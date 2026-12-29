@@ -27,6 +27,7 @@ export const BRICK_BEHAVIOR_KEYS = [
     "loop",
     "pauseAtWaypoints",
     "vision",
+    "answerLength",
 ] as const;
 
 export function emptyBrickSaved(): BrickSaved {
