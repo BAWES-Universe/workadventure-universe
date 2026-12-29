@@ -327,6 +327,30 @@ describe("check message and the owner's list (#2280)", () => {
         expect(text()).toBe("");
     });
 
+    it.each([true, false])("waits for each of two new deliveries on its own (older saved: %s)", async (saved) => {
+        messages.set([{ ...message, id: "$older" }, message]);
+        const older = document.body.appendChild(document.createElement("div"));
+        orbit.getCheckRecords.mockResolvedValue({ records: [row] });
+        vi.useFakeTimers();
+        parts.push(new CheckMessageItems({ target, props: { check, eventId } }));
+        parts.push(new CheckMessageItems({ target: older, props: { check, eventId: "$older" } }));
+        await vi.advanceTimersByTimeAsync(0);
+        const has = (where: HTMLElement, name: string) => !!where.querySelector(`[data-testid="${name}"]`);
+        expect(has(older, "checkPending")).toBe(true);
+        if (saved) {
+            orbit.getCheckRecords.mockResolvedValue({
+                records: [row, { ...row, id: actionId, toldEventId: "$older" }],
+            });
+        }
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(has(older, "checkItems")).toBe(saved);
+        expect(has(older, "checkRetry")).toBe(!saved);
+        expect(has(target, "checkItems")).toBe(true);
+        expect(has(target, "checkRetry")).toBe(false);
+        expect(orbit.tapCheckRecord).not.toHaveBeenCalled();
+        older.remove();
+    });
+
     it("reads again what a tap made it drop", async () => {
         await mount();
         await press("checkMore");

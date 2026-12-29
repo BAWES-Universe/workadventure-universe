@@ -79,8 +79,8 @@ export interface CheckView {
     records: CheckRecord[];
     failed: boolean;
     messages: readonly ChatMessage[];
-    /** The newest check message whose items Orbit has not shown yet; `gaveUp` once reading again on its own has stopped. */
-    waiting?: { id: string; gaveUp: boolean };
+    /** The check messages whose items Orbit has not shown yet; `gaveUp` once reading again on its own has stopped. */
+    waiting?: { ids: string[]; gaveUp: boolean };
 }
 
 interface CheckList extends Readable<CheckView> {
@@ -117,15 +117,19 @@ export function checkList(brickId: string, itemId: string): CheckList {
         if (visible.get(key) === list) visible.delete(key);
     };
 
-    /** A new message of this check whose items were never read: it can reach the chat before Orbit has its delivery mark. */
-    function unmarked(): string | undefined {
-        const newest = [...get(state).messages].reverse().find((one) => one.check?.itemId === itemId);
-        if (!newest || seen.has(newest.id)) return;
-        const fresh = arrived.has(newest.id) || Date.now() - (newest.date?.getTime() ?? 0) < RETRIES_SPAN_MS;
-        if (!fresh) return;
+    /** New messages of this check whose items were never read: one can reach the chat before Orbit has its delivery mark. */
+    function unmarked(): string[] {
+        const waited = get(state)
+            .messages.filter(
+                (one) =>
+                    one.check?.itemId === itemId &&
+                    !seen.has(one.id) &&
+                    (arrived.has(one.id) || Date.now() - (one.date?.getTime() ?? 0) < RETRIES_SPAN_MS)
+            )
+            .map((one) => one.id);
         // Once waited for, it stays waited for while the retries age it
-        arrived.add(newest.id);
-        return newest.id;
+        for (const id of waited) arrived.add(id);
+        return waited;
     }
 
     async function read(attempt: number): Promise<void> {
@@ -152,9 +156,9 @@ export function checkList(brickId: string, itemId: string): CheckList {
     }
     /** Shows what is still waited for, and reads again while there are retries left. */
     function settle(attempt: number, failed: boolean): void {
-        const id = unmarked();
-        const again = (failed || !!id) && attempt < RETRY_MS.length;
-        state.update((view) => ({ ...view, waiting: id ? { id, gaveUp: !again } : undefined }));
+        const ids = unmarked();
+        const again = (failed || ids.length > 0) && attempt < RETRY_MS.length;
+        state.update((view) => ({ ...view, waiting: ids.length ? { ids, gaveUp: !again } : undefined }));
         if (again) retry = setTimeout(() => void read(attempt + 1), RETRY_MS[attempt]);
     }
     const reload = () => void read(0);
@@ -169,7 +173,8 @@ export function checkList(brickId: string, itemId: string): CheckList {
                 const last = messages[messages.length - 1];
                 state.update((view) => ({ ...view, messages }));
                 if (newest && last && last.id !== newest) arrived.add(last.id);
-                if (last && last.id !== newest && ((newest && !last.isMyMessage) || (!newest && unmarked()))) reload();
+                if (last && last.id !== newest && ((newest && !last.isMyMessage) || (!newest && unmarked().length > 0)))
+                    reload();
                 newest = last?.id;
             });
         } catch {

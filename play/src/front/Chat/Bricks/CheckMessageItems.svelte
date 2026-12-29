@@ -16,7 +16,7 @@
     export let eventId: string;
     $: list = checkList(check.brickId, check.itemId);
     $: rows = $list.records.filter((row) => belongsTo(row, check, eventId)).sort((a, b) => a.index - b.index);
-    $: waiting = !rows.length && $list.waiting?.id === eventId ? $list.waiting : undefined;
+    $: waiting = !rows.length && $list.waiting?.ids.includes(eventId) ? $list.waiting : undefined;
 
     let opened: string | undefined;
     let busy = false;
