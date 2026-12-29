@@ -43,7 +43,10 @@ function roomSending(
         matrixRoom: {
             client: { sendMessage, uploadContent, resendEvent },
             roomId: "!brick:chat.example.com",
-            getPendingEvents: () => overrides.pending ?? [],
+            getEventForTxnId: (txnId: string) =>
+                (overrides.pending as { getTxnId(): string }[] | undefined)?.find(
+                    (event) => event.getTxnId() === txnId
+                ),
         },
     });
     return { room, sendMessage, uploadContent, resendEvent };
@@ -241,14 +244,14 @@ describe("Forward into a Matrix chat", () => {
         expect(without.body).not.toBe("Listen");
     });
 
-    it("sends again the event that is still waiting in the room's unsent list, as it is, and not a new one behind it", async () => {
+    it("sends again the event that is the SDK still knows as not sent, as it is, and not a new one behind it", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const sendMessage = vi.fn().mockRejectedValueOnce(new Error("timed out"));
         const pending: unknown[] = [];
         const { room, resendEvent } = roomSending({ sendMessage, pending });
         const material: ForwardMaterial = { kind: "text", words: "Cheapest: Pegasus", files: [] };
         await expect(room.sendForwardOrThrow(material, "Draft it")).rejects.toThrow("timed out");
-        // The SDK keeps the event it could not send, under the id it was sent with, and refuses later sends in the room until it goes
+        // The SDK keeps the event it could not send, under the id it was sent with, and refuses a second one under it
         const txnId = sendMessage.mock.calls[0][2] as string;
         const stuck = { getTxnId: () => txnId, status: "not_sent" };
         pending.push(stuck);

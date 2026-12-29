@@ -379,7 +379,8 @@ describe('MatrixDmBridge: a purge that begins in the middle of ordinary work (R2
             return { events: [], end: undefined };
         });
         expect(await bridge.purgeChats(BOT)).toBe(true);
-        expect(client.getMessagesPage.mock.calls.map((call: any[]) => call[2])).toEqual([undefined, 't1', 't2']);
+        // the walk down the history (newest, t1, t2), then the last look at the newest events right before the Brick leaves
+        expect(client.getMessagesPage.mock.calls.map((call: any[]) => call[2])).toEqual([undefined, 't1', 't2', undefined]);
         expect([...redacted]).toEqual(['$old']);
         expect(client.leaveRoom).toHaveBeenCalledTimes(1);
     });

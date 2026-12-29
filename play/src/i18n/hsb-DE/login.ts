@@ -15,6 +15,7 @@ const login: DeepPartial<Translation["login"]> = {
     privacyPolicy: "wozjewjenje wo škiće datow",
     cookiePolicy: "cookie směrnicy",
     continue: "pokročować",
+    hint: "Kóždy w rumje widźi twoje mjeno nad twojim awatarom.",
 };
 
 export default login;
