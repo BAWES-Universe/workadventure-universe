@@ -69,11 +69,19 @@
                     {/if}
                     {#if row.state}
                         <span>
-                            {row.state === "resting" ? text.storageResting() : row.state === "cold" ? text.storageCold() : text.storageWorking()}
+                            {row.state === "resting"
+                                ? text.storageResting()
+                                : row.state === "cold"
+                                ? text.storageCold()
+                                : text.storageWorking()}
                         </span>
                     {/if}
                     <span>
-                        {row.payer === "universe" ? text.paidByUniverse() : row.payer === "person" ? text.storageAccount() : text.storageUnknownPayer()}
+                        {row.payer === "universe"
+                            ? text.paidByUniverse()
+                            : row.payer === "person"
+                            ? text.storageAccount()
+                            : text.storageUnknownPayer()}
                     </span>
                 {:else}
                     <div class="parts">

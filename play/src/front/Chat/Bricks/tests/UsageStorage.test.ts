@@ -20,15 +20,21 @@ describe("Usage storage", () => {
     });
     it("never shows a breakdown which disagrees with Usage, or guesses a payer", () => {
         expect(parseUsage({ ...usage, storage: { bytes: 111 } })).toMatchObject({
-            storageBytes: 111, computerStorage: null, fileInventory: usage.fileInventory,
+            storageBytes: 111,
+            computerStorage: null,
+            fileInventory: usage.fileInventory,
         });
-        expect(parseUsage({ ...usage, computerStorage: [{ ...usage.computerStorage[0], payer: "test", copyBytes: 5 }] }))
-            .toMatchObject({ computerStorage: [{ bytes: 110, payer: "unknown", machineBytes: null, copyBytes: null }] });
+        expect(
+            parseUsage({ ...usage, computerStorage: [{ ...usage.computerStorage[0], payer: "test", copyBytes: 5 }] })
+        ).toMatchObject({ computerStorage: [{ bytes: 110, payer: "unknown", machineBytes: null, copyBytes: null }] });
     });
     it("rejects invalid inventory independently and supports files with no computer", () => {
-        expect(parseUsage({ ...usage, fileInventory: [{ ...usage.fileInventory[0], resultBytes: -1 }] }))
-            .toMatchObject({ fileInventory: null, computerStorage: usage.computerStorage });
-        expect(parseUsage({ chat: usage.chat, fileInventory: usage.fileInventory }))
-            .toMatchObject({ storageBytes: null, fileInventory: usage.fileInventory });
+        expect(parseUsage({ ...usage, fileInventory: [{ ...usage.fileInventory[0], resultBytes: -1 }] })).toMatchObject(
+            { fileInventory: null, computerStorage: usage.computerStorage }
+        );
+        expect(parseUsage({ chat: usage.chat, fileInventory: usage.fileInventory })).toMatchObject({
+            storageBytes: null,
+            fileInventory: usage.fileInventory,
+        });
     });
 });

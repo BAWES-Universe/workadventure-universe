@@ -2026,7 +2026,8 @@ const chat: BaseTranslation = {
             askFailed: "Couldn't send that. Try again.",
             storage: "Storage",
             noLimit: "No limit for now",
-            storageNote: "This includes reserved disks and the latest saved copies. A resting computer keeps its disk so the Brick can resume work.",
+            storageNote:
+                "This includes reserved disks and the latest saved copies. A resting computer keeps its disk so the Brick can resume work.",
             loading: "Loading your usage…",
             loadFailed: "Couldn't load your usage.",
             tryAgain: "Try again",
@@ -2127,7 +2128,8 @@ const chat: BaseTranslation = {
             storageUnassigned: "Unassigned",
             storageOpen: "Open Brick",
             storageBreakdownMissing: "Breakdown unavailable",
-            storageFilesNote: "Chat files, task results and saved page versions, including media. These sizes are separate from computer storage.",
+            storageFilesNote:
+                "Chat files, task results and saved page versions, including media. These sizes are separate from computer storage.",
             storageSomeUnknown: "Some sizes are unknown. Only known sizes are shown.",
             storageUnknown: "Some sizes unknown",
             storageKnown: "Known sizes",
