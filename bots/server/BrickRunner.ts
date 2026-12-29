@@ -16,7 +16,7 @@
  * call asks only for the kinds run here (RUNNABLE_KINDS), so Orbit never hands out, and never burns tries of, a run nothing here will try.
  */
 
-import type { GoalAsk, GoalAskField, TaskResult } from './BrickTaskRun';
+import { ASK_ANSWERS_LINE, type GoalAsk, type GoalAskField, type TaskResult } from './BrickTaskRun';
 import type { StepsField } from '../ai/ToolSteps';
 import { itemReminder } from './BrickCheckDecision';
 import { hideSecrets } from './hideSecretsInChat';
@@ -355,6 +355,11 @@ export function failedText(run: Pick<DueRun, 'words'> & { kind?: DueRun['kind'] 
 
 /** The goal's one question, as the person reads it: what the goal found, and the three answers. */
 
+/** The goal's one question, as the person reads it: what the goal found, and the three answers. */
+export function askedText(message: string): string {
+    return `${message.trim()}\n\n${ASK_ANSWERS_LINE}`;
+}
+
 export const transactionIdOfTold = (runId: string) => `brick-told:${runId}`;
 export const transactionIdOfHeld = (itemId: string, waitId: string) => `brick-held:${itemId}:${waitId}`;
 
@@ -680,9 +685,9 @@ export class BrickRunner {
         // Said straight, not through say(): the run is already reported, and a question nobody could be asked is not a failure of the run
         if (!run.matrixUserId) return;
         const check = checkMessage(run, result.records?.raised, result.names);
-        // The answers are the card's own buttons under this message, so the words carry only what it found
-        const goalAsk: GoalAskField = { v: 1, itemId: run.itemId, run: run.runId, ask: answer.askPerson, words: hideSecrets(run.words).slice(0, ASK_WORDS_MAX), ...(result.topic ? { topic: result.topic } : {}) };
-        const spoke = await this.speaker.say(run.brickId, run.matrixUserId, result.message.trim(), transactionIdOfAsk(run.runId), { ...(check ? { check } : {}), goalAsk });
+        // The card's buttons show under this message only while it is the newest, so the words also say how to answer
+        const goalAsk: GoalAskField = { v: 1, itemId: run.itemId, run: run.runId, ask: answer.askPerson, words: hideSecrets(run.words).slice(0, ASK_WORDS_MAX), ...(result.topic ? { topic: result.topic } : {}), answers: ASK_ANSWERS_LINE };
+        const spoke = await this.speaker.say(run.brickId, run.matrixUserId, askedText(result.message), transactionIdOfAsk(run.runId), { ...(check ? { check } : {}), goalAsk });
         if (!('eventId' in spoke)) {
             this.log.warn(`[BrickRunner] Could not ask the person of run ${run.runId} just now (${spoke.reason}); the next check that asks will ask`);
             return;

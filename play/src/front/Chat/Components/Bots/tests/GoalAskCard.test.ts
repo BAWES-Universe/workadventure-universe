@@ -1,4 +1,5 @@
 import { tick } from "svelte";
+import { get } from "svelte/store";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const game = vi.hoisted(() => ({
@@ -19,7 +20,7 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
 
 import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../../i18n/i18n-svelte";
-import { readGoalAsk } from "../../../Bots/GoalAsk";
+import { bodyAboveGoalCard, goalAskCardShownStore, readGoalAsk } from "../../../Bots/GoalAsk";
 import GoalAskCard from "../GoalAskCard.svelte";
 
 const BOT = "0b7c1d2e-1111-4222-8333-944455556666";
@@ -169,6 +170,26 @@ describe("a goal's question as a card", () => {
         game.tapBrickItem.mockRejectedValueOnce(new Error("409"));
         await pick("close");
         expect(all("goalAskCard")).toHaveLength(0);
+    });
+
+    it("keeps how to answer in words on the message unless its card is under it", async () => {
+        const line = "You can tell me: close it, keep going, or change it.";
+        const note = readGoalAsk(SENDER, { msgtype: "m.text", "universe.goal_ask": { ...field, answers: line } });
+        if (!note) throw new Error("the test's own question did not read");
+        const body = `The parcel still says Pending.\n\n${line}`;
+        expect(bodyAboveGoalCard(body, note)).toBe("The parcel still says Pending.");
+        // A message that is not the newest has no card, so nothing marks one as shown and the line stays
+        expect(get(goalAskCardShownStore)).toBeUndefined();
+        await show();
+        expect(get(goalAskCardShownStore)).toBe(`test:${keys}`);
+        // Something else arrives: the card leaves with its message, and the line is back
+        card?.$destroy();
+        card = undefined;
+        expect(get(goalAskCardShownStore)).toBeUndefined();
+        // Answered elsewhere: no card, so the words say it
+        game.getBrickItems.mockResolvedValueOnce({ items: [goal({ asking: null })] });
+        await show();
+        expect(get(goalAskCardShownStore)).toBeUndefined();
     });
 
     it("names the goal in the title when the Brick said what it is about, and after Keep going", async () => {

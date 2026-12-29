@@ -43,6 +43,7 @@
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
     import BotAskCard from "../Bots/BotAskCard.svelte";
     import GoalAskCard from "../Bots/GoalAskCard.svelte";
+    import { goalAskCardKey } from "../../Bots/GoalAsk";
     import { askComposerToType } from "../../Stores/ComposerWordsStore";
     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
@@ -2024,7 +2025,7 @@
                         <GoalAskCard
                             {goalAsk}
                             name={ownBrick.name}
-                            cardKey={`goal_ask:${newestLive.id}`}
+                            cardKey={goalAskCardKey(newestLive.id)}
                             onChange={(words) => askComposerToType(askRoomId, words)}
                             compact={askCompact}
                             onOpen={() => chatSheetSnapStore.set("full")}
