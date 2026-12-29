@@ -189,15 +189,24 @@ export class Session {
                   observer.frame(frame, this.room !== undefined && frame.epoch === this.room.epoch ? 'room' : 'lane');
               }
             : heard;
+        const speech = this.speakingFor(settings.speech, settings.expression);
         this.speaker = new Speaker({
             counters: host.counters,
-            ...this.speakingFor(settings.speech, settings.expression),
+            ...speech,
+            voice: {
+                speak: (request) => this.speakParts(speech.voice, request),
+                prepare: () => speech.voice.prepare?.(),
+                release: () => speech.voice.release?.(),
+            },
             maxReplyMs: host.maxReplyMs,
             speechTimeoutMs: host.speechTimeoutMs,
             targets: () => (this.room ? [...this.lanes.values(), this.room] : [...this.lanes.values()]),
             active: () => this.voice === 'active',
             progress: (message) => {
-                if (message.finished) this.answering.delete(message.segmentId);
+                if (message.finished) {
+                    this.answering.delete(message.segmentId);
+                    this.forgetParts(message.segmentId);
+                }
                 host.send({ type: 'playback.progress', ...message });
             },
             firstFrame: ({ segmentId, speakMs, playMs, sentAt }) => this.firstFrame(settings.recognition?.adapter, settings.speech?.adapter, segmentId, speakMs, playMs, sentAt),
@@ -482,8 +491,67 @@ export class Session {
         this.sendStatus();
     }
 
-    /** `onlyFor`: the reply is for this person alone, and is sent on a path only they hear (see Speaker). */
+    // One queue slot per reply. Speaker enforces the same privacy, abort signal and time cap across
+    // every sentence. Its existing provider timeout also bounds a wait for a missing continuation.
+    private readonly replies = new Map<string, {
+        parts: string[]; count: number; characters: number; onlyFor?: string; lang?: string; maxMs?: number;
+        wake?: () => void;
+    }>();
+
+    private forgetParts(id: string): void {
+        const reply = this.replies.get(id);
+        this.replies.delete(id);
+        reply?.wake?.();
+    }
+
+    private async *speakParts(voice: Voice, request: Parameters<Voice['speak']>[0]): AsyncGenerator<Int16Array> {
+        if (request.signal.aborted) return;
+        const id = this.speaker.playingId;
+        const reply = id && this.replies.get(id);
+        if (!reply) return yield* voice.speak(request);
+        for (let index = 0; index < reply.count; index++) {
+            if (request.signal.aborted) return;
+            if (!reply.parts[index]) await new Promise<void>((wake) => (reply.wake = wake));
+            if (request.signal.aborted || !reply.parts[index]) return;
+            let heard = false;
+            for await (const pcm of voice.speak({ ...request, text: reply.parts[index] })) {
+                if (request.signal.aborted) return;
+                if (pcm.length) heard = true;
+                yield pcm;
+            }
+            if (!heard) throw new Error('No audio for this sentence');
+        }
+    }
+
+    /** The first committed part starts the reply. Later parts never start one on their own. */
     say(segmentId: string, text: string, maxMs?: number, lang?: string, onlyFor?: string): void {
+        const part = /^(s\d+):(\d+):(\d+)$/.exec(segmentId);
+        if (part) {
+            const [, id, position, total] = part;
+            const index = Number(position);
+            const count = Number(total);
+            // Keep the existing whole-reply text budget (voice bridge v1).
+            // https://github.com/BAWES-Universe/workadventure-universe/blob/universe-develop/voice-worker/schema.json#L87
+            const limit = 4000;
+            const size = [...text].length;
+            const reply = this.replies.get(id);
+            if (reply) {
+                if (index !== reply.parts.length || count !== reply.count || index >= count ||
+                    onlyFor !== reply.onlyFor || lang !== reply.lang || maxMs !== reply.maxMs ||
+                    reply.characters + size + 1 > limit) {
+                    this.speaker.retract(id);
+                    return;
+                }
+                reply.parts.push(text);
+                reply.characters += size + 1;
+                reply.wake?.();
+                reply.wake = undefined;
+                return;
+            }
+            if (index !== 0 || count < 2 || count > limit || size > limit) return;
+            this.replies.set(id, { parts: [text], characters: size, count, maxMs, lang, onlyFor });
+            segmentId = id;
+        }
         this.pairReply(segmentId);
         this.speaker.enqueue(segmentId, text, maxMs, lang, onlyFor);
     }
@@ -569,6 +637,7 @@ export class Session {
         this.recognition?.dispose();
         this.observer?.close();
         await this.speaker.shutdown();
+        for (const id of this.replies.keys()) this.forgetParts(id);
         const room = this.room;
         this.room = undefined;
         if (room) room.gone = true;

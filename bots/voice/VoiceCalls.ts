@@ -23,7 +23,8 @@
  * again). Nothing else changes: the chat, the bubble and everyone else's voice carry on.
  */
 import type { PrivateEventPusherToFront, SpaceUser } from '@workadventure/messages';
-import { SAY_ONLY_FOR } from './protocol';
+import { SAY_ONLY_FOR, SAY_SENTENCES } from './protocol';
+import { speechSegments } from '../ai/SentenceSplitter';
 import { VoiceLanguages } from './VoiceLanguages';
 import type { FromWorker, LeaveReason, ListenInfo, ListenReason, ProviderPart, ToWorker, VoiceDraft, VoiceMode, VoiceSignal, VoiceStatus } from './protocol';
 import { standaloneStop, type AddressDecision, type AddressInput } from './AddressedSpeech';
@@ -94,6 +95,8 @@ interface Bubble {
      * session started. Not known until then, and nothing for one person alone is said meanwhile.
      */
     keepsToOne?: boolean;
+    /** Only a worker that advertised this can enforce one playback budget across multiple sentences. */
+    sentences?: boolean;
 }
 
 /** The bot's LiveKit participant in a bubble, as the worker holds it. */
@@ -1354,7 +1357,10 @@ export class VoiceCalls {
         } else if (message.type === 'session.start') {
             // What this session's worker can do: from here on a reply for one person alone can be said, to them only
             const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
-            if (bubble) bubble.keepsToOne = message.features?.includes(SAY_ONLY_FOR) === true;
+            if (bubble) {
+                bubble.keepsToOne = message.features?.includes(SAY_ONLY_FOR) === true;
+                bubble.sentences = message.features?.includes(SAY_SENTENCES) === true;
+            }
         } else if (message.type === 'user.speech_started' || message.type === 'user.partial' || message.type === 'user.retracted' || message.type === 'user.turn') {
             this.handleSpeech(message);
         } else if (message.type === 'playback.progress') {
@@ -1951,9 +1957,24 @@ export class VoiceCalls {
         if (!bubble) return false;
         if (onlyFor !== undefined && !this.keepsToOne(spaceName) && !this.mayShare(spaceName, onlyFor)) return false;
         const to = onlyFor !== undefined && bubble.keepsToOne ? { onlyFor } : {};
-        const sent = this.post({ type: 'bot.say', sessionId: bubble.sessionId, segmentId, text, committed: true, ...(maxMs ? { maxMs } : {}), ...to });
-        if (sent) this.stats.spoken++;
-        return sent;
+        // BotSpeech has checked the whole reply, resolved its audience and charged one turn. A model
+        // token before that point can still be an acknowledgement before a tool or a discarded save.
+        // Keep the turn's id for Stop, progress, refunds and the follow-up window.
+        const parts = bubble.sentences && /^s\d+$/.test(segmentId) ? speechSegments(text) : [text];
+        if (!parts.length) return false;
+        for (const [index, words] of parts.entries()) {
+            const id = parts.length > 1 ? `${segmentId}:${index}:${parts.length}` : segmentId;
+            const sent = this.post({
+                type: 'bot.say', sessionId: bubble.sessionId, committed: true, text: words,
+                segmentId: id, ...(maxMs ? { maxMs } : {}), ...to,
+            });
+            if (!sent) {
+                if (index) this.retract(spaceName, segmentId);
+                return false;
+            }
+        }
+        this.stats.spoken++;
+        return true;
     }
 
     /** Whether this bubble's worker sends a reply for one person alone to that person only. Undefined: no session, or it has not said yet. */
