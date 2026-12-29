@@ -13,6 +13,18 @@ const chat: DeepPartial<Translation["chat"]> = {
     noMessage: "لم يتم إرسال أي رسالة حتى الآن!",
     beFirst: "كن الأول وأرسل رسالة",
     enter: "أدخل رسالتك...",
+    answersCard: {
+        title: "الإجابات: {how}",
+        topicTitle: "إجابات {topic}: {how}",
+        detailed: "مفصّلة",
+        short: "قصيرة",
+        match: "على قدّك",
+        rest: "مثل الباقي",
+        undo: "تراجع",
+        undone: "تم التراجع",
+        failed: "ما قدرت أتراجع. جرّب مرة ثانية.",
+        changed: "تغيّرت مرة ثانية بعدها",
+    },
     menu: {
         visitCard: "بطاقة الزيارة",
         addFriend: "إضافة صديق",
@@ -673,7 +685,20 @@ const chat: DeepPartial<Translation["chat"]> = {
         useMyKey: "استخدم مفتاحي للذكاء الاصطناعي",
         onlyYou: "أنت فقط ترى هذا",
     },
+    voiceNote: {
+        notClear: "ما انسمع زين",
+    },
     brick: {
+        guest: {
+            askAgain: "ما سمعت المقطع زين. ممكن تعيده أو تكتبه؟",
+        },
+        // The line under a Brick's answer that sent a note to the Universe team
+        report: {
+            sent: "وصل لفريق Universe",
+            seeWhat: "شوف شنو انرسل",
+            takenBack: "انسحب",
+            unconfirmed: "ما قدرت أتأكد إن البلاغ وصل",
+        },
         // A Brick a team shares (step 1): sharing it, who is in it, and leaving
         team: {
             sharedTitle: "مشترك مع فريقك",
@@ -1405,9 +1430,11 @@ const chat: DeepPartial<Translation["chat"]> = {
         badgePage: "صفحة",
         badgeMarkdown: "مستند",
         badgeSvg: "SVG",
-        cardLine: "الإصدار {version} · اضغط للفتح",
-        linkCardLine: "بواسطة {maker} · اضغط للفتح",
-        linkCardLineOpen: "بواسطة {maker} · فتح",
+        cardVersion: "{kind} · الإصدار {version}",
+        cardBy: "{kind} · بواسطة {maker}",
+        cardUpdated: "{kind} · آخر تحديث {when}",
+        cardUpdatedNow: "{kind} · آخر تحديث الآن",
+        cardOpen: "فتح",
         cardAria: "فتح {title}، الإصدار {version}",
         by: "من {maker}",
         yours: "أعمالك",
@@ -1516,6 +1543,11 @@ const chat: DeepPartial<Translation["chat"]> = {
         codeCut: "يتم عرض الجزء الأول من الملف.",
         loadingVersions: "جارٍ تحميل الإصدارات…",
         frameTitle: "{title}، بواسطة {maker}",
+        leftTitle: "حاولت هذه الصفحة نقلك إلى موقع آخر",
+        leftNotPartOf: "هذا الموقع ليس جزءًا من صفحة {owner}. لا تكتب كلمة مرور فيه إلا إذا كنت تعرف هذا الموقع.",
+        leftNotPart: "هذا الموقع ليس جزءًا من هذه الصفحة. لا تكتب كلمة مرور فيه إلا إذا كنت تعرف هذا الموقع.",
+        leftBack: "العودة إلى الصفحة",
+        leftOpen: "فتح الصفحة الرئيسية لموقع {site}",
         payChecking: "جارٍ التحقق من دفعتك…",
         payCheckingSub: "نسأل خدمة الدفع مباشرة.",
         payTakingLonger: "يستغرق هذا وقتًا أطول من المعتاد…",
