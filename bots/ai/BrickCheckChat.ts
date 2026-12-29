@@ -335,7 +335,9 @@ export async function itemAnswerOnly(admin: Reader, botId: string, userId: strin
     // A goal that asked is closed or kept going by the answer to ITS question, once; an answer to another check never touches it
     if (short && tool === 'change_task' && GOAL_ANSWERS.includes(String(args.action))) {
         if ((await readCheck(admin, botId, userId)) === unavailable) return false;
-        if (turn.wrote || turn.ambiguous || turn.selected?.delivery.itemId !== args.id || !(await isAsking(admin, botId, userId, args.id))) return true;
+        const asking = turn.selected?.delivery.itemId === args.id && (await isAsking(admin, botId, userId, args.id));
+        // Looked at after the wait: of two answers called at once only one goes through
+        if (!asking || turn.wrote || turn.ambiguous) return true;
         turn.wrote = true;
         return false;
     }
@@ -421,11 +423,6 @@ export async function changeCheck(admin: Admin, botId: string, userId: string, a
     const { action } = args;
     if (typeof action !== 'string' || !CHECK_ACTIONS.includes(action)) return unavailable;
     if (!asksFor(action, turn.words)) return which;
-    // A bare "paid" or "got it" that picked no message is about an item only when a check is what it answers
-    if (turn.replyTo === undefined && bareAction(turn.words)) {
-        const what = await answered(turn);
-        if (what === null || what === UNCLEAR) return which;
-    }
     try {
         if (action === 'forget_check') {
             // Forgetting every App is a separate, explicit request, including when nothing has been delivered yet.
@@ -450,6 +447,12 @@ export async function changeCheck(admin: Admin, botId: string, userId: string, a
         const { delivery, names } = selected;
         const record = delivery.records.find((row) => row.index + 1 === args.item);
         if (!record || (delivery.raisedCount !== 1 && !namedItem(turn, names, record.index))) return which;
+        // With no reply picked, the model chose the message: that stands only when the words name the thing, or answer that very message
+        if (turn.replyTo === undefined && !namedItem(turn, names, record.index)) {
+            const what = await answered(turn);
+            if (what !== undefined && what !== delivery.deliveredEventId) return which;
+            if (!current(botId, userId) || turn.wrote) return unavailable;
+        }
         if (action === 'undo' && !record.canUndo) return unavailable;
         const key = { userId, recordId: record.id, runId: delivery.runId, version: record.version };
         if (action === 'forget_app') {

@@ -51,13 +51,14 @@ const APP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const RECEIPT_WORDS = /(?<![\p{L}\p{N}])(?:receipt|payment|paid|settle|refund|revers|charge|transaction|إيصال|دفع|سداد)/iu;
 /** A field only a payment has. */
 const MONEY_FIELD = /amount|currency|price|total|balance|invoice|payment|paid|refund|charge|billing/i;
-/** A row that holds someone's message (mail, chat, comment): everything inside it is theirs, never a record of the App. */
-const MESSAGE_KEYS = ['from', 'sender', 'subject', 'snippet', 'headers', 'body', 'parts', 'payload', 'user', 'author'];
-const isMessage = (row: Record<string, unknown>): boolean => MESSAGE_KEYS.some((key) => row[key] !== undefined && row[key] !== null);
-/** A mail or a failed payment notice: news that may be about money though no field says so. */
-const isMail = (row: Record<string, unknown>): boolean => ['from', 'sender', 'subject', 'snippet', 'headers'].some((key) => row[key] !== undefined && row[key] !== null);
+const has = (row: Record<string, unknown>, keys: string[]) => keys.some((key) => row[key] !== undefined && row[key] !== null);
+/** A row that holds someone's message (mail, chat, comment, a mail's part): nothing inside it can show that money is fine. */
+const isMessage = (row: Record<string, unknown>): boolean =>
+    has(row, ['from', 'sender', 'subject', 'snippet']) ||
+    (has(row, ['user', 'author']) && (typeof row.text === 'string' || typeof row.body === 'string')) ||
+    (typeof row.mimeType === 'string' && has(row, ['body', 'parts']));
 /** The only fields an App's wrapper around its own answer has: text holding JSON is read as the answer only from inside one. */
-const ENVELOPE_KEYS = new Set(['type', 'text', 'content', 'data', 'result', 'response', 'structuredContent', 'url', 'title', 'truncated', 'partial', 'successful', 'success', 'ok', 'error', 'isError', 'status', 'mimeType', 'annotations', '_meta', 'logId', 'log_id']);
+const ENVELOPE_KEYS = new Set(['type', 'text', 'content', 'data', 'result', 'response', 'structuredContent', 'url', 'title', 'truncated', 'partial', 'successful', 'success', 'ok', 'error', 'isError', 'status', 'mimeType', 'annotations', '_meta', 'logId', 'log_id', 'resource', 'uri', 'count', 'total']);
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
 /**
@@ -111,9 +112,9 @@ function inspect(text: string, { source, ids, payments, money, next }: Read): 'o
         const said = row.payment_status ?? row.status ?? row.state;
         // "paid" or "succeeded" on a thing marked as given back says nothing about money that stayed
         const state = row.refunded === true ? 'refunded' : row.disputed === true ? 'disputed' : typeof said === 'string' ? said.toLowerCase() : '';
-        if ((typeof ref === 'string' || Number.isSafeInteger(ref)) && (isMail(row) || Object.keys(row).some((key) => MONEY_FIELD.test(key)))) money.add(String(ref));
-        // A state said inside someone's message is their words, not the App's record
-        if (quoted || typeof ref !== 'string' || !RECEIPT_STATES.has(state)) continue;
+        if ((typeof ref === 'string' || Number.isSafeInteger(ref)) && Object.keys(row).some((key) => MONEY_FIELD.test(key))) money.add(String(ref));
+        // "Paid" said inside someone's message is their words, not the App's record; anything that asks for more care still counts
+        if (typeof ref !== 'string' || !RECEIPT_STATES.has(state) || (quoted && meaning(state) === 'paid')) continue;
         // When it came to be in this state: `paid_at` says that of a payment that stayed. A later state has its own time, and a `paid_at` kept
         // from before must not stand in for it
         const changed = state === 'paid' || state === 'settled' ? row.paid_at ?? row.updated_at ?? row.created_at : row.updated_at ?? latestOf(row.created_at, row.paid_at);
@@ -186,13 +187,13 @@ export class CheckReads {
             // Only a receipt with a time. One without cannot be placed before or after it, so when they disagree the dated one never calls the
             // money fine, and news against it is never held back. Either way the check has not settled it
             const conflicted = !!latest && (latest.tie || (latest.at !== null && latest.untimed.some((state) => differs(latest.state, state))));
-            if (latest && latest.at !== null && !latest.tie && (!conflicted || meaning(latest.state) !== 'paid') && meaning(actual.state)) actual.state = latest.state;
+            const finished = !!actual.state && FINISHED.has(actual.state);
+            if (latest && latest.at !== null && !latest.tie && (!conflicted || meaning(latest.state) !== 'paid') && (meaning(actual.state) || (finished && meaning(latest.state) !== 'paid'))) actual.state = latest.state;
             // No dated receipt at all: the one payment state the source shows stands over the model's word, but never to call the money fine
             const shown = latest && latest.at === null && latest.untimed.length === 1 ? latest.untimed[0] : undefined;
             // Only between words that are about money on both sides (or against a claim that it was paid): a cancelled order or a failed build is not a payment
             const money = !!shown && (!!meaning(shown) || MONEY_STATES.has(shown));
-            const finished = !!actual.state && FINISHED.has(actual.state);
-            if (shown && meaning(shown) !== 'paid' && (meaning(actual.state) === 'paid' || (money && (meaning(actual.state) || finished)))) actual.state = shown;
+            if (shown && meaning(shown) !== 'paid' && (meaning(actual.state) === 'paid' || (money && meaning(actual.state)) || ((money || shown === 'overdue') && finished))) actual.state = shown;
             return [{ original, actual, conflicted }];
         });
     }
@@ -201,6 +202,8 @@ export class CheckReads {
         return hits.reduce<Payment | undefined>((found, read) => {
             if (read.source && read.source !== source) return found;
             const payment = read.payments.get(ref);
+            // A web page never shows that an App's bill is paid
+            if (!read.source && payment && meaning(payment.state) === 'paid' && hits.some((hit) => hit.source && hit.source === source)) return found;
             return payment ? later(found, payment) : found;
         }, undefined);
     }
@@ -212,7 +215,12 @@ export class CheckReads {
      * where nothing the App showed marks the thing as money, a different second look that names it is enough.
      */
     needsReceiptLookup(refs: RaisedRef[]): boolean {
-        return this.verify(refs).some(({ actual }) => {
+        return this.lookupOwed(refs) !== undefined;
+    }
+
+    /** The first reference still owed its lookup, so the model can be told what to search for. */
+    lookupOwed(refs: RaisedRef[]): string | undefined {
+        return this.verify(refs).find(({ actual }) => {
             if (!actual.state || !['bill', 'unpaid', 'due', 'payment_failed', 'failed'].includes(actual.state)) return false;
             const same = this.reads.filter((read) => read.source === actual.source);
             const first = same.findIndex((read) => read.ids.has(actual.ref));
@@ -225,6 +233,6 @@ export class CheckReads {
             // A later read that names the thing AND asks about receipts or payment status, or answers with its state: any other lookup shows no later receipt
             return !after.some((read) => read.complete && read.lookup !== same[first].lookup && onlySeen([actual], read.lookup).length > 0 &&
                 (read.payments.has(actual.ref) || RECEIPT_WORDS.test(read.lookup.split(actual.ref).join(' '))));
-        });
+        })?.actual.ref;
     }
 }

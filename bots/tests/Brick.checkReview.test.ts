@@ -110,6 +110,28 @@ describe('a short answer that could be about two things', () => {
     });
 });
 
+describe('an item the model chose with no reply picked', () => {
+    const done = (context: TaskToolContext) => runTaskTool('change_task', { action: 'done', id: check, run_id: runId, item: 1 }, context);
+
+    it.each(['I already paid that, thanks', 'Already paid, thanks', 'I already paid the landlord'])('records nothing for "%s" when a question was asked after the check', async (words) => {
+        const { reply, context, admin } = chat(words, [checkPost, chatPost]);
+        await withCheckReply(reply, async () => {
+            await runTaskTool('my_tasks', { read_check: true }, context);
+            expect(await done(context)).toMatchObject({ needs: 'which' });
+        });
+        expect(admin.changeCheckRecord).not.toHaveBeenCalled();
+    });
+
+    it.each<[string, MatrixEvent[]]>([['I already paid that, thanks', [checkPost]], ['I already paid the Postline bill', [checkPost, chatPost]]])('records "%s" when it answers that message or names the thing', async (words, said) => {
+        const { reply, context, admin } = chat(words, said);
+        admin.changeCheckRecord.mockResolvedValue({ ok: true, record: { settlement: 'done', remindAt: null } });
+        await withCheckReply(reply, async () => {
+            await runTaskTool('my_tasks', { read_check: true }, context);
+            expect(await done(context)).toMatchObject({ changed: true });
+        });
+    });
+});
+
 describe('an offer whose yes made nothing', () => {
     const yesTwice = async (first: () => Promise<unknown>) => {
         const { reply, context, admin } = chat('yes', [checkPost]);
@@ -181,6 +203,27 @@ describe('what the evidence may claim', () => {
         expect(state('cancelled', 'new')).toBe('new');
         expect(state('declined', 'paid')).toBe('declined');
         for (const word of ['resolved', 'succeeded', 'cleared', 'complete']) expect(state('unpaid', word)).toBe('unpaid');
+    });
+
+    const refunded = { id: 'inv_00042', status: 'refunded', updated_at: '2026-12-06T00:00:00Z' };
+
+    it.each<[string, object]>([
+        ['beside a user', { user: { id: 'u1' }, invoices: [refunded] }],
+        ['under a row with a user', { id: 'sub_1', user: { id: 'u1' }, latest_invoice: refunded }],
+        ['in an HTTP answer', { statusCode: 200, headers: {}, body: { invoices: [refunded] } }],
+        ['inside a message', { messages: [{ id: 'm1', from: 'a@example.test', invoice: refunded }] }],
+    ])('still takes a refund shown %s over "paid"', (_name, answer) => {
+        const reads = new CheckReads();
+        reads.add(JSON.stringify(answer), 'billing', {});
+        expect(reads.verify([{ source: 'billing', ref: 'inv_00042', state: 'paid' }])[0].actual.state).toBe('refunded');
+    });
+
+    it('never lets a web page show an App bill as paid, nor a dated unpaid one be called resolved', () => {
+        const reads = new CheckReads();
+        reads.add(JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'unpaid', updated_at: '2026-12-01T00:00:00Z' }] }), 'billing', {});
+        expect(reads.verify([{ source: 'billing', ref: 'inv_00042', state: 'resolved' }])[0].actual.state).toBe('unpaid');
+        reads.add(JSON.stringify({ url: 'https://a.test', content: JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'paid', paid_at: '2026-12-07T00:00:00Z' }] }) }));
+        expect(reads.verify([{ source: 'billing', ref: 'inv_00042', state: 'unpaid' }])[0].actual.state).toBe('unpaid');
     });
 
     it('takes a second look as enough for a failed build, never for a failed invoice', () => {
