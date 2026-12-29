@@ -59,8 +59,11 @@ const plain = (value: string) => value.replace(/\s+/g, ' ').trim().toLowerCase()
 
 /** Whether the words the person read say the offer: its text and its detail (and, for a watch, its hours) are in the message. A hidden offer nobody was shown is no offer. */
 export function offerShown(offer: CheckOffer, body: string): boolean {
-    const words = plain(body);
-    return words.includes(plain(offer.text)) && words.includes(plain(offer.detail)) && (offer.hours === undefined || new RegExp(`(?<![\\p{L}\\p{N}])${offer.hours}(?![\\p{L}\\p{N}])`, 'u').test(words));
+    // All of it in one question the person reads: words scattered over the message offer nothing
+    // A sentence does not end before a small letter (UAX #29 rule SB8), so "9 a.m. tomorrow?" stays one
+    const questions = body.split(/(?<=[.!?؟])\s+(?!\p{Ll})|\n+/u).filter((sentence) => /[?؟]/.test(sentence)).map(plain);
+    const hours = offer.hours === undefined ? undefined : new RegExp(`(?<![\\p{L}\\p{N}])${offer.hours}(?![\\p{L}\\p{N}])`, 'u');
+    return questions.some((words) => words.includes(plain(offer.text)) && words.includes(plain(offer.detail)) && (!hours || hours.test(words)));
 }
 
 /**

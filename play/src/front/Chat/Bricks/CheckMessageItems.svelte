@@ -16,6 +16,7 @@
     export let eventId: string;
     $: list = checkList(check.brickId, check.itemId);
     $: rows = $list.records.filter((row) => belongsTo(row, check, eventId)).sort((a, b) => a.index - b.index);
+    $: waiting = !rows.length && $list.waiting?.id === eventId ? $list.waiting : undefined;
 
     let opened: string | undefined;
     let busy = false;
@@ -78,7 +79,30 @@
     }
 </script>
 
-{#if rows.length}
+{#if waiting}
+    <div class="items" data-testid="checkPending">
+        {#if waiting.gaveUp}
+            <button type="button" data-testid="checkRetry" on:click={() => list.reload()}>
+                {$LL.chat.brick.goals.retry()}
+            </button>
+        {:else}
+            {#each check.names as name, index (index)}
+                {#if name}
+                    <div class="line">
+                        <bdi>{name}</bdi>
+                        <button
+                            type="button"
+                            class="more"
+                            disabled
+                            data-testid="checkPendingMore"
+                            aria-label={$LL.chat.brick.check.more({ name })}>⋯</button
+                        >
+                    </div>
+                {/if}
+            {/each}
+        {/if}
+    </div>
+{:else if rows.length}
     <div class="items" data-testid="checkItems" role="group" aria-label={$LL.chat.brick.check.menu()}>
         {#each rows as row (row.id)}
             {@const name =

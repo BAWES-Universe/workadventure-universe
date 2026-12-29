@@ -9,6 +9,7 @@ import { forgetTaskSettings, runTaskTool, type TaskToolContext } from '../ai/Bri
 import type { MatrixEvent } from '../matrix/MatrixEvent';
 import type { AdminApiService, DeliveredCheck } from '../server/AdminApiService';
 import { CheckReads } from '../server/BrickCheckReads';
+import { offerShown } from '../server/BrickCheckRecords';
 import { RedisReceipts } from '../server/BrickReceipts';
 import { BrickRunner, dueRunOf, type BrickRunnerApi, type TaskOutcome } from '../server/BrickRunner';
 import type { CheckMessage } from '../server/BrickCheckRecords';
@@ -138,6 +139,41 @@ describe('an item the model chose with no reply picked', () => {
             await runTaskTool('my_tasks', { read_check: true }, context);
             expect(await done(context)).toMatchObject({ changed: true });
         });
+    });
+});
+
+describe('what another reviewer found', () => {
+    it.each(['undo', 'got it', 'I know'])('does not let "%s" close or keep a goal', async (words) => {
+        const { reply, only } = chat(words, [checkPost]);
+        await withCheckReply(reply, async () => {
+            expect(await only('change_task', { action: 'close', id: check })).toBe(true);
+            expect(await only('change_task', { action: 'keep_going', id: check })).toBe(true);
+        });
+    });
+
+    it('records nothing on the model’s pick when the chat cannot say what was said last', async () => {
+        const { reply, context, admin } = chat('I already paid that, thanks', [checkPost]);
+        await withCheckReply({ ...reply, justSaid: async () => undefined }, async () => {
+            await runTaskTool('my_tasks', { read_check: true }, context);
+            expect(await runTaskTool('change_task', { action: 'done', id: check, run_id: runId, item: 1 }, context)).toMatchObject({ needs: 'which' });
+        });
+        expect(admin.changeCheckRecord).not.toHaveBeenCalled();
+    });
+
+    it('takes an offer only from one question that says all of it', () => {
+        const watch = { tool: 'set_watch' as const, text: 'the receipt', detail: 'it arrives', hours: 6 };
+        expect(offerShown(watch, 'Invoice 6 is due. Shall I watch the receipt and say when it arrives?')).toBe(false);
+        expect(offerShown(watch, 'Invoice 6 is due. Shall I watch the receipt every 6 hours until it arrives?')).toBe(true);
+        expect(offerShown(watch, 'Shall I watch the receipt every 6 hours, from 9 a.m. until it arrives?')).toBe(true);
+    });
+
+    it('follows a next page only with the same lookup', () => {
+        const reads = new CheckReads();
+        reads.add(JSON.stringify({ rows: [], nextPageToken: 'two' }), 'app-1', { query: 'unpaid' });
+        reads.add(JSON.stringify({ rows: [] }), 'app-1', { query: 'other', after: 'two' });
+        expect(reads.incomplete).toBe(true);
+        reads.add(JSON.stringify({ rows: [] }), 'app-1', { pageToken: 'two' });
+        expect(reads.incomplete).toBe(false);
     });
 });
 

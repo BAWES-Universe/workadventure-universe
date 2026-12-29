@@ -45,7 +45,7 @@ const row: CheckRecord = {
     lastActionId: null,
 };
 const second = { ...row, id: actionId, index: 1 };
-const message = { id: eventId, isDeleted: writable(false), check } as unknown as ChatMessage;
+const message = { id: eventId, isDeleted: writable(false), check, date: new Date() } as unknown as ChatMessage;
 
 describe("check message and the owner's list (#2280)", () => {
     let target: HTMLElement;
@@ -284,6 +284,58 @@ describe("check message and the owner's list (#2280)", () => {
         await vi.advanceTimersByTimeAsync(1000);
         expect(text()).toContain("Postline key alert");
         expect(orbit.tapCheckRecord).not.toHaveBeenCalled();
+    });
+
+    it("keeps reading for a late delivery mark, shows it is waiting, then offers to try again", async () => {
+        await mount([]);
+        await vi.waitFor(() => expect(orbit.loadedBrickChat).toHaveBeenCalled());
+        vi.useFakeTimers();
+        messages.set([message]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(by("checkPendingMore").disabled).toBe(true);
+        orbit.getCheckRecords.mockResolvedValue({ records: [] });
+        await vi.advanceTimersByTimeAsync(31_000);
+        expect(by("checkRetry")).toBeDefined();
+        const calls = orbit.getCheckRecords.mock.calls.length;
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(orbit.getCheckRecords).toHaveBeenCalledTimes(calls);
+        orbit.getCheckRecords.mockResolvedValue({ records: [row] });
+        by("checkRetry").click();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(by("checkMore").disabled).toBe(false);
+        expect(orbit.tapCheckRecord).not.toHaveBeenCalled();
+    });
+
+    it("shows the buttons when the receipt is saved after the first retry, with no new message or focus", async () => {
+        await mount([]);
+        await vi.waitFor(() => expect(orbit.loadedBrickChat).toHaveBeenCalled());
+        vi.useFakeTimers();
+        messages.set([message]);
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(by("checkMore")).toBeUndefined();
+        orbit.getCheckRecords.mockResolvedValue({ records: [row] });
+        await vi.advanceTimersByTimeAsync(1500);
+        expect(by("checkMore").disabled).toBe(false);
+        expect(orbit.tapCheckRecord).not.toHaveBeenCalled();
+    });
+
+    it("does not wait for the items of an old message, which were forgotten", async () => {
+        messages.set([{ ...message, date: new Date(Date.now() - 86_400_000) }]);
+        await mount([]);
+        await vi.waitFor(() => expect(orbit.loadedBrickChat).toHaveBeenCalled());
+        await settle();
+        expect(text()).toBe("");
+    });
+
+    it("reads again what a tap made it drop", async () => {
+        await mount();
+        await press("checkMore");
+        orbit.getCheckRecords.mockReturnValueOnce(new Promise(() => {}));
+        checkList(brickId, itemId).reload();
+        const calls = orbit.getCheckRecords.mock.calls.length;
+        orbit.tapCheckRecord.mockResolvedValueOnce({ record: { ...row, settlement: "done" } });
+        await press("checkDone");
+        expect(orbit.getCheckRecords).toHaveBeenCalledTimes(calls + 1);
     });
 
     it("does not let an old read return after a change of account", async () => {

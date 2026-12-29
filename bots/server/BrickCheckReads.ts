@@ -5,7 +5,7 @@ import { meaning, onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 const SEEN_MAX = 600_000;
 /** `at`: the latest time a receipt gives, with the state it has then; null when none gives one. `tie`: two of that time disagree. `untimed`: the states of receipts that give no time. */
 type Payment = { at: number | null; state: string; tie?: boolean; untimed: string[] };
-type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; money: Set<string>; over: Set<string>; lookup: string; next: string[]; pages: Set<string>; complete: boolean };
+type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; money: Set<string>; over: Set<string>; lookup: string; next: string[]; pages: Set<string>; rest: Set<string>; complete: boolean };
 
 /** The words a receipt gives a state in. Anything else in a `status` field is not about a payment. */
 const RECEIPT_STATES = new Set([
@@ -47,6 +47,15 @@ function pagesOf(args: unknown, depth = 0, found = new Set<string>(), paging = f
     return found;
 }
 const APP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** What a read asked for apart from where in the pages it was: a next page is followed only by a read that asks for nothing else. */
+function restOf(args: unknown, path = '', found = new Set<string>()): Set<string> {
+    if (args && typeof args === 'object') {
+        for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
+            if (!PAGE_ARG.test(key)) restOf(value, `${path}.${key}`, found);
+        }
+    } else found.add(`${path}=${String(args)}`);
+    return found;
+}
 /** What a lookup for a later receipt asks about (the reference itself taken out first, so an id that holds a word proves nothing). */
 const RECEIPT_WORDS = /(?<![\p{L}\p{N}])(?:receipt|payment|paid|settle|refund|revers|charge|transaction|إيصال|دفع|سداد)/iu;
 /** A field only a payment has. */
@@ -131,7 +140,7 @@ export class CheckReads {
     private size = 0;
     private broken = false;
     /** Page tokens an App handed out that no later read of the same App has followed yet (source, token). */
-    private readonly continuing = new Set<string>();
+    private readonly continuing = new Map<string, Set<string>>();
     /** The Apps that answered a read of this run: only they can be named as where a thing was found. */
     private readonly apps = new Set<string>();
 
@@ -146,7 +155,7 @@ export class CheckReads {
 
     /** An error is never evidence, however confidently a model says it finished. */
     add(text: string, source?: string | null, args?: Record<string, unknown>): string {
-        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), money: new Set(), over: new Set(), lookup: JSON.stringify(args ?? {}), next: [], pages: pagesOf(args), complete: false };
+        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), money: new Set(), over: new Set(), lookup: JSON.stringify(args ?? {}), next: [], pages: pagesOf(args), rest: restOf(args ?? {}), complete: false };
         const status = inspect(text, read);
         // A cut or paged answer proves nothing about what it does not show: only a whole one can say there is no later receipt
         read.complete = status === 'ok' && read.next.length === 0;
@@ -155,11 +164,11 @@ export class CheckReads {
         if (this.size > SEEN_MAX) this.broken = true;
         // A read that worked follows the tokens it was asked with; its own token, if any, is the next one pending
         if (status !== 'failed') {
-            for (const key of [...this.continuing]) {
+            for (const [key, asked] of [...this.continuing]) {
                 const [from, token] = key.split('\u0000');
-                if (from === (read.source ?? '') && read.pages.has(token)) this.continuing.delete(key);
+                if (from === (read.source ?? '') && read.pages.has(token) && [...read.rest].every((one) => asked.has(one))) this.continuing.delete(key);
             }
-            for (const token of read.next) this.continuing.add(`${read.source ?? ''}\u0000${token}`);
+            for (const token of read.next) this.continuing.set(`${read.source ?? ''}\u0000${token}`, read.rest);
         }
         if (source) this.apps.add(source);
         // A null source denotes an App catalogue lookup. A web read is undefined.

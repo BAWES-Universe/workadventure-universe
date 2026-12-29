@@ -79,6 +79,8 @@ export interface CheckView {
     records: CheckRecord[];
     failed: boolean;
     messages: readonly ChatMessage[];
+    /** The newest check message whose items Orbit has not shown yet; `gaveUp` once reading again on its own has stopped. */
+    waiting?: { id: string; gaveUp: boolean };
 }
 
 interface CheckList extends Readable<CheckView> {
@@ -89,6 +91,9 @@ interface CheckList extends Readable<CheckView> {
 // One read shared by the check's messages and its open panel. The last unmount drops the list.
 const visible = new Map<string, CheckList>();
 const empty: CheckView = { records: [], failed: false, messages: [] };
+// Read-only retries after the first read, doubling from the initial RTO of RFC 6298 §2.1 (§5.5)
+const RETRY_MS = [1000, 2000, 4000, 8000, 16000];
+const RETRIES_SPAN_MS = RETRY_MS.reduce((sum, ms) => sum + ms, 0);
 
 export function checkList(brickId: string, itemId: string): CheckList {
     const key = JSON.stringify([brickId, itemId]);
@@ -98,6 +103,10 @@ export function checkList(brickId: string, itemId: string): CheckList {
     let active = false;
     let stopChat: (() => void) | undefined;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    let reading = 0;
+    const seen = new Set<string>();
+    // Messages that arrived while the chat was open. An older one with no items was most likely forgotten, not late.
+    const arrived = new Set<string>();
 
     const invalidate = () => {
         active = false;
@@ -108,31 +117,47 @@ export function checkList(brickId: string, itemId: string): CheckList {
         if (visible.get(key) === list) visible.delete(key);
     };
 
-    async function read(recheck: boolean): Promise<boolean> {
-        if (!active) return false;
+    /** A new message of this check whose items were never read: it can reach the chat before Orbit has its delivery mark. */
+    function unmarked(): string | undefined {
+        const newest = [...get(state).messages].reverse().find((one) => one.check?.itemId === itemId);
+        if (!newest || seen.has(newest.id)) return;
+        const fresh = arrived.has(newest.id) || Date.now() - (newest.date?.getTime() ?? 0) < RETRIES_SPAN_MS;
+        if (!fresh) return;
+        // Once waited for, it stays waited for while the retries age it
+        arrived.add(newest.id);
+        return newest.id;
+    }
+
+    async function read(attempt: number): Promise<void> {
+        if (!active) return;
         clearTimeout(retry);
         const mine = ++generation;
+        let failed = false;
+        ++reading;
         try {
             const body = await botApiService.getCheckRecords(brickId, itemId);
-            if (mine !== generation) return false;
+            if (mine !== generation) return;
             const rows = (body as { records?: unknown } | null)?.records;
             if (!Array.isArray(rows) || !rows.every(isRecord)) throw new Error("Invalid check records");
+            for (const row of rows) seen.add(row.toldEventId);
             state.update((view) => ({ ...view, records: rows, failed: false }));
-            // A live message can beat Orbit's delivery mark. One read-only retry with the initial RTO of RFC 6298 §2.1.
-            const messages = get(state).messages;
-            const last = messages[messages.length - 1];
-            if (!recheck || !last?.check || last.check.itemId !== itemId || rows.some((r) => r.toldEventId === last.id))
-                return true;
         } catch {
-            if (mine !== generation) return false;
+            if (mine !== generation) return;
+            failed = true;
             state.update((view) => ({ ...view, records: [], failed: true }));
-            if (!recheck) return false;
+        } finally {
+            --reading;
         }
-        clearTimeout(retry);
-        retry = setTimeout(() => void read(false), 1000);
-        return false;
+        settle(attempt, failed);
     }
-    const reload = () => void read(true);
+    /** Shows what is still waited for, and reads again while there are retries left. */
+    function settle(attempt: number, failed: boolean): void {
+        const id = unmarked();
+        const again = (failed || !!id) && attempt < RETRY_MS.length;
+        state.update((view) => ({ ...view, waiting: id ? { id, gaveUp: !again } : undefined }));
+        if (again) retry = setTimeout(() => void read(attempt + 1), RETRY_MS[attempt]);
+    }
+    const reload = () => void read(0);
 
     async function watchChat() {
         try {
@@ -143,15 +168,8 @@ export function checkList(brickId: string, itemId: string): CheckList {
             stopChat = room.messages.subscribe((messages) => {
                 const last = messages[messages.length - 1];
                 state.update((view) => ({ ...view, messages }));
-                if (
-                    last &&
-                    last.id !== newest &&
-                    !last.isMyMessage &&
-                    (newest ||
-                        (last.check?.itemId === itemId &&
-                            !get(state).records.some((row) => row.toldEventId === last.id)))
-                )
-                    reload();
+                if (newest && last && last.id !== newest) arrived.add(last.id);
+                if (last && last.id !== newest && ((newest && !last.isMyMessage) || (!newest && unmarked()))) reload();
                 newest = last?.id;
             });
         } catch {
@@ -199,13 +217,17 @@ export function checkList(brickId: string, itemId: string): CheckList {
                     next.toldRunId === row.toldRunId
                 ) {
                     // A read may have raced this tap. A fresh copy wins only after a new read, never by arrival order.
+                    const dropped = reading > 0;
                     ++generation;
-                    if (get(state).records.includes(row)) {
+                    const held = get(state).records.includes(row);
+                    if (held) {
                         state.update((view) => ({
                             ...view,
                             records: view.records.map((old) => (old === row ? next : old)),
                         }));
-                    } else reload();
+                    }
+                    // What the dropped read would have brought (a newer delivery) is read again
+                    if (!held || dropped) reload();
                     return true;
                 }
             } catch {

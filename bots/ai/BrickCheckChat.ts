@@ -338,7 +338,10 @@ export async function itemAnswerOnly(admin: Reader, botId: string, userId: strin
     // A goal that asked is closed or kept going by the answer to ITS question, once; an answer to another check never touches it
     if (short && tool === 'change_task' && GOAL_ANSWERS.includes(String(args.action))) {
         if ((await readCheck(admin, botId, userId)) === unavailable) return false;
-        const asking = turn.selected?.delivery.itemId === args.id && (await isAsking(admin, botId, userId, args.id));
+        // "yes" answers the question either way; "done" only closes it. "undo" or "got it" answers neither
+        if (!yes(turn.words) && !(args.action === 'close' && bareAction(turn.words) === 'done')) return true;
+        const delivery = turn.selected?.delivery;
+        const asking = delivery !== undefined && delivery.itemId === args.id && delivery.current === true && delivery.pendingApproval === false && (await isAsking(admin, botId, userId, args.id));
         // Looked at after the wait: of two answers called at once only one goes through
         if (!asking || turn.wrote || turn.ambiguous) return true;
         turn.wrote = true;
@@ -454,7 +457,8 @@ export async function changeCheck(admin: Admin, botId: string, userId: string, a
         // very message. With one delivery there is nothing to choose for a reminder or an undo, or when what was said last cannot be seen
         if (turn.replyTo === undefined && !namedItem(turn, names, record.index, true) && (turn.several || (action !== 'remind' && action !== 'undo'))) {
             const what = await answered(turn);
-            if (what === undefined ? turn.several : what !== delivery.deliveredEventId) return which;
+            // A chat that was asked what was said last and could not tell leaves the choice unmade too
+            if (turn.justSaid ? what !== delivery.deliveredEventId : turn.several) return which;
             if (!current(botId, userId) || turn.wrote) return unavailable;
         }
         if (action === 'undo' && !record.canUndo) return unavailable;
