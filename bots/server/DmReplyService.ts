@@ -316,7 +316,7 @@ export class DmReplyService extends BaseBehavior {
         if (primary) {
             const galleryUrls = gallery.map((file) => file.url);
             const readChars = this.aiService.readCharsFor?.(botId) ?? 20_000;
-            text = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, undefined, undefined, readChars);
+            text = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, undefined, readChars);
             images = await this.collectImageUrls(primary.url, primary.mediaType, primary.mimeType, galleryUrls);
         }
         const chat = ask.history.map((line) => `${line.who}: ${line.text}`).join('\n');

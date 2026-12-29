@@ -106,7 +106,8 @@
     $: isSelected = $selectedRoomStore?.id === room.id;
 
     $: typingLine = formatTypingLine(
-        $typingMembers.map((member) => member.name),
+        // The names people go by now, not the ones the chat server still has (a renamed Brick)
+        $typingMembers.map((member) => personName($nameByChatId, member.id, member.name ?? "")),
         {
             one: $LL.chat.topRow.typingOne,
             two: $LL.chat.topRow.typingTwo,

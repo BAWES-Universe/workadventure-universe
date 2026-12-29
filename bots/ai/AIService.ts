@@ -17,7 +17,7 @@ import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
 import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits, ReplyLimitReached } from './types';
-import { setZipSizeLimits } from '../services/filereading/limits';
+import { setZipSizeGate, setZipSizeLimits, zipSizeAsk, zipSizesHeard } from '../services/filereading/limits';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
 import { AIProviderRegistry } from './AIProviderRegistry';
@@ -548,6 +548,8 @@ export class AIService {
         this.providerRegistry = new AIProviderRegistry();
         this.mapDataService = mapDataService;
         this.toolGate = this.buildToolGate(new BotAccessGate(adminApiService));
+        // Every ZIP read asks here first, whichever path opened it: an attachment, a web page, a file read later
+        setZipSizeGate((botId) => this.loadZipSizeLimits(botId));
     }
 
     /**
@@ -1111,6 +1113,7 @@ export class AIService {
                 return cached.resolved;
             }
             let answer: BotAiCredentialsAnswer | null;
+            const sizesAsk = zipSizeAsk();
             try {
                 answer = forOthers ? await this.adminApiService.getBotAiCredentials(botId, forOthers) : await this.adminApiService.getBotAiCredentials(botId);
             } catch (error) {
@@ -1145,10 +1148,7 @@ export class AIService {
                     });
                 }
                 // The ZIP sizes are Orbit's for all bots: an answer without them (or without any limits) puts this server's own back
-                if (current && 'config' in resolved) {
-                    setZipSizeLimits(resolved.config.limits ?? {});
-                    this.zipSizesKnown = true;
-                }
+                if (current && 'config' in resolved) setZipSizeLimits(resolved.config.limits ?? {}, sizesAsk);
                 const limits = current && !resolved.resting ? resolved.config.limits : undefined;
                 if (limits) {
                     if (limits.files === true) this.orbitKeepsFiles = true;
@@ -1207,8 +1207,6 @@ export class AIService {
         return route;
     }
 
-    /** Whether Orbit has told this server its ZIP sizes, or that it has none, since it started. */
-    private zipSizesKnown = false;
     /** The ask on its way for each bot: a message with several ZIPs, or several people at once, share it. */
     private zipSizeAsks = new Map<string, Promise<void>>();
     /** How long a ZIP waits for a newer answer once there are sizes to go by. */
@@ -1216,19 +1214,21 @@ export class AIService {
 
     /**
      * Orbit's ZIP sizes, asked for before a ZIP is read: a bot's first message is read before anything else has brought them.
-     * An older Orbit (no limits) leaves this server's own; when Orbit cannot be asked, or is slow to answer, the last sizes
-     * stand. False when there are none to go by (Orbit has not answered since start): the ZIP is not to be opened.
+     * With no Orbit, or one whose answers carry no sizes (an older one), this server's own hold; when Orbit cannot be asked,
+     * or is slow to answer, the last sizes stand. False when there are none to go by (no answer has brought any since start):
+     * the ZIP is not to be opened.
      */
     async loadZipSizeLimits(botId?: string): Promise<boolean> {
-        if (!botId) return true;
+        if (this.adminApiService?.isConfigured?.() === false) return true;
+        if (!botId) return zipSizesHeard();
         let ask = this.zipSizeAsks.get(botId);
         if (!ask) {
             ask = this.askZipSizeLimits(botId).finally(() => this.zipSizeAsks.delete(botId));
             this.zipSizeAsks.set(botId, ask);
         }
-        if (!this.zipSizesKnown) {
+        if (!zipSizesHeard()) {
             await ask;
-            return this.zipSizesKnown;
+            return zipSizesHeard();
         }
         let timer: NodeJS.Timeout | undefined;
         await Promise.race([ask, new Promise<void>((done) => { timer = setTimeout(done, AIService.ZIP_SIZES_WAIT_MS); })]);
@@ -1237,11 +1237,12 @@ export class AIService {
     }
 
     private async askZipSizeLimits(botId: string): Promise<void> {
+        const sizesAsk = zipSizeAsk();
         try {
             const answer = await this.adminApiService?.getBotAiCredentials(botId);
-            if (answer?.source === 'resting') return;
-            if (answer) setZipSizeLimits(readBotLimits('limits' in answer ? answer.limits : undefined));
-            this.zipSizesKnown = true;
+            // Nothing for this bot (not found, or resting) says nothing about the sizes, which are every bot's
+            if (!answer || answer.source === 'resting') return;
+            setZipSizeLimits(readBotLimits('limits' in answer ? answer.limits : undefined), sizesAsk);
         } catch (error) {
             console.warn(`[AIService] Bot ${botId}: could not ask Orbit for the ZIP sizes:`, error instanceof Error ? error.message : error);
         }
@@ -5880,7 +5881,7 @@ ${toolsOffClosing()}`;
             const results: { id: string; name: string; text: string }[] = [];
             for (const call of pending) {
                 const args = this.safeParseToolArgs(call.arguments || '{}');
-                const page = await readWebPageForTool(this.toolArgString(args.url), (config.limits ?? BOT_LIMIT_DEFAULTS).readChars).catch(() => ({ error: 'That page could not be read.' }));
+                const page = await readWebPageForTool(this.toolArgString(args.url), (config.limits ?? BOT_LIMIT_DEFAULTS).readChars, opts.botId).catch(() => ({ error: 'That page could not be read.' }));
                 results.push({ id: call.id, name: call.name, text: JSON.stringify(page) });
             }
             room.add(stepOf(round, content, pending, results, reasoning));
@@ -7123,7 +7124,7 @@ ${toolsOffClosing()}`;
                         const parsedArgs = typeof toolCall.arguments === 'string'
                             ? this.safeParseToolArgs(toolCall.arguments)
                             : toolCall.arguments || {};
-                        result = await readWebPageForTool(this.toolArgString(parsedArgs.url), this.limitsFor(botId, playerId).readChars);
+                        result = await readWebPageForTool(this.toolArgString(parsedArgs.url), this.limitsFor(botId, playerId).readChars, botId);
                         break;
                     }
 
@@ -8998,14 +8999,14 @@ export const READ_WEB_PAGE_TOOL = 'read_web_page';
  * Fetches a page for the read_web_page tool through FileParser, which blocks private and
  * internal addresses (SSRF) on every redirect and caps size and time.
  */
-export async function readWebPageForTool(rawUrl: string | undefined, maxChars?: number): Promise<Record<string, unknown>> {
+export async function readWebPageForTool(rawUrl: string | undefined, maxChars?: number, botId?: string): Promise<Record<string, unknown>> {
     const url = rawUrl ? normalizeWebUrl(rawUrl) : null;
     if (!url) {
         return { error: 'Missing or invalid url: pass a web address such as "https://example.com"' };
     }
     const { FileParser } = await import('../services/FileParser');
     const mimeType = (await FileParser.sniffContentType(url)) || 'text/html';
-    const parsed = await FileParser.parseFile(url, mimeType, maxChars);
+    const parsed = await FileParser.parseFile(url, mimeType, maxChars, { botId });
     if (!parsed.text) {
         return { url, summary: parsed.summary };
     }

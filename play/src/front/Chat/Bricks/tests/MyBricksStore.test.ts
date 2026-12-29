@@ -72,6 +72,7 @@ import {
     refreshMyChatId,
     setMyBrickEnabled,
     undoMyBrick,
+    withMyBrickNames,
     withMyBricks,
 } from "../MyBricksStore";
 
@@ -398,6 +399,30 @@ describe("a person's own Bricks", () => {
         const byChatId = get(myBricksByChatId);
         expect([...byChatId.keys()]).toEqual([`@bot_${BRICK}:chat.test`, `@bot_${MADE}:chat.test`]);
         expect(byChatId.get(`@bot_${MADE}:chat.test`)?.name).toBe("Recipe Brick");
+    });
+
+    it("go by their name from Orbit over the one a Brick on the map still has", async () => {
+        await loadMyBricks();
+        const fromMap = writable(
+            new Map([
+                [`@bot_${MADE}:chat.test`, "Old name"],
+                ["@sara:chat.test", "Sara"],
+            ])
+        );
+        const names = get(withMyBrickNames(fromMap));
+        expect(names.get(`@bot_${MADE}:chat.test`)).toBe("Recipe Brick");
+        expect(names.get("@sara:chat.test")).toBe("Sara");
+    });
+
+    it("include Bricks shared with them, under their name from Orbit", async () => {
+        const shared = "2d9e3f40-3333-4444-8555-b66677778888";
+        api.listMyBricks.mockResolvedValue({
+            bricks: [card()],
+            shared: [{ id: shared, name: "Social Brick", part: "uses", people: 2 }],
+        });
+        await loadMyBricks();
+        const fromMap = writable(new Map([[`@bot_${shared}:chat.test`, "Old name"]]));
+        expect(get(withMyBrickNames(fromMap)).get(`@bot_${shared}:chat.test`)).toBe("Social Brick");
     });
 
     it("are found by their chat address once the chat signs in, even when they were read before it did", async () => {
