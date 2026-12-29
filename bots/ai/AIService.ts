@@ -8697,7 +8697,8 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         const { botId, providerId, userId, signal } = input;
         const startedAt = Date.now();
         const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
-        if (resolved.resting) return { text: resolved.line };
+        // Narrowed by the field: the compiler here does not narrow on `resting`
+        if ('line' in resolved) return { text: resolved.line };
         const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source });
         if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
         if (signal.aborted || (input.stillOn && !(await input.stillOn()))) return { failed: true, unasked: true };
