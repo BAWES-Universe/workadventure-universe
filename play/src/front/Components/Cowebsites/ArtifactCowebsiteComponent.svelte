@@ -834,7 +834,10 @@
     function onFrameLoad() {
         // From an address that has stopped it shows nothing: it is not a page that can hear anything
         frameLoaded = !addressStopped();
-        if (frameLoaded) payments.frameReady();
+        if (frameLoaded) {
+            payments.frameReady();
+            render?.ask(frameElement);
+        }
         redrawIfStopped();
     }
 
