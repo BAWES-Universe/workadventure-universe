@@ -1662,6 +1662,8 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
     async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now()): Promise<void> {
         if (!this.bot) return;
 
+        // Asked before anything is waited for: a typed line that follows would answer for this one
+        const spoken = this.bot.saidOutLoud?.(spaceName, senderId) === true;
         const botId = this.bot.getBotId();
         const config = this.config as PatrolBehaviorConfig;
 
@@ -1723,6 +1725,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         // Store player's message in memory (original, without augmented file content)
         if (arrived) memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
         else memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName);
+        if (spoken) memory?.markSpoken?.(botId, senderId);
         keepFiles();
         
         // Store player's message in conversation storage (original, without augmented file content)

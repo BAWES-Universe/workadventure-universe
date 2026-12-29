@@ -91,4 +91,22 @@ describe("Start with your Brick, from an App's page in Orbit", () => {
         expect(openBrickChat).not.toHaveBeenCalled();
         expect(warn).toHaveBeenCalledWith("failed");
     });
+
+    it("says so when the chat could not be opened, and a second start puts the words in the box", async () => {
+        openBrickChat.mockResolvedValueOnce(undefined);
+        vi.spyOn(console, "error").mockImplementation(() => undefined);
+        startConnectHelp("sealed");
+        await settle();
+        expect(warn).toHaveBeenCalledWith("failed");
+        expect(get(composerWordsRequestStore)).toBeUndefined();
+
+        warn.mockReset();
+        startConnectHelp("sealed");
+        await settle();
+        expect(warn).not.toHaveBeenCalled();
+        expect(get(composerWordsRequestStore)).toEqual({
+            roomId: "!room",
+            words: "Help me register Universe with Pearl CRM.",
+        });
+    });
 });

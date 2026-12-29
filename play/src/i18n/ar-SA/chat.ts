@@ -13,6 +13,18 @@ const chat: DeepPartial<Translation["chat"]> = {
     noMessage: "لم يتم إرسال أي رسالة حتى الآن!",
     beFirst: "كن الأول وأرسل رسالة",
     enter: "أدخل رسالتك...",
+    answersCard: {
+        title: "الإجابات: {how}",
+        topicTitle: "إجابات {topic}: {how}",
+        detailed: "مفصّلة",
+        short: "قصيرة",
+        match: "على قدّك",
+        rest: "مثل الباقي",
+        undo: "تراجع",
+        undone: "تم التراجع",
+        failed: "ما قدرت أتراجع. جرّب مرة ثانية.",
+        changed: "تغيّرت مرة ثانية بعدها",
+    },
     menu: {
         visitCard: "بطاقة الزيارة",
         addFriend: "إضافة صديق",
@@ -653,6 +665,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         peopleOnline: "{count} شخصًا متصلًا في هذا العالم",
         unreadChats: "رسائل غير مقروءة",
     },
+    voiceNote: {
+        notClear: "ما انسمع زين",
+    },
     brick: {
         appCard: {
             askByName: "ربط {name}؟",
@@ -668,6 +683,16 @@ const chat: DeepPartial<Translation["chat"]> = {
             notNowAsked: "لم يُربط شيء",
             signInStopped: "لم يتم ربط {name}. حاول مرة أخرى متى شئت.",
             signInUnchecked: "اكتمل تسجيل الدخول إلى {name}، لكن تعذر التحقق منه الآن. افتح Apps بعد قليل لتراه.",
+        },
+        guest: {
+            askAgain: "ما سمعت المقطع زين. ممكن تعيده أو تكتبه؟",
+        },
+        // The line under a Brick's answer that sent a note to the Universe team
+        report: {
+            sent: "وصل لفريق Universe",
+            seeWhat: "شوف شنو انرسل",
+            takenBack: "انسحب",
+            unconfirmed: "ما قدرت أتأكد إن البلاغ وصل",
         },
         work: {
             needsYou: "بانتظارك",
