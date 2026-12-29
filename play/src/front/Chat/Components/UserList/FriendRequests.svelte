@@ -74,7 +74,7 @@
                     <div class="flex items-center gap-1.5">
                         <button
                             type="button"
-                            class="u-cta m-0 flex h-9 [@media(pointer:coarse)]:h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-bold text-white disabled:opacity-60"
+                            class="u-cta m-0 flex h-9 [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[5px] [@media(pointer:coarse)]:after:content-[''] [@media(pointer:coarse)]:overflow-visible [@media(pointer:coarse)]:[&::before]:rounded-[inherit] min-w-0 flex-1 items-center justify-center gap-1.5 rounded-full px-3 text-sm font-bold text-white disabled:opacity-60"
                             aria-label={$LL.chat.friends.acceptFrom({ userName: request.name })}
                             disabled={busy.has(request.uuid)}
                             data-testid={`accept-${request.name}`}
@@ -85,7 +85,7 @@
                         </button>
                         <button
                             type="button"
-                            class="u-cta-secondary m-0 flex h-9 [@media(pointer:coarse)]:h-11 min-w-0 flex-1 items-center justify-center rounded-full px-3 text-sm font-bold text-white disabled:opacity-60"
+                            class="u-cta-secondary m-0 flex h-9 [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[5px] [@media(pointer:coarse)]:after:content-[''] min-w-0 flex-1 items-center justify-center rounded-full px-3 text-sm font-bold text-white disabled:opacity-60"
                             aria-label={$LL.chat.friends.notNowFrom({ userName: request.name })}
                             disabled={busy.has(request.uuid)}
                             data-testid={`not-now-${request.name}`}
@@ -132,7 +132,7 @@
                     </div>
                     <button
                         type="button"
-                        class="u-cta-secondary m-0 flex h-8 [@media(pointer:coarse)]:h-11 shrink-0 items-center rounded-full px-3 text-xs font-bold text-white disabled:opacity-60"
+                        class="u-cta-secondary m-0 flex h-8 [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[7px] [@media(pointer:coarse)]:after:content-[''] shrink-0 items-center rounded-full px-3 text-xs font-bold text-white disabled:opacity-60"
                         aria-label={$LL.chat.friends.cancelTo({ userName: request.name })}
                         disabled={busy.has(request.uuid)}
                         data-testid={`cancel-${request.name}`}

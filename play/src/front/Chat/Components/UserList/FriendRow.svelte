@@ -178,7 +178,7 @@
             {#if otherSessions.length > 0}
                 <button
                     type="button"
-                    class="m-0 mt-1 flex w-fit items-center gap-1 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:px-3 rounded border-0 bg-white/10 px-1.5 py-0.5 text-xxs font-semibold text-white/80 hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                    class="m-0 mt-1 flex [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-3 [@media(pointer:coarse)]:after:content-[''] w-fit items-center gap-1 rounded border-0 bg-white/10 px-1.5 py-0.5 text-xxs font-semibold text-white/80 hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                     aria-expanded={sessionsOpen}
                     aria-label={sessionsOpen
                         ? $LL.chat.peopleTab.hideSessions({ userName: friend.name })
@@ -254,7 +254,7 @@
     {#if sessionsOpen && otherSessions.length > 0}
         <ul class="m-0 list-none p-0 ps-11">
             {#each otherSessions as other, index (other.playUri + index)}
-                <li class="flex items-center gap-2 px-2 py-1 text-xs text-white/70">
+                <li class="flex items-center gap-2 px-2 py-1 [@media(pointer:coarse)]:py-2 text-xs text-white/70">
                     <span
                         class="h-1.5 w-1.5 shrink-0 rounded-full"
                         style="background:{getColorHexOfStatus(other.availabilityStatus)}"
@@ -266,7 +266,7 @@
                     {#if other.playUri}
                         <button
                             type="button"
-                            class="u-cta-secondary m-0 flex h-7 [@media(pointer:coarse)]:h-11 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
+                            class="u-cta-secondary m-0 flex h-7 [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[9px] [@media(pointer:coarse)]:after:content-[''] shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
                             on:click={() => go(other)}
                         >
                             <IconDoorIn font-size="14" />
