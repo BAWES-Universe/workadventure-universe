@@ -32,7 +32,9 @@ function makeClient(history: Record<string, MatrixEvent[]>, joined: string[] | n
             const start = from ? Number(from) : 0;
             const events = (history[room] ?? []).slice(start, start + 2);
             const next = start + 2;
-            return { events, end: next < (history[room] ?? []).length ? String(next) : undefined, all };
+            // A redacted event comes back marked, as the homeserver gives it
+            const marked = events.map((event) => (redacted.includes(event.event_id) ? { ...event, unsigned: { ...(event as any).unsigned, redacted_because: {} } } : event));
+            return { events: marked, end: next < (history[room] ?? []).length ? String(next) : undefined, all };
         }),
         redactEvent: vi.fn(async (_u: string, _room: string, eventId: string) => void redacted.push(eventId)),
         leaveRoom: vi.fn(async () => undefined),
