@@ -754,7 +754,9 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
     // room join and reconnect, so opening here would bring Orbit back each time.
     adminDashboardActivatedStore.set(true);
     releaseOrbitButton();
-    if (options.reconnecting) {
+    // A device's square still waiting comes before the page Orbit was on: a connection lost before the room showed
+    // leaves it waiting
+    if (options.reconnecting && !pendingDeviceLink()) {
         resumeOrbit(options).catch((error) => console.error("Could not reopen Orbit after the reconnect", error));
     } else {
         openDeviceLink(options).catch((error) => console.error("Could not open the device link", error));

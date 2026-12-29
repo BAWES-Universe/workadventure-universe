@@ -48,7 +48,7 @@ import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage"
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
-import { forgetDeviceLink, pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
+import { forgetDeviceLink, OptionalSignIn, pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -530,7 +530,7 @@ class ConnectionManager {
             if (pendingDeviceLink() && !localUserStore.storedTokenIsAccounts() && takeDeviceLinkSignIn()) {
                 const redirect = this.signInUrlKeepingGuest();
                 if (redirect !== null) {
-                    return redirect;
+                    return new OptionalSignIn(redirect);
                 }
             }
             // Todo: Replace with a real typing

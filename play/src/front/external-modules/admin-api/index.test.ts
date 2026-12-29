@@ -488,6 +488,22 @@ describe("Opening Orbit on one of its pages", () => {
         expect(url.search).not.toContain("s".repeat(43));
         expect(stored.has("deviceLink")).toBe(false);
     });
+
+    it("still opens it in the session after a connection lost before the room showed", async () => {
+        const stored = new Map([["deviceLink", JSON.stringify({ secret: "s".repeat(43), at: Date.now() })]]);
+        vi.stubGlobal("sessionStorage", {
+            getItem: (key: string) => stored.get(key) ?? null,
+            setItem: (key: string, value: string) => stored.set(key, value),
+            removeItem: (key: string) => stored.delete(key),
+        });
+        const index = await freshIndex();
+        index.default.init({}, { ...(makeOptions() as object), reconnecting: true });
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(mocks.modalIframeSet).toHaveBeenCalledTimes(1);
+        const opened = mocks.modalIframeSet.mock.calls[0][0] as { src: string };
+        expect(new URL(opened.src).searchParams.get("redirect")).toBe("/admin/devices/link");
+    });
 });
 
 describe("The Orbit bridge", () => {

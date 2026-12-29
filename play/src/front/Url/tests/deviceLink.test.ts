@@ -86,4 +86,23 @@ describe("the address in a device's square", () => {
             vi.useRealTimers();
         }
     });
+
+    it("takes every device field out of the address, and keeps the one that is a secret", () => {
+        const other = "b".repeat(43);
+        window.history.replaceState(null, "", `/#start&device=nope&device=${SECRET}&device=${other}`);
+        captureDeviceLink();
+        expect(window.location.hash).toBe("#start");
+        expect(pendingDeviceLink()).toBe(SECRET);
+    });
+
+    it("does not send to sign in when it cannot note that it did", () => {
+        window.history.replaceState(null, "", `/#device=${SECRET}`);
+        captureDeviceLink();
+        const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new Error("QuotaExceededError");
+        });
+        expect(takeDeviceLinkSignIn()).toBe(false);
+        full.mockRestore();
+        expect(takeDeviceLinkSignIn()).toBe(true);
+    });
 });

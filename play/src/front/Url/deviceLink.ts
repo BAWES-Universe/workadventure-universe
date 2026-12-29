@@ -16,6 +16,9 @@ interface Waiting {
     askedToSignIn?: boolean;
 }
 
+/** A sign-in that is offered, not required: the room stays in the history behind it, so Back returns there. */
+export class OptionalSignIn extends URL {}
+
 let expiry: ReturnType<typeof setTimeout> | undefined;
 
 function read(now = Date.now()): Waiting | null {
@@ -32,11 +35,13 @@ function read(now = Date.now()): Waiting | null {
     }
 }
 
-function write(waiting: Waiting): void {
+function write(waiting: Waiting): boolean {
     try {
         sessionStorage.setItem(KEY, JSON.stringify(waiting));
+        return true;
     } catch {
         // Storage blocked: the link can't wait through a sign-in, and the square is scanned again after it.
+        return false;
     }
 }
 
@@ -59,28 +64,31 @@ export function captureDeviceLink(now = Date.now()): void {
 
 function takeFromAddress(now: number): void {
     const parts = window.location.hash.slice(1).split("&");
-    const found = parts.find((part) => part.startsWith(`${PARAMETER}=`));
-    if (!found) return;
-    const rest = parts.filter((part) => part !== found && part !== "").join("&");
+    const isDevice = (part: string) => part.startsWith(`${PARAMETER}=`);
+    const found = parts.filter(isDevice);
+    if (found.length === 0) return;
+    // Every one of them leaves the address, whichever is kept
+    const rest = parts.filter((part) => !isDevice(part) && part !== "").join("&");
     history.replaceState(
         history.state,
         "",
         window.location.pathname + window.location.search + (rest ? `#${rest}` : "")
     );
-    const secret = found.slice(PARAMETER.length + 1);
-    if (/^[A-Za-z0-9_-]{20,100}$/.test(secret)) write({ secret, at: now });
+    const secret = found
+        .map((part) => part.slice(PARAMETER.length + 1))
+        .find((value) => /^[A-Za-z0-9_-]{20,100}$/.test(value));
+    if (secret) write({ secret, at: now });
 }
 
 export function pendingDeviceLink(): string | null {
     return read()?.secret ?? null;
 }
 
-/** True once for each scan: the sign-in page should be shown for it now. */
+/** True once for each scan: the sign-in page should be shown for it now. Never when that could not be noted. */
 export function takeDeviceLinkSignIn(): boolean {
     const waiting = read();
     if (!waiting || waiting.askedToSignIn) return false;
-    write({ ...waiting, askedToSignIn: true });
-    return true;
+    return write({ ...waiting, askedToSignIn: true });
 }
 
 export function forgetDeviceLink(): void {
