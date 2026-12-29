@@ -13,6 +13,10 @@ on:
       - '.github/scripts/prune-images.test.mjs'
       - '.github/scripts/prune-images-workflows.test.mjs'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
