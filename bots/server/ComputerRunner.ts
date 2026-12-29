@@ -17,6 +17,7 @@
 
 import { randomBytes } from 'node:crypto';
 import * as Sentry from '@sentry/node';
+import { failureForChat, hasMachinePath, stepForChat } from './ComputerRunnerDetail';
 import type { AdminApiService } from './AdminApiService';
 import type { CloseAttempt, RefusalNotes, Since } from './ComputerRefusals';
 import { readRunnerEvents } from './ComputerTurnStream';
@@ -223,6 +224,8 @@ export function whyOf(words: string): string | null {
     // A stop inside a name or number ("passport.pdf", "3.5", "e.g. the form") is no end of a sentence: only a stop followed by a space and a capital, a digit or an opening quote is
     const sentences = before.split(/\n+|(?<=[.!?])\s+(?=[A-Z0-9“"'(])/).map((one) => one.replace(/\s+/g, ' ').trim()).filter(Boolean);
     const last = sentences[sentences.length - 1] ?? '';
+    // Check before the cut. A long path can otherwise lose its leading slash and look like a description.
+    if (hasMachinePath(last)) return null;
     // The computer's own sentence may quote a command it ran: nothing secret goes on to Orbit or the person (redacted before the cut: a cut at 300 characters
     // through `PASSWORD=hunter2` would leave a value no pattern can tell from a word, so the limit is kept on the redacted result)
     return last ? last.slice(-300) : null;
@@ -240,12 +243,15 @@ export const outputFolderOf = (jobId: string): string => `Outputs/${jobId}`;
  * the page it works on in front, and to come back to Home (or a page of its own) when the work runs out of sight. The address is the one Orbit's image puts the page at (HOME_PAGE_URL in Orbit's
  * lib/agent37/home-page.ts). Said in the job's first words, after a pause, after a hand back and after a restart.
  */
+const TARGET_RULE =
+    'If the person named a tab, keep it in front and verify the requested result in that same tab before saying the job is done. A queued command, a saved file or another tab cannot prove it changed. Show the actual output they asked for and never substitute a storyboard, report or progress page.';
+
 export const WATCH_RULE =
-    'The person may be watching your screen. Keep the page you are working on in front. When the work runs out of sight (commands, installs, long runs), bring the Home page to the front (it shows the job and how far it is by itself: open file:///usr/local/share/universe/home/index.html if its tab is gone) or open a progress page you made. Never leave a blank tab in front.';
+    `The person may be watching your screen. Keep the page you are working on in front. ${TARGET_RULE} For background work with no requested tab, bring the Home page to the front (open file:///usr/local/share/universe/home/index.html in a separate tab if its tab is gone) or open a progress page you made using only confirmed job activity. Never leave a blank tab in front.`;
 
 /** The same for a job that is only to look: it never opens a page of its own, which would be making something. */
 export const WATCH_RULE_LOOK_ONLY =
-    'The person may be watching your screen. Keep the page you are looking at in front. When the work runs out of sight (commands, installs, long runs), bring the Home page to the front (it shows the job and how far it is by itself: open file:///usr/local/share/universe/home/index.html if its tab is gone). Never leave a blank tab in front.';
+    `The person may be watching your screen. Keep the page you are looking at in front. ${TARGET_RULE} For background work with no requested tab, bring the Home page to the front (open file:///usr/local/share/universe/home/index.html in a separate tab if its tab is gone). Never leave a blank tab in front.`;
 
 /** A file the person brought for this job, as it now lies on the computer (path from the home folder). */
 export type JobCopy = { name: string; path: string };
@@ -264,10 +270,21 @@ export function copiesLines(copies: JobCopy[] | undefined): string[] {
     ];
 }
 
+/**
+ * What the agent is told about git (game #2041). When the person connected GitHub to this Brick, Orbit gives the computer a git login as
+ * its owner when it readies the job: `git clone https://github.com/owner/repo` then goes through Orbit, with the owner's name on commits and
+ * no key on the computer. When they did not, git simply has no login and the agent is told not to hunt for one. Orbit refuses a push
+ * that deletes a branch, pushes a tag or overwrites a branch, and a look-only job's pushes: the words only save the agent a refused try.
+ */
+export const GIT_RULE =
+    '- Git: when the person connected their GitHub, git on this computer already works as them. Use plain addresses (git clone https://github.com/OWNER/REPO); your name and email are already set. Push your work to a branch, then open the pull request with: python3 ~/.universe/open-pr OWNER/REPO BRANCH "Title" "What it does" (it prints the address of the pull request; say that address and the branch name in your last reply). A push can only add commits: overwriting a branch (force push), deleting a branch and pushing tags are refused, so use a new branch name instead. Merging is not done from this computer. There is no key or token on this computer to find or use. If git asks for a login, GitHub is not connected: say so.';
+export const GIT_RULE_READ_ONLY =
+    '- Git: when the person connected their GitHub, git on this computer can clone and fetch as them (git clone https://github.com/OWNER/REPO). Pushing is refused in this job. There is no key or token on this computer to find or use.';
+
 /** The first turn of a job: the job in the person's words, and how to say how it ended. */
 export function jobPrompt(job: { jobId: string; title: string; brief: string | null; writes: boolean; copies?: JobCopy[] }): string {
     return [
-        'You are working on a computer that belongs to a person. Do this job for them, in the browser and on this computer:',
+        'You are working on a computer as the same Brick the person asked in chat. This computer is your tool. Use the instructions below. Ask only for missing information or a required handover:',
         '',
         `Job: ${job.title}`,
         ...(job.brief ? ['', 'In their words:', job.brief] : []),
@@ -277,14 +294,15 @@ export function jobPrompt(job: { jobId: string; title: string; brief: string | n
         'Rules:',
         '- Paying, submitting a form for good, and the person\'s own details (names, numbers, documents, passwords, card numbers) are never yours alone. Stop and ask for them.',
         '- When you need the person (their details, to sign in, to upload a file, to pay, to submit, or an answer), stop and end your reply with one line: [[handover KIND | what | where]]. KIND is one of details, signin, upload, pay, submit, answer. For details, say exactly what you are ready to put in and the site it goes on; for the rest `what` and `where` can be left out.',
+        job.writes ? GIT_RULE : GIT_RULE_READ_ONLY,
         ...(job.writes
             ? [`- If the job makes a file for the person (a receipt, a report, a picture, a document), save it in the folder ${outputFolderOf(job.jobId)} in your home folder, and make that folder if it is not there. Only what is in that folder is given to the person, so put nothing else in it. In a Markdown file, write each paragraph on one line and never wrap lines by hand at a width, and write lines that must stay apart as a list (one item per line) or with two spaces at the end of each line.`]
             : []),
         // A look-only job makes nothing, not even a page of its own: it brings forward the page it is on, or the Home page
         `- ${job.writes ? WATCH_RULE : WATCH_RULE_LOOK_ONLY}`,
-        '- When the job is finished, end your reply with [[done]].',
+        '- Before ending with [[done]], check each promised result at the requested destination. If you cannot verify it, explain the blocker without claiming delivery. Never repeat a submission to check it.',
         '- If you cannot go on, say why in one plain sentence and end your reply with [[failed]].',
-        '- Keep your replies short. Do not repeat what you did. Never write a password, key or number the person gave you in your reply.',
+        '- Keep your replies short. Do not repeat what you did or quote commands or local paths. Never write a password, key or number the person gave you in your reply.',
     ].join('\n');
 }
 
@@ -305,7 +323,7 @@ export function continuePrompt(job: { jobId: string; title: string; brief: strin
 export const RESUME_PROMPT =
     `The person used this computer and has handed it back. Look at the current page first, since it may have changed, then carry on with the job from where it stands. Remember how to end your reply: [[done]], [[failed]] or [[handover KIND | what | where]]. ${WATCH_RULE}`;
 
-export const CONTINUE_PROMPT = 'Carry on with the job. If it is finished, end your reply with [[done]]. If you need the person, end with [[handover KIND | what | where]]. If you cannot go on, end with [[failed]].';
+export const CONTINUE_PROMPT = 'Carry on with the job. Only end your reply with [[done]] after checking the result at the requested destination. If you need the person, end with [[handover KIND | what | where]]. If you cannot go on, end with [[failed]].';
 
 /** The first words after a pause: the job and its rules again (the agent may never have had a turn of it), and where it stands. */
 export const RESUMED_HEAD =
@@ -1275,7 +1293,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                             if (event.id) responseId = event.id;
                         } else if (event.type === 'text') words = (words + event.text).slice(-RUNNER_GUARDS.maxWords);
                         else if (event.type === 'tool') {
-                            if (event.state === 'started' && event.label) label = safeStepLabel(event.label);
+                            if (event.state === 'started' && event.label) label = stepForChat(safeStepLabel(event.label, event.tool));
                             if (event.state === 'completed') {
                                 stepDone += 1;
                                 await report();
@@ -2000,7 +2018,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             // A turn that was cut off may have said its marker, but the machine's turn may still be running: no ending is taken from it
             const ending = result.failed ? ({ kind: 'none' } as const) : endingOf(result.words);
             if (ending.kind === 'done' || ending.kind === 'failed') {
-                const ended = ending.kind === 'done' ? await finish(job, 'done', { generation, signal, run, ...held() }) : await finish(job, 'failed', { signal, cause: 'agent', generation, run, ...held(), why: whyOf(result.words) });
+                const ended = ending.kind === 'done' ? await finish(job, 'done', { generation, signal, run, ...held() }) : await finish(job, 'failed', { signal, cause: 'agent', generation, run, ...held(), why: failureForChat(whyOf(result.words)) });
                 if (ended === 'stale') {
                     await readAgain();
                     continue;

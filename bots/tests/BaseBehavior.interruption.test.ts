@@ -15,6 +15,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 import { BaseBehavior, BUSY_LINE } from '../behaviors/BaseBehavior';
 import type { BehaviorConfig } from '../behaviors/BaseBehavior';
+import { ConversationMemory } from '../memory/ConversationMemory';
 
 class TestableBehavior extends BaseBehavior {
     constructor() {
@@ -518,6 +519,54 @@ describe('BaseBehavior interruption routing', () => {
         // Empty message → the caller's empty-final guard drops the bubble; the
         // stale repeated text is NOT sent.
         expect(result.processedMessage).toBe('');
+    });
+});
+
+describe('BaseBehavior: a line whose player number is let go', () => {
+    function setup() {
+        const behavior = new TestableBehavior();
+        const ai = createAiMock();
+        behavior.setBot(createBotMock() as any);
+        behavior.setServices(ai as any, {} as any);
+        const memory = new ConversationMemory();
+        behavior.setConversationMemory(memory);
+        const generate = vi.spyOn(behavior, 'generateAIResponseStream');
+        behavior.testStartGeneration(1, 'space');
+        return { behavior, ai, memory, generate };
+    }
+
+    it('is not put in line when the connection ended while it was weighed', async () => {
+        const { behavior, ai } = setup();
+        ai.quickClassify.mockImplementationOnce(async () => {
+            behavior.leaveMemory([1]);
+            return { action: 'queue', message: '' };
+        });
+        const action = await behavior.turnOf(1)!(() => behavior.testHandleInterruption(1, 'hello', 'hello'));
+        expect(action).toBe('cancelled');
+        expect(behavior.getState(1).messageQueue).toHaveLength(0);
+    });
+
+    it('is not answered once the number is somebody else\'s', async () => {
+        const { behavior, ai, memory, generate } = setup();
+        ai.quickClassify.mockResolvedValueOnce({ action: 'queue', message: '' });
+        await behavior.turnOf(1)!(() => behavior.testHandleInterruption(1, 'hello', 'hello'));
+        expect(behavior.getState(1).messageQueue).toHaveLength(1);
+        memory.release('bot-1', 1);
+        behavior.testFinishGeneration(1, false);
+        expect(generate).not.toHaveBeenCalled();
+        expect(behavior.getState(1).messageQueue).toHaveLength(0);
+    });
+
+    it('is answered in the turn it arrived in', async () => {
+        const { behavior, ai, memory } = setup();
+        const heldIn: (ConversationMemory | undefined)[] = [];
+        vi.spyOn(behavior, 'generateAIResponseStream').mockImplementation(async () => {
+            heldIn.push(ConversationMemory.ofTurn('bot-1', 1));
+        });
+        ai.quickClassify.mockResolvedValueOnce({ action: 'queue', message: '' });
+        await behavior.turnOf(1)!(() => behavior.testHandleInterruption(1, 'hello', 'hello'));
+        behavior.testFinishGeneration(1, false);
+        await vi.waitFor(() => expect(heldIn).toEqual([memory]));
     });
 });
 

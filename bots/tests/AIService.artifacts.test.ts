@@ -173,7 +173,7 @@ describe('artifact tools in AIService', () => {
         const args = [client as never, orbit as never, undefined, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined] as const;
         const change = { id: 't2', name: 'change_artifact', arguments: JSON.stringify({ id: 'art-1', content: '<h1>half' }) };
         const cutOff = await service()['executeToolCalls']([make, change], ...args, true);
-        expect(cutOff.map((r) => r.result)).toEqual([{ error: expect.stringContaining('cut off') }, { error: expect.stringContaining('cut off') }]);
+        expect(cutOff.map((r) => r.result)).toEqual([{ error: expect.stringContaining('cut off'), cutOff: true }, { error: expect.stringContaining('cut off'), cutOff: true }]);
         expect(orbit.makeArtifact).not.toHaveBeenCalled();
         expect(orbit.changeArtifact).not.toHaveBeenCalled();
         expect(client.sendChatMessage).not.toHaveBeenCalled();
@@ -189,7 +189,8 @@ describe('artifact tools in AIService', () => {
         const call = () => ai['executeToolCalls']([make], undefined, orbit as never, undefined, 'uuid-9', 'matrix-dm', 'bot1', -3);
         const [first] = await call();
         const [again] = await call();
-        expect(again.result).toEqual(first.result);
+        // Marked as a replay: it is not a new save
+        expect(again.result).toEqual({ ...(first.result as object), replayed: true });
         expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
         expect(memory.pendingArtifacts).toHaveLength(1);
 
@@ -293,6 +294,7 @@ describe('artifact tools in AIService', () => {
         expect(JSON.stringify(group.result)).not.toContain('Quests board');
         expect(JSON.stringify(group.result)).not.toContain('art-1');
         expect(group.result).toHaveProperty('done');
+        expect(group.result).toHaveProperty('replayed', true);
         // Nothing is saved again
         expect(orbit.makeArtifact).toHaveBeenCalledTimes(1);
     });
@@ -306,9 +308,11 @@ describe('artifact tools in AIService', () => {
         const call = (present?: readonly string[]) =>
             ai['executeToolCalls']([make], botClient() as never, orbit as never, undefined, 'uuid-1', 'bubble-1', 'bot1', 7, undefined, undefined, false, undefined, undefined, present);
         const [first] = await call(['uuid-2', 'uuid-3']);
-        expect((await call(['uuid-2', 'uuid-3']))[0].result).toEqual(first.result);
-        expect((await call(['uuid-2']))[0].result).toEqual(first.result);
-        expect((await call())[0].result).toEqual(first.result);
+        // Answered with what it did, marked as a replay (not a new save)
+        const replay = { ...(first.result as object), replayed: true };
+        expect((await call(['uuid-2', 'uuid-3']))[0].result).toEqual(replay);
+        expect((await call(['uuid-2']))[0].result).toEqual(replay);
+        expect((await call())[0].result).toEqual(replay);
         // One more person than it was made for: it is not named to them
         expect(JSON.stringify((await call(['uuid-2', 'uuid-4']))[0].result)).not.toContain('Quests board');
     });

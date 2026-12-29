@@ -38,6 +38,8 @@ export function askToEnd(
     if ("stop" in what) {
         return stopAtOnce(brick)
             .then((result): EndOutcome => {
+                // Nothing was on screen to stop (the page was read again): nothing ended, so nothing is reported as ended, and nothing failed to be told either
+                if (result === "nothing") return "not-ended";
                 if (result === "going" || result === "unknown") {
                     if (onNotEnded) onNotEnded(result);
                     else warningMessageStore.addWarningMessage(stopTroubleWords(get(LL), result));

@@ -351,6 +351,21 @@ describe('offer_computer_for_file', () => {
         expect(ok.proposed).toHaveLength(1);
     });
 
+    it('a custom header value in the job text is refused like a key (the chat hides every such value), the same job said without it is offered (CodeRabbit on #2210)', async () => {
+        const refused = offerDeps();
+        const out = await runOfferFileTool({ file: 'f12', job: 'Check the export', details: 'Then run curl -H "X-Mode: preview" https://example.test/report' }, refused.deps);
+        expect(out.offered).toBe(false);
+        expect(String(out.error)).toMatch(/password or a key/);
+        expect(refused.proposed).toEqual([]);
+        // a header every request carries stays: it is no value to hide
+        const harmless = offerDeps();
+        await runOfferFileTool({ file: 'f12', job: 'Check the export', details: 'Then run curl -H "Accept: text/plain" https://example.test/report' }, harmless.deps);
+        expect(harmless.proposed).toHaveLength(1);
+        const reworded = offerDeps();
+        await runOfferFileTool({ file: 'f12', job: 'Check the export', details: 'Then fetch https://example.test/report in preview mode' }, reworded.deps);
+        expect(reworded.proposed).toHaveLength(1);
+    });
+
     it('takes a file given as a number', async () => {
         const { deps, proposed } = offerDeps();
         await runOfferFileTool({ file: 12, job: 'Review budget' }, deps);

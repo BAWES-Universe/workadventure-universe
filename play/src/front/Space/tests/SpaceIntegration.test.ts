@@ -515,6 +515,8 @@ describe("", () => {
                         galleryUrls: [],
                         fileNames: [],
                         voiceWaveform: [],
+                        uploadReceipts: [],
+                        provenFileIds: [],
                     },
                 },
             },
@@ -533,6 +535,8 @@ describe("", () => {
                 galleryUrls: [],
                 fileNames: [],
                 voiceWaveform: [],
+                uploadReceipts: [],
+                provenFileIds: [],
             },
         });
 
