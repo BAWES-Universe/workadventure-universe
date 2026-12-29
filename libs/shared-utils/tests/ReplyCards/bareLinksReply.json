@@ -1,0 +1,39 @@
+{
+    "body": "Two warm lamps.\n\n2 desk lamps\n\n1. Lumo Fold Lamp · Lumo Store · KWD 14.500 · ★ 4.6 · Warm light, folds flat · https://lumo-store.example/fold\n2. Mush Mini · Atelier Home · KWD 9.900 · ★ 4.4 · Soft glow, runs on battery · https://atelier-home.example/mush\n\nWant me to compare them?",
+    "blocks": {
+        "v": 1,
+        "segments": [
+            {
+                "text": "Two warm lamps.\n\n"
+            },
+            {
+                "text": "2 desk lamps\n\n1. Lumo Fold Lamp · Lumo Store · KWD 14.500 · ★ 4.6 · Warm light, folds flat · https://lumo-store.example/fold\n2. Mush Mini · Atelier Home · KWD 9.900 · ★ 4.4 · Soft glow, runs on battery · https://atelier-home.example/mush",
+                "card": {
+                    "kind": "shortlist",
+                    "title": "2 desk lamps",
+                    "items": [
+                        {
+                            "title": "Lumo Fold Lamp",
+                            "source": "Lumo Store",
+                            "price": "KWD 14.500",
+                            "rating": 4.6,
+                            "caption": "Warm light, folds flat",
+                            "link": "https://lumo-store.example/fold"
+                        },
+                        {
+                            "title": "Mush Mini",
+                            "source": "Atelier Home",
+                            "price": "KWD 9.900",
+                            "rating": 4.4,
+                            "caption": "Soft glow, runs on battery",
+                            "link": "https://atelier-home.example/mush"
+                        }
+                    ]
+                }
+            },
+            {
+                "text": "\n\nWant me to compare them?"
+            }
+        ]
+    }
+}
