@@ -27,6 +27,7 @@ import { PaidFenceError, type ClosedWhy } from './MatrixEventInbox';
 import { sendGroupOf } from './SendGroup';
 import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
+import { deliveredHelp, type DeliveredHelp } from '../server/BrickTeachingVisitor';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
 import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, buildCardPictures, parseReplyBlocks, type ReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
 import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureReportLine, type ReplyCardsToSend } from '../ai/ReplyCards';
@@ -258,6 +259,7 @@ export interface MatrixDmBridgeDeps {
     undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'>;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
+    visitorHelp?(help: DeliveredHelp): Promise<void>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
     /**
      * Whether this person really has this App connected for this Brick (game #2001), asked before the Brick carries on as if they had.
@@ -3373,7 +3375,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 // A live artifact the bot made or changed: the game shows a card to open it
                 const { body, field } = artifactDirectMessage(card);
-                await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body, [ARTIFACT_KEY]: field }).then(landed, (error) => {
+                await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body, [ARTIFACT_KEY]: field }).then(async (id) => {
+                    await landed(id);
+                    if (!this.deps.visitorHelp || !config.brick || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
+                    const help = deliveredHelp({
+                        botId, roomId: event.room_id, person, card, receipt: id, ownerUuid: config.brick.ownerUuid,
+                        request: !!event.event_id && !connectedApp && !content[STARTER_KEY] && !content[BRICK_MAKE_KEY] && !forwardedOf(content),
+                    });
+                    // Orbit's optional receipt can never fail, delay or cause a replay of the paid answer.
+                    if (help) void this.deps.visitorHelp(help).catch(() => undefined);
+                }, (error) => {
                     parts.missed = true;
                     console.warn(`[MatrixDmBridge] Could not send an artifact card from bot ${botId}:`, error?.message ?? error);
                 });
