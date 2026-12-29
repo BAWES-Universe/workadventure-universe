@@ -22,6 +22,7 @@
     import ActionMediaBox from "./ActionMediaBox.svelte";
     import BotMoodEmoji from "./BotMoodEmoji.svelte";
     import UserName from "./UserName.svelte";
+    import { nativeBrickLook } from "./BrickLook/brickLook";
     import UpDownChevron from "./UpDownChevron.svelte";
     import CenteredVideo from "./CenteredVideo.svelte";
     import { IconArrowsMinimize, IconArrowsMaximize, IconMicrophoneOff } from "@wa-icons";
@@ -47,6 +48,15 @@
     const isBot = extendedSpaceUser.uuid?.startsWith("bot-") ?? false;
     // The mood or work emoji beside a bot's Woka (#1667); people have none
     const feelingStore = isBot ? botFeeling(extendedSpaceUser.spaceUserId) : readable(undefined);
+    // A bot wearing one of the twelve Brick looks gets its own face over its picture (Living Bricks); anyone else keeps the picture
+    /* eslint-disable svelte/require-store-reactive-access -- the store is read below, with $texturesStore */
+    const texturesStore: Readable<ReadonlyArray<{ id: string }> | undefined> = isBot
+        ? extendedSpaceUser.reactiveUser?.characterTextures ?? readable(extendedSpaceUser.characterTextures)
+        : readable(undefined);
+    /* eslint-enable svelte/require-store-reactive-access */
+    $: brickLook = isBot ? nativeBrickLook(extendedSpaceUser.uuid, $texturesStore) : undefined;
+    // Whether that face is what the tile shows now: its prop then stands in for the work emoji
+    let brickReady = false;
 
     let showUserSubMenu = false;
 
@@ -214,8 +224,17 @@
                         ? "absolute bottom-0 left-0 @[17.5rem]/videomediabox:bottom-2 @[17.5rem]/videomediabox:left-2"
                         : "absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2"}
                     grayscale={$statusStore === "connecting"}
+                    {brickLook}
+                    feeling={$feelingStore}
+                    talking={showVoiceIndicator}
+                    bind:brickReady
                 >
-                    <BotMoodEmoji slot="mood" feeling={$feelingStore} talking={showVoiceIndicator} />
+                    <BotMoodEmoji
+                        slot="mood"
+                        feeling={$feelingStore}
+                        talking={showVoiceIndicator}
+                        propStandsIn={brickReady}
+                    />
                     {#if extendedSpaceUser && extendedSpaceUser.spaceUserId !== "local"}
                         <div
                             class="flex items-center justify-center picture-in-picture:hidden"
@@ -289,8 +308,11 @@
                     isBlocked={false}
                     position="absolute top-1/2 left-1/2 transform -translate-x-1/2 -translate-y-1/2"
                     grayscale={false}
+                    {brickLook}
+                    feeling={$feelingStore}
+                    bind:brickReady
                 >
-                    <BotMoodEmoji slot="mood" feeling={$feelingStore} talking={false} />
+                    <BotMoodEmoji slot="mood" feeling={$feelingStore} talking={false} propStandsIn={brickReady} />
                     {#if extendedSpaceUser && extendedSpaceUser.spaceUserId !== "local"}
                         <div
                             class="flex items-center justify-center picture-in-picture:hidden"
