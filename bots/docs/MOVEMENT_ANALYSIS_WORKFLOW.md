@@ -41,20 +41,20 @@ Comprehensive logging system that tracks:
 
 ### 2. API Endpoints
 
-Access movement data via REST API:
+Access movement data via REST API. These routes need a token: set `BOT_TEST_TOKEN` (at least 32 characters) on the bot server and in your shell. The header goes to curl on stdin, so the token stays out of the process list.
 
 ```bash
 # Get movement logs for all bots (last 100 events)
-curl http://localhost:3001/api/movement/logs
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/logs"
 
 # Get movement logs for specific bot
-curl http://localhost:3001/api/movement/logs?botId=<bot-id>&count=50
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/logs?botId=<bot-id>&count=50"
 
 # Analyze movement patterns for a bot (last 10 seconds)
-curl http://localhost:3001/api/movement/analyze/<bot-id>?timeWindow=10000
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/analyze/<bot-id>?timeWindow=10000"
 
 # Get summary statistics
-curl http://localhost:3001/api/movement/summary
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/summary"
 ```
 
 ### 3. Automatic Analysis
@@ -74,7 +74,7 @@ The system automatically:
 docker compose -f docker-compose.yaml -f docker-compose.bots.yaml logs bot-server -f | grep MovementLogger
 
 # Or get recent logs via API
-curl http://localhost:3001/api/movement/logs?count=200 | jq
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/logs?count=200" | jq
 ```
 
 ### Step 2: Identify Issues
@@ -106,7 +106,7 @@ Look for patterns in the logs:
 
 ```bash
 # Get detailed analysis
-curl http://localhost:3001/api/movement/analyze/<bot-id>?timeWindow=30000 | jq
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/analyze/<bot-id>?timeWindow=30000" | jq
 
 # Response includes:
 # - averageSpeed: Average movement speed
@@ -120,7 +120,7 @@ curl http://localhost:3001/api/movement/analyze/<bot-id>?timeWindow=30000 | jq
 
 ```bash
 # Get recent events for a bot
-curl http://localhost:3001/api/movement/logs?botId=<bot-id>&count=100 | jq '.events[] | select(.eventType=="move") | {timestamp, speed, effectiveSpeed, moveDistance, distanceToTarget}'
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/logs?botId=<bot-id>&count=100" | jq '.events[] | select(.eventType=="move") | {timestamp, speed, effectiveSpeed, moveDistance, distanceToTarget}'
 ```
 
 ### Step 5: Make Improvements
@@ -153,17 +153,17 @@ Based on analysis:
 
 ```bash
 # 1. Get summary
-curl http://localhost:3001/api/movement/summary | jq
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/summary" | jq
 
 # 2. Identify problematic bot
-curl http://localhost:3001/api/movement/logs | jq '.events[] | select(.eventType=="path_fail") | .botId' | sort | uniq -c
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/logs" | jq '.events[] | select(.eventType=="path_fail") | .botId' | sort | uniq -c
 
 # 3. Analyze specific bot
 BOT_ID="<bot-id>"
-curl http://localhost:3001/api/movement/analyze/$BOT_ID | jq
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/analyze/$BOT_ID" | jq
 
 # 4. Get detailed movement log
-curl http://localhost:3001/api/movement/logs?botId=$BOT_ID&count=50 | jq '.events[] | {type: .eventType, speed: .speed, effSpeed: .effectiveSpeed, moveDist: .moveDistance, distToTarget: .distanceToTarget}'
+printf 'x-bot-service-token: %s\n' "$BOT_TEST_TOKEN" | curl --noproxy '*' --connect-to ::127.0.0.1: -H @- "http://localhost:3001/dev/movement/logs?botId=$BOT_ID&count=50" | jq '.events[] | {type: .eventType, speed: .speed, effSpeed: .effectiveSpeed, moveDist: .moveDistance, distToTarget: .distanceToTarget}'
 ```
 
 ## Log Format

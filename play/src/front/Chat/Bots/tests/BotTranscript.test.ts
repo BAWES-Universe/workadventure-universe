@@ -21,6 +21,18 @@ describe("what a bot heard in a voice note", () => {
         });
     });
 
+    it("reads a note heard too poorly to act on, as a chat says it and as a nearby bot does", () => {
+        const unclear = { for: "$n", state: "failed", unclear: true };
+        expect(readNoteTranscript(BOT, notice({ v: 1, for: "$n", state: "failed", why: "unclear" }))).toEqual(unclear);
+        expect(parseNoteTranscript({ v: 1, for: "$n", state: "failed", text: "unclear" })).toEqual(unclear);
+        // The mark means nothing on a note that was heard
+        expect(parseNoteTranscript({ v: 1, for: "$n", state: "heard", text: "unclear" })).toEqual({
+            for: "$n",
+            state: "heard",
+            text: "unclear",
+        });
+    });
+
     it("counts a heard note with no words as one that could not be listened to", () => {
         expect(parseNoteTranscript({ v: 1, for: "$n", state: "heard", text: "   " })).toEqual({
             for: "$n",

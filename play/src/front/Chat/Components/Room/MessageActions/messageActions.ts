@@ -1,5 +1,6 @@
 import type { ChatMessageContent, ChatMessageType } from "../../../Connection/ChatConnection";
 import { isSvgAttachmentUrl } from "../../../../Utils/AttachmentUrls";
+import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
 
 /** The reactions offered in one tap, in the order they are shown (phones show all, the desktop bar the first three). */
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"] as const;
@@ -65,7 +66,7 @@ function looksLikeFileName(text: string): boolean {
 /** Plain text of a message body, which may hold HTML (Matrix). Parsing with DOMParser runs no script. */
 export function bodyToPlainText(body: string): string {
     if (!/[<&]/.test(body)) return body.trim();
-    const documentFromBody = new DOMParser().parseFromString(body, "text/html");
+    const documentFromBody = new DOMParser().parseFromString(unwrapLinks(body, true), "text/html");
     return (documentFromBody.body.textContent ?? "").trim();
 }
 
@@ -76,7 +77,7 @@ export function getCopyableText(type: ChatMessageType, content: ChatMessageConte
     if (content.forwarded) {
         // Already the words as they were written: read as plain text, not as HTML a second time
         const parts = [content.forwarded.note, content.forwarded.words]
-            .map((part) => part.trim())
+            .map((part) => unwrapLinks(part).trim())
             .filter((part) => part !== "");
         return parts.length > 0 ? parts.join("\n\n") : undefined;
     }
