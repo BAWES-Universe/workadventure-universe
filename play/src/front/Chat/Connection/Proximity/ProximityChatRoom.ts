@@ -401,6 +401,10 @@ export class ProximityChatRoom implements ChatRoom {
     public readonly participants: Readable<ProximityChatParticipant[]> = { subscribe: this._participants.subscribe };
     private readonly _spaceKind: Writable<ProximitySpaceKind> = writable("none");
     public readonly spaceKind: Readable<ProximitySpaceKind> = { subscribe: this._spaceKind.subscribe };
+    private readonly _joiningSpace: Writable<boolean> = writable(false);
+    /** True from the moment a space is being joined until the chat knows what kind of place it is. */
+    public readonly joiningSpace: Readable<boolean> = { subscribe: this._joiningSpace.subscribe };
+    private joinAttempt = 0;
     private readonly _spaceJoinedAt: Writable<number | undefined> = writable(undefined);
     /**
      * When the current space was joined (ms since epoch), so that a message sent to an earlier group
@@ -1942,6 +1946,8 @@ export class ProximityChatRoom implements ChatRoom {
         if (this.joinSpaceAbortController) {
             throw new Error("A space is already being joined");
         }
+        const attempt = ++this.joinAttempt;
+        this._joiningSpace.set(true);
         if (this._space && !this._space.destroyed) {
             // Let's wait for the previous space to be left before joining a new one
             // This can happen for instance when we leave a bubble to jump right away into a meeting room.
@@ -1978,6 +1984,9 @@ export class ProximityChatRoom implements ChatRoom {
             this._spaceKind.set(filterType === FilterType.LIVE_STREAMING_USERS ? "stream" : "meeting");
         } else {
             this._spaceKind.set("bubble");
+        }
+        if (attempt === this.joinAttempt) {
+            this._joiningSpace.set(false);
         }
         this._spaceJoinedAt.set(Date.now());
         this._currentSessionId = uuidv4();
@@ -2379,6 +2388,10 @@ export class ProximityChatRoom implements ChatRoom {
                 this._spaceGeneration++;
                 this.usersUnsubscriber?.();
                 this._participants.set([]);
+                // Gave up on a bubble that is still there: who is in it is not known until it is left
+                if (attempt === this.joinAttempt && !this.joinSpaceAbortController?.signal.aborted) {
+                    this._joiningSpace.set(true);
+                }
                 this._spaceKind.set("none");
                 this._spaceJoinedAt.set(undefined);
                 this._currentSessionId = undefined;
@@ -2536,6 +2549,7 @@ export class ProximityChatRoom implements ChatRoom {
         if (this.joinSpaceAbortController) {
             this.joinSpaceAbortController.abort(new AbortError("Leave space called while joining a space"));
             this.joinSpaceAbortController = undefined;
+            this._joiningSpace.set(false);
 
             if (!this._space) {
                 // We aborted the join before it completed, so we are done.

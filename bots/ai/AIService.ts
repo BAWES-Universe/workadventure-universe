@@ -1225,6 +1225,11 @@ export class AIService {
         }
     }
 
+    /** Whether a card of this person's waits for their answer in this bubble (ToolApprovals). */
+    cardWaits(botId: string, spaceName: string, person: { uuid: string; name: string | null; playerId: number }): boolean {
+        return !!this.approvals?.waitingLabel(botId, spaceName, person);
+    }
+
     /**
      * The reply limit this person is at with this bot (#1159), asked as a reply asks before any AI call; null when they may
      * have one more, or it cannot be told. Only asks: nothing is counted.
@@ -7413,8 +7418,8 @@ ${toolsOffClosing()}`;
             // Held again while they are asked out loud: a plain yes approves, anything unclear is asked once more (SpokenAsk)
             const held = botClient.answersHeld?.(playerId) === true;
             if (held) {
-                // Others in the bubble: their yes to a friend must not send, as in a call
-                const beside = botClient.othersBeside?.(spaceName, playerId) === true;
+                // Others in the bubble, now or while they spoke: their yes to a friend must not send, as in a call
+                const beside = botClient.othersBeside?.(spaceName, playerId, turnHeard().startedAt ?? turnHeard().latestAt) === true;
                 const verdict = await approvals.spokenAnswer(botId, spaceName, person, message, beside ? { ...turnHeard(), company: true } : turnHeard());
                 if (verdict === 'yes') return true;
                 // A question about the computer is never asked in a bubble, so only "again" comes as an object here

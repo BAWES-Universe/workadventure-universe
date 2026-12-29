@@ -16,6 +16,7 @@ import {
     atMoneyApp,
     atShop,
     besideItsFields,
+    cancelsByInputs,
     holdsAnAmount,
     knownLookUp,
     knownPlain,
@@ -127,6 +128,20 @@ const APP_PREFIXES = set(
         'GITHUB GITLAB GOOGLECALENDAR GOOGLEDRIVE GOOGLEDOCS GOOGLESHEETS NOTION TRELLO ASANA LINEAR JIRA ZOOM DROPBOX'
 );
 
+/**
+ * The Apps a spoken yes counts on: message, mail, calendar, social, document and task Apps known here. Matched against the whole
+ * of the App's name, punctuation aside: an App of any other name, a renamed one or a connector that wraps others is tapped.
+ */
+export const SPOKEN_APPS = set(
+    'GMAIL OUTLOOK OUTLOOKCALENDAR MICROSOFTOUTLOOK MICROSOFTOUTLOOKCALENDAR SLACK SLACKBOT WHATSAPP WHATSAPPBUSINESS TELEGRAM ' +
+        'DISCORD DISCORDBOT TEAMS MSTEAMS MICROSOFTTEAMS GOOGLECHAT GOOGLEMEET MEET ZOOM ' +
+        'LINKEDIN X TWITTER XTWITTER TWITTERX FACEBOOK INSTAGRAM REDDIT YOUTUBE TIKTOK THREADS MASTODON BLUESKY PINTEREST ' +
+        'GOOGLECALENDAR APPLECALENDAR ICLOUDCALENDAR GOOGLEDRIVE ONEDRIVE DROPBOX GOOGLEDOCS GOOGLESHEETS GOOGLESLIDES EXCEL ' +
+        'NOTION AIRTABLE GOOGLEKEEP EVERNOTE LINEAR JIRA GITHUB GITLAB BITBUCKET ASANA TRELLO TODOIST GOOGLETASKS TICKTICK CLICKUP'
+);
+/** An App's name as these lists write it: "Google Calendar", "google_calendar" and "googlecalendar" are one. */
+const slugOf = (app: string): string => app.replace(/[^\p{L}\p{N}]/gu, '').toUpperCase();
+
 const SEND_VERBS = set('SEND SENDS REPLY FORWARD POST PUBLISH SHARE SHARING INVITE COMMENT TWEET RETWEET REPOST REACT RSVP ANNOUNCE');
 const MAKE_VERBS = set('CREATE ADD NEW CREATION SCHEDULE INSERT QUICK UPLOAD');
 /** A change tells the guests of an event or a meeting, or those who read a chat message. A change to anything else is not a send (knownPlain judges those). */
@@ -137,10 +152,10 @@ const SENT_THINGS = set(
     'EMAIL EMAILS MAIL MESSAGE MESSAGES MSG DM SMS TEXT CHAT REPLY THREAD POST TWEET COMMENT COMMENTS INVITE INVITES INVITATION INVITATIONS ' +
         'NOTIFICATION ANNOUNCEMENT DRAFT REACTION FILE FILES DOCUMENT DOC PHOTO IMAGE VIDEO AUDIO ATTACHMENT LINK LOCATION CONTACT STICKER POLL ' +
         'REPORT REMINDER EVENT EVENTS MEETING MEETINGS PAGE NOTE SHEET FOLDER ISSUE PULL DISCUSSION GIST REVIEW CHANNEL USERS USER MEMBER ' +
-        'MEMBERS ASSIGNEES ATTENDEES PERMISSION CONTACTS BUTTONS'
+        'MEMBERS ASSIGNEES ATTENDEES PERMISSION CONTACTS BUTTONS MEDIA REVIEWERS'
 );
 /** Words that only say which one, or how. */
-const FILLERS = set('A AN THE TO IN ON OF WITH FOR FROM ALL MY AS AND OR BY DIRECT LINKED PARTICIPANT EPHEMERAL TEMPLATE MEDIA SCHEDULED PREFERENCE ID V2 INTERACTIVE');
+const FILLERS = set('A AN THE TO IN ON OF WITH FOR FROM ALL MY AS AND OR BY DIRECT LINKED PARTICIPANT EPHEMERAL TEMPLATE MEDIA SCHEDULED PREFERENCE ID V2 INTERACTIVE CALENDAR');
 /** Apps where what is written is read by others at once: an edit or a status there is seen as a message is. */
 const CHATS = set('SLACK SLACKBOT DISCORD DISCORDBOT TELEGRAM WHATSAPP TEAMS MSTEAMS MICROSOFTTEAMS GOOGLECHAT');
 const WORK_ITEMS = set('TASK TASKS SUBTASK SUBTASKS ISSUE ISSUES TICKET TICKETS');
@@ -183,7 +198,10 @@ function plainSend(name: string, app: string, args: unknown): boolean {
     const named = withoutAppAnywhere(name, app);
     const { apps } = named;
     // A "request" is something sent only as a pull request: elsewhere it may order a ride or a job
-    const words = named.words.filter((word, at) => !(/^REQUESTS?$/.test(word) && named.words[at - 1] === 'PULL'));
+    // Asking people for a review only tells them
+    const words = named.words
+        .filter((word, at) => !(/^REQUESTS?$/.test(word) && named.words[at - 1] === 'PULL'))
+        .map((word, at, all) => (word === 'REQUEST' && all[at + 1] === 'REVIEWERS' ? 'ADD' : word));
     const chat = apps.some((one) => CHATS.has(one));
     const only = (...of: ReadonlyArray<ReadonlySet<string>>) => words.every((word) => of.some((list) => list.has(word)));
     const has = (of: ReadonlySet<string>) => words.some((word) => of.has(word));
@@ -235,19 +253,23 @@ function oneCall(call: HeldCall): TapKind | null {
     if (call.destructive) return 'delete';
     const words = [...wordsOf(name), ...wordsOf(title)];
     if (takesAway(name, args, title)) {
-        return words.some((word) => word === 'CANCEL' || word === 'CANCELS') && !words.some((word) => DELETING.has(word)) ? 'confirm' : 'delete';
+        const cancels = words.some((word) => word === 'CANCEL' || word === 'CANCELS') || cancelsByInputs(name, args);
+        return cancels && !words.some((word) => DELETING.has(word)) && ordersIn(name, args, app) !== 'delete' ? 'confirm' : 'delete';
     }
     if (words.includes('FORGET')) return 'delete';
     const spent = besideItsFields(name, args, title, app);
     const order = ordersIn(name, spent, app);
     if (order === 'pay') return 'pay';
+    // A spoken yes counts only where the App is one known here
+    const known = SPOKEN_APPS.has(slugOf(app));
     // Reading is harmless, whatever it reads about ("list payments")
-    if (isLookUp(call)) return null;
+    if (isLookUp(call)) return known ? null : 'confirm';
     if (pays(call)) return 'pay';
     // At a shop, a ride or a booking App anything else may order or book, and so may a request that is made anywhere
     if (call.notReviewed || order || overwritesOrReachesOut(name, args) || atShop(name, app) || makesARequest(words)) return 'confirm';
-    // Asking someone else for money, and publishing a page others pay on, are sending
-    if (asksForMoney(name, args, title, app) || publishesPayPage(name, app)) return namesAnOperation(args) ? 'confirm' : null;
+    // Asking someone else for money, and publishing a page others pay on, are sending: in a payment App known here
+    if (asksForMoney(name, args, title, app) || publishesPayPage(name, app)) return MONEY_APPS.has(slugOf(app)) && !namesAnOperation(args) ? null : 'confirm';
+    if (!known) return 'confirm';
     if (knownPlain(name, spent, title, app)) return null;
     if (atMoneyApp(name, app) || words.some((word) => MONEY_APPS.has(word))) return 'confirm';
     return !namesAnOperation(args) && plainSend(name, app, args) ? null : 'confirm';
@@ -283,7 +305,8 @@ function asksUnwatched(step: HeldCall): boolean {
     const { name, args, title = '', app = '' } = step;
     const words = [...wordsOf(name), ...wordsOf(title)];
     // A tool filed as a look-up whose name ends something ("CLOSE_ACCOUNT") is not taken for one unless it is named as reading
-    const lookUp = isLookUp(step) && (namedAsReading(name) || !endsSomething(words));
+    const ends = endsSomething(words) || cancelsByInputs(name, args);
+    const lookUp = isLookUp(step) && (namedAsReading(name) || !ends);
     // Paying comes first, also for what reads like a change to a calendar
     if (!lookUp && pays(step)) return true;
     // One event of the person's calendar is made, moved and removed as the App's own setting says: it can be brought back
@@ -293,7 +316,7 @@ function asksUnwatched(step: HeldCall): boolean {
     const kind = tapKind(step);
     if (kind === 'pay' || kind === 'delete') return true;
     // Any cancel asks, unless what it cancels is known to be had back
-    if (endsSomething(words)) return !cancelsAReminder(step);
+    if (ends) return !cancelsAReminder(step);
     // At a shop, a ride, a booking or a money App the code can't tell what else orders or pays
     return kind === 'confirm' && (atShop(name, app) || atMoneyApp(name, app)) && !(namedAsReading(name) && knownLookUp(name, args, title, app));
 }
@@ -314,6 +337,24 @@ function ownWords(name: string, app: string): string[] {
     return words;
 }
 
+/** Whether an input that says which event names more than one: a list, a list written as text, or ids run together ("a,b"). */
+function namesSeveral(input: string, value: unknown): boolean {
+    if (!/^(event|events|eventid|eventids|ids)$/.test(input)) return false;
+    if (Array.isArray(value)) return value.length > 1;
+    if (typeof value !== 'string') return false;
+    const text = value.trim();
+    if (text.startsWith('[')) {
+        try {
+            const list: unknown = JSON.parse(text);
+            return Array.isArray(list) && list.length > 1;
+        } catch {
+            return true;
+        }
+    }
+    // Under "event" the value may be its title, where only a list's marks part two
+    return text.split(/id/.test(input) ? /[\s,;|]+/ : /[,;|]+/).filter(Boolean).length > 1;
+}
+
 /** Whether a call only makes, changes, moves or removes one event of a known calendar App. */
 function changesOneEvent({ name, args, app = '' }: HeldCall): boolean {
     const slug = wordsOf(name);
@@ -330,7 +371,7 @@ function changesOneEvent({ name, args, app = '' }: HeldCall): boolean {
     // Several events named at once are not one
     return Object.entries(args).every(([key, value]) => {
         const input = key.toLowerCase().replace(/[^a-z0-9]/g, '');
-        if (/^(event|events|eventid|eventids|ids)$/.test(input) && Array.isArray(value) && value.length > 1) return false;
+        if (namesSeveral(input, value)) return false;
         return !FOR_GOOD.test(input) || value === false || value === 'false';
     });
 }

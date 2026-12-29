@@ -38,6 +38,7 @@ describe("who is with the person now", () => {
 });
 
 describe("whether someone may be beside the person", () => {
+    const ONLINE_NOW = AvailabilityStatus.ONLINE;
     const sam = { id: "s", name: "Sam" };
     const { ONLINE, BUSY } = AvailabilityStatus;
 
@@ -60,6 +61,15 @@ describe("whether someone may be beside the person", () => {
         AvailabilityStatus.LISTENER,
     ])("counts a meeting or a stage the nearby chat does not show (status %s)", (status) => {
         expect(someoneBeside({ kind: "none", people: [] }, status)).toBe(true);
+    });
+
+    it("does not say alone while a space is still being joined", () => {
+        const participants = writable<Array<{ id: string; name: string; bot: boolean }>>([]);
+        const joiningSpace = writable(true);
+        const now = nearbyNowOf({ participants, spaceKind: writable("none"), joiningSpace });
+        expect(someoneBeside(get(now), ONLINE_NOW)).toBe(true);
+        joiningSpace.set(false);
+        expect(someoneBeside(get(now), ONLINE_NOW)).toBe(false);
     });
 
     it("can't tell while a bubble's members are not listed yet", () => {

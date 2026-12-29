@@ -267,3 +267,54 @@ describe('BotManager: where a line is heard', () => {
         expect(answered.heard).toEqual({ place: 'nearby', with: [] });
     });
 });
+
+describe('BotClient: whether another person is beside someone saying yes', () => {
+    beforeEach(() => {
+        vi.spyOn(console, 'log').mockImplementation(() => undefined);
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        vi.restoreAllMocks();
+    });
+
+    const OTHER_TAB = { spaceUserId: 'room-1_14', uuid: KHALID.uuid, name: 'Khalid', tags: [] };
+
+    it('counts no other bot and no other tab of the person', async () => {
+        const { bot, init } = setup();
+        await init([{ spaceUserId: ME, uuid: 'bot-bot-test', tags: ['bot'] }, KHALID, OTHER_BOT, OTHER_TAB]);
+
+        expect(bot.othersBeside(SPACE, 7)).toBe(false);
+    });
+
+    it('counts another person, a guest too', async () => {
+        const { bot, init, join } = setup();
+        await init([KHALID]);
+        expect(bot.othersBeside(SPACE, 7)).toBe(false);
+        await join(GUEST);
+        expect(bot.othersBeside(SPACE, 7)).toBe(true);
+    });
+
+    it('counts someone who was there at any moment since the clip began', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        vi.setSystemTime(100_000);
+        const { bot, init, leave } = setup();
+        await init([KHALID, SARA]);
+        vi.setSystemTime(105_000);
+        await leave(SARA.spaceUserId);
+
+        // The clip began before they went
+        expect(bot.othersBeside(SPACE, 7, 102_000)).toBe(true);
+        // And one that began after
+        expect(bot.othersBeside(SPACE, 7, 106_000)).toBe(false);
+        expect(bot.othersBeside(SPACE, 7)).toBe(false);
+    });
+
+    it('cannot tell in a space it was told nothing about, or of people the game gives no id', async () => {
+        const { bot, init } = setup();
+        expect(bot.othersBeside(SPACE, 7)).toBe(true);
+        await init([{ spaceUserId: 'room-1_7', tags: [] }, { spaceUserId: 'room-1_15', tags: [] }]);
+        expect(bot.othersBeside(SPACE, 7)).toBe(true);
+    });
+});

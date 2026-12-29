@@ -8,9 +8,12 @@
 import { isBatchTool, nameRule } from './AppActions';
 import { batchCalls } from './AppBatch';
 
+/** What may stand inside "check … out" ("check my cart out", "check me out"). */
+const INSIDE_A_CHECKOUT = /^(CART|BASKET|BAG|ORDER|ME|US|MY|THE)$/;
+
 /**
- * The words of a name (GMAIL_SEND_EMAIL, place_order, createOrder), in capitals. "Check out" and "check in" are one word each:
- * they are things done, so no list takes their "check" for only looking.
+ * The words of a name (GMAIL_SEND_EMAIL, place_order, createOrder), in capitals. "Check out" ("check my cart out", "checked
+ * out"), "check in" and "one tap" are one word each: they are things done, so no list takes their "check" for only looking.
  */
 export const wordsOf = (text: string): string[] =>
     text
@@ -19,7 +22,10 @@ export const wordsOf = (text: string): string[] =>
         .split(/[^A-Z0-9]+/)
         .filter(Boolean)
         .reduce<string[]>((words, word) => {
-            if (/^(OUT|IN)S?$/.test(word) && /^CHECK(S|ING)?$/.test(words[words.length - 1] ?? '')) words[words.length - 1] = `CHECK${word}`;
+            let check = words.length - 1;
+            if (/^OUTS?$/.test(word)) while (check >= 0 && INSIDE_A_CHECKOUT.test(words[check])) check--;
+            if (/^(OUT|IN)S?$/.test(word) && /^CHECK(S|ING|ED)?$/.test(words[check] ?? '')) words[check] = `CHECK${word}`;
+            else if (/^(TAP|CLICK)$/.test(word) && words[words.length - 1] === 'ONE') words[words.length - 1] = `ONE${word}`;
             else words.push(word);
             return words;
         }, []);
@@ -247,7 +253,7 @@ export const SPENDS = set(
         'DONATE DONATION TOPUP BID ' +
         // Ads, plans, reservations, shipping labels and paid look-ups: they cost money without saying so
         'AD ADS ADSET ADGROUP GOOGLEADS METAADS BUDGET BOOST PROMOTE SPONSOR RENEW UPGRADE RESERVE RESERVATION RENT HIRE RIDE DEPOSIT ' +
-        'PLEDGE TIP REDEEM SETTLE BILL SHIPMENT SHIPPING ENRICH BET BETS WAGER STAKE FUND DELIVERY DELIVERIES'
+        'PLEDGE TIP REDEEM SETTLE BILL SHIPMENT SHIPPING ENRICH BET BETS WAGER STAKE FUND DELIVERY DELIVERIES ONETAP ONECLICK'
 );
 const SPENDS_INSIDE = /PAYMENT|PAYOUT|PURCHASE|CHECKOUT|CHARGE|REFUND|INVOICE|SUBSCRIPTION|(CREATE|NEW|PLACE|SUBMIT)ORDER/;
 const MONEY_INPUTS = set('amount unitamount amountmicros price priceid unitprice totalprice currency budget budgetmicros dailybudget lifetimebudget bid bidamount fee');
@@ -274,17 +280,35 @@ const DELETE_FLAGS = set(
         'recycle recycled movetorecyclebin torecyclebin'
 );
 const TRASH_PLACE = /^(\[g(oogle ?)?mail\]\/)?(inbox\.)?(the )?(spam|junk( ?e-?mail)?|bin|deleted|البريد (المزعج|العشوائي|غير الهام))$/i;
-/** Names that are only ever a bin, so one anywhere in a path says it ("/home/sam/.Trash/a.txt"). */
+/** Names that are only ever a bin, so one anywhere in a path says it ("/home/sam/.Trash/a.txt"). "Cop kutusu": accents are dropped. */
 const BIN_NAME =
-    /^(\[g(oogle ?)?mail\]\/)?(inbox\.)?(the )?(\$?recycle[ ._-]?bin|recycle|recycled|(recycling|rubbish|waste|trash|garbage|dust)[ _-]?(bin|can|folder|basket)|waste[ _-]?paper[ _-]?basket|\.?trash(es)?|rubbish|recently[ _-]?deleted|deleted[ _-]?(items?|files?|messages?|mail|e?mails?)|corbeille|papelera|papierkorb|(سل[ةه] )?(ال)?(مهملات|محذوفات|نفايات|قمام[ةه])|(ال)?(عناصر|رسايل|رسائل|ملفات) ?(ال)?محذوف[ةه]|المحذوف[ةه]?)$/i;
+    /^(\[g(oogle ?)?mail\]\/)?(inbox\.)?(the )?(\$?recycle[ ._-]?bin|recycle|recycled|(recycling|rubbish|waste|trash|garbage|dust)[ _-]?(bin|can|folder|basket)|waste[ _-]?paper[ _-]?basket|\.?trash(es)?|rubbish|poubelle|lixeira|cestino|cop kutusu|recently[ _-]?deleted|deleted[ _-]?(items?|files?|messages?|mail|e?mails?)|corbeille|papelera|papierkorb|(سل[ةه] )?(ال)?(مهملات|محذوفات|نفايات|قمام[ةه])|(ال)?(عناصر|رسايل|رسائل|ملفات) ?(ال)?محذوف[ةه]|المحذوف[ةه]?)$/i;
+
+/** Turkish for the bin, read with its accents: without them it is another word. */
+const COP = /(^|[\\/])\s*çöp(\s*($|[\\/]))/iu;
 
 /** Whether an input's value names the bin, as a folder or label, or somewhere along a path. Accents and vowel marks are dropped. */
 function namesTheBin(value: string): boolean {
+    if (COP.test(value.normalize('NFC'))) return true;
     const plain = value.normalize('NFKD').replace(/[\u0300-\u036f\u0640\u064b-\u065f]/g, '').trim();
     const whole = plain.replace(/^[\\/]+|[\\/]+$/g, '');
     return TRASH_PLACE.test(whole) || BIN_NAME.test(whole) || whole.split(/[\\/]+/).some((part) => BIN_NAME.test(part.trim()));
 }
 const DELETED_STATE = /^(deleted|trash|trashed|cancell?ed|removed|recycled|binned)$/i;
+/** Inputs that, when set, call something off ({cancel:true}, {is_cancelled:true}). */
+const CANCEL_FLAGS = /^(is|should|to|markas|mark)?(cancel|cancell?ed|cancell?ing|cancellation|void|voided)$|^cancelatperiodend$/;
+/** A state that says so ({status:"cancel"}, {state:"void"}). */
+const CANCELLED_STATE = /^(cancel|cancell?ed|cancell?ing|cancellation|void|voided)$/i;
+
+/** Whether an input calls something off, whatever the call is named. In a call that only reads it says what to look for. */
+export function cancelsByInputs(name: string, args: unknown): boolean {
+    if (onlyReads(name)) return false;
+    return inputsOf(args).some(([key, value]) => {
+        if (CANCEL_FLAGS.test(key)) return !saysNothing(value) && (saysYes(value) || typeof value === 'object');
+        return /(status|state)$/.test(key) && typeof value === 'string' && CANCELLED_STATE.test(value.trim());
+    });
+}
+
 /** Inputs that carry a statement for a database. */
 const STATEMENT_INPUTS = set('sql query statement command script code');
 const STATEMENT_DELETES = /\bdelete\s+from\b|\bdrop\s+(table|database|schema|view|index|column|constraint|trigger|function|procedure|type|role|user)\b|\btruncate\b/i;
@@ -296,12 +320,15 @@ const SHOPS = set(
     'INSTACART DOORDASH UBEREATS UBER TALABAT DELIVEROO CAREEM GLOVO GRUBHUB AMAZON SHOPIFY WOOCOMMERCE EBAY NOON OPENTABLE RESY AIRBNB EXPEDIA TICKETMASTER ' +
         'LYFT BOLT INDRIVE GETT CABIFY TASKRABBIT THUMBTACK FIVERR UPWORK POSTMATES SEAMLESS JUSTEAT FOODPANDA SWIGGY ZOMATO HUNGERSTATION JAHEZ KEETA MRSOOL GOPUFF CHOWNOW ' +
         'ETSY ALIEXPRESS ALIBABA WALMART COSTCO BESTBUY NAMSHI OUNASS SHEIN TEMU BOOKINGCOM AGODA KAYAK SKYSCANNER VIATOR KLOOK HOTELSCOM MARRIOTT HILTON SEVENROOMS ' +
-        'STUBHUB SEATGEEK VIVIDSEATS FANDANGO TRAINLINE FLIXBUS FLYNAS FLYADEAL'
+        'STUBHUB SEATGEEK VIVIDSEATS FANDANGO TRAINLINE FLIXBUS FLYNAS FLYADEAL RAPPI TRIP TRIPCOM VRBO TURO'
 );
-/** Words of an App's own name that say it is one of those. Read in the App's name only: in a tool's name they are ordinary words. */
+/**
+ * Words of an App's own name that say it is one of those. Read in the App's name only: in a tool's name they are ordinary words.
+ * "Food", "store", "target" and "tickets" are not here: a food diary, a store's inventory and a target tracker are none.
+ */
 const SHOP_APP_WORDS = set(
-    'SHOP SHOPPING STORE MARKETPLACE TAXI TAXIS CAB CABS RIDE RIDES GRAB TARGET GROCERY GROCERIES PHARMACY FOOD DELIVERY FLIGHT FLIGHTS AIRLINE AIRLINES AIRWAYS HOTEL HOTELS ' +
-        'TICKETS TICKETING BOOKING BOOKINGS RESERVATIONS'
+    'SHOP SHOPPING MARKETPLACE TAXI TAXIS CAB CABS RIDE RIDES GRAB GROCERY GROCERIES PHARMACY DELIVERY FLIGHT FLIGHTS AIRLINE AIRLINES AIRWAYS HOTEL HOTELS ' +
+        'TICKETING BOOKING BOOKINGS RESERVATIONS'
 );
 /** Apps that hold or move money: there, only a look-up is harmless. */
 export const MONEY_APPS = set(
@@ -318,11 +345,13 @@ function namesOfApp(app: string): string[] {
     return [own.join(''), ...own, ...own.slice(1).map((word, at) => `${own[at]}${word}`)];
 }
 
-/** Whether a call goes to an App of a list, by the App's name or by what opens the tool's name ("UBER_EATS_…"). */
+/**
+ * Whether a call goes to an App of a list: by the App's name, or by any word of the tool's name or two run together, since a
+ * connector that wraps other Apps names them further on ("zapier_doordash_…", "mcp_uber_eats_…").
+ */
 function goesTo(name: string, app: string, apps: ReadonlySet<string>, appWords: ReadonlySet<string>): boolean {
-    const [first = '', second = ''] = wordsOf(name);
     const own = namesOfApp(app);
-    return has(own, apps) || has(own, appWords) || apps.has(first) || apps.has(`${first}${second}`);
+    return has(own, apps) || has(own, appWords) || has(namesOfApp(name), apps);
 }
 
 export const atShop = (name: string, app = ''): boolean => goesTo(name, app, SHOPS, SHOP_APP_WORDS);
@@ -332,7 +361,7 @@ const ORDER_HOW = set('SHOULD DO ALSO FORCE HARD SOFT PERMANENTLY PERMANENT CONF
 const DELETE_ORDERS = set('DELETE REMOVE PURGE ERASE DESTROY WIPE TRASH TRUNCATE CLEAR EMPTY DROP');
 /** What is taken off and can be put back as it was: a label, who it is for, how it looks. */
 const PUT_BACK = set('LABEL LABELS TAG TAGS ASSIGNEE ASSIGNEES FOLLOWER FOLLOWERS PARENT PARENTS STAR REACTION FORMATTING FORMAT STYLE BACKGROUND NOISE SILENCE WATERMARK WHITESPACE HTML PUNCTUATION');
-const BUY_ORDERS = set('BUY PURCHASE PAY CHECKOUT CHARGE');
+const BUY_ORDERS = set('BUY PURCHASE PAY CHECKOUT CHARGE ONETAP ONECLICK');
 const SENDS_OFF = set('SUBMIT PLACE FINALIZE FINALISE COMPLETE CONFIRM');
 const ORDERED = set('ORDER PURCHASE PAYMENT BOOKING CHECKOUT RESERVATION NOW');
 /** The last word of an input's name that says which operation is meant: "mode", "action_type", "event". */
@@ -436,7 +465,7 @@ function inputsDeleteOrAct(name: string, args: unknown, acts = true): boolean {
     const sql = /SQL/i.test(name);
     const moves = has(wordsOf(name), set('MOVE MOVES RENAME RELOCATE'));
     const order = ordersIn(name, args);
-    if (order === 'delete' || (acts && order)) return true;
+    if (order === 'delete' || (acts && order) || cancelsByInputs(name, args)) return true;
     return inputsOf(args).some(([key, value]) => {
         if (DELETE_FLAGS.has(key) && !saysNothing(value) && !saysNo(value)) return true;
         // Notion's "archive" is its bin
@@ -461,38 +490,76 @@ function inputsDeleteOrAct(name: string, args: unknown, acts = true): boolean {
 /** Inputs that hold an amount of money, beside MONEY_INPUTS. */
 const MONEY_NAMED = /amount|price|^(total|totalcost|grandtotal|cost|tip|fee|credits?|currencycode|sum|sumtotal|totalsum|amt)$/;
 
+/** Plain words in an input's name that say money moves where what it holds is an amount ({payment:50}, {gift_to_send:"5 KWD"}). */
+const PLAIN_MONEY = set('PAYMENT PAYMENTS PAY MONEY GIFT GIFTS DEPOSIT DEPOSITS CHARGE CHARGES CASH FUNDS FUND DONATION DONATIONS REFUND REFUNDS');
+/** The ones that, as a plain yes, say money moves ({refund:true}). "gift": true only says what kind of thing it is. */
+const MONEY_DONE = set('PAYMENT PAY DEPOSIT CHARGE DONATION REFUND');
+/** A last word that makes such a name about something else than an amount ("payment_id", "refund_days"). */
+const NOT_AN_AMOUNT_NAME = set('ID IDS UUID KEY METHOD TYPE COUNT DAY DAYS DATE TERMS PERIOD PAGE LIMIT VERSION NUMBER NO INDEX SIZE YEAR MONTH');
+
+const isMoneyName = (written: string): boolean => {
+    const words = wordsOf(written);
+    return has(words, PLAIN_MONEY) && !NOT_AN_AMOUNT_NAME.has(words[words.length - 1]);
+};
+
 /** Whether any input, however deep, is named as money. */
 export const namesMoney = (args: unknown): boolean =>
-    inputsOf(args).some(([key, value]) => (MONEY_INPUTS.has(key) || MONEY_NAMED.test(key)) && !saysNothing(value) && !saysNo(value));
+    inputsOf(args).some(([key, value, written]) => {
+        if (saysNothing(value) || saysNo(value)) return false;
+        if (MONEY_INPUTS.has(key) || MONEY_NAMED.test(key)) return true;
+        if (!isMoneyName(written)) return false;
+        const words = wordsOf(written);
+        if (value === true) return MONEY_DONE.has(words[0]) || MONEY_DONE.has(words[words.length - 1]);
+        return typeof value === 'number' || (typeof value === 'string' && AN_AMOUNT_ALONE.test(value.trim()));
+    });
 
 /** Currencies by their codes. "TRY" and "MAD" are words too, so those two count only in capitals. */
 const CURRENCY_CODE =
-    'KWD|USD|EUR|GBP|SAR|AED|QAR|BHD|OMR|EGP|INR|JOD|LBP|IQD|PKR|CHF|CAD|AUD|JPY|CNY|HKD|SGD|NZD|SEK|NOK|DKK|ZAR|NGN|KES|GHS|BRL|MXN|ARS|CLP|COP|RUB|UAH|PLN|CZK|HUF|RON|ILS|THB|MYR|IDR|PHP|VND|KRW|TWD|BDT|LKR|NPR|TND|DZD|LYD|SDG|SYP|YER|BTC|ETH|USDT|USDC';
-const ONLY_A_CODE = new RegExp(`^(${CURRENCY_CODE}|TRY|MAD)$`);
-const A_CODE_IN_ANY_CASE = new RegExp(`^(${CURRENCY_CODE}|TRY|MAD|KD)$`, 'i');
+    'KWD|USD|EUR|GBP|SAR|AED|QAR|BHD|OMR|EGP|INR|JOD|LBP|IQD|PKR|CHF|AUD|JPY|CNY|HKD|SGD|NZD|SEK|NOK|DKK|ZAR|NGN|KES|GHS|BRL|MXN|ARS|CLP|COP|RUB|UAH|PLN|CZK|HUF|RON|ILS|THB|MYR|IDR|VND|KRW|TWD|BDT|LKR|NPR|TND|DZD|LYD|SDG|SYP|YER|BTC|ETH|USDT|USDC';
+/** Codes and a name that are something else as often as money (a language, a drawing, a weight): money only beside a money-like name. */
+const SOFT_CURRENCY = 'PHP|CAD|POUNDS?';
+const ONLY_A_CODE = new RegExp(`^(${CURRENCY_CODE}|PHP|CAD|TRY|MAD)$`);
+const A_CODE_IN_ANY_CASE = new RegExp(`^(${CURRENCY_CODE}|PHP|CAD|TRY|MAD|KD)$`, 'i');
+const A_SOFT_CODE = new RegExp(`^(${SOFT_CURRENCY})$`, 'i');
 /** A currency as it is written beside a number: a code, a sign or its name. */
-const CURRENCY = `(?:${CURRENCY_CODE}|KD|K\\.D\\.?|DINARS?|DOLLARS?|EUROS?|POUNDS?|RIYALS?|DIRHAMS?|RUPEES?|FILS|BUCKS|BITCOINS?|[$€£¥₹₽₩₺₫₪﷼]|(?:ال)?(?:دينار|دنانير|ريال|ريالات|درهم|دراهم|دولار|دولارات|يورو|جنيه|فلس)|د\\.?\\s?ك\\.?)`;
+const CURRENCY = `(?:${CURRENCY_CODE}|KD|K\\.D\\.?|DINARS?|DOLLARS?|EUROS?|QUIDS?|RIYALS?|DIRHAMS?|RUPEES?|FILS|BUCKS|BITCOINS?|[$€£¥₹₽₩₺₫₪﷼]|(?:ال)?(?:دينار|دنانير|ريال|ريالات|درهم|دراهم|دولار|دولارات|يورو|جنيه|فلس)|د\\.?\\s?ك\\.?)`;
 const NUMBER = '\\p{Nd}+(?:[.,٫٬]\\p{Nd}+)*';
 /** Whose money it is, as it is sometimes said between the number and the currency. */
 const WHOSE = '(?:(?:KUWAITI|SAUDI|US|BAHRAINI|QATARI|OMANI|EGYPTIAN|JORDANIAN|EMIRATI|BRITISH|CANADIAN|AUSTRALIAN)\\s+)?';
-/** A currency before or after a number, and not a part of a longer word or an id ("a1-aed4-…"). */
+/** A thousand or a million said short ("50 k KWD", "1k USD"). */
+const SHORT = '(?:\\s?[km](?![\\p{L}]))?';
+/** A currency before or after a number ("USD-50" too), and not a part of a longer word or an id ("a1-aed4-…"). */
 const amountWith = (currency: string): string =>
-    `(?:(?<![\\p{L}\\p{N}_-])${currency}\\s?${NUMBER}(?![\\p{L}\\p{N}_-])|(?<![\\p{L}_])${NUMBER}\\s?${WHOSE}${currency}(?![\\p{L}\\p{N}_]))`;
+    `(?:(?<![\\p{L}\\p{N}_-])${currency}[\\s-]?${NUMBER}${SHORT}(?![\\p{L}\\p{N}_-])|(?<![\\p{L}_])${NUMBER}${SHORT}\\s?${WHOSE}${currency}(?![\\p{L}\\p{N}_]))`;
 const AN_AMOUNT_WITH_A_CURRENCY = new RegExp(amountWith(CURRENCY), 'iu');
+const A_SOFT_AMOUNT = new RegExp(amountWith(`(?:${SOFT_CURRENCY})`), 'iu');
+/** A value that is an amount and nothing more: a number, with a currency or without. */
+const AN_AMOUNT_ALONE = new RegExp(`^(?:(?:${CURRENCY}|${SOFT_CURRENCY})[\\s-]?)?${NUMBER}${SHORT}(?:\\s?(?:${CURRENCY}|${SOFT_CURRENCY}))?$`, 'iu');
+/** A name shaped as an issue's or a ticket's, where "SAR-12" is no sum. */
+const NAMES_A_REFERENCE = /key|issue|ticket|ref|code|slug|branch|tag|version|sprint/;
 const CAPITALS_ONLY_AMOUNT = new RegExp(amountWith('(?:TRY|MAD)'), 'u');
 /** An input named after a currency ("kwd", "total_usd", "fils") holds that money. */
 const NAMES_A_CURRENCY = new RegExp(`^(${CURRENCY_CODE}|KD|DINARS?|DOLLARS?|EUROS?|RIYALS?|DIRHAMS?|FILS)$`);
 /** Inputs that hold what a person writes to someone or about something: a price mentioned there is only said, not paid. */
 const WRITTEN_WORDS = /(text|body|message|content|caption|comment|subject|title|name|summary|description|note|notes|prompt|query|instructions|reason|details|commentary|markdown|html)$|^(q|msg|reply)$/;
 /** Units that are surely not money, beside a "value". */
-const NOT_MONEY_UNIT = /^(°?[cfk]|celsius|fahrenheit|percent|%|kg|g|lbs?|km|m|mi|cm|mm|ft|in|l|ml|oz|km\/h|mph|px|pt|em|ms|s|sec|seconds?|min|mins|minutes?|h|hr|hours?|days?|weeks?|months?|years?|degrees?|level|steps?|times|count|pieces?|items?|reps?|sets?|k?cal|calories|cups?|glasses|tbsp|tsp|[kmg]b)$/i;
+const NOT_MONEY_UNIT = /^(°?[cfk]|celsius|fahrenheit|percent|%|kg|g|lbs?|pounds?|km|m|mi|cm|mm|ft|in|l|ml|oz|km\/h|mph|px|pt|em|ms|s|sec|seconds?|min|mins|minutes?|h|hr|hours?|days?|weeks?|months?|years?|degrees?|level|steps?|times|count|pieces?|items?|reps?|sets?|k?cal|calories|cups?|glasses|tbsp|tsp|[kmg]b)$/i;
 const isANumber = (value: unknown): boolean => typeof value === 'number' || (typeof value === 'string' && /^\s*\p{Nd}+([.,٫٬]\p{Nd}+)*\s*$/u.test(value));
 
-/** A short value that reads as an amount of money ("50 KWD", "$5"). A longer one is a sentence, which only mentions it. */
-const readsAsMoney = (value: unknown): boolean => {
+/** A name beside which "150 pounds" or "PHP 8" is money. */
+const moneyLike = (key: string): boolean => MONEY_INPUTS.has(key) || MONEY_NAMED.test(key) || /pay|money|gift|deposit|charge|cash|fund|donat|refund|salary|rent|balance|budget/.test(key);
+
+/**
+ * A short value that reads as an amount of money ("50 KWD", "$5"). A longer one is a sentence, which only mentions it. `key`:
+ * the input's name, which says whether pounds, PHP or CAD are money there.
+ */
+const readsAsMoney = (value: unknown, key = ''): boolean => {
     if (typeof value !== 'string') return false;
     const text = value.trim();
-    return text.length <= 40 && text.split(/\s+/).length <= 5 && (AN_AMOUNT_WITH_A_CURRENCY.test(text) || CAPITALS_ONLY_AMOUNT.test(text));
+    if (text.length > 40 || text.split(/\s+/).length > 5) return false;
+    // "SAR-12" is an issue where the name says so
+    if (NAMES_A_REFERENCE.test(key) && /^[A-Za-z]+-\d+$/.test(text)) return false;
+    return AN_AMOUNT_WITH_A_CURRENCY.test(text) || CAPITALS_ONLY_AMOUNT.test(text) || (moneyLike(key) && A_SOFT_AMOUNT.test(text));
 };
 
 /** Whether these inputs, or any inside them, give money under a name that says nothing of it. */
@@ -507,7 +574,7 @@ function moneyInside(value: unknown, key = '', depth = 0): boolean {
             }
         }
         // An id or an address is read by nobody as money
-        return !WRITTEN_WORDS.test(key) && !/(ids?|url|uri|path)$/.test(key) && readsAsMoney(value);
+        return !WRITTEN_WORDS.test(key) && !/(ids?|url|uri|path)$/.test(key) && readsAsMoney(value, key);
     }
     if (!value || typeof value !== 'object') return false;
     if (Array.isArray(value)) return value.some((item) => moneyInside(item, key, depth + 1));
@@ -519,8 +586,10 @@ function moneyInside(value: unknown, key = '', depth = 0): boolean {
         if (typeof inner === 'string' && !WRITTEN_WORDS.test(name)) {
             const code = inner.trim();
             // A unit that is a currency, or a currency's code beside a number
-            if (/^(unit|units|ccy|curr)$/.test(name) && (A_CODE_IN_ANY_CASE.test(code) || readsAsMoney(`1 ${code}`))) return true;
-            if (beside && (ONLY_A_CODE.test(code) || (/code|currency|iso/.test(name) && A_CODE_IN_ANY_CASE.test(code)))) return true;
+            const isUnit = /^(unit|units|ccy|curr)$/.test(name);
+            if (isUnit && (A_CODE_IN_ANY_CASE.test(code) || readsAsMoney(`1 ${code}`))) return true;
+            const money = /code|currency|iso/.test(name);
+            if (beside && !(A_SOFT_CODE.test(code) && !money && !isUnit && !moneyLike(name)) && (ONLY_A_CODE.test(code) || (money && A_CODE_IN_ANY_CASE.test(code)))) return true;
         }
         if (name === 'value' && isANumber(inner) && typeof unit === 'string' && !saysNothing(unit) && !NOT_MONEY_UNIT.test(unit.trim())) return true;
         return moneyInside(inner, name, depth + 1);
@@ -625,9 +694,21 @@ function looksAt(words: readonly string[]): boolean {
     );
 }
 
+/** "GET_RIDE" hails one, whatever "get" says elsewhere; "GET_RIDE_STATUS" and "GET_RIDES" only read. */
+function hailsARide(text: string): boolean {
+    const words = wordsOf(text);
+    const at = words.lastIndexOf('GET');
+    if (at < 0) return false;
+    let next = at + 1;
+    while (/^(A|AN|ME)$/.test(words[next] ?? '')) next++;
+    return /^(RIDE|CAB|TAXI)$/.test(words[next] ?? '') && words.slice(next + 1).every((word) => word === 'NOW');
+}
+
 function namesAnAct(text: string): boolean {
     const words = placeless(wordsOf(text));
     if (!words.length) return false;
+    // Buying in one tap, also after "get"
+    if (hailsARide(text) || words.some((word) => word === 'ONETAP' || word === 'ONECLICK')) return true;
     const read = words.findIndex((word) => READS.has(word) || READS_AT_THE_START.test(word));
     if (read >= 0) {
         // Acting before the reading, or "and" then an act ("FIND_AND_DELETE")
@@ -652,7 +733,7 @@ const spendsByWords = (words: readonly string[]): boolean =>
 
 /** Whether a call's name, title or inputs say it spends money. */
 export function spendsMoney(name: string, args?: unknown, title = ''): boolean {
-    if (spendsByWords([...wordsOf(name), ...wordsOf(title)])) return true;
+    if (hailsARide(name) || hailsARide(title) || spendsByWords([...wordsOf(name), ...wordsOf(title)])) return true;
     return inputsOf(args).some(([key, value]) => MONEY_INPUTS.has(key) && !saysNothing(value));
 }
 
@@ -668,6 +749,7 @@ const UNDOES = set('CANCEL CANCELS DELETE DELETES REMOVE REMOVES TRASH VOID UNSU
 /** What a call spends, by its name and title: `money` moves an amount, `other` is billed some other way, null spends nothing. */
 export function spendKind(name: string, title = ''): 'money' | 'other' | null {
     const words = [...wordsOf(name), ...wordsOf(title)];
+    if (hailsARide(name) || hailsARide(title)) return 'other';
     if (has(words, UNDOES) || (has(words, READS) && !has(words, ACT_VERBS))) return null;
     if (has(words, MOVES_MONEY) || words.some((word) => SPENDS_INSIDE.test(word))) return 'money';
     return spendsByWords(words) ? 'other' : null;

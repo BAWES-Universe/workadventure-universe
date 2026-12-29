@@ -275,6 +275,14 @@ export abstract class BaseBehavior {
         return identifier ? { userId: identifier, isGuest: !signedIn } : null;
     }
 
+    /** Whether a card of this person's waits for their answer in this bubble. */
+    cardWaits(playerId: number, spaceName: string): boolean {
+        const botId = this.bot?.getBotId();
+        if (!botId || !this.aiService) return false;
+        const { signedIn, identifier, name } = this.bot.getPersonForArtifacts(playerId);
+        return signedIn && !!identifier && this.aiService.cardWaits(botId, spaceName, { uuid: identifier, name, playerId });
+    }
+
     /** The reply limit this person is at with this bot (#1159), for what is paid for them before any reply is asked for. */
     async replyLimitFor(playerId: number): Promise<ReplyLimitReached | null> {
         const botId = this.bot?.getBotId();

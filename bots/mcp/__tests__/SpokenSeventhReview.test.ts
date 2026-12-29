@@ -160,12 +160,16 @@ describe('money under another name takes a tap', () => {
     });
 
     it.each<Case>([
-        ['Errands', 'send_message', { to: 'Ali', text: "I'll pay you 50 KWD tomorrow" }],
-        ['Errands', 'send_message', { to: 'Ali', message: '50 KWD' }],
+        ['Slack', 'send_message', { to: 'Ali', text: "I'll pay you 50 KWD tomorrow" }],
+        ['Slack', 'send_message', { to: 'Ali', message: '50 KWD' }],
         ['Gmail', 'GMAIL_SEND_EMAIL', { to: 'a@example.com', subject: '20 KWD', body: 'It was 20 KWD.' }],
         ['WhatsApp', 'WHATSAPP_SEND_MESSAGE', { to_number: '96500000000', text: { body: 'The price is $5' } }],
     ])('a price only mentioned in %s %s %j is still sent on a yes', async (app, tool, args) => {
         expect(await spokenYes(app, tool, args)).toBeNull();
+    });
+
+    it('through an App the code does not know, such a send is tapped', async () => {
+        expect(await spokenYes('Errands', 'send_message', { to: 'Ali', message: '50 KWD' })).toBe('Tap to confirm.');
     });
 
     it.each<Case>([
@@ -297,7 +301,9 @@ describe('the other names of the bin', () => {
     });
 
     it.each(['Projects', '/usr/local/bin', 'Binder', 'سلة التسوق'])('moving to %s takes no tap to delete', async (place) => {
-        expect(await spokenYes('Files', 'MOVE_FILE', { file_id: 'f1', to: place })).toBeNull();
+        expect(await spokenYes('Google Drive', 'MOVE_FILE', { file_id: 'f1', to: place })).toBeNull();
+        // Through an App the code does not know it is tapped, though not as a delete
+        expect(await spokenYes('Files', 'MOVE_FILE', { file_id: 'f1', to: place })).toBe('Tap to confirm.');
     });
 
     it.each(['move them to the recycle bin', 'put it in the bin', 'حطه في سلة المهملات'])('reads “%s” as deleting', (words) => {

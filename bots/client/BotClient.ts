@@ -59,7 +59,7 @@ import { pausedAtCapacityEvent } from '../voice/VoiceLoad';
 import { captureServerEvent } from '../ai/PostHogClient';
 import { BotAttention, followUpSeconds } from './BotAttention';
 import { SpaceAudience } from './SpaceAudience';
-import type { Heard } from '../memory/Heard';
+import { type Heard, SOMEONE_UNKNOWN } from '../memory/Heard';
 import { isBotSpaceUser, type BotAsksPort } from '../mcp/NearbyAsks';
 import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { audioFileNameFor } from '../utils/audioFileName';
@@ -683,6 +683,8 @@ export class BotClient {
 
     /** Whether this person's replies are used up (#1159); if so they are shown the limit card, as a reply would show it. */
     private async atReplyLimit(spaceName: string, playerId: number): Promise<boolean> {
+        // A yes or a no to a card of theirs that waits is still heard
+        if (this.behavior?.cardWaits?.(playerId, spaceName)) return false;
         const limit = await this.behavior?.replyLimitFor?.(playerId);
         if (!limit) return false;
         this.sendReplyLimitCard(spaceName, playerId, limit);
@@ -2616,9 +2618,19 @@ export class BotClient {
         return playerId !== undefined && this.othersWith(spaceName, playerId)?.length === 0;
     }
 
-    /** Whether someone else is in this space with the person and the bot. Also true when the bot cannot tell. */
-    othersBeside(spaceName: string, playerId: number): boolean {
-        return !this.aloneWith(spaceName, playerId);
+    /**
+     * Whether another person is in this space with the person and the bot, or was at any moment since `since`: someone with a
+     * different uuid who is no bot, so not the person's own other tab and not another Brick. Also true when the bot cannot
+     * tell.
+     */
+    othersBeside(spaceName: string, playerId: number, since?: number): boolean {
+        const mine = this.spaces.get(spaceName);
+        const there = mine === undefined ? undefined : this.audience.since(spaceName, since);
+        if (!there) return true;
+        const others = there.filter((one) => one.spaceUserId !== mine && this.personNumber(one.spaceUserId, false) !== playerId);
+        const theirs = new Set(there.filter((one) => this.personNumber(one.spaceUserId, false) === playerId).map((one) => one.who));
+        theirs.delete(SOMEONE_UNKNOWN);
+        return others.some((one) => !one.bot && !theirs.has(one.who));
     }
 
     /** The one reader a reply is delivered to (their space user id), undefined when it is for everyone in the space, null when it is for one person who cannot be named yet. */

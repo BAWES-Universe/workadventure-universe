@@ -67,18 +67,22 @@ describe('what the code cannot tell takes a tap', () => {
 
 describe('sending keeps the spoken yes', () => {
     it.each([
-        ['GMAIL_SEND_EMAIL', { to: 'a@example.com', subject: 'Lunch' }],
-        ['send_email', { to: 'a@example.com' }],
-        ['GMAIL_REPLY_TO_THREAD', { thread: 't1', body: 'Yes' }],
-        ['SLACK_SEND_MESSAGE', { channel: 'general', text: 'hi' }],
-        ['LINKEDIN_CREATE_POST', { text: 'hi' }],
-        ['GOOGLECALENDAR_CREATE_EVENT', { title: 'Lunch', attendees: ['a@example.com'] }],
+        ['Gmail', 'GMAIL_SEND_EMAIL', { to: 'a@example.com', subject: 'Lunch' }],
+        ['Gmail', 'send_email', { to: 'a@example.com' }],
+        ['Gmail', 'GMAIL_REPLY_TO_THREAD', { thread: 't1', body: 'Yes' }],
+        ['Slack', 'SLACK_SEND_MESSAGE', { channel: 'general', text: 'hi' }],
+        ['LinkedIn', 'LINKEDIN_CREATE_POST', { text: 'hi' }],
+        ['Google Calendar', 'GOOGLECALENDAR_CREATE_EVENT', { title: 'Lunch', attendees: ['a@example.com'] }],
         // Asking someone else for money, and publishing a page others pay on
-        ['BANK_REQUEST_MONEY', { to: 'Ali', amount: 5 }],
-        ['STRIPE_CREATE_PAYMENT_LINK', { amount: 5 }],
-    ])('%s', (name, args) => {
-        // The App's name in front says nothing of what the action does
-        expect(tapKind(call(name, args, { app: name === 'BANK_REQUEST_MONEY' ? 'Bank' : '' }))).toBeNull();
+        ['Bank', 'BANK_REQUEST_MONEY', { to: 'Ali', amount: 5 }],
+        ['Stripe', 'STRIPE_CREATE_PAYMENT_LINK', { amount: 5 }],
+    ])('%s %s', (app, name, args) => {
+        expect(tapKind(call(name, args, { app }))).toBeNull();
+    });
+
+    it('not for an App the code does not know, whatever the tool is called', () => {
+        expect(tapKind(call('send_email', { to: 'a@example.com' }))).toBe('confirm');
+        expect(tapKind(call('GMAIL_SEND_EMAIL', { to: 'a@example.com' }, { app: 'My tools' }))).toBe('confirm');
     });
 });
 
@@ -91,7 +95,8 @@ describe('a batch', () => {
     });
 
     it('is said yes to when every part is a send', () => {
-        expect(tapKind(batch(['GMAIL_SEND_EMAIL', { to: 'a@example.com' }], ['SLACK_SEND_MESSAGE', { channel: 'g', text: 'hi' }]))).toBeNull();
+        const sends = batch(['GMAIL_SEND_EMAIL', { to: 'a@example.com' }], ['SLACK_SEND_MESSAGE', { channel: 'g', text: 'hi' }]);
+        expect(tapKind({ ...sends, app: 'Gmail' })).toBeNull();
     });
 });
 

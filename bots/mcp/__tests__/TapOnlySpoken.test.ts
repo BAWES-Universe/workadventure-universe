@@ -17,7 +17,7 @@ vi.mock('../../client/BotClient', () => ({ BotClient: vi.fn() }));
 const ROOM = '!dm:matrix.test';
 const SPACE = 'bubble-1';
 const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: '@sara:matrix.test', isGuest: false };
-const ENTRY: ToolServerEntry = { serverId: 's1', serverUrl: 'https://mcp.example', authType: 'none', fingerprint: 'fp-1', serverName: 'Apps', title: 'Do it' };
+const ENTRY: ToolServerEntry = { serverId: 's1', serverUrl: 'https://mcp.example', authType: 'none', fingerprint: 'fp-1', serverName: 'Gmail', title: 'Do it' };
 const ASK: Extract<GateDecision, { kind: 'ask' }> = { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 4, fingerprint: 'fp-1' };
 
 type Call = { toolName: string; title: string; args: Record<string, unknown> };
