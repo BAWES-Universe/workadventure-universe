@@ -97,6 +97,8 @@ export const brickMadeText = (name: string, id?: string, made = true): string =>
 };
 /** What goes above the card of a change to itself when the model said nothing. */
 export const BRICK_CHANGED_TEXT = 'Done.';
+/** The same after a change of voice, when the model says nothing: no card shows it, and it ends by asking. */
+export const NEW_VOICE_TEXT = 'Here is my new voice. How does it sound?';
 export const ANSWERS_SAVED_TEXT = 'Done. I saved that.';
 export const REPORT_UNCONFIRMED_TEXT = "I couldn't confirm the report went through.";
 export const ANSWERS_SAVED_UNFINISHED_TEXT = "I saved that, but I couldn't finish my answer. Ask me again if you need more.";
@@ -262,6 +264,17 @@ const RESTING_PROMPT =
 
 /** Chats whose last files are remembered for telling a message tried again from a new one. */
 const MAX_LAST_FILES = 500;
+
+/**
+ * Whether the bot posted on its own (keepPosted: a reminder, a goal's or a watch's news) between their last message and this one.
+ * Those words can come from a page or an App, so "ok, do that" right after them changes nothing about the Brick. Only a posted
+ * line has an event id on the bot's side.
+ */
+function postedSinceTheyWrote(history: readonly { sender: string; eventId?: string }[] | undefined): boolean {
+    const lines = history ?? [];
+    for (let i = lines.length - 2; i >= 0 && lines[i].sender !== 'person'; i--) if (lines[i].eventId) return true;
+    return false;
+}
 
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
@@ -808,7 +821,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
             // Words from outside that are already in this turn (a file, a picture, a forwarded message, a line the system wrote): the Brick does not change itself over them
-            turnMemory.outsideRead = attachments.some((file) => file.url !== hooks.spokenUrl) || withoutForwardedMaterial(text) !== text || !!hooks.note || hooks.namesFile === true;
+            turnMemory.outsideRead = attachments.some((file) => file.url !== hooks.spokenUrl) || withoutForwardedMaterial(text) !== text || !!hooks.note || hooks.namesFile === true || postedSinceTheyWrote(turnMemory.conversationHistory);
             turnMemory.answersSaved = hooks.answersSaved;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
@@ -1098,8 +1111,9 @@ export class DmReplyService extends BaseBehavior {
         const madeOne = bricks.find((note) => note.kind === 'made');
         if (!replyText.trim() && madeOne?.kind === 'made') replyText = brickMadeText(madeOne.name, madeOne.id, madeOne.made);
         // It changed itself (BrickSelf.ts): every bot server reads it again for the next message, and there are always words for the card to sit under
-        if (bricks.some((note) => note.kind === 'changed')) {
-            if (!replyText.trim()) replyText = BRICK_CHANGED_TEXT;
+        const changedSelf = bricks.find((note) => note.kind === 'changed');
+        if (changedSelf?.kind === 'changed') {
+            if (!replyText.trim()) replyText = changedSelf.voiceOn ? NEW_VOICE_TEXT : BRICK_CHANGED_TEXT;
             if (config.brick?.ownerId) this.brickChangedItself?.(botId, config.brick.ownerId);
         }
         // A change to how much it says, with no words around it: a fixed line, so its card (with Undo) still shows

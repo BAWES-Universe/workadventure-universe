@@ -8,6 +8,7 @@ import type { AddressInfo } from 'net';
 import { CHANGE_MYSELF_TOOL, VOICES_FOR_ME_TOOL, isSelfTool, readsOutside, runSelfTool, runVoicesTool, selfToolDefinition, voicesToolDefinition, type SelfToolContext } from '../ai/BrickSelf';
 import type { BrickNote } from '../ai/BrickTools';
 import { AdminApiService } from '../server/AdminApiService';
+import { runAnswerTool } from '../ai/AnswerTools';
 
 const context = (change = vi.fn(), over: Partial<SelfToolContext> = {}) => {
     const notes: BrickNote[] = [];
@@ -110,7 +111,7 @@ describe('changing its voice', () => {
         // No stock undo line tacked onto the reply
         expect(result.note).not.toContain('talk like before');
         expect(result.note).not.toContain('card under your reply');
-        expect(notes).toEqual([{ kind: 'changed', voice: true }]);
+        expect(notes).toEqual([{ kind: 'changed', voice: true, voiceOn: true }]);
     });
 
     it('says only they can turn voice on when it is off, and asking never sends it on', async () => {
@@ -238,5 +239,14 @@ describe('the calls to Orbit about its voice', () => {
         expect(read.voices[0].description.startsWith('one x')).toBe(true);
         answer = { status: 409, body: { error: 'There is no voice set up here yet.' } };
         expect(await service.voicesForBrick('brick-1', 'uuid-alice', {})).toEqual({ refused: 'There is no voice set up here yet.' });
+    });
+});
+
+describe('how much it says, under the same rule', () => {
+    it('is not changed in a reply that read something from outside the chat', async () => {
+        const changeAnswerLength = vi.fn();
+        const result = await runAnswerTool({ length: 'short' }, { admin: { changeAnswerLength }, botId: 'b1', userId: 'u1', notes: [], readOutside: true });
+        expect(changeAnswerLength).not.toHaveBeenCalled();
+        expect(result.error).toContain('outside this chat');
     });
 });

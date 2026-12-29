@@ -78,6 +78,8 @@ export interface SelfChangedNote {
     personality?: Part | { long: true };
     /** It changed its voice. No card shows this; it is kept so the reply that did it is never dropped or made again. */
     voice?: true;
+    /** The new voice is on, so it is heard: the reply ends by asking about it. */
+    voiceOn?: boolean;
 }
 
 export function selfToolDefinition() {
@@ -147,7 +149,10 @@ function keep(notes: BrickNote[], next: SelfChangedNote): void {
     if (!note) notes.push((note = { kind: 'changed' }));
     if (next.name) note.name = { before: note.name?.before ?? next.name.before, after: next.name.after };
     if (next.look) note.look = { before: note.look ? note.look.before : next.look.before, after: next.look.after };
-    if (next.voice) note.voice = true;
+    if (next.voice) {
+        note.voice = true;
+        note.voiceOn = next.voiceOn;
+    }
     const latest = next.personality as (Part & { long?: true }) | undefined;
     if (!latest) return;
     const first = note.personality as (Part & { long?: true }) | undefined;
@@ -276,7 +281,7 @@ async function change(
             ...(newName ? { name: newName } : {}),
             ...(characterTextureId ? { look: characterTextureId } : {}),
             ...(chatInstructions ? { personality: chatInstructions } : {}),
-            ...(newVoice ? { voice: true } : {}),
+            ...(newVoice ? { voice: true, voiceOn: newVoice.on } : {}),
         });
         const notes = [
             card ? 'A card under your reply shows what changed to your name, look or personality, with Undo: do not list those changes.' : '',

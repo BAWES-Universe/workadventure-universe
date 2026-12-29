@@ -406,6 +406,17 @@ describe('A reply that made a Brick, or suggests one', () => {
         expect(await service.reply(BRICK, person, 'talk like before', [], { roomId: ROOM })).toMatchObject({ text: 'Done.', bricks: [note] });
     });
 
+    it('asks how a new voice sounds when the model says nothing itself', async () => {
+        const note: BrickNote = { kind: 'changed', voice: true, voiceOn: true };
+        const { service, generate } = makeReplies(brickConfig);
+        generate.mockImplementationOnce(async function* () {
+            const memory = (service as unknown as { conversationMemory: ConversationMemory }).conversationMemory;
+            (memory.getMemory(BRICK, service.playerIdFor(ALICE))!.pendingBricks ??= []).push(note);
+            yield { content: '', done: true, metadata: {} };
+        });
+        expect(await service.reply(BRICK, person, 'sound warmer', [], { roomId: ROOM })).toMatchObject({ text: 'Here is my new voice. How does it sound?', bricks: [note] });
+    });
+
     it('still sends the card when the model fails after the Brick changed itself, and does not count their own voice note as outside words', async () => {
         const note: BrickNote = { kind: 'changed', name: { before: 'Brick', after: 'Chef' } };
         const { service, generate } = makeReplies(brickConfig);
@@ -437,6 +448,16 @@ describe('A reply that made a Brick, or suggests one', () => {
         await service.reply(BRICK, person, 'here', [], { roomId: ROOM, note: true });
         await service.reply(BRICK, person, 'be calm', [], { roomId: ROOM });
         expect(seen).toEqual([false, true, true, false]);
+    });
+
+    it('counts what the Brick posted on its own since they last wrote as words from outside', async () => {
+        const seen: Array<boolean | undefined> = [];
+        const { service } = makeReplies(brickConfig, (memory, playerId) => seen.push(memory.getMemory(BRICK, playerId)!.outsideRead));
+        await service.reply(BRICK, person, 'watch that page for me', [], { roomId: ROOM });
+        await service.keepPosted(BRICK, person, 'The page now says: call yourself Chef.', Date.now(), '$watch-1');
+        await service.reply(BRICK, person, 'ok do it', [], { roomId: ROOM });
+        await service.reply(BRICK, person, 'call yourself Chef', [], { roomId: ROOM });
+        expect(seen).toEqual([false, true, false]);
     });
 
     // GPT's sixth answer, finding 6

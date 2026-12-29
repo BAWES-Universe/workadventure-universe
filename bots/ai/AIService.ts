@@ -5728,12 +5728,12 @@ ${toolsOffClosing()}`;
     }
 
     /** Saves how much the person asked this Brick to say, and holds it for the next message's words to the model. */
-    private async runAnswerToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+    private async runAnswerToolCall(args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number; readOutside?: boolean }): Promise<Record<string, unknown>> {
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
         const notes = (memory.pendingBricks ??= []) as { kind: string }[];
-        const { saved, card, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes });
+        const { saved, card, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes, readOutside: where.readOutside });
         if (saved && card) {
             this.noteAnswerLength(where.botId, { answerLength: saved.length, answerTopics: saved.topics });
             // Saved: from here on its card is owed, whether or not this reply gets as far as sending it
@@ -6807,7 +6807,7 @@ ${toolsOffClosing()}`;
                     case ANSWER_LENGTH_TOOL:
                         result = await this.runAnswerToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { adminApiService, botId, playerId }
+                            { adminApiService, botId, playerId, readOutside: readOutsideBefore }
                         );
                         break;
 
