@@ -38,10 +38,20 @@ export interface Permission {
     chatId?: string | null;
 }
 
+interface Pending {
+    from: string;
+    // What the caller asked for: an account id, or a chat address only Orbit can resolve.
+    target: string;
+    cancelled: boolean;
+    // Accounts whose calls changed while Orbit was still answering.
+    changed: Set<string>;
+}
+
 export interface Dependencies<S> {
     sockets(uuid: string): S[];
     quiet(socket: S): boolean;
-    check(from: string, target: string): Promise<Permission>;
+    // A running call is not ended by the other person closing their door to new calls.
+    check(from: string, target: string, running?: boolean): Promise<Permission>;
     event(socket: S, event: PrivateCallEvent): void;
     record(socket: S, history: PrivateCallHistory): void;
     evict(socket: S, space: string): Promise<void>;
@@ -59,7 +69,7 @@ export const RECONNECT_MS = 30_000;
 export class CallRings<S extends CallSocket> {
     private readonly current = new Map<string, Session<S>>();
     private readonly attempts = new Map<string, { count: number; last: number; until: number }>();
-    private readonly pending = new Set<{ from: string; cancelled: boolean }>();
+    private readonly pending = new Set<Pending>();
     private readonly deps: Dependencies<S>;
 
     constructor(deps: Dependencies<S>) {
@@ -78,7 +88,7 @@ export class CallRings<S extends CallSocket> {
     async start(socket: S, target: string, page: string): Promise<string> {
         const { userUuid: from, name } = socket.getUserData();
         if (!target || !this.open(socket) || !page) return "denied";
-        const request = { from, cancelled: false };
+        const request: Pending = { from, target, cancelled: false, changed: new Set() };
         this.pending.add(request);
         let permission: Permission;
         try {
@@ -87,7 +97,8 @@ export class CallRings<S extends CallSocket> {
             this.pending.delete(request);
         }
         const to = permission.targetUuid;
-        if (!permission.allowed || !to || from === to || request.cancelled || !this.open(socket)) return "denied";
+        if (!permission.allowed || !to || from === to || !this.open(socket)) return "denied";
+        if (request.cancelled || request.changed.has(to)) return "denied";
 
         // No await between looking up the pair and claiming both accounts.
         const other = this.current.get(from);
@@ -130,7 +141,7 @@ export class CallRings<S extends CallSocket> {
     private async recheck(call: Session<S>): Promise<boolean> {
         let approved: Permission;
         try {
-            approved = await this.deps.check(call.from.uuid, call.to.uuid);
+            approved = await this.deps.check(call.from.uuid, call.to.uuid, call.answered !== undefined);
         } catch (error) {
             this.finish(call, "ended");
             throw error;
@@ -262,15 +273,30 @@ export class CallRings<S extends CallSocket> {
         if (call?.to.uuid === uuid && call.answered === undefined) this.finish(call, "missed");
     }
 
-    changed(uuid: string, peer?: string, blocked = false): void {
-        // A block or consent change must win even when a start is resolving a Matrix alias.
+    // A block or consent change must win even when a start is resolving a Matrix alias. Only the starts made
+    // by these people or towards them: anyone else's call has nothing to do with this change.
+    private cancelStarts(uuid: string, peer?: string): void {
+        const people = peer ? [uuid, peer] : [uuid];
         for (const request of this.pending) {
-            if (!peer || request.from === uuid || request.from === peer) request.cancelled = true;
+            if (people.includes(request.from) || people.includes(request.target)) request.cancelled = true;
+            // The address may still turn out to be theirs: start() checks once Orbit has answered.
+            else for (const person of people) request.changed.add(person);
         }
+    }
+
+    changed(uuid: string, peer?: string, blocked = false): void {
+        this.cancelStarts(uuid, peer);
         const call = this.current.get(uuid);
         if (!call || (peer && peer !== call.from.uuid && peer !== call.to.uuid)) return;
         if (blocked) this.finish(call, "blocked");
         else void this.recheck(call).catch(() => undefined);
+    }
+
+    // "Stop" beside one person ends a call or a ring with them at once, whoever started it.
+    stopped(uuid: string, peer: string): void {
+        this.cancelStarts(uuid, peer);
+        const call = this.current.get(uuid);
+        if (call && (call.from.uuid === peer || call.to.uuid === peer)) this.finish(call, "ended");
     }
 
     private emit(call: Session<S>, socket: S, phase: string): void {

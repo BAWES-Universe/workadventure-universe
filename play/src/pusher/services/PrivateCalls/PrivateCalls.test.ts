@@ -27,11 +27,16 @@ function fixture(status = AvailabilityStatus.ONLINE) {
     const service = new PrivateCalls<typeof a>({
         sockets: (uuid) => messages.filter((s) => s.getUserData().userUuid === uuid),
         send: (s, update) => s.events.push(update),
-        evict: async () => undefined,
+        evict: () => Promise.resolve(),
     });
     const query = (action: string) =>
         service.query(a, { action, targetUuid: "B", pageId: "page", callId: "", callFrom: "" });
-    return { a, b, query };
+    const answerFromB = () => {
+        const ring = b.events.find((item) => item?.$case === "privateCallEvent");
+        const callId = ring?.$case === "privateCallEvent" ? ring.privateCallEvent.callId : "";
+        return service.query(b, { action: "answer", targetUuid: "", pageId: "other", callId, callFrom: "" });
+    };
+    return { a, b, query, answerFromB };
 }
 
 afterEach(() => {
@@ -84,5 +89,26 @@ describe("private call dispatch", () => {
         await query("start");
         expect(post).toHaveBeenCalledTimes(2);
         expect(b.events).toHaveLength(0);
+    });
+
+    it("ends a running call on Stop, and leaves it for Allow and the door to new calls", async () => {
+        vi.spyOn(axios, "post").mockImplementation((_url, body) =>
+            Promise.resolve(
+                (body as { action: string }).action === "check"
+                    ? { data: { allowed: true, allowedByMe: false, isFriend: true, targetUuid: "B" } }
+                    : { data: { callFrom: "nobody", allowed: [], changedUuid: "B" } }
+            )
+        );
+        const { a, b, query, answerFromB } = fixture();
+        const phases = () =>
+            a.events.flatMap((item) => (item?.$case === "privateCallEvent" ? [item.privateCallEvent.phase] : []));
+        await query("start");
+        await answerFromB();
+        await query("allow");
+        await query("set");
+        await vi.waitFor(() => expect(phases()[phases().length - 1]).toBe("active"));
+        expect(b.events.length).toBeGreaterThan(0);
+        await query("stop");
+        expect(phases()[phases().length - 1]).toBe("ended");
     });
 });
