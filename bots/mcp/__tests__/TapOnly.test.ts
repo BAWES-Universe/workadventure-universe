@@ -139,10 +139,10 @@ describe('the Brick’s own actions and its computer', () => {
 describe('a cancel in an unattended step', () => {
     it('asks on a card, and a look-up about cancellations does not', () => {
         const step = { args: {}, title: 'Shop', app: 'Shopify', destructive: false };
-        expect(unwatchedTap({ ...step, name: 'SHOPIFY_CANCEL_ORDER', heading: 'changes' })).toBe(true);
+        expect(unwatchedTap({ ...step, name: 'SHOPIFY_CANCEL_ORDER', heading: 'changesThings' })).toBe(true);
         expect(unwatchedTap({ ...step, name: 'SHOPIFY_LIST_CANCELLED_ORDERS', heading: 'looksUp' })).toBe(false);
         const batch = { tools: [{ tool_slug: 'STRIPE_CANCEL_SUBSCRIPTION', arguments: { subscription: 'sub_1' } }] };
-        expect(unwatchedTap({ ...step, name: 'COMPOSIO_MULTI_EXECUTE_TOOL', args: batch, heading: 'changes' })).toBe(true);
+        expect(unwatchedTap({ ...step, name: 'COMPOSIO_MULTI_EXECUTE_TOOL', args: batch, heading: 'changesThings' })).toBe(true);
     });
 
     it('takes a column a person named for data, not for an order', () => {
@@ -153,7 +153,7 @@ describe('a cancel in an unattended step', () => {
 });
 
 describe('a cancel or removal that can be had back follows the App’s setting in an unattended step', () => {
-    const step = { args: {}, destructive: false, heading: 'changes' as const };
+    const step = { args: {}, destructive: false, heading: 'changesThings' as const };
     it('asks for a booking, an order or a subscription', () => {
         expect(unwatchedTap({ ...step, name: 'CALENDLY_CANCEL_EVENT', title: 'Calendly', app: 'Calendly' })).toBe(true);
         expect(unwatchedTap({ ...step, name: 'STRIPE_CANCEL_SUBSCRIPTION', title: 'Stripe', app: 'Stripe' })).toBe(true);
