@@ -1310,6 +1310,15 @@ message WorldFullWarningToRoomMessage{
 message RefreshRoomPromptMessage{
   string roomId = 1;
 }
+// A room's path (/@/universe/world/room) or a room group (universe/world) that now has another name.
+message Renaming{
+  string from = 1;
+  string to = 2;
+}
+message MoveRoomVariablesMessage{
+  repeated Renaming rooms = 1;
+  repeated Renaming groups = 2;
+}
 message RefreshRoomMessage{
   string roomId = 1;
   int32 versionNumber = 2;

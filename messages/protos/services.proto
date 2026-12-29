@@ -17,6 +17,7 @@ service RoomManager {
   rpc sendAdminMessageToRoom(AdminRoomMessage) returns (google.protobuf.Empty);
   rpc sendWorldFullWarningToRoom(WorldFullWarningToRoomMessage) returns (google.protobuf.Empty);
   rpc sendRefreshRoomPrompt(RefreshRoomPromptMessage) returns (google.protobuf.Empty);
+  rpc moveRoomVariables(MoveRoomVariablesMessage) returns (google.protobuf.Empty); // Saved values follow a renamed room
   rpc getRooms(google.protobuf.Empty) returns (RoomsList);
   rpc ping(PingMessage) returns (PingMessage);
   rpc readVariable(VariableRequest) returns (google.protobuf.Value);

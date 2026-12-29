@@ -42,6 +42,9 @@ const chatFileSchema = chatPersonSchema.extend({
         .optional(),
 });
 
+const renaming = z.object({ from: z.string().min(1), to: z.string().min(1) });
+const roomsMovedSchema = z.object({ rooms: z.array(renaming).min(1), groups: z.array(renaming).default([]) });
+
 const chatAccounts = (domain: string) =>
     new ChatAccounts((method, path, data, token) => matrixProvider.call(method, path, data, token), domain);
 
@@ -68,6 +71,7 @@ export class AdminController extends BaseHttpController {
     routes(): void {
         this.receiveGlobalMessagePrompt();
         this.receiveRoomEditionPrompt();
+        this.moveRoomValues();
         this.getRoomsList();
         this.getRoomsDetails();
         this.getPresence();
@@ -263,6 +267,54 @@ export class AdminController extends BaseHttpController {
             res.send("ok");
 
             return;
+        });
+    }
+
+    /**
+     * @openapi
+     * /room/moved:
+     *   post:
+     *     description: Rooms were renamed, so the values saved for them follow. The request must be authenticated with the "admin-token" header.
+     *     tags:
+     *      - Admin endpoint
+     *     parameters:
+     *      - name: "authorization"
+     *        in: "header"
+     *        required: true
+     *        type: "string"
+     *        description: The token to be allowed to access this API (in ADMIN_API_TOKEN environment variable)
+     *      - name: "rooms"
+     *        in: "body"
+     *        description: "Each renamed room as {from, to}, both paths such as /@/universe/world/room"
+     *        required: true
+     *        type: "array"
+     *      - name: "groups"
+     *        in: "body"
+     *        description: "Each renamed room group as {from, to}, the group given in the map details"
+     *        required: false
+     *        type: "array"
+     *     responses:
+     *       200:
+     *         description: The values are filed under the new names.
+     *         example: "ok"
+     */
+    moveRoomValues(): void {
+        this.app.post("/room/moved", [adminToken], async (req: Request, res: Response) => {
+            debug(`AdminController => [${req.method}] ${req.originalUrl} — IP: ${req.ip} — Time: ${Date.now()}`);
+            const body = roomsMovedSchema.safeParse(req.body);
+            if (!body.success) {
+                res.status(400).send("Invalid request: " + body.error.message);
+                return;
+            }
+            const { rooms, groups } = body.data;
+
+            // Every back shares one store, so any of them can move the values.
+            const client = await apiClientRepository.getClient(rooms[0].to, this.GRPC_MAX_MESSAGE_SIZE);
+            await new Promise<void>((resolve, reject) => {
+                client.moveRoomVariables({ rooms, groups }, (err) => (err ? reject(err) : resolve()));
+            });
+
+            res.send("ok");
         });
     }
 

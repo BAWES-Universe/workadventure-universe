@@ -12,6 +12,7 @@ import type {
     PusherToBackMessage,
     PusherToBackRoomMessage,
     RefreshRoomPromptMessage,
+    MoveRoomVariablesMessage,
     RoomsList,
     ServerToAdminClientMessage,
     ServerToClientMessage,
@@ -23,12 +24,15 @@ import type { sendUnaryData, ServerDuplexStream, ServerUnaryCall, ServerWritable
 import Debug from "debug";
 import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
 import * as Sentry from "@sentry/node";
+import { asError } from "catch-unknown";
 import { socketManager } from "./Services/SocketManager";
 import { emitError, emitErrorOnAdminSocket, emitErrorOnRoomSocket } from "./Services/MessageHelpers";
 import type { User, UserSocket } from "./Model/User";
 import type { GameRoom } from "./Model/GameRoom";
 import { Admin } from "./Model/Admin";
 import { getMapStorageClient } from "./Services/MapStorageClient";
+import { getRedisClient } from "./Services/RedisClient";
+import { moveRoomVariables } from "./Services/Repository/moveRoomVariables";
 
 const debug = Debug("roommanager");
 
@@ -544,6 +548,20 @@ const roomManager = {
             Sentry.captureException(e);
         });
         callback(null, {});
+    },
+    moveRoomVariables(call: ServerUnaryCall<MoveRoomVariablesMessage, Empty>, callback: sendUnaryData<Empty>): void {
+        // Answered only once it is done: the caller keeps asking until it is.
+        getRedisClient()
+            .then(async (redis) => {
+                // With no Redis, nothing was ever saved.
+                if (redis) await moveRoomVariables(redis, call.request.rooms, call.request.groups);
+                callback(null, {});
+            })
+            .catch((e) => {
+                console.error(e);
+                Sentry.captureException(e);
+                callback(asError(e), {});
+            });
     },
     getRooms(call: ServerUnaryCall<Empty, Empty>, callback: sendUnaryData<RoomsList>): void {
         callback(null, socketManager.getAllRooms());
