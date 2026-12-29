@@ -10,6 +10,7 @@
 import type { AdminApiService } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import { OFFER_APP_TOOL } from './AppTools';
+import { ANSWER_LENGTH_TOOL } from './AnswerTools';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL } from './MemoryTools';
@@ -37,6 +38,7 @@ const OWN_WORDS_TOOLS: ReadonlySet<string> = new Set([
     MY_TASKS_TOOL,
     CHANGE_TASK_TOOL,
     KEEP_WORKDAYS_TOOL,
+    ANSWER_LENGTH_TOOL,
 ]);
 
 /** Whether a call to this tool brings words from outside into the reply. A tool server's tool always does, whatever its name. */
