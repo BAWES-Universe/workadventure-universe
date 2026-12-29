@@ -427,7 +427,7 @@ async function setupMatrix(): Promise<void> {
                 if (!config || !config.brick) return null;
                 return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
             },
-            readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId)),
+            readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId), brickId),
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
             apps: new TaskApps({
                 discover: (brickId) => aiService.appToolsOf(brickId),
