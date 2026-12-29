@@ -106,7 +106,7 @@ describe('changing its voice', () => {
         const result = await runSelfTool({ voice_id: ' v-soft ', voice_language: 'ar', voice_style: 'restrained' }, ctx);
         expect(change).toHaveBeenCalledWith('brick-1', 'uuid-alice', { voice: { voiceId: 'v-soft', language: 'ar', expression: 'restrained' } });
         expect(result).toMatchObject({ changed: true, your_voice_is_now: 'Lily', your_voice_is_on: true });
-        expect(result.note).toContain('ask how it sounds');
+        expect(result.note).toContain('end by asking how it sounds');
         // No stock undo line tacked onto the reply
         expect(result.note).not.toContain('talk like before');
         expect(result.note).not.toContain('card under your reply');

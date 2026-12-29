@@ -134,9 +134,19 @@ export interface VoiceSettings {
 const EXPRESSIONS: readonly VoiceExpression[] = ['restrained', 'natural', 'expressive'];
 const DEFAULT_EXPRESSION: VoiceExpression = 'natural';
 
+/** How often each Brick's voice was saved from its chat since this server started. Every copy of its settings here is older than the last save. */
+const voiceSaves = new Map<string, number>();
+
+/** A Brick's voice was just saved from its chat: no answer read before this is used again, so the reply that says so is spoken in it. */
+export function noteVoiceSaved(botId: string): void {
+    voiceSaves.set(botId, (voiceSaves.get(botId) ?? 0) + 1);
+}
+
 export class BotVoiceSettings implements VoiceSettings {
     private cached?: { value: ActiveVoice; at: number };
     private inflight?: Promise<ActiveVoice>;
+    /** The saves (noteVoiceSaved) that `cached` and `inflight` were asked after. */
+    private askedAfter = 0;
     private limitsCache?: { value: Partial<VoiceLimits> | null; at: number };
 
     constructor(
@@ -152,15 +162,22 @@ export class BotVoiceSettings implements VoiceSettings {
      * is reused only for a moment (a setting), so a bubble that has just started does not ask twice.
      */
     active(): Promise<ActiveVoice> {
+        const saves = voiceSaves.get(this.botId) ?? 0;
+        if (saves !== this.askedAfter) {
+            this.askedAfter = saves;
+            this.cached = undefined;
+            this.inflight = undefined;
+        }
         if (this.cached && this.now() - this.cached.at < this.options.activeCacheMs) return Promise.resolve(this.cached.value);
         if (this.inflight) return this.inflight;
-        const asking = this.read()
+        const asking: Promise<ActiveVoice> = this.read()
             .then(({ value, keep }) => {
-                this.cached = keep ? { value, at: this.now() } : undefined;
+                // A read that a save overtook is answered to whoever waited for it, and not kept
+                if (saves === (voiceSaves.get(this.botId) ?? 0)) this.cached = keep ? { value, at: this.now() } : undefined;
                 return value;
             })
             .finally(() => {
-                this.inflight = undefined;
+                if (this.inflight === asking) this.inflight = undefined;
             });
         this.inflight = asking;
         return asking;

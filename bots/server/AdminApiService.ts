@@ -12,7 +12,7 @@ import * as Sentry from '@sentry/node';
 import { parseForgetNotice, parseItemForgets, type ForgetsHeard, type ItemForgetHandler, type MemoryForgetHandler } from '../memory/ForgetNotice';
 import { SOMEONE_UNKNOWN } from '../memory/Heard';
 import type { WokaList } from '../matrix/wokaPicture';
-import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, VoiceLimits } from '../voice/VoiceSettings';
+import { noteVoiceSaved, type VoiceActiveAnswer, type VoiceCredentialsAnswer, type VoiceHealthReport, type VoiceLimits } from '../voice/VoiceSettings';
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
@@ -1607,7 +1607,10 @@ export class AdminApiService {
         userId: string,
         change: { name?: string; characterTextureId?: string; personality?: { mode: 'add' | 'replace'; text: string }; voice?: BrickVoiceAsk }
     ): Promise<{ changed: BrickSelfChanged } | { refused: string }> {
-        const response = await this.brickCall<{ changed?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/self`, { userId, ...change }, undefined, change.voice ? BRICK_VOICE_TIMEOUT_MS : undefined).catch((error: unknown) => {
+        const response = await this.brickCall<{ changed?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/self`, { userId, ...change }, undefined, change.voice ? BRICK_VOICE_TIMEOUT_MS : undefined).finally(() => {
+            // Saved, or perhaps saved though the answer was lost: either way the voice is read again before the next words are spoken
+            if (change.voice) noteVoiceSaved(botId);
+        }).catch((error: unknown) => {
             const answer = (error as { response?: { status?: number; data?: { error?: unknown; details?: unknown } } }).response;
             // A 400 with words and no field list is Orbit saying no in its own words ("Its personality is full"); so is a voice
             // that cannot be changed just now (409, or 502 with words: its company did not answer)
