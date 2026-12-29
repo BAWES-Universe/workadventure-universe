@@ -155,6 +155,16 @@ describe("ProximityChatRoom participants", () => {
         expect(get(room.joiningSpace)).toBe(false);
     });
 
+    it("stops saying so when a bubble is left while its people are still loading", async () => {
+        // No users arrive: the join waits for them, and leaving aborts that wait
+        Object.assign(fake.space, { getUsers: () => Promise.resolve(new Map<string, SpaceUserExtended>()) });
+        const joining = room.joinSpace("bubble", []).catch(() => undefined);
+        await vi.waitFor(() => expect(get(room.spaceKind)).toBe("bubble"));
+        await room.leaveSpace("bubble").catch(() => undefined);
+        await joining;
+        expect(get(room.joiningSpace)).toBe(false);
+    });
+
     it("lists everyone but this tab's own avatar, including other tabs of the same account", async () => {
         await room.joinSpace("bubble", [], true);
         fake.space.usersStore.set(
