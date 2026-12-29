@@ -17,7 +17,7 @@ import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
 import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
-import { noteZipSizesHeard, setZipSizeGate, setZipSizeLimits, zipSizeAsk, zipSizesHeard } from '../services/filereading/limits';
+import { setZipSizeGate, setZipSizeLimits, zipSizeAsk, zipSizesHeard } from '../services/filereading/limits';
 import type { AIProvider } from './AIProvider';
 import { decryptApiKey } from './encryption';
 import { AIProviderRegistry } from './AIProviderRegistry';
@@ -1190,10 +1190,12 @@ export class AIService {
 
     /**
      * Orbit's ZIP sizes, asked for before a ZIP is read: a bot's first message is read before anything else has brought them.
-     * An older Orbit (no limits) leaves this server's own; when Orbit cannot be asked, or is slow to answer, the last sizes
-     * stand. False when there are none to go by (Orbit has not answered since start): the ZIP is not to be opened.
+     * With no Orbit, or one whose answers carry no sizes (an older one), this server's own hold; when Orbit cannot be asked,
+     * or is slow to answer, the last sizes stand. False when there are none to go by (no answer has brought any since start):
+     * the ZIP is not to be opened.
      */
     async loadZipSizeLimits(botId?: string): Promise<boolean> {
+        if (this.adminApiService?.isConfigured?.() === false) return true;
         if (!botId) return zipSizesHeard();
         let ask = this.zipSizeAsks.get(botId);
         if (!ask) {
@@ -1214,9 +1216,9 @@ export class AIService {
         const sizesAsk = zipSizeAsk();
         try {
             const answer = await this.adminApiService?.getBotAiCredentials(botId);
-            if (answer?.source === 'resting') return;
-            if (answer) setZipSizeLimits(readBotLimits('limits' in answer ? answer.limits : undefined), sizesAsk);
-            else noteZipSizesHeard();
+            // Nothing for this bot (not found, or resting) says nothing about the sizes, which are every bot's
+            if (!answer || answer.source === 'resting') return;
+            setZipSizeLimits(readBotLimits('limits' in answer ? answer.limits : undefined), sizesAsk);
         } catch (error) {
             console.warn(`[AIService] Bot ${botId}: could not ask Orbit for the ZIP sizes:`, error instanceof Error ? error.message : error);
         }

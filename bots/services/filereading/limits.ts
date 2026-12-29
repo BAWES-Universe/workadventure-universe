@@ -48,7 +48,7 @@ export const READ_LIMITS = {
 };
 
 let served: ZipSizeLimits = {};
-/** Whether Orbit has told this server its ZIP sizes, or that it has none, since it started. */
+/** Whether any answer has brought Orbit's ZIP sizes (or an older Orbit's lack of them) since this server started. */
 let heard = false;
 let asks = 0;
 let standing = 0;
@@ -75,11 +75,6 @@ export function setZipSizeLimits(sizes: { zipTotalBytes?: number; zipFileBytes?:
     const maxTotalBytes = inRange(sizes.zipTotalBytes, 512);
     const maxMemberBytes = inRange(sizes.zipFileBytes, 64);
     served = { ...(maxTotalBytes ? { maxTotalBytes } : {}), ...(maxMemberBytes ? { maxMemberBytes } : {}) };
-}
-
-/** An Orbit that answered with nothing to say about sizes: an older one, whose silence leaves this server's own. */
-export function noteZipSizesHeard(): void {
-    heard = true;
 }
 
 export function zipSizesHeard(): boolean {

@@ -89,9 +89,6 @@ describe("a ZIP is read under Orbit's sizes from the first message", () => {
         const behavior = reader();
         getBotAiCredentials.mockResolvedValueOnce(answer(undefined));
         expect(await read(behavior)).not.toContain('not read');
-        // An Orbit so old that it has no such route answers "not found"
-        getBotAiCredentials.mockResolvedValueOnce(null);
-        expect(await read(reader())).not.toContain('not read');
 
         getBotAiCredentials.mockResolvedValueOnce(answer(small)).mockRejectedValueOnce(new Error('down'));
         await read(behavior);
@@ -173,5 +170,32 @@ describe("a ZIP is read under Orbit's sizes from the first message", () => {
             return bytes.slice(0);
         });
         expect(await read(behavior)).toContain('[1] minutes.txt — not read');
+    }, 30_000);
+
+    it('learns nothing about the sizes from one bot Orbit does not find', async () => {
+        const shared = service();
+        getBotAiCredentials.mockResolvedValueOnce(null);
+        expect(await shared.loadZipSizeLimits('brick-a')).toBe(false);
+        getBotAiCredentials.mockRejectedValueOnce(new Error('down'));
+        expect(await read(new Reader(shared))).toContain('(Summary: ZIP file not read: it could not be read just now)');
+
+        // Slow for the next bot: it waits for the answer and reads under it
+        let land!: (value: unknown) => void;
+        getBotAiCredentials.mockReturnValueOnce(new Promise((resolve) => { land = resolve; }));
+        vi.useFakeTimers();
+        let opened: boolean | undefined;
+        const slow = shared.loadZipSizeLimits('brick-b').then((value) => { opened = value; });
+        await vi.advanceTimersByTimeAsync(3200);
+        expect(opened).toBeUndefined();
+        land(answer(small));
+        await slow;
+        expect(opened).toBe(true);
+        expect(zipSizeLimits()).toEqual({ maxTotalBytes: 2 * MiB, maxMemberBytes: MiB });
+    }, 30_000);
+
+    it("uses this server's own when there is no Orbit to ask", async () => {
+        const alone = new AIService({ setHistoryWindow: vi.fn() } as never, { isConfigured: () => false, getBotAiCredentials } as never, '');
+        expect(await read(new Reader(alone))).not.toContain('not read');
+        expect(getBotAiCredentials).not.toHaveBeenCalled();
     }, 30_000);
 });
