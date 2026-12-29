@@ -96,6 +96,9 @@ function emitZoneMessage(subMessage: SubToPusherRoomMessage, socket: RoomSocket)
     socket.write(batchMessage);
 }
 
+// How long a lookup waits for a room's missing WAM before going on without it.
+const WAM_RECOVERY_WAIT_MS = 2_000;
+
 /** A join still under way: `sendOut` is set when its player is banned or turned away meanwhile. */
 type PendingJoin = { sendOut?: (room: GameRoom, user: User) => void };
 
@@ -134,6 +137,13 @@ export class SocketManager {
 
     // `room uuid` => the joins still under way, counted from before the room itself is loaded
     private readonly joining = new Map<string, Set<PendingJoin>>();
+
+    // Who is still on their way into a room. They are not in it yet, but it must not be let go under them.
+    private arriving = new Map<GameRoom, number>();
+    private released = new WeakSet<GameRoom>();
+    // Rooms given a variable through the room API. One that is not persisted lives only in the room, so neither a failed
+    // arrival nor the end of a listener lets such a room go.
+    private readonly setFromOutside = new WeakSet<GameRoom>();
 
     private spaces = new Map<string, Space>();
 
@@ -237,6 +247,22 @@ export class SocketManager {
             });
         }
 
+        // Read last, and again if everyone was told newer rules meanwhile: this user got those already, and the
+        // reply must not put earlier ones back over them. Nothing may be awaited between this and the write.
+        // After 5 reads that were each overtaken, the reply refuses and everyone is told again once it is sent.
+        let areaPolicyVersion: number;
+        let areaPolicy: Awaited<ReturnType<GameRoom["getAreaSpacePolicyFor"]>>;
+        let objectSounds: Awaited<ReturnType<GameRoom["getObjectSounds"]>>;
+        let reads = 0;
+        do {
+            areaPolicyVersion = room.areaPolicyVersion;
+            // eslint-disable-next-line no-await-in-loop -- each read must follow the one it replaces
+            areaPolicy = await room.getAreaSpacePolicyFor(user);
+            // eslint-disable-next-line no-await-in-loop -- read after the rules, so that both are current
+            objectSounds = await room.getObjectSounds();
+        } while (areaPolicyVersion !== room.areaPolicyVersion && ++reads < 5);
+        const outdated = areaPolicyVersion !== room.areaPolicyVersion;
+
         const roomJoinedMessage: Partial<RoomJoinedMessage> = {
             tag: joinRoomMessage.tag,
             userRoomToken: joinRoomMessage.userRoomToken,
@@ -253,16 +279,20 @@ export class SocketManager {
             playerVariable: playerVariablesMessage,
             megaphoneSettings: {
                 ...room.getMegaphoneSettingsFor(user.tags, user.permissions),
-                ...(await room.getAreaSpacePolicyFor(user)),
+                ...areaPolicy,
+                ...(outdated ? { areaSpacesUnknown: true } : {}),
             },
             areaPropertyVariable: room.getAreaPropertyVariables(),
-            objectSounds: await room.getObjectSounds(),
+            objectSounds,
         };
 
         user.write({
             $case: "roomJoinedMessage",
             roomJoinedMessage: RoomJoinedMessage.fromPartial(roomJoinedMessage),
         });
+        if (outdated) {
+            void room.sendMegaphoneSettingsToUsers();
+        }
 
         return {
             room,
@@ -324,8 +354,11 @@ export class SocketManager {
     }
 
     async saveVariable(roomUrl: string, variable: string, newValue: string): Promise<void> {
-        const room = await this.getOrCreateRoom(roomUrl);
-        await room.setVariable(variable, newValue, "RoomApi");
+        // Held while the value is written, so that nobody leaving takes the room from under it.
+        await this.enterRoom(roomUrl, (room) => {
+            this.setFromOutside.add(room);
+            return room.setVariable(variable, newValue, "RoomApi");
+        });
     }
 
     leaveRoom(room: GameRoom, user: User) {
@@ -340,6 +373,21 @@ export class SocketManager {
     }
 
     async getOrCreateRoom(roomId: string): Promise<GameRoom> {
+        // Recover in place: a resident may still be in this room. Look up the promise *after* the
+        // check in case the last user left and the room was removed while waiting for storage.
+        const recovery = this.resolvedRooms.get(roomId)?.recoverWamIfMissing();
+        if (recovery) {
+            // Failure to restore an overlay must not block access to an already running room. Nor may a slow
+            // store: recovery goes on by itself and tells everyone in the room when it succeeds.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            await Promise.race([
+                recovery.catch((error) => console.warn("Could not restore the room's WAM", error)),
+                new Promise<void>((resolve) => {
+                    timer = setTimeout(resolve, WAM_RECOVERY_WAIT_MS);
+                }),
+            ]);
+            clearTimeout(timer);
+        }
         //check and create new room
         let roomPromise = this.roomsPromises.get(roomId);
         if (roomPromise === undefined) {
@@ -391,6 +439,25 @@ export class SocketManager {
         return roomPromise;
     }
 
+    /** Finds the room and brings someone into it, without it emptying and being dropped on the way. */
+    private async enterRoom<T>(
+        roomId: string,
+        enter: (room: GameRoom) => T | Promise<T>
+    ): Promise<{ room: GameRoom; result: T }> {
+        const room = await this.getOrCreateRoom(roomId);
+        // It may have been let go between being found and this line running.
+        if (this.released.has(room)) return this.enterRoom(roomId, enter);
+        this.arriving.set(room, (this.arriving.get(room) ?? 0) + 1);
+        try {
+            return { room, result: await enter(room) };
+        } finally {
+            const others = (this.arriving.get(room) ?? 1) - 1;
+            if (others > 0) this.arriving.set(room, others);
+            else this.arriving.delete(room);
+            this.cleanupUnlessSetFromOutside(room);
+        }
+    }
+
     private async joinRoom(
         socket: UserSocket,
         joinRoomMessage: JoinRoomMessage
@@ -403,10 +470,8 @@ export class SocketManager {
         const sameJoins = this.joining.get(key) ?? new Set<PendingJoin>();
         this.joining.set(key, sameJoins.add(pending));
         try {
-            const room = await socketManager.getOrCreateRoom(roomId);
-
             //join world
-            const user = await room.join(socket, joinRoomMessage);
+            const { room, result: user } = await this.enterRoom(roomId, (room) => room.join(socket, joinRoomMessage));
 
             clientEventsEmitter.clientJoinSubject.next({ clientUUid: user.uuid, roomId: roomId });
             pending.sendOut?.(room, user);
@@ -1049,12 +1114,7 @@ export class SocketManager {
     }
 
     async addRoomListener(call: RoomSocket, roomId: string) {
-        const room = await this.getOrCreateRoom(roomId);
-        if (!room) {
-            throw new Error("In addRoomListener, could not find room with id '" + roomId + "'");
-        }
-
-        room.addRoomListener(call);
+        await this.enterRoom(roomId, (room) => room.addRoomListener(call));
 
         /*const batchMessage = new BatchToPusherRoomMessage();
 
@@ -1063,20 +1123,15 @@ export class SocketManager {
 
     async removeRoomListener(call: RoomSocket, roomId: string) {
         const room = await this.roomsPromises.get(roomId);
-        if (!room) {
-            throw new Error("In removeRoomListener, could not find room with id '" + roomId + "'");
-        }
+        // Gone with its last listener already: a connection can report its end more than once.
+        if (!room) return;
 
         room.removeRoomListener(call);
+        this.cleanupUnlessSetFromOutside(room);
     }
 
     async addVariableListener(call: VariableSocket) {
-        const room = await this.getOrCreateRoom(call.request.room);
-        if (!room) {
-            throw new Error("In addVariableListener, could not find room with id '" + call.request.room + "'");
-        }
-
-        room.addVariableListener(call);
+        await this.enterRoom(call.request.room, (room) => room.addVariableListener(call));
     }
 
     async removeVariableListener(call: VariableSocket) {
@@ -1091,9 +1146,7 @@ export class SocketManager {
     }
 
     public async handleJoinAdminRoom(admin: Admin, roomId: string): Promise<GameRoom> {
-        const room = await socketManager.getOrCreateRoom(roomId);
-
-        room.adminJoin(admin);
+        const { room } = await this.enterRoom(roomId, (room) => room.adminJoin(admin));
 
         return room;
     }
@@ -1103,15 +1156,18 @@ export class SocketManager {
         this.cleanupRoomIfEmpty(room);
     }
 
+    private cleanupUnlessSetFromOutside(room: GameRoom): void {
+        if (!this.setFromOutside.has(room)) this.cleanupRoomIfEmpty(room);
+    }
+
     private cleanupRoomIfEmpty(room: GameRoom): void {
-        if (room.isEmpty()) {
-            this.roomsPromises.delete(room.roomUrl);
-            const deleted = this.resolvedRooms.delete(room.roomUrl);
-            if (deleted) {
-                gaugeManager.decNbRoomGauge();
-            }
-            debug('Room is empty. Deleting room "%s"', room.roomUrl);
-        }
+        // A room already dropped must not take a newer one at the same address with it.
+        if (this.resolvedRooms.get(room.roomUrl) !== room || this.arriving.has(room) || !room.isEmpty()) return;
+        this.roomsPromises.delete(room.roomUrl);
+        this.resolvedRooms.delete(room.roomUrl);
+        this.released.add(room);
+        gaugeManager.decNbRoomGauge();
+        debug('Room is empty. Deleting room "%s"', room.roomUrl);
     }
 
     public async sendAdminMessage(roomId: string, recipientUuid: string, message: string, type: string): Promise<void> {
@@ -1602,12 +1658,7 @@ export class SocketManager {
     }
 
     async addEventListener(call: EventSocket) {
-        const room = await this.getOrCreateRoom(call.request.room);
-        if (!room) {
-            throw new Error("In addEventListener, could not find room with id '" + call.request.room + "'");
-        }
-
-        room.addEventListener(call);
+        await this.enterRoom(call.request.room, (room) => room.addEventListener(call));
     }
 
     async removeEventListener(call: EventSocket) {
