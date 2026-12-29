@@ -680,6 +680,75 @@ describe("a link that needs its owner's OK", () => {
         await who.next("update");
     });
 
+    describe("an Orbit from before session keys", () => {
+        /** Nothing was said that would make the device forget, open, or keep its next secret. */
+        const forgetsNothing = (who: TestDevice) => {
+            for (const heard of who.heard) expect(["unlinked", "refused", "ended", "open"]).not.toContain(heard.t);
+            expect(who.closeCode).toBeUndefined();
+        };
+
+        it("is not sent a sign-in: busy, and the device gets in once Orbit is up to date", async () => {
+            orbit.knowsSessions = false;
+            const who = device();
+            const challenge = await who.hello();
+            who.signIn(challenge, session);
+            expect(await who.next("busy")).toEqual({ t: "busy", retryIn: 60 });
+            expect(orbit.of("signin")).toHaveLength(0);
+            forgetsNothing(who);
+            // The board sends the same again after the wait
+            orbit.knowsSessions = true;
+            who.signIn(challenge, session);
+            await who.next("linked");
+        });
+
+        it("is not sent a press", async () => {
+            orbit.knowsSessions = false;
+            const who = await pairing();
+            orbit.pairing = "confirm";
+            await who.next("confirm");
+            who.answer("link", "approval-1", session);
+            await who.next("busy");
+            expect(orbit.of("confirm")).toHaveLength(0);
+            forgetsNothing(who);
+        });
+
+        it("rolled back between two sign-ins, gets no second one", async () => {
+            const who = device();
+            who.signIn(await who.hello(), session);
+            await who.next("linked");
+            orbit.knowsSessions = false;
+            // The device connects again and signs in
+            const connection = device();
+            const challenge = await connection.hello();
+            connection.signIn(challenge, session);
+            await connection.next("busy");
+            expect(orbit.of("signin")).toHaveLength(1);
+            forgetsNothing(connection);
+        });
+
+        it("rolled back between the challenge and the sign-in, its refusal is not believed", async () => {
+            const who = device();
+            const challenge = await who.hello();
+            orbit.knowsSessions = false;
+            who.signIn(challenge, session);
+            expect(await who.next("busy")).toEqual({ t: "busy", retryIn: 60 });
+            forgetsNothing(who);
+        });
+
+        it("rolled back under a waiting device, neither opens it nor unlinks it", async () => {
+            const who = await waiting();
+            orbit.knowsSessions = false;
+            await who.quiet(400);
+            expect(orbit.of("device").length).toBeGreaterThan(1);
+            forgetsNothing(who);
+        });
+
+        it("still serves a device without a session key, as before", async () => {
+            orbit.knowsSessions = false;
+            await linked();
+        });
+    });
+
     it("may only ask once it has signed in", async () => {
         const who = device();
         await who.hello();

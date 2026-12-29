@@ -7,7 +7,7 @@ export interface Seat {
     look: string | null;
 }
 
-export type OrbitAnswer =
+export type OrbitAnswer = { /** Orbit said it knows session keys, as every answer of one that does. */ sessions?: true } & (
     | { kind: "ok"; data: Record<string, unknown> }
     /** The link is over, the key is unknown or the signature is wrong. The one answer that may make a device forget. */
     | { kind: "refused" }
@@ -16,7 +16,8 @@ export type OrbitAnswer =
     /** The firmware is older than Orbit accepts for this device. */
     | { kind: "outdated" }
     /** Anything else: limits, trouble, a wrong setting. Nothing is forgotten. */
-    | { kind: "busy"; retryIn: number };
+    | { kind: "busy"; retryIn: number }
+);
 
 export type Route = "challenge" | "start" | "state" | "confirm" | "signin" | "device" | "request";
 
@@ -42,9 +43,10 @@ export class Orbit {
             });
             const text = await readLimited(response);
             const data = text === null ? null : parseObject(text);
-            if (response.ok) return data ? { kind: "ok", data } : { kind: "busy", retryIn: RETRY_SECONDS };
+            const sessions = data?.sessions === true ? ({ sessions: true } as const) : {};
+            if (response.ok) return data ? { kind: "ok", data, ...sessions } : { kind: "busy", retryIn: RETRY_SECONDS };
             // Orbit's own words as well as the status: a proxy or a login page answering 401 must not unlink anything
-            if (response.status === 401 && data?.error === "Refused") return { kind: "refused" };
+            if (response.status === 401 && data?.error === "Refused") return { kind: "refused", ...sessions };
             if (response.status === 409) return { kind: "stale" };
             if (response.status === 426) return { kind: "outdated" };
             return {

@@ -7,6 +7,10 @@
 // only ask for the OK. `linked` and `waiting` answer a sign-in or the press, and only they tell the device its next
 // secret was taken. What a later poll finds is said as `open` and `locked`, which can cross a sign-in on its way.
 //
+// For a device that sends a session key, only an Orbit that says it knows session keys is believed. One from before this
+// (deployed in the wrong order, or rolled back) would refuse what the device signs and it would forget its link, or
+// would let it in without the OK. Such an answer counts as trouble: nothing is forgotten and nothing is opened.
+//
 // A device forgets its link on `refused` and `unlinked`, so those are sent only for Orbit's own refusal. The token
 // Orbit gives stays here, in memory, and ends with the connection.
 import type { RawData, WebSocket } from "ws";
@@ -85,12 +89,18 @@ interface Waiting extends Session {
     asking: boolean;
 }
 
+/** Seconds before such a device tries again while Orbit does not know session keys. */
+const OLD_ORBIT_RETRY_SECONDS = 60;
 /** How often a device that shows its digits is asked about, in Orbit's seconds. */
 const ASKING_POLL_SECONDS = 5;
 
 export class Connection {
     private publicKey?: string;
     private greeted = false;
+    /** This device sent a session key on this connection. */
+    private hasSessionKey = false;
+    /** What the latest challenge said of Orbit. */
+    private orbitKnowsSessions = false;
     private pairing?: Pairing;
     private linked?: Linked;
     /** Signed in without the owner's OK. Never together with `linked`: what reads `linked` sees only what is open. */
@@ -202,7 +212,21 @@ export class Connection {
     private async ask(route: Route, body: Record<string, unknown>): Promise<OrbitAnswer> {
         const answer = await this.host.orbit.call(route, body);
         if (this.closed) throw new Error("closed");
+        if (route === "challenge") this.orbitKnowsSessions = answer.sessions === true;
+        const acts = answer.kind === "ok" || answer.kind === "refused";
+        if (this.hasSessionKey && acts && !answer.sessions) return { kind: "busy", retryIn: OLD_ORBIT_RETRY_SECONDS };
         return answer;
+    }
+
+    /**
+     * Asked before a session key goes to Orbit. When the latest challenge did not say Orbit knows them, asks for another,
+     * since it may have been brought up to date while the device waited.
+     */
+    private async orbitTakesSessionKeys(): Promise<boolean> {
+        if (!this.orbitKnowsSessions) {
+            await this.ask("challenge", { publicKey: this.publicKey, address: this.address });
+        }
+        return this.orbitKnowsSessions;
     }
 
     private async handle(message: DeviceMessage): Promise<void> {
@@ -383,6 +407,10 @@ export class Connection {
         // Sent again, or across the end of the pairing
         if (!this.pairing) return this.notTaken(deviceCode);
         if (deviceCode !== this.pairing.deviceCode) return this.reject();
+        if (sessionKey !== undefined) {
+            if (!(await this.orbitTakesSessionKeys())) return this.busy(OLD_ORBIT_RETRY_SECONDS);
+            this.hasSessionKey = true;
+        }
         const answer = await this.ask("confirm", {
             deviceCode,
             answer: pressed,
@@ -416,6 +444,10 @@ export class Connection {
 
     private async signIn(message: Extract<DeviceMessage, { t: "signin" }>): Promise<void> {
         const { firmwareVersion, challenge, secret, nextDigest, signature, sessionKey, sessionSignature } = message;
+        if (sessionKey !== undefined) {
+            if (!(await this.orbitTakesSessionKeys())) return this.busy(OLD_ORBIT_RETRY_SECONDS);
+            this.hasSessionKey = true;
+        }
         const answer = await this.ask("signin", {
             publicKey: this.publicKey,
             firmwareVersion,

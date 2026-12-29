@@ -41,6 +41,8 @@ export class FakeOrbit {
     asking = false;
     /** When set, only the sign-ins with this session key are let in, whatever `ok` says. */
     openSessionKey?: string;
+    /** False: an Orbit from before session keys, which checks the old signed lines and knows of no OK. */
+    knowsSessions = true;
     private sessionKeys = new Map<string, unknown>();
     private tokens = new Map<string, number>();
     private challenges = 0;
@@ -80,7 +82,7 @@ export class FakeOrbit {
         this.calls.push({ route, body, authorization: req.headers.authorization });
         const reply = (status: number, data: unknown) => {
             res.writeHead(status, { "Content-Type": "application/json" });
-            res.end(JSON.stringify(data));
+            res.end(JSON.stringify(this.knowsSessions ? { ...(data as object), sessions: true } : data));
         };
         const fault = this.faults.get(route);
         if (fault) {
@@ -121,11 +123,14 @@ export class FakeOrbit {
     }
 
     private isWaiting(sessionKey: unknown): boolean {
+        if (!this.knowsSessions) return false;
         return this.openSessionKey === undefined ? this.ok === "waiting" : sessionKey !== this.openSessionKey;
     }
 
     private act(route: string, body: Record<string, unknown>): [number, unknown] {
         const refused: [number, unknown] = [401, { error: "Refused" }];
+        // Its signature covers a line an old Orbit does not put there
+        if (!this.knowsSessions && body.sessionKey !== undefined) return refused;
         switch (route) {
             case "challenge":
                 return [
