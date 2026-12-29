@@ -4,6 +4,9 @@ import { tick } from "svelte";
 vi.mock("../../../Connection/ConnectionManager", () => ({
     connectionManager: { applications: [], youtubeToolActivated: true },
 }));
+// Room links have their own tests (LinkPreviewRoom); their card reads the game's stores
+vi.mock("../roomLinkOfChat", () => ({ roomLinkOfChat: () => undefined }));
+vi.mock("../RoomLinkCard.svelte", () => ({ default: class {} }));
 vi.mock("../../../Stores/CoWebsiteStore", async () => {
     const { writable } = await import("svelte/store");
     return { coWebsites: writable([]), openedByPersonCoWebsite: <T>(coWebsite: T) => coWebsite };
@@ -45,11 +48,10 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
                 messageActions: { save: text("Save") },
                 artifacts: {
                     kindPage: text("Page"),
-                    badgePage: text("PAGE"),
-                    cardLine: ({ kind, version }: { kind: string; version: number }) =>
-                        `${kind} · Version ${version} · Tap to open`,
-                    linkCardLine: ({ kind, by }: { kind: string; by: string }) => `${kind} · ${by} · Tap to open`,
-                    linkCardLineOpen: ({ kind, by }: { kind: string; by: string }) => `${kind} · ${by} · Open`,
+                    cardVersion: ({ kind, version }: { kind: string; version: number }) =>
+                        `${kind} · Version ${version}`,
+                    cardBy: ({ kind, by }: { kind: string; by: string }) => `${kind} · ${by}`,
+                    cardOpen: text("Open"),
                     by: ({ maker }: { maker: string }) => `By ${maker}`,
                     byPersonWith: ({ person, maker }: { person: string; maker: string }) =>
                         `By ${person} with ${maker}`,
@@ -80,6 +82,14 @@ describe("an artifact's share link pasted in a chat", () => {
     beforeEach(() => {
         forgetLinkedArtifacts();
         vi.restoreAllMocks();
+        // Nothing is on screen here, so no card asks for its picture: the answers below are all the link's own
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                observe() {}
+                disconnect() {}
+            }
+        );
         vi.mocked(fetchWebPreview).mockClear();
         target = document.createElement("div");
         document.body.appendChild(target);
@@ -89,6 +99,7 @@ describe("an artifact's share link pasted in a chat", () => {
         preview?.$destroy();
         preview = undefined;
         target.remove();
+        vi.unstubAllGlobals();
     });
 
     async function show(body: string): Promise<void> {
@@ -122,8 +133,8 @@ describe("an artifact's share link pasted in a chat", () => {
         await show(`Here is the page ${LINK}`);
         const card = target.querySelector<HTMLButtonElement>('[data-testid="artifactCard"]');
         expect(card?.textContent).toContain("Dubai trip, day 3");
-        expect(card?.textContent).toContain("Page · By Sara with Laura · Tap to open");
-        expect(card?.textContent).toContain("PAGE");
+        expect(card?.textContent).toContain("Page · By Sara with Laura");
+        expect(card?.textContent).toContain("Open");
         expect(target.querySelector('[data-testid="webLinkPreview"]')).toBeNull();
         expect(fetchWebPreview).not.toHaveBeenCalled();
 
@@ -134,6 +145,22 @@ describe("an artifact's share link pasted in a chat", () => {
             undefined,
             undefined
         );
+    });
+
+    it("shows what it opened after a tap: a renamed newer version's title, maker and label", async () => {
+        const opened = (version: number, title: string, makerName: string) =>
+            answer(200, { artifact: { id: ID, title, kind: "page", makerName, version }, you: { owner: false } });
+        vi.spyOn(globalThis, "fetch")
+            .mockResolvedValueOnce(opened(4, "Dubai trip, day 3", "Laura"))
+            .mockResolvedValueOnce(opened(5, "Dubai trip, days 3 and 4", "Omar"));
+        await show(`Here is the page ${LINK}`);
+        const card = target.querySelector<HTMLButtonElement>('[data-testid="artifactCard"]');
+
+        card?.click();
+        await vi.waitFor(() => expect(card?.textContent).toContain("Dubai trip, days 3 and 4"));
+        expect(card?.textContent).toContain("By Omar");
+        expect(card?.textContent).not.toContain("Laura");
+        expect(card?.getAttribute("aria-label")).toBe("Open Dubai trip, days 3 and 4");
     });
 
     it("stays a plain link when the person may not open it, showing nothing about the artifact", async () => {
