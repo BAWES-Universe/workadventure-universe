@@ -152,3 +152,20 @@ export const STALE_CONSENT_NOTE =
     'This request is old, and NOTHING was started. A fixed line under your reply already asks whether they still want it: do not ask it again and do not reword it. Do not call use_computer again in this turn. If they say yes, call use_computer with the same task as an ordinary new job, without try_again.';
 export const startRefusalSaid = (line: string, kind: 'retired' | 'stale_consent'): string =>
     `${kind === 'retired' ? 'This request already started a job earlier' : 'This request is old'}, and NOTHING was started. Say this to them in their language, in these words, and nothing more about it: "${line}" Do not call use_computer again in this turn. ${kind === 'retired' ? 'If they then ask for it again, call use_computer as an ordinary new job, without try_again.' : 'If they say yes, call use_computer with the same task as an ordinary new job, without try_again.'}`;
+
+/**
+ * "Start a new job?" (Khalid's yes, 17 Dec, mock `/mnt/project-files/mock-new-job-ask-17-dec/`): while a job of theirs exists and their words are no clear order for a new one, nothing is lined up or paid
+ * until they tap "Start a new job" on the card or type a yes. The line above the card, for a job that is still running, in the language they wrote in. Without a running job the existing offer line is used.
+ */
+export const stillRunningLine = (quoted: string, arabic: boolean): string => (arabic ? `\u00ab${quoted.replace(/^\u201c|\u201d$/g, '')}\u00bb \u0644\u0627 \u064a\u0632\u0627\u0644 \u064a\u0639\u0645\u0644.` : `${quoted} is still running.`);
+
+/** Said to the model when the question was asked by a fixed line and a card: nothing was started, nothing is lined up. */
+export const NEW_JOB_ASK_NOTE =
+    'NOTHING was started and nothing is lined up. A fixed line and a card under your reply already ask them whether to start it as a new job: do not say it again and do not reword it. Do not call use_computer again for it in this turn.';
+
+/** Said to the model when only the card asks (an ended job is on record, no job is running): the person is told in one sentence that nothing started, and the question is not asked again in words. */
+export const NEW_JOB_CARD_NOTE =
+    'NOTHING was started and nothing is lined up. A card under your reply asks them whether to start it as a new job. Say in one short sentence, in their language, that nothing has started yet, and answer anything else they asked. Do not ask the question in words and do not call use_computer again for it in this turn.';
+
+export const newJobAskSaid = (line: string): string =>
+    `NOTHING was started and nothing is lined up. Say this to them in their language, in these words, and nothing more about it: "${line}" A card under your reply asks whether to start it as a new job. Do not call use_computer again for it in this turn.`;
