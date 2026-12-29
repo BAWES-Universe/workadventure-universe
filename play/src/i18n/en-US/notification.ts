@@ -133,7 +133,7 @@ const notification: BaseTranslation = {
             blockedBody: "Universe can't send notifications here until you allow them:",
             failed: "Notifications couldn't be turned on here. Try again in a moment.",
             directMessages: "Direct messages",
-            directMessagesHint: "From people, and bot replies to you",
+            directMessagesHint: "From people, and Brick replies to you",
             friendRequests: "Friend requests",
             friendRequestsHint: "And when someone accepts yours",
             memberships: "Memberships",

@@ -115,8 +115,21 @@
     outline: 2px solid #d7c9ff;
     outline-offset: -2px;
 }
+.saved-gallery[tabindex="-1"]:focus,
+.saved-gallery [tabindex="-1"]:focus {
+    outline: none;
+}
 .saved-gallery [role="alert"] {
     color: #ffc5cb;
+}
+.saved-gallery .address {
+    flex: 1 1 100%;
+    min-width: 0;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: #0f0c19;
+    font-size: 12px;
+    user-select: all;
 }
 .saved-gallery .box {
     padding: 12px;

@@ -43,6 +43,7 @@ const savedGallery: typeof en = {
     confirmDelete: "Vols suprimir aquesta col·lecció? Els originals es queden on són.",
     copy: "Comparteix",
     copied: "Adreça copiada",
+    copyFailed: "No s'ha pogut copiar. Copia l'enllaç des d'aquí:",
     byTeam: "De l’equip d’Universe",
     maker: "Pàgina de creador",
     yourPage: "La teva pàgina de creador",

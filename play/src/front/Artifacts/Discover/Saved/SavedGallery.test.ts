@@ -9,6 +9,7 @@ import { starChanged } from "../model";
 import SavedTabs from "./SavedTabs.svelte";
 import MakerVisit from "./MakerVisit.svelte";
 import ListedCard from "./ListedCard.svelte";
+import { requestedMaker } from "./navigation";
 import {
     asCard,
     copyPublicAddress,
@@ -309,6 +310,136 @@ describe("Saving in Discover", () => {
         expect(fixture.share).toHaveBeenCalledWith("https://orbit.example/collections/arcade");
         expect(called("get")).toHaveLength(2);
     });
+    it("starts the copy inside the tap, and hands it the address once Orbit has answered", async () => {
+        // Safari refuses a copy that starts after a request, so what counts is that it was asked for by then
+        const written: Promise<Blob>[] = [];
+        const write = vi.fn(async ([item]: { data: Record<string, Promise<Blob>> }[]) => {
+            written.push(item.data["text/plain"]);
+            await item.data["text/plain"];
+        });
+        vi.stubGlobal(
+            "ClipboardItem",
+            class {
+                constructor(public data: Record<string, Promise<Blob>>) {}
+            }
+        );
+        Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: { write, writeText: fixture.share },
+        });
+        mount();
+        await click("curatedCollection");
+        await shown(w.byTeam);
+        const asked = called("get").length;
+        required(w.copy).click();
+        expect(write).toHaveBeenCalledOnce();
+        expect(called("get")).toHaveLength(asked);
+        await shown(w.copied);
+        const reader = new FileReader();
+        reader.readAsText(await written[0]);
+        await vi.waitFor(() => expect(reader.result).toBe("https://orbit.example/collections/arcade"));
+        expect(fixture.share).not.toHaveBeenCalled();
+        expect(lookup(w.copy)).toBeUndefined();
+        expect(document.querySelector('[data-testid="savedAddress"]')).toBeNull();
+    });
+    it("shows the address to copy by hand when the browser refuses", async () => {
+        fixture.share.mockRejectedValue(new DOMException("Refused", "NotAllowedError"));
+        mount();
+        await click("curatedCollection");
+        await click(w.copy);
+        await shown(w.copyFailed);
+        expect(document.querySelector('[data-testid="savedAddress"]')?.textContent).toBe(
+            "https://orbit.example/collections/arcade"
+        );
+        expect(document.body.textContent).not.toContain(w.failed);
+        expect(required(w.copy).disabled).toBe(false);
+    });
+    it("shows no address when the collection is not public any more", async () => {
+        mount();
+        await click("curatedCollection");
+        await shown(w.byTeam);
+        refusals.get = "refused";
+        await click(w.copy);
+        await shown(w.failed);
+        expect(document.querySelector('[data-testid="savedAddress"]')).toBeNull();
+        expect(fixture.share).not.toHaveBeenCalled();
+    });
+    it("keeps Escape in the picker, away from the window behind it", async () => {
+        mount();
+        await click("discoverMenu");
+        await click("collectionAdd");
+        await shown(w.privateNote);
+        const behind = vi.fn();
+        window.addEventListener("keydown", behind);
+        try {
+            const press = (key: string) =>
+                document
+                    .querySelector("dialog button")
+                    ?.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+            press("Escape");
+            expect(behind).not.toHaveBeenCalled();
+            press("Tab");
+            expect(behind).toHaveBeenCalledOnce();
+        } finally {
+            window.removeEventListener("keydown", behind);
+        }
+        document.querySelector("dialog")?.dispatchEvent(new Event("cancel", { cancelable: true }));
+        await tick();
+        expect(document.querySelector("dialog")).toBeNull();
+    });
+    it("takes the keyboard along into a page, and back to the list it came from", async () => {
+        mountYours();
+        await shown(w.yourCollections);
+        required("myCollections").focus();
+        await click("myCollections");
+        await vi.waitFor(() => expect(document.activeElement).toBe(required("savedBack")));
+        await click("savedBack");
+        await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(".saved-gallery")));
+    });
+    it("leaves the keyboard where it is when a maker page is asked for from outside", async () => {
+        const outside = document.body.appendChild(document.createElement("button"));
+        mountYours();
+        await shown(w.yourCollections);
+        outside.focus();
+        requestedMaker.set("sara");
+        await shown(maker.bio);
+        expect(document.activeElement).toBe(outside);
+        outside.blur();
+        requestedMaker.set("sara");
+        await tick();
+        await tick();
+        expect(document.activeElement).toBe(document.body);
+    });
+    it("keeps the keyboard on the item that was moved, and near one that was removed", async () => {
+        mountYours();
+        await click("myCollections");
+        await shown("Game night");
+        document.querySelector<HTMLButtonElement>("button.row")?.click();
+        await shown(template.title);
+        const row = (title: string) => {
+            const found = Array.from(document.querySelectorAll("article.box")).find((node) =>
+                node.textContent?.includes(title)
+            );
+            if (!found) throw new Error("Missing row " + title);
+            return found;
+        };
+        const button = (title: string, index: number) =>
+            row(title).querySelectorAll<HTMLButtonElement>(".buttons button")[index];
+        const [up, down, remove] = [0, 1, 2];
+        button(page.title, down).focus();
+        button(page.title, down).click();
+        // It is the last one now, so Down is off and Up is next to it
+        await vi.waitFor(() => expect(button(page.title, down).disabled).toBe(true));
+        await vi.waitFor(() => expect(document.activeElement).toBe(button(page.title, up)));
+        button(page.title, remove).focus();
+        button(page.title, remove).click();
+        await vi.waitFor(() => expect(document.querySelectorAll("article.box")).toHaveLength(1));
+        await vi.waitFor(() => expect(document.activeElement).toBe(button(template.title, remove)));
+        button(template.title, remove).click();
+        await vi.waitFor(() => expect(document.querySelectorAll("article.box")).toHaveLength(0));
+        await vi.waitFor(() => expect(document.activeElement?.contains(required(w.delete))).toBe(true));
+        expect(document.activeElement).not.toBe(document.body);
+    });
     it("creates from a card and adds only the selected subject and version", async () => {
         mount();
         await click("discoverMenu");
@@ -525,7 +656,11 @@ describe("Saving in Discover", () => {
         }
         await shown(words);
     });
-    it("a second replacement needs a fresh review, and access loss hides the acceptance action", async () => {
+    it.each([
+        ["version", { version: 4 }],
+        ["listing", { listingId: "listed-again" }],
+        ["epoch", { epoch: 2 }],
+    ])("a second replacement needs a fresh review (%s), and access loss hides acceptance", async (_, second) => {
         current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
         const gallery = mountYours();
         await click("myCollections");
@@ -535,7 +670,7 @@ describe("Saving in Discover", () => {
         await shown(w.accept);
         gallery.$set({ visible: false });
         await tick();
-        current = { ...current, entries: [{ ...page, reviewReplacement: true, version: 4 }] };
+        current = { ...current, entries: [{ ...page, reviewReplacement: true, ...second }] };
         gallery.$set({ visible: true });
         await shown(w.replacement);
         expect(lookup(w.accept)).toBeUndefined();
@@ -619,6 +754,22 @@ describe("Maker visibility", () => {
         await click(w.optOut);
         await shown(w.optIn);
         expect(called("disable")).toHaveLength(1);
+    });
+    it("lets the browser check a handle by the rule that is shown", async () => {
+        mountYours();
+        await click("myMakerPage");
+        await shown(w.handleRule);
+        const field = document.querySelector("input");
+        const accepted = (value: string) => {
+            if (!field) throw new Error("Missing handle");
+            field.value = value;
+            return field.checkValidity();
+        };
+        // Spaces around it are taken off when it is saved
+        expect(["sara", "Sara-2", "a-b-c", " sara "].map(accepted)).toEqual([true, true, true, true]);
+        expect(["sara_2", "-sara", "sara-", "a--b", "sara k", "سارة"].map(accepted)).toEqual(Array(6).fill(false));
+        // A browser reads the pattern in this mode, and ignores the whole check when it is not valid in it
+        expect(() => new RegExp(field?.pattern ?? "(", "v")).not.toThrow();
     });
     it("reads by visit UUID, reuses the public pin and opens the same artifact window", async () => {
         const close = vi.fn();

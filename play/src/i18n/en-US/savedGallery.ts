@@ -42,6 +42,7 @@ const savedGallery = {
     confirmDelete: "Delete this collection? The originals stay where they are.",
     copy: "Share",
     copied: "Address copied",
+    copyFailed: "Could not copy it. Copy the link from here:",
     byTeam: "By the Universe team",
     maker: "Maker page",
     yourPage: "Your maker page",
