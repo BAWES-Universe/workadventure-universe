@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { CHANGE_MYSELF_TOOL, readsOutside, runSelfTool, selfToolDefinition, type SelfToolContext } from '../ai/BrickSelf';
 import type { BrickNote } from '../ai/BrickTools';
+import { runAnswerTool } from '../ai/AnswerTools';
 
 const context = (change = vi.fn(), over: Partial<SelfToolContext> = {}) => {
     const notes: BrickNote[] = [];
@@ -91,5 +92,14 @@ describe('change_myself', () => {
             await runSelfTool({ new_personality: 'x' }, ctx);
             expect(notes).toEqual([{ kind: 'changed', personality: { long: true } }]);
         }
+    });
+});
+
+describe('how much it says, under the same rule', () => {
+    it('is not changed in a reply that read something from outside the chat', async () => {
+        const changeAnswerLength = vi.fn();
+        const result = await runAnswerTool({ length: 'short' }, { admin: { changeAnswerLength }, botId: 'b1', userId: 'u1', notes: [], readOutside: true });
+        expect(changeAnswerLength).not.toHaveBeenCalled();
+        expect(result.error).toContain('outside this chat');
     });
 });

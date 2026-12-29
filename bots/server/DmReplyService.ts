@@ -263,6 +263,17 @@ const RESTING_PROMPT =
 /** Chats whose last files are remembered for telling a message tried again from a new one. */
 const MAX_LAST_FILES = 500;
 
+/**
+ * Whether the bot posted on its own (keepPosted: a reminder, a goal's or a watch's news) between their last message and this one.
+ * Those words can come from a page or an App, so "ok, do that" right after them changes nothing about the Brick. Only a posted
+ * line has an event id on the bot's side.
+ */
+function postedSinceTheyWrote(history: readonly { sender: string; eventId?: string }[] | undefined): boolean {
+    const lines = history ?? [];
+    for (let i = lines.length - 2; i >= 0 && lines[i].sender !== 'person'; i--) if (lines[i].eventId) return true;
+    return false;
+}
+
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
     /** Per chat, the words that wait behind the answer in progress, to be answered together once it is done. */
@@ -808,7 +819,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
             // Words from outside that are already in this turn (a file, a picture, a forwarded message, a line the system wrote): the Brick does not change itself over them
-            turnMemory.outsideRead = attachments.some((file) => file.url !== hooks.spokenUrl) || withoutForwardedMaterial(text) !== text || !!hooks.note || hooks.namesFile === true;
+            turnMemory.outsideRead = attachments.some((file) => file.url !== hooks.spokenUrl) || withoutForwardedMaterial(text) !== text || !!hooks.note || hooks.namesFile === true || postedSinceTheyWrote(turnMemory.conversationHistory);
             turnMemory.answersSaved = hooks.answersSaved;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
