@@ -427,6 +427,16 @@ export class AnthropicProvider implements AIProvider {
         let completionTokens = 0;
         let cacheReadTokens = 0;
         let cacheWriteTokens = 0;
+        let freshTokens = 0;
+        // Each input figure is kept as it last arrived and the total summed from them: a later event may repeat only some
+        const takeInput = (usage: ClaudeUsage | undefined): void => {
+            if (typeof usage?.input_tokens === 'number') freshTokens = usage.input_tokens;
+            const cache = cacheTokensOf(usage);
+            cacheReadTokens = cache.read ?? cacheReadTokens;
+            cacheWriteTokens = cache.write ?? cacheWriteTokens;
+            promptTokens = freshTokens + cacheReadTokens + cacheWriteTokens;
+            if (promptTokens > 0) config.onUsageSoFar?.({ promptTokens, cachedPromptTokens: cacheReadTokens, cacheWriteTokens });
+        };
         let streamEnded = false;
         let stopReason: string | undefined;
         let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -480,15 +490,9 @@ export class AnthropicProvider implements AIProvider {
                     }
 
                     switch (event.type) {
-                        case 'message_start': {
-                            const prompt = promptTokensOf(event.message?.usage);
-                            if (prompt !== undefined) promptTokens = prompt;
-                            const cache = cacheTokensOf(event.message?.usage);
-                            cacheReadTokens = cache.read ?? cacheReadTokens;
-                            cacheWriteTokens = cache.write ?? cacheWriteTokens;
-                            if (prompt !== undefined) config.onUsageSoFar?.({ promptTokens, cachedPromptTokens: cacheReadTokens, cacheWriteTokens });
+                        case 'message_start':
+                            takeInput(event.message?.usage);
                             break;
-                        }
                         case 'content_block_start': {
                             const block: ClaudeContentBlock | undefined = event.content_block;
                             if (block?.type === 'tool_use') {
@@ -528,11 +532,7 @@ export class AnthropicProvider implements AIProvider {
                         }
                         case 'message_delta': {
                             if (event.delta?.stop_reason) stopReason = event.delta.stop_reason;
-                            const prompt = promptTokensOf(event.usage);
-                            if (prompt !== undefined) promptTokens = prompt;
-                            const cache = cacheTokensOf(event.usage);
-                            cacheReadTokens = cache.read ?? cacheReadTokens;
-                            cacheWriteTokens = cache.write ?? cacheWriteTokens;
+                            takeInput(event.usage);
                             if (typeof event.usage?.output_tokens === 'number') completionTokens = event.usage.output_tokens;
                             break;
                         }
