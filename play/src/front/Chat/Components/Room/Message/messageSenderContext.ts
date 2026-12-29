@@ -7,4 +7,6 @@ export interface MessageSenderInfo {
     /** The message the part belongs to, and when it was sent: a voice note remembers it was played by them. */
     messageId?: string;
     sentAt?: Date;
+    /** A Brick's message in a direct chat: nothing in it asks an outside site for anything on its own (reply cards, F9). */
+    brickDirect?: boolean;
 }
