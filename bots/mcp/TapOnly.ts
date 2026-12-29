@@ -136,7 +136,7 @@ export const SPOKEN_APPS = set(
     'GMAIL OUTLOOK OUTLOOKCALENDAR MICROSOFTOUTLOOK MICROSOFTOUTLOOKCALENDAR SLACK SLACKBOT WHATSAPP WHATSAPPBUSINESS TELEGRAM ' +
         'DISCORD DISCORDBOT TEAMS MSTEAMS MICROSOFTTEAMS GOOGLECHAT GOOGLEMEET MEET ZOOM ' +
         'LINKEDIN X TWITTER XTWITTER TWITTERX FACEBOOK INSTAGRAM REDDIT YOUTUBE TIKTOK THREADS MASTODON BLUESKY PINTEREST ' +
-        'GOOGLECALENDAR APPLECALENDAR ICLOUDCALENDAR GOOGLEDRIVE ONEDRIVE DROPBOX GOOGLEDOCS GOOGLESHEETS GOOGLESLIDES EXCEL ' +
+        'GOOGLECALENDAR APPLECALENDAR ICLOUDCALENDAR GOOGLEDRIVE ONEDRIVE DROPBOX GOOGLEDOCS GOOGLESHEETS GOOGLESLIDES EXCEL MICROSOFTEXCEL ' +
         'NOTION AIRTABLE GOOGLEKEEP EVERNOTE LINEAR JIRA GITHUB GITLAB BITBUCKET ASANA TRELLO TODOIST GOOGLETASKS TICKTICK CLICKUP'
 );
 /** An App's name as these lists write it: "Google Calendar", "google_calendar" and "googlecalendar" are one. */
@@ -252,7 +252,8 @@ function oneCall(call: HeldCall): TapKind | null {
     if (tooBigToRead(args)) return 'confirm';
     if (call.destructive) return 'delete';
     const words = [...wordsOf(name), ...wordsOf(title)];
-    if (takesAway(name, args, title)) {
+    // Notion's "archive" is its bin, also where only the App's name says it is Notion
+    if (takesAway(slugOf(app) === 'NOTION' ? `NOTION_${name}` : name, args, title)) {
         const cancels = words.some((word) => word === 'CANCEL' || word === 'CANCELS') || cancelsByInputs(name, args);
         return cancels && !words.some((word) => DELETING.has(word)) && ordersIn(name, args, app) !== 'delete' ? 'confirm' : 'delete';
     }
@@ -313,6 +314,8 @@ function asksUnwatched(step: HeldCall): boolean {
     if (changesOneEvent(step)) return false;
     if (step.destructive) return true;
     if (lookUp) return false;
+    // Sending in a cart or an order orders it, whatever the App is called
+    if (words.some((word) => word === 'SUBMIT' || word === 'CONFIRM' || word === 'PLACE') && words.some((word) => word === 'CART' || word === 'BASKET' || word === 'ORDER')) return true;
     const kind = tapKind(step);
     if (kind === 'pay' || kind === 'delete') return true;
     // Any cancel asks, unless what it cancels is known to be had back

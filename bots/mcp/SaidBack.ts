@@ -502,11 +502,15 @@ const isMoneyName = (written: string): boolean => {
     return has(words, PLAIN_MONEY) && !NOT_AN_AMOUNT_NAME.has(words[words.length - 1]);
 };
 
+const COSTS_WHEN_SET = /paid|boost|sponsored|seats|starcount/;
+
 /** Whether any input, however deep, is named as money. */
 export const namesMoney = (args: unknown): boolean =>
     inputsOf(args).some(([key, value, written]) => {
         if (saysNothing(value) || saysNo(value)) return false;
         if (MONEY_INPUTS.has(key) || MONEY_NAMED.test(key)) return true;
+        // Something that costs by being switched on or counted: a paid send, a boost, seats, stars
+        if (COSTS_WHEN_SET.test(key) && (value === true || (isANumber(value) && Number(value) !== 0))) return true;
         if (!isMoneyName(written)) return false;
         const words = wordsOf(written);
         if (value === true) return MONEY_DONE.has(words[0]) || MONEY_DONE.has(words[words.length - 1]);
@@ -547,7 +551,10 @@ const NOT_MONEY_UNIT = /^(°?[cfk]|celsius|fahrenheit|percent|%|kg|g|lbs?|pounds
 const isANumber = (value: unknown): boolean => typeof value === 'number' || (typeof value === 'string' && /^\s*\p{Nd}+([.,٫٬]\p{Nd}+)*\s*$/u.test(value));
 
 /** A name beside which "150 pounds" or "PHP 8" is money. */
-const moneyLike = (key: string): boolean => MONEY_INPUTS.has(key) || MONEY_NAMED.test(key) || /pay|money|gift|deposit|charge|cash|fund|donat|refund|salary|rent|balance|budget/.test(key);
+const moneyLike = (key: string): boolean =>
+    MONEY_INPUTS.has(key) || MONEY_NAMED.test(key) || /pay|money|gift|deposit|charge|cash|fund|donat|refund|salary|rent|balance|budget|topup|transfer|tip|send|value|total|sum/.test(key);
+/** Names beside which "150 pounds", "PHP 8" or "CAD" is a weight, a language, a drawing or a place. Elsewhere it may be money. */
+const NOT_ABOUT_MONEY = /weight|mass|height|lang|version|type|format|runtime|framework|stack|location|venue|place|address|where|gym|draw|design|file/;
 
 /**
  * A short value that reads as an amount of money ("50 KWD", "$5"). A longer one is a sentence, which only mentions it. `key`:
@@ -559,7 +566,7 @@ const readsAsMoney = (value: unknown, key = ''): boolean => {
     if (text.length > 40 || text.split(/\s+/).length > 5) return false;
     // "SAR-12" is an issue where the name says so
     if (NAMES_A_REFERENCE.test(key) && /^[A-Za-z]+-\d+$/.test(text)) return false;
-    return AN_AMOUNT_WITH_A_CURRENCY.test(text) || CAPITALS_ONLY_AMOUNT.test(text) || (moneyLike(key) && A_SOFT_AMOUNT.test(text));
+    return AN_AMOUNT_WITH_A_CURRENCY.test(text) || CAPITALS_ONLY_AMOUNT.test(text) || (A_SOFT_AMOUNT.test(text) && (moneyLike(key) || !NOT_ABOUT_MONEY.test(key)));
 };
 
 /** Whether these inputs, or any inside them, give money under a name that says nothing of it. */
@@ -587,7 +594,7 @@ function moneyInside(value: unknown, key = '', depth = 0): boolean {
             const code = inner.trim();
             // A unit that is a currency, or a currency's code beside a number
             const isUnit = /^(unit|units|ccy|curr)$/.test(name);
-            if (isUnit && (A_CODE_IN_ANY_CASE.test(code) || readsAsMoney(`1 ${code}`))) return true;
+            if (isUnit && (A_CODE_IN_ANY_CASE.test(code) || (!A_SOFT_CODE.test(code) && readsAsMoney(`1 ${code}`)))) return true;
             const money = /code|currency|iso/.test(name);
             if (beside && !(A_SOFT_CODE.test(code) && !money && !isUnit && !moneyLike(name)) && (ONLY_A_CODE.test(code) || (money && A_CODE_IN_ANY_CASE.test(code)))) return true;
         }

@@ -1959,7 +1959,9 @@ export class ProximityChatRoom implements ChatRoom {
                 });
             });
         }
-        this.joinSpaceAbortController = new AbortController();
+        // Kept for this join: leaveSpace() drops the field, and a join it aborted must still read as aborted
+        const joinAbort = new AbortController();
+        this.joinSpaceAbortController = joinAbort;
         this._spaceGeneration++;
         // A stay that ended without leaveSpace() (left through the space registry) leaves no GitHub card behind for the new one
         this.dropGitHubAccessCards();
@@ -2389,7 +2391,7 @@ export class ProximityChatRoom implements ChatRoom {
                 this.usersUnsubscriber?.();
                 this._participants.set([]);
                 // Gave up on a bubble that is still there: who is in it is not known until it is left
-                if (attempt === this.joinAttempt && !this.joinSpaceAbortController?.signal.aborted) {
+                if (attempt === this.joinAttempt && !joinAbort.signal.aborted) {
                     this._joiningSpace.set(true);
                 }
                 this._spaceKind.set("none");
