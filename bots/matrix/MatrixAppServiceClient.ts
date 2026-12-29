@@ -275,6 +275,35 @@ export class MatrixAppServiceClient {
         return found.slice(0, limit).reverse();
     }
 
+    /** A room this user makes and runs: the team chat of a shared Brick (TeamRooms). Answers its id. */
+    async createRoom(userId: string, body: Record<string, unknown>): Promise<string> {
+        const response = await this.http.post('/_matrix/client/v3/createRoom', body, { params: { user_id: userId } });
+        const roomId = response.data?.room_id;
+        if (typeof roomId !== 'string' || !roomId) throw new Error('Matrix made a room without saying which');
+        return roomId;
+    }
+
+    async invite(userId: string, roomId: string, invitee: string): Promise<void> {
+        await this.http.post(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/invite`, { user_id: invitee }, { params: { user_id: userId } });
+    }
+
+    /** Takes someone out of a room, or withdraws their invitation. */
+    async kick(userId: string, roomId: string, target: string, reason: string): Promise<void> {
+        await this.http.post(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/kick`, { user_id: target, reason }, { params: { user_id: userId } });
+    }
+
+    /** Everyone the room has a word about, with how they stand and who set it. Null when this user is not in the room (or it is gone). */
+    async getMemberships(userId: string, roomId: string): Promise<{ userId: string; membership: string; sender: string }[] | null> {
+        const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/members`, { params: { user_id: userId }, validateStatus: () => true });
+        if (response.status === 403 || response.status === 404) return null;
+        if (response.status !== 200 || !Array.isArray(response.data?.chunk)) throw new Error(`Matrix members of ${roomId}: ${response.status} ${response.data?.errcode ?? ''}`);
+        return (response.data.chunk as { state_key?: unknown; sender?: unknown; content?: { membership?: unknown } }[]).flatMap((event) =>
+            typeof event.state_key === 'string' && typeof event.content?.membership === 'string'
+                ? [{ userId: event.state_key, membership: event.content.membership, sender: typeof event.sender === 'string' ? event.sender : '' }]
+                : []
+        );
+    }
+
     /** Upload bytes to the homeserver's media repository and return the mxc:// URI. */
     async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string, signal?: AbortSignal): Promise<string> {
         const response = await this.http.post('/_matrix/media/v3/upload', data, {

@@ -40,6 +40,8 @@ import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
 import type { AnswersNote } from '../ai/AnswerTools';
 import { ANSWERS_FIELD, ANSWERS_UNDO_EVENT, ANSWERS_VERSION, answersTitle, parseAnswersCard, parseAnswersUndo, type AnswersCard, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
+import { TeamRooms, type TeamOpen, type TeamRoomsOrbit } from './TeamRooms';
+import { TeamChat, type TeamAnswer, type TeamAsk } from './TeamChat';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import { hideSecretsInContent } from '../server/hideSecretsInChat';
@@ -258,6 +260,8 @@ function answersCardOf(note: AnswersNote): AnswersCard {
 }
 
 export interface MatrixDmBridgeDeps {
+    /** The team chats of shared Bricks (TeamChat.ts): the room of each is kept in Orbit, and `reply` answers in it. */
+    team?: { orbit: TeamRoomsOrbit; reply(botId: string, ask: TeamAsk): Promise<TeamAnswer | null> };
     /** "Undo" on the card of a change to how much the Brick says (Orbit saves it): `changed` when it was changed again since. */
     undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'>;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
@@ -857,6 +861,83 @@ export class MatrixDmBridge implements MatrixEventHandler {
     ) {
         const draw = deps.wokaPicture;
         this.avatars = draw ? new BotWokaAvatar(client, (botConfig) => draw(botConfig)) : undefined;
+        if (deps.team) this.buildTeamChat(deps.team);
+    }
+
+    private teamRooms: TeamRooms | undefined;
+    private teamChat: TeamChat | undefined;
+
+    /** The team chats of shared Bricks, speaking through this bridge's own guards: nothing goes out as a Brick being purged. */
+    private buildTeamChat(team: NonNullable<MatrixDmBridgeDeps['team']>): void {
+        const rooms = new TeamRooms({
+            orbit: team.orbit,
+            client: this.client,
+            botUserId: (botId) => this.botUserId(botId),
+            ensureAccount: async (botId) => {
+                const config = await this.deps.getBotConfig(botId);
+                if (config) await this.ensureBotAccount(botId, config);
+            },
+            silenced: (botId) => this.saysNothing(botId),
+        });
+        this.teamRooms = rooms;
+        this.teamChat = new TeamChat(rooms, {
+            botUserId: (botId) => this.botUserId(botId),
+            isBot: (userId) => !!botIdFromMatrixId(this.config.domain, userId),
+            send: (botId, roomId, content) => this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content)),
+            typing: (botId, roomId, on) => this.client.setTyping(this.botUserId(botId), roomId, on).then(() => undefined, () => undefined),
+            getBotConfig: (botId) => this.deps.getBotConfig(botId),
+            sendNote: (botId, roomId, state, language, config) => this.sendNoteNowAndThen(botId, roomId, state, language, config),
+            history: (botId, roomId, limit) => this.client.getRecentMessages(this.botUserId(botId), roomId, limit, { types: ['m.room.message'] }),
+            read: (botId, content) => this.readMessage(this.botUserId(botId), content),
+            hear: async (botId, event, note, sender) => {
+                const heard = await this.hearNote(this.botUserId(botId), botId, event, note, sender);
+                if (heard === 'unheard') return null;
+                // Words heard in a note are screened like typed ones: never shown to the model
+                if (heard === HEARD_A_KEY) {
+                    await this.say(botId, () => this.client.sendText(this.botUserId(botId), event.room_id, keyInChatReply('en')));
+                    return null;
+                }
+                return heard;
+            },
+            reply: (botId, ask) => team.reply(botId, ask),
+        });
+    }
+
+    /** A message in a room that is no chat with a Brick: answered when it is a shared Brick's team chat. */
+    private async onTeamMessage(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
+        const botId = await this.teamChat?.botFor(event.room_id);
+        if (!botId || this.purgedBots.has(botId)) return;
+        try {
+            await this.teamChat!.onMessage(botId, event, hooks);
+        } catch (error: any) {
+            if (error instanceof PaidFenceError) throw error;
+            console.error(`[MatrixDmBridge] Bot ${botId} could not handle a team message in ${event.room_id}:`, error?.message ?? error);
+        }
+    }
+
+    /** The signed-in person opens the team chat of a Brick they are in (the server has checked who they are). */
+    openTeamChat(botId: string, userUuid: string): Promise<TeamOpen> {
+        if (!this.teamRooms) return Promise.resolve({ refused: 'not_found' });
+        return this.teamRooms.open(botId, userUuid);
+    }
+
+    /** The people of a Brick changed: its team chat is matched to them now rather than at the next sweep. */
+    async syncTeamChat(botId: string): Promise<void> {
+        await this.teamRooms?.look(botId);
+    }
+
+    /** Whether this person is in this Brick and it has a team chat. */
+    async hasTeamChat(botId: string, userUuid: string): Promise<boolean> {
+        const roster = await this.deps.team?.orbit.teamRoom(botId);
+        return !!roster?.roomId && roster.shared && roster.people.some((person) => person.uuid === userUuid);
+    }
+
+    readTeamChat(botId: string, userUuid: string): ReturnType<TeamChat['read']> {
+        return this.teamChat ? this.teamChat.read(botId, userUuid) : Promise.resolve(null);
+    }
+
+    shareWithTeam(botId: string, userUuid: string, words: string): ReturnType<TeamChat['share']> {
+        return this.teamChat ? this.teamChat.share(botId, userUuid, words) : Promise.resolve('no_team' as const);
     }
 
     /** Keeps each bot's chat picture its Woka, for chat apps outside the game (Element). */
@@ -874,6 +955,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** Start checking, every few minutes, whether bots with waiting messages are back. Nothing runs for other bots. */
     start(): void {
+        this.teamRooms?.start();
         if (this.waitingTimer) return;
         this.waitingTimer = setInterval(() => void this.checkWaiting(), WAITING_CHECK_MS);
         this.waitingTimer.unref?.();
@@ -885,6 +967,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     async stop(timeoutMs = 0): Promise<boolean> {
         this.stopping = true;
+        this.teamRooms?.stop();
         for (const wake of [...this.lookupWakers]) wake();
         clearInterval(this.waitingTimer);
         this.waitingTimer = undefined;
@@ -2732,7 +2815,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             this.keepUnplaced(event);
             return;
         }
-        if (!botId) return;
+        if (!botId) {
+            // Not a chat with a Brick: it may be a shared Brick's team chat. A message that waited for a resting Brick is only ever from a direct chat
+            if (!catchUp && this.teamChat) await this.onTeamMessage(event, hooks);
+            return;
+        }
         // A Brick whose chats are being purged answers nothing and writes nothing more
         if (this.purgedBots.has(botId)) return;
         // A send of several files still parked in this chat is answered first when the person writes something else: never after a newer message
