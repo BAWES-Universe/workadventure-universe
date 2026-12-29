@@ -8,7 +8,7 @@
     "typecheck": "tsc -p tsconfig-build.json --noEmit",
     "dev": "tsx watch --inspect=0.0.0.0:9229 ./server.ts",
     "start": "tsx ./server.ts",
-    "profile": "tsc && node --prof ./dist/server.js",
+    "profile": "tsc && node --prof ./dist/uploader/server.js",
     "test": "jest --forceExit --detectOpenHandles",
     "startTestServer": "tsx tests/testServer.ts",
     "lint": "eslint src/ . --ext .ts",

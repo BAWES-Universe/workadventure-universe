@@ -75,6 +75,7 @@
                             : mayLine($LL, one.app.name, one.brick.settings, one.brick.enabled)}
                         warn={one.app.reconnectRequired}
                         icon={appIcon(one.app.name)}
+                        logo={one.app.logo}
                         onTap={() => open(one)}
                         testId="brickAppRow"
                     />

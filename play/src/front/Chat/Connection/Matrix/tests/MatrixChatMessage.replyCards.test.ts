@@ -126,6 +126,20 @@ describe("MatrixChatMessage replyCards", () => {
         ).toBeUndefined();
     });
 
+    it("lets a preview come only from the words around the cards, drawn or not", () => {
+        setEnv();
+        for (const [sender, direct] of [
+            [BRICK, true],
+            [BRICK, false],
+            [ALICE, true],
+        ] as const) {
+            const message = new MatrixChatMessage(fakeEvent(sender), room, false, direct);
+            expect(message.wordsOutsideCards).toBe("Three warm lamps.\n\n");
+        }
+        const changed = new MatrixChatMessage(fakeEvent(BRICK, { body: "https://a.example" }), room, false, true);
+        expect(changed.wordsOutsideCards).toBe("");
+    });
+
     it("draws nothing when the body is not the one the cards were written for", () => {
         setEnv();
         expect(
