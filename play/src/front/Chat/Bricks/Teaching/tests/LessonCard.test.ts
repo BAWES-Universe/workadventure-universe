@@ -24,6 +24,7 @@ function show(card: Lesson, ar = false) {
 }
 const button = (words: string) =>
     Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === words);
+const items = (selector: string) => Array.from(document.querySelectorAll(selector)).map((item) => item.textContent);
 async function tap(words: string) {
     const which = button(words);
     expect(which).toBeDefined();
@@ -54,8 +55,9 @@ describe("Learning in chat", () => {
         show(invitation);
         expect(button("Teach Scout")).toBeUndefined();
         await tap("See what Scout gets");
-        const text = document.querySelector('[data-testid="reviewedSteps"]')?.textContent;
-        expect(text).toBe(steps);
+        // A numbered list on screen. The bytes sent stay exactly the checked ones.
+        expect(items('[data-testid="reviewedSteps"] li')).toEqual(steps.split("\n"));
+        const text = steps;
         const yes = button("Teach Scout")!;
         yes.click();
         yes.click();
@@ -119,7 +121,7 @@ describe("Learning in chat", () => {
         } as const;
         show(learned);
         await tap("See the steps");
-        expect(document.body.textContent).toContain(steps);
+        expect(items("ol.steps li")).toEqual(steps.split("\n"));
         expect(thank).not.toHaveBeenCalled();
         await tap("Say thanks");
         expect(thank).toHaveBeenCalledWith("thanks", "thank");
@@ -158,7 +160,7 @@ describe("Exact step review", () => {
         show(invitation);
         await tap("See what Scout gets");
         expect(document.querySelector(".cautions mark")?.textContent).toBe("Aurora");
-        expect(document.querySelector('[data-testid="reviewedSteps"]')?.textContent).toBe(reviewed.steps);
+        expect(items('[data-testid="reviewedSteps"] li')).toEqual(reviewed.steps.split("\n"));
         expect(button("Teach Scout")?.disabled).toBe(true);
         await tap("Teach Scout");
         expect(send).toHaveBeenCalledTimes(1);
@@ -269,5 +271,42 @@ describe("Exact step review", () => {
         expect(document.body.textContent).not.toContain(learned.title);
         expect(creditAction("مهارة جديدة", false)).toBe("a new skill");
         expect(creditAction("Check supplier invoices", false)).toBe("to check invoices");
+    });
+    it("shows the teacher the public line before Teach, with the checked name of an open skill", async () => {
+        send.mockResolvedValueOnce({ ...approved, publicName: "Fold a paper crane" });
+        show({ ...invitation, title: "Fold a paper crane", question: "How do you fold a paper crane?" });
+        await tap("See what Scout gets");
+        expect(document.querySelector('[data-testid="publicLine"]')?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+            "On the Brick page: Taught Scout to fold a paper crane"
+        );
+    });
+    it("says a new skill in the public line when the name may not show, and names the five", async () => {
+        const line = () =>
+            document.querySelector('[data-testid="publicLine"]')?.textContent?.replace(/\s+/g, " ").trim();
+        send.mockResolvedValueOnce({ ...approved, publicName: null });
+        show({ ...invitation, title: "Email Rami" });
+        await tap("See what Scout gets");
+        expect(line()).toBe("On the Brick page: Taught Scout a new skill");
+        ui.$destroy();
+        document.body.innerHTML = "";
+        send.mockResolvedValueOnce(approved);
+        show(invitation);
+        await tap("See what Scout gets");
+        expect(line()).toBe("On the Brick page: Taught Scout to price a menu");
+    });
+    it("names a learned skill when the server sends its checked name", () => {
+        const card = {
+            kind: "credited",
+            id: "thanks",
+            person: "Faris",
+            learner: "Scout",
+            title: "A new skill",
+            publicName: "Fold a paper crane",
+            brickThanks: 1,
+            personThanks: 1,
+        } as const;
+        show(card);
+        expect(document.body.textContent?.replace(/\s+/g, " ")).toContain("Scout learned to fold a paper crane");
+        expect(lessons({ cards: [card, { ...card, publicName: 7 }] })).toEqual([card]);
     });
 });

@@ -1,3 +1,5 @@
+import { toDoSkill } from "../../../Utils/SkillName";
+
 export type Invitation = {
     id: string;
     kind: "invitation";
@@ -18,6 +20,8 @@ export type Lesson =
           teacherId: string;
           person: string;
           title: string;
+          /** The checked name of a skill outside the five, as pages show it. */
+          publicName?: string;
           steps: string;
           helpId: string;
           thanked: boolean;
@@ -28,17 +32,25 @@ export type Lesson =
           person: string;
           learner: string;
           title: string;
+          publicName?: string;
           brickThanks: number;
           personThanks: number;
       };
 
-export type Preview = { steps: string; review: string | null; marked: string[]; cautions?: string[] };
+export type Preview = {
+    steps: string;
+    review: string | null;
+    marked: string[];
+    cautions?: string[];
+    publicName?: string | null;
+};
 
 function isLesson(item: unknown): item is Lesson {
     if (!item || typeof item !== "object") return false;
     const row = item as Record<string, unknown>;
     const strings = (...keys: string[]) => keys.every((k) => typeof row[k] === "string" && !!String(row[k]).trim());
     if (!strings("id")) return false;
+    if (row.publicName !== undefined && !strings("publicName")) return false;
     switch (row.kind) {
         case "waiting":
         case "nobody":
@@ -88,7 +100,14 @@ export function previewOf(answer: unknown): Preview {
         !(value.marked.length ? value.review === null : typeof value.review === "string" && !!value.review.trim())
     )
         throw new Error("No review");
-    return { steps: value.steps, marked: value.marked, review: value.review ?? null, cautions: value.cautions ?? [] };
+    const publicName = typeof value.publicName === "string" && value.publicName.trim() ? value.publicName : null;
+    return {
+        steps: value.steps,
+        marked: value.marked,
+        review: value.review ?? null,
+        cautions: value.cautions ?? [],
+        publicName,
+    };
 }
 
 /** Always send the untouched response, never the textarea, formatted HTML or a normalized copy. */
@@ -130,7 +149,16 @@ export function teacherTitle(title: string, ar: boolean): string {
     return generic.includes(title) || !customActivity(title) ? topicWords(title, ar) : title;
 }
 
-export function creditAction(title: string, ar: boolean): string {
+export function creditAction(title: string, ar: boolean, publicName?: string | null): string {
+    if (publicName) return ar ? `مهارة: ${publicName}` : toDoSkill(publicName) ?? `a skill: ${publicName}`;
     const label = topicWords(title, ar, true);
     return ar || label === generic[2] ? label : `to ${label}`;
+}
+
+/** The steps as list items. A number or dash the writer typed is dropped, the list draws its own. */
+export function numbered(steps: string): string[] {
+    return steps
+        .split("\n")
+        .map((line) => line.trim().replace(/^(?:\p{N}+[.)]|[-*•])\s+/u, ""))
+        .filter(Boolean);
 }

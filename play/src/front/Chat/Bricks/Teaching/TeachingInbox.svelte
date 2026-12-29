@@ -56,6 +56,7 @@
             cards = [];
             failed = known;
         } finally {
+            // eslint-disable-next-line require-atomic-updates -- one call at a time: "busy" holds off the next
             busy = false;
             schedule();
         }
@@ -85,6 +86,7 @@
             again = true;
             throw error;
         } finally {
+            // eslint-disable-next-line require-atomic-updates -- one call at a time: "busy" holds off the next
             busy = false;
             schedule();
         }
@@ -96,6 +98,7 @@
             const result = (await botApiService.lessonThanks(id, action)) as { ok?: boolean };
             if (result?.ok !== true) throw new Error("Not confirmed");
         } finally {
+            // eslint-disable-next-line require-atomic-updates -- one call at a time: "busy" holds off the next
             busy = false;
             await read();
         }

@@ -4,6 +4,7 @@
         teacherTitle,
         creditAction,
         topicWords,
+        numbered,
         previewOf,
         teachingTap,
         type Lesson,
@@ -26,6 +27,7 @@
     let busy = false;
     let failed = false;
     $: locked = disabled || busy;
+    $: did = card.kind === "learned" || card.kind === "credited" ? creditAction(card.title, ar, card.publicName) : "";
     $: if (card.kind !== "invitation" && preview) preview = null;
     const date = (value: string, arabic: boolean) =>
         new Date(value).toLocaleDateString(arabic ? "ar" : "en-GB", { day: "numeric", month: "long" });
@@ -43,7 +45,9 @@
                 acknowledged = false;
                 const value = await send({ id: card.id, action, ...(editing ? { steps: draft } : {}) });
                 preview = previewOf(value);
+                // eslint-disable-next-line require-atomic-updates -- one call at a time: "busy" holds off the next
                 draft = preview.steps;
+                // eslint-disable-next-line require-atomic-updates -- one call at a time: "busy" holds off the next
                 editing = preview.marked.length > 0;
             } else if (action === "teach" && card.kind === "invitation" && !editing) {
                 await send(teachingTap(card, preview, acknowledged));
@@ -56,9 +60,12 @@
             }
         } catch {
             failed = true;
+            // eslint-disable-next-line require-atomic-updates -- one call at a time: "busy" holds off the next
             preview = null;
+            // eslint-disable-next-line require-atomic-updates -- one call at a time: "busy" holds off the next
             editing = false;
         } finally {
+            // eslint-disable-next-line require-atomic-updates -- one call at a time: "busy" holds off the next
             busy = false;
         }
     }
@@ -122,14 +129,14 @@
                     {ar
                         ? "قد تكون هذه الكلمات أسماءً. راجعها قبل التعليم."
                         : "These could be names. Check them before teaching."}
-                    {#each preview.cautions as word}<mark><bdi>{word}</bdi></mark> {/each}
+                    {#each preview.cautions as word (word)}<mark><bdi>{word}</bdi></mark> {/each}
                 </p>
             {/if}
             {#if editing}
                 {#if preview.marked.length}
                     <p role="alert">
                         {ar ? "غيّر هذه الكلمات لحماية خصوصيتك." : "Change these words to protect your privacy."}
-                        {#each preview.marked as word}<mark><bdi>{word}</bdi></mark> {/each}
+                        {#each preview.marked as word (word)}<mark><bdi>{word}</bdi></mark> {/each}
                     </p>
                 {/if}
                 <textarea
@@ -151,7 +158,9 @@
                     >
                 </div>
             {:else}
-                <div class="steps" dir="auto" data-testid="reviewedSteps">{preview.steps}</div>
+                <ol class="steps" dir="auto" data-testid="reviewedSteps">
+                    {#each numbered(preview.steps) as step, i (i)}<li>{step}</li>{/each}
+                </ol>
                 {#if preview.cautions?.length}
                     <label class="confirm">
                         <input type="checkbox" bind:checked={acknowledged} disabled={locked} />
@@ -167,6 +176,10 @@
                             is all <bdi>{card.learner}</bdi> gets. No names, prices or files of yours.{/if}
                     </p>
                 {/if}
+                <p data-testid="publicLine">
+                    {ar ? "في صفحة البريك: علّم" : "On the Brick page: Taught"} <bdi>{card.learner}</bdi>
+                    <bdi>{creditAction(card.title, ar, preview.publicName)}</bdi>
+                </p>
                 <div class="actions">
                     <button
                         class="go"
@@ -201,12 +214,16 @@
             >{ar ? "إغلاق" : "Dismiss"}</button
         >
     {:else if card.kind === "learned"}
-        <h3>{ar ? "مهارة جديدة:" : "New skill:"} <bdi>{topicWords(card.title, ar)}</bdi></h3>
+        <h3>{ar ? "مهارة جديدة:" : "New skill:"} <bdi>{card.publicName ?? topicWords(card.title, ar)}</bdi></h3>
         <p>
             {#if ar}تعلّمتها من <bdi>{card.teacher}</bdi>، بريك <bdi>{card.person}</bdi>. أستطيع القيام بها بنفسي الآن.{:else}Learned
                 from <bdi>{card.teacher}</bdi>, <bdi>{card.person}</bdi>’s Brick. I can do it by myself now.{/if}
         </p>
-        {#if expanded}<div class="steps" dir="auto">{card.steps}</div>{/if}
+        {#if expanded}
+            <ol class="steps" dir="auto">
+                {#each numbered(card.steps) as step, i (i)}<li>{step}</li>{/each}
+            </ol>
+        {/if}
         <div class="actions">
             <button
                 class="go"
@@ -225,13 +242,13 @@
                 show on <bdi>{card.person}</bdi>’s page and <bdi>{card.teacher}</bdi>’s, with your name.{/if}
         </p>
         <p>
-            {ar ? "علّم" : "Taught"} <bdi>{name}</bdi> <bdi>{creditAction(card.title, ar)}</bdi>
+            {ar ? "علّم" : "Taught"} <bdi>{name}</bdi> <bdi>{did}</bdi>
         </p>
     {:else if card.kind === "credited"}
         <p>
             {#if ar}شكرك <bdi>{card.person}</bdi>. تعلّم <bdi>{card.learner}</bdi>
-                <bdi>{topicWords(card.title, ar)}</bdi>.{:else}<bdi>{card.person}</bdi>
-                said thanks. <bdi>{card.learner}</bdi> learned <bdi>{topicWords(card.title, ar, true)}</bdi>.{/if}
+                <bdi>{card.publicName ? did : topicWords(card.title, ar)}</bdi>.{:else}<bdi>{card.person}</bdi>
+                said thanks. <bdi>{card.learner}</bdi> learned <bdi>{did}</bdi>.{/if}
         </p>
         <div class="credit">
             <div><i aria-hidden="true" /><strong><bdi>{name}</bdi></strong>{total(card.brickThanks, ar)}</div>
@@ -340,6 +357,10 @@
         font: inherit;
         margin-block: 10px;
         resize: vertical;
+    }
+    ol.steps {
+        list-style: decimal;
+        padding-inline-start: 34px;
     }
     .steps {
         white-space: pre-wrap;
