@@ -371,6 +371,8 @@ export class IdleBehavior extends BaseBehavior {
             return;
         }
 
+        // Asked before anything is waited for: a typed line that follows would answer for this one
+        const spoken = this.bot.saidOutLoud?.(spaceName, senderId) === true;
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[IdleBehavior] onChatMessage: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
@@ -421,6 +423,7 @@ export class IdleBehavior extends BaseBehavior {
             memory.startConversation(botId, senderId);
             if (arrived) memory.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
             else memory.addMessage(botId, senderId, historyMessage, 'person', spaceName);
+            if (spoken) memory.markSpoken?.(botId, senderId);
             keepFiles();
             memory.extractPersonalInfo(botId, senderId, originalUserMessage, arrived ? arrived.heard : spaceName);
         }
