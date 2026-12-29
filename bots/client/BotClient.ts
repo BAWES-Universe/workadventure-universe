@@ -681,6 +681,14 @@ export class BotClient {
         if (person?.identifier) this.behavior?.halfHeard?.(this.config.botId, spaceName, person.identifier, words);
     }
 
+    /** Whether this person's replies are used up (#1159); if so they are shown the limit card, as a reply would show it. */
+    private async atReplyLimit(spaceName: string, playerId: number): Promise<boolean> {
+        const limit = await this.behavior?.replyLimitFor?.(playerId);
+        if (!limit) return false;
+        this.sendReplyLimitCard(spaceName, playerId, limit);
+        return true;
+    }
+
     /** What a person said by holding the bot's button, heard and allowed: theirs to the bot alone, and answered to them alone. */
     private takeHeldTurn(spaceName: string, playerId: number, text: string, heard?: HeardLine): void {
         if (!this.behavior || !playerId) return;
@@ -2608,6 +2616,11 @@ export class BotClient {
         return playerId !== undefined && this.othersWith(spaceName, playerId)?.length === 0;
     }
 
+    /** Whether someone else is in this space with the person and the bot. Also true when the bot cannot tell. */
+    othersBeside(spaceName: string, playerId: number): boolean {
+        return !this.aloneWith(spaceName, playerId);
+    }
+
     /** The one reader a reply is delivered to (their space user id), undefined when it is for everyone in the space, null when it is for one person who cannot be named yet. */
     private readerOf(spaceName: string, responseId: string): string | undefined | null {
         return this.readers.readerOf(spaceName, responseId, {
@@ -2977,6 +2990,18 @@ export class BotClient {
     /** Whether this person is in a bubble the bot sees: a card is for people in one, and nobody else. */
     inBubble(playerId: number): boolean {
         return this.getBubbleUserIds(playerId) !== undefined;
+    }
+
+    /**
+     * The number the person with this uuid has in this space now, which a reload changes: `last` while that is still
+     * theirs. Undefined when they are not there.
+     */
+    playerNow(spaceName: string, uuid: string, last?: number): number | undefined {
+        const numbers = this.audience
+            .idsOf(spaceName, uuid)
+            .map((spaceUserId) => BotClient.playerIdOf(spaceUserId))
+            .filter((number) => number > 0);
+        return last !== undefined && numbers.includes(last) ? last : numbers.pop();
     }
 
     /**
@@ -3519,6 +3544,7 @@ export class BotClient {
         this.voice.playerIdOf = (personId) => this.personNumber(personId);
         this.voice.isMeeting = (spaceName) => this.isMeetingSpace(spaceName);
         this.voice.mayHold = (spaceName, personId) => this.mayHold(spaceName, this.personNumber(personId));
+        this.voice.atReplyLimit = (spaceName, personId) => this.atReplyLimit(spaceName, this.personNumber(personId));
         this.voice.onHeldTurn = (spaceName, personId, text, heard) => this.takeHeldTurn(spaceName, this.personNumber(personId), text, heard);
         // A no in words that came through only in part still cancels what is asked
         this.voice.onHalfHeard = (spaceName, personId, text) => this.halfHeard(spaceName, this.personNumber(personId), text);
@@ -4341,8 +4367,8 @@ export class BotClient {
                 // And what the bot is saying out loud to someone who was alone with it stops: they would hear it
                 if (message.addSpaceUserMessage.user) this.hushRepliesForOne(message.addSpaceUserMessage.spaceName, message.addSpaceUserMessage.user.spaceUserId);
                 if (message.addSpaceUserMessage.user) this.voice?.spaceUserJoined(message.addSpaceUserMessage.spaceName, message.addSpaceUserMessage.user);
-                // An earlier reply being read again to the bubble is not theirs to hear if they were not there for it
-                if (message.addSpaceUserMessage.user) this.speech?.arrived?.(message.addSpaceUserMessage.spaceName, this.personNumber(message.addSpaceUserMessage.user.spaceUserId, false));
+                // An earlier reply being read again to the bubble is not theirs to hear if they were not there for it. A bot hears nothing
+                if (message.addSpaceUserMessage.user && !isBotSpaceUser(message.addSpaceUserMessage.user)) this.speech?.arrived?.(message.addSpaceUserMessage.spaceName, this.personNumber(message.addSpaceUserMessage.user.spaceUserId, false));
                 // A person who came back (a reload, or walking back to the bubble) gets their cards and replies again (#1658)
                 if (message.addSpaceUserMessage.user && this.asks && !isBotSpaceUser(message.addSpaceUserMessage.user)) {
                     const joined = this.personNumber(message.addSpaceUserMessage.user.spaceUserId);

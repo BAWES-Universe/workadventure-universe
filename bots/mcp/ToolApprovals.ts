@@ -66,6 +66,8 @@ const ASK_LINE_WAIT_MS = 20_000;
 export interface NearbySurface {
     /** The card, or the card as it ended, to this person alone. Throws when the person is no longer in the bubble. */
     card(botId: string, spaceName: string, person: Asker, ask: AskField | QuestionField): Promise<void>;
+    /** The number this person (by uuid) has in the bubble now, which a reload changes; undefined when they are not there. */
+    playerNow?(botId: string, spaceName: string, person: Asker): number | undefined;
     /** A reply only this person needs: shown to them alone and never said aloud. Its id is the same each time it is sent again. */
     reply(botId: string, spaceName: string, person: Asker, text: string, id: string): Promise<void>;
     /** One line everyone in the bubble reads, and hears from a voice bot. */

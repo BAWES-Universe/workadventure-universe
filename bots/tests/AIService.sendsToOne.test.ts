@@ -5,6 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AIService } from '../ai/AIService';
+import { inTurn } from '../client/PrivateTurn';
 import { MCPConnector } from '../mcp/MCPConnector';
 
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
@@ -71,6 +72,18 @@ describe('what a reply sends with it (#1993)', () => {
             expect(bot.sendFile).toHaveBeenCalledWith(SPACE, 'https://cdn.example.test/payslip.pdf', 'payslip.pdf', KHALID, undefined, undefined);
             expect(bot.sendAudio).toHaveBeenCalledWith(SPACE, 'https://cdn.example.test/song.mp3', KHALID, undefined, undefined);
             expect(bot.sendVideo).toHaveBeenCalledWith(SPACE, 'https://cdn.example.test/clip.mp4', KHALID, undefined, undefined);
+        });
+    });
+
+    describe('a private turn answered after others walked in', () => {
+        it('still names its person on everything a tool sends, so nothing kept for later is left open to all', async () => {
+            const bot = client();
+            await inTurn({ playerId: KHALID, spaceName: SPACE, typed: true }, () => run(service(), SENDS, bot, [SARA]));
+
+            expect(bot.sendImage).toHaveBeenCalledWith(SPACE, 'https://cdn.example.test/chart.png', 'A chart', KHALID, undefined, KHALID);
+            expect(bot.sendFile).toHaveBeenCalledWith(SPACE, 'https://cdn.example.test/payslip.pdf', 'payslip.pdf', KHALID, undefined, KHALID);
+            expect(bot.sendAudio).toHaveBeenCalledWith(SPACE, 'https://cdn.example.test/song.mp3', KHALID, undefined, KHALID);
+            expect(bot.sendVideo).toHaveBeenCalledWith(SPACE, 'https://cdn.example.test/clip.mp4', KHALID, undefined, KHALID);
         });
     });
 

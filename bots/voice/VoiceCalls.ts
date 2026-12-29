@@ -197,6 +197,8 @@ export class VoiceCalls {
     hearClip?: (request: HeldRequest) => Promise<HeldAnswer>;
     /** Whether this person may talk with the bot here: asked before their held clip is heard. Not set: anyone may. */
     mayHold?: (spaceName: string, personId: string) => Promise<boolean>;
+    /** Whether this person's replies are used up, asked before hearing is paid for them. It shows them the limit card itself. */
+    atReplyLimit?: (spaceName: string, personId: string) => Promise<boolean>;
     /** A meeting room's space: there the bot only takes part in the audio, so nothing held is heard. */
     isMeeting?: (spaceName: string) => boolean;
     /** The words of a held turn, for the bot to answer to that person alone. */
@@ -545,6 +547,8 @@ export class VoiceCalls {
             this.notHeard(spaceName, personId, turnId);
             return;
         }
+        // Hearing that is not on the owner's own key is paid for them: at their reply limit nothing is heard, as for a voice note
+        if (!active.providers.recognition.owner && (await this.atReplyLimit?.(spaceName, personId))) return;
         // Past the longest one stretch of speech may be, the words are offered back, never sent, as in a call
         const most = active.turnSeconds === undefined ? audio.length : active.turnSeconds * 1000 * HELD_BYTES_PER_MS;
         const capped = audio.length > most;
@@ -1860,10 +1864,7 @@ export class VoiceCalls {
         return this.bubbles.get(spaceName)?.keepsToOne === false && this.aloneWith?.(spaceName, onlyFor) === true;
     }
 
-    /**
-     * Whether a reply for this person alone would be heard by others if it were said now (#1993): the bubble's worker
-     * speaks to everyone in it, and someone else is there. Such a reply is not said.
-     */
+    /** The player numbers of the people in this space with the bot (other bots are not among them). */
     peopleIn(spaceName: string): number[] {
         return [...(this.roster.get(spaceName)?.keys() ?? [])].map((personId) => this.playerIdOf?.(personId) ?? 0).filter((player) => player > 0);
     }
@@ -1872,6 +1873,10 @@ export class VoiceCalls {
         return [...(this.roster.get(spaceName)?.keys() ?? [])].find((personId) => this.playerIdOf?.(personId) === player);
     }
 
+    /**
+     * Whether a reply for this person alone would be heard by others if it were said now (#1993): the bubble's worker
+     * speaks to everyone in it, and someone else is there. Such a reply is not said.
+     */
     sharedWith(spaceName: string, onlyFor: string): boolean {
         return this.bubbles.get(spaceName)?.keepsToOne === false && this.aloneWith?.(spaceName, onlyFor) !== true;
     }

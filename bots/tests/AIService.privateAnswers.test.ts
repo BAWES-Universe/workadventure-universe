@@ -510,6 +510,22 @@ describe('AIService: private answers in a group (#1993)', () => {
             expect(botClient.sendMediaMessage).toHaveBeenCalledWith(BUBBLE, 'https://cdn.example.test/song.mp3', 'audio', 'audio/mpeg', 'Your song', undefined, KHALID, KHALID);
         });
 
+        it('a typed line that was private as it arrived: what is kept to send later keeps its person, though others walked in', async () => {
+            sendsPicture();
+            const { say, botClient, memory } = await scene();
+            const sendImage = vi.fn(async () => {
+                throw new Error('the upload failed');
+            });
+            // Nothing gets through this time, so it all waits
+            Object.assign(botClient, { sendImage, sendMediaMessage: vi.fn(() => false), getFullConfig: () => ({}) });
+            // The same copy of the module as the service just loaded
+            const { inTurn } = await import('../client/PrivateTurn');
+            await inTurn({ playerId: KHALID, spaceName: BUBBLE, typed: true }, () => say('Show me my chart'));
+
+            expect(sendImage).toHaveBeenCalledWith(BUBBLE, CHART, 'A chart', KHALID, undefined, KHALID);
+            expect(memory.getMemory(BOT, KHALID)!.pendingMedia?.map((item) => item.audience)).toEqual([KHALID]);
+        });
+
         it('in a group: a picture goes into the space for everyone, and what was waiting from before stays waiting', async () => {
             sendsPicture();
             const { say, botClient, memory } = await scene();
