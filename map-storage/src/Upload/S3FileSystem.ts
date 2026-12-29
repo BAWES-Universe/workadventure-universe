@@ -365,6 +365,24 @@ export class S3FileSystem implements FileSystemInterface {
         return await this.moveInternal(virtualPath, newVirtualPath, true);
     }
 
+    async sameContent(virtualPath: string, otherVirtualPath: string): Promise<boolean> {
+        const keys = [virtualPath, otherVirtualPath];
+        const [head, otherHead] = await Promise.all(
+            keys.map((Key) => this.s3.send(new HeadObjectCommand({ Bucket: this.bucketName, Key })))
+        );
+        if (head.ContentLength !== otherHead.ContentLength) return false;
+        if (head.ETag && head.ETag === otherHead.ETag) return true;
+        // Some stores give a copy another ETag than its source (encryption at rest), so the bytes decide.
+        const [content, other] = await Promise.all(
+            keys.map(async (Key) => {
+                const { Body } = await this.s3.getObject({ Bucket: this.bucketName, Key });
+                if (!Body) throw new Error("Missing body");
+                return Buffer.from(await Body.transformToByteArray());
+            })
+        );
+        return content.equals(other);
+    }
+
     async copy(virtualPath: string, newVirtualPath: string): Promise<void> {
         return await this.moveInternal(virtualPath, newVirtualPath);
     }

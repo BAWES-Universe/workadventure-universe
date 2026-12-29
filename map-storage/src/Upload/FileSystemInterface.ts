@@ -24,6 +24,9 @@ export interface FileSystemInterface {
 
     move(virtualPath: string, newVirtualPath: string): Promise<void>;
 
+    /** Whether two files hold the same bytes. */
+    sameContent(virtualPath: string, otherVirtualPath: string): Promise<boolean>;
+
     copy(virtualPath: string, newVirtualPath: string): Promise<void>;
 
     serveStaticFile(virtualPath: string, res: Response, next: NextFunction): void;

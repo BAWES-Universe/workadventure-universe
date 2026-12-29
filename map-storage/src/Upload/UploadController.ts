@@ -1588,6 +1588,8 @@ export class UploadController {
                     .object({
                         source: z.string(),
                         destination: z.string(),
+                        // Moves a folder into one that may already hold some of its files.
+                        merge: z.boolean().optional(),
                     })
                     .safeParse(req.body);
 
@@ -1596,7 +1598,7 @@ export class UploadController {
                     return;
                 }
 
-                const { source, destination } = verifiedBody.data;
+                const { source, destination, merge } = verifiedBody.data;
 
                 if (source.includes("..") || destination.includes("..")) {
                     // Attempt to override filesystem. That' a hack!
@@ -1623,8 +1625,18 @@ export class UploadController {
                         return;
                     }
 
+                    // A single file is never merged: it either has the place to itself or does not move.
+                    const merging = merge === true && !(await this.fileSystem.isFile(virtualPath));
+                    if (merging && (!from || !to || atOrBelow(from, to) || atOrBelow(to, from))) {
+                        res.status(400).send("Invalid directory");
+                        return;
+                    }
+
                     const loaded = mapsManager.getLoadedMaps();
-                    if (loaded.some((key) => atOrBelow(to, key)) || (await this.isTaken(newVirtualPath))) {
+                    const taken = merging
+                        ? await this.fileSystem.isFile(newVirtualPath)
+                        : await this.isTaken(newVirtualPath);
+                    if (loaded.some((key) => atOrBelow(to, key)) || taken) {
                         res.status(409).send("Destination already exist!");
                         return;
                     }
@@ -1636,7 +1648,11 @@ export class UploadController {
                         await mapsManager.saveMapNow(key, true);
                         mapsManager.clearAfterUpload(key);
                     }
-                    await this.fileSystem.move(virtualPath, newVirtualPath);
+                    if (!merging) {
+                        await this.fileSystem.move(virtualPath, newVirtualPath);
+                    } else if (!(await this.mergeFolder(folder, newVirtualPath.replace(/\/*$/, "/")))) {
+                        res.status(409).send("Destination already exist!");
+                    }
                 });
                 if (res.headersSent) return;
                 await this.mapListService.generateCacheFile(storageDomain(req));
@@ -1655,6 +1671,32 @@ export class UploadController {
         const folder = key === "" || key.endsWith("/") ? key : key + "/";
         if (await this.fileSystem.exist(folder)) return true;
         return key !== folder && (await this.fileSystem.isFile(key));
+    }
+
+    /**
+     * Moves a folder's files one by one into a folder that may already hold some of them, which is what a move that
+     * was cut off leaves behind. Nothing moves, and it answers false, when a file would land on a different one.
+     */
+    private async mergeFolder(from: string, to: string): Promise<boolean> {
+        const files = await this.fileSystem.listFiles(from);
+        const there = new Set((await this.fileSystem.exist(to)) ? await this.fileSystem.listFiles(to) : []);
+        for (const file of files.filter((file) => there.has(file))) {
+            // eslint-disable-next-line no-await-in-loop
+            if (!(await this.fileSystem.sameContent(from + file, to + file))) return false;
+        }
+        const results = await Promise.allSettled(
+            files.map((file) =>
+                limit(() =>
+                    there.has(file)
+                        ? this.fileSystem.deleteFiles(from + file)
+                        : this.fileSystem.move(from + file, to + file)
+                )
+            )
+        );
+        // Every move has ended before the folders are unlocked, so the caller can safely move them back.
+        for (const result of results) if (result.status === "rejected") throw result.reason;
+        if (!(await this.fileSystem.listFiles(from)).length) await this.fileSystem.deleteFiles(from);
+        return true;
     }
 
     private copy() {

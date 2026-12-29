@@ -321,6 +321,75 @@ describe("folder changes and unsaved edits", () => {
         });
     }
 
+    describe("moving a folder into one that already holds some of its files", () => {
+        const merge = (source: string, destination: string) =>
+            fetch(url + "/move", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ source, destination, merge: true }),
+            });
+        const put = (file: string, content: string) => disk.writeStringAsFile(file, content);
+
+        it("finishes a move that was cut off", async () => {
+            await put("old/world/room/map.wam", blank);
+            await put("old/world/assets/entities/entities.json", "{}");
+            // Copied but not yet removed, and moved already.
+            await put("new/world/assets/entities/entities.json", "{}");
+            await put("new/world/assets/entities/chair.png", "chair");
+            expect((await merge("old/world", "new/world")).status).toBe(200);
+            expect(await disk.exist("old/world")).toBe(false);
+            expect(await disk.readFileAsString("new/world/room/map.wam")).toBe(blank);
+            expect(await disk.readFileAsString("new/world/assets/entities/entities.json")).toBe("{}");
+            expect(await disk.readFileAsString("new/world/assets/entities/chair.png")).toBe("chair");
+        });
+
+        it("moves nothing when a file would land on a different one", async () => {
+            await put("old/world/a.txt", "a");
+            await put("old/world/b.txt", "new");
+            await put("new/world/b.txt", "old");
+            expect((await merge("old/world", "new/world")).status).toBe(409);
+            expect(await disk.readFileAsString("old/world/a.txt")).toBe("a");
+            expect(await disk.exist("new/world/a.txt")).toBe(false);
+            expect(await disk.readFileAsString("new/world/b.txt")).toBe("old");
+        });
+
+        it("saves waiting edits before they move", async () => {
+            await edit(key);
+            await put("other/kept.txt", "kept");
+            expect((await merge("rooms/a", "other")).status).toBe(200);
+            expect(await disk.readFileAsString("other/map.wam")).toContain("unsaved");
+            expect(await disk.readFileAsString("other/kept.txt")).toBe("kept");
+        });
+
+        it("refuses a folder inside itself", async () => {
+            await put("old/a.txt", "a");
+            expect((await merge("old", "old/inside")).status).toBe(400);
+            expect(await disk.readFileAsString("old/a.txt")).toBe("a");
+        });
+
+        it.each([
+            ["another size", { ContentLength: 2, ETag: "a" }, "a", false],
+            ["the same mark", { ContentLength: 1, ETag: "a" }, "b", true],
+            ["another mark and the same bytes", { ContentLength: 1, ETag: "b" }, "a", true],
+            ["another mark and other bytes", { ContentLength: 1, ETag: "b" }, "b", false],
+        ])("compares two bucket files with %s", async (_name, other, bytes, same) => {
+            const send = vi.fn(({ input }: HeadObjectCommand) =>
+                Promise.resolve(input.Key === "one" ? { ContentLength: 1, ETag: "a" } : other)
+            );
+            const getObject = vi.fn(({ Key }: { Key: string }) =>
+                Promise.resolve({
+                    Body: { transformToByteArray: () => Promise.resolve(Buffer.from(Key === "one" ? "a" : bytes)) },
+                })
+            );
+            const bucket = new S3FileSystem({ send, getObject } as unknown as S3, "bucket");
+            expect(await bucket.sameContent("one", "two")).toBe(same);
+        });
+
+        it("answers 404 when there is nothing to move", async () => {
+            expect((await merge("old/world", "new/world")).status).toBe(404);
+        });
+    });
+
     // The disk store resolves all of these to the copy itself.
     it.each(["", "/", "/.", "//."])("refuses every write to a recovery copy, named with '%s' after it", async (end) => {
         await disk.writeStringAsFile(copy, "the kept edit");

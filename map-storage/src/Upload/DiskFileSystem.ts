@@ -95,6 +95,13 @@ export class DiskFileSystem implements FileSystemInterface {
         await fs.move(fullPath, newFullPath);
     }
 
+    async sameContent(virtualPath: string, otherVirtualPath: string): Promise<boolean> {
+        const [content, other] = await Promise.all(
+            [virtualPath, otherVirtualPath].map((file) => fs.promises.readFile(this.getFullPath(file)))
+        );
+        return content.equals(other);
+    }
+
     async copy(virtualPath: string, newVirtualPath: string): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
         const newFullPath = this.getFullPath(newVirtualPath);
