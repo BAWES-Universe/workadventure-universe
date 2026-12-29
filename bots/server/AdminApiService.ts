@@ -1586,14 +1586,28 @@ export class AdminApiService {
     onBrickSaved?: (botId: string) => void | Promise<void>;
 
     /** The owner told their Brick how much to say, in its chat: saved, answered with the setting as it was and as it is (POST /api/bots/:id/answer-length). */
-    async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }): Promise<{ before: AnswerSetting; after: AnswerSetting; change?: string }> {
-        const response = await this.brickCall<{ before?: unknown; after?: unknown; change?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, set });
+    async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }, ref?: string): Promise<{ before: AnswerSetting; after: AnswerSetting; change?: string }> {
+        const response = await this.brickCall<{ before?: unknown; after?: unknown; change?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, set, ...(ref ? { ref } : {}) });
         const before = parseAnswerSetting(response.data?.before);
         const after = parseAnswerSetting(response.data?.after);
         if (!before || !after) throw new Error('Orbit answered without the setting');
         await this.onBrickSaved?.(botId);
         const change = response.data?.change;
         return { before, after, ...(typeof change === 'string' && change ? { change } : {}) };
+    }
+
+    /** What the save named `ref` did, when its answer never came: null when it saved nothing. Throws when Orbit cannot say. */
+    async answerLengthReceipt(botId: string, userId: string, ref: string): Promise<{ length: AnswerLength; topic?: string; before: AnswerSetting; after: AnswerSetting; change?: string } | null> {
+        const response = await this.brickCall<{ receipt?: { length?: unknown; topic?: unknown; before?: unknown; after?: unknown; change?: unknown } | null }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, receiptOf: ref });
+        const receipt = response.data?.receipt;
+        if (receipt === null) return null;
+        const before = parseAnswerSetting(receipt?.before);
+        const after = parseAnswerSetting(receipt?.after);
+        const length = receipt?.length;
+        if (!before || !after || (length !== 'match' && length !== 'short' && length !== 'full')) throw new Error('Orbit answered without a receipt');
+        await this.onBrickSaved?.(botId);
+        const { topic, change } = receipt!;
+        return { length, ...(typeof topic === 'string' && topic ? { topic } : {}), before, after, ...(typeof change === 'string' && change ? { change } : {}) };
     }
 
     /** "Undo" on that change's card: `changed` when it was changed again since, and then left as it is. */

@@ -34,7 +34,7 @@ import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
-import type { AnswersNote } from '../ai/AnswerTools';
+import type { AnswersOwed } from '../ai/AnswerTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
@@ -137,8 +137,8 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
-    /** A change to how much it says was just saved: its card is written down as owed, and the id it is sent under is given back. */
-    answersSaved?: (note: AnswersNote) => Promise<string | undefined>;
+    /** A change to how much it says: writes down the card it owes, from before the save is asked for. */
+    answersOwed?: AnswersOwed;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
     /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
     onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
@@ -800,7 +800,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
-            turnMemory.answersSaved = hooks.answersSaved;
+            turnMemory.answersOwed = hooks.answersOwed;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply

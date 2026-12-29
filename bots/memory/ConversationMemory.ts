@@ -214,7 +214,7 @@ export interface BotPlayerMemory {
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */
-    answersSaved?: (note: import('../ai/AnswerTools').AnswersNote) => Promise<string | undefined>;
+    answersOwed?: import('../ai/AnswerTools').AnswersOwed;
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.

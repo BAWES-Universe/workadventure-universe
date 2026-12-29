@@ -12,7 +12,7 @@ describe('saying how much to say, in chat', () => {
         const changeAnswerLength = vi.fn().mockResolvedValue({ before, after });
         const notes: { kind: string }[] = [];
         const result = await runAnswerTool({ length: 'full', topic: ' travel ' }, { admin: { changeAnswerLength }, botId: 'b1', userId: 'u1', notes });
-        expect(changeAnswerLength).toHaveBeenCalledWith('b1', 'u1', { length: 'full', topic: 'travel' });
+        expect(changeAnswerLength).toHaveBeenCalledWith('b1', 'u1', { length: 'full', topic: 'travel' }, undefined);
         expect(result).toMatchObject({ ok: true, saved: after });
         expect(notes).toEqual([{ kind: 'answers', length: 'full', topic: 'travel', before, after }]);
         expect(answerToolDefinition().function.name).toBe(ANSWER_LENGTH_TOOL);
@@ -29,7 +29,7 @@ describe('saying how much to say, in chat', () => {
         // Orbit's own "no" is a failure; a lost answer may have come after the save, and is not called one
         const refused = Object.assign(new Error('forbidden'), { response: { status: 403 } });
         expect(await runAnswerTool({ length: 'short' }, context(vi.fn().mockRejectedValue(refused)))).toEqual({ error: expect.stringContaining('could not be saved') });
-        expect(await runAnswerTool({ length: 'short' }, context(vi.fn().mockRejectedValue(new Error('down'))))).toEqual({ error: expect.stringContaining('may or may not') });
+        expect(await runAnswerTool({ length: 'short' }, context(vi.fn().mockRejectedValue(new Error('down'))))).toEqual({ error: expect.stringContaining('may or may not'), unconfirmed: true });
         expect(notes).toEqual([]);
     });
 
