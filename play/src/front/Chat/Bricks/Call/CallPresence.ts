@@ -16,34 +16,18 @@ export function shareOnACall(
     space: Pick<SpaceInterface, "emitUpdateUser" | "reconnected">,
     onACall: Readable<boolean> = onACallStore
 ): Unsubscriber {
-    return shareFlag(space, "onACall", onACall);
-}
-
-/** Tells the world when this person starts and stops talking, the same way: a room card says a room with nobody talking is quiet. */
-export function shareInConversation(
-    space: Pick<SpaceInterface, "emitUpdateUser" | "reconnected">,
-    talking: Readable<boolean>
-): Unsubscriber {
-    return shareFlag(space, "inConversation", talking);
-}
-
-function shareFlag(
-    space: Pick<SpaceInterface, "emitUpdateUser" | "reconnected">,
-    field: "onACall" | "inConversation",
-    store: Readable<boolean>
-): Unsubscriber {
     let told = false;
     let current = false;
-    const stopStore = store.subscribe((now) => {
+    const stopStore = onACall.subscribe((now) => {
         current = now;
         if (now === told) return;
         told = now;
-        space.emitUpdateUser({ [field]: now });
+        space.emitUpdateUser({ onACall: now });
     });
     // After a reconnect the server holds a new copy of this person without the flag: say it again if the call is on.
     const reconnected = space.reconnected.subscribe(() => {
         told = current;
-        if (current) space.emitUpdateUser({ [field]: true });
+        if (current) space.emitUpdateUser({ onACall: true });
     });
     return () => {
         stopStore();

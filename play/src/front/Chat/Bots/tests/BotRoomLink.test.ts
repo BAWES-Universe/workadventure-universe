@@ -43,12 +43,9 @@ describe("readBotRoomLink", () => {
             expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, picture: bad }), GAME)).toEqual(LINK);
     });
 
-    it("keeps the line above the card only when it is one line of plain words", () => {
-        expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, title: " Room to meet in " }), GAME)).toEqual({
-            ...LINK,
-            title: "Room to meet in",
-        });
-        for (const bad of ["one\ntwo", "x".repeat(61), "see https://tracker.example", "[here](x)", 7])
-            expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, title: bad }), GAME)).toEqual(LINK);
+    it("keeps that the meeting is later only when the bot says so plainly", () => {
+        expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, later: true }), GAME)).toEqual({ ...LINK, later: true });
+        for (const bad of [false, "true", 1])
+            expect(readBotRoomLink(BOT_CHAT_ID, reply({ ...LINK, later: bad }), GAME)).toEqual(LINK);
     });
 });

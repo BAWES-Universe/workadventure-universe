@@ -2627,6 +2627,7 @@ export class PersistentMemory extends ConversationMemory {
             // The turn being answered belongs to the chat it is in, never to a copy in another one
             pendingArtifacts: undefined,
             pendingBricks: undefined,
+            answersSaved: undefined,
             pendingNewJob: undefined,
             pendingCards: undefined,
             pendingRoom: undefined,

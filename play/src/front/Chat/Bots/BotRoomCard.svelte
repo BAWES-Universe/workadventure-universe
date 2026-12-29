@@ -10,7 +10,7 @@
     import { readRoomLink, type RoomCardAnswer } from "../LinkPreview/RoomCard";
     import { ANSWER_KEPT_MS, roomCardAccountStore, roomCardAnswer } from "../LinkPreview/roomCardData";
     import type { BotRoomLink } from "./BotRoomLink";
-    import { peopleInRoom, quietIn, type UsersByRoom } from "./roomPeople";
+    import { peopleInRoom, type UsersByRoom } from "./roomPeople";
     import RoomPicture from "./RoomPicture.svelte";
     import { roomCardTarget, visitBotRoom } from "./visitBotRoom";
     import { IconLock } from "@wa-icons";
@@ -38,7 +38,6 @@
     }
     $: watchPeople($gameSceneStore);
     $: people = peopleInRoom($usersByRoom, link.url);
-    $: quiet = quietIn($usersByRoom, link.url);
 
     // Whether the reader may open the room, as Orbit says now: a card stays in the chat long after they could. Until it says
     // they may, the card counts nobody.
@@ -128,35 +127,31 @@
     </div>
 {:else}
     <div class="bot-room-card" data-testid="botRoomCard">
-        {#if link.title}
-            <div class="bot-room-card-muted bot-room-card-title" dir="auto" data-testid="botRoomCardTitle">
-                {link.title}
+        <RoomPicture reference={link.picture} />
+        <div class="bot-room-card-room">
+            <PlaceKindIcon kind="room" size={20} />
+            <span class="bot-room-card-name" dir="auto">{link.room}</span>
+        </div>
+        {#if link.world || link.universe}
+            <div class="bot-room-card-where">
+                {#if link.world}
+                    <span class="bot-room-card-place">
+                        <PlaceKindIcon kind="world" size={14} />
+                        <span dir="auto">{link.world}</span>
+                    </span>
+                {/if}
+                {#if link.universe}
+                    <span class="bot-room-card-place">
+                        <PlaceKindIcon kind="universe" size={15} />
+                        <span dir="auto">{link.universe}</span>
+                    </span>
+                {/if}
             </div>
         {/if}
-        <RoomPicture reference={link.picture} name={link.room} />
-        <!-- One line that wraps: the room, then its world and universe, each behind its own icon -->
-        <div class="bot-room-card-line">
-            <span class="bot-room-card-place">
-                <PlaceKindIcon kind="room" size={16} />
-                <span class="bot-room-card-name" dir="auto">{link.room}</span>
-            </span>
-            {#if link.world}
-                <span class="bot-room-card-place">
-                    <PlaceKindIcon kind="world" size={14} />
-                    <span class="bot-room-card-name" dir="auto">{link.world}</span>
-                </span>
-            {/if}
-            {#if link.universe}
-                <span class="bot-room-card-place">
-                    <PlaceKindIcon kind="universe" size={14} />
-                    <span class="bot-room-card-name" dir="auto">{link.universe}</span>
-                </span>
-            {/if}
-        </div>
-        {#if access === "open" && people > 0 && !here}
-            <div class="bot-room-card-muted bot-room-card-people" data-testid="botRoomCardPeople">
+        <!-- Only when it is about now: not for a room they will go to later -->
+        {#if access === "open" && people > 0 && !here && !link.later}
+            <div class="bot-room-card-people" data-testid="botRoomCardPeople">
                 {$LL.chat.botStatus.peopleInRoom({ count: people })}
-                {#if $quiet}<span data-testid="botRoomCardQuiet">· {$LL.chat.botStatus.quietRoom()}</span>{/if}
             </div>
         {/if}
         <div class="bot-room-card-actions">
@@ -179,72 +174,94 @@
 {/if}
 
 <style lang="scss">
-    /* The same card as a link's preview, so it reads as part of the message; its button is the chat's pill. */
+    /* It stands on its own under the Brick's words, not inside their bubble: its frame is its edge. */
     .bot-room-card {
         box-sizing: border-box;
         width: 300px;
-        max-width: calc(100% - 16px);
-        margin: 2px 8px 8px;
-        padding: 9px 10px 0;
-        border-radius: 10px;
-        background: rgba(255, 255, 255, 0.05);
-        border: 1px solid rgba(255, 255, 255, 0.1);
+        max-width: 100%;
+        margin: 4px 0;
+        padding: 9px;
+        border-radius: 18px;
+        background: #0e0c18;
+        border: 1px solid rgba(167, 139, 250, 0.28);
         color: white;
+        text-align: start;
     }
-    .bot-room-card-title {
-        margin-bottom: 7px;
+    .bot-room-card-room {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin: 12px 4px 0;
+    }
+    .bot-room-card-room :global(svg) {
+        margin-top: 2px;
+    }
+    .bot-room-card-name {
+        min-width: 0;
+        font-size: 19px;
+        font-weight: 700;
+        line-height: 1.25;
         overflow-wrap: anywhere;
     }
-    .bot-room-card-line {
+    .bot-room-card-where {
         display: flex;
         flex-wrap: wrap;
-        align-items: center;
-        gap: 4px 10px;
-        min-width: 0;
+        gap: 3px 14px;
+        margin: 6px 4px 0;
+        font-size: 13px;
+        line-height: 1.35;
+        color: rgba(255, 255, 255, 0.72);
     }
     .bot-room-card-place {
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
         min-width: 0;
         max-width: 100%;
-    }
-    .bot-room-card-name {
-        min-width: 0;
-        font-size: 13.5px;
-        font-weight: 700;
-        line-height: 1.3;
         overflow-wrap: anywhere;
     }
-    .bot-room-card-muted {
-        font-size: 12px;
-        line-height: 1.35;
-        color: rgba(255, 255, 255, 0.65);
-    }
     .bot-room-card-people {
-        margin-top: 4px;
+        margin: 7px 4px 0;
+        font-size: 13px;
+        line-height: 1.35;
+        color: rgba(255, 255, 255, 0.72);
+    }
+    .bot-room-card-muted {
+        margin: 0 4px;
+        font-size: 13px;
+        line-height: 1.35;
+        color: rgba(255, 255, 255, 0.72);
     }
     .bot-room-card-closed {
         display: flex;
         align-items: flex-start;
         gap: 10px;
+        margin: 3px 4px 0;
+    }
+    .bot-room-card-closed .bot-room-card-name {
+        font-size: 15px;
+    }
+    .bot-room-card-closed .bot-room-card-muted {
+        margin: 2px 0 0;
     }
     .bot-room-card-actions {
         display: flex;
         align-items: center;
-        min-height: 32px;
-        padding: 8px 0 10px;
+        margin-top: 12px;
+    }
+    .bot-room-card-actions:empty {
+        margin: 0;
     }
     .bot-room-card-button {
         display: inline-flex;
         align-items: center;
         justify-content: center;
         width: 100%;
-        height: 38px;
+        height: 40px;
         margin: 0;
         padding: 0 14px;
         border-radius: 9999px;
-        font-size: 12px;
+        font-size: 14px;
         font-weight: 700;
         line-height: 1;
         white-space: nowrap;
@@ -252,12 +269,17 @@
         cursor: pointer;
         -webkit-tap-highlight-color: transparent;
     }
-    /* On a touch screen the button is a full 44px tap target, as on a link's card. */
+    /* On a touch screen the card is a little wider and the button a full tap target. */
     @media (pointer: coarse) {
+        .bot-room-card {
+            width: 322px;
+        }
+        .bot-room-card-name {
+            font-size: 20px;
+        }
         .bot-room-card-button {
-            height: 44px;
-            padding: 0 18px;
-            font-size: 13px;
+            height: 46px;
+            font-size: 15px;
         }
     }
 </style>

@@ -17,5 +17,5 @@ export {
     picturesBetween,
 } from "./cardPictures";
 export type { CardPictureEntry, CardPicturesContent } from "./cardPictures";
-export { CardRejected, graphemeLength, plainWords } from "./text";
+export { CardRejected, graphemeLength } from "./text";
 export type { CardRejection } from "./text";

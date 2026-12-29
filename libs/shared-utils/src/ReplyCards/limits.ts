@@ -53,6 +53,3 @@ export const MAX_NODES = 3000;
  */
 export const MAX_BODY_BYTES = 16_000;
 export const MAX_BLOCKS_BYTES = 24_000;
-
-/** The line above a room card that says what the room is for ("Room to meet in"). */
-export const MAX_ROOM_HEADING_CHARS = 60;

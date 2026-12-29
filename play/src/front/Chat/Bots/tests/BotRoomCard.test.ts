@@ -56,7 +56,6 @@ const link: BotRoomLink = {
     room: "Lounge",
     world: "HQ",
     universe: "BAWES",
-    title: "Room to meet in",
 };
 
 const open = { status: "open", roomId: "r1", room: "Lounge", world: "HQ", pictureUrl: undefined };
@@ -94,14 +93,19 @@ describe("a Brick's room card", () => {
         target.remove();
     });
 
-    it("shows the heading, the room with its world and universe, and who is there", async () => {
+    it("shows the room with its world and universe, and who is there", async () => {
         await draw();
-        expect(find("botRoomCardTitle")?.textContent?.trim()).toBe("Room to meet in");
         expect(target.textContent).toContain("Lounge");
         expect(target.textContent).toContain("HQ");
         expect(target.textContent).toContain("BAWES");
         expect(find("botRoomCardPeople")?.textContent).toContain("3 people here now");
         expect(answer).toHaveBeenCalledWith("/@/bawes/hq/lounge", undefined);
+    });
+
+    it("counts nobody for a room they will go to later", async () => {
+        await draw({ link: { ...link, later: true } });
+        expect(find("botRoomCard")).not.toBeNull();
+        expect(find("botRoomCardPeople")).toBeNull();
     });
 
     it("counts nobody until Orbit says the room may be opened", async () => {

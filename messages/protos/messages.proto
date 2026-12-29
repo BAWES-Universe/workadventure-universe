@@ -2071,8 +2071,6 @@ message SpaceUser{
   // This person is on a call with a Brick (game #2004): a passing label other people see next to their status. It is
   // never a status: Busy and Do not disturb are not changed by it.
   optional bool onACall = 22;
-  // This person is talking right now (a bubble or a meeting): sent in the world space only, so a room card can say a room is quiet.
-  optional bool inConversation = 23;
 }
 
 /*message PartialSpaceUser{

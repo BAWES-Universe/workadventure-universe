@@ -3,6 +3,7 @@ import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
@@ -35,8 +36,6 @@ export type ChatUser = {
     availabilityStatus: Readable<AvailabilityStatus>;
     /** On a call with a Brick right now (game #2004): a label next to the status, never a status. */
     onACall?: Readable<boolean | undefined>;
-    /** Talking right now, in a bubble or a meeting (world users only). */
-    inConversation?: Readable<boolean | undefined>;
     username: string | undefined;
     pictureStore: PictureStore | undefined;
     /** Their saved Woka, drawn only when shown: what a person who is away looks like, until they have a live one. */
@@ -62,8 +61,6 @@ export type AdminUser = {
     availabilityStatus: Readable<AvailabilityStatus>;
     /** On a call with a Brick right now (game #2004): a label next to the status, never a status. */
     onACall?: Readable<boolean | undefined>;
-    /** Talking right now, in a bubble or a meeting (world users only). */
-    inConversation?: Readable<boolean | undefined>;
     username: string | undefined;
     pictureStore: PictureStore | undefined;
     /** Their saved Woka, drawn only when shown: what a person who is away looks like, until they have a live one. */
@@ -274,6 +271,8 @@ export interface ChatMessage {
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
+    /** A Brick tried to send a note to the Universe team and never heard back: the line under its answer says so. */
+    brickReportUnconfirmed?: boolean;
     /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */
     brickWork?: BrickWorkNote;
     /**
@@ -308,6 +307,10 @@ export interface ChatMessage {
     ask?: Readable<BotAsk | undefined>;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
+    /** Set when a bot's notice is the card of a change to how much it says: drawn as a slim card with Undo. */
+    answers?: Readable<AnswersCard | undefined>;
+    /** "Undo" on that card. */
+    undoAnswers?: () => Promise<void>;
     /** Set when a bot's notice only carries what it heard in a voice note: never drawn, its words show in the note's bubble. */
     transcriptNotice?: boolean;
     /**

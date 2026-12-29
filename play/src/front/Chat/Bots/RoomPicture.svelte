@@ -1,12 +1,11 @@
 <script lang="ts">
-    /** The wide picture on top of a room card: the copy on this chat's own server, else a plain tile with the room's letter. */
+    /** The wide picture on top of a room card: the copy on this chat's own server, else a tile in the brand's colours with the door. */
     import { getContext, hasContext, onDestroy } from "svelte";
+    import PlaceKindIcon from "../../Components/Icons/PlaceKindIcon.svelte";
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "./ReplyCards/replyCardsContext";
-    import { letterOf, tileColour } from "./ReplyCards/letterTile";
     import { isOwnServerMedia } from "./ReplyCards/mediaReference";
 
     export let reference: string | undefined = undefined;
-    export let name: string;
 
     const actions = hasContext(REPLY_CARDS_CONTEXT) ? getContext<ReplyCardsActions>(REPLY_CARDS_CONTEXT) : undefined;
 
@@ -39,17 +38,21 @@
     {#if url}
         <img src={url} alt="" draggable="false" on:error={() => (url = undefined)} />
     {:else}
-        <span class="tile" style:background={tileColour(name)}>{letterOf(name)}</span>
+        <span class="tile"><PlaceKindIcon kind="room" size={46} /></span>
     {/if}
 </div>
 
 <style>
     .room-picture {
-        height: 110px;
-        margin-bottom: 8px;
-        border-radius: 8px;
+        height: 128px;
+        border-radius: 11px;
         overflow: hidden;
         background: rgba(255, 255, 255, 0.08);
+    }
+    @media (pointer: coarse) {
+        .room-picture {
+            height: 138px;
+        }
     }
     img {
         display: block;
@@ -63,8 +66,6 @@
         height: 100%;
         align-items: center;
         justify-content: center;
-        font-size: 32px;
-        font-weight: 700;
-        color: #fff;
+        background: linear-gradient(135deg, rgba(139, 44, 245, 0.6), rgba(61, 90, 245, 0.5));
     }
 </style>

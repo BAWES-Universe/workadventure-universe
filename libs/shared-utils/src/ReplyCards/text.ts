@@ -290,16 +290,6 @@ export function readText(value: unknown, maxChars: number): string {
     return value;
 }
 
-/** `value` as one line of plain words, by the rules of a card's words, or undefined when it isn't that. */
-export function plainWords(value: unknown, maxChars: number): string | undefined {
-    if (typeof value !== "string") return undefined;
-    try {
-        return readText(value.trim(), maxChars);
-    } catch {
-        return undefined;
-    }
-}
-
 /** An `https:` link with a host and no sign-in part. Never `http:`, `javascript:`, `data:` or anything else. */
 export function readLink(value: unknown): string {
     if (typeof value !== "string") throw new CardRejected("bad_type");

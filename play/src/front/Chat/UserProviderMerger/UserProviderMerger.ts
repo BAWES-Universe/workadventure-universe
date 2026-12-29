@@ -140,7 +140,6 @@ function mergeEntries(chatUserList: PartialAnyKindOfUser[]): AnyKindOfUser {
             storedWoka: user.storedWoka || acc.storedWoka,
             availabilityStatus: user.availabilityStatus || acc.availabilityStatus,
             onACall: user.onACall || acc.onACall,
-            inConversation: user.inConversation || acc.inConversation,
             pictureStore: user.pictureStore || acc.pictureStore,
             roomName: user.roomName || acc.roomName,
             playUri: user.playUri || acc.playUri,

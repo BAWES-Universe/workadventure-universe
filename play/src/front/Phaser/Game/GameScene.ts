@@ -69,8 +69,7 @@ import { getBotServerUrl } from "../../external-modules/bots/services/BotServerU
 import { refreshThisDeviceOnce } from "../../Notification/Push/PushDevice";
 import { clearHandsOffHere, myHandRaisedStore, raisedHandsStore } from "../../Space/RaiseHand/RaiseHandStore";
 import { attendeeCameraAreaSpacesStore, stopShowingCameraToSpeakers } from "../../Space/AttendeeCamera";
-import { shareInConversation, shareOnACall } from "../../Chat/Bricks/Call/CallPresence";
-import { inConversationStore } from "../../Stores/InConversationStore";
+import { shareOnACall } from "../../Chat/Bricks/Call/CallPresence";
 import { bindPodiumToRaiseHand, clearStageState } from "../../Space/RaiseHand/PodiumStore";
 import { Loader } from "../Components/Loader";
 import { RemotePlayer } from "../Entity/RemotePlayer";
@@ -2252,21 +2251,14 @@ export class GameScene extends DirtyScene {
                     .joinSpace(
                         WORLD_SPACE_NAME,
                         FilterType.ALL_USERS,
-                        ["availabilityStatus", "chatID", "onACall", "inConversation"],
+                        ["availabilityStatus", "chatID", "onACall"],
                         this.abortController.signal
                     )
                     .then((space) => {
                         this.allUserSpace = space;
                         // Other people see "On a call" next to this person while a call with a Brick lasts (#2004)
                         // A join that answers after the scene closed must not start telling anyone anything
-                        if (!this.cleanupDone) {
-                            const stopOnACall = shareOnACall(space);
-                            const stopTalking = shareInConversation(space, inConversationStore);
-                            this.unsubscribeOnACall = () => {
-                                stopOnACall();
-                                stopTalking();
-                            };
-                        }
+                        if (!this.cleanupDone) this.unsubscribeOnACall = shareOnACall(space);
                         worldUserProvider = new WorldUserProvider(space);
                         this._worldUserCounter.forward(worldUserProvider.userCount);
                         this._worldPeopleCounter.forward(worldUserProvider.peopleCount);

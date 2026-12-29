@@ -764,7 +764,6 @@ export class Space implements SpaceInterface {
             ...user,
             // Always present, so the people list hears when it changes (a flag that is not there has no store to update)
             onACall: user.onACall === true,
-            inConversation: user.inConversation === true,
             pictureStore: readable<string | undefined>(undefined, (set) => {
                 CharacterLayerManager.wokaBase64(user.characterTextures)
                     .then((wokaBase64) => {

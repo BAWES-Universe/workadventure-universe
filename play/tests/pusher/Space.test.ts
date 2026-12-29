@@ -1017,26 +1017,4 @@ describe('Space: "On a call" for other people (game #2004)', () => {
             expect(alice.onACall).toBeUndefined();
         }
     });
-
-    it("takes whether a person is talking in the world space only", () => {
-        const talking = (spaceName: string) => ({
-            spaceName,
-            user: SpaceUser.fromPartial({ spaceUserId: "alice_1", inConversation: true }),
-            updateMask: ["inConversation"],
-        });
-        const world = makeSpaceNamed("allWorldUser");
-        world.space.applyAndGetUpdatedFieldsForUserFromUpdateSpaceUserMessage(
-            world.aliceSocket,
-            talking("world.allWorldUser")
-        );
-        expect(world.alice.inConversation).toBe(true);
-
-        const bubble = makeSpaceNamed("room#group#1");
-        expect(
-            bubble.space.applyAndGetUpdatedFieldsForUserFromUpdateSpaceUserMessage(
-                bubble.aliceSocket,
-                talking("world.room#group#1")
-            )
-        ).toBe(null);
-    });
 });

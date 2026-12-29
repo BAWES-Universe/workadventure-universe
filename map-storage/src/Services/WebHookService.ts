@@ -7,7 +7,17 @@ import { WEB_HOOK_API_TOKEN } from "../Enum/EnvironmentVariable";
  * Calls a webhook each time a WAM map is created, updated or deleted.
  */
 export class WebHookService {
+    private readonly pending = new Set<Promise<void>>();
+
     public constructor(private webHookUrl: string | undefined) {}
+
+    public async drain(): Promise<void> {
+        // Also the ones started while the first were awaited.
+        while (this.pending.size) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.allSettled([...this.pending]);
+        }
+    }
 
     /**
      * The webhook is called with a JSON body containing the following properties:
@@ -25,8 +35,8 @@ export class WebHookService {
             headers["Authorization"] = WEB_HOOK_API_TOKEN;
         }
 
-        // Make a POST request to the webhook URL using axios. Don't wait for the answer but log an error in case of problem.
-        axios
+        // Saves stay non-blocking. Only shutdown waits for outstanding requests.
+        const request = axios
             .post(
                 this.webHookUrl,
                 {
@@ -54,6 +64,8 @@ export class WebHookService {
                         mapPath ?? "no map path"
                     }, action: ${action}`
                 );
-            });
+            })
+            .finally(() => this.pending.delete(request));
+        this.pending.add(request);
     }
 }
