@@ -1,23 +1,274 @@
+/* The warning cards: a slim card under the top bar, the others peeking out under it, and a tap shows them all. Camera
+   tiles along the top push them down (--tiles-clear). On a phone the game reaches the top of the screen. */
 .warning-toast {
-  @apply rounded px-2 py-1 z-20;
-  position: absolute;
-  top: 21%;
-  max-height: clamp(150px, 10vh, 15vh); /*replace @media for small screen*/
-  width: fit-content;
-  max-width: 80%;
-  margin-left: auto;
-  margin-right: auto;
-  left: 0;
-  right: 0;
-  display: grid;
-  text-align: center;
-  pointer-events: auto;
+    position: absolute;
+    top: calc(var(--tiles-clear, 0px) + 14px);
+    inset-inline: 0;
+    z-index: 20;
+    margin-inline: auto;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(460px, calc(100% - 24px));
+    color: white;
+    font-size: 14px;
+    line-height: 1.4;
+    pointer-events: auto;
+}
 
+.warning-toast-open {
+    max-height: calc(100% - var(--tiles-clear, 0px) - 110px);
+    overflow-y: auto;
+}
 
-  /* TODO : delete after systemUI import */
-  border-color: rgb(77 75 103 / var(--border-opacity));
-  background-color: rgb(39 39 54 / 0.8);
-  --backdrop-blur: blur(4px);
-  -webkit-backdrop-filter: var(--backdrop-blur) var(--backdrop-brightness) var(--backdrop-contrast) var(--backdrop-grayscale) var(--backdrop-hue-rotate) var(--backdrop-invert) var(--backdrop-opacity) var(--backdrop-saturate) var(--backdrop-sepia);
-  backdrop-filter: var(--backdrop-blur) var(--backdrop-brightness) var(--backdrop-contrast) var(--backdrop-grayscale) var(--backdrop-hue-rotate) var(--backdrop-invert) var(--backdrop-opacity) var(--backdrop-saturate) var(--backdrop-sepia);
+/* The room under the card for the next one to peek out */
+.warning-toast-stacked {
+    padding-bottom: 12px;
+}
+
+.warning-front {
+    position: relative;
+    z-index: 1;
+}
+
+.warning-front-tappable {
+    cursor: pointer;
+}
+
+.warning-stack-more {
+    position: absolute;
+    inset-inline: 14px;
+    bottom: 0;
+    height: 40px;
+    margin: 0;
+    padding: 0;
+    border: 1px solid rgba(167, 139, 250, 0.2);
+    border-radius: 20px;
+    background: linear-gradient(160deg, #322b48, #241f35);
+    box-shadow: 0 10px 26px -10px rgba(0, 0, 0, 0.7);
+    cursor: pointer;
+
+    &:focus-visible {
+        outline: 2px solid #c4b5fd;
+    }
+}
+
+.warning-stack-clear {
+    flex: none;
+    align-self: center;
+    height: 36px;
+    margin: 0;
+    padding: 0 18px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 99px;
+    background: rgba(28, 25, 40, 0.95);
+    color: white;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.warning-card {
+    flex: none;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 68px;
+    padding-block: 12px;
+    padding-inline: 14px 8px;
+    border: 1px solid rgba(167, 139, 250, 0.2);
+    border-radius: 20px;
+    background: linear-gradient(160deg, rgba(36, 32, 54, 0.96), rgba(20, 18, 30, 0.97));
+    box-shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.6), 0 0 32px -14px rgba(134, 41, 252, 0.5);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+}
+
+.warning-card-icon {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: rgba(255, 120, 96, 0.16);
+    color: #ff8a75;
+}
+
+.warning-card-words {
+    flex: 1;
+    min-width: 0;
+    /* A long one scrolls inside the card instead of covering the map */
+    max-height: 30vh;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-line;
+    text-align: start;
+}
+
+.warning-card-title {
+    font-size: 15.5px;
+    font-weight: 700;
+    line-height: 1.25;
+}
+
+.warning-card-detail {
+    margin-top: 2px;
+    color: rgba(255, 255, 255, 0.62);
+    font-size: 13.5px;
+    line-height: 1.38;
+}
+
+.warning-card-line {
+    font-weight: 600;
+    line-height: 1.38;
+}
+
+.warning-card-action {
+    flex: none;
+    height: 36px;
+    margin: 0;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 99px;
+    background: linear-gradient(90deg, #8629fc, #4156f6);
+    color: white;
+    font-size: 13.5px;
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+
+    &:focus-visible {
+        outline: 2px solid #c4b5fd;
+        outline-offset: 2px;
+    }
+}
+
+.warning-card-close {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: rgba(255, 255, 255, 0.7);
+    cursor: pointer;
+
+    &:hover {
+        background: rgba(255, 255, 255, 0.1);
+        color: white;
+    }
+
+    &:focus-visible {
+        outline: 2px solid #c4b5fd;
+    }
+}
+
+/* A narrow phone: less room between the parts, so that a short title and its line each stay on one line. */
+@media (max-width: 420px) {
+    .warning-card {
+        gap: 8px;
+        padding-inline: 10px 4px;
+    }
+
+    .warning-card-icon {
+        width: 36px;
+        height: 36px;
+    }
+
+    .warning-card-action {
+        padding: 0 11px;
+    }
+}
+
+.warning-toast-phone {
+    top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 14px);
+}
+
+/* "Editing a room" has its pill (Done, Undo, Redo) along the top, its tool rail down the right and its panel beside
+   the rail, in a layer at 100. The card goes over that layer (still under the action bar, 301). On a computer it is
+   under the pill and keeps left of the panel (--editor-panel-width, 92px from the right) as far as its smallest width
+   allows; on a phone it is right under the pill, and the panel, the rail and the top hint start below it
+   (EditPanel.svelte, EditRail.svelte, EditMode.svelte), except on a phone held sideways, below. The sides are
+   physical: the editor places its own with left and right. */
+.warning-toast-editing {
+    top: calc(var(--tiles-clear, 0px) + 84px);
+    left: clamp(14px, calc(100% - var(--editor-panel-width, 448px) - 572px), 150px);
+    right: auto;
+    margin-inline: 0;
+    width: max(260px, min(460px, calc(100% - var(--editor-panel-width, 448px) - 120px)));
+    z-index: 101;
+}
+
+.warning-toast-phone.warning-toast-editing {
+    top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 76px);
+    left: 12px;
+    right: 12px;
+    margin-inline: auto;
+    width: auto;
+    max-width: 460px;
+}
+
+/* A phone held sideways has no height to give away: the card lies under the pill, in the middle, over the panel's
+   title and clear of its buttons, and nothing below moves. */
+@media (max-height: 500px) and (min-width: 560px) {
+    .warning-toast-phone.warning-toast-editing {
+        top: calc(max(var(--tiles-clear, 0px), env(safe-area-inset-top, 0px)) + 72px);
+        left: 0;
+        right: 0;
+        width: min(460px, calc(100% - 300px));
+    }
+
+    /* A long one scrolls sooner here, so that the search box under the card can still be tapped. */
+    .warning-toast-phone.warning-toast-editing .warning-card-words {
+        max-height: 48px;
+    }
+}
+
+/* "Look around the map" on a computer: its hint sits at the top, and its Places panel (360px, 92px from the right)
+   down the right side. The card keeps to the left of both, and where the game is too narrow for that it lies over the
+   list (which is at 21), so its X is always there. */
+.warning-toast-looking:not(.warning-toast-phone) {
+    top: calc(var(--tiles-clear, 0px) + 96px);
+    left: 14px;
+    right: auto;
+    margin-inline: 0;
+    width: max(260px, min(460px, calc(100% - 478px)));
+    z-index: 22;
+}
+
+/* On a desktop the chat floats over the start side of the game (--chat-edge is how far in). Where it would lie over
+   the card, the card moves past it: no further than needed in the middle, and beside it where the card keeps left. */
+.warning-toast-by-chat:not(.warning-toast-editing, .warning-toast-looking) {
+    inset-inline-start: clamp(0px, calc(2 * (var(--chat-edge) + 12px) + 460px - 100%), calc(100% - 284px));
+    max-width: max(260px, calc(100% - var(--chat-edge) - 24px));
+}
+
+/* Right to left, the chat is on the other side from these two: they stay, and only narrow if it reaches them. */
+html[dir="rtl"] .warning-toast-by-chat.warning-toast-editing:not(.warning-toast-phone) {
+    width: max(
+        260px,
+        min(460px, calc(100% - var(--editor-panel-width, 448px) - 120px), calc(100% - var(--chat-edge) - 28px))
+    );
+}
+
+html[dir="rtl"] .warning-toast-by-chat.warning-toast-looking:not(.warning-toast-phone) {
+    width: max(260px, min(460px, calc(100% - 478px), calc(100% - var(--chat-edge) - 28px)));
+}
+
+/* Left to right they move beside it. */
+html:not([dir="rtl"]) .warning-toast-by-chat.warning-toast-editing {
+    left: min(calc(var(--chat-edge) + 14px), calc(100% - 274px));
+    width: max(260px, min(460px, calc(100% - var(--editor-panel-width, 448px) - 120px - var(--chat-edge))));
+}
+
+html:not([dir="rtl"]) .warning-toast-by-chat.warning-toast-looking:not(.warning-toast-phone) {
+    left: min(calc(var(--chat-edge) + 14px), calc(100% - 274px));
+    width: max(260px, min(460px, calc(100% - 478px - var(--chat-edge))));
 }

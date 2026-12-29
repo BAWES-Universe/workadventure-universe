@@ -134,6 +134,7 @@ Environment variables for the Back service (backend API).
 | `GROUP_RADIUS` | No | Radius (in pixels) of a group/bubble. Defaults to 48 |
 | `ADMIN_API_URL` | No | URL of the admin API for centralized configuration |
 | `ADMIN_API_TOKEN` | No | Authentication token for the admin API |
+| `SECRET_KEY` | No | The same secret as map-storage's. It signs the confirmed WAM reads that back asks of it |
 | `CPU_OVERHEAT_THRESHOLD` | No | CPU usage threshold (in %) that triggers dropping intermediate movement packets to ease to CPU load. Defaults to 80 |
 | `JITSI_URL` | No | URL of the Jitsi Meet server for video conferencing |
 | `JITSI_ISS` | No | Jitsi JWT issuer for authentication |
