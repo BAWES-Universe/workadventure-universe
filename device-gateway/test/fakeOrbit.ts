@@ -35,6 +35,10 @@ export class FakeOrbit {
     seats = [{ seat: "seat-1", name: "Pip", look: "brick-orange" as string | null }];
     linkEnded = false;
     linkNumber = 1;
+    /** The owner's OK: not wanted, or wanted and given or not. */
+    ok: "not_needed" | "waiting" | "given" = "not_needed";
+    /** A request for it is pending. */
+    asking = false;
     private tokens = new Map<string, number>();
     private challenges = 0;
     private readonly server = http.createServer((req, res) => {
@@ -105,6 +109,12 @@ export class FakeOrbit {
         });
     }
 
+    /** What a sign-in and a press answer: the token, and what is the owner's only once it is let in. */
+    private entry(): Record<string, unknown> {
+        if (this.ok === "waiting") return { ...this.token(), waiting: true };
+        return { ...this.token(), name: this.name, seats: this.seats };
+    }
+
     private act(route: string, body: Record<string, unknown>): [number, unknown] {
         const refused: [number, unknown] = [401, { error: "Refused" }];
         switch (route) {
@@ -149,12 +159,19 @@ export class FakeOrbit {
                 }
                 this.pairing = "linked";
                 this.linkEnded = false;
-                return [200, { linked: true, ...this.token(), name: this.name, seats: this.seats }];
+                return [200, { linked: true, ...this.entry() }];
             case "signin":
-                return this.linkEnded ? refused : [200, { ...this.token(), name: this.name, seats: this.seats }];
+                return this.linkEnded ? refused : [200, this.entry()];
+            case "request":
+                if (this.linkEnded || this.tokens.get(String(body.token)) !== this.linkNumber) return refused;
+                if (this.ok !== "waiting") return [200, { open: true }];
+                this.asking = true;
+                return [200, { open: false, code: "4821", expiresIn: 600 }];
             case "device":
                 return this.linkEnded || this.tokens.get(String(body.token)) !== this.linkNumber
                     ? refused
+                    : this.ok === "waiting"
+                    ? [200, { waiting: true, asking: this.asking, linkNumber: this.linkNumber }]
                     : [
                           200,
                           {

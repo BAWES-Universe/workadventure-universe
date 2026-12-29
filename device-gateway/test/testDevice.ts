@@ -95,7 +95,11 @@ export class TestDevice {
         });
     }
 
-    answer(answer: "link" | "refuse" = "link", approval = "approval-1"): void {
+    ask(): void {
+        this.send({ t: "ask" });
+    }
+
+    answer(answer: "link" | "refuse" = "link", approval = "approval-1", more: Record<string, unknown> = {}): void {
         this.send({
             t: "answer",
             deviceCode: "secret-device-code",
@@ -103,10 +107,11 @@ export class TestDevice {
             approval,
             nextDigest: answer === "link" ? "a".repeat(64) : "",
             signature: "signature",
+            ...more,
         });
     }
 
-    signIn(challenge: string): void {
+    signIn(challenge: string, more: Record<string, unknown> = {}): void {
         this.send({
             t: "signin",
             firmwareVersion: "0.6.0",
@@ -114,6 +119,7 @@ export class TestDevice {
             secret: "secret-of-the-device",
             nextDigest: "b".repeat(64),
             signature: "signature",
+            ...more,
         });
     }
 }

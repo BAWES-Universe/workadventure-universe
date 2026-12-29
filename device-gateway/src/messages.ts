@@ -23,6 +23,8 @@ export type DeviceMessage =
           approval: string;
           nextDigest: string;
           signature: string;
+          sessionKey?: string;
+          sessionSignature?: string;
       }
     | {
           t: "signin";
@@ -31,8 +33,12 @@ export type DeviceMessage =
           secret: string;
           nextDigest: string;
           signature: string;
+          sessionKey?: string;
+          sessionSignature?: string;
       }
-    | { t: "again"; deviceCode: string };
+    | { t: "again"; deviceCode: string }
+    /** A waiting device asks for its owner's OK. */
+    | { t: "ask" };
 
 const FIELDS: Record<DeviceMessage["t"], string[]> = {
     hello: ["v", "publicKey"],
@@ -40,7 +46,11 @@ const FIELDS: Record<DeviceMessage["t"], string[]> = {
     answer: ["deviceCode", "answer", "approval", "nextDigest", "signature"],
     signin: ["firmwareVersion", "challenge", "secret", "nextDigest", "signature"],
     again: ["deviceCode"],
+    ask: [],
 };
+
+/** The key a device made when it started, and its proof: both or neither, on a sign-in or on the press that links. */
+const SESSION_FIELDS = ["sessionKey", "sessionSignature"];
 
 /** The message, or null for anything that is not exactly one of the above. */
 export function readDeviceMessage(text: string): DeviceMessage | null {
@@ -54,7 +64,10 @@ export function readDeviceMessage(text: string): DeviceMessage | null {
     const message = value as Record<string, unknown>;
     const type = message.t;
     if (typeof type !== "string" || !Object.prototype.hasOwnProperty.call(FIELDS, type)) return null;
-    const fields = FIELDS[type as DeviceMessage["t"]];
+    let fields = FIELDS[type as DeviceMessage["t"]];
+    const session = type === "signin" || (type === "answer" && message.answer === "link");
+    if (session && SESSION_FIELDS.some((field) => Object.prototype.hasOwnProperty.call(message, field)))
+        fields = [...fields, ...SESSION_FIELDS];
     if (Object.keys(message).length !== fields.length + 1) return null;
     for (const field of fields) {
         const given = message[field];

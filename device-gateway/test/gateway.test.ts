@@ -558,3 +558,116 @@ describe("what goes out and what is written down", () => {
         expect(readDeviceMessage(JSON.stringify({ t: "constructor" }))).toBeNull();
     });
 });
+
+describe("a link that needs its owner's OK", () => {
+    const session = { sessionKey: "session-key-of-this-run", sessionSignature: "session-signature" };
+
+    /** A device that signed in and waits. */
+    async function waiting(): Promise<TestDevice> {
+        orbit.ok = "waiting";
+        const who = device();
+        who.signIn(await who.hello(), session);
+        expect(await who.next("waiting")).toEqual({ t: "waiting", asking: false });
+        return who;
+    }
+
+    it("is told nothing of its owner's while it waits, and passes the session key to Orbit", async () => {
+        const who = await waiting();
+        orbit.seats = [{ seat: "seat-2", name: "Dot", look: null }];
+        await who.quiet();
+        expect(orbit.of("signin")[0]!.body).toMatchObject(session);
+        for (const private_ of ["Pip", "Dot", "Pocket Brick", "bdt_"])
+            expect(JSON.stringify(who.heard)).not.toContain(private_);
+    });
+
+    it("shows the digits it asked for, and is let in when the owner says so", async () => {
+        const who = await waiting();
+        who.ask();
+        expect(await who.next("request")).toEqual({ t: "request", code: "4821", expiresIn: 600 });
+        expect(orbit.of("request")[0]!.body.token).toBe("bdt_secret-token-1");
+        await who.quiet();
+        orbit.ok = "given";
+        expect(await who.next("open")).toEqual({
+            t: "open",
+            name: "Pocket Brick",
+            seats: [{ seat: "seat-1", name: "Pip", look: "brick-orange" }],
+        });
+        // An `ask` that crossed it changes nothing
+        who.ask();
+        await who.quiet();
+        expect(orbit.of("request")).toHaveLength(1);
+    });
+
+    it("says once that a request ended, and keeps waiting", async () => {
+        const who = await waiting();
+        who.ask();
+        await who.next("request");
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        orbit.asking = false;
+        expect(await who.next("locked")).toEqual({ t: "locked" });
+        await who.quiet(400);
+    });
+
+    it("goes back to waiting when the OK ends", async () => {
+        orbit.ok = "given";
+        const who = await linked();
+        orbit.ok = "waiting";
+        expect(await who.next("locked")).toEqual({ t: "locked" });
+        orbit.seats = [{ seat: "seat-2", name: "Dot", look: null }];
+        await who.quiet();
+    });
+
+    it("is answered on every sign-in, so the device knows its next secret was taken", async () => {
+        const who = await waiting();
+        who.ask();
+        await who.next("request");
+        // The token runs out and it signs in again: the digits still stand
+        orbit.faults.set("device", { status: 401, times: 1 });
+        const challenge = (await who.next("challenge")).challenge as string;
+        who.signIn(challenge, session);
+        expect(await who.next("waiting")).toEqual({ t: "waiting", asking: true });
+    });
+
+    it("hears unlinked, also while it waits", async () => {
+        const who = await waiting();
+        orbit.linkEnded = true;
+        const challenge = (await who.next("challenge")).challenge as string;
+        who.signIn(challenge, session);
+        await who.next("unlinked");
+    });
+
+    it("may only ask once it has signed in", async () => {
+        const who = device();
+        await who.hello();
+        who.ask();
+        expect(await who.closed()).toBe(1008);
+    });
+
+    it("takes the session key with its proof or not at all, and never with No", () => {
+        const signin = {
+            t: "signin",
+            firmwareVersion: "1",
+            challenge: "c",
+            secret: "s",
+            nextDigest: "d",
+            signature: "g",
+        };
+        expect(readDeviceMessage(JSON.stringify({ ...signin, ...session }))).not.toBeNull();
+        expect(readDeviceMessage(JSON.stringify({ ...signin, sessionKey: "k" }))).toBeNull();
+        expect(readDeviceMessage(JSON.stringify({ ...signin, ...session, more: "x" }))).toBeNull();
+        const press = { t: "answer", deviceCode: "c", approval: "a", nextDigest: "", signature: "g" };
+        expect(readDeviceMessage(JSON.stringify({ ...press, answer: "link", ...session }))).not.toBeNull();
+        expect(readDeviceMessage(JSON.stringify({ ...press, answer: "refuse", ...session }))).toBeNull();
+        expect(readDeviceMessage(JSON.stringify({ t: "ask" }))).not.toBeNull();
+        expect(readDeviceMessage(JSON.stringify({ t: "ask", more: "x" }))).toBeNull();
+    });
+
+    it("passes the session key with the press that links", async () => {
+        const who = await pairing();
+        orbit.pairing = "confirm";
+        await who.next("confirm");
+        who.answer("link", "approval-1", session);
+        await who.next("linked");
+        expect(orbit.of("confirm")[0]!.body).toMatchObject(session);
+    });
+});

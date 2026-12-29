@@ -71,6 +71,21 @@ Text frames of JSON, at most 4 KB, `t` naming the type. One connection per devic
 |                                                                           | `bricks` { name, seats } on a change                        |
 |                                                                           | `unlinked`, `update`, `busy` { retryIn }                    |
 
+### The owner's OK after a restart
+
+A device that makes a new key pair each time it starts sends `sessionKey` and `sessionSignature` with `signin`, and with
+`answer` when it links. Such a link needs its owner's OK after a restart (Orbit's `docs/DEVICE-LINK.md`).
+
+| Device sends | Gateway answers                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------ |
+| `signin`     | `linked` when let in, else `waiting` { asking }: signed in, nothing of the owner's is sent |
+| `ask`        | `request` { code, expiresIn }: four digits for the owner to type on their phone            |
+|              | `open` { name, seats } when the owner said yes                                             |
+|              | `locked` when the OK ends, or a request ends without one                                   |
+
+A device keeps its next secret on `linked` and `waiting` only, which answer a sign-in or the press. `open` and `locked`
+can cross a sign-in on its way. While it waits, `ask` is all it may add.
+
 `refused` and `unlinked` are the only messages that make a device forget its link, and they are sent only for Orbit's
 own refusal. A `challenge` may come at any time and replaces the one before it.
 

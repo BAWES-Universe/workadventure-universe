@@ -3,6 +3,10 @@
 //   hello ─▶ greeted ──start / again──▶ pairing ──press──▶ linked
 //                └──────────────signin────────────────────▶ linked
 //
+// A link that needs its owner's OK is in one more state while it has none: it is told nothing of its owner's, and may
+// only ask for the OK. `linked` and `waiting` answer a sign-in or the press, and only they tell the device its next
+// secret was taken. What a later poll finds is said as `open` and `locked`, which can cross a sign-in on its way.
+//
 // A device forgets its link on `refused` and `unlinked`, so those are sent only for Orbit's own refusal. The token
 // Orbit gives stays here, in memory, and ends with the connection.
 import type { RawData, WebSocket } from "ws";
@@ -61,19 +65,33 @@ interface Pairing {
     shownApproval?: string;
 }
 
-interface Linked {
+interface Session {
     token: string;
     tokenEnds: number;
-    /** What the device was last told, to send only changes. */
-    shown: string;
+    /** When the device was last asked to sign in again. */
     askedAt: number;
 }
+
+interface Linked extends Session {
+    /** What the device was last told, to send only changes. */
+    shown: string;
+}
+
+interface Waiting extends Session {
+    /** A request for the OK is pending, and its digits are on the device's screen. */
+    asking: boolean;
+}
+
+/** How often a device that shows its digits is asked about, in Orbit's seconds. */
+const ASKING_POLL_SECONDS = 5;
 
 export class Connection {
     private publicKey?: string;
     private greeted = false;
     private pairing?: Pairing;
     private linked?: Linked;
+    /** Signed in without the owner's OK. Never together with `linked`: what reads `linked` sees only what is open. */
+    private locked?: Waiting;
     private closed = false;
     private stale = 0;
     private waiting = 0;
@@ -81,7 +99,7 @@ export class Connection {
     private windowStart = Date.now();
     private inWindow = 0;
     private deadline?: NodeJS.Timeout;
-    private poll?: NodeJS.Timeout;
+    private timer?: NodeJS.Timeout;
     /** Called once, when the connection is linked or gone: it no longer counts against the unlinked limits. */
     onSettled?: () => void;
 
@@ -109,9 +127,10 @@ export class Connection {
         if (this.closed) return;
         this.closed = true;
         clearTimeout(this.deadline);
-        clearTimeout(this.poll);
+        clearTimeout(this.timer);
         if (this.publicKey) this.host.release(this.publicKey, this);
         this.linked = undefined;
+        this.locked = undefined;
         this.settle();
         this.host.counts.add("closed");
     }
@@ -179,23 +198,29 @@ export class Connection {
     }
 
     private async handle(message: DeviceMessage): Promise<void> {
+        const signedIn = !!(this.linked || this.locked);
         switch (message.t) {
             case "hello":
                 // Said again only after `busy`, by the same device
-                if (message.publicKey !== this.publicKey || this.greeted || this.pairing || this.linked)
+                if (message.publicKey !== this.publicKey || this.greeted || this.pairing || signedIn)
                     return this.reject();
                 return this.challenge();
             case "start":
-                if (this.pairing || this.linked) return this.reject();
+                if (this.pairing || signedIn) return this.reject();
                 return this.start(message);
             case "again":
-                if (this.pairing || this.linked) return this.reject();
+                if (this.pairing || signedIn) return this.reject();
                 return this.again(message.deviceCode);
             case "answer":
                 return this.answer(message);
             case "signin":
                 if (this.pairing) return this.reject();
                 return this.signIn(message);
+            case "ask":
+                // May cross the `linked` that was on its way
+                if (this.linked) return;
+                if (!this.locked) return this.reject();
+                return this.askForOk(this.locked);
         }
     }
 
@@ -220,7 +245,7 @@ export class Connection {
     }
 
     private refused(): void {
-        const wasLinked = !!this.linked;
+        const wasLinked = !!(this.linked || this.locked);
         this.host.counts.add(wasLinked ? "unlinked" : "refused");
         this.send({ t: wasLinked ? "unlinked" : "refused" });
         this.close(1000);
@@ -294,8 +319,8 @@ export class Connection {
     }
 
     private pollPairingLater(pairing: Pairing): void {
-        clearTimeout(this.poll);
-        this.poll = setTimeout(
+        clearTimeout(this.timer);
+        this.timer = setTimeout(
             () =>
                 this.run(async () => {
                     if (this.pairing !== pairing) return;
@@ -335,7 +360,7 @@ export class Connection {
 
     private stopPairing(): void {
         this.pairing = undefined;
-        clearTimeout(this.poll);
+        clearTimeout(this.timer);
         this.arm(this.host.timings.signInMs);
     }
 
@@ -345,8 +370,8 @@ export class Connection {
     }
 
     private async answer(message: Extract<DeviceMessage, { t: "answer" }>): Promise<void> {
-        const { deviceCode, answer: pressed, approval, nextDigest, signature } = message;
-        if (this.linked) return this.reject();
+        const { deviceCode, answer: pressed, approval, nextDigest, signature, sessionKey, sessionSignature } = message;
+        if (this.linked || this.locked) return this.reject();
         // Sent again, or across the end of the pairing
         if (!this.pairing) return this.notTaken(deviceCode);
         if (deviceCode !== this.pairing.deviceCode) return this.reject();
@@ -356,6 +381,7 @@ export class Connection {
             approval,
             nextDigest,
             signature,
+            ...(sessionKey === undefined ? {} : { sessionKey, sessionSignature }),
         });
         if (answer.kind === "busy") return this.busy(answer.retryIn);
         if (answer.kind === "ok") {
@@ -376,7 +402,7 @@ export class Connection {
     }
 
     private async signIn(message: Extract<DeviceMessage, { t: "signin" }>): Promise<void> {
-        const { firmwareVersion, challenge, secret, nextDigest, signature } = message;
+        const { firmwareVersion, challenge, secret, nextDigest, signature, sessionKey, sessionSignature } = message;
         const answer = await this.ask("signin", {
             publicKey: this.publicKey,
             firmwareVersion,
@@ -384,6 +410,7 @@ export class Connection {
             secret,
             nextDigest,
             signature,
+            ...(sessionKey === undefined ? {} : { sessionKey, sessionSignature }),
             address: this.address,
         });
         if (answer.kind !== "ok") return this.turnedDown(answer);
@@ -393,66 +420,124 @@ export class Connection {
     private async enter(data: Record<string, unknown>, event: "linked" | "signed_in"): Promise<void> {
         const { token, expiresAt } = data;
         if (typeof token !== "string") return this.busy();
-        const shown = { name: cleanName(data.name), seats: cleanSeats(data.seats) };
-        this.stale = 0;
-        this.pairing = undefined;
-        this.linked = {
+        const session = {
             token,
             tokenEnds: Date.parse(String(expiresAt)) || Date.now() + 60 * 60_000,
-            shown: JSON.stringify(shown),
             askedAt: 0,
         };
+        this.stale = 0;
+        this.pairing = undefined;
         this.greeted = true;
         clearTimeout(this.deadline);
         this.settle();
         if (!this.host.hold(this.publicKey!, this)) return;
         this.host.counts.add(event);
-        this.send({ t: "linked", ...shown });
-        this.pollLinkedLater(this.linked);
+        if (data.waiting === true) {
+            this.wait(session);
+            // Every sign-in is answered, and `asking` says whether the digits on its screen still stand
+            return this.send({ t: "waiting", asking: this.locked!.asking });
+        }
+        this.open(session, data, "linked");
+    }
+
+    /** Told what is its owner's, and followed from here on. */
+    private open(session: Session, data: Record<string, unknown>, as: "linked" | "open"): void {
+        const shown = { name: cleanName(data.name), seats: cleanSeats(data.seats) };
+        this.locked = undefined;
+        this.linked = { ...session, shown: JSON.stringify(shown) };
+        this.send({ t: as, ...shown });
+        this.pollLater(this.linked);
+    }
+
+    /** Without the owner's OK. */
+    private wait(session: Session): void {
+        const before = this.locked;
+        this.linked = undefined;
+        this.locked = { ...session, asking: before?.asking ?? false };
+        if (!before) this.host.counts.add("waiting");
+        this.pollLater(this.locked);
+    }
+
+    private async askForOk(locked: Waiting): Promise<void> {
+        const answer = await this.ask("request", { token: locked.token, address: this.address });
+        // The token ran out or the link changed: only a sign-in says which
+        if (answer.kind === "refused") return this.askToSignIn(locked);
+        if (answer.kind !== "ok") return this.busy(answer.kind === "busy" ? answer.retryIn : undefined);
+        if (answer.data.open === true) return this.poll(locked);
+        const { code, expiresIn } = answer.data;
+        if (typeof code !== "string" || !/^\d{4}$/.test(code)) return this.busy();
+        locked.asking = true;
+        this.host.counts.add("asked");
+        this.send({ t: "request", code, expiresIn: Math.max(1, Math.round(Number(expiresIn)) || 600) });
+        this.pollLater(locked);
     }
 
     private stopBeingLinked(): void {
-        if (!this.linked) return;
+        if (!this.linked && !this.locked) return;
         this.linked = undefined;
-        clearTimeout(this.poll);
+        this.locked = undefined;
+        clearTimeout(this.timer);
         this.arm(this.host.timings.signInMs);
     }
 
-    private pollLinkedLater(linked: Linked): void {
-        clearTimeout(this.poll);
-        this.poll = setTimeout(
+    /** Asks Orbit again and again while this is the connection's state. */
+    private pollLater(state: Linked | Waiting): void {
+        clearTimeout(this.timer);
+        const every =
+            "asking" in state && state.asking
+                ? ASKING_POLL_SECONDS * this.host.timings.secondMs
+                : this.host.timings.linkedPollMs;
+        this.timer = setTimeout(
             () =>
                 this.run(async () => {
-                    if (this.linked !== linked) return;
-                    await this.pollLinked(linked);
-                    if (this.linked === linked) this.pollLinkedLater(linked);
+                    if (this.linked !== state && this.locked !== state) return;
+                    await this.poll(state);
+                    if (this.linked === state || this.locked === state) this.pollLater(state);
                 }),
-            this.host.timings.linkedPollMs
+            every
         );
     }
 
-    private async pollLinked(linked: Linked): Promise<void> {
-        if (Date.now() > linked.tokenEnds - this.host.timings.renewBeforeMs) await this.askToSignIn(linked);
+    private async poll(state: Linked | Waiting): Promise<void> {
+        if (Date.now() > state.tokenEnds - this.host.timings.renewBeforeMs) await this.askToSignIn(state);
         const answer = await this.ask("device", {
-            token: linked.token,
+            token: state.token,
         });
         // A refused token is not the end of the link (a Brick taken off ends it too): only a refused sign-in is
-        if (answer.kind === "refused") return this.askToSignIn(linked);
+        if (answer.kind === "refused") return this.askToSignIn(state);
         if (answer.kind !== "ok") return;
+        const { token, tokenEnds, askedAt } = state;
+        if (answer.data.waiting === true) {
+            // The OK ran out, or another run of the device got one
+            if (!("asking" in state)) {
+                this.wait({ token, tokenEnds, askedAt });
+                return this.send({ t: "locked" });
+            }
+            // The request ran out or was mistyped too often
+            if (state.asking && answer.data.asking !== true) {
+                state.asking = false;
+                this.send({ t: "locked" });
+            }
+            return;
+        }
+        if ("asking" in state) {
+            this.host.counts.add("let_in");
+            return this.open({ token, tokenEnds, askedAt }, answer.data, "open");
+        }
         const shown = {
             name: cleanName(answer.data.name),
             seats: cleanSeats(answer.data.seats),
         };
         const text = JSON.stringify(shown);
-        if (text === linked.shown) return;
-        linked.shown = text;
+        if (text === state.shown) return;
+        state.shown = text;
         this.host.counts.add("bricks_changed");
         this.send({ t: "bricks", ...shown });
     }
 
-    private async askToSignIn(linked: Linked): Promise<void> {
-        if (Date.now() - linked.askedAt < this.host.timings.askAgainMs) return;
-        linked.askedAt = Date.now();
+    private async askToSignIn(session: Session): Promise<void> {
+        if (Date.now() - session.askedAt < this.host.timings.askAgainMs) return;
+        session.askedAt = Date.now();
         await this.challenge(true);
     }
 }
