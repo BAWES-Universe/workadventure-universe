@@ -13,5 +13,7 @@ describe('a voice worker fault told to Sentry', () => {
         reportVoiceFault('worker_link_lost', 601_000);
         expect(sent.mock.calls.map((call) => call[1].tags.code)).toEqual(['worker_link_lost', 'room_audio_failed', 'worker_link_lost']);
         expect(sent.mock.calls[0][0]).toBe('The connection to the voice worker dropped');
+        // The same words go as the step, which is what the report filter keeps
+        expect(sent.mock.calls[0][1].tags.step).toBe('The connection to the voice worker dropped');
     });
 });

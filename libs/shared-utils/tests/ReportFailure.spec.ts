@@ -15,6 +15,14 @@ describe("the report of one of our own failures", () => {
         expect(`${sent.stack} ${JSON.stringify(context)}`).not.toMatch(/abc123|sara@example/);
     });
 
+    it("sends no stack at all when there is none of ours to send", () => {
+        const send = vi.fn();
+        setFailureSender(send);
+        reportFailure("back/Test", "Nothing was thrown");
+        const [sent] = send.mock.calls[0] as [Error];
+        expect(sent.stack).toBe("OurFailure: back/Test: Nothing was thrown (no_error_object)");
+    });
+
     it("never throws when sending fails", () => {
         setFailureSender(() => {
             throw new Error("down");
