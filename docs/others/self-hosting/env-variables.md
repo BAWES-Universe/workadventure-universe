@@ -71,6 +71,7 @@ Environment variables for the Play service (frontend and pusher).
 | `MAX_USERNAME_LENGTH` | No | Maximum allowed length for usernames. Defaults to 32 (full names from sign-in fit) |
 | `MAX_PER_GROUP` | No | Maximum number of users in a bubble/group. Defaults to 4 |
 | `MAX_DISPLAYED_VIDEOS` | No | An approximation of the maximum number of videos displayed at once. If there are more videos to display, the user will have to scroll. The number of videos can sometimes be slightly greater (MAX_DISPLAYED_VIDEOS + number of videos to display % number of videos per row). This is useful to avoid overloading the Livekit server when a lot of people are in the same room. |
+| `BROADCAST_NEARBY_VOLUME` | No | How loud nearby talk (bubbles and meeting rooms) plays while someone broadcasts, from 0 to 1. 1 keeps it at full volume. Defaults to 0.5 |
 | `NODE_ENV` | No | Node.js environment: 'development', 'production', or 'test' |
 | `CONTACT_URL` | No | URL for users to contact support or administrators |
 | `POSTHOG_API_KEY` | No | PostHog API key for analytics tracking |
