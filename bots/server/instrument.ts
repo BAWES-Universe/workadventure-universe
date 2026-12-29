@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/node";
 import { withoutConsoleBreadcrumbs } from "../utils/sentryBreadcrumbs";
+import { isDeviceTurnRequest, withoutDeviceTurnRequest } from "../utils/sentryDeviceTurns";
 
 const SENTRY_DSN = process.env.SENTRY_DSN_BOT;
 // "" must read as unset: the image default is ENV RELEASE_VERSION="", and an empty string
@@ -34,7 +35,11 @@ if (SENTRY_DSN) {
             enableLogs: true,
             integrations: [
                 Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
+                // A spoken turn's sound and ticket stay out (see sentryDeviceTurns)
+                Sentry.httpIntegration({ ignoreIncomingRequests: isDeviceTurnRequest, ignoreIncomingRequestBody: isDeviceTurnRequest }),
             ],
+            beforeSend: withoutDeviceTurnRequest,
+            beforeSendTransaction: withoutDeviceTurnRequest,
         };
 
         Sentry.init(sentryOptions);

@@ -268,6 +268,8 @@ export interface ChatMessage {
     answeredNearby?: boolean;
     /** A Brick's reply to a voice note: it has a Listen button. */
     listenable?: ListenableReply;
+    /** What the person said to the Brick on a linked device: drawn as theirs, "From your device", and theirs to delete. */
+    fromDevice?: boolean;
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */

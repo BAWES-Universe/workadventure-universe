@@ -17,6 +17,7 @@ import { CARD_PICK_KEY } from "../../Bots/ReplyCards/replyCardsContext";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
 import { readListenable, type ListenableReply } from "../../Bots/ListenReply";
+import { readFromDevice } from "../../Bots/FromDevice";
 import {
     readAppOffer,
     readBrickIdeas,
@@ -234,6 +235,7 @@ export class MatrixChatMessage implements ChatMessage {
     replyCards: ParsedReply | undefined;
     answeredNearby: boolean;
     listenable: ListenableReply | undefined;
+    readonly fromDevice: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
@@ -308,6 +310,9 @@ export class MatrixChatMessage implements ChatMessage {
         this.spoken = callSpokenOf(event.getOriginalContent()?.[CALL_SPOKEN_KEY]) ? true : undefined;
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
+        this.fromDevice = this.isDirect && this.holdsDeviceWords();
+        // A reply would quote the person's own words under the Brick's name
+        if (this.fromDevice) this.canReply.set(false);
         this.content = this.initMessageContent();
         this.isQuotedMessage = isQuotedMessage;
         this.isDeleted = writable(this.getIsDeleted());
@@ -336,14 +341,29 @@ export class MatrixChatMessage implements ChatMessage {
                 ?.hasSufficientPowerLevelFor("redact", myPowerLevel) ?? false;
 
         // In a group, a moderator can delete others' messages. In a DM, whoever started it is admin in Matrix
-        // (older DMs), and that must not let them delete what the other person sent.
+        // (older DMs), and that must not let them delete what the other person sent. What the person said on their
+        // device was sent by the Brick, and is theirs to delete.
         this.canDelete = writable(
-            this.isMyMessage || (!this.isDirect && hasSufficientPowerLevel && myPowerLevel > senderPowerLevel)
+            this.isMyMessage ||
+                (this.fromDevice && hasSufficientPowerLevel) ||
+                (!this.isDirect && hasSufficientPowerLevel && myPowerLevel > senderPowerLevel)
         );
 
         event.on(MatrixEventEvent.Decrypted, this.onDecrypted);
 
         this.initReactions();
+    }
+
+    private holdsDeviceWords(): boolean {
+        const sender = this.event.getSender();
+        if (readFromDevice(sender, this.event.getOriginalContent())) return true;
+        // Deleted, its content is gone, mark and all. In a direct chat this app lets a person delete no other message
+        // of a bot's, so one they deleted themselves was one of these
+        return (
+            this.event.isRedacted() &&
+            botIdFromChatId(sender) !== undefined &&
+            this.event.getUnsigned().redacted_because?.sender === this.room.client.getUserId()
+        );
     }
 
     private getSender() {

@@ -33,6 +33,8 @@ export interface HearHooks {
      * (Orbit down or refusing), which the hearing then deletes itself at once, so nothing is left behind unrecorded.
      */
     cleanup?: (refs: { file?: string; transcription?: string }) => Promise<{ file?: string; transcription?: string }>;
+    /** Asked between sending the sound and ordering the paid words, where those are two calls: false orders nothing. */
+    stillOn?: () => Promise<boolean>;
 }
 
 /** What a hearing provider does with a clip. One per adapter that can read a file. */

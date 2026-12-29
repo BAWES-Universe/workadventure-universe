@@ -1,0 +1,97 @@
+#!/usr/bin/env node
+// A test device that goes through a running gateway to a test Orbit, so the whole path runs without a board.
+//
+//   GATEWAY_URL=ws://localhost:8840/v1 node scripts/device-through-gateway.mjs
+//
+// It starts a link, prints the address and the six digits, waits while you approve it in Orbit, presses Link (or No with
+// --no), drops the connection, signs in again with its key and then prints every change until you stop it. Key and
+// secrets live only in this run. For a test server and a test account.
+import { createHash, generateKeyPairSync, randomBytes, sign } from "node:crypto";
+import { WebSocket } from "ws";
+
+const url = process.env.GATEWAY_URL ?? "ws://localhost:8840/v1";
+const pair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const publicKey = pair.publicKey.export({ type: "spki", format: "der" }).toString("base64url");
+const signed = (purpose, values) =>
+    sign("sha256", Buffer.from(["universe-device:v1", purpose, ...values].join("\n")), pair.privateKey).toString(
+        "base64url"
+    );
+const digest = (secret) => createHash("sha256").update(secret).digest("hex");
+const newSecret = () => randomBytes(32).toString("base64url");
+const model = "Test device (script)";
+const firmwareVersion = "0.0.0";
+let secret = newSecret();
+let pending = null;
+let deviceCode = null;
+let linkedOnce = false;
+
+const say = (line) => console.log(line);
+
+function connect(begin) {
+    const ws = new WebSocket(url);
+    const send = (message) => ws.send(JSON.stringify(message));
+    ws.on("open", () => send({ t: "hello", v: 1, publicKey }));
+    ws.on("error", (error) => say(`Connection trouble: ${error.message}`));
+    ws.on("close", (code) => say(`Closed (${code})`));
+    ws.on("message", (data) => {
+        const message = JSON.parse(data.toString());
+        switch (message.t) {
+            case "challenge": {
+                const { challenge } = message;
+                if (begin === "start") {
+                    return send({
+                        t: "start",
+                        algorithm: "ES256",
+                        model,
+                        firmwareVersion,
+                        challenge,
+                        signature: signed("start", [challenge, publicKey, model, firmwareVersion]),
+                    });
+                }
+                pending ??= newSecret();
+                const nextDigest = digest(pending);
+                return send({
+                    t: "signin",
+                    firmwareVersion,
+                    challenge,
+                    secret,
+                    nextDigest,
+                    signature: signed("signin", [challenge, publicKey, firmwareVersion, digest(secret), nextDigest]),
+                });
+            }
+            case "pairing":
+                deviceCode = message.deviceCode;
+                return say(`Open (as a test account): ${message.link}\nDigits on the screen: ${message.code}`);
+            case "confirm": {
+                say(`Link to ${message.owner}?  ${message.bricks.map((brick) => brick.name).join(", ")}`);
+                const answer = process.argv.includes("--no") ? "refuse" : "link";
+                const nextDigest = answer === "link" ? digest(secret) : "";
+                return send({
+                    t: "answer",
+                    deviceCode,
+                    answer,
+                    approval: message.approval,
+                    nextDigest,
+                    signature: signed("confirm", [deviceCode, answer, message.approval, nextDigest]),
+                });
+            }
+            case "linked":
+                if (pending) [secret, pending] = [pending, null];
+                say(`Linked as “${message.name}”: ${message.seats.map((seat) => seat.name).join(", ")}`);
+                if (!linkedOnce) {
+                    linkedOnce = true;
+                    ws.removeAllListeners("message");
+                    ws.close();
+                    connect("signin");
+                }
+                return;
+            case "bricks":
+                return say(`Now “${message.name}”: ${message.seats.map((seat) => seat.name).join(", ")}`);
+            default:
+                say(JSON.stringify(message));
+                if (message.t === "ended" || message.t === "unlinked" || message.t === "refused") ws.close();
+        }
+    });
+}
+
+connect("start");
