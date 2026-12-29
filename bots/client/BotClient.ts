@@ -2705,15 +2705,6 @@ export class BotClient {
         if (this.lastSpoken.size > 500) this.lastSpoken.delete(this.lastSpoken.keys().next().value!);
     }
 
-    /**
-     * Whether the last line from this person to reach the bot was said out loud and not typed, without using up the
-     * answer `takeSpoken` gives: a typed line forgets the spoken one before it, so this is false for anything typed.
-     */
-    saidOutLoud(spaceName: string, playerId: number): boolean {
-        const at = this.lastSpoken.get(`${spaceName}|${playerId}`);
-        return at !== undefined && Date.now() - at <= BotClient.SPOKEN_FRESH_MS;
-    }
-
     /** When the line the bot is answering for this person right now reached it (see BaseBehavior.lineHeardAt). */
     lineHeardAt(playerId: number): number | undefined {
         return this.behavior?.lineHeardAt(playerId);
@@ -4141,7 +4132,8 @@ export class BotClient {
                             detectedMime,
                             galleryUrls.length > 0 ? galleryUrls : undefined,
                             BotClient.uploadsOf(spaceMessage, detectedMime),
-                            heardAt
+                            heardAt,
+                            !!spaceMessage.spoken
                         )).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);

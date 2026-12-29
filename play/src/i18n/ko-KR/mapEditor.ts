@@ -2,6 +2,29 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
+    edit: {
+        bots: {
+            page: {
+                say: {
+                    howMuch: "{name}의 답변 길이는 어느 정도가 좋을까요?",
+                    orInChat: "채팅에서 언제든지 {name}에게 말할 수도 있어요.",
+                    answerMatch: "나에게 맞추기",
+                    answerMatchTag: "새 Brick은 여기서 시작해요",
+                    answerMatchHint: "처음에는 짧게, 그다음 얼마나 읽고 싶어 하는지 배워요.",
+                    answerShort: "짧게",
+                    answerShortHint: "한 문장에서 세 문장. 물어보면 더 알려 줘요.",
+                    answerFull: "모두 설명하기",
+                    answerFullHint: "이유와 단계까지 담은 전체 답변.",
+                    exampleWith: "'{choice}' 예시",
+                    exampleQuestion: "박물관은 월요일에 여나요?",
+                    exampleMatch: "아니요, 월요일에는 휴관이에요. 화요일 오전 10시에 열어요. 그날로 계획해 드릴까요?",
+                    exampleShort: "아니요, 월요일에는 휴관이에요. 화요일 10시에 열어요.",
+                    exampleFull:
+                        "아니요, 월요일은 전시실을 청소하는 날이라 휴관이에요. 화요일 오전 10시에 열고 오후 6시에 닫아요. 방문하려면 화요일부터 일요일 중 하루를 고르고, 다 보려면 오후 4시까지 도착하고, 출발 전에 공휴일 운영 시간을 확인하세요.",
+                },
+            },
+        },
+    },
     map: {
         refreshPrompt: "새 버전의 지도가 감지되었습니다. 새로고침이 필요합니다",
     },

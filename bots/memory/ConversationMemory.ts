@@ -506,16 +506,6 @@ export class ConversationMemory {
     /**
      * Add a message to conversation history
      */
-    /** The person's newest line was said out loud. */
-    markSpoken(botId: string, playerId: number): void {
-        const history = this.getMemory(botId, playerId)?.conversationHistory ?? [];
-        for (let i = history.length - 1; i >= 0; i--) {
-            if (history[i].sender !== 'person') continue;
-            history[i].spoken = true;
-            return;
-        }
-    }
-
     addMessage(
         botId: string,
         playerId: number,
@@ -527,7 +517,9 @@ export class ConversationMemory {
         /** Who heard it when it was said, for a line kept a while after (its files were read first). Otherwise asked now. */
         arrived?: { heard: Heard | undefined },
         /** The line was made from a file review's notes, or (a line the system wrote about an approved file card) names the person's file: kept marked, so a later reply that reads it from the history is held to the same check. */
-        fromReview = false
+        fromReview = false,
+        /** The person said it out loud. Given with the line, so every copy of it has it. */
+        spoken = false
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();
@@ -550,6 +542,7 @@ export class ConversationMemory {
             spaceName,
             ...(heard ? { heard } : {}),
             ...(fromReview ? { fromReview: true } : {}),
+            ...(spoken && sender === 'person' ? { spoken: true as const } : {}),
         });
 
         // Trim history if too long: never below what this bot's replies read

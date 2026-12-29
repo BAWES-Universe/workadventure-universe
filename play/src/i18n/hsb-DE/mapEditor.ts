@@ -2,6 +2,30 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
+    edit: {
+        bots: {
+            page: {
+                say: {
+                    howMuch: "Kelko ma {name} prajić?",
+                    orInChat: "Móžeš to {name} tež kóždy čas w chaće prajić.",
+                    answerMatch: "Mi so přiměrić",
+                    answerMatchTag: "Nowe Bricks tu startuja",
+                    answerMatchHint: "Započina krótko a potom nawuknje, kelko rady čitaš.",
+                    answerShort: "Krótko",
+                    answerShortHint: "Jedna do třoch sadow. Wjace, hdyž so prašeš.",
+                    answerFull: "Wšitko rozjasnić",
+                    answerFullHint: "Cyłe wotmołwjenje, z přičinami a krokami.",
+                    exampleWith: "Přikład z „{choice}“",
+                    exampleQuestion: "Je muzej póndźelu wočinjeny?",
+                    exampleMatch:
+                        "Ně, póndźelu je zawrjeny. Wočinja so wutoru w 10 hodź. Mam wopyt za tón čas planować?",
+                    exampleShort: "Ně, póndźelu je zawrjeny. Wočinja so wutoru w 10.",
+                    exampleFull:
+                        "Ně, póndźelu je zawrjeny, dokelž so rumnosće rjedźa. Wočinja so wutoru w 10 hodź. a začinja so w 18 hodź. Zo by tam šoł: wuzwol sej dźeń wot wutory do njedźele, přińdź hač do 16 hodź., zo by wšitko widźał, a skontroluj do wotjězda wočinjenske časy na swjatych dnjach.",
+                },
+            },
+        },
+    },
     sideBar: {
         areaEditor: "Płoninu wobdźěłać",
         entityEditor: "Entita wobdźěłać",

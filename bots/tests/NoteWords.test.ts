@@ -106,6 +106,12 @@ describe('how sure the hearing was', () => {
         expect(askAgainLine([], 'ar')).toBe('ما سمعت المقطع زين. ممكن تعيده أو تكتبه؟');
         expect(askAgainLine(['en'], 'cy')).toBe("I didn't hear it well. Can you say it again or type it?");
     });
+
+    it('asks again in the language they last wrote in, else the one the note sounded like', () => {
+        expect(askAgainLine(['fr', 'en'], 'de')).toBe("Je n'ai pas bien entendu. Pouvez-vous le redire ou l'écrire ?");
+        expect(askAgainLine([], 'de')).toBe('Ich habe das nicht gut verstanden. Kannst du es noch einmal sagen oder schreiben?');
+        expect(askAgainLine([], 'constructor')).toBe("I didn't hear it well. Can you say it again or type it?");
+    });
 });
 
 describe('how much a Brick says, a setting of the Brick', () => {

@@ -3216,7 +3216,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The pictures event that follows
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
-            const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed');
+            const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed') && this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
             const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.

@@ -95,6 +95,14 @@ describe('a reply after how much to say was saved', () => {
         expect((held as { pendingBricks?: unknown[] }).pendingBricks).toEqual([report]);
     });
 
+    it('still says a report could not be confirmed when making the reply fails', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const reply = await replies('', true, { kind: 'report_unconfirmed' });
+        expect(reply?.text).toBe(REPORT_UNCONFIRMED_TEXT);
+        expect(reply?.failed).toBeUndefined();
+        expect(reply?.bricks).toEqual([]);
+    });
+
     it('says a report could not be confirmed when the model says nothing else, once', async () => {
         const reply = await replies('', false, { kind: 'report_unconfirmed' });
         expect(reply?.text).toBe(REPORT_UNCONFIRMED_TEXT);

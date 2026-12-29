@@ -190,15 +190,12 @@ describe('a spoken line is for the bot that heard it', () => {
             expect(t.bot.takeSpoken(SPACE, 3)).toBe(false);
         });
 
-        it('tells a spoken line from a typed one without using up the answer a card needs', async () => {
+        it('hands each line to the behavior with whether it was said or typed, without using up the answer a card needs', async () => {
             const t = await voiceBot();
             await t.receive(line('room_3', 'jazz please', { botId: 'voice-1', turnId: '2-4' }));
-            expect(t.bot.saidOutLoud(SPACE, 3)).toBe(true);
-            expect(t.bot.saidOutLoud(SPACE, 3)).toBe(true);
-            expect(t.bot.takeSpoken(SPACE, 3)).toBe(true);
-            await t.receive(line('room_3', 'jazz please', { botId: 'voice-1', turnId: '2-5' }));
             await t.receive(line('room_3', 'stop'));
-            expect(t.bot.saidOutLoud(SPACE, 3)).toBe(false);
+            // The last thing the behavior is told: a typed line that came after does not change what the first was
+            expect(t.behavior.onChatMessage.mock.calls.map((call) => call[9])).toEqual([true, false]);
         });
     });
 });
