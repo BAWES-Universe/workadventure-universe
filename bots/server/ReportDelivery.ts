@@ -15,9 +15,41 @@ interface Diagnostic {
     release?: string;
 }
 
+interface FixNotice {
+    key: string;
+    botId: string;
+    address: string;
+    release: string;
+    idea?: boolean;
+    /** The problem's name from Orbit's own fixed list, never words of a report or a chat. */
+    title?: { en: string; ar: string };
+    /** The language the reader used when they last looked at their report; absent when Orbit does not know it. */
+    lang?: 'en' | 'ar';
+}
+
 export interface ReportWork {
     diagnostic?: Diagnostic;
-    notice?: { key: string; botId: string; address: string; release: string; idea?: boolean };
+    notice?: FixNotice;
+}
+
+/** A name fit to stand inside a sentence: one short line. */
+const isTitle = (title: unknown): title is string => typeof title === 'string' && /^[^\p{Cc}\u2028\u2029]{1,150}$/u.test(title);
+
+/** What the chat says once the fix is live: in the reader's language alone, or in both when it is not known. */
+export function fixNoticeWords({ release, idea, title, lang }: Pick<FixNotice, 'release' | 'idea' | 'title' | 'lang'>): string {
+    const named = !idea && title && isTitle(title.en) && isTitle(title.ar) ? title : undefined;
+    let en = `A problem you reported is fixed in ${release}.`;
+    let ar = `تم إصلاح مشكلة أبلغت عنها في الإصدار ${release}.`;
+    if (idea) {
+        en = `Your suggestion is now available in ${release}.`;
+        ar = `أصبح اقتراحك متاحًا في الإصدار ${release}.`;
+    } else if (named) {
+        en = `We fixed “${named.en}”. The fix is live in ${release}.`;
+        ar = `أصلحنا مشكلة «${named.ar}». الإصلاح متاح الآن في الإصدار ${release}.`;
+    }
+    if (lang === 'ar') return ar;
+    if (lang === 'en') return en;
+    return `${en}\n${ar}`;
 }
 
 /** Reconstruct the final payload at the transport boundary. Neither the SDK's global scope nor
@@ -75,15 +107,21 @@ const SAID_KEEP_SECONDS = 30 * 24 * 60 * 60;
 export function saidNotices(redis: () => Pick<EvidenceRedis, 'hGetAll' | 'hSet' | 'expire'> | null = () => null): SaidNotices {
     // This server's own memory too, for while the shared store is away
     const here = new Set<string>();
+    const remember = (key: string) => {
+        here.add(key);
+        if (here.size > REMEMBERED_REPORTS) here.delete(here.values().next().value as string);
+    };
     return {
         async has(key) {
             if (here.has(key)) return true;
             const stored = await redis()?.hGetAll(SAID_PREFIX + key).catch(() => undefined);
-            return stored?.at !== undefined;
+            if (stored?.at === undefined) return false;
+            // Said by another server: kept here too, in case the shared store is away when Orbit offers it again
+            remember(key);
+            return true;
         },
         async add(key) {
-            here.add(key);
-            if (here.size > REMEMBERED_REPORTS) here.delete(here.values().next().value as string);
+            remember(key);
             const client = redis();
             if (!client) return;
             try {
@@ -139,9 +177,7 @@ export async function deliverReports(
     const event = diagnostic && diagnosticEvent(diagnostic);
     if (event?.event_id) await deliverDiagnostic({ ...event, event_id: event.event_id }, work, send);
     if (notice && VERSION.test(notice.release) && /^[0-9a-f]{64}$/.test(notice.key)) {
-        const words = notice.idea
-            ? 'An idea you sent is now in ' + notice.release + '.\nفكرة أرسلتها أصبحت متاحة في الإصدار ' + notice.release + '.'
-            : 'A problem you reported is fixed in ' + notice.release + '.\nتم إصلاح مشكلة أبلغت عنها في الإصدار ' + notice.release + '.';
+        const words = fixNoticeWords(notice);
         let done = await said.has(notice.key).catch(() => false);
         if (!done && (await say(notice.botId, notice.address, words, notice.key).catch(() => false))) {
             await said.add(notice.key);
