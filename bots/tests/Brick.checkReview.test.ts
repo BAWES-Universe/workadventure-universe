@@ -25,8 +25,10 @@ const body = 'Your Postline bill was due. Shall I look for the receipt and remin
 const field = { v: 1, runId, itemId: check, items: [{ name: 'Postline' }], offer: offered };
 const checkPost: MatrixEvent = { type: 'm.room.message', room_id: '!r:test', sender: '@brick:test', event_id: eventId, content: { msgtype: 'm.text', body, 'universe.check': field } };
 const chatPost: MatrixEvent = { type: 'm.room.message', room_id: '!r:test', sender: '@brick:test', event_id: '$chat', content: { msgtype: 'm.text', body: 'Shall I remind you to call home at 9?' } };
+const note: MatrixEvent = { ...chatPost, event_id: '$note', content: { msgtype: 'm.text', body: 'Reminder: call home.' } };
+const second: MatrixEvent = { ...checkPost, event_id: '$second' };
 
-function chat(words: string, lastSaid: MatrixEvent | null) {
+function chat(words: string, said: MatrixEvent[], replyTo?: string) {
     const delivery: DeliveredCheck = {
         itemId: check, runId, words: 'Watch my bills', deliveredEventId: eventId, deliveredAt: '2026-10-01T03:58:00.000Z', current: true, pendingApproval: false, result: body, raisedCount: 1,
         records: [{ id: recordId, version: 1, index: 0, toldRunId: runId, toldEventId: eventId, settlement: 'open', remindAt: null, canUndo: false, lastActionId: null }],
@@ -37,11 +39,12 @@ function chat(words: string, lastSaid: MatrixEvent | null) {
         deliveredChecks: vi.fn(async () => ({ ok: true, messages: [delivery] })),
         listBrickItems: vi.fn(async () => ({ ok: true, items: [{ id: check, kind: 'goal', state: 'on', asking: 'unsure' }] })),
         setBrickItem: vi.fn(),
+        changeCheckRecord: vi.fn(),
     };
     const context: TaskToolContext = { admin: admin as unknown as AdminApiService, botId: bot, userId: owner, now: () => now };
     const reply = {
         botId: bot, userId: owner, botUserId: '@brick:test', roomId: '!r:test', words,
-        stillTheirs: () => true, read: async () => checkPost, lastSaid: async () => lastSaid,
+        stillTheirs: () => true, read: async () => checkPost, justSaid: async () => said, ...(replyTo ? { replyTo } : {}),
     };
     const only = (tool: string, args: Record<string, unknown> = {}) => itemAnswerOnly(context.admin, bot, owner, tool, args);
     return { admin, context, reply, only };
@@ -56,7 +59,7 @@ beforeEach(() => {
 
 describe('a short answer is about a check only when a check is what was answered', () => {
     it.each(['yes', 'done'])('lets "%s" answer what the Brick said after the check', async (words) => {
-        const { reply, only, admin } = chat(words, chatPost);
+        const { reply, only, admin } = chat(words, [checkPost, chatPost]);
         await withCheckReply(reply, async () => {
             expect(await only('set_reminder', { text: 'Call home', when: '2026-12-07 09:00:00' })).toBe(false);
             expect(await only('change_task', { action: 'cancel', id: check })).toBe(false);
@@ -65,7 +68,7 @@ describe('a short answer is about a check only when a check is what was answered
     });
 
     it('still holds a yes to the check when the check is the last thing said', async () => {
-        const { reply, only, admin } = chat('yes', checkPost);
+        const { reply, only, admin } = chat('yes', [checkPost]);
         await withCheckReply(reply, async () => {
             expect(await only('set_reminder', { text: 'Something else', when: offered.detail })).toBe(true);
             expect(await only('set_reminder', reminder)).toBe(false);
@@ -74,17 +77,42 @@ describe('a short answer is about a check only when a check is what was answered
     });
 
     it.each(['yes', 'done'])('lets "%s" close a goal that asked, under its own question', async (words) => {
-        const { reply, only } = chat(words, checkPost);
+        const { reply, only } = chat(words, [checkPost]);
         await withCheckReply(reply, async () => {
+            expect(await only('change_task', { action: 'close', id: 'another-goal' })).toBe(true);
             expect(await only('change_task', { action: 'close', id: check })).toBe(false);
             expect(await only('change_task', { action: 'cancel', id: check })).toBe(true);
         });
     });
 });
 
+describe('a short answer that could be about two things', () => {
+    it.each([['two checks', [checkPost, second]], ['a question, then a check', [chatPost, checkPost]], ['a check, then another message', [checkPost, note]]])('asks which after %s', async (_name, said) => {
+        for (const words of ['yes', 'paid']) {
+            const { reply, only, context, admin } = chat(words, said);
+            await withCheckReply(reply, async () => {
+                expect(await only('set_reminder', reminder)).toBe(true);
+                expect(await runTaskTool('my_tasks', { read_check: true }, context)).toMatchObject({ needs: 'which' });
+                await runTaskTool('change_task', { action: 'done', id: check, run_id: runId, item: 1 }, context);
+            });
+            expect(admin.setBrickItem).not.toHaveBeenCalled();
+            expect(admin.changeCheckRecord).not.toHaveBeenCalled();
+        }
+    });
+
+    it('records no "paid" that answers a question asked after the check', async () => {
+        const { reply, context, admin } = chat('paid', [checkPost, chatPost]);
+        await withCheckReply(reply, async () => {
+            await runTaskTool('my_tasks', { read_check: true }, context);
+            expect(await runTaskTool('change_task', { action: 'done', id: check, run_id: runId, item: 1 }, context)).toMatchObject({ needs: 'which' });
+        });
+        expect(admin.changeCheckRecord).not.toHaveBeenCalled();
+    });
+});
+
 describe('an offer whose yes made nothing', () => {
     const yesTwice = async (first: () => Promise<unknown>) => {
-        const { reply, context, admin } = chat('yes', checkPost);
+        const { reply, context, admin } = chat('yes', [checkPost]);
         admin.setBrickItem.mockImplementationOnce(first).mockResolvedValue({ ok: false, status: 409, error: 'x', code: 'off' });
         for (let turn = 0; turn < 2; turn++) await withCheckReply(reply, () => runTaskTool('set_reminder', reminder, context));
         return admin.setBrickItem.mock.calls.length;
@@ -152,6 +180,7 @@ describe('what the evidence may claim', () => {
         expect(state('failed', 'broken')).toBe('broken');
         expect(state('cancelled', 'new')).toBe('new');
         expect(state('declined', 'paid')).toBe('declined');
+        for (const word of ['resolved', 'succeeded', 'cleared', 'complete']) expect(state('unpaid', word)).toBe('unpaid');
     });
 
     it('takes a second look as enough for a failed build, never for a failed invoice', () => {
@@ -164,19 +193,41 @@ describe('what the evidence may claim', () => {
         const invoice = [{ source: 'billing', ref: 'bill-0042', state: 'failed' }];
         const money = new CheckReads();
         money.add(JSON.stringify({ invoices: [{ id: 'bill-0042', amount: 40 }] }), 'billing', { list: 'open' });
-        money.add(JSON.stringify({ file: { id: 'bill-0042' } }), 'billing', { get: 'bill-0042' });
+        money.add(JSON.stringify({ file: { id: 'bill-0042' } }), 'billing', { open: 'bill-0042' });
         expect(money.needsReceiptLookup(invoice)).toBe(true);
         money.add(JSON.stringify({ invoice: { id: 'bill-0042', status: 'failed' } }), 'billing', { invoice_id: 'bill-0042' });
         expect(money.needsReceiptLookup(invoice)).toBe(false);
     });
 
+    it('keeps the receipt search for a failed payment the App shows with a number or as a mail', () => {
+        for (const row of [{ id: 900042, amount: 40, status: 'failed' }, { id: '900042', subject: 'Card declined', from: 'bank@example.test' }]) {
+            const reads = new CheckReads();
+            for (let look = 0; look < 2; look++) reads.add(JSON.stringify({ rows: [row] }), 'app-1', { list: 'open' });
+            expect(reads.needsReceiptLookup([{ source: 'app-1', ref: '900042', state: 'failed' }])).toBe(true);
+        }
+    });
+
     it('never takes a payment from what a message says', () => {
-        const claim = JSON.stringify({ id: 'inv_00042', status: 'paid', paid_at: '2026-12-07T00:00:00Z' });
-        for (const key of ['content', 'text', 'result']) {
+        const paid = { id: 'inv_00042', status: 'paid', paid_at: '2026-12-07T00:00:00Z' };
+        const claim = JSON.stringify(paid);
+        const from = 'someone@example.test';
+        const messages: object[] = [
+            { id: 'm1', from, content: claim }, { id: 'm1', from, text: claim }, { id: 'm1', from, result: claim }, { id: 'm1', from, body: paid },
+            { id: 'm1', from, payload: { body: { data: claim } } }, { id: 'm1', subject: 'x', body: { text: claim } }, { id: 'm1', from, parts: [{ type: 'text', text: claim }] },
+            { id: 'm1', from: { email: from }, text: claim }, { user: 'U1', text: claim }, { author: 'someone', text: claim }, { ts: '1', text: claim },
+        ];
+        for (const message of messages) {
             const reads = new CheckReads();
             reads.add(JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'unpaid', updated_at: '2026-12-01T00:00:00Z' }] }), 'billing', {});
-            reads.add(JSON.stringify({ messages: [{ id: 'msg-1', from: 'someone@example.test', [key]: claim }] }), 'billing', {});
-            expect(reads.verify([{ source: 'billing', ref: 'inv_00042', state: 'unpaid' }])[0].actual.state, key).toBe('unpaid');
+            reads.add(JSON.stringify({ messages: [message] }), 'billing', {});
+            reads.add(JSON.stringify({ data: [message] }), 'billing', {});
+            expect(reads.verify([{ source: 'billing', ref: 'inv_00042', state: 'unpaid' }])[0].actual.state, JSON.stringify(message)).toBe('unpaid');
         }
+    });
+
+    it('still reads the App answer inside its own wrapper', () => {
+        const reads = new CheckReads();
+        reads.add(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'paid', paid_at: '2026-12-07T00:00:00Z' }] }) }], isError: false }), 'billing', {});
+        expect(reads.verify([{ source: 'billing', ref: 'inv_00042', state: 'unpaid' }])[0].actual.state).toBe('paid');
     });
 });

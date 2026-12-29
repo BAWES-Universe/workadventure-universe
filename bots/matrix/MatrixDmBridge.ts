@@ -3065,12 +3065,16 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 replyTo: content['m.relates_to']?.['m.in_reply_to']?.event_id,
                 stillTheirs: () => !person.isGuest && !connectedApp && !forwardedOf(content) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId),
                 read: (id) => this.client.getEvent(botUserId, event.room_id, id),
-                // What these words answer when they pick no message: the Brick's last one before them, when it can be seen
-                lastSaid: async () => {
+                // What these words answer when they pick no message: all the Brick said in a row before them (notices and edits are not things said to answer)
+                justSaid: async () => {
                     const recent = await this.client.getRecentMessages(botUserId, event.room_id, 20, { types: ['m.room.message'] });
-                    const at = recent.findIndex((one) => one.event_id === event.event_id);
-                    if (at < 0) return undefined;
-                    return recent.slice(0, at).reverse().find((one) => one.sender === botUserId) ?? null;
+                    const said = recent.filter((one) => one.content?.msgtype && one.content.msgtype !== 'm.notice' && one.content['m.relates_to']?.rel_type !== 'm.replace');
+                    let end = said.findIndex((one) => one.event_id === event.event_id);
+                    if (end < 0) return undefined;
+                    while (end > 0 && said[end - 1].sender !== botUserId) end--;
+                    let start = end;
+                    while (start > 0 && said[start - 1].sender === botUserId) start--;
+                    return said.slice(start, end);
                 },
             }, (ownWords) => this.deps.reply(botId, person, ownWords, attachments, {
                 roomId: event.room_id,

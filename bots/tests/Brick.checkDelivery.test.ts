@@ -140,7 +140,7 @@ describe('a check in its actual direct chat', () => {
         expect(admin.deliveredChecks).not.toHaveBeenCalled();
     });
 
-    it.each([[false, 1], [true, 0]])('reads what a yes with no reply answers from the chat (something said since: %s)', async (since, reads) => {
+    it.each([[false, 1], [true, 0]])('reads what a yes with no reply answers from the chat (a question asked since: %s)', async (since, reads) => {
         const { bridge, reply, context, client, admin, runner } = fixture();
         await runner.tick();
         await runner.idle();

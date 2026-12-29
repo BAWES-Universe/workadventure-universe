@@ -602,9 +602,10 @@ export class BrickRunner {
             try {
                 waiting = (await this.store?.get(run.runId)) ?? undefined;
             } catch (error) {
-                // A store that cannot be read says nothing: another server may have said it, so nothing is said or run now, and the run is handed out again
-                this.log.warn(`[BrickRunner] Could not look for a waiting receipt of run ${run.runId}; it is tried again:`, error instanceof Error ? error.message : error);
-                return;
+                // A store that cannot be read says nothing: another server may have said it, so nothing is said or run now, and the run is handed out again.
+                // A first try has no earlier one that could have left a receipt, so an outage never holds it back
+                this.log.warn(`[BrickRunner] Could not look for a waiting receipt of run ${run.runId}:`, error instanceof Error ? error.message : error);
+                if (run.attempt > 1) return;
             }
         }
         if (waiting && !waiting.asked) {

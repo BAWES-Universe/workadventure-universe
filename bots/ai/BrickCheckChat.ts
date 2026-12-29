@@ -20,8 +20,8 @@ interface CheckReply {
     roomId: string;
     stillTheirs: () => boolean;
     read: (eventId: string) => Promise<MatrixEvent | null>;
-    /** The last thing the Brick said before these words: null when it had said nothing, undefined when that cannot be told. */
-    lastSaid?: () => Promise<MatrixEvent | null | undefined>;
+    /** What the Brick said last before these words, oldest first (all it said in a row); empty when nothing, undefined when that cannot be told. */
+    justSaid?: () => Promise<MatrixEvent[] | undefined>;
 }
 
 type Reader = Pick<AdminApiService, 'deliveredChecks'> & Partial<Pick<AdminApiService, 'listBrickItems'>>;
@@ -31,8 +31,7 @@ interface Turn extends CheckReply {
     selected?: { delivery: DeliveredCheck; names: (string | null)[]; answer: Args; offer?: CheckOffer };
     wrote?: boolean;
     ambiguous?: boolean;
-    /** The delivered check that was the Brick's last word (its event), null when its last word was something else. */
-    answering?: Promise<string | null | undefined>;
+    answering?: Promise<Answered>;
     claimed?: string;
 }
 
@@ -103,13 +102,27 @@ function offer(message: DeliveredCheck, body: string, cut: boolean, said?: Check
     return { offer: 'one', tool: said.tool, text: said.text, detail: said.detail, note: 'Run only this tool with exactly these words (set_reminder: text and when; set_watch: text and speak_when). Check the offer is still valid and clear. If unclear, ask which. Never skip an ask-first card.' };
 }
 
+/** The words could answer a check or something else the Brick said: nothing is done on them until the person says which. */
+const UNCLEAR = 'unclear';
+/** A delivered check's event; null when the words answer no check; UNCLEAR; undefined when it cannot be told (treated as it may be a check). */
+type Answered = string | null | undefined;
+const isCheck = (post: MatrixEvent) => !!post.content?.['universe.check'];
+const asks = (post: MatrixEvent) => /[?؟]/.test(typeof post.content?.body === 'string' ? post.content.body : '');
+
 /**
- * Which check a short answer with no reply picked is about: the one that is the Brick's last word. Null: the Brick has said something else since (or nothing), so the
- * words answer that and no check. Undefined: it cannot be told, and the answer is treated as it may be about a check.
+ * What a short answer with no reply picked is about. One check, said last, with no other question waiting beside it: that check. A question of the Brick's
+ * after the check, or no check at all: the words answer that. Anything else (two checks, a question before the check, another message after it): unclear.
  */
-function answered(turn: Turn): Promise<string | null | undefined> {
-    turn.answering ??= Promise.resolve(turn.lastSaid?.())
-        .then((last) => (last === undefined ? undefined : last?.content?.['universe.check'] && last.event_id ? last.event_id : null))
+function answersWhat(posts: MatrixEvent[]): Answered {
+    const last = posts[posts.length - 1];
+    const checks = posts.filter(isCheck);
+    if (!checks.length || (!isCheck(last) && asks(last))) return null;
+    return checks.length === 1 && isCheck(last) && last.event_id && !posts.some((post) => !isCheck(post) && asks(post)) ? last.event_id : UNCLEAR;
+}
+
+function answered(turn: Turn): Promise<Answered> {
+    turn.answering ??= Promise.resolve(turn.justSaid?.())
+        .then((posts) => (posts === undefined ? undefined : answersWhat(posts)))
         .catch(() => undefined);
     return turn.answering;
 }
@@ -121,8 +134,10 @@ async function delivery(turn: Turn, admin: Reader, runId: unknown): Promise<Deli
     if (replyTo !== undefined) {
         if (!eventId(replyTo)) return { problem: unavailable };
         exact = { eventId: replyTo };
+    } else if ((yes(turn.words) || bareAction(turn.words)) && (await answered(turn)) === UNCLEAR) {
+        return { problem: which };
     } else if ((yes(turn.words) || bareAction(turn.words)) && eventId(await answered(turn))) {
-        exact = { eventId: (await answered(turn))! };
+        exact = { eventId: (await answered(turn)) as string };
     } else {
         const recent = await admin.deliveredChecks(botId, userId);
         // A refused or failed read is not "nothing to read": a write must never go ahead on it
@@ -293,11 +308,11 @@ export function setOfferStore(store: OfferStore): void {
     offers = store;
 }
 
-/** A goal that asked its question is closed or kept going by the person's answer to it: that is the whole goal, asked about as a whole. */
-async function answersItsGoal(admin: Reader, botId: string, userId: string, tool: string | undefined, args: Args): Promise<boolean> {
-    if (tool !== 'change_task' || (args.action !== 'close' && args.action !== 'keep_going') || !admin.listBrickItems) return false;
-    const list = await admin.listBrickItems(botId, userId).catch(() => null);
-    return !!list?.ok && list.items.some((item) => item.id === args.id && !!item.asking);
+const GOAL_ANSWERS = ['close', 'keep_going'];
+
+async function isAsking(admin: Reader, botId: string, userId: string, itemId: unknown): Promise<boolean> {
+    const list = await admin.listBrickItems?.(botId, userId).catch(() => null);
+    return !!list?.ok && list.items.some((item) => item.id === itemId && !!item.asking);
 }
 
 /**
@@ -312,8 +327,18 @@ export async function itemAnswerOnly(admin: Reader, botId: string, userId: strin
     const turn = current(botId, userId);
     if (!turn) return false;
     const short = yes(turn.words) || !!bareAction(turn.words);
-    if (short && turn.replyTo === undefined && (await answered(turn)) === null) return false;
-    if (short && (await answersItsGoal(admin, botId, userId, tool, args))) return false;
+    if (short && turn.replyTo === undefined) {
+        const what = await answered(turn);
+        if (what === null) return false;
+        if (what === UNCLEAR) return true;
+    }
+    // A goal that asked is closed or kept going by the answer to ITS question, once; an answer to another check never touches it
+    if (short && tool === 'change_task' && GOAL_ANSWERS.includes(String(args.action))) {
+        if ((await readCheck(admin, botId, userId)) === unavailable) return false;
+        if (turn.wrote || turn.ambiguous || turn.selected?.delivery.itemId !== args.id || !(await isAsking(admin, botId, userId, args.id))) return true;
+        turn.wrote = true;
+        return false;
+    }
     if (turn.ambiguous) return true;
     if (yes(turn.words)) {
         // Also cover a model jumping straight to a task write or issuing several tool calls together.
@@ -396,6 +421,11 @@ export async function changeCheck(admin: Admin, botId: string, userId: string, a
     const { action } = args;
     if (typeof action !== 'string' || !CHECK_ACTIONS.includes(action)) return unavailable;
     if (!asksFor(action, turn.words)) return which;
+    // A bare "paid" or "got it" that picked no message is about an item only when a check is what it answers
+    if (turn.replyTo === undefined && bareAction(turn.words)) {
+        const what = await answered(turn);
+        if (what === null || what === UNCLEAR) return which;
+    }
     try {
         if (action === 'forget_check') {
             // Forgetting every App is a separate, explicit request, including when nothing has been delivered yet.

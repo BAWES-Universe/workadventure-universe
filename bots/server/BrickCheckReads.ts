@@ -14,6 +14,8 @@ const RECEIPT_STATES = new Set([
 ]);
 /** The states only money is ever in (a thing can be cancelled, overdue or failed without being a payment). */
 const MONEY_STATES = new Set(['refunded', 'partially_refunded', 'declined', 'disputed', 'chargeback', 'charged_back']);
+/** Other ways to say a thing is over: against a money state that is not paid, they claim what the source does not show. */
+const FINISHED = new Set(['resolved', 'succeeded', 'success', 'cleared', 'complete', 'completed', 'processed', 'closed']);
 /** When a receipt says it was: its own words for it, or seconds or milliseconds since 1970. */
 const timeOf = (date: unknown): number | null => {
     const at = typeof date === 'string' ? Date.parse(date) : typeof date === 'number' && date > 0 ? (date < 1e12 ? date * 1000 : date) : NaN;
@@ -49,8 +51,13 @@ const APP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const RECEIPT_WORDS = /(?<![\p{L}\p{N}])(?:receipt|payment|paid|settle|refund|revers|charge|transaction|إيصال|دفع|سداد)/iu;
 /** A field only a payment has. */
 const MONEY_FIELD = /amount|currency|price|total|balance|invoice|payment|paid|refund|charge|billing/i;
-/** A row that holds someone's message: what its text says is theirs, never a record of the App. */
-const isMessage = (row: Record<string, unknown>): boolean => ['from', 'sender', 'subject', 'snippet'].some((key) => typeof row[key] === 'string');
+/** A row that holds someone's message (mail, chat, comment): everything inside it is theirs, never a record of the App. */
+const MESSAGE_KEYS = ['from', 'sender', 'subject', 'snippet', 'headers', 'body', 'parts', 'payload', 'user', 'author'];
+const isMessage = (row: Record<string, unknown>): boolean => MESSAGE_KEYS.some((key) => row[key] !== undefined && row[key] !== null);
+/** A mail or a failed payment notice: news that may be about money though no field says so. */
+const isMail = (row: Record<string, unknown>): boolean => ['from', 'sender', 'subject', 'snippet', 'headers'].some((key) => row[key] !== undefined && row[key] !== null);
+/** The only fields an App's wrapper around its own answer has: text holding JSON is read as the answer only from inside one. */
+const ENVELOPE_KEYS = new Set(['type', 'text', 'content', 'data', 'result', 'response', 'structuredContent', 'url', 'title', 'truncated', 'partial', 'successful', 'success', 'ok', 'error', 'isError', 'status', 'mimeType', 'annotations', '_meta', 'logId', 'log_id']);
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
 /**
@@ -60,12 +67,13 @@ const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|messa
 function inspect(text: string, { source, ids, payments, money, next }: Read): 'ok' | 'partial' | 'failed' {
     if (!text.trim() || text.trim() === 'null') return 'failed';
     let partial = /Only the first [\d,]+ of [\d,]+ characters fit|left out because the whole answer was too long/.test(text);
-    const pending: unknown[] = [text];
+    // `quoted`: inside someone's message
+    const pending: { value: unknown; quoted: boolean }[] = [{ value: text, quoted: false }];
     while (pending.length) {
-        const value = pending.pop();
+        const { value, quoted } = pending.pop()!;
         if (typeof value === 'string' && /^[\s]*[\[{]/.test(value)) {
             try {
-                pending.push(JSON.parse(value));
+                pending.push({ value: JSON.parse(value), quoted });
             } catch {
                 // A text answer may start with a bracket. Cuts from our tools are recognised above.
             }
@@ -93,16 +101,19 @@ function inspect(text: string, { source, ids, payments, money, next }: Read): 'o
                     if (typeof id === 'string' || Number.isSafeInteger(id)) ids.add(String(id));
                 }
             }
-            // Text holding JSON is read as the answer it is, except in a message (anyone can write one that says "paid"). `content` only for a web page,
-            // where the reader puts the page's text
-            if (typeof nested === 'object' || (typeof nested === 'string' && !isMessage(row) && (['text', 'data', 'result'].includes(key) || (key === 'content' && source === undefined)))) pending.push(nested);
+            // Text holding JSON is read as the answer it is only from the App's own wrapper (anyone can write a message that says "paid").
+            // `content` only for a web page, where the reader puts the page's text
+            const inside = quoted || isMessage(row);
+            const wrapped = !inside && Object.keys(row).every((one) => ENVELOPE_KEYS.has(one)) && ['text', 'data', 'result'].includes(key);
+            if (typeof nested === 'object' || (typeof nested === 'string' && (wrapped || (key === 'content' && source === undefined)))) pending.push({ value: nested, quoted: inside });
         }
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
         const said = row.payment_status ?? row.status ?? row.state;
         // "paid" or "succeeded" on a thing marked as given back says nothing about money that stayed
         const state = row.refunded === true ? 'refunded' : row.disputed === true ? 'disputed' : typeof said === 'string' ? said.toLowerCase() : '';
-        if (typeof ref === 'string' && Object.keys(row).some((key) => MONEY_FIELD.test(key))) money.add(ref);
-        if (typeof ref !== 'string' || !RECEIPT_STATES.has(state)) continue;
+        if ((typeof ref === 'string' || Number.isSafeInteger(ref)) && (isMail(row) || Object.keys(row).some((key) => MONEY_FIELD.test(key)))) money.add(String(ref));
+        // A state said inside someone's message is their words, not the App's record
+        if (quoted || typeof ref !== 'string' || !RECEIPT_STATES.has(state)) continue;
         // When it came to be in this state: `paid_at` says that of a payment that stayed. A later state has its own time, and a `paid_at` kept
         // from before must not stand in for it
         const changed = state === 'paid' || state === 'settled' ? row.paid_at ?? row.updated_at ?? row.created_at : row.updated_at ?? latestOf(row.created_at, row.paid_at);
@@ -180,7 +191,8 @@ export class CheckReads {
             const shown = latest && latest.at === null && latest.untimed.length === 1 ? latest.untimed[0] : undefined;
             // Only between words that are about money on both sides (or against a claim that it was paid): a cancelled order or a failed build is not a payment
             const money = !!shown && (!!meaning(shown) || MONEY_STATES.has(shown));
-            if (shown && meaning(shown) !== 'paid' && (meaning(actual.state) === 'paid' || (money && meaning(actual.state)))) actual.state = shown;
+            const finished = !!actual.state && FINISHED.has(actual.state);
+            if (shown && meaning(shown) !== 'paid' && (meaning(actual.state) === 'paid' || (money && (meaning(actual.state) || finished)))) actual.state = shown;
             return [{ original, actual, conflicted }];
         });
     }
@@ -197,7 +209,7 @@ export class CheckReads {
      * A bill found in an inbox needs a later same-source lookup made for THAT reference (its id is in the lookup's own arguments, and the lookup
      * is not the first one again) or an already visible dated settlement. The id turning up once more in a list proves no receipt was asked for.
      * The lookup asks about receipts or payments, or its answer gives that very thing's state now. "failed" is also what a build or a job does:
-     * where nothing the App showed marks the thing as money, a second look that names it is enough.
+     * where nothing the App showed marks the thing as money, a different second look that names it is enough.
      */
     needsReceiptLookup(refs: RaisedRef[]): boolean {
         return this.verify(refs).some(({ actual }) => {
@@ -208,7 +220,7 @@ export class CheckReads {
             const after = same.slice(first + 1);
             const isMoney = MONEY_FIELD.test(actual.ref) || MONEY_FIELD.test(same[first].lookup) || same.some((read) => read.money.has(actual.ref));
             if (actual.state === 'failed' && !isMoney) {
-                return !after.some((read) => read.ids.has(actual.ref) || (read.complete && onlySeen([actual], read.lookup).length > 0));
+                return !after.some((read) => read.complete && read.lookup !== same[first].lookup && onlySeen([actual], read.lookup).length > 0);
             }
             // A later read that names the thing AND asks about receipts or payment status, or answers with its state: any other lookup shows no later receipt
             return !after.some((read) => read.complete && read.lookup !== same[first].lookup && onlySeen([actual], read.lookup).length > 0 &&

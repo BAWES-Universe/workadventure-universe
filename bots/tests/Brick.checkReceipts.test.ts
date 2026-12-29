@@ -280,7 +280,7 @@ describe('a receipt store that fails', () => {
 
     it('never lets a run that cannot read the store start the model or say the message', async () => {
         const store = brokenStore({ hGetAll: async () => { throw new Error('down'); } });
-        const task = run();
+        const task = run({ attempt: 2 });
         const orbit = api([true]);
         vi.mocked(orbit.claimDue).mockResolvedValueOnce({ runs: [task], held: [] });
         const model = vi.fn(async (): Promise<TaskOutcome> => tell);
