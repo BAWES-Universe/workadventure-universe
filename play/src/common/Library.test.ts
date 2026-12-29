@@ -26,15 +26,18 @@ describe("team Library questions", () => {
         });
     });
 
-    it("passes on the person's time zone with Add and Update, for their publishing days", () => {
+    it("keeps the person's time zone out of Orbit's body (it goes in a header), and drops one not shaped like a zone", () => {
         const timeZone = "Asia/Kuwait";
         expect(sent("add", { teamId: "u1", artifactId: "a1", version: 2, timeZone }).body).toEqual({
             universeId: "u1",
             artifactId: "a1",
             version: 2,
-            timeZone,
         });
-        expect(sent("update", { itemId: "i1", version: 3, timeZone }).body).toEqual({ version: 3, timeZone });
+        expect(sent("update", { itemId: "i1", version: 3, timeZone }).body).toEqual({ version: 3 });
+        const zone = (value: string) =>
+            libraryRoutes.update.body.parse({ itemId: "i1", version: 3, timeZone: value }) as { timeZone?: string };
+        expect(zone(timeZone).timeZone).toBe(timeZone);
+        expect(zone("x\r\nAuthorization: y").timeZone).toBeUndefined();
     });
 
     it("lets nothing into Orbit's path but an id, and no person or extra field from the browser", () => {

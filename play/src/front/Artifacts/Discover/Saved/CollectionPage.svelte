@@ -12,13 +12,16 @@
         listCollections,
         move,
         refusal,
+        sameReview,
         versions,
         type Collection,
         type Entry,
+        type Reviewed,
     } from "./api";
     import ShareAddress from "./ShareAddress.svelte";
     import CollectionForm from "./CollectionForm.svelte";
     import { requestedMaker } from "./navigation";
+    import { holdPlace } from "./focus";
 
     export let id: string;
     export let owner: boolean;
@@ -26,7 +29,8 @@
     let collection: Collection | undefined;
     let mode: "read" | "edit" | "delete" = "read";
     let busy = false;
-    export let reviewed: Pick<Entry, "kind" | "subjectId" | "version"> | undefined;
+    let page: HTMLElement;
+    export let reviewed: Reviewed | undefined;
     export let review: (entry: Entry) => void;
     export let forget: () => void;
     let error: "failed" | "unavailable" | "reviewAgain" | ReturnType<typeof refusal> | undefined;
@@ -60,6 +64,7 @@
 
     async function change(task: Promise<Collection> | undefined) {
         if (!task) return;
+        const keepPlace = holdPlace(page);
         busy = true;
         error = undefined;
         try {
@@ -68,10 +73,12 @@
             error = refusal(reason);
         } finally {
             busy = false;
+            void keepPlace();
         }
     }
 
     async function replace(entry: Entry) {
+        const keepPlace = holdPlace(page);
         busy = true;
         error = undefined;
         try {
@@ -99,6 +106,7 @@
             error ??= "reviewAgain";
         } finally {
             busy = false;
+            void keepPlace();
         }
     }
 
@@ -130,7 +138,7 @@
     }
 </script>
 
-<div class="stack">
+<div class="stack" tabindex="-1" bind:this={page}>
     {#if error}
         <p role="alert">{w[error]}</p>
         <button type="button" disabled={busy} on:click={load}>{w.retry}</button>
@@ -231,7 +239,7 @@
                     </div>
                     {#if owner}
                         {#if entry.reviewReplacement}
-                            {#if !entry.unavailable && reviewed?.kind === entry.kind && reviewed.subjectId === entry.subjectId && reviewed.version === entry.version}
+                            {#if !entry.unavailable && sameReview(reviewed, entry)}
                                 <button type="button" class="primary" disabled={busy} on:click={() => replace(entry)}
                                     >{w.accept}</button
                                 >

@@ -61,7 +61,7 @@
                     disabled={busy}
                     required
                     maxlength="39"
-                    pattern="[a-zA-Z0-9]+(\-[a-zA-Z0-9]+)*"
+                    pattern="\s*[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*\s*"
                     dir="ltr"
                     autocapitalize="off"
                     autocomplete="off"

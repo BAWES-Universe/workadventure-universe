@@ -43,6 +43,7 @@ const savedGallery: typeof en = {
     confirmDelete: "Deze verzameling verwijderen? De originelen blijven waar ze zijn.",
     copy: "Delen",
     copied: "Adres gekopieerd",
+    copyFailed: "Kopiëren is niet gelukt. Kopieer de link hier vandaan:",
     byTeam: "Door het Universe-team",
     maker: "Makerpagina",
     yourPage: "Je makerpagina",

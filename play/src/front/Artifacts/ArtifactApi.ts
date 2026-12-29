@@ -44,6 +44,8 @@ export interface ArtifactPublished {
 }
 
 export interface OpenedArtifact {
+    /** One opening only. Kept by the window, never passed to its frame. */
+    renderToken?: string;
     artifact: {
         id: string;
         title: string;
@@ -150,10 +152,33 @@ function credited<T extends { anonymousMaker?: boolean; makerName: string; owner
 export async function fetchArtifact(
     id: string,
     chat: ArtifactChat | undefined,
-    version?: number
+    version?: number,
+    // Card previews, forwarding checks, address renewal and visitor polling are lookups.
+    intent?: "window" | "lookup"
 ): Promise<OpenedArtifact> {
-    const opened = await post<OpenedArtifact>(`${encodeURIComponent(id)}/open`, { chat, version });
+    const opened = await post<OpenedArtifact>(`${encodeURIComponent(id)}/open`, { chat, version, intent });
     return opened.artifact?.anonymousMaker ? { ...opened, artifact: credited(opened.artifact) } : opened;
+}
+
+/** The host sends only Orbit's receipt. Never read a reply or retry, even if measurement is unavailable. */
+export async function reportArtifactRender(id: string, renderToken: string): Promise<void> {
+    const controller = new AbortController();
+    // OTLP default export deadline: github.com/open-telemetry/opentelemetry-specification/blob/main/specification/protocol/exporter.md
+    const timer = setTimeout(() => controller.abort(), 10_000);
+    try {
+        await fetch(`${ABSOLUTE_PUSHER_URL}artifacts/${encodeURIComponent(id)}/render`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: localUserStore.getAuthToken() ?? "" },
+            body: JSON.stringify({ renderToken }),
+            referrerPolicy: "no-referrer",
+            redirect: "error",
+            signal: controller.signal,
+        });
+    } catch {
+        // Best effort. Even logging a failed request could disclose the link or the receipt.
+    } finally {
+        clearTimeout(timer);
+    }
 }
 
 /**
@@ -216,12 +241,13 @@ export async function publishArtifact(
     version: number,
     chat: ArtifactChat | undefined
 ): Promise<OpenedArtifact["artifact"]> {
+    // The day a publish counts on is the day where the person is
+    const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
     return (
         await post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/publish`, {
             chat,
             version,
-            // The publish counts on the owner's own day
-            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            timeZone,
         })
     ).artifact;
 }
@@ -252,6 +278,21 @@ export function fetchArtifactCode(
     chat: ArtifactChat | undefined
 ): Promise<{ version: ArtifactVersionInfo; content: string }> {
     return post(`${encodeURIComponent(id)}/versions/${number}`, { chat });
+}
+
+/** What a chat card asks of one version: when it was made, and the picture Orbit took of it, if it has one. */
+export interface ArtifactVersionPicture {
+    createdAt: string;
+    picture: string | null;
+}
+
+/** Not counted as opening it. */
+export function fetchArtifactPicture(
+    id: string,
+    number: number,
+    chat: ArtifactChat | undefined
+): Promise<ArtifactVersionPicture> {
+    return post(`${encodeURIComponent(id)}/versions/${number}/picture`, { chat });
 }
 
 /** The payment side of a page that takes payments (game #2044): nothing but what the page's window may know. */

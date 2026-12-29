@@ -5,9 +5,11 @@
     export let html: string;
     export let ready: boolean;
     export let testid = "artifactDocument";
+    /** The drawn document, for whoever measures it. */
+    export let element: HTMLDivElement | undefined = undefined;
 </script>
 
-<div class="document code-colors" data-testid={testid} use:coloredCodeBlocks={html}>
+<div class="document code-colors" data-testid={testid} bind:this={element} use:coloredCodeBlocks={html}>
     {#if ready}
         <!-- eslint-disable-next-line svelte/no-at-html-tags -->
         {@html html}

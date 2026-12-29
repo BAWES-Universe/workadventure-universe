@@ -21,7 +21,17 @@
     function show(dialog: HTMLDialogElement) {
         if (dialog.showModal) dialog.showModal();
         else dialog.open = true;
-        return { destroy: () => dialog.close?.() };
+        // The floating window behind closes its front item on Escape
+        const escape = (event: KeyboardEvent) => {
+            if (event.key === "Escape") event.stopPropagation();
+        };
+        dialog.addEventListener("keydown", escape);
+        return {
+            destroy: () => {
+                dialog.removeEventListener("keydown", escape);
+                dialog.close?.();
+            },
+        };
     }
     async function load() {
         signedIn = localUserStore.isLogged();

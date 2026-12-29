@@ -44,6 +44,7 @@ const savedGallery: typeof english = {
     confirmDelete: "هل تريد حذف المجموعة؟ ستبقى الأعمال الأصلية في مكانها.",
     copy: "مشاركة",
     copied: "نُسخ العنوان",
+    copyFailed: "تعذّر النسخ. انسخ الرابط من هنا:",
     byTeam: "من فريق Universe",
     maker: "صفحة صانع",
     yourPage: "صفحتك كصانع",

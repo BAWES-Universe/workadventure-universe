@@ -43,6 +43,7 @@ const savedGallery: typeof en = {
     confirmDelete: "このコレクションを削除しますか？元の作品はそのまま残ります。",
     copy: "共有",
     copied: "アドレスをコピーしました",
+    copyFailed: "コピーできませんでした。ここからリンクをコピーしてください:",
     byTeam: "Universeチームより",
     maker: "作者ページ",
     yourPage: "あなたの作者ページ",

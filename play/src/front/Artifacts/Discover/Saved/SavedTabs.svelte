@@ -5,8 +5,9 @@
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import type { DiscoverCard } from "../api";
     import ListedCard from "./ListedCard.svelte";
-    import type { Entry, Collection } from "./api";
+    import type { Collection, Reviewed } from "./api";
     import { requestedMaker } from "./navigation";
+    import { focusLost } from "./focus";
     import Starred from "./Starred.svelte";
     import Curated from "./Curated.svelte";
     import MyCollections from "./MyCollections.svelte";
@@ -30,7 +31,7 @@
     let history: Tab[] = [];
     let panel: HTMLElement;
     let depth = 1;
-    let reviewed: Pick<Entry, "kind" | "subjectId" | "version"> | undefined;
+    let reviewed: Reviewed | undefined;
     let signedIn = false;
     $: w = savedWords($locale);
     $: tab = history[history.length - 1];
@@ -42,26 +43,32 @@
             history = focus?.maker ? [{ kind: "maker", handle: focus.maker }] : [];
         }
         if ($requestedMaker) {
-            push({ kind: "maker", handle: $requestedMaker });
+            // Also asked for from outside this panel: the keyboard only follows when it was in here
+            push({ kind: "maker", handle: $requestedMaker }, !!panel?.contains(document.activeElement));
             requestedMaker.set(undefined);
         }
     }
 
-    function top() {
+    function top(follow: boolean) {
         void tick().then(() => {
             const list = panel?.closest(".list");
             if (list) list.scrollTop = 0;
+            // The control that led here is gone, so the keyboard goes to the start of what replaced it
+            if (follow && focusLost())
+                (panel?.querySelector<HTMLElement>('[data-testid="savedBack"]') ?? panel)?.focus({
+                    preventScroll: true,
+                });
         });
     }
-    function push(next: Tab) {
+    function push(next: Tab, follow = true) {
         reviewed = undefined;
         history = [...history, next];
         if (next.kind === "stars") depth = 1;
-        top();
+        top(follow);
     }
     function back() {
         history = history.slice(0, -1);
-        top();
+        top(true);
     }
     function showPublic({ id }: Collection) {
         push({ kind: "collection", id, owner: false });
@@ -71,7 +78,7 @@
     }
 </script>
 
-<div class="saved-gallery ph-no-capture" bind:this={panel}>
+<div class="saved-gallery ph-no-capture" tabindex="-1" bind:this={panel}>
     {#if visible}
         {#if tab}
             <button type="button" class="text-action" data-testid="savedBack" on:click={back}>{w.back}</button>
@@ -85,7 +92,7 @@
                         id={tab.id}
                         owner={tab.owner}
                         {reviewed}
-                        review={({ kind, subjectId, version }) => (reviewed = { kind, subjectId, version })}
+                        review={(entry) => (reviewed = entry)}
                         forget={() => (reviewed = undefined)}
                         close={back}
                     />

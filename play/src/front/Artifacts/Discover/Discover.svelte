@@ -47,7 +47,9 @@
         : query.shelf === "picks"
         ? words.picks
         : shelf?.slug === "games"
-        ? undefined
+        ? query.format === "brick_template"
+            ? words.gameTemplates
+            : undefined
         : shelf?.label[lang];
     $: newer = since && home(query) ? page.items.filter((card) => Date.parse(card.listedAt) > since) : [];
     $: show(visible, focus);
@@ -269,11 +271,12 @@
         {:else if page.next && !error && !home(query)}
             <button type="button" class="more" on:click={() => read(true)}>{words.more}</button>
         {/if}
-        {#if shelf?.slug === "games" && !query.search}
+        {#if shelf?.slug === "games" && !query.search && !query.format}
+            <!-- The shelf itself, narrowed to templates. Tapping the shelf's chip shows everything on it again. -->
             <button
                 type="button"
                 class="games"
-                on:click={() => select({ ...fresh(), search: shelf?.label[lang] ?? "", format: "brick_template" })}
+                on:click={() => select({ ...fresh(), shelf: query.shelf, format: "brick_template" })}
                 ><span aria-hidden="true">＋</span> {words.gameTemplates} · <strong>{words.seeAll}</strong></button
             >
         {/if}

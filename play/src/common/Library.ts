@@ -106,8 +106,13 @@ function route<B extends z.ZodObject<z.ZodRawShape>>(
     };
 }
 
-// The browser's IANA zone, so a team publish counts on the person's own day
-const timeZone = z.string().max(100).optional();
+// The browser's IANA zone, so a team publish counts on the person's own day. It goes to Orbit in a header (Orbit refuses it as a
+// field), so anything that is not shaped like a zone is left out, never a reason to refuse
+const timeZone = z
+    .string()
+    .regex(/^[A-Za-z0-9_+/-]{1,100}$/)
+    .optional()
+    .catch(undefined);
 const inTeam = z.object({ teamId: ref }).strict();
 const onItem = z.object({ itemId: ref }).strict();
 const onShelf = z.object({ shelfId: ref, itemId: ref }).strict();
@@ -164,13 +169,13 @@ export const libraryRoutes: Record<string, LibraryRoute> = {
     add: route(
         inTeam.extend({ artifactId: ref, version, shelfId: ref.optional(), timeZone }),
         () => "items",
-        ({ teamId, ...rest }) => ({ universeId: teamId, ...rest }),
+        ({ teamId, timeZone: _zone, ...rest }) => ({ universeId: teamId, ...rest }),
         changed
     ),
     update: route(
         onItem.extend({ version, teamVersion: version.optional(), timeZone }),
         (b) => items(b.itemId, "update"),
-        ({ itemId: _itemId, ...rest }) => rest,
+        ({ itemId: _itemId, timeZone: _zone, ...rest }) => rest,
         changed
     ),
     withdraw: route(onItem, (b) => items(b.itemId, "withdraw"), nothing, ok),

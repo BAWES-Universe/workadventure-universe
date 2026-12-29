@@ -16,7 +16,15 @@
         type ArtifactVersionInfo,
         type OpenedArtifact,
     } from "../../Artifacts/ArtifactApi";
+    import { observeArtifactRender } from "../../Artifacts/artifactRender";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
+    import {
+        ARTIFACT_LEFT,
+        ARTIFACT_RELOADED,
+        artifactHolderDocument,
+        HOLDER_SANDBOX,
+        otherSite,
+    } from "../../Artifacts/artifactHolder";
     import { pagePayments } from "../../Artifacts/PagePayments";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
@@ -50,6 +58,7 @@
         spreadsheetFile,
     } from "../../Artifacts/artifactDownload";
     import CodeView from "./FileViewer/CodeView.svelte";
+    import ArtifactLeftScreen from "./ArtifactLeftScreen.svelte";
     import {
         IconAlertTriangle,
         IconCheck,
@@ -106,6 +115,8 @@
     let failure: "gone" | "private" | "offline" = "offline";
     let opened: OpenedArtifact | undefined;
     let everOpened = false;
+    let render: ReturnType<typeof observeArtifactRender>;
+    let documentElement: HTMLDivElement | undefined;
     let versions: ArtifactVersionInfo[] | undefined;
     let versionsFailed = false;
     /** Another version was asked for and could not be opened; the one that was showing stays. */
@@ -226,6 +237,9 @@
     let opening = 0;
     /** The address on show has stopped and a new one is on its way: nothing is drawn from the old one meanwhile. */
     let addressOver = false;
+    // The page tried to go to another website: the screen saying so takes its place until it is asked for again. It belongs
+    // to the opening it happened in, so another version comes on show as usual.
+    let leftFor: { opening: number; site: ReturnType<typeof otherSite> } | undefined;
 
     // A page that takes payments asks for its checkout by message (game #2044); only this window's own frame is listened to
     let frameElement: HTMLIFrameElement | null | undefined;
@@ -311,9 +325,34 @@
             }
         );
     }
+    /** A page that reloads itself is looked after like a frame that loads again. */
+    function onHolderMessage(event: MessageEvent) {
+        if (!frameElement || event.source !== frameElement.contentWindow) return;
+        const said: unknown = event.data;
+        if (said === ARTIFACT_RELOADED) redrawIfStopped();
+        else if (typeof said === "object" && said && "universe" in said && said.universe === ARTIFACT_LEFT) {
+            const to = "to" in said ? String(said.to) : "";
+            leftFor = { opening, site: otherSite(to, opened?.version.url ?? "") };
+        }
+    }
+
+    // A "Just you" address is made for one drawing, and not every browser may draw it twice (as with Code view): a page
+    // that opens at one is asked for again
+    function backToThePage() {
+        leftFor = undefined;
+        if (addressEndsAt !== undefined) drawFromNewAddress();
+    }
+    /** The page on show saying it was drawn (artifactRender). */
+    const onDrawn = (event: MessageEvent) => render?.said(event, frameElement);
     onMount(() => {
         window.addEventListener("message", payments.onMessage);
-        return () => window.removeEventListener("message", payments.onMessage);
+        window.addEventListener("message", onHolderMessage);
+        window.addEventListener("message", onDrawn);
+        return () => {
+            window.removeEventListener("message", payments.onMessage);
+            window.removeEventListener("message", onHolderMessage);
+            window.removeEventListener("message", onDrawn);
+        };
     });
 
     onDestroy(() => {
@@ -537,7 +576,7 @@
     // Clearing a failure (a tap on Try again) reads the text again
     $: if (phase === "ready" && opened && needsText) ensureText(opened.version.number, textAttempt);
 
-    function syncVersion(wanted: number | undefined, _attempt: number) {
+    function syncVersion(wanted: number | undefined, tries: number) {
         if (shownNumber !== undefined && (wanted === undefined || wanted === shownNumber)) {
             // Back to the version on show: an opening of another one that is still on its way is no longer wanted
             if (opened) {
@@ -548,7 +587,7 @@
             }
             return;
         }
-        void load(wanted);
+        void load(wanted, tries > 0 && shownNumber === undefined);
     }
 
     function ensureText(number: number, _attempt: number) {
@@ -556,7 +595,7 @@
         void loadText(number);
     }
 
-    async function load(version: number | undefined): Promise<boolean> {
+    async function load(version: number | undefined, retrying = false): Promise<boolean> {
         const mine = ++request;
         // A look that a visitor's page made earlier (is the page still out?) may answer after this opening was asked for, with an
         // older state of the page: from the moment this one starts it is no longer wanted, so its answer cannot take the page away
@@ -575,11 +614,28 @@
         restoreFailed = false;
         if (confirm === "restore") confirm = undefined;
         phase = "opening";
+        render = undefined;
+        const intent =
+            visible && document.visibilityState === "visible" && !previewing && !retrying ? "window" : "lookup";
         try {
-            const answer = await fetchArtifact(id, actualCowebsite.chat, version);
+            const answer = await fetchArtifact(id, actualCowebsite.chat, version, intent);
             if (destroyed || mine !== request) return false;
             opened = withNewerChoices(answer, choicesBefore);
             everOpened = true;
+            if (intent === "window" && visible) {
+                render = observeArtifactRender(
+                    id,
+                    answer,
+                    () =>
+                        visible &&
+                        !destroyed &&
+                        phase === "ready" &&
+                        !addressOver &&
+                        !codeOn &&
+                        !previewing &&
+                        opened?.renderToken === answer.renderToken
+                );
+            }
             shownNumber = answer.version.number;
             // What this opening shows is newer than any renewal of a version that was on show before it: that one is not used,
             // also when the same version is on show again (1, then 2, then 1)
@@ -639,13 +695,20 @@
     }
 
     async function loadText(number: number) {
+        const observation = render;
         try {
             const answer = await fetchArtifactCode(id, number, actualCowebsite.chat);
             if (destroyed || opened?.version.number !== number) return;
             text = { number, content: answer.content };
         } catch (error) {
+            if (observation === render) render = undefined;
             console.warn("Could not read an artifact's text", error);
             if (!destroyed) textFailed = true;
+            return;
+        }
+        if (observation && kind === "markdown") {
+            await tick();
+            if (observation === render) observation.document(documentElement);
         }
     }
 
@@ -1723,7 +1786,7 @@
                     {/if}
                 </div>
             {:else if kind === "markdown"}
-                <DocumentText html={documentHtml} ready={!!text}>
+                <DocumentText html={documentHtml} ready={!!text} bind:element={documentElement}>
                     {#if textFailed}
                         <div class="state" role="alert">
                             <b>{$LL.chat.artifacts.cantReach()}</b>
@@ -1745,26 +1808,40 @@
                     src={opened.version.url}
                     alt={title}
                     referrerpolicy="no-referrer"
-                    on:error={redrawIfStopped}
+                    on:load={(event) => render?.loaded(event)}
+                    on:error={() => {
+                        render = undefined;
+                        redrawIfStopped();
+                    }}
                 />
             {:else}
                 <!-- The locked box: its scripts run, but the page has no origin of its own, no network except common
                      libraries, and no way into the game. The address is outside the game's own. A link in it opens in
                      a new tab when tapped, as the other site itself (a booking, a map), never in place of the game.
+                     The frame here is a holder page of the game's with the artifact's frame in it (artifactHolder). A page
+                     that tries to go to another website is stopped there, and the screen saying so takes its place.
                      Each opening gets a frame of its own: the page of the one before goes at the switch, so nothing it says
                      afterwards comes from this window's frame, and a page heard here first spoke in the opening on show. -->
-                {#key opening}
-                    <iframe
-                        title={$LL.chat.artifacts.frameTitle({ title, maker: makerName })}
-                        src={opened.version.url}
-                        sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-                        referrerpolicy="no-referrer"
-                        allow=""
-                        data-testid="artifactFrame"
-                        bind:this={frameElement}
-                        on:load={onFrameLoad}
+                {#if leftFor && leftFor.opening === opening}
+                    <ArtifactLeftScreen
+                        site={leftFor.site}
+                        owner={opened.artifact.owner?.name ?? undefined}
+                        back={backToThePage}
                     />
-                {/key}
+                {:else}
+                    {#key opening}
+                        <iframe
+                            title={$LL.chat.artifacts.frameTitle({ title, maker: makerName })}
+                            srcdoc={artifactHolderDocument(opened.version.url)}
+                            sandbox={HOLDER_SANDBOX}
+                            referrerpolicy="no-referrer"
+                            allow=""
+                            data-testid="artifactFrame"
+                            bind:this={frameElement}
+                            on:load={onFrameLoad}
+                        />
+                    {/key}
+                {/if}
                 {#if payView}
                     <div class="pay-line" class:closable={payView.closable} role="status" data-testid="artifactPayLine">
                         {#if payView.closable}
