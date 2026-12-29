@@ -1323,6 +1323,7 @@ const chat: BaseTranslation = {
             readFiles: "Read the {count:number} {{file|files}}",
             cancel: "Cancel",
             addTo: "Add to {name:string}",
+            adding: "Adding…",
             remove: "Remove skill",
             removeSure: "Yes, remove it",
             save: "Save skill",

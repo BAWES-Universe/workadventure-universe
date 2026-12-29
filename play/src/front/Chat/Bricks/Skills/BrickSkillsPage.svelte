@@ -63,6 +63,8 @@
     let link = "";
     let problem: SkillProblem | "failed" | undefined;
     let busy = false;
+    /** The draft being added: Cancel and Back wait for it, as it can no longer be thrown away */
+    let adding: string | undefined;
     let removing = false;
     let picker: HTMLInputElement;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -112,7 +114,10 @@
             view = view.from;
             return;
         }
-        if (view.at === "draft") return cancel(view.id);
+        if (view.at === "draft") {
+            if (view.id !== adding) cancel(view.id);
+            return;
+        }
         show({ at: "list" });
     }
 
@@ -218,7 +223,13 @@
     }
 
     async function add(id: string) {
-        if (await change({ action: "add", id })) show({ at: "list" });
+        if (busy) return;
+        adding = id;
+        const added = await change({ action: "add", id });
+        adding = undefined;
+        // Only from that draft, or the files read from it: a refusal stays there, to be pressed again
+        const shown = view.at === "files" ? view.from : view;
+        if (added && shown.at === "draft" && shown.id === id) show({ at: "list" });
     }
 
     async function remove(id: string) {
@@ -418,12 +429,16 @@
     {:else if view.at === "draft"}
         {@const id = view.id}
         <div class="sk-foot">
-            <button type="button" class="sk-cancel" data-testid="skillCancel" on:click={() => cancel(id)}
-                >{text.cancel()}</button
+            <button
+                type="button"
+                class="sk-cancel"
+                disabled={adding === id}
+                data-testid="skillCancel"
+                on:click={() => cancel(id)}>{text.cancel()}</button
             >
             {#if detail?.status === "checked"}
                 <button type="button" class="sk-cta" disabled={busy} data-testid="skillAddTo" on:click={() => add(id)}
-                    >{text.addTo({ name })}</button
+                    >{adding === id ? text.adding() : text.addTo({ name })}</button
                 >
             {/if}
         </div>

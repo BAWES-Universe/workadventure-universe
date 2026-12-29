@@ -13,6 +13,8 @@ const game = vi.hoisted(() => ({
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({ botApiService: game }));
 vi.mock("../../BrickChat", () => ({ openBrickChat: vi.fn() }));
+const warn = vi.hoisted(() => vi.fn<(message: string) => void>());
+vi.mock("../../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: warn } }));
 vi.mock("../../MyBricksStore", async () => ({
     myBricksStore: (await import("svelte/store")).writable([{ id: "brick-1", name: "Scout" }]),
 }));
@@ -119,6 +121,73 @@ describe("a Brick's Skills", () => {
         byId("skillAddTo")?.click();
         await settle();
         expect(game.changeBrickSkills).toHaveBeenLastCalledWith("brick-1", { action: "add", id: "d1" });
+        expect(byId("skillRow")).not.toBeNull();
+    });
+
+    /** A checked draft on screen, and an Add whose answer the test gives when it likes */
+    async function pressAdd(replaces?: string) {
+        await settle();
+        game.changeBrickSkills.mockResolvedValueOnce({ id: "d1" });
+        game.brickSkill.mockResolvedValue({
+            ...skill,
+            id: "d1",
+            status: "checked",
+            reason: null,
+            ...(replaces ? { replaces: { title: replaces } } : {}),
+            files: [{ path: "SKILL.md", text: "# PDF" }],
+        });
+        await paste("github.com/anthropics/skills/pdf");
+        let answer: (value: unknown) => void = () => undefined;
+        let refuse: (reason: unknown) => void = () => undefined;
+        game.changeBrickSkills.mockReturnValueOnce(
+            new Promise((resolve, reject) => {
+                answer = resolve;
+                refuse = reject;
+            })
+        );
+        byId("skillAddTo")?.click();
+        await settle();
+        return { answer, refuse };
+    }
+    const tapCancelAndBack = async () => {
+        byId("skillCancel")?.click();
+        byId("edit-panel-back")?.click();
+        await settle();
+    };
+    const sent = () => game.changeBrickSkills.mock.calls.map(([, change]) => change.action);
+
+    it.each([
+        ["a new skill", undefined, "en-US" as const, "Adding…"],
+        ["one that replaces a skill", "Check supplier invoices", "ar-SA" as const, "جارٍ الإضافة…"],
+    ])("waits for the Add of %s: Cancel and Back throw nothing away", async (_what, replaces, language, label) => {
+        loadLocale(language);
+        setLocale(language);
+        const { answer } = await pressAdd(replaces);
+        expect(byId("skillAddTo")?.textContent).toBe(label);
+        expect(byId<HTMLButtonElement>("skillAddTo")?.disabled).toBe(true);
+        expect(byId<HTMLButtonElement>("skillCancel")?.disabled).toBe(true);
+        await tapCancelAndBack();
+        expect(sent()).toEqual(["look", "add"]);
+        expect(byId("skillChecked")).not.toBeNull();
+        answer(list);
+        await settle();
+        expect(byId("skillRow")).not.toBeNull();
+        setLocale("en-US");
+    });
+
+    it("stays on the review when the Add is refused, says why, and takes Add again", async () => {
+        const { refuse } = await pressAdd("Check supplier invoices");
+        await tapCancelAndBack();
+        refuse(new Error("no"));
+        await settle();
+        expect(warn).toHaveBeenCalledWith("That didn’t work. Try again.");
+        expect(byId("skillChecked")).not.toBeNull();
+        expect(byId("skillAddTo")?.textContent).toBe("Add to Scout");
+        expect(byId<HTMLButtonElement>("skillCancel")?.disabled).toBe(false);
+        game.changeBrickSkills.mockResolvedValueOnce(list);
+        byId("skillAddTo")?.click();
+        await settle();
+        expect(sent()).toEqual(["look", "add", "add"]);
         expect(byId("skillRow")).not.toBeNull();
     });
 

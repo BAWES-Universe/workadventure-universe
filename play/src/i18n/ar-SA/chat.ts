@@ -708,6 +708,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             readFiles: "اقرأ الملفات: {count}",
             cancel: "إلغاء",
             addTo: "أضف إلى {name}",
+            adding: "جارٍ الإضافة…",
             remove: "أزل المهارة",
             removeSure: "نعم، أزلها",
             save: "احفظ المهارة",
