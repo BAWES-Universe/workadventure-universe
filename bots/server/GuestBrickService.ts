@@ -18,6 +18,7 @@ import { createHash, createHmac, hkdfSync, timingSafeEqual } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { AIProviderRegistry } from '../ai/AIProviderRegistry';
 import { readBotLimits, type AIProviderConfig, type BotLimits } from '../ai/types';
+import { setZipSizeLimits } from '../services/filereading/limits';
 import { priceMetadata } from '../ai/pricing/ledger';
 import type { AdminApiService, GuestBrickAllowance, GuestBrickSetup } from './AdminApiService';
 import type { CarriedMedia, CarriedPart, GuestChatNote } from '../matrix/MatrixDmBridge';
@@ -357,6 +358,8 @@ export class GuestBrickService {
         }
 
         const limits: BotLimits = readBotLimits(setup.credentials.limits);
+        // Set before the guest's files are read: nothing else may have brought Orbit's ZIP sizes to this server yet
+        setZipSizeLimits(limits);
         const config = {
             ...setup.credentials,
             maxTokens: typeof setup.credentials.maxTokens === 'number' ? setup.credentials.maxTokens : limits.replyTokens,
