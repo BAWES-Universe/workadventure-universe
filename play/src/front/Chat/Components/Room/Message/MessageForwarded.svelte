@@ -18,6 +18,8 @@
     export let linkCards = false;
     export let mine = false;
     export let brick = false;
+    /** Who forwarded it: an artifact's card shows no picture for someone who is blocked. */
+    export let senderUuid: string | undefined = undefined;
 
     function textOf(body: string): Readable<ChatMessageContent> {
         return readable({ body, url: undefined, urls: undefined, filename: undefined, fileNames: undefined });
@@ -60,7 +62,9 @@
                     body={forwarded.words}
                     {mine}
                     {brick}
+                    {senderUuid}
                     alone={wordsShown.trim() === ""}
+                    linkHidden={wordsShown !== forwarded.words}
                     on:artifactCard={(event) => (carded = event.detail.url)}
                 />
             {/if}
@@ -76,7 +80,9 @@
                     body={forwarded.note}
                     {mine}
                     {brick}
+                    {senderUuid}
                     alone={noteShown.trim() === ""}
+                    linkHidden={noteShown !== forwarded.note}
                     on:artifactCard={(event) => (carded = event.detail.url)}
                 />
             {/if}

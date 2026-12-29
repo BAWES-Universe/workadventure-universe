@@ -38,6 +38,13 @@ vi.mock("../../../../Stores/UserInputStore", async () => {
     return { lightboxOpenStore: writable(false) };
 });
 vi.mock("../MessageActions/availableActions", () => ({ saveMessageFiles: vi.fn() }));
+// A room's card asks Orbit about the room: only that it is drawn matters here
+vi.mock("../../../LinkPreview/roomLinkOfChat", () => ({
+    roomLinkOfChat: (url: string) => (url.includes("/@/") ? { url, path: new URL(url).pathname } : undefined),
+}));
+vi.mock("../../../LinkPreview/RoomLinkCard.svelte", async () => ({
+    default: (await import("./LinkPreviewProbe.svelte")).default,
+}));
 
 import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../../i18n/i18n-svelte";
@@ -145,6 +152,18 @@ describe("links in a forwarded message", () => {
         vi.mocked(fetchWebPreview).mockClear();
         await show("no link here", "look at https://example.com");
         await vi.waitFor(() => expect(fetchWebPreview).toHaveBeenCalledWith("https://example.com"));
+    });
+
+    it("shows a forwarded room link as the room's card, as a typed one", async () => {
+        await show("meet me here https://game.example/@/bawes/office/lobby");
+        expect(q('[data-testid="forwardedWords"] [data-testid="linkPreviewProbe"]')).not.toBeNull();
+        expect(text()?.textContent?.trim()).toBe("meet me here");
+        expect(fetchWebPreview).not.toHaveBeenCalled();
+    });
+
+    it("asks nothing for a link forwarded quiet, as the links of a reply with cards are", async () => {
+        await show("<https://bawes.net/about>");
+        expect(fetchWebPreview).not.toHaveBeenCalled();
     });
 
     it("previews nothing where the message is not one of words, as for a file's caption", async () => {

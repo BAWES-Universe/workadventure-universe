@@ -5,6 +5,7 @@ import type { ChatMessageContent } from "../../../../Connection/ChatConnection";
 
 // What a click does is not drawn here: these are the parts of the game that need its whole environment
 vi.mock("../../../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
+vi.mock("../../../../../Artifacts/openArtifactLink", () => ({ openArtifactLink: () => false }));
 vi.mock("../../../../LinkPreview/EmbeddableLinks", () => ({
     isPlainClick: vi.fn(() => false),
     opensHere: vi.fn(() => false),

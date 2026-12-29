@@ -482,6 +482,7 @@
                             linkCards={hasLinkCard}
                             mine={isMyMessage}
                             brick={message.brickDirect === true}
+                            senderUuid={sender?.uuid}
                         />
                     {/if}
                     {#if message.roomLink && !$isDeleted}
