@@ -67,7 +67,7 @@ export async function comparison() {
             rows.push({ name, before: reminderText(run), after: reminderText(run) });
             continue;
         }
-        const finish = { ...notice, ...args };
+        const finish: typeof notice & { held?: typeof notice.raised } = { ...notice, ...args };
         const proposed = readFinish(finish, kind);
         if ('error' in proposed) throw new Error(proposed.error);
         let verdict = '';

@@ -119,6 +119,14 @@ describe('the reminder is said once in its owner’s own chat', () => {
         }
     });
 
+    it('reports a run the chat server turns down for good, and does not hand it out for ever', async () => {
+        const { runner, reports, api } = setUp([run()], { say: async () => ({ ok: false, reason: 'refused' }) });
+        expect(await runner.tick()).toBe(1);
+        expect(reports).toHaveLength(1);
+        expect(reports[0].report).toMatchObject({ state: 'failed', error: 'The chat would not take the message' });
+        expect(api.keepDelivered).not.toHaveBeenCalled();
+    });
+
     it('says nothing and reports nothing when the run may not go on (paused, deleted): Orbit closes it at its lease end', async () => {
         const say = vi.fn();
         const { runner, reports } = setUp([run()], { check: async () => ({ ok: false }), say });
