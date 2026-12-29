@@ -6,6 +6,7 @@
     import KeySheet from "./KeySheet.svelte";
     import KeyConnectSheet from "./KeyConnectSheet.svelte";
     import { listedKeyOpen } from "./ListedKey";
+    import { loadMyApps } from "./AppsStore";
 
     /**
      * Draws the key sheet when a Brick's link or "Replace key" opens it (game #2044). It is mounted where such a request can
@@ -36,7 +37,13 @@
             safeLine={$LL.chat.brick.apps.directory.listedKeySafe({ app: ask.name })}
             connectWith={(body) => botApiService.connectListedApp(ask.key, body.key)}
             onClose={() => ask.done({ status: "stopped" })}
-            onConnected={(appId) => ask.done({ status: "connected", appId })}
+            holdWhileSending
+            onConnected={(appId, abandoned) => {
+                // The sheet went away while the App answered (another ask took its place): the connection is made all the same,
+                // and the ask has already been answered, so the lists are read again here
+                if (abandoned) loadMyApps(true).catch((error) => console.warn("Could not read the Apps again", error));
+                ask.done({ status: "connected", appId });
+            }}
             onSetupNeeded={() => ask.done({ status: "failed" })}
         />
     {/each}

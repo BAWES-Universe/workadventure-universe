@@ -10,13 +10,17 @@ vi.hoisted(() => {
     } as unknown as typeof ResizeObserver;
 });
 
-const game = vi.hoisted(() => ({ connectListedApp: vi.fn<(key: string, secret?: string) => Promise<string>>() }));
+const game = vi.hoisted(() => ({
+    connectListedApp: vi.fn<(key: string, secret?: string) => Promise<string>>(),
+    loadMyApps: vi.fn<(afterChange?: boolean) => Promise<void>>(),
+}));
 // The tests run Svelte's server build, where onMount does nothing
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
     botApiService: { connectListedApp: game.connectListedApp },
 }));
+vi.mock("../AppsStore", () => ({ loadMyApps: game.loadMyApps }));
 // The other sheet the host draws (a Brick's "Replace key") is not under test, and it loads the whole chat
 vi.mock("../KeySheet.svelte", () => ({ default: class {} }));
 vi.mock("../../../../Stores/MobileLayoutStore", async () => {
@@ -55,6 +59,40 @@ const sendKey = async (typed: string) => {
     await settle();
 };
 
+const click = async (selector: string) => {
+    const element = document.querySelector<HTMLElement>(selector);
+    if (!element) throw new Error(`nothing at ${selector}`);
+    element.click();
+    await settle();
+};
+
+const pressEscape = async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    await settle();
+};
+
+/** The three ways a person closes a sheet */
+const ways: [string, () => Promise<void>][] = [
+    ["Cancel", () => click('[data-testid="keyConnectCancel"]')],
+    ["Escape", pressEscape],
+    ["a tap outside", () => click(".sh-scrim")],
+];
+
+/** The next connect waits until the test answers it */
+const holdTheAnswer = () => {
+    const held = { accept: (_id: string) => {}, refuse: (_error: Error) => {} };
+    game.connectListedApp.mockImplementationOnce(
+        () =>
+            new Promise((resolve, reject) => {
+                held.accept = resolve;
+                held.refuse = reject;
+            })
+    );
+    return held;
+};
+
+const sheet = () => document.querySelector('[data-testid="keyConnectSheet"]');
+
 const watch = (ask: Promise<ConnectResult>) => {
     const seen: ConnectResult[] = [];
     void ask.then((result) => seen.push(result));
@@ -63,6 +101,8 @@ const watch = (ask: Promise<ConnectResult>) => {
 
 beforeEach(() => {
     game.connectListedApp.mockReset();
+    game.loadMyApps.mockReset();
+    game.loadMyApps.mockResolvedValue(undefined);
     target = document.body.appendChild(document.createElement("div"));
     host = new KeySheetHost({ target });
 });
@@ -82,14 +122,47 @@ describe("the key sheet of an App of Orbit's list", () => {
         expect(x).toEqual([{ status: "connected", appId: "app-x" }]);
     });
 
-    it("never lets one App's late answer finish the ask that took its place", async () => {
-        let answer: (id: string) => void = () => {};
-        game.connectListedApp.mockImplementationOnce(
-            () =>
-                new Promise((resolve) => {
-                    answer = resolve;
-                })
-        );
+    it.each(ways)("closes on %s before Connect is pressed", async (_name, leave) => {
+        const x = watch(askListedKey({ key: "maker-x", name: "Maker X" }));
+        await settle();
+        await leave();
+        expect(x).toEqual([{ status: "stopped" }]);
+        expect(sheet()).toBeNull();
+    });
+
+    it.each(ways)("stays open on %s while the key is checked, and says connected when it is", async (_name, leave) => {
+        const held = holdTheAnswer();
+        const x = watch(askListedKey({ key: "maker-x", name: "Maker X" }));
+        await settle();
+        await sendKey("key-for-x");
+
+        await leave();
+        expect(x).toEqual([]);
+        expect(sheet()).not.toBeNull();
+
+        held.accept("app-x");
+        await settle();
+        expect(x).toEqual([{ status: "connected", appId: "app-x" }]);
+    });
+
+    it.each(ways)("can be closed with %s again once the App refused the key", async (_name, leave) => {
+        const held = holdTheAnswer();
+        const x = watch(askListedKey({ key: "maker-x", name: "Maker X" }));
+        await settle();
+        await sendKey("key-for-x");
+        await leave();
+
+        held.refuse(Object.assign(new Error("refused"), { status: 422 }));
+        await settle();
+        expect(x).toEqual([]);
+        expect(document.querySelector('[data-testid="keyConnectProblem"]')).not.toBeNull();
+
+        await leave();
+        expect(x).toEqual([{ status: "stopped" }]);
+    });
+
+    it("never lets one App's late answer finish the ask that took its place, and reads the Apps again", async () => {
+        const held = holdTheAnswer();
         const x = watch(askListedKey({ key: "maker-x", name: "Maker X" }));
         await settle();
         await sendKey("key-for-x");
@@ -97,9 +170,11 @@ describe("the key sheet of an App of Orbit's list", () => {
         const y = watch(askListedKey({ key: "maker-y", name: "Maker Y" }));
         await settle();
         expect(x).toEqual([{ status: "stopped" }]);
+        expect(game.loadMyApps).not.toHaveBeenCalled();
 
-        answer("app-x");
+        held.accept("app-x");
         await settle();
+        expect(game.loadMyApps).toHaveBeenCalledWith(true);
         expect(y).toEqual([]);
         expect(document.body.textContent).toContain("Maker Y");
 
