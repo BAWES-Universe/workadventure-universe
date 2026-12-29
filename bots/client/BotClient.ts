@@ -118,6 +118,9 @@ const IN_A_MEETING: ReadonlySet<number> = new Set([
     AvailabilityStatus.LIVEKIT,
     AvailabilityStatus.LISTENER,
 ]);
+/** At the reply limit a waiting card's answer is heard this many times in this long, and no more. */
+const PAST_LIMIT_HEARINGS = 3;
+const PAST_LIMIT_WINDOW_MS = 10 * 60_000;
 
 /** How many streamed replies are read at once at most (a reply that is cut off or replaced never sends its last piece). */
 const MAX_STREAM_HIDERS = 64;
@@ -681,12 +684,24 @@ export class BotClient {
         if (person?.identifier) this.behavior?.halfHeard?.(this.config.botId, spaceName, person.identifier, words);
     }
 
+    /** When each person at their reply limit was heard for a waiting card. */
+    private readonly heardPastLimit = new Map<string, number[]>();
+
+    private hearsPastLimit(spaceName: string, playerId: number): boolean {
+        const key = `${spaceName}:${this.players.get(playerId)?.uuid ?? playerId}`;
+        const now = Date.now();
+        const heard = (this.heardPastLimit.get(key) ?? []).filter((at) => now - at < PAST_LIMIT_WINDOW_MS);
+        if (heard.length >= PAST_LIMIT_HEARINGS) return false;
+        this.heardPastLimit.set(key, [...heard, now]);
+        return true;
+    }
+
     /** Whether this person's replies are used up (#1159); if so they are shown the limit card, as a reply would show it. */
     private async atReplyLimit(spaceName: string, playerId: number): Promise<boolean> {
-        // A yes or a no to a card of theirs that waits is still heard
-        if (this.behavior?.cardWaits?.(playerId, spaceName)) return false;
         const limit = await this.behavior?.replyLimitFor?.(playerId);
         if (!limit) return false;
+        // A yes or a no to a card of theirs that waits is still heard, a few times: hearing costs money
+        if (this.behavior?.cardWaits?.(playerId, spaceName) && this.hearsPastLimit(spaceName, playerId)) return false;
         this.sendReplyLimitCard(spaceName, playerId, limit);
         return true;
     }
