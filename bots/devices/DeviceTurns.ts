@@ -29,7 +29,7 @@ import { instructionsFor, type DmReply } from '../server/DmReplyService';
 import type { BotConfiguration } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import type { SpokenNotes, SpokenTurn } from '../voice/NoteTurns';
-import { detectLanguage, type NoteLanguage } from '../matrix/BotStatusNotes';
+import { detectLanguage, statusNoteContent, type NoteLanguage } from '../matrix/BotStatusNotes';
 import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
 import { CAPTION_MAX, cutAtWord, spokenFrom } from './spokenText';
 import type { SpeakInput } from './SpokenVoice';
@@ -45,12 +45,37 @@ export interface SpokenChat {
     deliverSpokenWords(botId: string, roomId: string, turnId: string, words: string, stillOn?: () => Promise<boolean>): Promise<void>;
 }
 
+/** What came of a spoken yes: what the Brick said of it, or how it ended when it said nothing. */
+export type YesResult = { words: string } | { ended: 'done' | 'failed' | 'unknown' };
+
+/** The Brick's line about a spoken yes, or how it ended when there is none: whichever comes first. */
+export function followingYes(
+    said: { line: Promise<string>; cancel: () => void },
+    onEnded: (tell: (ended: 'done' | 'failed' | 'unknown') => void) => () => void
+): { result: Promise<YesResult>; cancel: () => void } {
+    let tell!: (result: YesResult) => void;
+    const result = new Promise<YesResult>((resolve) => (tell = resolve));
+    // The words reach here while the Brick says them, so they come before the word that it is over
+    void said.line.then((words) => tell({ words }));
+    const stop = onEnded((ended) => tell({ ended }));
+    return {
+        result,
+        cancel: () => {
+            said.cancel();
+            stop();
+        },
+    };
+}
+
 /** What a turn needs to be a message of theirs like any other (the chat bridge and the approvals). */
 export interface DeviceActing {
     /** The line, answered in their chat as their message would be. Undefined when no reply was made. */
     answer(roomId: string, matrixUserId: string, line: DeviceLine & { eventId: string; words: string }): Promise<DmReply | undefined>;
-    /** The Brick's next line about something they said yes to. */
-    followUp(botId: string, matrixUserId: string): { line: Promise<string>; cancel: () => void };
+    /**
+     * What comes of a spoken yes to that card: the Brick's line about it, or else, once it is over with no line, how it
+     * ended. `cancel` once it is no longer waited for.
+     */
+    followUp(card: string): { result: Promise<YesResult>; cancel: () => void };
     /** The question being asked out loud here, if any. */
     question(botId: string, roomId: string, person: { uuid: string }): string | undefined;
     /** That question is about something only a tap does: the board says so from the start. */
@@ -160,6 +185,22 @@ const ON_IT: Record<NoteLanguage, string> = {
     nl: 'Ik ben ermee bezig, ik zet het in onze chat.',
     pt: 'Estou tratando disso, vou colocar no nosso chat.',
     zh: '我正在处理，会发到我们的聊天里。',
+};
+
+/** Said and written when the Brick had no words of its own for how what they said yes to ended. */
+const ENDED: Record<NoteLanguage, Record<'done' | 'failed' | 'unknown', string>> = {
+    en: { done: 'Done.', failed: "That didn't work.", unknown: "I can't tell if that went through." },
+    ar: { done: 'تم.', failed: 'لم ينجح ذلك.', unknown: 'لا أستطيع معرفة إن كان ذلك قد تم.' },
+    ca: { done: 'Fet.', failed: 'No ha funcionat.', unknown: "No sé si s'ha arribat a fer." },
+    de: { done: 'Erledigt.', failed: 'Das hat nicht geklappt.', unknown: 'Ich kann nicht sagen, ob das durchgegangen ist.' },
+    es: { done: 'Hecho.', failed: 'No ha funcionado.', unknown: 'No sé si se ha llegado a hacer.' },
+    fr: { done: "C'est fait.", failed: "Ça n'a pas marché.", unknown: "Je ne peux pas dire si c'est passé." },
+    it: { done: 'Fatto.', failed: 'Non ha funzionato.', unknown: 'Non so se è andata a buon fine.' },
+    ja: { done: '完了しました。', failed: 'うまくいきませんでした。', unknown: '実行できたかどうか分かりません。' },
+    ko: { done: '완료했어요.', failed: '잘 되지 않았어요.', unknown: '처리됐는지 확인할 수 없어요.' },
+    nl: { done: 'Gedaan.', failed: 'Dat is niet gelukt.', unknown: 'Ik kan niet zien of het is gelukt.' },
+    pt: { done: 'Feito.', failed: 'Não funcionou.', unknown: 'Não consigo saber se foi feito.' },
+    zh: { done: '完成了。', failed: '没有成功。', unknown: '我无法确认是否已经完成。' },
 };
 
 const digestOf = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
@@ -457,7 +498,7 @@ export class DeviceTurns {
         if (acting && chat && chatId && !holdsAKey(words)) {
             const room = await chat.roomToSpeakIn(botId, chatId).catch(() => ({ ok: false as const, reason: 'unsure' }));
             // With no chat of their own there is nowhere to ask or show anything: talk only
-            if (room.ok) return this.act(turn, held, heard, room.roomId, chatId, bytes, inOwnChat, post);
+            if (room.ok) return this.act(turn, held, heard, room.roomId, chatId, config, bytes, inOwnChat, post);
         }
 
         let answer: TalkAnswer;
@@ -506,6 +547,7 @@ export class DeviceTurns {
         heard: Extract<SpokenTurn, { kind: 'heard' }>,
         roomId: string,
         chatId: string,
+        config: BotConfiguration,
         bytes: Uint8Array,
         inOwnChat: (what: string, send: (chat: SpokenChat, roomId: string) => Promise<void>) => Promise<void>,
         post: (reply: Pick<DmReply, 'text' | 'replyLimit'>) => Promise<void>
@@ -519,20 +561,21 @@ export class DeviceTurns {
          * again, after a restart too, is never run a second time. From then on there is no second record of it.
          */
         let used: Promise<boolean> | undefined;
+        let usedUp = false;
         const use = (): Promise<boolean> =>
             (used ??= this.ports.notes.answered(heard.turnId, heard.generation, '').then(
-                () => true,
+                () => (usedUp = true),
                 () => {
                     this.log('could not keep a spoken turn at Orbit');
                     return false;
                 }
             ));
         const keep = async (text: string): Promise<void> => {
-            if (used) return;
+            if (usedUp) return;
             await this.ports.notes.answered(heard.turnId, heard.generation, text).catch(() => this.log('could not keep a spoken answer at Orbit'));
         };
         const giveUp = async (): Promise<void> => {
-            if (!used) await this.ports.notes.answerFailed(heard.turnId, heard.generation);
+            if (!usedUp) await this.ports.notes.answerFailed(heard.turnId, heard.generation);
         };
         // Swiped to another Brick: what the last one asked is not open out loud any more
         const before = this.askedOn.get(held.deviceId);
@@ -554,11 +597,22 @@ export class DeviceTurns {
             await post({ text });
             await this.answer(turn, held, text);
         };
-        const followUp = acting.followUp(botId, chatId);
+        /** Waits for what comes of a yes, from before it is taken. */
+        let yes: ReturnType<DeviceActing['followUp']> | undefined;
+        let started = false;
+        /**
+         * The reply failed after something may have been done: never "try again", which would have them ask twice. The chat's
+         * own note for that is what is said; `written`: the reply path has put it in the chat.
+         */
+        const cutOff = async (written: boolean): Promise<void> => {
+            turn.onDeadline = undefined;
+            const text = String(statusNoteContent('unsure', detectLanguage(words), config.name).body);
+            if (!written) await post({ text });
+            await this.answer(turn, held, text);
+        };
         turn.onDeadline = onIt;
         try {
             const began = this.now();
-            let started = false;
             const mayStart = async (): Promise<boolean> => {
                 if (started) return true;
                 if (!(await this.goOn(turn)) || !(await use())) return false;
@@ -573,21 +627,34 @@ export class DeviceTurns {
                 live: () => this.goOn(turn),
                 // Stopped or unlinked before anything was done: nothing is. Once something started, the reply finishes it
                 stillOn: mayStart,
+                started: () => started,
+                expect: (card) => {
+                    yes?.cancel();
+                    yes = acting.followUp(card);
+                },
             });
 
             if (reply?.replyLimit) {
                 await giveUp();
                 return this.fail(turn, 'limit', reply.replyLimit.resetsAt);
             }
-            if (!reply || reply.failed || reply.answeredTogether === false) {
+            const empty = !!reply && !reply.spokenYes && reply.answeredTogether === undefined && !reply.text && !reply.media?.length && !reply.artifacts?.length;
+            if (!reply || reply.failed || reply.answeredTogether === false || empty) {
+                if (started) return await cutOff(!!reply);
                 await giveUp();
                 return this.fail(turn, 'failed');
             }
             let text: string;
             if (reply.spokenYes) {
+                started = true;
                 await use();
                 // What their yes did comes by itself, as after a tap. Not here in time: the deadline says it is on the way
-                text = hideSecrets(parseEmotionsFromResponse(await followUp.line).cleanedResponse).trim();
+                const end: YesResult = yes ? await yes.result : { ended: 'unknown' };
+                text = 'words' in end ? hideSecrets(parseEmotionsFromResponse(end.words).cleanedResponse).trim() : '';
+                if (!text) {
+                    text = ENDED[detectLanguage(words)]['words' in end ? 'unknown' : end.ended];
+                    await post({ text });
+                }
             } else text = reply.answeredTogether ? '' : hideSecrets(parseEmotionsFromResponse(reply.text).cleanedResponse).trim();
             // Past the deadline the board has had its line, and the reply is in the chat
             if (finished(turn)) return keep(turn.view.answer?.caption ?? '');
@@ -604,11 +671,15 @@ export class DeviceTurns {
             await keep(turn.stop.signal.aborted ? '' : text);
             await this.answer(turn, held, text, { needsOk, ...(asked ? { asks: asked } : {}) });
         } catch (error) {
+            if (started) {
+                this.log(`a spoken turn failed (${error instanceof Error ? error.name : 'unknown'})`);
+                return await cutOff(false);
+            }
             await giveUp();
             throw error;
         } finally {
             turn.onDeadline = undefined;
-            followUp.cancel();
+            yes?.cancel();
         }
     }
 

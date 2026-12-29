@@ -147,6 +147,27 @@ describe('answers said in a live call', () => {
         expect(together?.spokenInCall).toBe(true);
         expect(spokenOne?.answeredTogether).toBe(true);
     });
+
+    it('never answers a line said into a device together with another: each is stopped and said back on its own', async () => {
+        const asked: string[] = [];
+        const dm = Object.assign(Object.create(DmReplyService.prototype), {
+            queues: new Map(),
+            waiting: new Map(),
+            replyNow: vi.fn(async (_bot: string, _person: unknown, text: string) => {
+                asked.push(text);
+                return { text: `Answer to ${text}`, media: [] };
+            }),
+        }) as DmReplyService;
+        const device = { via: 'd1:1', device: { heard: {} } };
+        const answers = await Promise.all([
+            dm.reply('b1', person, 'hello'),
+            dm.reply('b1', person, 'delete the old list', [], { ...device }),
+            dm.reply('b1', person, 'what time is it', [], { ...device }),
+            dm.reply('b1', person, 'and typed after'),
+        ]);
+        expect(asked).toEqual(['hello', 'delete the old list', 'what time is it', 'and typed after']);
+        expect(answers.map((answer) => answer?.answeredTogether)).toEqual([undefined, undefined, undefined, undefined]);
+    });
 });
 
 describe('the call client', () => {

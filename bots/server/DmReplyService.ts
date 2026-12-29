@@ -140,7 +140,12 @@ export interface DmReplyHooks {
     /** The device the words were said on (its link): a yes to what the Brick asks aloud counts only there. Unset: the game. */
     via?: string;
     /** The message was said into their linked device (device/DeviceTurns): what the server heard of it, and whether the turn is still on. */
-    device?: { heard: { startedAt?: number; speech?: string }; live?: () => Promise<boolean> };
+    device?: {
+        heard: { startedAt?: number; speech?: string };
+        live?: () => Promise<boolean>;
+        /** Told which card a yes would approve, before the yes is taken: what comes of it is waited for from then. */
+        expect?: (card: string) => void;
+    };
     /** Asked right before a tool of this reply runs: false once the person stopped it before anything was done. */
     stillOn?: () => Promise<boolean>;
     /** The message carries the mark of words said in a call, whether or not that call still hears it: what it says agrees to nothing (game #2004). */
@@ -427,7 +432,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
         // Nor two system lines of which only one carries on something typed: one mark would cover both
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && waiting.via === hooks.via && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.saidYes && !hooks.cardAfter) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && waiting.via === hooks.via && !hooks.device && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.saidYes && !hooks.cardAfter) {
             waiting.texts.push(text);
             // One answer covers them all: a spoken line among them makes the whole of it one that agrees to nothing
             if (hooks.outLoud) waiting.outLoud = true;
@@ -475,8 +480,9 @@ export class DmReplyService extends BaseBehavior {
                 return reply;
             });
         batch.answer = next.catch(() => null);
-        // Words that come after a file wait behind the file, never in a batch from before it
-        if (attachments.length > 0) this.waiting.delete(key);
+        // Words that come after a file wait behind the file, never in a batch from before it. A line said into a device is
+        // never answered with another: each turn of it is stopped, counted and said back on its own
+        if (attachments.length > 0 || hooks.device) this.waiting.delete(key);
         else if (previous) this.waiting.set(key, batch);
         this.queues.set(key, next);
         void next.finally(() => {
