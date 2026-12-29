@@ -26,15 +26,27 @@ let deviceCode = null;
 let linkedOnce = false;
 
 const say = (line) => console.log(line);
+/** A list too long for one frame says how many it left out. */
+const more = (message) => (message.more ? ` and ${message.more} more` : "");
 
 function connect(begin) {
     const ws = new WebSocket(url);
-    const send = (message) => ws.send(JSON.stringify(message));
+    // What was asked last: after `busy` it is asked again, as a device does
+    let asked = null;
+    let again = null;
+    const send = (message) => {
+        asked = message;
+        ws.send(JSON.stringify(message));
+    };
     ws.on("open", () => send({ t: "hello", v: 1, publicKey }));
     ws.on("error", (error) => say(`Connection trouble: ${error.message}`));
-    ws.on("close", (code) => say(`Closed (${code})`));
+    ws.on("close", (code) => {
+        clearTimeout(again);
+        say(`Closed (${code})`);
+    });
     ws.on("message", (data) => {
         const message = JSON.parse(data.toString());
+        if (message.t !== "busy") clearTimeout(again);
         switch (message.t) {
             case "challenge": {
                 const { challenge } = message;
@@ -63,7 +75,9 @@ function connect(begin) {
                 deviceCode = message.deviceCode;
                 return say(`Open (as a test account): ${message.link}\nDigits on the screen: ${message.code}`);
             case "confirm": {
-                say(`Link to ${message.owner}?  ${message.bricks.map((brick) => brick.name).join(", ")}`);
+                say(
+                    `Link to ${message.owner}?  ${message.bricks.map((brick) => brick.name).join(", ")}${more(message)}`
+                );
                 const answer = process.argv.includes("--no") ? "refuse" : "link";
                 const nextDigest = answer === "link" ? digest(secret) : "";
                 return send({
@@ -77,7 +91,9 @@ function connect(begin) {
             }
             case "linked":
                 if (pending) [secret, pending] = [pending, null];
-                say(`Linked as “${message.name}”: ${message.seats.map((seat) => seat.name).join(", ")}`);
+                say(
+                    `Linked as “${message.name}”: ${message.seats.map((seat) => seat.name).join(", ")}${more(message)}`
+                );
                 if (!linkedOnce) {
                     linkedOnce = true;
                     ws.removeAllListeners("message");
@@ -86,7 +102,18 @@ function connect(begin) {
                 }
                 return;
             case "bricks":
-                return say(`Now “${message.name}”: ${message.seats.map((seat) => seat.name).join(", ")}`);
+                return say(
+                    `Now “${message.name}”: ${message.seats.map((seat) => seat.name).join(", ")}${more(message)}`
+                );
+            case "busy":
+                say(JSON.stringify(message));
+                clearTimeout(again);
+                again = setTimeout(() => send(asked), message.retryIn * 1000);
+                return;
+            case "pairing_state":
+                // Linked already: the next challenge is signed in with
+                if (message.state === "linked") begin = "signin";
+                return say(JSON.stringify(message));
             default:
                 say(JSON.stringify(message));
                 if (message.t === "ended" || message.t === "unlinked" || message.t === "refused") ws.close();

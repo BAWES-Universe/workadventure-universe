@@ -8,7 +8,7 @@
 import type { RawData, WebSocket } from "ws";
 import type { Counts } from "./log.ts";
 import { cleanBricks, cleanName, cleanSeats, type DeviceMessage, frame, readDeviceMessage } from "./messages.ts";
-import type { Orbit, OrbitAnswer, Route } from "./orbit.ts";
+import { type Orbit, type OrbitAnswer, RETRY_SECONDS, type Route } from "./orbit.ts";
 
 export interface Timings {
     /** For the first message. */
@@ -82,6 +82,8 @@ export class Connection {
     private inWindow = 0;
     private deadline?: NodeJS.Timeout;
     private poll?: NodeJS.Timeout;
+    /** The next try for a challenge the device is owed and has not asked for. */
+    private recovery?: NodeJS.Timeout;
     /** Called once, when the connection is linked or gone: it no longer counts against the unlinked limits. */
     onSettled?: () => void;
 
@@ -110,6 +112,7 @@ export class Connection {
         this.closed = true;
         clearTimeout(this.deadline);
         clearTimeout(this.poll);
+        clearTimeout(this.recovery);
         if (this.publicKey) this.host.release(this.publicKey, this);
         this.linked = undefined;
         this.settle();
@@ -184,7 +187,8 @@ export class Connection {
                 // Said again only after `busy`, by the same device
                 if (message.publicKey !== this.publicKey || this.greeted || this.pairing || this.linked)
                     return this.reject();
-                return this.challenge();
+                await this.challenge();
+                return;
             case "start":
                 if (this.pairing || this.linked) return this.reject();
                 return this.start(message);
@@ -199,19 +203,46 @@ export class Connection {
         }
     }
 
-    /** `quiet`: the gateway's own idea, so the device hears nothing of trouble and it is tried again later. */
-    private async challenge(quiet = false): Promise<void> {
+    /**
+     * `quiet`: the gateway's own idea, so the device hears nothing of trouble. Returns the seconds to wait before
+     * trying again when no challenge could be had.
+     */
+    private async challenge(quiet = false): Promise<number | undefined> {
         const answer = await this.ask("challenge", {
             publicKey: this.publicKey,
             address: this.address,
         });
         if (answer.kind === "ok" && typeof answer.data.challenge === "string") {
             this.greeted = true;
+            clearTimeout(this.recovery);
             this.host.counts.add("challenged");
-            return this.send({ t: "challenge", challenge: answer.data.challenge });
+            this.send({ t: "challenge", challenge: answer.data.challenge });
+            return undefined;
         }
-        if (answer.kind === "refused") return this.refused();
-        if (!quiet) this.busy(answer.kind === "busy" ? answer.retryIn : undefined);
+        if (answer.kind === "refused") {
+            this.refused();
+            return undefined;
+        }
+        const retryIn = answer.kind === "busy" ? answer.retryIn : RETRY_SECONDS;
+        if (!quiet) this.busy(retryIn);
+        return retryIn;
+    }
+
+    /**
+     * The device's link was seen only afterwards: it needs a challenge to sign in with and has nothing left to ask,
+     * so one is tried for until it is sent. The sign-in deadline ends the tries.
+     */
+    private async recover(): Promise<void> {
+        const retryIn = await this.challenge(true);
+        if (retryIn === undefined) return;
+        clearTimeout(this.recovery);
+        this.recovery = setTimeout(
+            () =>
+                this.run(async () => {
+                    if (!this.linked) await this.recover();
+                }),
+            retryIn * this.host.timings.secondMs
+        );
     }
 
     private busy(retryIn = 15): void {
@@ -236,7 +267,8 @@ export class Connection {
                     this.stale = 0;
                     return this.busy();
                 }
-                return this.challenge();
+                await this.challenge();
+                return;
             case "outdated":
                 this.host.counts.add("outdated");
                 this.stopBeingLinked();
@@ -280,7 +312,10 @@ export class Connection {
         const state = answer.data.state;
         if (state !== "show_code" && state !== "confirm" && state !== "linked" && state !== "ended") return this.busy();
         this.send({ t: "pairing_state", state });
-        if (state === "linked") return this.challenge();
+        if (state === "linked") {
+            await this.challenge();
+            return;
+        }
         if (state === "ended") return;
         const pairing: Pairing = { deviceCode, interval: 5 };
         this.watch(pairing, 600 * this.host.timings.secondMs);
@@ -316,7 +351,7 @@ export class Connection {
         if (answer.data.state === "linked") {
             this.stopPairing();
             this.send({ t: "pairing_state", state: "linked" });
-            await this.challenge(true);
+            await this.recover();
         }
         if (answer.data.state === "ended") this.ended();
     }

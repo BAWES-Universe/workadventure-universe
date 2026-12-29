@@ -22,3 +22,9 @@ export function startupProblem(options: GatewayOptions): string | null {
     if (!/^https?:\/\/[^/]+/.test(options.orbitUrl)) return "ADMIN_API_URL (Orbit's address) is not set.";
     return null;
 }
+
+/** What the gateway starts with but should not go unnoticed, or null. */
+export function startupWarning(options: GatewayOptions): string | null {
+    if (!/^http:\/\/(?!(localhost|127(\.\d+){3}|\[::1\])(:\d+)?(\/|$))/i.test(options.orbitUrl)) return null;
+    return "ADMIN_API_URL is plain http to another machine: the gateway's token and what devices send can be read on the way. Use https unless that network is private.";
+}
