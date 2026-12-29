@@ -95,6 +95,7 @@ import { matrixProvider } from "./MatrixProvider";
 import { MatrixAreaMembership } from "./MatrixAreaMembership";
 import { checkCallSpaceRoom, checkSpaceJoin, otherCallAccounts } from "./SpaceJoinPolicy";
 import { toGlobalSpaceName } from "./SpaceNames";
+import { isPrivateCallSpace, memberId } from "./PrivateCalls/MediaIdentity";
 import { SocketsByIdentifier } from "./SocketsByIdentifier";
 import { BubbleSpaceGrants } from "./BubbleSpaceGrants";
 import { FriendsPresence } from "./FriendsPresence";
@@ -793,7 +794,7 @@ export class SocketManager implements ZoneEventListener {
                 await this.checkClientIsPartOfSpace(client, spaceName);
                 const changedFields = space.applyAndGetUpdatedFieldsForUserFromSetPlayerDetails(
                     client,
-                    playerDetailsMessage
+                    isPrivateCallSpace(space.localName) ? { ...playerDetailsMessage, chatID: "" } : playerDetailsMessage
                 );
                 if (changedFields) {
                     return space.forwarder.updateUser(changedFields.partialSpaceUser, changedFields.changedFields);
@@ -1381,6 +1382,9 @@ export class SocketManager implements ZoneEventListener {
             );
         }
 
+        if (message.user && isPrivateCallSpace(space.localName)) {
+            message.user.spaceUserId = memberId(space.localName, client.getUserData());
+        }
         const updatedSpaceUser = space.applyAndGetUpdatedFieldsForUserFromUpdateSpaceUserMessage(client, message);
         if (updatedSpaceUser) {
             space.forwarder.updateUser(updatedSpaceUser.partialSpaceUser, updatedSpaceUser.changedFields);
@@ -2056,7 +2060,7 @@ export class SocketManager implements ZoneEventListener {
             publicEvent: {
                 ...publicEvent,
                 ...(spaceEvent ? { spaceEvent } : {}),
-                senderUserId: socketData.spaceUserId,
+                senderUserId: memberId(space.localName, socketData),
             },
         });
     }
@@ -2085,7 +2089,7 @@ export class SocketManager implements ZoneEventListener {
             $case: "privateEvent",
             privateEvent: {
                 ...privateEvent,
-                senderUserId: socketData.spaceUserId,
+                senderUserId: memberId(space.localName, socketData),
             },
         });
     }
