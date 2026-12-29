@@ -27,6 +27,7 @@ import messageScreen from "./messageScreen";
 import locate from "./locate";
 import broadcast from "./broadcast";
 import install from "./install";
+import yourPlace from "./yourPlace";
 
 const en_US: BaseTranslation = {
     area,
@@ -57,6 +58,7 @@ const en_US: BaseTranslation = {
     locate,
     broadcast,
     install,
+    yourPlace,
     // The installed computer app's own title bar (TitleBar.svelte).
     titleBar: {
         // The counts themselves are chat.peopleTab.countPeople and countBots, as on the People tab's room row.

@@ -50,6 +50,7 @@
     import CallWalkUpHost from "../Chat/Bricks/Call/CallWalkUpHost.svelte";
     import { botCallStore } from "../Chat/Bricks/Call/CallStore";
     import { expressTrayStore } from "../Stores/ExpressStore";
+    import { yourPlaceStore } from "../Stores/YourPlaceStore";
     import ActionBar from "./ActionBar/ActionBar.svelte";
     import EditMode from "./MapEditor/EditMode/EditMode.svelte";
     import HelpWebRtcSettingsPopup from "./HelpSettings/HelpWebRtcSettingsPopup.svelte";
@@ -57,6 +58,7 @@
     import Menu from "./Menu/Menu.svelte";
     import ReportMenu from "./ReportMenu/ReportMenu.svelte";
     import ReportSentToast from "./ReportMenu/ReportSentToast.svelte";
+    import YourPlaceCard from "./YourPlace/YourPlaceCard.svelte";
     import InstallCard from "./Install/InstallCard.svelte";
     import InstallGuide from "./Install/InstallGuide.svelte";
     import InstalledToast from "./Install/InstalledToast.svelte";
@@ -249,6 +251,9 @@
             <InstallCard />
             <InstalledToast />
             <InstallGuide />
+            {#if $yourPlaceStore && !$mapEditorToolbarInUseStore && !$mapExplorationModeStore}
+                <YourPlaceCard />
+            {/if}
 
             {#if $helpNotificationSettingsVisibleStore}
                 <HelpNotificationSettingsPopup />
