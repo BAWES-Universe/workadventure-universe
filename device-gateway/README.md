@@ -86,6 +86,10 @@ A device that makes a new key pair each time it starts sends `sessionKey` and `s
 A device keeps its next secret on `linked` and `waiting` only, which answer a sign-in or the press. `open` and `locked`
 can cross a sign-in on its way. While it waits, `ask` is all it may add.
 
+**Deploy Orbit first.** An Orbit without this refuses the signature of a sign-in that carries a session key, the gateway
+passes that on as `unlinked`, and the device erases its link. So Orbit goes live before this gateway, and the gateway
+before such a device. Rolling Orbit back under them does the same.
+
 A link that needs the OK takes no device without a session key: Orbit answers `update`. A connection that waits closes
 no open one of the same device: it stands beside it, and takes over only when the owner says yes.
 
