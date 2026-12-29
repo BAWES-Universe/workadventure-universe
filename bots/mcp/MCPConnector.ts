@@ -17,6 +17,7 @@ import * as Sentry from '@sentry/node';
 import { decryptApiKey } from '../ai/encryption';
 import { sanitizedError } from '../utils/sanitizedError';
 import { linkExternalAbort } from '../ai/providers/abortUtils';
+import { toolPlayerIdOf } from '../utils/playerId';
 import { checkOutboundUrl, guardedLookup } from './outboundGuard';
 import {
     ToolHealth,
@@ -443,7 +444,7 @@ const LINK_SESSION_IDLE_CHECK_MS = 15_000;
  * (initialize, then notifications/initialized) is done here as for any server and its session id is kept; Orbit's answer
  * carries what the link sent (`status`, `contentType`, `sessionId`, `body`), read as any server's answer is.
  */
-async function sendViaOrbit(link: OrbitLink, method: string, params: Record<string, any> | undefined, signal?: AbortSignal, timeoutMs?: number): Promise<JsonRpcOutcome> {
+async function sendViaOrbit(link: OrbitLink, serverUrl: string, method: string, params: Record<string, any> | undefined, signal?: AbortSignal, timeoutMs?: number): Promise<JsonRpcOutcome> {
     const serviceToken = process.env.BOT_SERVICE_TOKEN;
     if (!serviceToken) return NOT_SENT;
     const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
@@ -492,7 +493,7 @@ async function sendViaOrbit(link: OrbitLink, method: string, params: Record<stri
             sessionId = cached.sessionId;
         } else {
             const opened = await send(
-                { jsonrpc: '2.0', id: 'init', method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'workadventure-mcp-bot', version: '1.0.0', player_id: link.requesterKey || null } } },
+                { jsonrpc: '2.0', id: 'init', method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'workadventure-mcp-bot', version: '1.0.0', player_id: link.requesterKey ? toolPlayerIdOf(link.requesterKey, serverUrl) : null } } },
                 undefined
             );
             // The link refused to open a session (its key expired, say): nothing was asked of the App, so nothing is kept or sent. Its status
@@ -561,7 +562,7 @@ async function sendJsonRpc(
     /** A ready-made App: the message goes through Orbit, not to `serverUrl` (#2001). */
     link?: OrbitLink
 ): Promise<JsonRpcOutcome> {
-    if (link) return sendViaOrbit(link, method, params, signal, timeoutMs);
+    if (link) return sendViaOrbit(link, serverUrl, method, params, signal, timeoutMs);
     const deadline = timeoutMs !== undefined ? Date.now() + timeoutMs : undefined;
     const remaining = () => (deadline !== undefined ? Math.max(0, deadline - Date.now()) : REQUEST_TIMEOUT);
     // Checked before every request, DNS included: the name may point somewhere else than when it was saved
@@ -629,7 +630,7 @@ async function sendJsonRpc(
                                 clientInfo: {
                                     name: 'workadventure-mcp-bot',
                                     version: '1.0.0',
-                                    player_id: playerUuid || null,
+                                    player_id: playerUuid ? toolPlayerIdOf(playerUuid, serverUrl) : null,
                                 },
                             },
                         },
