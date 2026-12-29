@@ -11,6 +11,7 @@ const dailyPublishing: typeof en = {
     ideas: "Ideje wobglědaś",
     idea: "Napóraj kwis za pśijaśelow, bok za swój klub abo wjednika k městnoju, kótarež maš rad.",
     recap: "Toś ten tyźeń",
+    day: "Źeń z wózjawjenim",
     days: "Dny z wózjawjenim",
     points: "Dypki",
     streak: "Serija",

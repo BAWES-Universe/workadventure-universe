@@ -11,6 +11,7 @@ const dailyPublishing: typeof en = {
     ideas: "아이디어 살펴보기",
     idea: "친구를 위한 퀴즈, 동아리 페이지, 좋아하는 장소의 안내서를 만들어 보세요.",
     recap: "이번 주",
+    day: "게시한 날",
     days: "게시한 날",
     points: "포인트",
     streak: "연속 기록",

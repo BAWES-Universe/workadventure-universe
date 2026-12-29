@@ -11,6 +11,7 @@ const dailyPublishing: typeof en = {
     ideas: "アイデアを見る",
     idea: "友達向けのクイズ、クラブのページ、お気に入りの場所のガイドを作ってみましょう。",
     recap: "今週",
+    day: "公開した日数",
     days: "公開した日数",
     points: "ポイント",
     streak: "連続日数",

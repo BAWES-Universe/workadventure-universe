@@ -11,6 +11,7 @@ const dailyPublishing: typeof en = {
     ideas: "Explora idees",
     idea: "Crea un qüestionari per als amics, una pàgina per al teu club o una guia d’un lloc que t’encanti.",
     recap: "Aquesta setmana",
+    day: "Dia amb publicació",
     days: "Dies amb publicació",
     points: "Punts",
     streak: "Ratxa",

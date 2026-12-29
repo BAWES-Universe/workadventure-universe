@@ -11,6 +11,7 @@ const dailyPublishing: typeof en = {
     ideas: "Explorer des idées",
     idea: "Créez un quiz pour vos amis, une page pour votre club ou un guide d’un lieu que vous aimez.",
     recap: "Cette semaine",
+    day: "Jour de publication",
     days: "Jours de publication",
     points: "Points",
     streak: "Série",

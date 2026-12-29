@@ -10,6 +10,7 @@ const dailyPublishing = {
     ideas: "Explore ideas",
     idea: "Make a quiz for friends, a page for your club or a guide to a place you love.",
     recap: "This week",
+    day: "Publishing day",
     days: "Publishing days",
     points: "Points",
     streak: "Streak",

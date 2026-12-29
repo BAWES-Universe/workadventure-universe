@@ -262,7 +262,12 @@
             {#if chatError}<p role="alert">{words.brickUnavailable}</p>{/if}
             {#if me}
                 <div class="recap">
-                    <span>{words.recap}<b>{weekly.length.toLocaleString($locale)} {words.days}</b></span>
+                    <span
+                        >{words.recap}<b
+                            >{weekly.length.toLocaleString($locale)}
+                            {new Intl.PluralRules($locale).select(weekly.length) === "one" ? words.day : words.days}</b
+                        ></span
+                    >
                     <span>{words.streak}<b>{me.streak.toLocaleString($locale)}</b></span>
                     {#if me.points !== null}<span>{words.points}<b>{me.points.toLocaleString($locale)}</b></span>{/if}
                 </div>

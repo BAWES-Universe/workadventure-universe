@@ -11,6 +11,7 @@ const dailyPublishing: typeof en = {
     ideas: "Ideje wobhladać",
     idea: "Wutwor kwis za přećelow, stronu za swój klub abo wodźaka k městnu, kotrež maš rady.",
     recap: "Tutón tydźeń",
+    day: "Dźeń z wozjewjenjom",
     days: "Dny z wozjewjenjom",
     points: "Dypki",
     streak: "Serija",

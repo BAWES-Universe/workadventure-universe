@@ -11,6 +11,7 @@ const dailyPublishing: typeof en = {
     ideas: "看看点子",
     idea: "给朋友做个小测验，给社团做个页面，或为喜欢的地方写份指南。",
     recap: "本周",
+    day: "发布天数",
     days: "发布天数",
     points: "积分",
     streak: "连续天数",
