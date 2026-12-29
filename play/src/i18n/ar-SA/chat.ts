@@ -21,6 +21,18 @@ const chat: DeepPartial<Translation["chat"]> = {
         ownAccount: "استخدم حساب الذكاء الاصطناعي الخاص بي",
         requestAssistance: "طلب المساعدة",
     },
+    answersCard: {
+        title: "الإجابات: {how}",
+        topicTitle: "إجابات {topic}: {how}",
+        detailed: "مفصّلة",
+        short: "قصيرة",
+        match: "على قدّك",
+        rest: "مثل الباقي",
+        undo: "تراجع",
+        undone: "تم التراجع",
+        failed: "ما قدرت أتراجع. جرّب مرة ثانية.",
+        changed: "تغيّرت مرة ثانية بعدها",
+    },
     menu: {
         visitCard: "بطاقة الزيارة",
         addFriend: "إضافة صديق",
@@ -661,6 +673,9 @@ const chat: DeepPartial<Translation["chat"]> = {
         peopleOnline: "{count} شخصًا متصلًا في هذا العالم",
         unreadChats: "رسائل غير مقروءة",
     },
+    voiceNote: {
+        notClear: "ما انسمع زين",
+    },
     brick: {
         usage: {
             title: "الاستخدام",
@@ -844,6 +859,16 @@ const chat: DeepPartial<Translation["chat"]> = {
                 runsTotal:
                     "هذه الفترة (منذ {when}): {tasks} {{خطوات|خطوة|خطوتان|خطوات|خطوة|خطوة}} للأهداف + {chat} {{ردود|رد|ردّان|ردود|ردًا|رد}} في المحادثة = {used} من {total}",
             },
+        },
+        guest: {
+            askAgain: "ما سمعت المقطع زين. ممكن تعيده أو تكتبه؟",
+        },
+        // The line under a Brick's answer that sent a note to the Universe team
+        report: {
+            sent: "وصل لفريق Universe",
+            seeWhat: "شوف شنو انرسل",
+            takenBack: "انسحب",
+            unconfirmed: "ما قدرت أتأكد إن البلاغ وصل",
         },
         work: {
             needsYou: "بانتظارك",
@@ -1447,9 +1472,11 @@ const chat: DeepPartial<Translation["chat"]> = {
         badgePage: "صفحة",
         badgeMarkdown: "مستند",
         badgeSvg: "SVG",
-        cardLine: "الإصدار {version} · اضغط للفتح",
-        linkCardLine: "بواسطة {maker} · اضغط للفتح",
-        linkCardLineOpen: "بواسطة {maker} · فتح",
+        cardVersion: "{kind} · الإصدار {version}",
+        cardBy: "{kind} · بواسطة {maker}",
+        cardUpdated: "{kind} · آخر تحديث {when}",
+        cardUpdatedNow: "{kind} · آخر تحديث الآن",
+        cardOpen: "فتح",
         cardAria: "فتح {title}، الإصدار {version}",
         by: "من {maker}",
         yours: "أعمالك",
