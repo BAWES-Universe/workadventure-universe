@@ -132,7 +132,8 @@ describe('"Delete for everyone" on a voice message', () => {
         next.resumeFileRemovals(client);
         await everyTry();
         expect(fetched).toHaveBeenCalledTimes(1);
-        expect(get(next.removalStateOf("$voice"))).toBe("failed");
+        // The recording is gone by then: what is said is that the message is still there
+        expect(get(next.removalStateOf("$voice"))).toBe("left");
         expect(kept()).toHaveLength(1);
     });
 

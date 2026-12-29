@@ -52,6 +52,13 @@ describe('under the Brick\'s line: "Delete for everyone"', () => {
         expect(byId("keyNoteRemoveFailed")?.textContent).toBe("Couldn't delete the file. Try again.");
         expect(byId("keyNoteDelete")).not.toBeNull();
 
+        isDeleted.set(false);
+        removal.set("left");
+        await tick();
+        expect(byId("keyNoteRemoveLeft")?.textContent).toBe("Couldn't delete. It's still in the chat.");
+        expect(byId("keyNoteDelete")).not.toBeNull();
+
+        isDeleted.set(true);
         removal.set(undefined);
         await tick();
         expect(document.body.textContent?.trim()).toBe("");

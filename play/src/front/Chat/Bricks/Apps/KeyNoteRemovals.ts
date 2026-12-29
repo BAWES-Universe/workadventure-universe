@@ -9,7 +9,8 @@ import { derived, writable } from "svelte/store";
  */
 const PREFIX = "universe-chat-file-removal:";
 
-export type RemovalState = "removing" | "failed";
+/** "failed": the file is not confirmed gone. "left": it is, and the message would not delete. */
+export type RemovalState = "removing" | "failed" | "left";
 
 interface Removal {
     roomId: string;
@@ -117,7 +118,10 @@ async function run(
         // Loaded when needed: it takes the page's own address and sign-in, which reading a message does not
         const { removeSentFile } = await import("./KeyNoteFile");
         await removeSentFile(removal.file, accessToken, afterFirstTry);
-        if (!messageDeleted) throw new Error("The message was not deleted");
+        if (!messageDeleted) {
+            setState(eventId, "left");
+            return;
+        }
         forget(userId, eventId);
         setState(eventId, undefined);
     } catch (error) {

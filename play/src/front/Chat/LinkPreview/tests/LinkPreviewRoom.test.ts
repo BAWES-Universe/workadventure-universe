@@ -18,6 +18,7 @@ vi.mock("../../../Artifacts/artifactLinkCard", () => ({
     artifactIdOfLink: () => undefined,
     linkedArtifactCard: vi.fn(),
 }));
+vi.mock("../../../Artifacts/versionPicture", () => ({ versionPicture: () => Promise.resolve(undefined) }));
 vi.mock("../openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
 vi.mock("../LinkPreviewFetcher", async () => {
     const { writable } = await import("svelte/store");

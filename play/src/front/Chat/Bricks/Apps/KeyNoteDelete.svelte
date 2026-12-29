@@ -28,6 +28,8 @@
     {:else}
         {#if $removal === "failed"}
             <p class="kn-line" role="status" data-testid="keyNoteRemoveFailed">{$LL.chat.brick.files.deleteFailed()}</p>
+        {:else if $removal === "left"}
+            <p class="kn-line" role="status" data-testid="keyNoteRemoveLeft">{$LL.chat.deleteFailed()}</p>
         {/if}
         {#if $removal === "failed" || (!$isDeleted && $deleteState?.kind !== "deleting")}
             <button type="button" class="kn" data-testid="keyNoteDelete" on:click={deleteForEveryone}

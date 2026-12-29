@@ -36,6 +36,30 @@ function keepSecretsOutOfLogs(error: unknown): unknown {
     return error;
 }
 
+/** The waits between tries of what is done once at start, while the chat server is still coming up (two minutes). */
+const START_WAITS_MS = [1_000, 2_000, 5_000, 10_000, 10_000, 30_000, 60_000];
+
+/**
+ * The chat server can start after this one. A call made once at start is made again while nothing answers, so that the admin
+ * account is not left with the default rate limits, or the room areas with no folder, until the next restart.
+ */
+async function onceChatServerAnswers<T>(task: () => Promise<T>): Promise<T> {
+    for (const wait of START_WAITS_MS) {
+        try {
+            // eslint-disable-next-line no-await-in-loop -- one try after the other, on purpose
+            return await task();
+        } catch (error) {
+            // Anything the chat server itself said is not mended by asking again
+            if (!axios.isAxiosError(error) || ![undefined, 502, 503, 504].includes(error.response?.status)) throw error;
+            // eslint-disable-next-line no-await-in-loop
+            await new Promise<void>((resolve) => {
+                setTimeout(resolve, wait);
+            });
+        }
+    }
+    return task();
+}
+
 const limit = pLimit(10);
 class MatrixProvider {
     private loginPromise: Promise<string> | undefined;
@@ -45,11 +69,11 @@ class MatrixProvider {
     private roomAreaFolderID: string | undefined;
 
     constructor() {
-        this.overrideRateLimitForAdminAccount().catch((error) => {
+        onceChatServerAnswers(() => this.overrideRateLimitForAdminAccount()).catch((error) => {
             console.error("Failed to override admin account ratelimit:", error);
         });
 
-        this.createChatFolderAreaAndSetID()
+        onceChatServerAnswers(() => this.createChatFolderAreaAndSetID())
             .then((roomID) => {
                 this.roomAreaFolderID = roomID;
             })
