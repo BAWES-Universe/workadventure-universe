@@ -41,3 +41,30 @@ describe('a cart sent in a run nobody watches', () => {
         expect(unwatchedTap({ name, app: 'Best Store', args: {} })).toBe(true);
     });
 });
+
+describe('a name that only looks like money', () => {
+    it.each([
+        ['send_message', 'Slack', { channel: 'php-8', text: 'hi' }],
+        ['send_message', 'Slack', { to: 'PHP 8', text: 'hi' }],
+        ['create_issue', 'GitHub', { title: 'x', labels: ['PHP 8'] }],
+        ['create_task', 'Todoist', { content: 'x', project: 'PHP 8', unpaid: true }],
+        ['create_post', 'Instagram', { caption: 'x', is_paid_partnership: true }],
+    ])('%s on %s with %o is no payment', (name, app, args) => {
+        expect(tapKind({ name, app, args })).not.toBe('pay');
+    });
+
+    it.each([
+        { allow_paid_broadcast: 'true' },
+        { boost: 'yes' },
+        { boost: { days: 3 } },
+        { seat_count: 5 },
+        { stars: 5 },
+        { promoted: true },
+    ])('%o costs, however it is written', (extra) => {
+        expect(tapKind({ name: 'send_message', app: 'Telegram', args: { chat: 'x', text: 'hi', ...extra } })).toBe('pay');
+    });
+
+    it.each(['submit_carts', 'send_cart', 'submit_bag'])('%s asks in a run nobody watches', (name) => {
+        expect(unwatchedTap({ name, app: 'Tools', args: {} })).toBe(true);
+    });
+});

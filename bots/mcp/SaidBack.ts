@@ -502,7 +502,9 @@ const isMoneyName = (written: string): boolean => {
     return has(words, PLAIN_MONEY) && !NOT_AN_AMOUNT_NAME.has(words[words.length - 1]);
 };
 
-const COSTS_WHEN_SET = /paid|boost|sponsored|seats|starcount/;
+const COSTS_WHEN_SET = /paid|boost|promoted|sponsored|seat|^stars$|starcount/;
+/** Names that hold those letters and cost nothing: what is still owed, and a disclosure that a post is a partnership. */
+const COSTS_NOTHING = /unpaid|partnership/;
 
 /** Whether any input, however deep, is named as money. */
 export const namesMoney = (args: unknown): boolean =>
@@ -510,7 +512,8 @@ export const namesMoney = (args: unknown): boolean =>
         if (saysNothing(value) || saysNo(value)) return false;
         if (MONEY_INPUTS.has(key) || MONEY_NAMED.test(key)) return true;
         // Something that costs by being switched on or counted: a paid send, a boost, seats, stars
-        if (COSTS_WHEN_SET.test(key) && (value === true || (isANumber(value) && Number(value) !== 0))) return true;
+        // Any value that says neither no nor nothing: a model may write "true" or "yes", or give details
+        if (COSTS_WHEN_SET.test(key) && !COSTS_NOTHING.test(key) && value !== 0 && value !== '0') return true;
         if (!isMoneyName(written)) return false;
         const words = wordsOf(written);
         if (value === true) return MONEY_DONE.has(words[0]) || MONEY_DONE.has(words[words.length - 1]);
@@ -554,7 +557,7 @@ const isANumber = (value: unknown): boolean => typeof value === 'number' || (typ
 const moneyLike = (key: string): boolean =>
     MONEY_INPUTS.has(key) || MONEY_NAMED.test(key) || /pay|money|gift|deposit|charge|cash|fund|donat|refund|salary|rent|balance|budget|topup|transfer|tip|send|value|total|sum/.test(key);
 /** Names beside which "150 pounds", "PHP 8" or "CAD" is a weight, a language, a drawing or a place. Elsewhere it may be money. */
-const NOT_ABOUT_MONEY = /weight|mass|height|lang|version|type|format|runtime|framework|stack|location|venue|place|address|where|gym|draw|design|file/;
+const NOT_ABOUT_MONEY = /weight|mass|height|lang|version|type|format|runtime|framework|stack|location|venue|place|address|where|gym|draw|design|file|channel|label|tag|topic|project|calendar|flair|skill|categor|repo|list|board|attachment|^(to|recipient|recipients)$/;
 
 /**
  * A short value that reads as an amount of money ("50 KWD", "$5"). A longer one is a sentence, which only mentions it. `key`:

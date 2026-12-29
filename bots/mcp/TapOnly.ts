@@ -315,7 +315,7 @@ function asksUnwatched(step: HeldCall): boolean {
     if (step.destructive) return true;
     if (lookUp) return false;
     // Sending in a cart or an order orders it, whatever the App is called
-    if (words.some((word) => word === 'SUBMIT' || word === 'CONFIRM' || word === 'PLACE') && words.some((word) => word === 'CART' || word === 'BASKET' || word === 'ORDER')) return true;
+    if (words.some((word) => word === 'SUBMIT' || word === 'CONFIRM' || word === 'PLACE' || word === 'SEND') && words.some((word) => /^(CARTS?|BASKETS?|BAGS?|ORDERS?)$/.test(word))) return true;
     const kind = tapKind(step);
     if (kind === 'pay' || kind === 'delete') return true;
     // Any cancel asks, unless what it cancels is known to be had back
