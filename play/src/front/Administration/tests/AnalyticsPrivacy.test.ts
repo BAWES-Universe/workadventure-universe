@@ -4,6 +4,7 @@ import {
     isSafeAnalyticsId,
     keepPrivate,
     maskedNetworkRequest,
+    maskedReplayAddress,
     withoutQueryOrHash,
 } from "../AnalyticsPrivacy";
 
@@ -32,6 +33,38 @@ describe("withoutQueryOrHash", () => {
         ).toBe("https://a.test/u/[email]/room");
         expect(maskedNetworkRequest({ name: "https://a.test/api/sara@example.test?x=1" }).name).toBe(
             "https://a.test/api/[email]"
+        );
+    });
+
+    it("blanks an email that is percent-encoded in the path, once or twice over, and keeps the rest of the path", () => {
+        expect(withoutQueryOrHash("https://a.test/invite/sara%40example.test?x=1")).toBe(
+            "https://a.test/invite/[email]"
+        );
+        expect(withoutQueryOrHash("https://a.test/invite/Sara%2540Example.test/room")).toBe(
+            "https://a.test/invite/[email]/room"
+        );
+        expect(withoutQueryOrHash("https://a.test/u/sara%2Bnote%40example.test")).toBe("https://a.test/u/[email]");
+        expect(
+            keepPrivate({ properties: { $current_url: "https://a.test/invite/sara%40example.test#h" } })?.properties
+                ?.$current_url
+        ).toBe("https://a.test/invite/[email]");
+        // Not an email: kept as it was, escapes and all
+        expect(withoutQueryOrHash("https://a.test/%C3%A9t%C3%A9/room%20one")).toBe(
+            "https://a.test/%C3%A9t%C3%A9/room%20one"
+        );
+    });
+
+    it("blanks an email however many times its @ is encoded, including the last round that is read", () => {
+        for (let times = 1; times <= 8; times++) {
+            let at = "@";
+            for (let i = 0; i < times; i++) at = encodeURIComponent(at);
+            expect(withoutQueryOrHash(`https://a.test/invite/sara${at}example.test/room`), `${times}x`).toBe(
+                "https://a.test/invite/[email]/room"
+            );
+        }
+        // Deeper than it is read: a piece still holding an escape after the rounds is not trusted either
+        expect(withoutQueryOrHash("https://a.test/invite/sara%252525252525252540example.test")).toBe(
+            "https://a.test/invite/[email]"
         );
     });
 
@@ -141,8 +174,241 @@ describe("keepPrivate", () => {
         expect(event?.properties?.$snapshot_data).toEqual([{ type: 2, data: { node } }]);
     });
 
+    it("blanks an email in the path of a relative address in the replay, encoded once or many times, and keeps the rest of the path", () => {
+        const node = {
+            tagName: "a",
+            attributes: {
+                href: "/invite/sara%40example.test?token=secret",
+                src: "/files/sara%2540example.test/avatar.png#x",
+                action: "/u/sara%25252540example.test/room?y=1",
+                "data-href": "/plain/room?z=2",
+            },
+        };
+        const event = keepPrivate({ properties: { $snapshot_data: [{ type: 2, data: { node } }] } });
+        const attributes = (
+            event?.properties?.$snapshot_data as Array<{ data: { node: { attributes: Record<string, string> } } }>
+        )[0].data.node.attributes;
+        expect(attributes).toEqual({
+            href: "/invite/[email]",
+            src: "/files/[email]/avatar.png",
+            action: "/u/[email]/room",
+            "data-href": "/plain/room",
+        });
+        expect(JSON.stringify(attributes)).not.toMatch(/sara|secret/);
+    });
+
+    it("cleans the attributes of the replay's elements, however deep, and keeps the rest of the recording", () => {
+        let node: Record<string, unknown> = {
+            tagName: "a",
+            attributes: {
+                href: "https://play.test/invite?token=secret&email=sara@example.test",
+                "data-invite-token": "abc123",
+                "data-owner": "sara@example.test",
+                class: "link",
+            },
+        };
+        for (let level = 0; level < 40; level++) {
+            node = {
+                tagName: "div",
+                attributes: level === 0 ? { src: "/join?code=zzz#room", title: "plain" } : {},
+                childNodes: [node],
+            };
+        }
+        const event = keepPrivate({ properties: { $snapshot_data: [{ type: 2, data: { node } }] } });
+        const text = JSON.stringify(event?.properties?.$snapshot_data);
+        expect(text).not.toContain("secret");
+        expect(text).not.toContain("abc123");
+        expect(text).not.toContain("sara@example.test");
+        expect(text).not.toContain("code=zzz");
+        expect(text).not.toContain("#room");
+        expect(text).toContain("https://play.test/invite");
+        expect(text).toContain('"/join"');
+        expect(text).toContain('"title":"plain"');
+        expect(text).toContain('"class":"link"');
+        expect(text).toContain("[removed]");
+    });
+
+    it("keeps a comma inside a srcset address as part of that address: nothing after it is left unredacted", () => {
+        const node = {
+            tagName: "img",
+            attributes: {
+                srcset: "https://a.test/image?t=1,secret-token 1x, /pics/b.png?sig=x,y-secret 2x,https://c.test/c.png#frag-secret 3x",
+                "data-srcset": "/pics/d.png?k=1,secret2,/pics/e.png 1x",
+            },
+        };
+        const event = keepPrivate({ properties: { $snapshot_data: [{ type: 2, data: { node } }] } });
+        const text = JSON.stringify(event?.properties?.$snapshot_data);
+        expect(text).not.toContain("secret");
+        expect(text).not.toContain("frag");
+        expect(text).toContain("https://a.test/image 1x, /pics/b.png 2x, https://c.test/c.png 3x");
+        // No whitespace after the commas: it is all one address, so all of it is cleaned
+        expect(text).toContain('"data-srcset":"/pics/d.png 1x"');
+    });
+
+    it("cuts the query and hash of the addresses in a replay's style, srcset and stylesheet text, and leaves an ordinary style alone", () => {
+        const node = {
+            tagName: "div",
+            attributes: {
+                style: 'background-image: url("https://a.test/image?token=abc123"); color: red',
+                srcset: "https://a.test/image?token=abc123 1x, /local/image2.png?token=abc123#x 2x",
+                "data-srcset": "https://a.test/image3?token=abc123 480w",
+                class: "plain",
+            },
+            childNodes: [
+                {
+                    tagName: "style",
+                    attributes: {
+                        _cssText:
+                            ".a { background: url(/pics/bg.png?token=abc123#frag) } .b { background: url('data:image/png;base64,AAAA') }",
+                    },
+                },
+                { tagName: "span", attributes: { style: "color: red" } },
+            ],
+        };
+        const event = keepPrivate({ properties: { $snapshot_data: [{ type: 2, data: { node } }] } });
+        const text = JSON.stringify(event?.properties?.$snapshot_data);
+        expect(text).not.toContain("token=abc123");
+        expect(text).not.toContain("#frag");
+        expect(text).toContain('url(\\"https://a.test/image\\")');
+        expect(text).toContain("https://a.test/image 1x, /local/image2.png 2x");
+        expect(text).toContain("https://a.test/image3 480w");
+        expect(text).toContain("url(/pics/bg.png)");
+        // A data address is no address to hide, and an ordinary style is as it was
+        expect(text).toContain("data:image/png;base64,AAAA");
+        expect(text).toContain('"style":"color: red"');
+    });
+
+    it("keeps an escaped bracket or quote inside a style's address, so nothing after it is left in the recording", () => {
+        const node = {
+            tagName: "style",
+            attributes: {
+                _cssText:
+                    ".a { background: url(/pics/a\\)b.png?token=secret1) } .b { background: url(\"/pics/c\\\"d.png?token=secret2\") } .c { background: url('/pics/e\\')f.png?token=secret3') } .d { background: url(/pics/ok.png?token=secret4) }",
+            },
+        };
+        const event = keepPrivate({ properties: { $snapshot_data: [{ type: 2, data: { node } }] } });
+        const text = JSON.stringify(event?.properties?.$snapshot_data);
+        expect(text).not.toContain("token=");
+        expect(text).not.toContain("secret");
+        expect(text).toContain("url(/pics/a\\\\)b.png)");
+        expect(text).toContain("url(/pics/ok.png)");
+    });
+
+    it("keeps an escaped line break inside a quoted style address, so nothing after it is left in the recording", () => {
+        const node = {
+            tagName: "style",
+            attributes: {
+                _cssText:
+                    ".a { background: url(\"/img/a\\\nb.png?token=secret1\") } .b { background: url('/img/c\\\r\nd.png?token=secret2') } .c { background: url(/img/ok.png?token=secret3) }",
+            },
+        };
+        const event = keepPrivate({ properties: { $snapshot_data: [{ type: 2, data: { node } }] } });
+        const text = JSON.stringify(event?.properties?.$snapshot_data);
+        expect(text).not.toContain("token=");
+        expect(text).not.toContain("secret");
+        expect(text).toContain("url(/img/ok.png)");
+    });
+
+    it("does not send a replay recording too large to be checked whole", () => {
+        const huge = { type: 2, data: { values: new Array<string>(500_001).fill("*") } };
+        const event = keepPrivate({
+            properties: { $current_url: "https://play.test/@/uni/room?x=1", $snapshot_data: [huge] },
+        });
+        expect(event?.properties).not.toHaveProperty("$snapshot_data");
+        expect(event?.properties?.$current_url).toBe("https://play.test/@/uni/room");
+    });
+
     it("lets a missing event through", () => {
         expect(keepPrivate(null)).toBeNull();
+    });
+});
+
+describe("App measurement", () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    it.each([
+        `https://pusher.test/artifacts/${id}/render`,
+        `/artifacts/${id}/open`,
+        `artifacts/${id}/versions/2`,
+        `https://files.test/artifacts/${id}/v2-random/index.html`,
+        `https://orbit.test/a/${id}`,
+        `/a/${id}`,
+        `/af/${id}/1/index.html`,
+        `https://play.test/path/%2Fa%2F${id}`,
+    ])("omits the App address from requests, events and replays (%s)", (path) => {
+        const address = `${path}?q=example#example`;
+        expect(maskedNetworkRequest({ name: address }).name).toBe("[app]");
+        expect(maskedReplayAddress({ url: address }).url).toBe("[app]");
+        const event = keepPrivate({
+            properties: {
+                source: address,
+                path: [address],
+                $snapshot_data: [{ data: { src: address, name: address, style: `background: url('${address}')` } }],
+            },
+        });
+        expect(event?.properties?.source).toBe("[app]");
+        expect(JSON.stringify(event)).not.toContain(id);
+    });
+
+    it.each([
+        `@/example/a/${id}`,
+        `/@/example/af/${id}`,
+        `@/artifacts/${id}/room`,
+        `_/global/maps.test/a/${id}.tmj`,
+        `~/a/${id}.wam`,
+    ])("keeps a room whose names read like an App address (%s)", (room) => {
+        const path = `/${room.replace(/^\//, "")}`;
+        const address = `https://play.test${path}`;
+        const event = keepPrivate({
+            properties: { roomId: room, $pathname: path, $current_url: `${address}?secret`, seen: [address] },
+        });
+        expect(event?.properties).toEqual({ roomId: room, $pathname: path, $current_url: address, seen: [address] });
+        expect(maskedReplayAddress({ url: `${address}#secret` }).url).toBe(address);
+        expect(maskedNetworkRequest({ name: address }).name).toBe(address);
+    });
+
+    it.each([
+        `/@/w/m%3Fopen=https%3A%2F%2Forbit.test%2Fa%2F${id}`,
+        `/@/w/m,https://orbit.test/a/${id}`,
+        `/@/w/m;/a/${id}`,
+        `/@/w/m/extra/a/${id}`,
+        `/_/global/orbit.test/a/${id}`,
+        `/_/global/orbit.test/af/${id}/1/index.html`,
+        `/_/global/orbit.test/af/${id}/1/data.json`,
+        `/@/af/${"p".repeat(43)}/1`,
+        `/@/w/af/${"p".repeat(43)}`,
+    ])("omits an App address that only sits where a room's path would (%s)", (path) => {
+        const address = `https://play.test${path}`;
+        expect(maskedReplayAddress({ url: address }).url).toBe("[app]");
+        expect(maskedNetworkRequest({ name: address }).name).toBe("[app]");
+        const sent = JSON.stringify(keepPrivate({ properties: { roomId: path.slice(1), source: address } }));
+        expect(sent).not.toContain(id);
+        expect(sent).not.toContain("p".repeat(43));
+    });
+
+    it("still omits an App address carried after a room's path", () => {
+        const carried = `https://play.test/@/example/map?open=https://orbit.test/a/${id}`;
+        expect(maskedReplayAddress({ url: carried }).url).toBe("[app]");
+        expect(JSON.stringify(keepPrivate({ properties: { source: carried } }))).not.toContain(id);
+    });
+
+    it("drops App keys and panel ids while keeping ordinary room details", () => {
+        const label = `artifact-open-scope-${id}`;
+        const event = keepPrivate({
+            properties: {
+                roomId: "/@/example/map",
+                artifactId: id,
+                render_token: "receipt",
+                $elements_chain: `div:attr__id="${label}"`,
+                $elements: [{ "attr__data-artifact-id": id }, label],
+                $snapshot_data: [{ data: { id: label, "aria-labelledby": label, "data-artifact-id": id } }],
+            },
+        });
+        expect(event?.properties?.roomId).toBe("/@/example/map");
+        expect(maskedReplayAddress({ url: "https://play.test/@/example/a/room?secret" }).url).toBe(
+            "https://play.test/@/example/a/room"
+        );
+        expect(JSON.stringify(event)).not.toContain(id);
+        expect(JSON.stringify(event)).not.toContain("receipt");
     });
 });
 

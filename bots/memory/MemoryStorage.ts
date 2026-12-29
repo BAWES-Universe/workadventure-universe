@@ -7,12 +7,18 @@
 
 import type { BotPlayerMemory } from './ConversationMemory';
 import axios from 'axios';
-import { parseForgetNotice, parseItemForgets, type ItemForgetHandler, type MemoryForgetHandler } from './ForgetNotice';
+import { forgetsAbove, parseForgetNotice, parseItemForgets, type ForgetsHeard, type ItemForgetHandler, type MemoryForgetHandler, type MemoryForgetNotice } from './ForgetNotice';
+import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
 export type { MemoryForgetNotice, MemoryForgetHandler, ItemForgetNotice, ItemForgetHandler } from './ForgetNotice';
 
 /** Answers from Orbit that no retry will change. A busy or unreachable Orbit, a refused token, or an Orbit that does not have the route yet (400, 404) is tried again. */
 const PERMANENT_REFUSALS = new Set([410, 422]);
+
+/** A Brick with many people has a big answer, so this is longer than for the small calls below. */
+const LOAD_TIMEOUT_MS = 30_000;
+/** A save that is never answered is tried again, and whoever waits for it is let go. */
+const SAVE_TIMEOUT_MS = 30_000;
 
 /** A failed save in words, without the request it carried. */
 function describeSaveError(error: unknown): string {
@@ -33,6 +39,19 @@ export interface MemoryStorageConfig {
     maxRetries: number;
 }
 
+/**
+ * Each save of a person goes out under a number of its own, higher than the one before: Orbit keeps the higher of two, so
+ * one that arrives late is not written over a newer one. It is the time in milliseconds, moved past the last one given and
+ * past any a save from elsewhere is known to carry.
+ */
+let lastRevision = 0;
+const CLOCK_AHEAD_MS = 10 * 60 * 1000;
+const nextRevision = (): number => (lastRevision = Math.max(Date.now(), lastRevision + 1));
+/** A number Orbit holds. One further ahead than a clock can be is a clock gone wrong, which Orbit writes over. */
+const sawRevision = (value: unknown): void => {
+    if (typeof value === 'number' && Number.isFinite(value) && value <= Date.now() + CLOCK_AHEAD_MS) lastRevision = Math.max(lastRevision, value);
+};
+
 export class MemoryStorage {
     private adminApiUrl?: string;
     private botServiceToken?: string;
@@ -41,6 +60,7 @@ export class MemoryStorage {
     private saveTimer: NodeJS.Timeout | null = null;
     private forgetHandler: MemoryForgetHandler | null = null;
     private itemForgetHandler: ItemForgetHandler | null = null;
+    private forgetsHeard: ForgetsHeard | null = null;
 
     constructor(config: MemoryStorageConfig) {
         this.adminApiUrl = config.adminApiUrl || process.env.ADMIN_API_URL;
@@ -54,7 +74,12 @@ export class MemoryStorage {
         this.itemForgetHandler = handler;
     }
 
-    /** Called when a save is answered with people to forget. */
+    /** What every save and read says of the Forgets heard, raised as their answers are applied. */
+    setForgetsHeard(heard: ForgetsHeard): void {
+        this.forgetsHeard = heard;
+    }
+
+    /** Called when a save or a read is answered with people to forget. */
     setForgetHandler(handler: MemoryForgetHandler | null): void {
         this.forgetHandler = handler;
     }
@@ -115,26 +140,34 @@ export class MemoryStorage {
     /**
      * Save memories for a bot
      * @param saveType - "immediate" for emotion-only updates, "periodic" for full memory saves
+     * @param stands - asked before every try: false once what is being saved was forgotten, and it is not sent
+     * @param onRefused - called when Orbit holds a copy this one does not come after: it is read before this is sent again
+     * @returns true only when Orbit took the save
      */
-    async saveMemories(botId: string, memories: BotPlayerMemory[], saveType: 'immediate' | 'periodic' = 'periodic'): Promise<void> {
+    async saveMemories(botId: string, memories: BotPlayerMemory[], saveType: 'immediate' | 'periodic' = 'periodic', stands?: () => boolean, onRefused?: () => void): Promise<boolean> {
         if (!this.isConfigured() || memories.length === 0) {
-            return;
+            return false;
         }
 
         if (!botId) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.warn('[MemoryStorage] botId is required');
             }
-            return;
+            return false;
         }
 
         const authToken = this.botServiceToken;
-        if (!authToken) return;
+        if (!authToken) return false;
 
+        // One number for the whole save, not one for each try: a try made after another bot server has saved the same person
+        // must not count as newer than that save
+        const revisions = memories.map(() => nextRevision());
         let retries = 0;
         while (retries < this.maxRetries) {
+            // A Forget dropped and reported while this waited to try again: Orbit would take what is sent now for new
+            if (stands && !stands()) return false;
             try {
-                const serializedMemories = memories.map(mem => this.serializeMemory(mem));
+                const serializedMemories = memories.map((mem, index) => this.serializeMemory(mem, revisions[index]));
                 
                 // Debug: Log what we're sending (dev only)
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -156,17 +189,35 @@ export class MemoryStorage {
                         memories: serializedMemories,
                         timestamp: Date.now(),
                         saveType: saveType, // "immediate" for emotions, "periodic" for full saves
+                        // Read in the same step as the copies above were written out
+                        ...this.forgetsHeard?.asked(botId),
                     },
                     {
                         headers: {
                             Authorization: `Bearer ${authToken}`,
                             'Content-Type': 'application/json',
+                            ...SAVED_IDS_HEADERS,
                         },
+                        timeout: SAVE_TIMEOUT_MS,
                     }
                 );
-                this.applyForgetNotice(botId, response?.data?.forget);
-                this.applyItemForgets(botId, response?.data?.forgetItems);
-                return; // Success
+                // Only Orbit's own answer counts: a proxy's page with a 200 stored nothing
+                if (response?.data?.status !== 'saved') throw new Error(`Not an answer to a save (status ${response?.status})`);
+                // A person Orbit holds a newer copy of was not written: their next save goes out above its number
+                const rows: Array<{ userUuid?: string; revision?: number; committed?: boolean; stored?: number }> | undefined = Array.isArray(response.data.rows) ? response.data.rows : undefined;
+                for (const row of rows ?? []) sawRevision(row?.stored);
+                this.applyForgetNotice(botId, response.data.forget, response.data.forgetsHeard);
+                this.applyItemForgets(botId, response.data.forgetItems);
+                // An Orbit from before the numbers lists none; a Brick deleted for good keeps nothing by design
+                if (!rows || response.data.gone === true) return true;
+                // "saved" also answers a save Orbit did not write: each is taken only when its own row says so
+                let taken = true;
+                for (const sent of serializedMemories) {
+                    const row = rows.find((one) => one?.userUuid === sent.userUuid && one?.revision === sent.memories.revision);
+                    if (row?.committed !== true) taken = false;
+                    if (row?.committed === false && typeof row.stored === 'number') onRefused?.();
+                }
+                return taken;
             } catch (error: any) {
                 retries++;
                 if (retries >= this.maxRetries) {
@@ -181,6 +232,7 @@ export class MemoryStorage {
                 }
             }
         }
+        return false;
     }
 
     /**
@@ -211,12 +263,15 @@ export class MemoryStorage {
      * Tell Orbit these things are dropped from memory, by Forget id (#2003). Orbit keeps sending a Forget until it hears
      * this; the Forget itself stays, so a restored row cannot bring the thing back. True when Orbit took it.
      */
-    async acknowledgeItemForgets(botId: string, itemIds: string[]): Promise<boolean> {
-        if (!this.isConfigured() || !this.botServiceToken || !botId || itemIds.length === 0) return false;
+    async acknowledgeItemForgets(botId: string, forgets: Array<string | { id: string; at?: number }>): Promise<boolean> {
+        const items = forgets.map((one) => (typeof one === 'string' ? { id: one } : { id: one.id, ...(one.at && one.at > 0 ? { at: one.at } : {}) }));
+        if (!this.isConfigured() || !this.botServiceToken || !botId || items.length === 0) return false;
         try {
+            // Each carries when it was forgotten: Orbit marks a Forget dropped only if it is not newer than that, so a thing forgotten again
+            // meanwhile is handed out again. `itemIds` stays for an Orbit that reads only that
             await axios.post(
                 `${this.adminApiUrl}/api/bots/memory/${encodeURIComponent(botId)}/forgotten`,
-                { itemIds },
+                { itemIds: items.map((one) => one.id), items },
                 { headers: { Authorization: `Bearer ${this.botServiceToken}`, 'Content-Type': 'application/json' }, timeout: 10000 }
             );
             return true;
@@ -226,25 +281,35 @@ export class MemoryStorage {
         }
     }
 
+    /** Whether there is an Orbit to tell about a forget at all (when not, nothing is owed and nothing needs to be kept). */
+    canTellOrbit(): boolean {
+        return this.isConfigured() && !!this.botServiceToken;
+    }
+
     /**
      * Tell Orbit one thing a person asked this bot to forget in the chat ("forget that"), by its key. Orbit keeps it as
      * forgotten whether or not it has saved the thing yet. True when Orbit took it, or when it never can (no Orbit set up).
      */
     async reportForgottenItem(botId: string, userUuid: string, itemKey: string, kind: string, at?: number): Promise<boolean> {
+        return (await this.reportForgottenItemOutcome(botId, userUuid, itemKey, kind, at)).taken;
+    }
+
+    /** As reportForgottenItem, and the status Orbit answered with when it did not take it (none when it could not be reached). */
+    async reportForgottenItemOutcome(botId: string, userUuid: string, itemKey: string, kind: string, at?: number): Promise<{ taken: boolean; status?: number }> {
         // No Orbit to tell, or nothing to name: this never changes, so there is nothing to try again later (not a failure)
-        if (!this.isConfigured() || !this.botServiceToken || !botId || !userUuid || !itemKey) return true;
+        if (!this.isConfigured() || !this.botServiceToken || !botId || !userUuid || !itemKey) return { taken: true };
         try {
             await axios.post(
                 `${this.adminApiUrl}/api/bots/memory/${encodeURIComponent(botId)}/items`,
                 { userUuid, itemKey, kind, ...(at ? { at } : {}) },
                 { headers: { Authorization: `Bearer ${this.botServiceToken}`, 'Content-Type': 'application/json' }, timeout: 10000 }
             );
-            return true;
+            return { taken: true };
         } catch (error) {
             console.warn(`[MemoryStorage] Could not tell Orbit what was forgotten for bot ${botId}: ${describeSaveError(error)}`);
             // Orbit answered that this can never be taken (gone, or cannot be processed): telling it again changes nothing, so it is let go
             const status = axios.isAxiosError(error) ? error.response?.status : undefined;
-            return status !== undefined && PERMANENT_REFUSALS.has(status);
+            return { taken: status !== undefined && PERMANENT_REFUSALS.has(status), status };
         }
     }
 
@@ -259,22 +324,57 @@ export class MemoryStorage {
     }
 
     /**
-     * Pass on who Orbit asked us to forget. A handler that fails must never turn a save that worked into a retry.
+     * Pass on who Orbit asked us to forget, then note how far the Forgets are heard: in one step, and not where the drop
+     * failed, so Orbit tells it again. A handler that fails must never turn a save that worked into a retry.
      */
-    private applyForgetNotice(botId: string, forget: unknown): void {
+    private applyForgetNotice(botId: string, forget: unknown, heard?: unknown): void {
         const notice = parseForgetNotice(forget);
-        if (!this.forgetHandler || !notice) return;
+        if (notice) {
+            if (!this.forgetHandler) return;
+            try {
+                this.forgetHandler(botId, notice);
+            } catch (error) {
+                console.error('[MemoryStorage] Could not drop forgotten memories:', error);
+                return;
+            }
+        }
+        this.forgetsHeard?.raise(botId, heard);
+    }
+
+    /**
+     * The Forgets above a number, for a copy a stopped bot server left (see PersistentMemory.holdWhatWasLeft). `numbered`
+     * is false from an Orbit that does not number them; null when Orbit could not be asked. What this process holds drops
+     * them too, in the step the answer is taken, as it may not have heard as far as that server had: those above the number
+     * `appliesAbove` then gives, and none when it gives none. One heard here already would take what was said since.
+     */
+    async forgetsSince(botId: string, heard: number, appliesAbove: () => number | undefined): Promise<{ numbered: boolean; notice: MemoryForgetNotice | null; heard?: number } | null> {
+        // No Orbit to ask: nothing is saved there either, and the copy is used as before
+        if (!this.isConfigured() || !this.botServiceToken) return { numbered: false, notice: null };
         try {
-            this.forgetHandler(botId, notice);
+            const response = await axios.get(`${this.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/privacy`, {
+                params: { forgetsHeard: heard },
+                headers: { Authorization: `Bearer ${this.botServiceToken}`, ...SAVED_IDS_HEADERS },
+                timeout: 10_000,
+            });
+            // Only Orbit's own answer counts, as with a save
+            if (typeof response?.data?.hidden !== 'boolean') return null;
+            const numbered = typeof response.data.forgetsHeard === 'number';
+            const notice = parseForgetNotice(response.data.forget);
+            const above = numbered ? appliesAbove() : undefined;
+            if (above !== undefined) this.applyForgetNotice(botId, forgetsAbove(notice, above), response.data.forgetsHeard);
+            return { numbered, notice, ...(numbered ? { heard: response.data.forgetsHeard as number } : {}) };
         } catch (error) {
-            console.error('[MemoryStorage] Could not drop forgotten memories:', error);
+            // Orbit has no such Brick any more: its copies go the way they did before the numbers, and are not asked about for a week
+            if (axios.isAxiosError(error) && error.response?.status === 404 && error.response.data?.error === 'Brick not found') return { numbered: false, notice: null };
+            console.warn(`[MemoryStorage] Could not ask what was forgotten for bot ${botId}: ${describeSaveError(error)}`);
+            return null;
         }
     }
 
     /**
      * Load memories for a bot
      */
-    async loadMemories(botId: string): Promise<BotPlayerMemory[]> {
+    async loadMemories(botId: string, beforeNotice?: () => void): Promise<BotPlayerMemory[]> {
         if (!this.isConfigured()) {
             return [];
         }
@@ -285,18 +385,26 @@ export class MemoryStorage {
         const url = `${this.adminApiUrl}/api/bots/memory/${botId}`;
 
         try {
+            const heard = this.forgetsHeard?.asked(botId);
             const response = await axios.get(url, {
                 headers: {
                     Authorization: `Bearer ${authToken}`,
+                    ...SAVED_IDS_HEADERS,
                 },
+                ...(heard ? { params: heard } : {}),
+                // Saves wait for this answer: one that never comes must not hold them for good
+                timeout: LOAD_TIMEOUT_MS,
             });
 
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[MemoryStorage] Admin API response for bot ${botId}: status=${response.status}, hasMemories=${!!response.data?.memories}, count=${response.data?.memories?.length || 0}`);
             }
 
-            if (response.data && response.data.memories) {
+            if (Array.isArray(response.data?.memories)) {
                 const deserialized = response.data.memories.map((mem: any) => this.deserializeMemory(mem));
+                // The rows were read after these Forgets: what is held here drops them, the rows do not
+                beforeNotice?.();
+                this.applyForgetNotice(botId, response.data.forget, response.data.forgetsHeard);
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     const uuids = deserialized.map(m => m.userUuid).filter(Boolean);
                     console.log(`[MemoryStorage] Loaded ${deserialized.length} memories for bot ${botId}: uuids=[${uuids.join(', ')}]`);
@@ -304,29 +412,12 @@ export class MemoryStorage {
                 return deserialized;
             }
 
-            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                console.warn(`[MemoryStorage] Admin API returned no memories data for bot ${botId}:`, response.data ? JSON.stringify(response.data).substring(0, 200) : 'empty body');
-            }
-
-            return [];
+            // Orbit answers for a bot nobody has talked to with an empty list. Anything else (a proxy's 404 or its own page while
+            // Orbit restarts) says nothing about what is saved, and taken as "nobody" it would have the next save replace it.
+            throw new Error(`No memories in the answer for bot ${botId} (status ${response.status})`);
         } catch (error: any) {
-            if (error.response?.status === 404) {
-                if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                    console.warn(`[MemoryStorage] Admin API returned 404 for bot ${botId} (no memories yet)`);
-                }
-                return [];
-            }
-            if (error.response?.status === 405) {
-                if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-                    console.warn('[MemoryStorage] Admin API returned 405 - endpoint may not be available');
-                }
-                return [];
-            }
-            if (error.response) {
-                console.error(`[MemoryStorage] Admin API error loading memories for bot ${botId}: status=${error.response.status}, body=${JSON.stringify(error.response.data || '')}`);
-            } else {
-                console.error('[MemoryStorage] Error loading memories:', error.message);
-            }
+            // Status and message only: the body of an answer may hold what a bot remembers, or whatever a proxy put on its page
+            console.error(`[MemoryStorage] Could not load memories for bot ${botId}: ${describeSaveError(error)}`);
             throw error;
         }
     }
@@ -335,15 +426,15 @@ export class MemoryStorage {
      * Save a single memory update (for immediate persistence)
      * @param saveType - "immediate" for emotion-only updates, "periodic" for full memory saves
      */
-    async saveMemory(botId: string, memory: BotPlayerMemory, saveType: 'immediate' | 'periodic' = 'periodic'): Promise<void> {
-        await this.saveMemories(botId, [memory], saveType);
+    async saveMemory(botId: string, memory: BotPlayerMemory, saveType: 'immediate' | 'periodic' = 'periodic', stands?: () => boolean, onRefused?: () => void): Promise<boolean> {
+        return this.saveMemories(botId, [memory], saveType, stands, onRefused);
     }
 
     /**
      * Serialize memory for storage (convert Maps to objects)
      * Admin API expects nested structure: { userUuid, memories: {...}, emotions: {...} }
      */
-    private serializeMemory(memory: BotPlayerMemory): any {
+    private serializeMemory(memory: BotPlayerMemory, revision: number): any {
         return {
             // Top-level identification
             userUuid: memory.userUuid,
@@ -363,6 +454,7 @@ export class MemoryStorage {
                 conversationHistory: memory.conversationHistory,
                 lastUpdated: memory.lastUpdated,
                 createdAt: memory.createdAt,
+                revision,
             },
             
             // Emotions at top level (matches Admin API expectation)
@@ -378,6 +470,7 @@ export class MemoryStorage {
     private deserializeMemory(data: any): BotPlayerMemory {
         // Handle nested format from Admin API: { userUuid, memories: {...}, emotions: {...} }
         const memoryData = data.memories || data; // Use nested memories if present, otherwise assume flat
+        sawRevision(memoryData.revision);
         const emotions = data.emotions || memoryData.emotions;
         const personalInfo = memoryData.personalInfo || {};
         

@@ -5,6 +5,7 @@
  * whether it still works.
  */
 
+import { logoPath } from "./Directory";
 import { parseGitHubWhere, type GitHubWhere } from "./GitHub";
 
 /** The four things bots may use an app for, as Orbit names them for a lend. */
@@ -40,6 +41,10 @@ export interface MyApp {
     keyLast4: string | null;
     keyMode: "test" | "live" | null;
     bricks: AppBrick[];
+    /** A super admin switched it off in Universe: its Bricks cannot use it for now. Absent until Orbit says. */
+    switchedOff?: boolean;
+    /** Orbit's picture path of its logo (see AppLogo), or null when the list has none. Absent from an older Orbit. */
+    logo?: string | null;
 }
 
 export interface BrickChoice {
@@ -199,6 +204,8 @@ export function parseMyApp(value: unknown): MyApp | undefined {
         keyLast4: text(value.keyLast4) ?? null,
         keyMode: value.keyMode === "test" || value.keyMode === "live" ? value.keyMode : null,
         bricks,
+        switchedOff: value.switchedOff === true,
+        logo: logoPath(value.logo),
     };
 }
 

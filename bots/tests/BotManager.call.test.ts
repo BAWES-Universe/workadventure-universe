@@ -2,8 +2,10 @@
  * Starting and ending a call with a bot (game #2004): the call's client is its own, never one of the bots standing in
  * a room; there is one live call per person and bot; and the bot hangs up when the caller does.
  */
+import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BotManager, CALL_JOIN_DEADLINE_MS } from '../server/BotManager';
+import { PersistentMemory } from '../memory/PersistentMemory';
 import { BotCannotCallError, BotUnavailableError } from '../utils/summonErrors';
 import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
@@ -113,6 +115,49 @@ describe('BotManager calls', () => {
         expect(await manager.endCall('b1', 'uuid-1')).toBe(true);
         expect(clients[0].endCall).toHaveBeenCalledWith(spaceName);
         expect(await manager.endCall('b1', 'uuid-1')).toBe(false);
+        expect(manager.liveCalls()).toBe(0);
+    });
+
+    it('names the call by the id its caller gave, and ends only that call, so a late hang-up for an earlier call leaves the newer one', async () => {
+        const { manager, clients } = setup();
+        const first = await manager.startCall('b1', 'uuid-1', 'call-aaaa1111');
+        expect(parseCallSpaceName(first.spaceName)?.callId).toBe('call-aaaa1111');
+        const second = await manager.startCall('b1', 'uuid-1', 'call-bbbb2222');
+        expect(parseCallSpaceName(second.spaceName)?.callId).toBe('call-bbbb2222');
+        // The first call's hang-up reaches the server after the second call started: it is the second that stays
+        expect(await manager.endCall('b1', 'uuid-1', 'call-aaaa1111')).toBe(false);
+        expect(manager.liveCalls()).toBe(1);
+        expect(clients[1].endCall).not.toHaveBeenCalled();
+        expect(await manager.endCall('b1', 'uuid-1', 'call-bbbb2222')).toBe(true);
+        expect(clients[1].endCall).toHaveBeenCalledWith(second.spaceName);
+        expect(manager.liveCalls()).toBe(0);
+    });
+
+    it('cancels a start still being set up only when the hang-up is for that call', async () => {
+        const { manager, admin, clients } = setup();
+        let answer!: (value: unknown) => void;
+        admin.getBotConfiguration.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+        );
+        const starting = manager.startCall('b1', 'uuid-1', 'call-bbbb2222');
+        const rejected = expect(starting).rejects.toBeInstanceOf(BotUnavailableError);
+        await vi.waitFor(() => expect(admin.getBotConfiguration).toHaveBeenCalled());
+        // A hang-up for an earlier call does not cancel this one
+        expect(await manager.endCall('b1', 'uuid-1', 'call-aaaa1111')).toBe(false);
+        // This call's own does
+        expect(await manager.endCall('b1', 'uuid-1', 'call-bbbb2222')).toBe(true);
+        answer({ botId: 'b1', name: 'Nora', voiceEnabled: true });
+        await rejected;
+        expect(clients).toHaveLength(0);
+    });
+
+    it('still ends whatever call the person has when the hang-up names none', async () => {
+        const { manager } = setup();
+        await manager.startCall('b1', 'uuid-1', 'call-aaaa1111');
+        expect(await manager.endCall('b1', 'uuid-1')).toBe(true);
         expect(manager.liveCalls()).toBe(0);
     });
 
@@ -294,5 +339,109 @@ describe('BotManager calls', () => {
         await rejected;
         expect(manager.liveCalls()).toBe(0);
         expect(clients[0].disconnect).toHaveBeenCalled();
+    });
+});
+
+describe('BotManager shutdown and memory', () => {
+    it('saves what is waiting or on its way before the shared store closes', async () => {
+        const { manager } = setup();
+        const memory = new PersistentMemory({});
+        const order: string[] = [];
+        vi.spyOn(memory, 'flushAllPendingSaves').mockImplementation(async () => {
+            await Promise.resolve();
+            order.push('saved');
+        });
+        const inner = manager as never as { conversationMemory: unknown; botRegistry: unknown };
+        inner.conversationMemory = memory;
+        inner.botRegistry = { disconnect: vi.fn().mockImplementation(async () => void order.push('closed')) };
+        await manager.shutdown();
+        expect(order).toEqual(['saved', 'closed']);
+    });
+
+    it('still saves, and finishes, when Bricks cannot leave and the store does not close', async () => {
+        const { manager } = setup();
+        const memory = new PersistentMemory({});
+        const saved = vi.spyOn(memory, 'flushAllPendingSaves').mockResolvedValue(undefined);
+        const inner = manager as never as { conversationMemory: unknown; botRegistry: unknown; bots: Map<string, unknown> };
+        inner.conversationMemory = memory;
+        const never = () => new Promise<void>(() => undefined);
+        inner.bots.set('b1', { client: { disconnect: never } });
+        inner.botRegistry = { disconnect: never };
+        vi.useFakeTimers();
+        try {
+            let done = false;
+            void manager.shutdown().then(() => (done = true));
+            await vi.advanceTimersByTimeAsync(3000);
+            expect(saved).toHaveBeenCalled();
+            // The Brick is given the time of the last save to go, and then the store its own step
+            await vi.advanceTimersByTimeAsync(8000);
+            expect(done).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('does not wait past its time for the memory to be left in the shared store', async () => {
+        const { manager } = setup();
+        const memory = new PersistentMemory({});
+        vi.spyOn(memory, 'flushAllPendingSaves').mockResolvedValue(undefined);
+        const keep = vi.spyOn(memory, 'keepForNextServer').mockImplementation(() => new Promise<void>(() => undefined));
+        (manager as never as { conversationMemory: unknown }).conversationMemory = memory;
+        vi.useFakeTimers();
+        try {
+            let done = false;
+            void manager.saveMemoryBeforeStopping().then(() => (done = true));
+            await vi.advanceTimersByTimeAsync(5900);
+            expect(keep).toHaveBeenCalled();
+            expect(done).toBe(false);
+            await vi.advanceTimersByTimeAsync(200);
+            expect(done).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('saves once more what a Brick slower than its step to leave saved on its way out', async () => {
+        const { manager } = setup();
+        const memory = new PersistentMemory({});
+        const order: string[] = [];
+        vi.spyOn(memory, 'flushAllPendingSaves').mockImplementation(async () => void order.push('saved'));
+        const inner = manager as never as { conversationMemory: unknown; botRegistry: unknown; bots: Map<string, unknown> };
+        inner.conversationMemory = memory;
+        inner.bots.set('b1', { client: { disconnect: () => new Promise<void>((gone) => setTimeout(() => (order.push('left'), gone()), 4000)) } });
+        inner.botRegistry = { unassignBot: vi.fn().mockResolvedValue(undefined), disconnect: vi.fn().mockImplementation(async () => void order.push('closed')) };
+        (manager as never as { aiService: unknown }).aiService = { noteRoomBrick: vi.fn() };
+        vi.useFakeTimers();
+        try {
+            const stopped = manager.shutdown();
+            await vi.advanceTimersByTimeAsync(4000);
+            await stopped;
+            expect(order).toEqual(['saved', 'left', 'saved', 'closed']);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    // Without `exec`, npm's shell takes the container's stop signal and dies, and none of the above ever runs
+    it('is started in a way that hands the server the stop signal', () => {
+        expect(JSON.parse(readFileSync(`${__dirname}/../package.json`, 'utf8')).scripts.start).toMatch(/^exec /);
+    });
+
+    it('sends what is said while it stops as it is said, not after the usual wait', async () => {
+        const { manager } = setup();
+        const memory = new PersistentMemory({ immediateSaveEnabled: false });
+        const saved = vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockResolvedValue(true);
+        (manager as never as { conversationMemory: unknown }).conversationMemory = memory;
+        vi.useFakeTimers();
+        try {
+            // The stop has begun, and direct messages are still being answered
+            await manager.saveMemoryBeforeStopping();
+            memory.setUserUuid('b1', 7, 'anna', true);
+            memory.addMessage('b1', 7, 'one last thing', 'person', 'bubble');
+            await vi.advanceTimersByTimeAsync(0);
+            expect(saved).toHaveBeenCalled();
+        } finally {
+            vi.useRealTimers();
+        }
     });
 });

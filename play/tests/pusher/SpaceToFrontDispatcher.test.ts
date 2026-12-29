@@ -579,6 +579,8 @@ describe("SpaceToFrontDispatcher", () => {
                                         galleryUrls: [],
                                         fileNames: [],
                                         voiceWaveform: [],
+                                        uploadReceipts: [],
+                                        provenFileIds: [],
                                     },
                                 },
                             },
@@ -661,6 +663,8 @@ describe("SpaceToFrontDispatcher", () => {
                                         galleryUrls: [],
                                         fileNames: [],
                                         voiceWaveform: [],
+                                        uploadReceipts: [],
+                                        provenFileIds: [],
                                     },
                                 },
                             },
@@ -683,6 +687,8 @@ describe("SpaceToFrontDispatcher", () => {
                                         galleryUrls: [],
                                         fileNames: [],
                                         voiceWaveform: [],
+                                        uploadReceipts: [],
+                                        provenFileIds: [],
                                     },
                                 },
                             },
@@ -768,6 +774,42 @@ describe("SpaceToFrontDispatcher", () => {
                 expect(sara.emitInBatch).not.toHaveBeenCalled();
             });
 
+            it("reaches only that person when its sender is not in the pusher's map: it left meanwhile, or the space lists only some of its people", () => {
+                const khalid = user("room_7");
+                const sara = user("room_9");
+                const dispatcher = new SpaceToFrontDispatcher(spaceWith(khalid, sara), new EventProcessor());
+
+                // The bot "room_12" is not in the space map: what it said for one person is told to that person, never to everyone, never dropped
+                dispatcher.handleMessage(reply("room_12", "room_7"));
+
+                expect(khalid.emitInBatch).toHaveBeenCalledTimes(1);
+                expect(JSON.stringify(khalid.emitInBatch.mock.calls[0][0])).toContain("Your interview is at 10.");
+                expect(sara.emitInBatch).not.toHaveBeenCalled();
+                // The same for a picture, a file or a card sent with the reply
+                dispatcher.handleMessage(sent("room_12", "room_7"));
+                expect(khalid.emitInBatch).toHaveBeenCalledTimes(2);
+                expect(sara.emitInBatch).not.toHaveBeenCalled();
+            });
+
+            it("reaches nobody when the person an unknown sender named is not here", () => {
+                const sara = user("room_9");
+                const dispatcher = new SpaceToFrontDispatcher(spaceWith(sara), new EventProcessor());
+
+                dispatcher.handleMessage(reply("room_12", "room_7"));
+                dispatcher.handleMessage(sent("room_12", "room_7"));
+
+                expect(sara.emitInBatch).not.toHaveBeenCalled();
+            });
+
+            it("still goes to everyone, as before, when a sender who has left named nobody", () => {
+                const sara = user("room_9");
+                const dispatcher = new SpaceToFrontDispatcher(spaceWith(sara), new EventProcessor());
+
+                dispatcher.handleMessage(reply("room_12"));
+
+                expect(sara.emitInBatch).toHaveBeenCalledTimes(1);
+            });
+
             it("goes to everyone when the bot named nobody, as before", () => {
                 const bot = user("room_12", { uuid: "bot-nora", tags: ["bot"] });
                 const khalid = user("room_7");
@@ -811,6 +853,8 @@ describe("SpaceToFrontDispatcher", () => {
                                     galleryUrls: [],
                                     fileNames: [],
                                     voiceWaveform: [],
+                                    uploadReceipts: [],
+                                    provenFileIds: [],
                                     ...(onlyFor ? { onlyFor } : {}),
                                 },
                             },
@@ -1270,6 +1314,8 @@ describe("SpaceToFrontDispatcher", () => {
                                     galleryUrls: [],
                                     fileNames: [],
                                     voiceWaveform: [],
+                                    uploadReceipts: [],
+                                    provenFileIds: [],
                                 },
                             },
                         },
@@ -1292,6 +1338,8 @@ describe("SpaceToFrontDispatcher", () => {
                                     galleryUrls: [],
                                     fileNames: [],
                                     voiceWaveform: [],
+                                    uploadReceipts: [],
+                                    provenFileIds: [],
                                 },
                             },
                         },

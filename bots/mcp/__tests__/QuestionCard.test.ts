@@ -144,3 +144,15 @@ describe('the tool the model sees', () => {
         expect(askPersonDefinition('beforeBiggerJobs').function.description).not.toContain('all three hold');
     });
 });
+
+describe('readQuestion: names that differ only by a hidden key', () => {
+    it('refuses two labels that would both read "Use [hidden]"', () => {
+        const read = readQuestion({ question: 'Which key?', choices: [{ label: 'Use re_XWcA8Yvo1234' }, { label: 'Use re_ZZcA8Yvo5678' }] });
+        expect(read.ok).toBe(false);
+    });
+
+    it('keeps the card when the names still differ after the keys are hidden', () => {
+        const read = readQuestion({ question: 'Which?', choices: [{ label: 'Main account' }, { label: 'Use re_XWcA8Yvo1234' }] });
+        expect(read.ok).toBe(true);
+    });
+});

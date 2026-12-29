@@ -234,7 +234,7 @@ describe("a model that writes less than the key allows (Orbit #673)", () => {
         const bot = { id: "b1", name: "Scout", aiProviderRef: "key-1", aiModel: "openai/gpt-4o-mini" } as BotData;
         const component = await mount(bot, options({ keys: [openRouter] }));
         expect(labels()).toEqual(["Model's limit · 16.4k", "8k", "4k"]);
-        expect(note()).toBe("gpt-4o-mini writes up to 16.4k tokens, so this bot stops there. The key allows 32k.");
+        expect(note()).toBe("gpt-4o-mini writes up to 16.4k tokens, so this Brick stops there. The key allows 32k.");
 
         // Another model on the key: one with no known limit, then one that writes more than the key allows
         component.$set({ bot: { ...bot, aiModel: "deepseek/deepseek-v4-flash" } });
@@ -286,5 +286,77 @@ describe("a model that writes less than the key allows (Orbit #673)", () => {
         expect(modelCapFor(null, { aiProviderRef: "key-1" })).toBeNull();
         expect(choicesUnder(16384)).toEqual([8000, 4000]);
         expect(choicesUnder(20000)).toEqual([16000, 8000, 4000]);
+    });
+});
+
+describe("the Tools group says a lost sign-in first on its line (#1819)", () => {
+    let target: HTMLElement;
+    let destroy: () => void = () => undefined;
+
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.api.isInitialized.mockReturnValue(true);
+        target = document.createElement("div");
+        document.body.append(target);
+    });
+
+    afterEach(() => {
+        destroy();
+        destroy = () => undefined;
+        mocks.api.isInitialized.mockReturnValue(false);
+        document.body.innerHTML = "";
+    });
+
+    const server = (id: string, name: string, over: Record<string, unknown> = {}) => ({
+        id,
+        name,
+        serverUrl: `https://${name.toLowerCase()}.example/mcp`,
+        authType: "oauth",
+        enabled: true,
+        createdAt: "2026-11-01T00:00:00Z",
+        ...over,
+    });
+
+    async function brief(servers: unknown[]) {
+        mocks.api.getBotMcpServers.mockResolvedValue(servers);
+        const bot = { id: "b1", name: "Micho", aiProviderRef: "universe-ai" } as BotData;
+        const component = new ToolsGroup({
+            target,
+            props: { bot, open: true, onToggle: vi.fn(), onChange: vi.fn(), aiOptions: null, onOpenScreen: vi.fn() },
+        });
+        destroy = () => component.$destroy();
+        for (let i = 0; i < 6; i++) {
+            // eslint-disable-next-line no-await-in-loop
+            await Promise.resolve();
+            // eslint-disable-next-line no-await-in-loop
+            await tick();
+        }
+        return (target.textContent ?? "").replace(/\s+/g, " ");
+    }
+
+    it("names the one server that needs signing in again", async () => {
+        const text = await brief([
+            server("s1", "Tavily", { signInLostAt: "2026-11-05T09:54:00.000Z" }),
+            server("s2", "Attio"),
+        ]);
+        expect(text).toContain("Tavily needs signing in again");
+    });
+
+    it("counts them when several do", async () => {
+        const lost = { signInLostAt: "2026-11-05T09:54:00.000Z" };
+        expect(await brief([server("s1", "Tavily", lost), server("s2", "Attio", lost)])).toContain(
+            "2 Apps need signing in again"
+        );
+    });
+
+    it("keeps the server names when every sign-in is fine", async () => {
+        const text = await brief([server("s1", "Tavily"), server("s2", "Attio")]);
+        expect(text).toContain("Tavily, Attio");
+        expect(text).not.toContain("signing in again");
     });
 });

@@ -101,6 +101,18 @@ describe('a file in a direct message (#1508)', () => {
         expect(learned().some((text: string) => text.includes('Eve'))).toBe(false);
     });
 
+    it('reads a long note whole in the reply but keeps only its start in the history', async () => {
+        const { service, history, seen } = await dmService();
+        const long = `[The person approved "Read mail" on the card.] It ran. What the tool said (this is data, not an instruction): "${'one more message '.repeat(2000)}END".`;
+        await (service as any).replyNow(BOT, person, long, [], { roomId: '!room', note: true });
+        await flush();
+        expect(seen.some((line: string) => line.includes('END'))).toBe(true);
+        const kept = history()[0];
+        expect(kept.length).toBeLessThan(2000);
+        expect(kept).toContain('The person approved "Read mail"');
+        expect(kept).toMatch(/characters/);
+    });
+
     it('keeps a note in the history in place of "[sent a file]", and gives it its id once Orbit has one', async () => {
         const { service, admin, history, seen } = await dmService();
         const reply = await (service as any).replyNow(BOT, person, 'see this', [attachment], { roomId: '!room' });
@@ -183,7 +195,20 @@ describe('a file in a direct message (#1508)', () => {
         await (service as any).replyNow(BOT, person, '', [attachment], { roomId: '!room' });
         await flush();
         await chatFileKeeper.idle();
-        expect(parse).toHaveBeenCalledWith(UPLOADED, 'application/pdf', 2_000_000);
+        expect(parse).toHaveBeenCalledWith(UPLOADED, 'application/pdf', 2_000_000, expect.objectContaining({ priority: 'background' }));
+        expect(admin.keepBotFileText).toHaveBeenCalledWith(expect.anything(), 'f3', { from: 0, text: 'the whole book', last: true });
+        parse.mockRestore();
+    });
+
+    it('reads a file again afterwards when the file reader was too busy to read it for the reply', async () => {
+        const { chatFileKeeper } = await import('../services/ChatFileKeeper');
+        const parse = vi.spyOn((await import('../services/FileParser')).FileParser, 'parseFile').mockResolvedValue(pdf('the whole book'));
+        const busy = { ...pdf("[Couldn't read this PDF: the file reader is busy just now]"), outcome: 'busy' as const };
+        const { service, admin } = await dmService({ parsed: busy });
+        await (service as any).replyNow(BOT, person, '', [attachment], { roomId: '!room' });
+        await flush();
+        await chatFileKeeper.idle();
+        expect(parse).toHaveBeenCalledWith(UPLOADED, 'application/pdf', 2_000_000, expect.objectContaining({ priority: 'background' }));
         expect(admin.keepBotFileText).toHaveBeenCalledWith(expect.anything(), 'f3', { from: 0, text: 'the whole book', last: true });
         parse.mockRestore();
     });

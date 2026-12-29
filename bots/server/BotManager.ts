@@ -10,6 +10,9 @@ import { MapDataService } from './MapDataService';
 import type { BotConfiguration } from './AdminApiService';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { PersistentMemory } from '../memory/PersistentMemory';
+import type { MemoryForgetHandler } from '../memory/ForgetNotice';
+import { HeldSaves, type HeldSavesRedis } from '../memory/HeldSaves';
+import { RedisForgetQueue } from '../memory/ForgetQueue';
 import { MemoryStorage } from '../memory/MemoryStorage';
 import { ResponseProcessor } from '../ai/ResponseProcessor';
 import { AIService } from '../ai/AIService';
@@ -40,6 +43,7 @@ import { chatFileKeeper } from '../services/ChatFileKeeper';
 import { FileRemovalSweeper } from '../services/FileRemovals';
 import { heardInDm, type Heard } from '../memory/Heard';
 import { DM_SPACE_NAME } from './DmReplyService';
+import { noLongerThan } from './noLongerThan';
 
 export interface BotInstance {
     botId: string;
@@ -52,6 +56,8 @@ export interface BotInstance {
 interface LiveCall {
     client: BotClient;
     spaceName: string;
+    /** Which call this is, as its caller named it when it asked (the space's name carries it): an end request for another call leaves it alone. */
+    callId: string;
     /** Hangs the call up if its caller never joins the space; cleared when they do, or when the call ends. */
     joinTimer?: ReturnType<typeof setTimeout>;
 }
@@ -140,6 +146,13 @@ export interface VisitSince {
     clientId: string;
 }
 
+/** How long shutdown waits for memory to reach Orbit: saves usually take well under a second. */
+const SHUTDOWN_SAVE_GRACE_MS = 5000;
+/** How long shutdown waits for any other step. All the limits of a stop add up to 29 s: a container given 30 s only just fits them. */
+const SHUTDOWN_STEP_MS = 3000;
+/** For leaving what Orbit has not taken in the shared store: one try to clear it, then the write. */
+const SHUTDOWN_HANDOVER_MS = 6000;
+
 /** What a visit sync answers: the Brick now on the map, or why none was put there. */
 export interface VisitSyncAnswer {
     botId: string | null;
@@ -173,7 +186,7 @@ export class BotManager {
      * Calls being set up (before they are in `calls`): a hang-up or a newer start while the settings are fetched and the
      * client is built cancels the setup, so a caller who already hung up is never connected afterwards.
      */
-    private startingCalls: Map<string, { cancelled: boolean }> = new Map();
+    private startingCalls: Map<string, { cancelled: boolean; callId?: string }> = new Map();
     private adminApiService: AdminApiService;
     /** Asks Orbit who may chat with a bot nearby or summon it, before the bot's AI is reached. */
     private accessGate: BotAccessGate;
@@ -229,10 +242,14 @@ export class BotManager {
             this.conversationMemory = persistentMemory;
             // Orbit tells the bot server who a manager asked a private bot to forget (#435)
             // Files still being kept for them are dropped too (#1508); Orbit already removed what it had
-            this.adminApiService.setForgetHandler?.((botId, notice) => {
+            // A memory save and read bring the same notice as the check does, each Forget once: all go to the same place
+            const forgetPeople: MemoryForgetHandler = (botId, notice) => {
                 chatFileKeeper.forget(botId, notice);
                 persistentMemory.forget(botId, notice);
-            });
+            };
+            this.adminApiService.setForgetHandler?.(forgetPeople);
+            persistentMemory.getMemoryStorage?.()?.setForgetHandler?.(forgetPeople);
+            this.adminApiService.setForgetsHeard?.(persistentMemory.forgetsHeard);
             // Things a person forgot one at a time, in their list in Orbit or in the chat (#2003)
             this.adminApiService.setItemForgetHandler?.((botId, items) => persistentMemory.forgetItems(botId, items));
             
@@ -340,6 +357,12 @@ export class BotManager {
 
         // Initialize bot registry
         await this.botRegistry.connect();
+        // Forgets Orbit has not taken yet are kept in the shared store, for every bot server and across a restart or a redeploy (#2031)
+        if (this.conversationMemory instanceof PersistentMemory) this.conversationMemory.setForgetQueue(new RedisForgetQueue(
+                    () => this.botRegistry.forgetQueueClient(),
+                    () => this.botRegistry.forgetQueueInUse()
+                ));
+        await this.takeUnsentMemory();
         
         // Register this server with capacity
         const capacity = parseInt(process.env.BOT_SERVER_CAPACITY || '100', 10);
@@ -1084,6 +1107,28 @@ export class BotManager {
         }
     }
 
+    private instanceIds = new WeakMap<object, number>();
+    private nextInstanceId = 1;
+
+    /**
+     * The bots a room has and how each stands, so a Brick that is connected again (a home sync replaced it) or taken away while the game was
+     * asked for its rooms is seen as a change: the game's count and ours are then of two moments, and the room is left alone this time.
+     */
+    private standingBotsOf(roomId: string): string {
+        const room = this.roomsWithBots.get(roomId);
+        if (!room) return '';
+        return [...room.botIds]
+            .sort()
+            .map((botId) => {
+                const instance = this.bots.get(botId);
+                if (!instance) return `${botId}=none`;
+                let id = this.instanceIds.get(instance);
+                if (id === undefined) this.instanceIds.set(instance, (id = this.nextInstanceId++));
+                return `${botId}=${id}/${instance.status}`;
+            })
+            .join(',');
+    }
+
     private noteVisitorChange(roomUrl: string): void {
         this.visitorChanges.set(roomUrl, (this.visitorChanges.get(roomUrl) ?? 0) + 1);
     }
@@ -1131,7 +1176,17 @@ export class BotManager {
         // Where its person stands is where it first appears. Without it the Brick is not put on the map at all (never at the
         // map's corner, to walk across the whole room): the caller says "no position yet" and tries again with one
         if (!start) return { botId: null, reason: 'no_position' };
-        await this.withVisitorOp(roomUrl, () => this.spawnBot(mine.botId, mine, { position: start }));
+        // One start of a bot at a time, the home start's lock too: a Brick that also lives in a room is started there under the same lock,
+        // and two starts at once would connect two clients for one bot, one of them with nobody to track it
+        const started = await this.withBotStartLock(mine.botId, async () => {
+            // Read inside the lock: the home start may have connected it while this one waited
+            const meanwhile = this.bots.get(mine.botId);
+            if (meanwhile && meanwhile.status === 'connected') return false;
+            await this.withVisitorOp(roomUrl, () => this.spawnBot(mine.botId, mine, { position: start }));
+            return true;
+        });
+        // Already standing (as a room Brick): it is one bot, and its person is not a second visit to it
+        if (!started) return { botId: mine.botId };
         this.visitors.set(uuid, { botId: mine.botId, roomUrl, ...(since ? { since } : {}) });
         this.noteVisitorChange(roomUrl);
         return { botId: mine.botId };
@@ -1212,10 +1267,10 @@ export class BotManager {
         }
     }
 
-    async startCall(botId: string, callerUuid: string): Promise<{ spaceName: string }> {
+    async startCall(botId: string, callerUuid: string, callId?: string): Promise<{ spaceName: string }> {
         const key = callKey(botId, callerUuid);
         // Registered at once, before anything is awaited: a hang-up or a newer start cancels it
-        const starting = { cancelled: false };
+        const starting: { cancelled: boolean; callId?: string } = { cancelled: false, callId };
         const earlier = this.startingCalls.get(key);
         if (earlier) earlier.cancelled = true;
         this.startingCalls.set(key, starting);
@@ -1223,7 +1278,7 @@ export class BotManager {
         if (starting.cancelled) throw new BotUnavailableError('The call was ended before it started');
         const cancelledError = () => new BotUnavailableError('The call was ended before it started');
         try {
-            return await this.startCallSetUp(botId, callerUuid, key, starting, cancelledError);
+            return await this.startCallSetUp(botId, callerUuid, key, starting, cancelledError, callId ?? randomUUID());
         } finally {
             if (this.startingCalls.get(key) === starting) this.startingCalls.delete(key);
         }
@@ -1234,7 +1289,8 @@ export class BotManager {
         callerUuid: string,
         key: string,
         starting: { cancelled: boolean },
-        cancelledError: () => Error
+        cancelledError: () => Error,
+        callId: string
     ): Promise<{ spaceName: string }> {
         const config = await this.adminApiService.getBotConfiguration(botId);
         if (starting.cancelled) throw cancelledError();
@@ -1244,11 +1300,11 @@ export class BotManager {
         if (config.voiceEnabled !== true) {
             throw new BotCannotCallError();
         }
-        const spaceName = callSpaceName({ botId, callerUuid, callId: randomUUID() });
+        const spaceName = callSpaceName({ botId, callerUuid, callId });
         const client = await this.buildClient(botId, config, { callOnly: true });
         // Hung up while it was being built: nothing was connected, so nothing is left to end
         if (starting.cancelled) throw cancelledError();
-        const call: LiveCall = { client, spaceName };
+        const call: LiveCall = { client, spaceName, callId };
         // Two starts for the same person and bot can both be here: the one registered last wins, and the one that
         // was registered first (maybe already connected) is ended, so none is left running with no entry.
         // Registered before it connects: a later start for the same person ends this one instead of racing it.
@@ -1300,16 +1356,23 @@ export class BotManager {
         return { spaceName };
     }
 
-    /** The call is over (the caller hung up): the bot leaves its space and closes its connection. Never throws. */
-    async endCall(botId: string, callerUuid: string): Promise<boolean> {
+    /**
+     * The call is over (the caller hung up): the bot leaves its space and closes its connection. Never throws.
+     * With `callId` (the one the caller named when it asked) only that call is ended, whether it is live or still being set
+     * up: a late hang-up for an earlier call must not end the newer call that replaced it. Without one, whatever call this
+     * person has with this bot is ended.
+     */
+    async endCall(botId: string, callerUuid: string, callId?: string): Promise<boolean> {
         const key = callKey(botId, callerUuid);
         const starting = this.startingCalls.get(key);
-        if (starting) {
+        const cancelsStart = starting !== undefined && (callId === undefined || starting.callId === callId);
+        if (starting && cancelsStart) {
             starting.cancelled = true;
             this.startingCalls.delete(key);
         }
-        const ended = await this.endLiveCall(key);
-        return ended || starting !== undefined;
+        const live = this.calls.get(key);
+        const ended = !live || (callId !== undefined && live.callId !== callId) ? false : await this.endLiveCall(key);
+        return ended || cancelsStart;
     }
 
     private async endLiveCall(key: string): Promise<boolean> {
@@ -1497,6 +1560,8 @@ export class BotManager {
                         const standsElsewhere = !existingInstance || existingInstance.config.roomUrl !== bot.roomUrl;
                         if (bot.brick?.home && (waited || standsElsewhere)) {
                             const now = await this.adminApiService.getHomedBricks(bot.roomUrl).catch(() => undefined);
+                            // Orbit could not be asked again: the room is kept listed, so the room check reads it again and the Brick comes then
+                            if (now === undefined) this.homedReadFailed.add(roomId);
                             // Orbit says it lives elsewhere now, or cannot say: it is not started or replaced on the strength of a
                             // list that may be older than a move or a take-out. The next sync of the room brings it
                             if (!now?.some((current) => current.botId === bot.botId)) return;
@@ -1760,7 +1825,7 @@ export class BotManager {
         // What the game counts in a room and what this server counts must be of the same moment: a visiting Brick put on the
         // map, or taken off, while the game was asked is a count from two moments, and the room is left alone this time
         const visitingBefore = new Map<string, string>();
-        const placementOf = (roomId: string) => `${this.visitingBrickCount(roomId)}:${this.visitorChanges.get(roomId) ?? 0}:${this.visitorOpsInFlight.get(roomId) ?? 0}`;
+        const placementOf = (roomId: string) => `${this.visitingBrickCount(roomId)}:${this.visitorChanges.get(roomId) ?? 0}:${this.visitorOpsInFlight.get(roomId) ?? 0}:${this.standingBotsOf(roomId)}`;
         for (const roomId of this.roomsWithBots.keys()) visitingBefore.set(roomId, placementOf(roomId));
         const waRooms = await this.queryWorkAdventureRooms();
         console.log(`[BotManager] WA rooms query returned ${waRooms.size} rooms`);
@@ -1825,6 +1890,13 @@ export class BotManager {
                     console.log(
                         `[BotManager] Room ${roomId} verification: WA reports ${waUserCount} users, we have ${connectedBots} connected bots. Keeping bots (possible timing issue).`
                     );
+                    // A person and only Bricks that are not connected: a room Orbit could not be read for is read again here as well,
+                    // or it would wait for a count that never changes
+                    if (waUserCount > connectedBots && this.homedReadFailed.has(roomId)) {
+                        await this.ensureBotsForRoom(roomId).catch((error: unknown) => {
+                            console.warn(`[BotManager] Could not read Orbit again for room ${roomId}:`, error instanceof Error ? error.message : error);
+                        });
+                    }
                 }
             } else {
                 // Room has real players (waUserCount > ourBotCount)
@@ -1889,6 +1961,48 @@ export class BotManager {
         }
     }
 
+    /** Where memory Orbit has not taken waits between two bot servers. */
+    private readonly heldSaves = new HeldSaves(() => this.botRegistry.forgetQueueClient() as unknown as HeldSavesRedis | null);
+
+    private async takeUnsentMemory(): Promise<void> {
+        if (!(this.conversationMemory instanceof PersistentMemory)) return;
+        try {
+            await this.conversationMemory.takeFromLastServer(this.heldSaves);
+        } catch (error) {
+            console.warn(`[BotManager] Could not fetch the memory the last bot server left: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
+    }
+
+    /**
+     * Waiting and in-flight saves of memory, within what is left of the container's stop time. `leaving`: Bricks still on their
+     * way out, which may yet save something: within the same time, what is waiting is sent once more when they have gone.
+     */
+    async saveMemoryBeforeStopping(leaving?: Promise<unknown>): Promise<void> {
+        const memory = this.conversationMemory;
+        if (!(memory instanceof PersistentMemory)) return;
+        memory.sendAtOnce();
+        const save = async (): Promise<boolean> => {
+            await memory.flushAllPendingSaves();
+            if (leaving) {
+                await leaving;
+                await memory.flushAllPendingSaves();
+            }
+            return true;
+        };
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<boolean>((resolve) => {
+            limit = setTimeout(() => resolve(false), SHUTDOWN_SAVE_GRACE_MS);
+        });
+        const saved = await Promise.race([save(), late]);
+        clearTimeout(limit);
+        if (!saved) console.warn('[BotManager] Some memory was still being saved at shutdown');
+        try {
+            await noLongerThan(SHUTDOWN_HANDOVER_MS, 'memory to be left in the shared store', memory.keepForNextServer(this.heldSaves));
+        } catch (error) {
+            console.error(`[BotManager] Memory Orbit has not taken is lost with this process: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
+    }
+
     /**
      * Shutdown all bots gracefully
      */
@@ -1908,13 +2022,19 @@ export class BotManager {
         }
         this.calls.clear();
         const shutdownPromises = Array.from(this.bots.keys()).map(botId => this.despawnBot(botId));
-        await Promise.all(shutdownPromises);
+        let left: unknown;
+        try {
+            left = await noLongerThan(SHUTDOWN_STEP_MS, 'the Bricks to leave', Promise.all(shutdownPromises));
+        } finally {
+            // Before the shared store closes and the process ends: what people said last may not be in Orbit yet
+            await this.saveMemoryBeforeStopping(left ? undefined : Promise.allSettled(shutdownPromises));
+        }
 
         // Clear room tracking
         this.roomsWithBots.clear();
 
         // Disconnect bot registry
-        await this.botRegistry.disconnect();
+        await noLongerThan(SHUTDOWN_STEP_MS, 'the shared store to close', this.botRegistry.disconnect());
 
         this.isInitialized = false;
         console.log('[BotManager] Shutdown complete');

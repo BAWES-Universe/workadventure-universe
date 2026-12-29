@@ -31,6 +31,7 @@
     import { botPermissionsStore } from "../stores/BotPermissionsStore";
     import { isOpenToEveryone } from "../accessModel";
     import { botTelemetryStore, loadBotTelemetry, setBotTelemetry } from "../stores/BotTelemetryStore";
+    import { brickAnswersChanged } from "../../../Chat/Bots/BotAnswers";
     import { botUsageStore } from "../stores/BotUsageStore";
     import { UNIVERSE_AI_REF } from "../mindModel";
     import type { UsageScreen } from "../usageModel";
@@ -38,6 +39,7 @@
     import BrickFilesGroup from "../../../Chat/Bricks/BrickFilesGroup.svelte";
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
+    import BrickAppsRow from "../../../Chat/Bricks/Apps/BrickAppsRow.svelte";
     import ComputerGroup from "../../../Chat/Bricks/Computer/ComputerGroup.svelte";
     import BrickMadeFrom from "../../../Chat/Bricks/Templates/BrickMadeFrom.svelte";
     import BrickTemplateGroup from "../../../Chat/Bricks/Templates/BrickTemplateGroup.svelte";
@@ -53,6 +55,7 @@
     import PageGroup from "./page/PageGroup.svelte";
     import BehaviorGroup from "./page/BehaviorGroup.svelte";
     import MindGroup from "./page/MindGroup.svelte";
+    import VisionGroup from "./page/VisionGroup.svelte";
     import SayGroup from "./page/SayGroup.svelte";
     import VoiceGroup from "./page/VoiceGroup.svelte";
     import ToolsGroup from "./page/ToolsGroup.svelte";
@@ -95,6 +98,12 @@
     let currentBot: BotData | null = null;
     /** What "Runs on" offers this bot, as the Mind group loads it: the Tools group's reply limits come from it */
     let aiOptions: BotAiOptions | null = null;
+    /** The bot `aiOptions` were loaded for: another bot on the panel must not be shown the previous one's answer */
+    let aiOptionsBotId: string | undefined | null = null;
+    $: if (currentBot && currentBot.id !== aiOptionsBotId) {
+        aiOptionsBotId = currentBot.id;
+        aiOptions = null;
+    }
     // A named function, not one written inline: Svelte hands an inline one to the Mind group again each time `aiOptions`
     // changes (#1540)
     function takeAiOptions(loaded: BotAiOptions | null) {
@@ -156,7 +165,45 @@
     function toggleGroup(id: string) {
         openGroup = openGroup === id ? undefined : id;
         lastOpenGroup = openGroup;
+        if (openGroup === "say") void readAnswers();
     }
+
+    /**
+     * How much a Brick says can also be changed in its chat ("Undo" too), so the page reads it again when its group opens and
+     * when a change arrives in a chat. A choice made here that is still on its way is left as it is.
+     */
+    async function readAnswers() {
+        const id = currentBot?.id;
+        if (!brick || !id || !botApiService.isInitialized()) return;
+        // While a save is queued or on its way, what the page shows may match what was saved and still be a newer choice
+        // waiting its turn: the read waits until the queue is done
+        if (brickFlushes > 0) {
+            readAgain = true;
+            return;
+        }
+        const read = ++answersRead;
+        try {
+            const fresh = await botApiService.getBot(id);
+            // A later read, a choice made here or another Brick's page has taken its place
+            if (read !== answersRead || !currentBot || currentBot.id !== id || !brickSaved) return;
+            if (brickFlushes > 0) {
+                readAgain = true;
+                return;
+            }
+            if (currentBot.behaviorConfig?.answerLength !== brickSaved.behavior.answerLength) return;
+            const answerLength = fresh.behaviorConfig?.answerLength;
+            currentBot = { ...currentBot, behaviorConfig: { ...currentBot.behaviorConfig, answerLength } };
+            brickSaved = { ...brickSaved, behavior: { ...brickSaved.behavior, answerLength } };
+        } catch (error) {
+            console.warn("[BotDetailView] Could not read how much the Brick says:", error);
+        }
+    }
+
+    /** Only the newest read of how much the Brick says is applied: whatever is newer than one still out moves this on */
+    let answersRead = 0;
+    /** Field saves asked for and not finished, and whether a read of how much it says is waiting for them */
+    let brickFlushes = 0;
+    let readAgain = false;
 
     function handleTextureKeydown(e: KeyboardEvent) {
         if (e.key === "Escape") {
@@ -260,7 +307,11 @@
         // calls flushPendingSaves() itself first: Svelte runs a parent's onDestroy before its children's, so by now
         // BotEditor would no longer be listening for the store update this makes.
         flushPendingSaves();
+        retired = true;
     });
+
+    /** Set when the view is gone: a save that ends after that never starts another from a view nobody sees. */
+    let retired = false;
 
     /** Run pending debounced saves now rather than dropping them */
     export function flushPendingSaves() {
@@ -312,6 +363,7 @@
             // Reset last saved name when bot changes
             lastSavedName = bot.name || null;
             brickSaved = brickSavedOf(bot);
+            answersRead++;
             brickUnsaved.clear();
             templateParts.clear();
         }
@@ -384,7 +436,8 @@
         const botId = currentBot.id;
         // One save at a time: each one works out what changed when its turn comes, after the one before it has landed, so
         // a late answer never undoes what the person did while it was on its way
-        brickQueue = brickQueue.then(async () => {
+        brickFlushes++;
+        const flushed = brickQueue.then(async () => {
             if (!currentBot || currentBot.id !== botId) return;
             // Taken template parts this page has not read yet: saving the line or the Personality now would put the old
             // text back over them, so it waits until they are read
@@ -401,6 +454,8 @@
             const saved = read ? await saveBrick(change) : false;
             if (!read) noteBrickSave(change, false);
             if (currentBot?.id !== botId) return;
+            // A read sent while this save was on its way may answer with what was there before it
+            if (change.behaviorConfig && "answerLength" in change.behaviorConfig) answersRead++;
             if (saved) {
                 brickSaved = brickSavedAfter(brickSaved, now, change);
             } else {
@@ -411,6 +466,11 @@
                 delete rest.chatInstructions;
                 currentBot = brickPutBack(currentBot, brickSaved, rest, now);
             }
+        });
+        brickQueue = flushed.finally(() => {
+            if (--brickFlushes > 0 || !readAgain) return;
+            readAgain = false;
+            if (openGroup === "say") void readAnswers();
         });
     }
     /** The Brick's field saves, in the order they were asked for */
@@ -483,6 +543,16 @@
         }, 1000);
     }
 
+    /**
+     * A name typed while a save was out is only compared with the name Orbit had acknowledged before it: typing B and then back
+     * to A while B was on its way scheduled nothing, and Orbit kept B. When a save ends, what the page shows is compared with the
+     * name Orbit has now, and saved if they differ.
+     */
+    function saveNewerNameLater(botId: string) {
+        if (retired || currentBot?.id !== botId) return;
+        if ((currentBot.name?.trim() || "") !== lastSavedName) handleNameChange();
+    }
+
     function flushNameSave() {
         const botId = currentBot?.id;
         const newName = currentBot?.name?.trim() || "";
@@ -497,6 +567,7 @@
                 if (currentBot?.id !== botId) return;
                 if (saved) {
                     lastSavedName = newName;
+                    saveNewerNameLater(botId);
                 } else if ((currentBot.name?.trim() || "") === newName) {
                     // Only the name that failed goes back: one typed since stays, and saves in its turn
                     currentBot = { ...currentBot, name: lastSavedName || "" };
@@ -532,10 +603,11 @@
 
                 // Update store with the saved name. The server will have respawned the bot with the new name
                 upsertBot({ ...latestPreview, name: newName });
+                saveNewerNameLater(botId);
             } catch (error) {
                 console.error("[BotDetailView] Failed to save bot name:", error);
-                // Revert name on error
-                if (currentBot && currentBot.id === botId) {
+                // Revert name on error: only the name that failed, a newer one typed since stays and is saved in its turn
+                if (currentBot && currentBot.id === botId && (currentBot.name?.trim() || "") === newName) {
                     currentBot.name = lastSavedName || "";
                     currentBot = currentBot; // Trigger reactivity
                 }
@@ -692,6 +764,9 @@
         ? companionBrief(currentBot.companionTextureId, $botCompanionCatalogStore, page.companion)
         : "";
 
+    // The count only matters when it moves: each move is one change that arrived in a chat
+    $: if ($brickAnswersChanged > 0) void readAnswers();
+
     onMount(() => {
         void ensureBotWokaCatalog();
         void ensureBotCompanionCatalog();
@@ -699,6 +774,7 @@
 
     /** A change from a group: switches and choices save right away, typing once it stops. */
     function apply(next: BotData, typing = false) {
+        if (next.behaviorConfig?.answerLength !== currentBot?.behaviorConfig?.answerLength) answersRead++;
         currentBot = next;
         if (typing) {
             autoSave();
@@ -912,7 +988,7 @@
                         type="text"
                         value={currentBot.name ?? ""}
                         maxlength="64"
-                        placeholder="Bot"
+                        placeholder="Brick"
                         aria-label={page.about.name()}
                         data-testid="bot-name"
                         on:input={(e) => rename(e.currentTarget.value)}
@@ -977,7 +1053,7 @@
         <div class="bp-groups">
             {#if brick}
                 <!-- A Brick's page, in the mock's order: Mind, Personality, Voice, Behavior, Computer, Memory, Files, Permissions
-                     and Companion are here. Usage, Apps and Goals and tasks come with their own issues; Template (#2008) is the last group before Advanced settings -->
+                     and Companion are here. Usage comes with its own issue; Apps (a row that opens its own screen) follow Computer; Template (#2008) is the last group before Advanced settings -->
                 <MindGroup
                     bot={currentBot}
                     open={openGroup === "mind"}
@@ -986,7 +1062,14 @@
                     onOptions={takeAiOptions}
                     brick
                 />
-                <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} />
+                <VisionGroup
+                    bot={currentBot}
+                    {aiOptions}
+                    open={openGroup === "vision"}
+                    onToggle={toggleGroup}
+                    onChange={(next) => apply(next)}
+                />
+                <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} brick />
                 <VoiceGroup bot={currentBot} open={openGroup === "voice"} onToggle={toggleGroup} brick />
                 <BehaviorGroup
                     bot={currentBot}
@@ -1004,6 +1087,10 @@
                         open={openGroup === "computer"}
                         onToggle={toggleGroup}
                     />
+                {/if}
+                <!-- The apps it can use: a row that opens the Brick's own Apps screen -->
+                {#if currentBot?.id && brick.openBrickApps}
+                    <BrickAppsRow botId={currentBot.id} onOpen={brick.openBrickApps} />
                 {/if}
                 <!-- What it keeps for its owner: goals, briefings, watches and reminders (game #2002), then what it
                      remembers about them and its files (game #2003) -->
@@ -1060,7 +1147,7 @@
                 {/if}
             {:else}
                 {#if askedUsage && currentBot}
-                    <MakerAskedCard name={currentBot.name || "Bot"} usage={askedUsage} onUseKey={openMind} />
+                    <MakerAskedCard name={currentBot.name || "Brick"} usage={askedUsage} onUseKey={openMind} />
                 {/if}
                 <UsageGroup
                     bot={currentBot}
@@ -1075,6 +1162,13 @@
                     onChange={(next) => apply(next)}
                     onOptions={takeAiOptions}
                 />
+                <VisionGroup
+                    bot={currentBot}
+                    {aiOptions}
+                    open={openGroup === "vision"}
+                    onToggle={toggleGroup}
+                    onChange={(next) => apply(next)}
+                />
                 <SayGroup bot={currentBot} open={openGroup === "say"} onToggle={toggleGroup} onChange={apply} />
                 <VoiceGroup bot={currentBot} open={openGroup === "voice"} onToggle={toggleGroup} />
                 <BehaviorGroup
@@ -1084,19 +1178,22 @@
                     onChange={(next) => apply(next)}
                     onEditRoute={editRoute}
                 />
-                <ToolsGroup
-                    bot={currentBot}
-                    open={openGroup === "tools"}
-                    onToggle={toggleGroup}
-                    onChange={(next) => apply(next)}
-                    wide={!$mobileLayoutStore}
-                    {onToolCount}
-                    {aiOptions}
-                    onOpenScreen={(screen) => (toolsScreen = screen)}
-                />
+                <!-- Its list of tool servers belongs to one bot: another bot starts it over (no old bot's sign-in lines) -->
+                {#key currentBot?.id}
+                    <ToolsGroup
+                        bot={currentBot}
+                        open={openGroup === "tools"}
+                        onToggle={toggleGroup}
+                        onChange={(next) => apply(next)}
+                        wide={!$mobileLayoutStore}
+                        {onToolCount}
+                        {aiOptions}
+                        onOpenScreen={(screen) => (toolsScreen = screen)}
+                    />
+                {/key}
                 {#if askLimit && currentBot}
                     <LimitSuggestion
-                        name={currentBot.name || "Bot"}
+                        name={currentBot.name || "Brick"}
                         onChoose={() => answerLimit(true)}
                         onKeep={() => answerLimit(false)}
                     />

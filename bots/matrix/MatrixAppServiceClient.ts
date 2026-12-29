@@ -1,7 +1,11 @@
 import axios, { type AxiosInstance } from 'axios';
 import { randomUUID } from 'crypto';
-import type { MatrixAppServiceConfig } from './MatrixConfig';
+import { botIdFromMatrixId, type MatrixAppServiceConfig } from './MatrixConfig';
 import type { MatrixEvent } from './MatrixAppServiceRouter';
+import { hideSecretsInContent, secretsHiddenCount } from '../server/hideSecretsInChat';
+
+/** How many pages of a room's history one read follows before it gives up (each page asks for `limit` messages). */
+const MESSAGES_PAGE_CAP = 40;
 
 /**
  * Calls the homeserver as the application service. Every call names the bot it acts for with ?user_id=, so one
@@ -100,12 +104,114 @@ export class MatrixAppServiceClient {
         );
     }
 
+    /**
+     * Forget a room that was left, so the homeserver drops its history for this user. A room it no longer knows counts as forgotten. Waits out
+     * the homeserver's own "slow down" a few times, like a redaction.
+     */
+    async forgetRoom(userId: string, roomId: string): Promise<void> {
+        for (let attempt = 0; ; attempt++) {
+            const response = await this.http.post(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/forget`, {}, { params: { user_id: userId }, validateStatus: () => true });
+            if (response.status === 200 || response.status === 404 || response.data?.errcode === 'M_NOT_FOUND') return;
+            if (response.status === 429 && attempt < 5) {
+                await this.waitOut(response.data?.retry_after_ms);
+                continue;
+            }
+            throw new Error(`Matrix forget ${roomId} failed: ${response.status} ${response.data?.errcode ?? ''}`);
+        }
+    }
+
+    private async waitOut(retryAfterMs: unknown): Promise<void> {
+        const wait = Number(retryAfterMs);
+        await new Promise((resolve) => setTimeout(resolve, Math.min(Number.isFinite(wait) && wait > 0 ? wait : 1000, 30_000)));
+    }
+
+    /**
+     * The rooms this user has joined, or null when the user has no account on the homeserver (it was never made, so there is nothing to purge).
+     * A refusal (403) is told apart by asking whether the account exists at all: Synapse's code for "the application service has not registered
+     * this user" differs by version, and an out-of-namespace refusal carries the same code, so the code alone proves nothing. An answer that is
+     * not a list of rooms is a failure, never an empty list. Throws on anything else.
+     */
+    async getJoinedRooms(userId: string): Promise<string[] | null> {
+        const response = await this.http.get('/_matrix/client/v3/joined_rooms', { params: { user_id: userId }, validateStatus: () => true });
+        if (response.status === 200) {
+            const rooms = response.data?.joined_rooms;
+            if (!Array.isArray(rooms) || !rooms.every((id: unknown) => typeof id === 'string')) throw new Error(`Matrix joined rooms of ${userId}: the answer is not a list of rooms`);
+            return rooms;
+        }
+        // Only a user inside this application service's namespace can be "not registered yet"; for anyone else a 403 is a real refusal, whatever the profile says
+        if (response.status === 403 && botIdFromMatrixId(this.config.domain, userId) !== null && (await this.accountExists(userId)) === false) return null;
+        throw new Error(`Matrix joined rooms of ${userId}: ${response.status} ${response.data?.errcode ?? ''}`);
+    }
+
+    /** Whether the homeserver has an account for this user (its profile is there). Throws when it cannot say. */
+    async accountExists(userId: string): Promise<boolean> {
+        const response = await this.http.get(`/_matrix/client/v3/profile/${encodeURIComponent(userId)}`, { validateStatus: () => true });
+        if (response.status === 200) return true;
+        if (response.status === 404) return false;
+        throw new Error(`Matrix profile of ${userId}: ${response.status} ${response.data?.errcode ?? ''}`);
+    }
+
+    /** The user's name and picture as the homeserver shows them, each null when there is none. Throws when the homeserver cannot say. */
+    async getProfile(userId: string): Promise<{ displayName: string | null; avatarUrl: string | null }> {
+        const response = await this.http.get(`/_matrix/client/v3/profile/${encodeURIComponent(userId)}`, { validateStatus: () => true });
+        if (response.status !== 200) throw new Error(`Matrix profile of ${userId}: ${response.status} ${response.data?.errcode ?? ''}`);
+        const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
+        return { displayName: text(response.data?.displayname), avatarUrl: text(response.data?.avatar_url) };
+    }
+
+    /**
+     * One page of a room's history, newest first, read as a user that is in it. `from` is the previous page's `end`; a page with no `end`
+     * (or no events) is the last one.
+     */
+    async getMessagesPage(userId: string, roomId: string, from?: string, limit = 100): Promise<{ events: MatrixEvent[]; end?: string }> {
+        const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/messages`, {
+            params: { user_id: userId, dir: 'b', limit, ...(from ? { from } : {}) },
+        });
+        return { events: (response.data?.chunk ?? []) as MatrixEvent[], end: typeof response.data?.end === 'string' ? response.data.end : undefined };
+    }
+
+    /**
+     * Redacts an event this user sent (Matrix keeps the event's place and drops what it said). The same `txnId` for the same event, so a
+     * retry never makes a second redaction. Waits out the homeserver's own "slow down" a few times.
+     */
+    async redactEvent(userId: string, roomId: string, eventId: string, txnId: string, reason?: string): Promise<void> {
+        for (let attempt = 0; ; attempt++) {
+            const response = await this.http.put(
+                `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/redact/${encodeURIComponent(eventId)}/${encodeURIComponent(txnId)}`,
+                reason ? { reason } : {},
+                { params: { user_id: userId }, validateStatus: () => true }
+            );
+            if (response.status === 200) return;
+            if (response.status === 429 && attempt < 5) {
+                await this.waitOut(response.data?.retry_after_ms);
+                continue;
+            }
+            throw new Error(`Matrix redact in ${roomId} failed: ${response.status} ${response.data?.errcode ?? ''}`);
+        }
+    }
+
+    /** Takes the name and the picture off a user's profile (an empty value removes it). Throws when the homeserver refuses. */
+    async clearProfile(userId: string): Promise<void> {
+        await this.http.put(`/_matrix/client/v3/profile/${encodeURIComponent(userId)}/displayname`, { displayname: '' }, { params: { user_id: userId } });
+        await this.http.put(`/_matrix/client/v3/profile/${encodeURIComponent(userId)}/avatar_url`, { avatar_url: '' }, { params: { user_id: userId } });
+    }
+
     /** Sends a message as this user. A retry passes the first try's `txnId`, so Matrix keeps one message, not two. */
     async sendMessage(userId: string, roomId: string, content: Record<string, unknown>, txnId: string = randomUUID()): Promise<string> {
+        return this.sendEvent(userId, roomId, 'm.room.message', content, txnId);
+    }
+
+    /** Sends an event of any type as this user (a message is `m.room.message`). A retry passes the first try's `txnId`. */
+    async sendEvent(userId: string, roomId: string, type: string, content: Record<string, unknown>, txnId: string = randomUUID(), signal?: AbortSignal): Promise<string> {
+        // The last guard before anything a bot says leaves the server (a chat reply, a check's message, a notice, a card's words): no part of a key, token,
+        // password or login code goes out, whatever said it (mock "tell once" 6 Dec, frame 1). The same words are what Matrix pushes to a phone.
+        const before = secretsHiddenCount();
+        const safe = hideSecretsInContent(content);
+        if (secretsHiddenCount() > before) console.warn(`[MatrixAppServiceClient] Hid ${secretsHiddenCount() - before} credential(s) in a message before it was sent`);
         const response = await this.http.put(
-            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(txnId)}`,
-            content,
-            { params: { user_id: userId } }
+            `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/${encodeURIComponent(type)}/${encodeURIComponent(txnId)}`,
+            safe,
+            { params: { user_id: userId }, ...(signal ? { signal } : {}) }
         );
         return response.data?.event_id;
     }
@@ -123,9 +229,10 @@ export class MatrixAppServiceClient {
     }
 
     /** Matrix IDs of everyone joined to a room, read as a bot that is in it. */
-    async getJoinedMembers(userId: string, roomId: string): Promise<string[]> {
+    async getJoinedMembers(userId: string, roomId: string, signal?: AbortSignal): Promise<string[]> {
         const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/joined_members`, {
             params: { user_id: userId },
+            ...(signal ? { signal } : {}),
         });
         return Object.keys(response.data?.joined ?? {});
     }
@@ -143,21 +250,39 @@ export class MatrixAppServiceClient {
         }
     }
 
-    /** The latest messages in a room, oldest first, read as a bot that is in it. */
-    async getRecentMessages(userId: string, roomId: string, limit = 20): Promise<MatrixEvent[]> {
-        const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/messages`, {
-            params: { user_id: userId, dir: 'b', limit },
-        });
-        return ((response.data?.chunk ?? []) as MatrixEvent[]).reverse();
+    /**
+     * The latest messages in a room, oldest first, read as a bot that is in it. `filter`: a Matrix room event filter (e.g. only some types or senders), so `limit` counts only those.
+     * A homeserver may answer a filtered page with an empty `chunk` and an `end` token while more events remain (Matrix client-server API, /messages), so the pages are followed until `limit`
+     * matching messages were found or the history ended. A history that cannot be read to its end within `MESSAGES_PAGE_CAP` pages throws: a caller that reads "none" as "absent" must never be
+     * told so by a read that did not finish (CodeRabbit on the round 9 head).
+     */
+    async getRecentMessages(userId: string, roomId: string, limit = 20, filter?: { types?: string[]; senders?: string[] }): Promise<MatrixEvent[]> {
+        const found: MatrixEvent[] = [];
+        let from: string | undefined;
+        for (let page = 0; page < MESSAGES_PAGE_CAP; page++) {
+            // eslint-disable-next-line no-await-in-loop
+            const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/messages`, {
+                params: { user_id: userId, dir: 'b', limit, ...(from ? { from } : {}), ...(filter ? { filter: JSON.stringify(filter) } : {}) },
+            });
+            found.push(...((response.data?.chunk ?? []) as MatrixEvent[]));
+            if (found.length >= limit) break;
+            const end = response.data?.end;
+            // No `end` token (or one that goes nowhere): the history is over
+            if (typeof end !== 'string' || end === '' || end === from) return found.reverse();
+            from = end;
+            if (page === MESSAGES_PAGE_CAP - 1) throw new Error(`Matrix history of ${roomId} was not read to its end in ${MESSAGES_PAGE_CAP} pages`);
+        }
+        return found.slice(0, limit).reverse();
     }
 
     /** Upload bytes to the homeserver's media repository and return the mxc:// URI. */
-    async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string): Promise<string> {
+    async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string, signal?: AbortSignal): Promise<string> {
         const response = await this.http.post('/_matrix/media/v3/upload', data, {
             params: { user_id: userId, ...(filename ? { filename } : {}) },
             headers: { 'Content-Type': contentType },
             maxBodyLength: 50 * 1024 * 1024,
             timeout: 60000,
+            ...(signal ? { signal } : {}),
         });
         return response.data?.content_uri;
     }

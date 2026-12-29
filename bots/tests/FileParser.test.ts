@@ -43,13 +43,7 @@ vi.mock('pdf-parse', () => {
     };
 });
 
-// Mock mammoth
-vi.mock('mammoth', () => ({
-    extractRawText: vi.fn().mockResolvedValue({
-        value: 'Word document content extracted via mammoth.',
-        messages: [],
-    }),
-}));
+// mammoth is the real library: Word files in these tests are real .docx files built from made-up text (tests/helpers/office.ts)
 
 // Mock xlsx (CJS module — mock exports directly, not wrapped in default)
 // Keep the real xlsx module so tests validate actual parsing behavior.
@@ -68,6 +62,7 @@ vi.mock('dns/promises', () => ({
 
 import { deflateRawSync } from 'zlib';
 import { FileParser } from '../services/FileParser';
+import { makeDocx, oleBytes, para } from './helpers/office';
 
 const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const PPT_MIME = 'application/vnd.ms-powerpoint';
@@ -185,6 +180,21 @@ function mockFetchOnce(data: string | Uint8Array | ArrayBuffer, status = 200) {
     });
 }
 
+/** A body that arrives in the given chunks, with the size the server states (or none). */
+function mockFetchChunks(chunks: Uint8Array[], contentLength?: string) {
+    let at = 0;
+    const reader = {
+        read: async () => (at < chunks.length ? { done: false, value: chunks[at++] } : { done: true, value: undefined as Uint8Array | undefined }),
+        cancel: async () => {},
+    };
+    (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        body: { getReader: () => reader },
+        headers: new Map(contentLength === undefined ? [] : [['content-length', contentLength]]),
+    });
+}
+
 describe('FileParser', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -234,7 +244,7 @@ describe('FileParser', () => {
         it('extracts Word document content via mammoth', async () => {
             const url = 'https://cdn.example.com/report.docx';
 
-            mockFetchOnce('fake docx data');
+            mockFetchOnce(makeDocx(para('Word document content extracted via mammoth.')));
 
             const result = await FileParser.parseFile(
                 url,
@@ -318,9 +328,9 @@ describe('FileParser', () => {
         });
 
         it('returns unknown type for unrecognized mime types', async () => {
-            const url = 'https://cdn.example.com/file.zip';
+            const url = 'https://cdn.example.com/file.rar';
 
-            const result = await FileParser.parseFile(url, 'application/zip');
+            const result = await FileParser.parseFile(url, 'application/vnd.rar');
 
             expect(result.type).toBe('unknown');
             expect(result.url).toBe(url);
@@ -391,12 +401,26 @@ describe('FileParser', () => {
         it('handles .doc files as Word documents', async () => {
             const url = 'https://cdn.example.com/old.doc';
 
-            mockFetchOnce('fake doc data');
+            mockFetchOnce(makeDocx(para('A Word document sent with the old .doc type.')));
 
             const result = await FileParser.parseFile(url, 'application/msword');
 
             expect(result.type).toBe('document');
-            expect(result.text).toContain('Word document');
+            // the sentence itself, not a diagnostic that happens to say "Word document"
+            expect(result.text).toContain('A Word document sent with the old .doc type.');
+            expect(result.outcome).toBeUndefined();
+        });
+
+        it('says a real legacy .doc cannot be read and asks for .docx or PDF', async () => {
+            const url = 'https://cdn.example.com/legacy.doc';
+
+            mockFetchOnce(oleBytes());
+
+            const result = await FileParser.parseFile(url, 'application/msword');
+
+            expect(result.type).toBe('document');
+            expect(result.outcome).toBe('unsupported');
+            expect(result.text).toMatch(/old \.doc format is not supported.*\.docx or PDF/);
         });
 
         it('handles .xls files as spreadsheets', async () => {
@@ -632,6 +656,109 @@ describe('FileParser', () => {
         });
     });
 
+    describe('downloads and Forget (CodeRabbit on #2207)', () => {
+        const enc = (text: string) => new TextEncoder().encode(text);
+
+        it('puts a download together right whether the server states its size, states another one, or none', async () => {
+            for (const stated of ['11', '3', '99', undefined]) {
+                mockFetchChunks([enc('hello '), enc('world')], stated);
+                const result = await FileParser.parseFile('https://cdn.example.com/a.txt', 'text/plain');
+                expect(result.text, String(stated)).toBe('hello world');
+            }
+        });
+
+        it('tells the pool a stated size before the buffer for it exists, and keeps counting at least that while it is held (Sentry on #2209)', async () => {
+            const stated = 8 * 1024 * 1024;
+            mockFetchChunks([enc('hello '), enc('world')], String(stated));
+            const told: number[] = [];
+            const fetchBuffer = (FileParser as unknown as { fetchBuffer: (url: string, max: number, signal: undefined, onBytes: (total: number) => void) => Promise<ArrayBuffer> }).fetchBuffer;
+            // The first body ends short of what was stated: every count along the way is at least the stated size
+            await fetchBuffer.call(FileParser, 'https://cdn.example.com/a.txt', 25 * 1024 * 1024, undefined, (total) => told.push(total));
+            expect(told[0]).toBe(stated);
+            expect(told.slice(0, 3).every((count) => count >= stated)).toBe(true);
+            // ...and putting the short file together counts the buffer it still holds plus the copy
+            expect(told.at(-1)).toBeGreaterThanOrEqual(stated + 11);
+        });
+
+        it('copies what came in before the stated size was passed, so the allocation made for it is let go (CodeRabbit on #2227)', async () => {
+            // 10 bytes stated, 4 + 4 + 4 delivered: the third chunk passes the stated size
+            mockFetchChunks([new Uint8Array(4).fill(1), new Uint8Array(4).fill(2), new Uint8Array(4).fill(3)], '10');
+            const slice = vi.spyOn(Uint8Array.prototype, 'slice');
+            const subarray = vi.spyOn(Uint8Array.prototype, 'subarray');
+            try {
+                const fetchBuffer = (FileParser as unknown as { fetchBuffer: (url: string, max: number, signal: undefined, onBytes: (total: number) => void) => Promise<ArrayBuffer> }).fetchBuffer;
+                const bytes = await fetchBuffer.call(FileParser, 'https://cdn.example.com/a.bin', 25 * 1024 * 1024, undefined, () => undefined);
+                expect(Array.from(new Uint8Array(bytes))).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3]);
+                // A copy of the 8 bytes held so far, not a view that keeps all 10 bytes of the allocation alive next to the chunks
+                expect(slice).toHaveBeenCalledWith(0, 8);
+                expect(subarray).not.toHaveBeenCalledWith(0, 8);
+            } finally {
+                slice.mockRestore();
+                subarray.mockRestore();
+            }
+        });
+
+        it('a pool that refuses the stated size stops the download before any of it is read', async () => {
+            let reads = 0;
+            let cancelled = false;
+            const reader = {
+                read: async () => (reads++, { done: true, value: undefined as Uint8Array | undefined }),
+                cancel: async () => void (cancelled = true),
+            };
+            (globalThis.fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ok: true, status: 200, body: { getReader: () => reader }, headers: new Map([['content-length', String(20 * 1024 * 1024)]]) });
+            const fetchBuffer = (FileParser as unknown as { fetchBuffer: (url: string, max: number, signal: undefined, onBytes: (total: number) => void) => Promise<ArrayBuffer> }).fetchBuffer;
+            await expect(
+                fetchBuffer.call(FileParser, 'https://cdn.example.com/a.bin', 25 * 1024 * 1024, undefined, () => {
+                    throw new Error('busy');
+                })
+            ).rejects.toThrow('busy');
+            expect(reads).toBe(0);
+            expect(cancelled).toBe(true);
+        });
+
+        it('a text file whose read is ended by Forget while its address is being checked never starts the download, and says it was cancelled', async () => {
+            const controller = new AbortController();
+            const spy = vi.spyOn(FileParser, 'validateUrl').mockImplementation(async () => controller.abort());
+            try {
+                const result = await FileParser.parseFile('https://cdn.example.com/notes.txt', 'text/plain', 50_000, { signal: controller.signal });
+                expect(globalThis.fetch).not.toHaveBeenCalled();
+                expect(result.outcome).toBe('cancelled');
+                expect(result.text).toMatch(/cancelled/);
+            } finally {
+                spy.mockRestore();
+            }
+        });
+
+        it('a web page whose read is ended by Forget is cancelled the same way, not a failed fetch', async () => {
+            const controller = new AbortController();
+            const spy = vi.spyOn(FileParser, 'validateUrl').mockImplementation(async () => controller.abort());
+            try {
+                const result = await FileParser.parseFile('https://cdn.example.com/page', 'text/html', 50_000, { signal: controller.signal });
+                expect(globalThis.fetch).not.toHaveBeenCalled();
+                expect(result.outcome).toBe('cancelled');
+            } finally {
+                spy.mockRestore();
+            }
+        });
+
+        it('a document whose read is ended by Forget while its address is checked inside the download never starts it', async () => {
+            const controller = new AbortController();
+            let calls = 0;
+            // the first check (before the ticket) passes; the second (inside the download) is when Forget comes
+            const spy = vi.spyOn(FileParser, 'validateUrl').mockImplementation(async () => {
+                calls += 1;
+                if (calls >= 2) controller.abort();
+            });
+            try {
+                const result = await FileParser.parseFile('https://cdn.example.com/a.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 50_000, { signal: controller.signal });
+                expect(globalThis.fetch).not.toHaveBeenCalled();
+                expect(result.outcome).toBe('cancelled');
+            } finally {
+                spy.mockRestore();
+            }
+        });
+    });
+
     describe('getExtension', () => {
         it('extracts extension from URL path', () => {
             expect(FileParser.getExtension('https://example.com/file.ts')).toBe('ts');
@@ -732,5 +859,16 @@ describe('FileParser.validateUrl when DNS does not answer', () => {
       const missing = await FileParser.validateUrl('https://uploader.test/upload-file/f1').catch((error: unknown) => error);
       expect((missing as Error).message).toMatch(/private\/internal/);
       expect(await classify(missing)).toEqual({ ok: false, reason: 'gone' });
+   });
+
+   it('says two refused lookups (EREFUSED) are not answered just now, never a private address', async () => {
+      const { readReceiptFile } = await import('../server/UploadReceipts');
+      const claims = { fid: 'f1', sha256: '0'.repeat(64), size: 3 } as Parameters<typeof readReceiptFile>[0];
+      const fail = (code: string) => Object.assign(new Error(`query ${code} uploader.test`), { code });
+      mockResolve4.mockRejectedValueOnce(fail('EREFUSED'));
+      mockResolve6.mockRejectedValueOnce(fail('EREFUSED'));
+      const refused = await FileParser.validateUrl('https://uploader.test/upload-file/f1').catch((error: unknown) => error);
+      expect((refused as Error).message).toMatch(/not answered/);
+      expect(await readReceiptFile(claims, 'https://uploader.test', 100, async () => Promise.reject(refused))).toEqual({ ok: false, reason: 'not-now' });
    });
 });

@@ -17,6 +17,7 @@ import type { AIProvider } from '../AIProvider';
 import type { AIProviderConfig, AIStreamChunk, AIResponse, ToolCall } from '../types';
 import { decryptApiKey } from '../encryption';
 import { fetchFor, providerErrorText, statusFromError } from './ownKeyHttp';
+import { refusalReason } from '../replyProblem';
 import { statedOutputCeiling } from './OpenAIProvider';
 import { linkExternalAbort } from './abortUtils';
 import { tooLongOf, withStepsAsText, type ReplySteps } from '../replySteps';
@@ -103,6 +104,13 @@ interface ClaudeUsage {
 function promptTokensOf(usage: ClaudeUsage | undefined): number | undefined {
     if (!usage || typeof usage.input_tokens !== 'number') return undefined;
     return usage.input_tokens + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
+}
+
+/** How much of the tool arguments Claude is writing has not been handed on yet. */
+function textPending(blocks: Map<number, { json: string }>): string {
+    let text = '';
+    for (const block of blocks.values()) text += block.json;
+    return text;
 }
 
 /** Cache reads and writes of a reply: both are inside promptTokens (Claude reports them next to `input_tokens`, not in it). */
@@ -441,12 +449,19 @@ export class AnthropicProvider implements AIProvider {
                             const cache = cacheTokensOf(event.message?.usage);
                             cacheReadTokens = cache.read ?? cacheReadTokens;
                             cacheWriteTokens = cache.write ?? cacheWriteTokens;
+                            if (prompt !== undefined) config.onUsageSoFar?.({ promptTokens, cachedPromptTokens: cacheReadTokens, cacheWriteTokens });
                             break;
                         }
                         case 'content_block_start': {
                             const block: ClaudeContentBlock | undefined = event.content_block;
                             if (block?.type === 'tool_use') {
                                 toolBlocks.set(event.index, { id: block.id || '', name: block.name || '', json: '' });
+                                // The call has begun though its arguments are not written yet (a whole page can take a minute): say
+                                // so now, so the steps line starts at once. The complete call comes at the block's stop.
+                                if (block.id && block.name) {
+                                    const began: ToolCall = { id: block.id, name: originalNames.get(block.name) ?? block.name, arguments: '', began: true };
+                                    yield { content: '', done: false, toolCalls: [began] };
+                                }
                             }
                             break;
                         }
@@ -459,6 +474,7 @@ export class AnthropicProvider implements AIProvider {
                             } else if (delta?.type === 'input_json_delta') {
                                 const block = toolBlocks.get(event.index);
                                 if (block) block.json += delta.partial_json || '';
+                                config.onUsageSoFar?.({ pendingText: textPending(toolBlocks) });
                             }
                             break;
                         }
@@ -466,6 +482,8 @@ export class AnthropicProvider implements AIProvider {
                             const block = toolBlocks.get(event.index);
                             if (block) {
                                 toolBlocks.delete(event.index);
+                                // Handed on now, so no longer pending
+                                config.onUsageSoFar?.({ pendingText: textPending(toolBlocks) });
                                 const call: ToolCall = { id: block.id, name: originalNames.get(block.name) ?? block.name, arguments: block.json || '{}' };
                                 yield { content: '', done: false, toolCalls: [call] };
                             }
@@ -529,7 +547,7 @@ export class AnthropicProvider implements AIProvider {
                     error: !externallyCancelled,
                     ...(externallyCancelled ? { cancelled: true } : {}),
                     errorStatus: statusFromError(error),
-                    ...(externallyCancelled ? {} : { ...tooLongOf(error?.message), errorText: providerErrorText(error) }),
+                    ...(externallyCancelled ? {} : { ...tooLongOf(error?.message), errorText: providerErrorText(error), refusal: refusalReason(error?.message) }),
                 },
             };
         } finally {

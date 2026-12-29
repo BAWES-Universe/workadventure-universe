@@ -3,6 +3,7 @@
  */
 
 import { BotClient } from '../client/BotClient';
+import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
@@ -11,17 +12,22 @@ import type { AIService, InterruptionAction } from '../ai/AIService';
 import type { AIEmotionData, AIStreamChunk, ReplyLimitReached } from '../ai/types';
 import { withNearbySteps } from './NearbySteps';
 import type { AdminApiService } from '../server/AdminApiService';
+import type { ToolCallsSettingStore } from '../server/ToolCallsSettingStore';
 import type { ConversationStorage } from '../memory/ConversationStorage';
-import type { ConversationMemory } from '../memory/ConversationMemory';
+import { ConversationMemory } from '../memory/ConversationMemory';
 import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
 import type { ResponseProcessor, ProcessedResponse } from '../ai/ResponseProcessor';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd } from '../ai/EmotionParser';
+import { universeArtifactIdOf } from '../ai/ArtifactReferences';
+import { artifactsEnabled } from '../ai/ArtifactTools';
 import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { BotBusyError } from '../utils/summonErrors';
 import type { ParsedFile } from '../services/FileParser';
 import type { ArtifactCall } from '../server/AdminApiService';
+import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { fileNote, keptTextOf, kindOf, withFileNotes, type ChatUpload, type SentMedia } from '../services/ChatFiles';
 import { chatFileKeeper, sentMediaJob, type FileJob } from '../services/ChatFileKeeper';
+import { isZipType, zipReadingOn } from '../services/filereading/limits';
 
 /** What a bot says when someone keeps writing while it is still answering (#1159): fixed, so it never calls the AI. */
 export const BUSY_LINE = "I'll answer your messages once I've finished this one.";
@@ -100,6 +106,8 @@ export interface QueuedMessage {
     classification?: string;
     /** Who heard the line when it came (#1993): what its answer's analysis finds is heard by them, however long it waited */
     heard?: ReadonlyArray<Heard | undefined>;
+    /** The person's turn the line arrived in (ConversationMemory.turnOf): its answer is made and remembered as theirs */
+    inTurn?: <T>(work: () => T) => T;
 }
 
 export interface BehaviorConfig {
@@ -119,11 +127,35 @@ const FACING_DIRECTION: Record<BotFacing, PositionMessage_Direction> = {
     up: PositionMessage_Direction.UP,
 };
 
+/** The same stream, each step of it taken inside the turn. */
+async function* eachInTurn<T>(source: AsyncGenerator<T>, inTurn: <R>(work: () => R) => R): AsyncGenerator<T> {
+    try {
+        for (;;) {
+            const step = await inTurn(() => source.next());
+            if (step.done) return;
+            yield step.value;
+        }
+    } finally {
+        await inTurn(() => source.return(undefined));
+    }
+}
+
+/** How many bots' last "Show app use" value one server keeps. */
+const MAX_TOOL_CALLS_SETTINGS = 500;
+
 export abstract class BaseBehavior {
     protected bot: BotClient | null = null;
     protected config: BehaviorConfig;
     protected aiService: AIService | null = null;
     protected adminApiService: AdminApiService | null = null;
+    /** The last "Show app use" value Orbit gave for each bot, for a reply whose read of it fails (game #2173). */
+    private toolCallsSettings = new Map<string, boolean>();
+    /** Where an explicit off is kept across a restart of this server (game #2173), shared by every bot: set once at start. */
+    private static toolCallsStore: ToolCallsSettingStore | undefined;
+
+    static setToolCallsSettingStore(store: ToolCallsSettingStore | undefined): void {
+        BaseBehavior.toolCallsStore = store;
+    }
     protected conversationStorage: ConversationStorage | null = null;
     protected responseProcessor: ResponseProcessor | null = null;
     protected metricsCollector: BotMetricsCollector | null = null;
@@ -204,6 +236,13 @@ export abstract class BaseBehavior {
         const identifier = this.userIdToUuid.get(userId) ?? null;
         return { signedIn: !!identifier && this.userIdToIsLogged.get(userId) === true, identifier };
     }
+
+    /** The languages a person in this bubble writes to the bot in: what their voice notes are expected in. */
+    typedLanguagesOf(playerId: number): string[] {
+        const botId = this.bot?.getBotId?.();
+        return typedLanguages((botId && this.conversationMemory?.getMemory?.(botId, playerId)?.conversationHistory) || []);
+    }
+
     /**
      * Who a player is, as Orbit counts people against the Universe AI allowance (#1669): their id as the game gave it and whether
      * they are a guest. Null while the id isn't known (there is nobody to count).
@@ -250,6 +289,10 @@ export abstract class BaseBehavior {
     protected leadingTarget: { type: 'person' | 'area'; name: string; position: PositionInterface } | null = null;
     protected leadingStartPosition: PositionInterface | null = null; // Position where leading started
     protected leadingSpaceName: string | null = null; // Space name that was active during leading (for goodbye message)
+    /** Whether this trip's arrival message has been started (it is said once per trip, however many ticks the Brick stands at the target) */
+    private arrivalClaimed = false;
+    /** Counts trips: a goodbye still being made when a new trip starts must not end that new trip when it finishes */
+    protected tripCount = 0;
     protected isSendingGoodbye = false; // Track if we're currently sending goodbye message (prevent returnToAssignedSpace)
     protected justCompletedLeading: { targetPersonId: number | null; followerUuid: string | null } | null = null; // Track when we just completed leading to trigger special greeting
     // Track players who already received a leading-completion greeting (from onSpaceJoined).
@@ -331,6 +374,47 @@ export abstract class BaseBehavior {
      */
     setConversationMemory(memory: ConversationMemory): void {
         this.conversationMemory = memory;
+    }
+
+    /** Runs work as this person's turn (ConversationMemory.turnOf). Undefined when there is no memory to hold it to. */
+    turnOf(playerId: number): (<T>(work: () => T) => T) | undefined {
+        const botId = this.bot?.getBotId?.();
+        return botId ? this.conversationMemory?.turnOf?.(botId, playerId) : undefined;
+    }
+
+    /**
+     * The same, for work that has to be taken in hand before its first wait (a greeting, a goodbye, an arrival): what it
+     * records once the connection has ended goes into the memory it began with. Runs it as it is where there is none.
+     */
+    protected heldTurn(playerId: number): <T>(work: () => T) => T {
+        return this.turnOf(playerId) ?? (<T>(work: () => T) => work());
+    }
+
+    /**
+     * Where what a reply says about a person is recorded: the memory its turn began with. The connection may have ended
+     * while the reply was made, and the behaviour's own is a new, empty one from then on.
+     */
+    protected memoryFor(botId: string, playerId: number): ConversationMemory | null {
+        return ConversationMemory.ofTurn(botId, playerId) ?? this.conversationMemory;
+    }
+
+    /**
+     * The connection ended (BotClient.leaveMemory): the numbers it alone held are let go, what waited its turn is dropped,
+     * and nothing more of this behaviour's goes into the shared memory.
+     */
+    leaveMemory(numbers: number[]): void {
+        for (const state of this.activeConversations?.values() ?? []) {
+            state.messageQueue = [];
+            state.pendingAnswers = [];
+        }
+        this.releaseNumbers(numbers);
+        this.setConversationMemory(new ConversationMemory());
+    }
+
+    /** These people are gone: what each said is kept as theirs, and nothing stays under their number. */
+    releaseNumbers(numbers: number[]): void {
+        const botId = this.bot?.getBotId();
+        if (botId) for (const playerId of numbers) this.conversationMemory?.release?.(botId, playerId);
     }
     
     /**
@@ -1070,6 +1154,8 @@ export abstract class BaseBehavior {
         }
         
         this.isLeading = true;
+        this.tripCount++;
+        this.arrivalClaimed = false;
         this.leadingPersonUuid = personUuid;
         this.leadingTarget = target;
         
@@ -1108,6 +1194,22 @@ export abstract class BaseBehavior {
      * @param targetPersonId Optional: ID of the person we led to (for special greeting)
      * @param followerUuid Optional: UUID of the person who was following (for special greeting)
      */
+    /**
+     * True the first time it is asked on a trip, false after. The Brick's update runs every tick and the arrival message is a slow model
+     * reply, so without this each tick at the target started another goodbye (20 to 50 in a minute in Khalid's chats).
+     */
+    protected finishTrip(trip: number): void {
+        if (trip !== this.tripCount) return;
+        this.endLeading();
+        this.returnAfterLeading();
+    }
+
+    protected claimArrival(): boolean {
+        if (this.arrivalClaimed) return false;
+        this.arrivalClaimed = true;
+        return true;
+    }
+
     endLeading(targetPersonId?: number, followerUuid?: string): void {
         if (!this.bot) return;
 
@@ -1632,13 +1734,16 @@ export abstract class BaseBehavior {
         playerId: number,
         abortSignal?: AbortSignal
     ): AsyncGenerator<AIStreamChunk> {
-        return withNearbySteps(stream, {
+        const steps = withNearbySteps(stream, {
             shouldShow: () => this.shouldShowToolCalls(botId),
             send: (responseId, text, isFinal, field) =>
                 this.bot?.sendStreamMessage(spaceName, responseId, '', isFinal, text, false, undefined, false, JSON.stringify(field)),
             newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
             aborted: () => abortSignal?.aborted === true,
         });
+        // Every step of the reply is the person's turn: whatever the AI keeps while making it is kept for them
+        const inTurn = this.conversationMemory?.turnOf?.(botId, playerId);
+        return inTurn ? eachInTurn(steps, inTurn) : steps;
     }
 
     /**
@@ -1648,16 +1753,62 @@ export abstract class BaseBehavior {
         this.config = { ...this.config, ...config };
     }
 
-    /** Read only when tools are used, so Orbit edits apply without idle work or polling. */
+    /**
+     * "Show app use": on unless its owner turned it off. A bot that never had the setting shows it (it starts on). Read only when
+     * tools are used, so Orbit edits apply without idle work or polling.
+     *
+     * Only an answer from Orbit can turn it off. A read that is slow, fails or gets no answer (game #2173) says nothing about the
+     * switch, so the last value Orbit gave for this bot stands in (an explicit off stays off through an outage), and a bot never
+     * read before shows it: a reply must not lose its line for a settings hiccup, and the hiccup is logged.
+     */
     protected async shouldShowToolCalls(botId: string): Promise<boolean> {
-        if (!this.adminApiService) return this.config.showToolCalls === true;
+        if (!this.adminApiService) return this.config.showToolCalls !== false;
+        let why = 'Orbit gave no answer';
         try {
-            const botConfig = await this.adminApiService.getBotConfiguration(botId, 2000);
-            return botConfig?.behaviorConfig?.showToolCalls === true;
-        } catch {
-            // A settings outage must not interrupt the reply or expose tool details.
-            return false;
+            const botConfig = await this.readToolCallsSetting(botId);
+            if (botConfig) {
+                const show = botConfig.behaviorConfig?.showToolCalls !== false;
+                this.rememberToolCallsSetting(botId, show);
+                return show;
+            }
+        } catch (error) {
+            why = error instanceof Error ? error.message : String(error);
         }
+        // A server that was just restarted has no value in memory: an explicit off it was told before is in the shared store
+        let known = this.lastToolCallsSettings().get(botId);
+        let from = 'the last known value';
+        if (known === undefined && (await BaseBehavior.toolCallsStore?.wasOff(botId)) === true) {
+            known = false;
+            from = 'the stored value from before a restart';
+        }
+        console.warn(`[BaseBehavior] Could not read "Show app use" for bot ${botId} (${why}); using ${known === undefined ? 'on, the default' : `${from}, ${known ? 'on' : 'off'}`}`);
+        return known ?? true;
+    }
+
+    /**
+     * One read of the bot's settings for the "Show app use" switch, bounded to 2 seconds, asked of Orbit itself (not the live bot's copy or a
+     * cache, which lag an owner's edit). Bricks are asked for by name: Orbit answers a Brick's id with a 404 without it, which read as "no answer"
+     * for every Brick, in direct messages and in nearby chat when one visits or lives in a room (game #2173). A bot in a room is answered the same.
+     */
+    protected readToolCallsSetting(botId: string): Promise<{ behaviorConfig?: { showToolCalls?: boolean } | null } | null> {
+        return this.adminApiService!.getBotConfiguration(botId, 2000, { bricks: true });
+    }
+
+    /** The values kept so far. A behavior made without its field initializers (a test double, a prototype) gets its list on first use. */
+    private lastToolCallsSettings(): Map<string, boolean> {
+        return (this.toolCallsSettings ??= new Map());
+    }
+
+    /** A value Orbit gave for the bot's "Show app use": what stands in for it when a later read fails (game #2173). */
+    protected rememberToolCallsSetting(botId: string, show: boolean): void {
+        const settings = this.lastToolCallsSettings();
+        // Most recent last, so the oldest goes first when the list is full
+        settings.delete(botId);
+        settings.set(botId, show);
+        if (settings.size > MAX_TOOL_CALLS_SETTINGS) settings.delete(settings.keys().next().value!);
+        // Told to the shared store at every answer, never held up for. Not once per value: another bot server may have changed the store since
+        // (it saw the switch turned on and cleared it), and this one's answer is the newer word on it
+        void BaseBehavior.toolCallsStore?.remember(botId, show).catch(() => undefined);
     }
 
     /**
@@ -1733,7 +1884,12 @@ export abstract class BaseBehavior {
         homeRoomUrl?: string;
         /** Who is in that room right now, so the retry sees the same people. */
         peopleInRoom?: string[] | null;
-    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string }> {
+        /**
+         * A reply's cards stand aside while its answer checks run. Given for a direct message: it is asked for each replacement attempt's
+         * answer (an attempt may make cards of its own), and `restore` puts them back into what the checks gave. Without it the checks see the text as it is.
+         */
+        shieldReplacement?: (replacement: string) => { text: string; restore: (checked: string) => string };
+    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean }> {
         const {
             botId,
             playerId,
@@ -1768,6 +1924,12 @@ export abstract class BaseBehavior {
         // If high repetition detected (score >= 0.85), block and regenerate (up to 3 attempts)
         // Lower threshold catches near-duplicates like "*snorts* response" vs "*grunts* response"
         let regenerationAttempts = 0;
+        // GitHub's card from the retries' own tool runs: the latest retry whose tools ran decides (one with no refusal leaves none); within a
+        // retry, a refusal's card stays through its later rounds. Tools never run again for it
+        let githubAccess: GitHubAccessCard | undefined;
+        let toolsRan = false;
+        // A retry's own tool rounds read a file review's notes: the reply that is sent is made from them, so it is checked again right before it goes (the first try's flag does not cover it)
+        let usedReviewNotes = false;
         const maxRegenerationAttempts = 3;
         const repetitionThreshold = 0.85; // Block at 85% similarity, not just exact duplicates
         let currentRepetitionScore = initialProcessed.metrics.repetitionScore;
@@ -1795,6 +1957,8 @@ export abstract class BaseBehavior {
                 let emotionBlockStarted = false;
                 // Deferred '[' that may be the start of [EMOTION_UPDATE] across chunk boundaries
                 let pendingPrefix = '';
+                // This retry's own GitHub card, kept through its later tool rounds
+                let attemptCard: GitHubAccessCard | undefined;
                 for await (const chunk of this.withToolSteps(this.aiService.generateBotResponseStream(
                     botId,
                     playerId,
@@ -1813,6 +1977,25 @@ export abstract class BaseBehavior {
                     params.peopleInRoom,
                     true
                 ), spaceName, botId, playerId, abortSignal)) {
+                    if (chunk.usedReviewNotes) {
+                        usedReviewNotes = true;
+                        continue;
+                    }
+                    if (chunk.githubAccess) {
+                        // A tool in this retry was refused by GitHub: the newest card wins (the reply sends it once)
+                        attemptCard = chunk.githubAccess;
+                        githubAccess = attemptCard;
+                        toolsRan = true;
+                        continue;
+                    }
+                    if (chunk.gitHubRan) {
+                        // A round of this retry asked GitHub and ran: what it found replaces an earlier retry's card (or the first reply's); this
+                        // retry's own refusal stays through its later rounds. A reset only asks for tools (the step limit may drop them), and a
+                        // round of other tools says nothing about GitHub, so neither changes the card
+                        githubAccess = attemptCard;
+                        toolsRan = true;
+                        continue;
+                    }
                     if (chunk.reset) {
                         if (abortSignal?.aborted) break;
                         // Tool calls overrode the streamed ack — finalize the current
@@ -1888,21 +2071,22 @@ export abstract class BaseBehavior {
 
                 // Update emotions from regenerated response
                 if (regeneratedParsed.emotions && this.conversationMemory) {
-                    this.conversationMemory.updateEmotionsFromAI(botId, playerId, regeneratedParsed.emotions);
+                    this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, regeneratedParsed.emotions);
                 }
 
                 // Process the regenerated response
                 if (regeneratedParsed.cleanedResponse.trim() && this.responseProcessor) {
+                    const shielded = params.shieldReplacement?.(regeneratedParsed.cleanedResponse);
                     // Use the same responseTime and tokenUsage from the original response
                     const reprocessed = this.responseProcessor.processResponse(
                         botId,
                         playerId,
-                        regeneratedParsed.cleanedResponse,
+                        shielded ? shielded.text : regeneratedParsed.cleanedResponse,
                         chatInstructions,
                         responseTime, // Use original response time
                         tokenUsage    // Use original token usage
                     );
-                    processedMessage = reprocessed.cleaned;
+                    processedMessage = shielded ? shielded.restore(reprocessed.cleaned) : reprocessed.cleaned;
                     currentRepetitionScore = reprocessed.metrics.repetitionScore;
                     currentMessage = regeneratedParsed.cleanedResponse;
                     processed = reprocessed; // Update processed for next iteration check
@@ -1962,7 +2146,7 @@ export abstract class BaseBehavior {
             }
         }
 
-        return { processed, processedMessage, responseId };
+        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}) };
     }
 
     /**
@@ -2038,6 +2222,9 @@ export abstract class BaseBehavior {
             convState.pendingUpdateMessage = undefined;
         }
 
+        // The connection that heard this line has ended: no reply could reach them
+        if (ConversationMemory.turnIsOver()) return 'cancelled';
+
         this.startGeneration(senderId, spaceName, originalMessage);
         const started = this.activeConversations.get(senderId);
         if (started) started.heardAt = heardAt;
@@ -2108,6 +2295,8 @@ export abstract class BaseBehavior {
         // leave the message queued instead of dropping it.
         if (state.isGenerating) return;
 
+        // A line whose number was let go while it waited is answered to nobody: the number may be somebody else's now
+        state.messageQueue = state.messageQueue.filter((waiting) => !waiting.inTurn?.(() => ConversationMemory.turnIsOver()));
         const first = state.messageQueue.shift();
         if (!first) return;
         // One answer for the words that waited together (#1159). A message with a file is answered on its own, as before.
@@ -2129,19 +2318,24 @@ export abstract class BaseBehavior {
 
         const botId = this.bot?.getBotId() || '';
         this.bot?.startTyping(state.spaceName);
-        void this.safeGenerateResponse(
-            state.spaceName,
-            senderId,
-            queued.originalMessage,
-            queued.message,
-            botId,
-            (signal, images) => this.generateAIResponseStream(state.spaceName, senderId, queued.message, botId, signal, images),
-            queued.url,
-            queued.mediaType,
-            queued.mimeType,
-            queued.galleryUrls,
-            queued.timestamp,
-            queued.heard ?? [undefined]
+        const inTurn = queued.inTurn ?? (<T>(work: () => T) => work());
+        void ConversationMemory.outsideTurns(() =>
+            inTurn(() =>
+                this.safeGenerateResponse(
+                    state.spaceName,
+                    senderId,
+                    queued.originalMessage,
+                    queued.message,
+                    botId,
+                    (signal, images) => this.generateAIResponseStream(state.spaceName, senderId, queued.message, botId, signal, images),
+                    queued.url,
+                    queued.mediaType,
+                    queued.mimeType,
+                    queued.galleryUrls,
+                    queued.timestamp,
+                    queued.heard ?? [undefined]
+                )
+            )
         );
     }
 
@@ -2180,9 +2374,13 @@ export abstract class BaseBehavior {
         try {
             result = await this.classifyInterruption(currentTask, originalMessage, senderId);
         } catch {
+            if (ConversationMemory.turnIsOver()) return 'cancelled';
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
             return 'queued';
         }
+
+        // The connection that heard this line may have ended while it was weighed: nothing of it waits or is answered
+        if (ConversationMemory.turnIsOver()) return 'cancelled';
 
         // Guard against the generation advancing during the classifyInterruption await
         const currentState = this.activeConversations.get(senderId);
@@ -2286,7 +2484,7 @@ export abstract class BaseBehavior {
             return;
         }
 
-        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard });
+        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, inTurn: this.turnOf(senderId) });
     }
 
     /**
@@ -2454,15 +2652,18 @@ export abstract class BaseBehavior {
         const keep = () => {
             const admin = this.adminApiService;
             if (!where.call || !admin || files.length === 0) return;
-            // The line as it is in the history now: the ids go into its notes as Orbit gives them
-            const entry = this.conversationMemory?.lastPersonLine?.(where.botId, where.playerId);
+            // The line as it is in the history now, in the memory it was written to (the connection may have ended since):
+            // the ids go into its notes as Orbit gives them
+            const memory = ConversationMemory.ofTurn(where.botId, where.playerId) ?? this.conversationMemory;
+            const nameNote = memory?.fileNoteNamer?.(where.botId, where.playerId);
             const maxTextChars = this.aiService?.botLimitsFor(where.botId).fileTextChars ?? 0;
             const readChars = this.aiService?.readCharsFor(where.botId) ?? 0;
             const jobs: FileJob[] = files.map((file) => {
                 // A file with text to keep: one FileParser read as text, or a document it could not read this time
                 const textual = file.parsed ? file.parsed.type === 'text' || file.parsed.type === 'document' : file.kind === 'document';
                 // All of it was read for the reply; or only part, so the whole file is read again afterwards
-                const readAgain = textual && !!file.parsed?.truncated && maxTextChars > readChars;
+                // A read the file reader was too busy to do for the reply is also made again afterwards, where the keeper's own retries apply
+                const readAgain = textual && maxTextChars > 0 && (file.parsed?.outcome === 'busy' || (!!file.parsed?.truncated && maxTextChars > readChars));
                 return {
                     call: where.call!,
                     personRef: where.personRef,
@@ -2472,11 +2673,7 @@ export abstract class BaseBehavior {
                     maxTextChars,
                     ...(where.others?.length ? { others: where.others } : {}),
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
-                    onRef: (ref) => {
-                        if (entry?.message.includes(file.note)) {
-                            entry.message = entry.message.replace(file.note, () => fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds }));
-                        }
-                    },
+                    onRef: (ref) => nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds })),
                 };
             });
             void chatFileKeeper.keepAll(admin, jobs);
@@ -2556,9 +2753,20 @@ export abstract class BaseBehavior {
         /** How much of each file is read, for a caller with no bot (the Brick for guests). */
         readCharsOverride?: number
     ): Promise<string> {
-        const allUrls = [...new Set([url, ...(galleryUrls || [])])];
+        const linked = [...new Set([url, ...(galleryUrls || [])])];
+        // A Universe share address (`<Orbit>/a/<id>`) is an artifact, not a page to fetch: its page is only a frame around it,
+        // so reading it gave the bot a title and nothing inside (10 Dec). The bot is told to read it with read_artifact, where
+        // Orbit still decides what it may see. Only where artifacts are on; read_artifact is not offered in every turn (a visitor's,
+        // a guest's), so the line says what to do without it too.
+        const orbitUrls = artifactsEnabled() && this.adminApiService?.isConfigured?.() ? this.adminApiService.orbitUrls?.() : undefined;
+        const artifactLinks = linked.map((link) => universeArtifactIdOf(link, orbitUrls)).filter((id): id is string => !!id);
+        const allUrls = linked.filter((link) => !universeArtifactIdOf(link, orbitUrls));
         const readChars = readCharsOverride ?? this.aiService?.readCharsFor(botId ?? this.bot?.getBotId());
         let augmentedMessage = message;
+        for (const id of new Set(artifactLinks)) {
+            augmentedMessage = `${augmentedMessage}\n[User shared a Universe artifact (id ${id}). Its link page is only a frame, so it was not read as a web page: if you can use read_artifact, read it with that; if not, say you can't open it here.]`;
+        }
+        if (allUrls.length === 0) return augmentedMessage;
 
         // Hoist dynamic import and load all files in parallel
         const { FileParser } = await import('../services/FileParser');
@@ -2570,7 +2778,13 @@ export abstract class BaseBehavior {
             if (!fileMime) {
                 fileMime = (await FileParser.sniffContentType(fileUrl)) || mimeType || 'application/octet-stream';
             }
-            return FileParser.parseFile(fileUrl, fileMime, readChars);
+            // The ZIP sizes come with the bot's credentials, which its reply asks for only after the files are read: asked for first
+            if (isZipType(fileMime) && zipReadingOn() && (await this.aiService?.loadZipSizeLimits?.(botId ?? this.bot?.getBotId())) === false) {
+                // Not opened under sizes that may not be Orbit's; only the model is told
+                return { url: fileUrl, mimeType: fileMime, type: 'document' as const, summary: 'ZIP file not read: it could not be read just now', outcome: 'cancelled' as const };
+            }
+            // A reply someone is waiting for: it goes before the files being kept for later, and each bot holds only so many reads at once
+            return FileParser.parseFile(fileUrl, fileMime, readChars, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive' });
         }));
 
         // Sanitize extracted text to neutralize embedded boundary markers

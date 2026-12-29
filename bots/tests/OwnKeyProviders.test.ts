@@ -145,6 +145,19 @@ describe("OpenAIProvider and keys", () => {
         const chunks = await drain(new OpenAIProvider().generateStream("sys", "hi", hosted()));
         expect(chunks[chunks.length - 1].metadata).toMatchObject({ error: true, errorStatus: 403 });
     });
+
+    it("the reason a call was refused is read from the whole answer, so a long message does not cut off its param and code (CodeRabbit)", async () => {
+        const long = `Unsupported parameter: this model does not accept the field you sent. ${"It is not part of the request this model takes. ".repeat(8)}`;
+        const body = JSON.stringify({ error: { message: long, type: "invalid_request_error", param: "max_tokens", code: "unsupported_parameter" } });
+        expect(body.length).toBeGreaterThan(400);
+        fetchMock.mockResolvedValue({ ok: false, status: 400, text: async () => body });
+        const chunks = await drain(new OpenAIProvider().generateStream("sys", "hi", hosted()));
+        const meta = chunks[chunks.length - 1].metadata;
+        // The text for the log is still cut at 200 characters (so its own JSON would not parse), the fixed-words reason is not
+        expect(meta.errorText.length).toBeLessThanOrEqual(200);
+        expect(meta.refusal).toBe("a request field is refused; param max_tokens; code unsupported_parameter");
+        expect(meta.refusal).not.toContain("part of the request");
+    });
 });
 
 describe("a stream that ends without the [DONE] marker", () => {

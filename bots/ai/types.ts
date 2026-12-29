@@ -4,6 +4,15 @@
 
 import type { ToolStep, ToolStepResult } from './ToolSteps';
 
+/** What a call has used so far, as far as its provider has said. */
+export interface UsageSoFar {
+    promptTokens?: number;
+    cachedPromptTokens?: number;
+    cacheWriteTokens?: number;
+    /** Tool arguments written but not yet handed on as a call. */
+    pendingText?: string;
+}
+
 /**
  * Provider configuration from Admin API
  */
@@ -24,9 +33,10 @@ export interface AIProviderConfig {
     settings?: Record<string, any>;
     /**
      * Set only for a provider that is a person's own key (#374). `addressTyped` means the person typed the address
-     * (their own computer, or their own NIM), so every call to it goes through the address guard.
+     * (their own computer, or their own NIM), so every call to it goes through the address guard. `assignment` is the number of
+     * the Brick's choice of key and model that Orbit served this answer for; the report of how the reply went names it back.
      */
-    ownKey?: { addressTyped: boolean };
+    ownKey?: { addressTyped: boolean; assignment?: number; keyVersion?: string };
     /**
      * Where the part of the system prompt that stays the same from message to message ends, as character offsets into
      * the system prompt, in order. Only the Claude provider reads this (it marks those ends for Claude's cache); every
@@ -35,6 +45,8 @@ export interface AIProviderConfig {
     promptCacheEnds?: number[];
     /** Called with the cache reads and writes of each finished call (only when there were any), so the caller can total a turn. */
     onCacheTokens?: (read: number, write: number) => void;
+    /** Told what a streaming call has used while it runs, by a provider that knows before the end: kept for a call that is stopped. */
+    onUsageSoFar?: (soFar: UsageSoFar) => void;
     /** The bot's limits (Orbit #666), when Orbit served them with the bot's credentials. */
     limits?: BotLimits;
 }
@@ -74,6 +86,9 @@ export interface BotLimits {
     roomChars: number;
     /** Characters of a file's text Orbit keeps ("Text kept from a file"). */
     fileTextChars: number;
+    /** The most a ZIP may unpack to, all of it and one file inside, as set on Orbit's Limits page; absent from an older Orbit. */
+    zipTotalBytes?: number;
+    zipFileBytes?: number;
     /** Orbit keeps files in bot chats: it served their limits, so it has the routes the file tools use. */
     files?: boolean;
 }
@@ -115,6 +130,11 @@ export function readBotLimits(raw: unknown): BotLimits {
             (out as unknown as Record<string, number>)[key] = value;
         }
     }
+    // No value of our own here: an Orbit that does not send one leaves the file reader's in place
+    for (const key of ['zipTotalBytes', 'zipFileBytes'] as const) {
+        const value = given[key];
+        if (typeof value === 'number' && Number.isFinite(value) && value > 0) out[key] = value;
+    }
     // An Orbit that keeps files in bot chats serves their limits; an older one doesn't, and the file tools stay out
     if (typeof given.findResults === 'number') out.files = true;
     return out;
@@ -127,6 +147,12 @@ export interface ToolCall {
     id: string;
     name: string;
     arguments: string; // JSON string
+    /**
+     * Set by a provider that knows a call has begun while its arguments are still being written (Claude's `content_block_start`):
+     * it only names the call so the steps line can start now. It is never run or stored as a call; the complete call that follows
+     * with the same id is. A broken stream therefore never leaves a half-written call behind.
+     */
+    began?: true;
 }
 
 /**
@@ -155,6 +181,19 @@ export interface ReplyLimitReached {
 }
 
 export interface AIStreamChunk {
+    /** A direct message's Reconnect card for the people who manage the bot (#1819): sent once before the reply. */
+    toolSignIn?: import('../mcp/ToolSignInCard').ToolSignInCard;
+    /** Whoever sends that card says how it went: a card that did not get out is shown again at the next reply. */
+    toolSignInDelivery?: import('../mcp/ToolSignInCard').ToolSignInDelivery;
+    /** The turn read a file review's notes (start/finish/read): the reply is only sent where the person is still alone with the Brick. */
+    usedReviewNotes?: boolean;
+    /** A direct message's GitHub card for the Brick's owner (GitHub said no, permission card 7 Dec 2026): sent after the reply. */
+    githubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
+    /**
+     * A reply written again (a retry) ran a round that asked GitHub (callsGitHub): sent once the round ran, after its GitHub card if any.
+     * A round the step limit dropped, or one of other tools only, never sends it, so neither a reset nor another tool clears a card.
+     */
+    gitHubRan?: boolean;
     content: string; // Token content (empty string if done)
     done: boolean; // Whether this is the final chunk
     /** Set on the only chunk of a reply stopped by a reply limit (#1159). */
@@ -188,8 +227,10 @@ export interface AIStreamChunk {
         latency?: number;
         durationSeconds?: number; // For voice AI
         error?: boolean;
-        /** The call was stopped from outside (a stop or a correction) before it said what it used; it cannot be priced and is left out of the reply's cost. */
+        /** The call was stopped from outside (a stop or a correction) before it said what it used; its cost is estimated. */
         cancelled?: boolean;
+        /** Why the provider refused, in fixed words only (refusalReason), read from the WHOLE error before the log line's 200-character cut. */
+        refusal?: string;
         errorStatus?: number; // HTTP status the provider answered with when the call failed (401/403 = the key was rejected)
         truncated?: boolean; // true when the provider hit finish_reason='length' (max_tokens cap)
         /** The provider turned the call down as longer than the model takes (its context window). */

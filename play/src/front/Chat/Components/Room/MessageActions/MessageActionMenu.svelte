@@ -10,6 +10,7 @@
         copyText,
         deleteMessage,
         editMessage,
+        forwardMessage,
         openReactionPicker,
         reactTo,
         replyTo,
@@ -20,6 +21,7 @@
         IconArrowBackUp,
         IconCopy,
         IconDownload,
+        IconArrowForwardUp,
         IconMoodPlus,
         IconPencil,
         IconPin,
@@ -151,9 +153,17 @@
     }
 
     function openPicker() {
+        const menu = root;
         onClose();
-        // Anchored to the message: this menu, and the button that was tapped, go away as the picker opens.
-        openReactionPicker(message, anchor);
+        // The picker opens once this menu is off the page, not before. While it fades out, the menu still holds the
+        // chat scrolled up to make room for itself: the message drops back when it goes, and a picker opened on the
+        // message before that jumps down with it, under the finger that is about to tap an emoji.
+        const openWhenGone = () => {
+            if (menu.isConnected) requestAnimationFrame(openWhenGone);
+            // Anchored to the message, which may have left the page meanwhile (another room was opened).
+            else if (anchor.isConnected) openReactionPicker(message, anchor);
+        };
+        requestAnimationFrame(openWhenGone);
     }
 
     onMount(() => {
@@ -223,6 +233,11 @@
         {#if $actions.reply}
             <button role="menuitem" on:click={() => run(() => replyTo(message))} data-testid="menuReplyButton">
                 <span>{$LL.chat.messageActions.reply()}</span><IconArrowBackUp font-size={18} />
+            </button>
+        {/if}
+        {#if $actions.forward}
+            <button role="menuitem" on:click={() => run(() => forwardMessage(message))} data-testid="menuForwardButton">
+                <span>{$LL.chat.forward.action()}</span><IconArrowForwardUp font-size={18} />
             </button>
         {/if}
         {#if $actions.copyText !== undefined}

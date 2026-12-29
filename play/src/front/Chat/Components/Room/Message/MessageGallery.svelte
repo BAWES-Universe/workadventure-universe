@@ -5,11 +5,17 @@
     import LL from "../../../../../i18n/i18n-svelte";
     import { saveMessageFiles } from "../MessageActions/availableActions";
     import { chatFileOpensInViewer } from "../../../../FileViewer/fileKinds";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import Lightbox from "./Lightbox.svelte";
     import ViewableFileCard from "./ViewableFileCard.svelte";
     import MessageAudioFile from "./MessageAudioFile.svelte";
 
     export let content: Readable<ChatMessageContent>;
+    /**
+     * Keeps the block about one picture wide, however wide the chat is (a chat that keeps one message per file: direct, group and Brick
+     * chats). Left off, as in nearby chat, the block takes the width its bubble has.
+     */
+    export let capped = false;
 
     let showLightbox = false;
     let lightboxIndex = 0;
@@ -127,7 +133,12 @@
             if (u) {
                 if (!seen.has(u)) {
                     seen.add(u);
-                    next.push({ url: u, type: inferMediaType(u), filename: names[nameIdx] ?? getFilename(u) });
+                    next.push({
+                        url: u,
+                        // A file kept by the chat server has an address with no ending: the content says what it is
+                        type: $content.itemTypes?.[nameIdx] ?? inferMediaType(u),
+                        filename: names[nameIdx] ?? getFilename(u),
+                    });
                 }
                 nameIdx++;
             }
@@ -169,9 +180,25 @@
     }
 </script>
 
-<div class="gallery-container">
+<div class="gallery-container" class:gallery-capped={capped}>
     <!-- IMAGE ZONE: images + videos in a grid -->
-    {#if lightboxItems.length === 1}
+    {#if allItems.length === 0}
+        <!-- Nothing to show yet: a chat that fetches its files with the access token has no address until each file is here -->
+        {#if $content.mediaGone}
+            <div class="px-2 py-2 text-sm text-white/60" data-testid="messageGalleryGone">{$LL.chat.file.gone()}</div>
+        {:else if $content.mediaFailed}
+            <div class="px-2 py-2 text-sm text-white/60" data-testid="messageGalleryFailed">
+                {$LL.chat.audioFile.cantLoad()}
+            </div>
+        {:else}
+            <div class="p-1 pb-0">
+                <div
+                    class="w-48 max-w-full h-32 rounded bg-white/10 animate-pulse"
+                    data-testid="messageGalleryLoading"
+                />
+            </div>
+        {/if}
+    {:else if lightboxItems.length === 1}
         <!-- Single image/video: render like MessageImage -->
         <a
             href={getAttachmentOpenUrl(lightboxItems[0].url)}
@@ -230,7 +257,7 @@
                 <img
                     class="w-full object-cover max-h-52 rounded"
                     src={lightboxItems[0].url}
-                    alt={$content.body}
+                    alt={unwrapLinks($content.body)}
                     draggable="false"
                 />
             {/if}
@@ -261,7 +288,12 @@
                             </div>
                         </div>
                     {:else}
-                        <img class="w-full h-40 object-cover" src={item.url} alt={$content.body} draggable="false" />
+                        <img
+                            class="w-full h-40 object-cover"
+                            src={item.url}
+                            alt={unwrapLinks($content.body)}
+                            draggable="false"
+                        />
                     {/if}
                     <div class="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors" />
                 </button>
@@ -300,7 +332,7 @@
                     <img
                         class="w-full h-full object-cover"
                         src={lightboxItems[0].url}
-                        alt={$content.body}
+                        alt={unwrapLinks($content.body)}
                         draggable="false"
                     />
                 {/if}
@@ -329,7 +361,12 @@
                             </div>
                         </div>
                     {:else}
-                        <img class="w-full h-full object-cover" src={item.url} alt={$content.body} draggable="false" />
+                        <img
+                            class="w-full h-full object-cover"
+                            src={item.url}
+                            alt={unwrapLinks($content.body)}
+                            draggable="false"
+                        />
                     {/if}
                     <div class="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors" />
                 </button>
@@ -361,7 +398,12 @@
                             </div>
                         </div>
                     {:else}
-                        <img class="w-full h-32 object-cover" src={item.url} alt={$content.body} draggable="false" />
+                        <img
+                            class="w-full h-32 object-cover"
+                            src={item.url}
+                            alt={unwrapLinks($content.body)}
+                            draggable="false"
+                        />
                     {/if}
                     <div class="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors" />
                     {#if lightboxItems.length > 6 && i === 5}
@@ -433,15 +475,26 @@
         </div>
     {/if}
 
+    <!-- A file of the send that could not be fetched, beside files that could: a line that says so, never silently missing -->
+    {#if allItems.length > 0 && $content.unavailable}
+        <div class="px-2 pb-1 space-y-0.5" data-testid="messageGalleryUnavailable">
+            {#each $content.unavailable as missing, i (i)}
+                <div class="text-sm text-white/60 truncate">
+                    {missing.name}: {missing.gone ? $LL.chat.file.gone() : $LL.chat.audioFile.cantLoad()}
+                </div>
+            {/each}
+        </div>
+    {/if}
+
     <!-- Caption/text below gallery -->
     {#if $content.body && $content.body.trim()}
-        <div class="px-2 py-1 text-sm text-white/90">{$content.body}</div>
+        <div dir="auto" class="px-2 py-1 text-sm text-white/90">{unwrapLinks($content.body)}</div>
     {/if}
 </div>
 
 <Lightbox
     src={currentLightboxItem?.url}
-    alt={$content.body}
+    alt={unwrapLinks($content.body)}
     show={showLightbox}
     thumbnails={lightboxThumbnails}
     currentIndex={lightboxIndex}
@@ -454,3 +507,11 @@
     on:next={() => (lightboxIndex = (lightboxIndex + 1) % lightboxItems.length)}
     on:jump={(e) => (lightboxIndex = e.detail)}
 />
+
+<style>
+    /* The width of one picture in a wide chat (the mock's 420px); on a phone the bubble is narrower and the block fills it. */
+    .gallery-capped {
+        width: 420px;
+        max-width: 100%;
+    }
+</style>

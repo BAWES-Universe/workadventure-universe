@@ -5,6 +5,7 @@
  * allowing bots to fully participate in the game world.
  */
 
+import { StreamHider, hideSecrets, hideSecretsInAsk } from '../server/hideSecretsInChat';
 import WebSocket from 'ws';
 import { activeMatrixConfig, botMatrixId } from '../matrix/MatrixConfig';
 import jwt from 'jsonwebtoken';
@@ -35,9 +36,9 @@ import { movementLogger } from '../utils/MovementLogger';
 import { adminApiService, type BotConfiguration } from '../server/AdminApiService';
 import { CANNOT_CHECK_CHAT_LINE, type BotAccessGate, type BotAccessVerdict } from '../server/BotAccessGate';
 import { FileParser } from '../services/FileParser';
-import type { ChatUpload, SentMedia } from '../services/ChatFiles';
+import { uploaderIdOf, type ChatUpload, type SentMedia } from '../services/ChatFiles';
 import { extractChatLinks } from '../utils/chatLinks';
-import { resolve4, resolve6 } from 'dns/promises';
+import { ourFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from '../services/OurAddresses';
 import * as Sentry from '@sentry/node';
 import { sanitizedError } from '../utils/sanitizedError';
 import { VoiceCalls } from '../voice/VoiceCalls';
@@ -51,6 +52,7 @@ import { OrbitTurnGate, pausedLine } from '../voice/VoiceAllowance';
 import { ListeningBudget } from '../voice/VoiceListening';
 import { sharedNoteHearing } from '../voice/NoteHearingWiring';
 import { tidyTranscript } from '../voice/NoteHearing';
+import { askAgainLine } from '../voice/NoteWords';
 import { pausedAtCapacityEvent } from '../voice/VoiceLoad';
 import { captureServerEvent } from '../ai/PostHogClient';
 import { BotAttention, followUpSeconds } from './BotAttention';
@@ -61,7 +63,7 @@ import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { isGreetingReply } from './GreetingReply';
 import { ReplyReaders } from './ReplyReaders';
-import { isCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
+import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
 // Get the secret key from environment - must match pusher's SECRET_KEY
 const SECRET_KEY = process.env.SECRET_KEY || 'default-secret-key';
@@ -92,6 +94,8 @@ export interface BotConfig {
 
 /** Uploads remembered for matching a sent file with the tool that made it. */
 const MAX_UPLOADED_FROM = 500;
+/** The uploader is reached at one or two addresses (inside the network, from outside): a few is plenty */
+const MAX_UPLOADER_BASES = 4;
 /** How many people's chat addresses a bot keeps at once: more than are ever in a world with it. */
 const MAX_CHAT_IDS = 2000;
 /** The space everyone in the world is in. */
@@ -101,6 +105,8 @@ const CALL_ONLY_SPACE_USER_PREFIX = 'call_';
 
 /** A view wide enough for any map: the whole room. */
 const WHOLE_ROOM_RADIUS = 100_000;
+/** How many streamed replies are read at once at most (a reply that is cut off or replaced never sends its last piece). */
+const MAX_STREAM_HIDERS = 64;
 
 export class BotClient {
     // Static set of all bot user IDs - shared across all bot instances
@@ -120,6 +126,8 @@ export class BotClient {
     private uploadedFrom = new Map<string, string>();
     /** Links to files already kept in storage (a file sent again, #1508): sent as they are, never uploaded again. */
     private storedLinks = new Set<string>();
+    /** The uploader's outside address(es), learned from its own answers to our uploads */
+    private uploaderBases: string[] = [];
     /** Asks Orbit whether someone may chat with this bot, before their words reach the AI. Null: nobody is asked. */
     private accessGate: BotAccessGate | null = null;
     /** When each person was told that the bot's owner limits who can chat with it: once per visit (see mayChat). */
@@ -205,6 +213,18 @@ export class BotClient {
     public onCallJoined?: (spaceName: string) => void;
     /** The caller's own space user id in each call space this client is in (#2004). */
     private callerIds: Map<string, string> = new Map();
+    // A call comes from any room, and player numbers are each room's own: a caller from another one gets a number of their
+    // own here, far above any the game gives, so memory never takes them for whoever holds theirs in the bot's room
+    private static lastCallerNumber = 1_500_000_000;
+    private readonly callerNumbers: Map<string, number> = new Map(); // space user id -> number
+    // Which of a bot's connections hold each number now ("botId_number"), and the numbers this one holds
+    private static readonly numberHolders: Map<string, Set<BotClient>> = new Map();
+    private readonly heldNumbers: Set<number> = new Set();
+    // The connection has ended: work still under way may ask for a number, but nothing would let go of one it held
+    private ended = false;
+    // Behaviours a live edit replaced: a reply of theirs may still be running. Held weakly: its pending work holds it, and
+    // once that is done nothing is left to hear that the connection ended
+    private pastBehaviors: WeakRef<BaseBehavior>[] = [];
 
     /**
      * Who the bot listens to when others are in the bubble (#1220): the person who says its name, who summoned it, or
@@ -238,7 +258,7 @@ export class BotClient {
      * for it, as in a bubble. Without this every meeting would look like one person alone with the bot.
      */
     private rememberMeetingPerson(spaceName: string, user: { spaceUserId?: string; tags?: string[]; uuid?: string }): void {
-        const userId = BotClient.playerIdOf(user.spaceUserId);
+        const userId = this.personNumber(user.spaceUserId);
         if (userId) this.rememberPerson(spaceName, userId, user);
     }
 
@@ -249,6 +269,30 @@ export class BotClient {
         const at = spaceUserId?.lastIndexOf('_') ?? -1;
         const id = at === -1 ? NaN : Number.parseInt(spaceUserId!.substring(at + 1), 10);
         return Number.isNaN(id) ? 0 : id;
+    }
+
+    /**
+     * The number this connection knows a person by: their player number, or one of their own for a caller from another
+     * room. The connection holds it until they are gone (letGoIfGone) or it ends (leaveMemory). `hold` is false for
+     * word of someone going, which holds nothing anew.
+     */
+    private personNumber(spaceUserId: string | undefined, hold = true): number {
+        let id = BotClient.playerIdOf(spaceUserId);
+        if (!id || id === this.userId) return id;
+        if (this.config.callOnly && spaceUserId!.slice(0, spaceUserId!.lastIndexOf('_')) !== this.config.roomUrl) {
+            id = this.callerNumbers.get(spaceUserId!) ?? ++BotClient.lastCallerNumber;
+            this.callerNumbers.set(spaceUserId!, id);
+        }
+        if (this.ended || !hold) return id;
+        const key = `${this.config.botId}_${id}`;
+        BotClient.numberHolders.set(key, (BotClient.numberHolders.get(key) ?? new Set()).add(this));
+        this.heldNumbers.add(id);
+        return id;
+    }
+
+    /** Starts this person's turn (BaseBehavior.turnOf) as soon as their line arrives, before anything is waited for. */
+    private turnFor(playerId: number): <T>(work: () => T) => T {
+        return this.behavior?.turnOf?.(playerId) ?? (<T>(work: () => T) => work());
     }
     
     /**
@@ -295,6 +339,7 @@ export class BotClient {
      * Connect to WorkAdventure server
      */
     async connect(): Promise<void> {
+        this.ended = false;
         return new Promise((resolve, reject) => {
             const url = new URL('ws/room', this.config.wsUrl || this.config.pusherUrl);
             url.protocol = url.protocol.replace('http', 'ws');
@@ -373,6 +418,7 @@ export class BotClient {
                 if (this.connected) {
                     this.onDisconnect?.();
                 }
+                this.leaveMemory();
                 this.connected = false;
                 this.stopVoice();
                 this.resetJoin();
@@ -395,6 +441,7 @@ export class BotClient {
      * Disconnect from server
      */
     disconnect(): void {
+        this.leaveMemory();
         this.stopVoice();
         // Gone from every space: who is in them is no longer known
         this.audience.reset();
@@ -422,6 +469,47 @@ export class BotClient {
     }
     
     /**
+     * Player numbers mean nothing outside the connection that gave them. Its end lets go of every number it alone held
+     * (what each person said is saved as theirs), and a reply still being made is not remembered under any of them.
+     */
+    private leaveMemory(): void {
+        this.ended = true;
+        const free = [...this.heldNumbers].filter((id) => this.unhold(id));
+        this.heldNumbers.clear();
+        this.callerNumbers.clear();
+        for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.leaveMemory?.(free);
+        this.pastBehaviors = [];
+    }
+
+    /** This connection's hold on a number ends. True when no other connection of the bot holds it. */
+    private unhold(id: number): boolean {
+        const key = `${this.config.botId}_${id}`;
+        const holders = BotClient.numberHolders.get(key);
+        holders?.delete(this);
+        if (holders?.size) return false;
+        BotClient.numberHolders.delete(key);
+        return true;
+    }
+
+    /**
+     * Nothing is kept under the number of someone the bot no longer sees in its room and shares no bubble or meeting room
+     * with. The two are told in either order. What is said of the whole world does not count: numbers repeat from room to
+     * room there. In a call only the caller is seen, and the call's end lets go of them.
+     */
+    private letGoIfGone(ids: number[]): void {
+        if (this.config.callOnly) return;
+        const here = new Set(this.audience.everyone().map((spaceUserId) => BotClient.playerIdOf(spaceUserId)));
+        const gone = ids.filter((id) => !this.players.has(id) && !here.has(id) && this.heldNumbers.delete(id) && this.unhold(id));
+        if (gone.length === 0) return;
+        for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.releaseNumbers?.(gone);
+    }
+
+    /** The bot is out of a space, and its behaviour knows: who was in it with the bot may be gone from the room already. */
+    private partedFrom(spaceUserIds: string[]): void {
+        this.letGoIfGone(spaceUserIds.map((spaceUserId) => BotClient.playerIdOf(spaceUserId)));
+    }
+
+    /**
      * Check if a player ID is another bot (instance method for convenience)
      */
     isOtherBot(playerId: number): boolean {
@@ -448,11 +536,12 @@ export class BotClient {
      * go no further; when Orbit cannot answer and the bot has no earlier answer for them, they are told so each time.
      * Never throws.
      */
-    private async mayChat(spaceName: string, senderId: number, message: object): Promise<boolean> {
+    private async mayChat(spaceName: string, senderId: number, message: object, senderSpaceUserId?: string): Promise<boolean> {
         // A meeting room's chat is not the bot's to answer: there the bot only takes part in the audio
         if (this.isMeetingSpace(spaceName)) return false;
-        // A call was allowed by Orbit's "Call" rule when it was started (and only that person is in it)
-        if (isCallSpaceName(spaceName)) return true;
+        // A call was allowed by Orbit's "Call" rule when it was started, and only its caller and this bot are in it: a space that only
+        // starts like a call's (it is not exactly one a call makes, or it is another bot's), or a sender who is not the caller, is not one
+        if (isCallSpaceName(spaceName)) return this.ownCall(spaceName) !== undefined && this.isCaller(spaceName, senderSpaceUserId);
         const gate = this.accessGate;
         if (!gate || !this.behavior) return true;
         // Someone's first words can arrive just before the game says who they are: asking Orbit now would take a
@@ -472,6 +561,18 @@ export class BotClient {
             }
         }
         return this.chatAllowed(gate, spaceName, senderId);
+    }
+
+    /** The call a space is, when it is exactly one the game makes for this bot (not another bot's, not a name that only starts like one). */
+    private ownCall(spaceName: string): ReturnType<typeof parseCallSpaceName> {
+        const call = parseCallSpaceName(spaceName);
+        return call && call.botId === this.config.botId ? call : undefined;
+    }
+
+    /** Whether who sent this is the caller the call's space has (when the caller is known, and the sender's id is: the pusher lets in only the two). */
+    private isCaller(spaceName: string, senderSpaceUserId: string | undefined): boolean {
+        const caller = this.callerIds.get(spaceName);
+        return caller === undefined || senderSpaceUserId === undefined || senderSpaceUserId === caller;
     }
 
     /** Orbit's answer for this person, with the owner's line said once per visit when it is a no. */
@@ -567,6 +668,10 @@ export class BotClient {
             // Whoever is around stays known, whether the config changed or the kind of behavior did
             behavior.carryPeopleFrom(this.behavior);
             if (this.behavior.constructor === behavior.constructor) behavior.carryLookFrom(this.behavior);
+        }
+        if (this.behavior && this.behavior !== behavior) {
+            // Every one of them: one that is still answering has to hear that the connection ended (leaveMemory)
+            this.pastBehaviors = [...this.pastBehaviors.filter((past) => past.deref()), new WeakRef(this.behavior)];
         }
         this.behavior = behavior;
         behavior.setBot(this);
@@ -1537,11 +1642,12 @@ export class BotClient {
             return;
         }
 
+        let were: string[] = [];
         try {
             this.voice?.spaceLeft(spaceName);
             this.speech?.spaceLeft(spaceName);
             this.attention.spaceLeft(spaceName);
-            this.audience.spaceLeft(spaceName);
+            were = this.audience.spaceLeft(spaceName);
             this.readers.spaceLeft(spaceName);
             const wasMeeting = this.isMeetingSpace(spaceName);
             await this.emitLeaveSpace(spaceName);
@@ -1552,6 +1658,8 @@ export class BotClient {
             }
         } catch (error) {
             console.error(`[Bot ${this.config.botId}] Error leaving space ${spaceName}:`, error);
+        } finally {
+            this.partedFrom(were);
         }
     }
 
@@ -1569,6 +1677,7 @@ export class BotClient {
      * Send chat message to space. `only`: the one person it is for (see `toOnly`); left out, everyone in the space.
      */
     sendChatMessage(spaceName: string, message: string, only?: number): void {
+        message = hideSecrets(message);
         const spaceUserId = this.spaces.get(spaceName);
         if (!spaceUserId) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -1599,6 +1708,8 @@ export class BotClient {
                                 galleryUrls: [],
                                 fileNames: [],
                                 voiceWaveform: [],
+                                uploadReceipts: [],
+                                provenFileIds: [],
                                 ...to,
                             },
                         },
@@ -1646,31 +1757,6 @@ export class BotClient {
         return false;
     }
 
-    /**
-     * Resolve a hostname via DNS and validate none of the resolved addresses
-     * are private. Returns true when all resolved IPs are external.
-     * Skips DNS for literal IP addresses (already validated by isPrivateHost).
-     */
-    private async resolveIsExternal(hostname: string): Promise<boolean> {
-        if (/^[\d.]+$/.test(hostname) || (/^[0-9a-f:]+$/i.test(hostname) && hostname.includes(':')) || hostname.startsWith('[')) {
-            return true;
-        }
-        let safe = true;
-        let resolved = false;
-        try {
-            const v4 = await resolve4(hostname);
-            resolved = true;
-            if (v4.some(ip => this.isPrivateIp(ip))) safe = false;
-        } catch { /* no A record — not a problem */ }
-        try {
-            const v6 = await resolve6(hostname);
-            resolved = true;
-            if (v6.some(ip => this.isPrivateIp(ip))) safe = false;
-        } catch { /* no AAAA record — not a problem */ }
-        // Fail-closed: if neither A nor AAAA resolved, we can't verify safety
-        return resolved ? safe : false;
-    }
-
     /** Follow HTTP redirects with SSRF validation on each hop (max 5 hops). */
     private async fetchWithRedirectFollow(
         url: string,
@@ -1694,13 +1780,17 @@ export class BotClient {
         if (this.isPrivateHost(parsedUrl.hostname)) {
             throw new Error(`[BotClient] Redirect target is a private or reserved address: ${parsedUrl.hostname}`);
         }
-        // DNS-level SSRF guard: resolve hostname and verify resolved IPs are not private
-        const hostnameSafe = await this.resolveIsExternal(parsedUrl.hostname);
-        if (!hostnameSafe) {
-            throw new Error(`[BotClient] URL hostname '${parsedUrl.hostname}' resolves to a private/internal IP address`);
+        // The name is looked up once, every address must be public, and the connection goes to those addresses only
+        // (never a second lookup that could answer with a private one). Redirects come back here to be checked as well.
+        let response: Response;
+        try {
+            response = await pinnedFetch(url, { signal: init.signal, timeoutMs: 30_000, maxBytes: 25 * 1024 * 1024 });
+        } catch (error) {
+            if (error instanceof RefusedAddressError) {
+                throw new Error(`[BotClient] URL hostname '${parsedUrl.hostname}' resolves to a private/internal IP address or cannot be resolved`);
+            }
+            throw error;
         }
-
-        const response = await fetch(url, { ...init, redirect: 'manual' });
 
         // 3xx — manually follow with SSRF check on the redirect target
         if (response.status >= 300 && response.status < 400) {
@@ -1800,11 +1890,15 @@ export class BotClient {
             throw new Error('[BotClient] UPLOADER_URL not configured — cannot upload media');
         }
 
-        // If the URL is already on our uploader/CDN, no need to re-upload
-        if (url.startsWith(uploaderUrl) || url.includes('/upload-file/') || this.storedLinks.has(url)) {
+        // A file already in our storage goes out as it is. Only an address under our own uploader (same scheme, host and
+        // port, path inside its path), or one we stored or were given back ourselves, counts: never part of the text.
+        // Anything else is fetched and copied, so no app loads it from an outside site.
+        // The address sent is the one that was checked, as the parser wrote it, never the raw text.
+        const ours = ourFileAddress(url, [uploaderUrl, ...this.uploaderBases], (one) => this.storedLinks.has(one) || this.uploadedFrom.has(one));
+        if (ours) {
             // Infer media type from URL or mimeType
-            const mediaType = this.inferMediaTypeFromUrl(url, mimeType);
-            return { location: url, mediaType, mimeType: mimeType || 'application/octet-stream' };
+            const mediaType = this.inferMediaTypeFromUrl(ours, mimeType);
+            return { location: ours, mediaType, mimeType: mimeType || 'application/octet-stream' };
         }
         // Fetch media content with SSRF-safe redirect following, timeout, and size limit
         const { buffer, contentType } = await this.fetchMediaBuffer(url, mimeType);
@@ -1833,8 +1927,8 @@ export class BotClient {
             });
 
             if (!uploadResponse.ok) {
-                const errorText = await uploadResponse.text();
-                throw new Error(`[BotClient] Upload failed: ${uploadResponse.status} — ${errorText}`);
+                void uploadResponse.body?.cancel().catch(() => undefined);
+                throw new Error(`[BotClient] Upload failed: ${uploadResponse.status}`);
             }
         } finally {
             clearTimeout(uploadTimeoutId);
@@ -1851,6 +1945,10 @@ export class BotClient {
         this.uploadedFrom.delete(location);
         this.uploadedFrom.set(location, url);
         if (this.uploadedFrom.size > MAX_UPLOADED_FROM) this.uploadedFrom.delete(this.uploadedFrom.keys().next().value!);
+        // The uploader may answer with the address it is reached at from outside, not the one this server uses for it:
+        // learn that base from its own answer, so later links to files it holds are not copied a second time.
+        const base = typeof location === 'string' ? uploaderBaseOf(location) : null;
+        if (base && !this.uploaderBases.includes(base) && this.uploaderBases.length < MAX_UPLOADER_BASES) this.uploaderBases.push(base);
 
         return { location, mediaType, mimeType: contentType };
     }
@@ -2094,6 +2192,8 @@ export class BotClient {
                                 fileNames: [],
                                 fileName,
                                 voiceWaveform: [],
+                                uploadReceipts: [],
+                                provenFileIds: [],
                                 ...to,
                             },
                         },
@@ -2145,6 +2245,8 @@ export class BotClient {
                                 galleryUrls: extraUrls,
                                 fileNames: fileNames ?? [],
                                 voiceWaveform: [],
+                                uploadReceipts: [],
+                                provenFileIds: [],
                                 ...to,
                             },
                         },
@@ -2200,6 +2302,12 @@ export class BotClient {
         return mimeMap[ext] || '';
     }
 
+    /** The streamed replies being written, each read as one text so a key that arrives in two pieces is not shown in the first. */
+    private streamHiders?: Map<string, StreamHider>;
+    /** Replies whose filter was let go of: nothing more of them is said until they end or start over. */
+    private letGoStreams?: Set<string>;
+
+
     /**
      * Send a streaming response chunk to the space.
      * Used by bot behaviors to stream AI-generated text token-by-token
@@ -2222,12 +2330,62 @@ export class BotClient {
             return;
         }
 
+        // No part of a key, token, password or login code is said on the map either (mock "tell once" 6 Dec, frame 1). A streamed reply is read as one text, so a key
+        // that arrives in two pieces is never shown in the first; its final text, an error and a steps line are cleaned whole
+        if (steps === undefined) {
+            const key = `${spaceName}:${responseId}`;
+            const hiders = (this.streamHiders ??= new Map<string, StreamHider>());
+            const letGo = (this.letGoStreams ??= new Set<string>());
+            let hider = hiders.get(key);
+            if (reset) {
+                hider?.reset();
+                // A reply that starts over has no earlier text to protect: it may be read afresh
+                letGo.delete(key);
+            }
+            if (letGo.has(key)) {
+                // This reply's filter was let go of to make room: with the text it held gone, nothing more of it is said (a new piece read afresh could show what the old filter held back).
+                // Its final text, if it comes with one, is cleaned whole below
+                if (!isFinal && !isError) return;
+                letGo.delete(key);
+                token = '';
+            } else if (token) {
+                if (!hider) {
+                    // A reply that was cut off or replaced never sends its last piece: the one used longest ago is let go of so they cannot pile up for the life of the process
+                    while (hiders.size >= MAX_STREAM_HIDERS) {
+                        const oldest = hiders.keys().next().value as string;
+                        hiders.delete(oldest);
+                        letGo.add(oldest);
+                        while (letGo.size > MAX_STREAM_HIDERS * 16) letGo.delete(letGo.values().next().value as string);
+                    }
+                    hider = new StreamHider();
+                }
+                // Moved to the end each piece, so the one let go of is the one that has been quiet longest, not a reply still being written
+                hiders.delete(key);
+                hiders.set(key, hider);
+                // The reply began when its first piece came, even if the hider holds that piece back: a spoken reply that is overtaken is judged from this time
+                if (this.speech && steps === undefined && !isError && !isGreetingReply(responseId)) this.speech.begin(responseId);
+                token = hider.push(token);
+                if (!token && !isFinal && !isError && !reset) return;
+            }
+            // The end of the reply is its whole text, replacing what was streamed: held words and anything the pieces could not hide come with it. A final text that is
+            // empty on purpose stays empty (the words went into cards)
+            if (isFinal && finalContent === undefined && hider?.started) finalContent = hider.all();
+            if (isFinal || isError) hiders.delete(key);
+            if (finalContent) finalContent = hideSecrets(finalContent);
+            if (errorMessage) errorMessage = hideSecrets(errorMessage);
+        }
+
         if (process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[Bot ${this.config.botId}] Sending stream chunk to space ${spaceName} (${token.length} characters), isFinal=${isFinal}`);
         }
 
         // A reply written for someone alone with the bot is delivered to them and nobody else, to its last piece (#1993)
         const onlyFor = this.readerOf(spaceName, responseId);
+        // For one person who cannot be named yet: not for everyone, so it is not sent at all (a later piece asks again)
+        if (onlyFor === null) {
+            console.warn(`[Bot ${this.config.botId}] A reply for one person was held back: they cannot be named in ${spaceName} yet`);
+            return;
+        }
         this.send({
             message: {
                 $case: 'publicEvent',
@@ -2253,6 +2411,8 @@ export class BotClient {
                 },
             },
         });
+        // Its last piece is out: its reader may be let go of once the cap needs room (never before, so a late piece of an unfinished reply is not decided afresh)
+        if (isFinal) this.readers.complete(responseId);
         // A greeting the bot made on its own is never a voice reply: it stays in the chat, so it is not spoken and never counts as a
         // spoken reply
         if (isGreetingReply(responseId)) return;
@@ -2284,8 +2444,8 @@ export class BotClient {
         return playerId !== undefined && this.othersWith(spaceName, playerId)?.length === 0;
     }
 
-    /** The one reader a reply is delivered to (their space user id), or undefined when it is for everyone in the space. */
-    private readerOf(spaceName: string, responseId: string): string | undefined {
+    /** The one reader a reply is delivered to (their space user id), undefined when it is for everyone in the space, null when it is for one person who cannot be named yet. */
+    private readerOf(spaceName: string, responseId: string): string | undefined | null {
         return this.readers.readerOf(spaceName, responseId, {
             alone: (playerId) => this.aloneWith(spaceName, playerId),
             spaceUserIdOf: (playerId) => this.spaceUserIdOf(spaceName, playerId),
@@ -2313,8 +2473,12 @@ export class BotClient {
         return onlyFor ? { onlyFor } : null;
     }
 
-    private onlyForOf(spaceName: string, responseId: string): { onlyFor?: string } {
-        const onlyFor = this.readerOf(spaceName, responseId);
+    /** Who a line about a reply is for, as the reply: `{}` for everyone, null when the reply is not known here (the line is then not sent). */
+    private onlyForOf(_spaceName: string, responseId: string): { onlyFor?: string } | null {
+        // A line about a reply (a mark, a note) never decides who the reply is for: it follows the reader the reply started with, and when
+        // the reply is no longer known (it ended long ago) nothing is sent
+        const onlyFor = this.readers.knownReaderOf(responseId);
+        if (onlyFor === null) return null;
         return onlyFor ? { onlyFor } : {};
     }
 
@@ -2328,7 +2492,7 @@ export class BotClient {
         if (!this.speech || !newcomer || newcomer === this.spaces.get(spaceName)) return;
         if (this.voice?.keepsToOne(spaceName) !== false) return;
         for (const responseId of this.readers.forOneReaderIn(spaceName)) {
-            if (this.readerOf(spaceName, responseId) === newcomer) continue;
+            if (this.readers.knownReaderOf(responseId) === newcomer) continue;
             const how = this.speech.hush(spaceName, responseId);
             if (how) this.sendKeptQuiet(spaceName, responseId, how);
         }
@@ -2341,7 +2505,7 @@ export class BotClient {
      */
     private sendKeptQuiet(spaceName: string, responseId: string, keptQuiet: 'unsaid' | 'stopped'): void {
         const to = this.onlyForOf(spaceName, responseId);
-        if (!to.onlyFor) return;
+        if (!to?.onlyFor) return;
         this.send({
             message: {
                 $case: 'publicEvent',
@@ -2360,6 +2524,8 @@ export class BotClient {
 
     /** Says a voice bot's reply was cut off by someone speaking: the message in everyone's chat is marked (#1665). */
     private sendSpeechStopped(spaceName: string, responseId: string): void {
+        const to = this.onlyForOf(spaceName, responseId);
+        if (!to) return;
         this.send({
             message: {
                 $case: 'publicEvent',
@@ -2368,7 +2534,7 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'spaceStreamMessage',
-                            spaceStreamMessage: { responseId, token: '', isFinal: true, isError: false, reset: false, stoppedBySpeech: true, ...this.onlyForOf(spaceName, responseId) },
+                            spaceStreamMessage: { responseId, token: '', isFinal: true, isError: false, reset: false, stoppedBySpeech: true, ...to },
                         },
                     },
                 },
@@ -2378,6 +2544,8 @@ export class BotClient {
 
     /** Says a voice bot's reply began to be heard, or is over (round 8): the reply in everyone's chat shows Stop speaking meanwhile. */
     private sendSpeaking(spaceName: string, responseId: string, speaking: boolean): void {
+        const to = this.onlyForOf(spaceName, responseId);
+        if (!to) return;
         this.send({
             message: {
                 $case: 'publicEvent',
@@ -2386,7 +2554,7 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'spaceStreamMessage',
-                            spaceStreamMessage: { responseId, token: '', isFinal: true, isError: false, reset: false, speaking, ...this.onlyForOf(spaceName, responseId) },
+                            spaceStreamMessage: { responseId, token: '', isFinal: true, isError: false, reset: false, speaking, ...to },
                         },
                     },
                 },
@@ -2484,16 +2652,27 @@ export class BotClient {
     /**
      * The card this bot needs one answer with, or a reply only one person needs, to that person and nobody else
      * (#1658). Sent as a private event; the pusher passes it on only when a bot sends it about itself. False when the
-     * bot is not in that space, so nothing was sent.
+     * bot is not in that space, or the connection dropped it, so nothing was sent.
      */
-    sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply'; id: string; revision: number; body: string }): boolean {
+    sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply' | 'signin' | 'github'; id: string; revision: number; body: string }): boolean {
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return false;
-        this.sendPrivateEvent(spaceName, receiverUserId, {
+        // A reply for one person is words like any other: no part of a key, token or login code (a card's body is its own fields, left as they are)
+        if (event.kind === 'reply') event = { ...event, body: hideSecrets(event.body) };
+        // A question card's title and choices are words too; an approval card shows exactly what will be sent, and is left as it is
+        else if (event.kind === 'card') {
+            try {
+                const parsed = JSON.parse(event.body) as unknown;
+                const cleaned = hideSecretsInAsk(parsed);
+                if (cleaned !== parsed) event = { ...event, body: JSON.stringify(cleaned) };
+            } catch {
+                // not JSON: left as it is
+            }
+        }
+        return this.sendPrivateEvent(spaceName, receiverUserId, {
             $case: 'botAsk',
             botAsk: { botId: this.config.botId, botName: this.config.name, ...event },
         });
-        return true;
     }
 
     /**
@@ -2558,8 +2737,9 @@ export class BotClient {
         if (!this.behavior || !this.spaces.has(spaceName) || !this.inBubble(playerId)) return false;
         // The owner may have limited who can chat with the bot since the card was shown: a tap is held to it like a message
         if (this.isMeetingSpace(spaceName)) return false;
+        const inTurn = this.turnFor(playerId);
         if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
-        this.behavior.onChatMessage(spaceName, text, playerId).catch((error) => {
+        inTurn(() => this.behavior!.onChatMessage(spaceName, text, playerId)).catch((error) => {
             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
             console.error(`[Bot ${this.config.botId}] onChatMessage error for a card answer: ${error?.name ?? 'Error'}`);
             Sentry.captureException(sanitizedError(error, `onChatMessage failed for a card answer (${error?.name ?? 'Error'})`));
@@ -2581,7 +2761,7 @@ export class BotClient {
     othersWith(spaceName: string, playerId: number): string[] | undefined {
         const mine = this.spaces.get(spaceName);
         if (!mine) return undefined;
-        return this.audience.others(spaceName, (spaceUserId) => spaceUserId === mine || BotClient.playerIdOf(spaceUserId) === playerId);
+        return this.audience.others(spaceName, (spaceUserId) => spaceUserId === mine || this.personNumber(spaceUserId) === playerId);
     }
 
     /** Where a line said in this space right now is heard, and by whom, for what the bot remembers (#1993). */
@@ -2609,7 +2789,7 @@ export class BotClient {
         const sender = event.sender;
         const me = this.spaces.get(event.spaceName);
         if (!sender || !me || event.receiverUserId !== me || sender.spaceUserId === me || isBotSpaceUser(sender)) return;
-        const playerId = BotClient.playerIdOf(sender.spaceUserId);
+        const playerId = this.personNumber(sender.spaceUserId);
         if (!playerId) return;
         this.noteChatId(event.spaceName, sender, false);
         this.asks.tap(this, event.spaceName, playerId, inner.botAskAnswer);
@@ -2620,7 +2800,7 @@ export class BotClient {
      * the space the whole world is in, that is someone new under this number, so one without an address has none.
      */
     private noteChatId(spaceName: string, user: { spaceUserId?: string; chatID?: string } | undefined, joined: boolean): void {
-        const playerId = BotClient.playerIdOf(user?.spaceUserId);
+        const playerId = this.personNumber(user?.spaceUserId);
         if (!playerId || playerId === this.userId) return;
         const chatId = user?.chatID?.trim();
         if (chatId) {
@@ -2842,7 +3022,8 @@ export class BotClient {
         spaceName: string,
         senderUserId: string,
         spaceMessage: { id?: string; url?: string; fileName?: string; voiceDurationMs?: number },
-        sender: { userId?: string; isGuest?: boolean } = {}
+        sender: { userId?: string; isGuest?: boolean } = {},
+        expect: string[] = []
     ): Promise<string> {
         const hearing = sharedNoteHearing(adminApiService);
         const id = spaceMessage.id;
@@ -2857,14 +3038,22 @@ export class BotClient {
                 url: spaceMessage.url,
                 filename: spaceMessage.fileName ?? 'Voice message',
                 ...(spaceMessage.voiceDurationMs ? { seconds: spaceMessage.voiceDurationMs / 1000 } : {}),
+                ...(expect.length ? { expect } : {}),
             },
             sender,
             // "Listening…" once the note is on its way to be heard; never for a note refused before that
             () => this.sendTranscript(spaceName, note, 'listening')
         );
         // The person's replies are used up: the note is read as before, and the reply path shows the usual limit card
+        // Not the same as reason 'allowance' (the person's listening minutes, or the hearing provider's own limit, were used up): that one means the note could not be heard, so it shows as a failed transcript below, on purpose.
         if ('reason' in heard && heard.reason === 'reply-limit') return '';
         const words = 'text' in heard ? tidyTranscript(heard.text, hearing.limits.maxChars) : '';
+        // Not heard well (or nothing in it): said under the note, and the bot asks for it again rather than act on a guess
+        if (('reason' in heard && heard.reason === 'unclear') || (heard.ok && !words)) {
+            this.sendTranscript(spaceName, note, 'failed', 'unclear');
+            this.sendChatMessage(spaceName, askAgainLine(expect, 'language' in heard ? heard.language : undefined));
+            return 'unheard';
+        }
         if (!words) {
             this.sendTranscript(spaceName, note, 'failed');
             return 'unheard';
@@ -2902,13 +3091,16 @@ export class BotClient {
      * the rest of its gallery, never the links typed in the text.
      */
     static uploadsOf(
-        spaceMessage: { url?: string; mediaType?: string; galleryUrls?: string[]; fileName?: string; fileNames?: string[] },
+        spaceMessage: { url?: string; mediaType?: string; galleryUrls?: string[]; fileName?: string; fileNames?: string[]; provenFileIds?: string[] },
         mimeType?: string | null
     ): ChatUpload[] | undefined {
         if (!spaceMessage.url) return undefined;
         const urls = [spaceMessage.url, ...(spaceMessage.galleryUrls ?? [])];
+        // Set by the pusher alone, from the sender's upload receipts
+        const proven = new Set(spaceMessage.provenFileIds ?? []);
         return urls.map((url, i) => ({
             url,
+            ...(proven.has(uploaderIdOf(url) ?? '') ? { uploadProven: true } : {}),
             name: spaceMessage.fileNames?.[i] || (i === 0 ? spaceMessage.fileName : undefined) || url.split('?')[0].split('/').pop() || 'file',
             // The type is known for the message's own upload; the rest of a gallery goes by its name
             mimeType: i === 0 ? mimeType ?? null : null,
@@ -3064,16 +3256,16 @@ export class BotClient {
         this.voice.botName = this.config.name;
         // In a group, the bot takes someone's microphone only after they ask it to keep listening (round 8); the confirmed ask counts as its name
         this.voice.groupGate = true;
-        this.voice.onListenGranted = (spaceName, personId) => this.attention.listenGranted(spaceName, BotClient.playerIdOf(personId));
+        this.voice.onListenGranted = (spaceName, personId) => this.attention.listenGranted(spaceName, this.personNumber(personId));
         // Voice paused for someone (the allowance, or a key that isn't working): the one fixed line, in the chat the reply is in
         this.voice.onPaused = (spaceName) => this.sendChatMessage(spaceName, pausedLine(this.config.name));
         this.speech = new BotSpeech(this.voice, voiceReplyLimits());
         // With others in the bubble, a spoken turn is the bot's only when it was said to the bot (#1220)
-        this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, BotClient.playerIdOf(personId), text);
-        this.voice.playerIdOf = (personId) => BotClient.playerIdOf(personId);
+        this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, this.personNumber(personId), text);
+        this.voice.playerIdOf = (personId) => this.personNumber(personId);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // A reply for one person alone that others would have heard is not said, and that person is told why (#1993)
-        this.voice.aloneWith = (spaceName, personId) => this.aloneWith(spaceName, BotClient.playerIdOf(personId));
+        this.voice.aloneWith = (spaceName, personId) => this.aloneWith(spaceName, this.personNumber(personId));
         this.voice.onKeptQuiet = (spaceName, segmentId, heard) => {
             const responseId = this.speech?.stopped(spaceName, segmentId);
             if (responseId) this.sendKeptQuiet(spaceName, responseId, heard ? 'stopped' : 'unsaid');
@@ -3152,7 +3344,7 @@ export class BotClient {
      * a call-only connection has no room user. Resolves true once it is in the space.
      */
     async acceptCall(spaceName: string): Promise<boolean> {
-        if (!this.config.callOnly || !isCallSpaceName(spaceName)) return false;
+        if (!this.config.callOnly || !this.ownCall(spaceName)) return false;
         try {
             const spaceUserId = await this.emitJoinSpace(spaceName, FilterType.ALL_USERS, ['cameraState', 'microphoneState', 'screenShareState']);
             this.spaces.set(spaceName, spaceUserId);
@@ -3169,7 +3361,7 @@ export class BotClient {
 
     /** In a call space, anyone who is not a call-only connection (this bot) is the caller. */
     private noteCallerIn(spaceName: string, users: ReadonlyArray<{ spaceUserId?: string }>): void {
-        if (!this.config.callOnly || !isCallSpaceName(spaceName)) return;
+        if (!this.config.callOnly || !this.ownCall(spaceName)) return;
         const caller = users.find((user) => user.spaceUserId && !user.spaceUserId.startsWith(CALL_ONLY_SPACE_USER_PREFIX));
         if (!caller?.spaceUserId) return;
         // Kept so a reply meant for the caller alone is addressed to the caller's own id (spaceUserIdOf)
@@ -3198,17 +3390,19 @@ export class BotClient {
     }
 
     private async leaveMeetingSpace(spaceName: string): Promise<void> {
+        let were: string[] = [];
         try {
             this.emitRemoveSpaceFilter(spaceName);
             this.voice?.spaceLeft(spaceName);
             this.speech?.spaceLeft(spaceName);
             this.attention.spaceLeft(spaceName);
-            this.audience.spaceLeft(spaceName);
+            were = this.audience.spaceLeft(spaceName);
             this.readers.spaceLeft(spaceName);
             await this.emitLeaveSpace(spaceName);
         } catch (error) {
             console.warn(`[Bot ${this.config.botId}] Could not leave meeting room ${spaceName}:`, error);
         }
+        this.partedFrom(were);
         this.spaces.delete(spaceName);
         this.sendAvailability(AvailabilityStatus.ONLINE);
     }
@@ -3218,9 +3412,9 @@ export class BotClient {
     }
 
     /** A private event to one person in a space the bot is in. */
-    private sendPrivateEvent(spaceName: string, receiverUserId: string, event: NonNullable<PrivateSpaceEvent['event']>): void {
-        if (!this.spaces.has(spaceName)) return;
-        this.send({
+    private sendPrivateEvent(spaceName: string, receiverUserId: string, event: NonNullable<PrivateSpaceEvent['event']>): boolean {
+        if (!this.spaces.has(spaceName)) return false;
+        return this.send({
             message: {
                 $case: 'privateEvent',
                 privateEvent: { spaceName, receiverUserId, spaceEvent: { event } },
@@ -3625,6 +3819,7 @@ export class BotClient {
                 this.toldNoChat.delete(message.userLeftMessage.userId);
                 this.players.delete(message.userLeftMessage.userId);
                 this.behavior?.onPlayerLeft(message.userLeftMessage.userId);
+                this.letGoIfGone([message.userLeftMessage.userId]);
                 break;
 
             case 'groupUpdateMessage':
@@ -3681,7 +3876,7 @@ export class BotClient {
                         // Extract numeric userId from spaceUserId (format: "roomID_userID")
                         // The last part after the underscore is the numeric userId
                         // A call-only id is never a player number (playerIdOf)
-                        const numericUserId = BotClient.playerIdOf(spaceUser.spaceUserId) || null;
+                        const numericUserId = this.personNumber(spaceUser.spaceUserId) || null;
                         
                         if (numericUserId) {
                             // Skip the bot itself
@@ -3724,7 +3919,7 @@ export class BotClient {
                 if (message.addSpaceUserMessage.user) this.voice?.spaceUserJoined(message.addSpaceUserMessage.spaceName, message.addSpaceUserMessage.user);
                 // A person who came back (a reload, or walking back to the bubble) gets their cards and replies again (#1658)
                 if (message.addSpaceUserMessage.user && this.asks && !isBotSpaceUser(message.addSpaceUserMessage.user)) {
-                    const joined = BotClient.playerIdOf(message.addSpaceUserMessage.user.spaceUserId);
+                    const joined = this.personNumber(message.addSpaceUserMessage.user.spaceUserId);
                     if (joined) this.asks.personBack(this, message.addSpaceUserMessage.spaceName, joined);
                 }
                 if (message.addSpaceUserMessage?.user && this.isMeetingSpace(message.addSpaceUserMessage.spaceName)) {
@@ -3742,7 +3937,7 @@ export class BotClient {
                     
                     // Extract numeric userId from spaceUserId (format: "roomID_userID" or full URL)
                     // A call-only id is never a player number (playerIdOf)
-                    const numericUserId = BotClient.playerIdOf(spaceUser.spaceUserId) || null;
+                    const numericUserId = this.personNumber(spaceUser.spaceUserId) || null;
                     
                     if (!numericUserId) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3774,12 +3969,17 @@ export class BotClient {
                     // When the line reached the bot, before anything is asked about it: a card shown after is not answered by it (#1661)
                     const heardAt = Date.now();
                     if (chatMessage && this.behavior) {
+                        // A caller's line is under the number this connection knows them by (personNumber)
+                        const lineFrom =
+                            (this.config.callOnly ? this.personNumber(message.updateSpaceUserMessage.user?.spaceUserId) : 0) ||
+                            (message.updateSpaceUserMessage.userId ?? 0);
+                        const inTurn = this.turnFor(lineFrom);
                         console.log(`[Bot ${this.config.botId}] Received chat via updateSpaceUserMessage (${chatMessage.length} characters) from user ${message.updateSpaceUserMessage.userId}`);
                         // With others in the bubble, only what is said to the bot reaches it (#1220)
-                        if (!this.attention.hears(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, chatMessage)) {
+                        if (!this.attention.hears(message.updateSpaceUserMessage.spaceName, lineFrom, chatMessage)) {
                             break;
                         }
-                        if (!(await this.mayChat(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.userId ?? 0, message))) {
+                        if (!(await this.mayChat(message.updateSpaceUserMessage.spaceName, lineFrom, message))) {
                             break;
                         }
                         // Extract ALL URLs (not just the first) so multi-link
@@ -3787,17 +3987,17 @@ export class BotClient {
                         const textUrls = this.extractUrlsFromText(chatMessage);
                         const detectedUrl = textUrls[0] || undefined;
                         const detectedMime = detectedUrl ? await this.inferMimeTypeFromUrl(detectedUrl) : undefined;
-                        this.behavior.onChatMessage(
+                        inTurn(() => this.behavior!.onChatMessage(
                             message.updateSpaceUserMessage.spaceName,
                             chatMessage,
-                            message.updateSpaceUserMessage.userId ?? 0,
+                            lineFrom,
                             detectedUrl,
                             undefined,
                             detectedMime,
                             textUrls.length > 1 ? textUrls.slice(1) : undefined,
                             undefined,
                             heardAt
-                        ).catch(error => {
+                        )).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);
                             Sentry.captureException(sanitizedError(error, `onChatMessage failed (${error?.name ?? 'Error'})`));
@@ -3823,20 +4023,12 @@ export class BotClient {
                     
                     // Extract numeric userId from senderUserId (format: "roomID_userID")
                     // This is more reliable than matching by name and avoids name collisions
-                    let senderId = 0;
-                    if (senderUserId) {
-                        const lastUnderscoreIndex = senderUserId.lastIndexOf('_');
-                        if (lastUnderscoreIndex !== -1) {
-                            const userIdStr = senderUserId.substring(lastUnderscoreIndex + 1);
-                            senderId = parseInt(userIdStr, 10);
-                            if (isNaN(senderId)) {
-                                senderId = 0;
-                            }
-                        }
-                    }
-                    
-                    // Fallback: if extraction failed, try to find by name
-                    if (senderId === 0) {
+                    // A call-only connection's id ("call_<random>") is never a player number, however its random part ends (playerIdOf)
+                    const callOnlySender = !!senderUserId?.startsWith(CALL_ONLY_SPACE_USER_PREFIX);
+                    let senderId = this.personNumber(senderUserId);
+
+                    // Fallback: if extraction failed, try to find by name (never for a call-only connection: a name is no proof of who it is)
+                    if (senderId === 0 && !callOnlySender) {
                         for (const [userId, player] of this.players.entries()) {
                             if (player.name === senderName) {
                                 senderId = userId;
@@ -3898,12 +4090,13 @@ export class BotClient {
                         // answered, and the person is not even asked about (#1220). Before anything else is done with it.
                         // A voice note is for the bot only when it was sent to it (alone with it, or as a reply to its message): only then
                         // is its clip ever sent to a hearing provider. A follow-up window alone never is (the note is then read as before).
+                        const inTurn = this.turnFor(senderId);
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
                         if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)
-                        if (!(await this.mayChat(spaceName, senderId, message))) {
+                        if (!(await this.mayChat(spaceName, senderId, message, senderUserId))) {
                             break;
                         }
                         // Heard once, here; the people who got the note see what was heard under it
@@ -3911,7 +4104,7 @@ export class BotClient {
                         if (noteForBot) {
                             // Counted on the person as Orbit knows them (their uuid), like their replies; unknown yet: not heard
                             const talker = this.behavior?.getTalker(senderId) ?? null;
-                            const heard = await this.hearNearbyNote(spaceName, senderUserId, spaceMessage, talker ?? {});
+                            const heard = await this.hearNearbyNote(spaceName, senderUserId, spaceMessage, talker ?? {}, this.behavior?.typedLanguagesOf?.(senderId));
                             if (heard === 'unheard') break;
                             if (heard) lineText = lineText ? `${lineText}\n${heard}` : heard;
                         }
@@ -3939,7 +4132,7 @@ export class BotClient {
                         const detectedMime: string | null | undefined = detectedUrl && !spaceMessage.mimeType
                             ? await this.inferMimeTypeFromUrl(detectedUrl)
                             : spaceMessage.mimeType;
-                        this.behavior.onChatMessage(
+                        inTurn(() => this.behavior!.onChatMessage(
                             spaceName,
                             lineText,
                             senderId,
@@ -3949,7 +4142,7 @@ export class BotClient {
                             galleryUrls.length > 0 ? galleryUrls : undefined,
                             BotClient.uploadsOf(spaceMessage, detectedMime),
                             heardAt
-                        ).catch(error => {
+                        )).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);
                             Sentry.captureException(sanitizedError(error, `onChatMessage failed (${error?.name ?? 'Error'})`));
@@ -3964,11 +4157,14 @@ export class BotClient {
                 }
                 break;
 
-            case 'removeSpaceUserMessage':
+            case 'removeSpaceUserMessage': {
+                // Asked once, before anything here can end the connection (a caller leaving does): after that the same
+                // person would be given another number
+                const goneId = this.personNumber(message.removeSpaceUserMessage.spaceUserId, false);
                 this.audience.left(message.removeSpaceUserMessage.spaceName, message.removeSpaceUserMessage.spaceUserId);
                 // Gone from the world: their number may be given to someone else
-                if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.chatIds.delete(BotClient.playerIdOf(message.removeSpaceUserMessage.spaceUserId));
-                this.readers.personLeft(message.removeSpaceUserMessage.spaceName, BotClient.playerIdOf(message.removeSpaceUserMessage.spaceUserId));
+                if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.chatIds.delete(goneId);
+                this.readers.personLeft(message.removeSpaceUserMessage.spaceName, goneId);
                 this.voice?.spaceUserLeft(message.removeSpaceUserMessage.spaceName, message.removeSpaceUserMessage.spaceUserId);
                 // A call has two members, the bot and the caller: the caller leaving is the call ending
                 if (
@@ -3981,17 +4177,19 @@ export class BotClient {
                 if (this.isMeetingSpace(message.removeSpaceUserMessage.spaceName)) {
                     this.attention.personLeft(
                         message.removeSpaceUserMessage.spaceName,
-                        BotClient.playerIdOf(message.removeSpaceUserMessage.spaceUserId) || (message.removeSpaceUserMessage.userId ?? 0)
+                        goneId || (message.removeSpaceUserMessage.userId ?? 0)
                     );
                 }
                 if (this.behavior && !this.isMeetingSpace(message.removeSpaceUserMessage.spaceName)) {
                     // The message names the person by their space user id only, so the number comes from that
-                    const leftPlayerId =
-                        BotClient.playerIdOf(message.removeSpaceUserMessage.spaceUserId) || (message.removeSpaceUserMessage.userId ?? 0);
+                    const leftPlayerId = goneId || (message.removeSpaceUserMessage.userId ?? 0);
                     this.attention.personLeft(message.removeSpaceUserMessage.spaceName, leftPlayerId);
                     this.behavior.onSpaceUserLeft(message.removeSpaceUserMessage.spaceName, leftPlayerId);
                 }
+                // After everything that still speaks of them by it
+                this.letGoIfGone([goneId]);
                 break;
+            }
 
             case 'areaPropertyVariableMessage':
                 // How many people are inside a room and whether it is locked: a voice bot waits at the door of a closed one
@@ -4187,6 +4385,7 @@ export class BotClient {
     }
 
     private async handleLeaveSpaceRequest(request: LeaveSpaceRequestMessage): Promise<void> {
+        let were: string[] = [];
         try {
             // Unregister as a space watcher before leaving
             // This matches frontend behavior and ensures proper cleanup
@@ -4195,7 +4394,7 @@ export class BotClient {
             this.voice?.spaceLeft(request.spaceName);
             this.speech?.spaceLeft(request.spaceName);
             this.attention.spaceLeft(request.spaceName);
-            this.audience.spaceLeft(request.spaceName);
+            were = this.audience.spaceLeft(request.spaceName);
             this.readers.spaceLeft(request.spaceName);
             const wasMeeting = this.isMeetingSpace(request.spaceName);
             await this.emitLeaveSpace(request.spaceName);
@@ -4203,6 +4402,8 @@ export class BotClient {
             this.afterSpaceLeft(request.spaceName, wasMeeting);
         } catch (error) {
             console.error(`[Bot ${this.config.botId}] Error leaving space:`, error);
+        } finally {
+            this.partedFrom(were);
         }
     }
     
@@ -4467,9 +4668,10 @@ export class BotClient {
         for (const message of pending) this.send(message);
     }
 
-    private send(message: ClientToServerMessage): void {
+    /** True when the message went out, or is held until the join is confirmed; false when it was dropped. */
+    private send(message: ClientToServerMessage): boolean {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
-            return;
+            return false;
         }
 
         // Still joining: hold messages until the server confirms the join (a ping is always allowed). The join
@@ -4480,24 +4682,26 @@ export class BotClient {
                 // the cap never costs the bot its position.
                 this.pendingMessages = this.pendingMessages.filter((m) => m.message?.$case !== 'userMovesMessage');
                 this.pendingMessages.push(message);
-                return;
+                return true;
             }
             const held = this.pendingMessages.filter((m) => m.message?.$case !== 'userMovesMessage').length;
             if (held < BotClient.MAX_PENDING_MESSAGES) {
                 this.pendingMessages.push(message);
-            } else {
-                console.warn(
-                    `[Bot ${this.config.botId}] Join still pending: dropped a ${message.message?.$case ?? 'message'} (queue full)`
-                );
+                return true;
             }
-            return;
+            console.warn(
+                `[Bot ${this.config.botId}] Join still pending: dropped a ${message.message?.$case ?? 'message'} (queue full)`
+            );
+            return false;
         }
 
         try {
             const encoded = ClientToServerMessage.encode(message).finish();
             this.ws.send(encoded);
+            return true;
         } catch (error) {
             console.error(`[Bot ${this.config.botId}] Error sending message:`, error);
+            return false;
         }
     }
 }

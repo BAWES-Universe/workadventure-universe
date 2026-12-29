@@ -6,6 +6,8 @@
  * A choice only picks a direction: nothing is changed, deleted or sent by it. That is why a typed or spoken answer counts
  * here, unlike on an approval card. The card never runs a tool; the pick goes back to the bot as what the person said.
  */
+import { hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
+import { hideSecretsWithAndWithoutMarkers, readEitherWithoutStandIns } from '../server/hiddenReadings';
 import { ASK_KEY } from './ApprovalCard';
 
 export interface QuestionChoice {
@@ -55,6 +57,18 @@ const BEFORE_MAX = 60;
 
 const clip = (value: string, max: number) => (value.length > max ? `${value.slice(0, Math.max(0, max - 1)).trimEnd()}…` : value);
 const tidy = (value: unknown, max: number): string => (typeof value === 'string' ? clip(value.replace(/\s+/g, ' ').trim(), max) : '');
+/**
+ * A text as one line with every key and code in it hidden. It is read as it was written AND as one line (a password's words are only read as one when they sit on one line, as
+ * `password: "x7 mango\nlemon river"` shows, and a line break can also keep a code span from being one: `\npl_7Hq2Xk9\n` between backticks), and a stretch is hidden if either reading hides it.
+ * Then it is cut to length, then hidden again (cut short, a code could be left with only some of its digits, and those digits would show).
+ */
+const safeLine = (value: unknown, max: number): string => {
+    if (typeof value !== 'string') return '';
+    // The invisible characters that split a key are taken out BEFORE the blanks are flattened (flattening reads U+FEFF as a blank, and the key would be split there), and so are the tool markers a
+    // model leaves in its words (`[get_2]`: a marker held in the middle of a key keeps its halves apart, and is no part of what a card says)
+    // (the stand-in characters are the code's own: any in what was said is read as a blank and as nothing)
+    return readEitherWithoutStandIns(value, (text) => hideSecrets(clip(hideSecretsWithAndWithoutMarkers(withoutKeySplitters(text)), max)));
+};
 
 export interface QuestionAsked {
     question: string;
@@ -69,7 +83,7 @@ export interface QuestionAsked {
  * must differ, so a pick means one thing.
  */
 export function readQuestion(args: Record<string, unknown>): { ok: true; asked: QuestionAsked } | { ok: false; why: string } {
-    const question = tidy(args.question, QUESTION_MAX);
+    const question = safeLine(args.question, QUESTION_MAX);
     if (!question) return { ok: false, why: 'A question card needs a question.' };
     const raw = Array.isArray(args.choices) ? args.choices : [];
     if (raw.length < QUESTION_MIN_CHOICES || raw.length > QUESTION_MAX_CHOICES) {
@@ -78,13 +92,15 @@ export function readQuestion(args: Record<string, unknown>): { ok: true; asked: 
     const choices: QuestionChoice[] = [];
     for (const item of raw) {
         const object: Record<string, unknown> = item && typeof item === 'object' ? (item as Record<string, unknown>) : { label: item };
-        const label = tidy(object.label, LABEL_MAX);
+        // A key or a code in a name is hidden before the names are compared: two names that differ only by a hidden key would look the same to the person
+        // (see safeLine: read as written and as one line, then cut, then hidden again)
+        const label = safeLine(object.label, LABEL_MAX);
         if (!label) return { ok: false, why: 'Every choice needs a short name.' };
-        const line = tidy(object.line, LINE_MAX);
+        const line = safeLine(object.line, LINE_MAX);
         choices.push({ id: `c${choices.length + 1}`, label, ...(line ? { line } : {}) });
     }
     if (new Set(choices.map((choice) => choice.label.toLowerCase())).size !== choices.length) {
-        return { ok: false, why: 'Every choice needs its own name.' };
+        return { ok: false, why: 'Every choice needs its own name, and a key, token or code cannot be part of a name (it is hidden, so two such names would look the same). Describe each choice in plain words instead.' };
     }
     const before = tidy(args.before, BEFORE_MAX);
     const safeBefore = before && !/https?:\/\/|www\.|[<>{}[\]@\d]/i.test(before) ? before.replace(/[.!?]+$/, '') : '';

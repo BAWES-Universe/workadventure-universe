@@ -31,6 +31,12 @@ let unsubscribeUserConnected: (() => void) | null = null;
 let unsubscribeMapEditor: (() => void) | null = null;
 let unsubscribeMapEditorVisibility: (() => void) | null = null;
 let unsubscribeSelectedTool: (() => void) | null = null;
+let summonStartTimeout: ReturnType<typeof setTimeout> | null = null;
+let summonInitTimeout: ReturnType<typeof setTimeout> | null = null;
+let summonRoomEnterTimeout: ReturnType<typeof setTimeout> | null = null;
+let summonFallbackTimeout: ReturnType<typeof setTimeout> | null = null;
+let summonRetryInterval: ReturnType<typeof setInterval> | null = null;
+let summonRefreshInterval: ReturnType<typeof setInterval> | null = null;
 // Lifecycle generation: bumped in destroy() so delayed setupBotEditor callbacks
 // scheduled before a navigation can never run against the previous room's state.
 let botEditorLifecycle = 0;
@@ -462,7 +468,7 @@ function injectBotEditorTool(sidebar: HTMLElement, options: ExtensionModuleOptio
     button.className = "peer p-3 aspect-square w-12 rounded hover:bg-white/10";
     button.id = "BotEditor";
     button.type = "button";
-    button.title = "Bot Editor";
+    button.title = "Brick Editor";
 
     // Create robot icon SVG
     const iconSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -556,7 +562,7 @@ function injectBotEditorTool(sidebar: HTMLElement, options: ExtensionModuleOptio
     const tooltip = document.createElement("div");
     tooltip.className =
         "bg-contrast/90 backdrop-blur-xl text-white tooltip absolute text-nowrap p-2 invisible opacity-0 transition-all peer-hover:visible peer-hover:opacity-100 rounded top-1/2 -translate-y-1/2 right-[130%]";
-    tooltip.textContent = "Bot Editor";
+    tooltip.textContent = "Brick Editor";
 
     toolButton.appendChild(button);
     toolButton.appendChild(tooltip);
@@ -872,13 +878,19 @@ function notifyRoomEnterForAllUsers(options: ExtensionModuleOptions) {
         console.log(`[Bot Extension] Notifying room enter for: ${options.roomId}`);
         // The Brick the person brought along walks into this room with them (game #2005): signed-in people only
         putVisitingBrickBeside();
+        const lifecycle = botEditorLifecycle;
         botApiService
             .notifyRoomEnter(options.roomId)
             .then(() => {
                 console.log("[Bot Extension] Room enter notified");
+                if (lifecycle !== botEditorLifecycle) return;
                 // After bots spawn, try to register summon buttons
                 // Give it a moment for bots to appear in the game scene
-                setTimeout(() => {
+                if (summonRoomEnterTimeout !== null) {
+                    clearTimeout(summonRoomEnterTimeout);
+                }
+                summonRoomEnterTimeout = setTimeout(() => {
+                    summonRoomEnterTimeout = null;
                     registerSummonButtonsForBots();
                 }, 3000);
             })
@@ -891,11 +903,15 @@ function notifyRoomEnterForAllUsers(options: ExtensionModuleOptions) {
 }
 
 // Store registered actions per RemotePlayer UUID so we can add them when menu opens
-const registeredActionsByUuid = new Map<string, WokaMenuAction[]>();
+/** Exported for tests. */
+export const registeredActionsByUuid = new Map<string, WokaMenuAction[]>();
 
 // Subscribe to wokaMenuStore to add our actions when menu is initialized
 let wokaMenuUnsubscriber: (() => void) | null = null;
-let lastProcessedMenu: { userUuid: string; actionCount: number } | null = null;
+let lastProcessedMenu: { userUuid: string; actionCount: number; shown: number } | null = null;
+// The card whose template button was asked for (`shown`: the store's own count of that card's opening, so the same person's card
+// replaced by another, a search card by the avatar's card, asks again), and the opening it was asked under
+let templateAsked: { userUuid: string; shown: number; opening: number } | null = null;
 
 // Counts the menus opened, so an answer that arrives after the card was closed (or reopened) adds nothing to it
 let wokaMenuOpening = 0;
@@ -908,13 +924,15 @@ const summonAnswers = new CardAnswers(
     (answer) => (answer.allowed === null ? 0 : CARD_ANSWER_KEPT_MS)
 );
 
-function setupWokaMenuHook() {
+/** Exported for tests. */
+export function setupWokaMenuHook() {
     if (wokaMenuUnsubscriber) return; // Already set up
 
     wokaMenuUnsubscriber = wokaMenuStore.subscribe((menuData: WokaMenuData | undefined) => {
         // When the menu is cleared, an answer still on its way adds nothing
         if (!menuData) {
             lastProcessedMenu = null;
+            templateAsked = null;
             wokaMenuOpening++;
             return;
         }
@@ -922,21 +940,32 @@ function setupWokaMenuHook() {
         // Only process if this is a fresh menu initialization
         // Fresh menu = actions array is empty (just initialized)
         // AND we haven't already processed this exact menu state
-        const currentState = { userUuid: menuData.userUuid, actionCount: menuData.actions.length };
+        const currentState = {
+            userUuid: menuData.userUuid,
+            actionCount: menuData.actions.length,
+            shown: menuData.opening,
+        };
         const isNewMenu =
             menuData.userUuid &&
             menuData.actions.length === 0 &&
             (!lastProcessedMenu ||
                 lastProcessedMenu.userUuid !== currentState.userUuid ||
+                lastProcessedMenu.shown !== currentState.shown ||
                 lastProcessedMenu.actionCount !== 0);
 
         if (isNewMenu) {
+            // A bot that shares a template offers "Use template" on its card whether or not Summon was registered for it yet (a bot
+            // can appear between two registration polls): asked once for each card that opens, under the opening of that card
+            if (templateAsked?.userUuid !== menuData.userUuid || templateAsked.shown !== menuData.opening) {
+                const asked = { userUuid: menuData.userUuid, shown: menuData.opening, opening: ++wokaMenuOpening };
+                templateAsked = asked;
+                addTemplateAction(menuData.userUuid, () => asked.opening === wokaMenuOpening);
+            }
             const actions = registeredActionsByUuid.get(menuData.userUuid);
-            if (actions && actions.length > 0) {
+            if (actions && actions.length > 0 && templateAsked) {
                 // Mark as processed immediately
                 lastProcessedMenu = currentState;
-                const opening = ++wokaMenuOpening;
-                addTemplateAction(menuData.userUuid, () => opening === wokaMenuOpening);
+                const opening = templateAsked.opening;
 
                 // Check if "Summon" action already exists (safety check)
                 const hasSummon = menuData.actions.some((a) => a.actionName === "Summon");
@@ -974,13 +1003,54 @@ function setupWokaMenuHook() {
     });
 }
 
+function clearSummonPollingTimers(): void {
+    if (summonStartTimeout !== null) {
+        clearTimeout(summonStartTimeout);
+        summonStartTimeout = null;
+    }
+    if (summonRetryInterval !== null) {
+        clearInterval(summonRetryInterval);
+        summonRetryInterval = null;
+    }
+    if (summonRefreshInterval !== null) {
+        clearInterval(summonRefreshInterval);
+        summonRefreshInterval = null;
+    }
+}
+
+function stopSummonButtonRegistration(): void {
+    clearSummonPollingTimers();
+    if (summonInitTimeout !== null) {
+        clearTimeout(summonInitTimeout);
+        summonInitTimeout = null;
+    }
+    if (summonRoomEnterTimeout !== null) {
+        clearTimeout(summonRoomEnterTimeout);
+        summonRoomEnterTimeout = null;
+    }
+    if (summonFallbackTimeout !== null) {
+        clearTimeout(summonFallbackTimeout);
+        summonFallbackTimeout = null;
+    }
+}
+
+function scheduleSummonFallbackRetry(): void {
+    if (summonFallbackTimeout !== null) {
+        clearTimeout(summonFallbackTimeout);
+    }
+    summonFallbackTimeout = setTimeout(() => {
+        summonFallbackTimeout = null;
+        registerSummonButtonsForBots();
+    }, 3000);
+}
+
 // Function to register summon button for bots
 function registerSummonButtonsForBots() {
     try {
         const scene = gameManager.getCurrentGameScene();
         if (!scene) {
             // Retry after a delay if scene isn't ready (but don't spam logs)
-            setTimeout(registerSummonButtonsForBots, 3000);
+            scheduleSummonFallbackRetry();
             return;
         }
 
@@ -996,7 +1066,7 @@ function registerSummonButtonsForBots() {
 
         if (!localUser) {
             // Retry if player not ready (but don't spam logs)
-            setTimeout(registerSummonButtonsForBots, 3000);
+            scheduleSummonFallbackRetry();
             return;
         }
 
@@ -1134,7 +1204,7 @@ function registerSummonButtonsForBots() {
 
 /** Tell the player why a Summon did not happen, in a short line. Every failure goes through here. */
 function showSummonFailure(failure: SummonFailure, botName: string | undefined, reason?: string): void {
-    const name = botName || "The bot";
+    const name = botName || "The Brick";
     // The owner's limits come in the bot server's own words (the owner's line when one is set); without them, plain ones
     const text =
         reason ||
@@ -1148,27 +1218,36 @@ function showSummonFailure(failure: SummonFailure, botName: string | undefined, 
 function initializeBotEditor(options: ExtensionModuleOptions) {
     console.log("[Bot Extension] Initializing bot editor, waiting for user connection...");
 
+    clearSummonPollingTimers();
+
     // Start registering summon buttons immediately (don't wait for userIsConnected)
     // This ensures buttons are available as soon as bots spawn
     const startSummonButtonRegistration = () => {
+        summonStartTimeout = null;
         // Try immediately
         registerSummonButtonsForBots();
         // Then retry every 3 seconds for the first 15 seconds (to catch bots as they spawn)
         let retries = 0;
         const maxRetries = 5;
-        const retryInterval = setInterval(() => {
+        summonRetryInterval = setInterval(() => {
             retries++;
             registerSummonButtonsForBots();
             if (retries >= maxRetries) {
-                clearInterval(retryInterval);
+                if (summonRetryInterval !== null) {
+                    clearInterval(summonRetryInterval);
+                    summonRetryInterval = null;
+                }
                 // Then switch to less frequent polling (every 10 seconds)
-                setInterval(registerSummonButtonsForBots, 10000);
+                if (summonRefreshInterval !== null) {
+                    clearInterval(summonRefreshInterval);
+                }
+                summonRefreshInterval = setInterval(registerSummonButtonsForBots, 10000);
             }
         }, 3000);
     };
 
     // Start registration after a short delay
-    setTimeout(startSummonButtonRegistration, 2000);
+    summonStartTimeout = setTimeout(startSummonButtonRegistration, 2000);
 
     // Wait for user to be connected, then set up bot editor UI (for authenticated users only)
     unsubscribeUserConnected = userIsConnected.subscribe((connected) => {
@@ -1221,6 +1300,8 @@ const botExtensionModule: ExtensionModule = {
     init(roomMetadata: unknown, options: ExtensionModuleOptions) {
         console.log("Bot Extension Module initialized");
 
+        stopSummonButtonRegistration();
+
         // Check if room changed (before storing new options or initializing service)
         // Compare with current roomId in BotApiService if it's already initialized
         const previousRoomId = _extensionOptions?.roomId || botApiService.getRoomId();
@@ -1249,7 +1330,8 @@ const botExtensionModule: ExtensionModule = {
         }
 
         // Also start summon button registration after bots have time to spawn
-        setTimeout(() => {
+        summonInitTimeout = setTimeout(() => {
+            summonInitTimeout = null;
             registerSummonButtonsForBots();
         }, 3000);
 
@@ -1330,12 +1412,21 @@ const botExtensionModule: ExtensionModule = {
         // when the editor is reopened after navigating to a new map
         // Also, don't clear botEditorOpen state - we'll check if tool is still selected in init()
 
+        // The waits of the room that is left (for the sign-in, for the player's sprite) end with it: they would post an entry sync for a
+        // room the person is no longer in
+        stopWaitingToSignIn?.();
+        stopWaitingToSignIn = undefined;
+        stopWaitingForPlace?.();
+        stopWaitingForPlace = undefined;
+
         // Notify bot-server that player left the room (may despawn bots if room is empty)
         if (_extensionOptions?.roomId && botApiService.isInitialized()) {
             botApiService.notifyRoomLeave(_extensionOptions.roomId).catch((e) => {
                 console.warn("[Bot Editor] Failed to notify room leave:", e);
             });
         }
+
+        stopSummonButtonRegistration();
 
         if (unsubscribeUserConnected) {
             unsubscribeUserConnected();

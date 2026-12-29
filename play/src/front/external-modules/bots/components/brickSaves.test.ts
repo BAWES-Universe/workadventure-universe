@@ -61,6 +61,12 @@ describe("what a Brick's page saves (Slice 13)", () => {
         });
     });
 
+    it("sends the answer length once it is picked", () => {
+        const saved = brickSavedOf(bot());
+        const now = brickSavedOf(bot({ behaviorConfig: { ...bot().behaviorConfig, answerLength: "short" } }));
+        expect(brickChangeBetween(saved, now)).toEqual({ behaviorConfig: { answerLength: "short" } });
+    });
+
     it("sends a cleared companion and a cleared line as none", () => {
         const saved = brickSavedOf(bot({ companionTextureId: "dog-2" }));
         const now = brickSavedOf(bot({ companionTextureId: null, description: "  " }));
@@ -131,6 +137,22 @@ describe("a Brick's page after template parts were taken (#2008)", () => {
         expect(after.bot.chatInstructions).toBe("Be brief, and funny.");
         expect(brickChangeBetween(after.saved, brickSavedOf(after.bot))).toEqual({
             chatInstructions: "Be brief, and funny.",
+        });
+    });
+
+    it("counts what Orbit has now as saved even where the person is typing, so going back to the old text is sent", () => {
+        // Orbit had "Be brief.", the person typed "Be brief, and funny.", the update stored the music companion text
+        const here = bot({ chatInstructions: "Be brief, and funny.", description: "My own line" });
+        const after = brickAfterTemplate(here, brickSavedOf(bot()), fresh, ["instructions", "description"]);
+        expect(after.bot.chatInstructions).toBe("Be brief, and funny.");
+        expect(after.bot.description).toBe("My own line");
+        expect(after.saved.chatInstructions).toBe(brickSavedOf(fresh).chatInstructions);
+        expect(after.saved.description).toBe(brickSavedOf(fresh).description);
+        // They go back to the text Orbit had before the update: it is not what Orbit stores now, so it is sent
+        const back = { ...after.bot, chatInstructions: "Be brief.", description: "Your own Brick" };
+        expect(brickChangeBetween(after.saved, brickSavedOf(back))).toEqual({
+            chatInstructions: "Be brief.",
+            description: "Your own Brick",
         });
     });
 

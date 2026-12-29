@@ -46,6 +46,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v6
 
+      # Docker image references must be lowercase, but github.repository_owner keeps the org's
+      # capitalisation (BAWES-Universe). Compose builds ghcr.io/<owner>/<image>:<tag>, so use the
+      # lowercase owner (ghcr.io/bawes-universe/...). Without it the stack never starts and the
+      # tests never run ("repository name must be lowercase"). The runner restores the default
+      # GITHUB_REPOSITORY_OWNER after a step's env block and Compose prefers the shell value over
+      # .env, so the lowercase value travels as IMAGE_OWNER and each compose command sets
+      # GITHUB_REPOSITORY_OWNER inline.
+      - name: Lowercase image owner
+        id: owner
+        run: |
+          echo "lower=${REPO_OWNER,,}" >> "$GITHUB_OUTPUT"
+          echo "IMAGE_OWNER=${REPO_OWNER,,}" >> "$GITHUB_ENV"
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+
       - name: Set up Node.js
         uses: actions/setup-node@v3
         with:
@@ -84,19 +99,35 @@ jobs:
         id: docker-tag
         run: |
           if [ "${{ github.event_name }}" == "workflow_dispatch" ] && [ -n "${{ github.event.inputs.docker_tag }}" ]; then
-            echo "tag=${{ github.event.inputs.docker_tag }}" >> $GITHUB_OUTPUT
+            TAG="${{ github.event.inputs.docker_tag }}"
           elif [ "${{ github.event_name }}" == "workflow_run" ]; then
-            # Use the branch name from the triggering workflow (universe branch)
+            # Test the image built from the exact commit that triggered this run. The build workflow tags
+            # every image <branch>-<7 character sha> and never moves that tag; the bare branch tag moves with
+            # the next push, so a late run could test a different release than the one it is gating.
             BRANCH_NAME="${{ github.event.workflow_run.head_branch }}"
             if [ -z "$BRANCH_NAME" ]; then
               # Fallback to 'universe' if branch name not available
               BRANCH_NAME="universe"
             fi
+            HEAD_SHA="${{ github.event.workflow_run.head_sha }}"
             # Same sanitising as docker/metadata-action's branch tag: feature/x is tagged feature-x.
-            echo "tag=${BRANCH_NAME//\//-}" >> $GITHUB_OUTPUT
+            TAG="${BRANCH_NAME//\//-}-${HEAD_SHA:0:7}"
           else
-            echo "tag=latest" >> $GITHUB_OUTPUT
+            TAG=latest
           fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+
+          # Only a push to `universe` builds the client with the legacy browser plugin
+          # (FAST_BUILD in build-universe-images.yml is empty for that build alone). A manual run
+          # names just a tag: `latest`, `universe` and `universe-<sha>` are release images.
+          if [ "${{ github.event_name }}" == "workflow_run" ]; then
+            if [ "${{ github.event.workflow_run.event }}" == "push" ]; then LEGACY=true; else LEGACY=false; fi
+          elif [[ "$TAG" =~ ^(latest|universe(-[0-9a-f]{7})?)$ ]]; then
+            LEGACY=true
+          else
+            LEGACY=false
+          fi
+          echo "legacy=$LEGACY" >> $GITHUB_OUTPUT
 
       - name: Login to GHCR
         uses: docker/login-action@v4
@@ -123,24 +154,23 @@ jobs:
           sed -i "s/LIVEKIT_API_SECRET=/LIVEKIT_API_SECRET=12345678901234567890123456789012/g" .env
           sed -i "s/MAX_PER_GROUP=4/MAX_PER_GROUP=100/g" .env
           echo "WOKA_SPEED=3" >> .env
-          echo "GITHUB_REPOSITORY_OWNER=${{ github.repository_owner }}" >> .env
+          echo "GITHUB_REPOSITORY_OWNER=${{ steps.owner.outputs.lower }}" >> .env
         env:
           DOCKER_TAG: ${{ steps.docker-tag.outputs.tag }}
         working-directory: contrib/docker
 
       - name: Start WorkAdventure with Universe images
         run: |
-          docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml up -d
+          GITHUB_REPOSITORY_OWNER="$IMAGE_OWNER" docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml up -d
         env:
           DOCKER_TAG: ${{ steps.docker-tag.outputs.tag }}
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         working-directory: contrib/docker
 
       - name: Wait for services to be ready
         run: |
           echo "Waiting for services to start..."
           sleep 15
-          docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml ps
+          GITHUB_REPOSITORY_OWNER="$IMAGE_OWNER" docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml ps
         working-directory: contrib/docker
 
       - name: Upload test-map
@@ -156,32 +186,33 @@ jobs:
         env:
           DOCKER_TAG: ${{ steps.docker-tag.outputs.tag }}
           NO_FLAKY: false
+          # True for a release image: its legacy browser plugin polyfills structuredClone
+          # (see tests/tests/browser_not_supported.spec.ts). Dev and PR images have no polyfill.
+          UNIVERSE_LEGACY_BROWSER_BUILD: ${{ steps.docker-tag.outputs.legacy }}
 
       - name: Display docker compose logs on failure
         if: failure()
         run: |
-          docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml logs
+          GITHUB_REPOSITORY_OWNER="$IMAGE_OWNER" docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml logs
         env:
           DOCKER_TAG: ${{ steps.docker-tag.outputs.tag }}
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         working-directory: contrib/docker
 
       - name: Display containers state on failure
         if: failure()
         run: |
-          docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml ps
+          GITHUB_REPOSITORY_OWNER="$IMAGE_OWNER" docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml ps
         env:
           DOCKER_TAG: ${{ steps.docker-tag.outputs.tag }}
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         working-directory: contrib/docker
 
       - name: Side-load docker compose logs in playwright report
         if: failure()
         run: |
-          docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml logs > ../../tests/playwright-report/docker-compose.log
+          mkdir -p ../../tests/playwright-report
+          GITHUB_REPOSITORY_OWNER="$IMAGE_OWNER" docker compose -f docker-compose.prod.yaml -f docker-compose.universe.yaml -f tests/docker-compose.test.yaml logs > ../../tests/playwright-report/docker-compose.log
         env:
           DOCKER_TAG: ${{ steps.docker-tag.outputs.tag }}
-          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
         working-directory: contrib/docker
 
       - name: Upload Playwright report

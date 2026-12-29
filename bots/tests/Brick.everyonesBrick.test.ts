@@ -94,6 +94,13 @@ describe('A Brick is read for direct messages only', () => {
         expect(config!.createdAt).toBeInstanceOf(Date);
     });
 
+    it('keeps the owner\'s WorkAdventure uuid when Orbit sends it with the Brick, and only a plain string', async () => {
+        get.mockResolvedValue({ status: 200, data: orbitBrick({ brick: { ownerId: 'user-alice', ownerUuid: 'wa-uuid-alice', isDefault: true } }) });
+        expect((await service.getBotConfiguration(BRICK, 5000, { bricks: true }))!.brick).toEqual({ ownerId: 'user-alice', ownerUuid: 'wa-uuid-alice', isDefault: true });
+        get.mockResolvedValue({ status: 200, data: orbitBrick({ brick: { ownerId: 'user-alice', ownerUuid: { x: 1 }, isDefault: true } }) });
+        expect((await service.getBotConfiguration(BRICK, 5000, { bricks: true }))!.brick).toEqual({ ownerId: 'user-alice', isDefault: true });
+    });
+
     it('asks as before for everyone else, who still hear "no such bot" for a Brick: from Orbit, or here if Orbit ever sent one unasked', async () => {
         get.mockRejectedValueOnce({ isAxiosError: true, response: { status: 404 } });
         expect(await service.getBotConfiguration(BRICK)).toBeNull();
@@ -163,8 +170,8 @@ describe("A Brick's own way of talking", () => {
             expect(text).toContain(`Your name is ${name}.`);
             // "Bot" and "Brick" are the same word to it
             expect(text).toContain('People also say "bot": to you the two words mean the same thing');
-            // It lives in its owner's chats
-            expect(text).toContain('you live in their chats, not in a room on the map');
+            // It lives in its owner's chats, and where it is right now is said in its rules
+            expect(text).toContain('you live in their chats. Where you are right now is said in your rules below');
             // No gender
             expect(text).toContain('neither a "he" nor a "she"');
             // Only what works today
@@ -178,7 +185,7 @@ describe("A Brick's own way of talking", () => {
     });
 });
 
-describe('The rules of a direct message with a bot that has no room', () => {
+describe("The rules of a direct message with a bot that has no room (a guest's Brick; a person's own Brick has brickRules.ts)", () => {
     const now = new Date('2026-11-11T12:00:00Z');
     const brick = buildSystemPrompt({ chatInstructions: 'You are Brick.', channel: 'dm', noRoom: true, now });
     const roomBot = buildSystemPrompt({ chatInstructions: 'You are Brick.', channel: 'dm', now });

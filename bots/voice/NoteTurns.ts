@@ -16,7 +16,7 @@
 import { createHash } from 'node:crypto';
 import { availableParallelism } from 'node:os';
 import { decryptApiKey } from '../ai/encryption';
-import { HearingError, type ClipHearer, type HeardNote, type HearHooks } from './NoteHearing';
+import { HearingError, hearingScore, isUnclear, type ClipHearer, type HeardNote, type HearHooks } from './NoteHearing';
 import type { NoteLength } from './NoteLength';
 import type { CleanupJob, NoteHearingAnswer, Reservation, TurnEvent, VoiceNoteCapabilities, VoiceNoteOrbit } from './VoiceNoteOrbit';
 import type { RecognitionConfig } from './protocol';
@@ -38,7 +38,7 @@ export type GuestNoteTurn =
     /** Answered before: the kept answer, sent again without running anything. */
     | { kind: 'answered'; turnId: string; transcript: string; answer: string }
     /** Not heard, and nothing is pending: "This note is over N minutes", or "Couldn't listen to this note". */
-    | { kind: 'refused'; why: 'too-long' | 'busy' | 'failed'; longestSeconds?: number }
+    | { kind: 'refused'; why: 'too-long' | 'busy' | 'failed' | 'unclear'; longestSeconds?: number }
     /** Its answer is no longer kept: "This answer is no longer available. Send it again." */
     | { kind: 'expired' }
     /** It may have been heard or answered by a server that is gone: never run again on its own. "Couldn't finish this one." */
@@ -58,8 +58,10 @@ export interface NoteTurnsOptions {
     /** The longest voice note now (Orbit's Limits), in seconds; undefined when Orbit can't say. */
     longestSeconds: () => Promise<number | undefined>;
     maxBytes: number;
+    /** The median confidence under which words are not acted on (NoteWords.ts); none when left out. */
+    unclearBelow?: number;
     /** How a person's key did, for its health. */
-    report?: (botId: string, providerId: string, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }) => void;
+    report?: (botId: string, providerId: string, outcome: { ok: true } | { ok: false; status?: number; rejected?: boolean }, keyVersion?: string) => void;
     timeoutMs?: number;
     log?: (message: string) => void;
     now?: () => number;
@@ -85,6 +87,14 @@ export class NoteTurns {
     private readonly done = new Map<string, { at: number; result: Promise<TurnHeard> }>();
     private cleanupTimer: NodeJS.Timeout | undefined;
     private cleaning = false;
+    /**
+     * Provider objects (a file, a transcription) that Orbit could not keep as a cleanup job and that could not be deleted at once either:
+     * kept, by object, until Orbit takes them as a job, which is what confirms they are deleted. Without this the provider keeps a
+     * person's audio and transcript until its own expiry (up to 30 days).
+     */
+    private unconfirmed = new Map<string, { providerId: string; region: string | null; kind: 'file' | 'transcription'; objectId: string; since: number }>();
+    private static readonly UNCONFIRMED_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+    private static readonly UNCONFIRMED_MAX = 500;
     /** Notes being read and measured now, across bots and guests. */
     private measuring = 0;
 
@@ -134,7 +144,7 @@ export class NoteTurns {
      * Hears one note for a bot. `turnId` is the chat's own id for the note, the same on every try. `onStart` is called once the note
      * is reserved and this server holds its hearing, just before the provider gets it ("Listening…"); never for a refused note.
      */
-    hear(botId: string, turnId: string, clip: { url?: string; bytes?: Uint8Array }, sender: NoteSender, onStart?: () => void): Promise<TurnHeard> {
+    hear(botId: string, turnId: string, clip: { url?: string; bytes?: Uint8Array; expect?: string[] }, sender: NoteSender, onStart?: () => void): Promise<TurnHeard> {
         const key = `${botId}|${turnId}`;
         const now = this.now();
         for (const [id, entry] of this.done) {
@@ -169,7 +179,7 @@ export class NoteTurns {
         };
     }
 
-    private async run(botId: string, turnId: string, clip: { url?: string; bytes?: Uint8Array }, sender: NoteSender, onStart?: () => void): Promise<TurnHeard> {
+    private async run(botId: string, turnId: string, clip: { url?: string; bytes?: Uint8Array; expect?: string[] }, sender: NoteSender, onStart?: () => void): Promise<TurnHeard> {
         const started = this.now();
         // A burst of notes never starts more ffmpeg runs than the server takes: one more is "busy", asked again later
         const free = this.admit();
@@ -222,16 +232,16 @@ export class NoteTurns {
             return words !== null ? { ok: true, text: words, provider: 'kept', clipSeconds: measured.seconds, timings: { downloadMs, uploadMs: 0, waitMs: 0, totalMs: this.now() - started } } : { ok: false, reason: 'failed' };
         }
         if (turn.state !== 'reserved' && turn.state !== 'hearing') return { ok: false, reason: 'failed' };
-        return this.hearStage(turn.id, measured, { started, downloadMs, botId, onStart });
+        return this.hearStage(turn.id, measured, { started, downloadMs, botId, onStart, expect: clip.expect });
     }
 
     /** Takes the hearing stage of a reserved turn and hears its normalized copy; the words are kept at Orbit. */
     private async hearStage(
         turnId: string,
         measured: { seconds: number; bytes: Uint8Array; filename: string },
-        context: { started: number; downloadMs: number; botId?: string; onStart?: () => void }
+        context: { started: number; downloadMs: number; botId?: string; onStart?: () => void; expect?: string[] }
     ): Promise<HeardNote> {
-        const { started, downloadMs, botId, onStart } = context;
+        const { started, downloadMs, botId, onStart, expect } = context;
         const turn = { id: turnId };
         const lease = await this.options.orbit.leaseVoiceNote(turn.id, { stage: 'hearing', adapters: this.adapters() }, this.timeoutMs);
         if ('reason' in lease) return { ok: false, reason: lease.reason === 'held' ? 'busy' : lease.reason === 'no-hearing' ? 'none' : 'failed' };
@@ -277,7 +287,9 @@ export class NoteTurns {
             if (unkept.transcription) direct.push(['transcription', unkept.transcription]);
             if (unkept.file) direct.push(['file', unkept.file]);
             for (const [kind, id] of direct) {
-                await (remove ? remove({ key: settings.key ?? '', ...(settings.endpoint ? { endpoint: settings.endpoint } : {}) }, kind, id) : Promise.resolve(0)).catch(() => undefined);
+                const status = await (remove ? remove({ key: settings.key ?? '', ...(settings.endpoint ? { endpoint: settings.endpoint } : {}) }, kind, id) : Promise.resolve(0)).catch(() => -1);
+                // Deleted, or already gone, is confirmed. Anything else is kept to be tried again
+                if (!(status >= 200 && status < 300) && status !== 404) this.keepUnconfirmed(providerId, region, kind, id);
             }
         };
         const hooks: HearHooks = {
@@ -294,8 +306,16 @@ export class NoteTurns {
 
         onStart?.();
         try {
-            const heard = lease.reconcile && hearer.reconcile ? await hearer.reconcile(settings, lease.reconcile, hooks) : await hearer.hear(settings, { bytes: measured.bytes, filename: measured.filename }, hooks);
-            if (owner && botId) this.options.report?.(botId, providerId, { ok: true });
+            const heard = lease.reconcile && hearer.reconcile ? await hearer.reconcile(settings, lease.reconcile, hooks) : await hearer.hear(settings, { bytes: measured.bytes, filename: measured.filename, ...(expect?.length ? { expect } : {}) }, hooks);
+            const version = hearing.provider.keyVersion ? [hearing.provider.keyVersion] : [];
+            if (owner && botId) this.options.report?.(botId, providerId, { ok: true }, ...version);
+            this.log(hearingScore(heard, this.options.unclearBelow));
+            // Words too unsure to act on are never kept as heard, so no later try reads them back. The provider did the work: it stays counted
+            if (isUnclear(heard, this.options.unclearBelow)) {
+                await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: 'yes' });
+                await letGo();
+                return { ok: false, reason: 'unclear', ...(heard.language ? { language: heard.language } : {}) };
+            }
             await this.keepWords(turn.id, { event: 'heard', generation: lease.generation, transcript: heard.text, seconds: Math.max(0, Math.ceil(heard.seconds ?? measured.seconds)) });
             // Kept, or Orbit still could not be told after the tries above (logged): nothing stays at the provider either way, as
             // the plan says. Without the words at Orbit a guest's turn is not answered, and the guest sends the note again
@@ -304,12 +324,15 @@ export class NoteTurns {
             this.log(`heard a ${measured.seconds.toFixed(1)} s note with ${settings.adapter} in ${totalMs} ms (download ${downloadMs}, upload ${heard.uploadMs}, wait ${heard.waitMs})`);
             return { ok: true, text: heard.text, provider: settings.adapter, clipSeconds: measured.seconds, timings: { downloadMs, uploadMs: heard.uploadMs, waitMs: heard.waitMs, totalMs } };
         } catch (error) {
-            // Taken by the provider, or cut off by the clock: it may have been charged, so it stays counted
-            const charged = submitted ? 'yes' : error instanceof HearingError && error.status !== 504 && error.status !== undefined ? 'no' : 'unknown';
+            // Only a refusal before the provider took the note is surely free. Anything else may have been charged, so its seconds stay
+            // counted, and nothing says it was, so Orbit books nothing ('yes' is for a note the provider returned words for)
+            const refused = !submitted && error instanceof HearingError && error.status !== 504 && error.status !== undefined;
+            const charged = refused ? 'no' : 'unknown';
             await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged });
             await letGo();
             if (error instanceof HearingError) {
-                if (owner && botId) this.options.report?.(botId, providerId, { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) });
+                const version = hearing.provider.keyVersion ? [hearing.provider.keyVersion] : [];
+                if (owner && botId) this.options.report?.(botId, providerId, { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) }, ...version);
                 if (error.rejected) return { ok: false, reason: 'rejected', status: error.status };
                 return { ok: false, reason: 'failed', ...(error.status !== undefined ? { status: error.status } : {}) };
             }
@@ -375,7 +398,7 @@ export class NoteTurns {
             if (turn.state === 'reserved' || turn.state === 'hearing') {
                 const started = this.now();
                 const heard = await this.hearStage(turn.id, measured, { started, downloadMs: 0 });
-                if ('reason' in heard) return { kind: 'refused', why: heard.reason === 'busy' ? 'busy' : 'failed' };
+                if ('reason' in heard) return { kind: 'refused', why: heard.reason === 'busy' || heard.reason === 'unclear' ? heard.reason : 'failed' };
             } else if (turn.state === 'answering') {
                 return { kind: 'refused', why: 'busy' };
             } else if (turn.state === 'answered' || turn.state === 'delivered') {
@@ -481,6 +504,33 @@ export class NoteTurns {
         return unkept;
     }
 
+    private keepUnconfirmed(providerId: string, region: string | null, kind: 'file' | 'transcription', objectId: string): void {
+        this.log(`could not delete a ${kind} at the provider, keeping it to try again`);
+        this.unconfirmed.set(`${providerId}|${kind}|${objectId}`, { providerId, region, kind, objectId, since: this.now() });
+        // Bounded: the oldest are let go first
+        while (this.unconfirmed.size > NoteTurns.UNCONFIRMED_MAX) {
+            const oldest = this.unconfirmed.keys().next().value;
+            if (oldest === undefined) break;
+            this.unconfirmed.delete(oldest);
+        }
+    }
+
+    /** Offers what could not be deleted to Orbit as cleanup jobs again; what it takes is let go. Stops at the first refusal (Orbit is down): the rest wait. */
+    private async offerUnconfirmed(): Promise<void> {
+        for (const [key, entry] of [...this.unconfirmed]) {
+            if (this.now() - entry.since > NoteTurns.UNCONFIRMED_KEEP_MS) {
+                this.unconfirmed.delete(key);
+                continue;
+            }
+            try {
+                await this.options.orbit.addVoiceNoteCleanup({ providerId: entry.providerId, region: entry.region, kind: entry.kind, objectId: entry.objectId }, this.timeoutMs);
+                this.unconfirmed.delete(key);
+            } catch {
+                return;
+            }
+        }
+    }
+
     /** Deletes what is due, until the provider confirms each. Runs one round at a time; never throws. */
     async cleanNow(): Promise<number> {
         if (this.cleaning) return 0;
@@ -489,6 +539,7 @@ export class NoteTurns {
         try {
             // An Orbit from before has no cleanup jobs: its notes are deleted at once, as before
             if (!needsAll(await this.capabilities().catch(() => null))) return 0;
+            await this.offerUnconfirmed();
             const jobs = await this.options.orbit.claimVoiceNoteCleanups(20, this.timeoutMs);
             for (const job of jobs) {
                 await this.cleanOne(job);

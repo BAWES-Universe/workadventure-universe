@@ -1,5 +1,6 @@
 import type { ChatMessageContent, ChatMessageType } from "../../../Connection/ChatConnection";
 import { isSvgAttachmentUrl } from "../../../../Utils/AttachmentUrls";
+import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
 
 /** The reactions offered in one tap, in the order they are shown (phones show all, the desktop bar the first three). */
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"] as const;
@@ -65,14 +66,35 @@ function looksLikeFileName(text: string): boolean {
 /** Plain text of a message body, which may hold HTML (Matrix). Parsing with DOMParser runs no script. */
 export function bodyToPlainText(body: string): string {
     if (!/[<&]/.test(body)) return body.trim();
-    const documentFromBody = new DOMParser().parseFromString(body, "text/html");
+    const documentFromBody = new DOMParser().parseFromString(unwrapLinks(body, true), "text/html");
     return (documentFromBody.body.textContent ?? "").trim();
 }
 
 /** The text "Copy text" copies: the message, or the caption sent with a file. Undefined when there is none. */
 export function getCopyableText(type: ChatMessageType, content: ChatMessageContent): string | undefined {
     if (!TEXT_TYPES.has(type) && !MEDIA_TYPES.has(type)) return undefined;
+    // A forwarded message copies the note and the forwarded words, as they read in the chat
+    if (content.forwarded) {
+        // Already the words as they were written: read as plain text, not as HTML a second time
+        const parts = [content.forwarded.note, content.forwarded.words]
+            .map((part) => unwrapLinks(part).trim())
+            .filter((part) => part !== "");
+        return parts.length > 0 ? parts.join("\n\n") : undefined;
+    }
     const text = bodyToPlainText(content.body ?? "");
+    if (text === "") return undefined;
+    // A Matrix file's body is its file name, not a caption.
+    if (MEDIA_TYPES.has(type) && getSaveableFiles(type, content).some((file) => file.name === text)) return undefined;
+    return text;
+}
+
+/**
+ * The words of a message as they were written (a text, or the caption sent with a file), for forwarding: the same words the message itself shows,
+ * so a forwarded copy reads like the original. Not read as HTML (a code span with a tag in it keeps its tag). Undefined when there are none.
+ */
+export function getForwardableWords(type: ChatMessageType, content: ChatMessageContent): string | undefined {
+    if (!TEXT_TYPES.has(type) && !MEDIA_TYPES.has(type)) return undefined;
+    const text = (content.plainBody ?? content.body ?? "").trim();
     if (text === "") return undefined;
     // A Matrix file's body is its file name, not a caption.
     if (MEDIA_TYPES.has(type) && getSaveableFiles(type, content).some((file) => file.name === text)) return undefined;
@@ -129,8 +151,10 @@ export function previewLine(
         audio: string;
     }
 ): string {
-    if (!MEDIA_TYPES.has(type)) return content.body ?? "";
-    const body = (getMediaCaption(content) ?? "").trim();
+    // A forwarded message has no words in its body: its note, else what was forwarded, is the line
+    if (!MEDIA_TYPES.has(type))
+        return content.forwarded ? content.forwarded.note.trim() || content.forwarded.words : content.body ?? "";
+    const body = (getMediaCaption(content) ?? content.forwarded?.note ?? "").trim();
     // A gallery's body can be the name of any of its files.
     const caption = content.fileNames?.some((name) => name.trim() === body) ? "" : body;
     if (caption !== "") return caption;
