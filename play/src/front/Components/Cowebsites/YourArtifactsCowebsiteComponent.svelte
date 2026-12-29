@@ -4,7 +4,7 @@
     import type { ChatArtifact } from "../../Artifacts/ArtifactApi";
     import { YOUR_ARTIFACTS_ICON, YOUR_ARTIFACTS_ICON_BACKGROUND } from "../../Artifacts/artifactBadge";
     import { yourArtifactsList } from "../../Artifacts/chatArtifactsList";
-    import ArtifactRow from "../../Chat/Components/Room/Details/ArtifactRow.svelte";
+    import { Opens, OwnedRow, type Selection } from "../../Artifacts/opens";
     import { sharedSectionOf, type SharedSection } from "../../Chat/Components/Room/Details/SharedItems";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
     import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
@@ -74,9 +74,15 @@
         if (sentinel) observer.observe(sentinel);
     }
     onDestroy(() => observer?.disconnect());
+
+    let selected: Selection | undefined;
+    $: if (selected && (!visible || !$list.artifacts.includes(selected.artifact))) selected = undefined;
 </script>
 
-<div class="your-artifacts" class:hidden={!visible} data-testid="yourArtifacts">
+{#if selected}
+    <Opens {selected} back={() => (selected = undefined)} />
+{/if}
+<div class="your-artifacts" class:hidden={!visible || !!selected} data-testid="yourArtifacts">
     <OpenHereRow name={$LL.chat.artifacts.yours()} line={$LL.chat.artifacts.yoursLine({ count: $list.total })}>
         <span slot="icon"
             ><OpenHereItemIcon src={YOUR_ARTIFACTS_ICON} background={YOUR_ARTIFACTS_ICON_BACKGROUND} /></span
@@ -88,7 +94,7 @@
                 <h3 class="shared-heading">{section.label}</h3>
                 <div class="shared-group">
                     {#each section.items as artifact (artifact.id)}
-                        <ArtifactRow {artifact} showMaker />
+                        <OwnedRow {artifact} inspect={(item) => (selected = item)} />
                     {/each}
                 </div>
             </section>

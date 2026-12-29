@@ -252,6 +252,22 @@ export class ArtifactController extends BaseHttpController {
             );
         });
 
+        /** Only the signed identity goes to Orbit. No browser-supplied person, range or date filter. */
+        this.app.options("/artifacts/:id/opens", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
+        this.app.post(
+            "/artifacts/:id/opens",
+            [authenticated],
+            async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(req, res, "read opens for", (viewer, id) => {
+                    const { person } = viewer(undefined);
+                    if (!person.signedIn) throw new ArtifactsError("not_found", 404);
+                    return artifactsService.opens(id, person);
+                });
+            }
+        );
+
         this.app.post("/artifacts/:id/open", [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
             await this.answer(req, res, "open", async (viewer, id, measure) => {
                 const body = OpenBody.safeParse(req.body ?? {});
