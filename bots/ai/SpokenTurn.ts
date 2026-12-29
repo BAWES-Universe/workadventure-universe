@@ -6,6 +6,7 @@
  * The tools named here have no card, so they are not run at all until the person types it. No word of what was said is read
  * to decide any of this.
  */
+import { ANSWER_LENGTH_TOOL } from './AnswerTools';
 import { CHANGE_TASK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { isInstantTool } from './InstantTools';
 import { PAYMENT_TOOL } from './KeyTools';
@@ -19,8 +20,11 @@ const RECURRING: readonly string[] = [SET_BRIEFING_TOOL, SET_WATCH_TOOL, SET_GOA
 /** What only quiets or ends something already kept: it spends nothing. Cancel is not one: it deletes, and there is no undo. */
 const QUIETING: readonly unknown[] = ['snooze', 'pause', 'close'];
 
-/** Whether one of the Brick's own tools that has no card waits for a typed line: it spends, takes money, starts spending later, or deletes for good. */
+/**
+ * Whether one of the Brick's own tools that has no card waits for a typed line: it spends, takes money, starts spending later, deletes
+ * for good, or changes a setting of the Brick (how much it says: its card offers Undo, but only after it was saved).
+ */
 export function waitsForTyping(name: string, args: Record<string, unknown> | null | undefined): boolean {
-    if (isInstantTool(name) || name === PAYMENT_TOOL || name === FORGET_MEMORY_TOOL || RECURRING.includes(name)) return true;
+    if (isInstantTool(name) || name === PAYMENT_TOOL || name === FORGET_MEMORY_TOOL || name === ANSWER_LENGTH_TOOL || RECURRING.includes(name)) return true;
     return name === CHANGE_TASK_TOOL && !QUIETING.includes(args?.action);
 }

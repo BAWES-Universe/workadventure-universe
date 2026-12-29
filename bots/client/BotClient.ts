@@ -273,6 +273,8 @@ export class BotClient {
 
     /** The person with this player number in the bot's own room, or null while who they are isn't known. */
     private talkerInOwnRoom(playerId: number): { userId: string; isGuest: boolean } | null {
+        // A caller from another room is known by a number of this connection's own (personNumber)
+        for (const [spaceUserId, number] of this.callerNumbers) if (number === playerId) return this.voiceWho.get(spaceUserId) ?? null;
         const prefix = this.ownRoomPrefix();
         return prefix === null ? null : (this.voiceWho.get(`${prefix}${playerId}`) ?? null);
     }
@@ -388,6 +390,7 @@ export class BotClient {
      */
     async connect(): Promise<void> {
         this.ended = false;
+        this.callerNumbers.clear();
         return new Promise((resolve, reject) => {
             const url = new URL('ws/room', this.config.wsUrl || this.config.pusherUrl);
             url.protocol = url.protocol.replace('http', 'ws');
@@ -525,7 +528,7 @@ export class BotClient {
         this.ended = true;
         const free = [...this.heldNumbers].filter((id) => this.unhold(id));
         this.heldNumbers.clear();
-        this.callerNumbers.clear();
+        // Callers' numbers stay until the next connect: the voice's last report of what a call used still names its caller by one
         for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.leaveMemory?.(free);
         this.pastBehaviors = [];
     }
@@ -3469,7 +3472,8 @@ export class BotClient {
     startCallReply(spaceName: string): { moreWords(): void; say(text: string, mood?: string): Promise<boolean>; done(): void } | undefined {
         const caller = this.callerIds.get(spaceName);
         if (!caller) return undefined;
-        const responseId = `bot-${this.config.botId}-player-${BotClient.playerIdOf(caller)}-call-${uuidv4()}`;
+        // The number the voice knows the caller by, or nothing of the reply is said
+        const responseId = `bot-${this.config.botId}-player-${this.personNumber(caller)}-call-${uuidv4()}`;
         this.speech?.begin(responseId);
         // While a reply is under way the call is not quiet, however long it takes (callQuietFor)
         this.callReplies += 1;
@@ -3520,7 +3524,7 @@ export class BotClient {
         const busy =
             this.callReplies > 0 ||
             (!!this.voice && !this.voice.takesMicFrom(spaceName, caller)) ||
-            !!this.speech?.isSpeakingTo(BotClient.playerIdOf(caller));
+            !!this.speech?.isSpeakingTo(this.personNumber(caller, false));
         if (busy) this.callActiveAt = now;
         return now - this.callActiveAt;
     }
