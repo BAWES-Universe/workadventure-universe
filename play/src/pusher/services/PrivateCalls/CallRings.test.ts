@@ -17,15 +17,16 @@ function setup() {
     const tabs = [a, b, second, c];
     const history: PrivateCallHistory[] = [];
     const check = vi.fn(
-        async (_: string, targetUuid: string): Promise<Permission> => ({
-            allowed: true,
-            isFriend: true,
-            name: targetUuid,
-            targetUuid,
-            chatId: "@" + targetUuid,
-        })
+        (_: string, targetUuid: string, __?: boolean): Promise<Permission> =>
+            Promise.resolve({
+                allowed: true,
+                isFriend: true,
+                name: targetUuid,
+                targetUuid,
+                chatId: "@" + targetUuid,
+            })
     );
-    const evict = vi.fn(async () => undefined);
+    const evict = vi.fn(() => Promise.resolve());
     const calls = new CallRings<ReturnType<typeof tab>>({
         sockets: (uuid) => tabs.filter((t) => t.data.userUuid === uuid && !t.data.disconnecting),
         quiet: (s) => s.quiet,
@@ -105,6 +106,7 @@ describe("Private calls across tabs", () => {
     });
 
     it("blocks during ringing, during a call and while Orbit is resolving an address", async () => {
+        /* eslint-disable no-await-in-loop -- one situation at a time, in order */
         for (const when of ["checking", "ringing", "active"]) {
             const { a, b, calls, ring, history, check } = setup();
             if (when === "checking") {
@@ -125,6 +127,7 @@ describe("Private calls across tabs", () => {
             expect(await calls.start(a, "B", "one")).toBe("denied");
             expect(history).toHaveLength(0);
         }
+        /* eslint-enable no-await-in-loop */
     });
 
     it("discloses the same outcome for a decline, quiet tab, timeout and hidden offline", async () => {
@@ -133,6 +136,7 @@ describe("Private calls across tabs", () => {
             const { a, b, second, history, calls, ring } = setup();
             if (reason === "quiet") second.quiet = true;
             if (reason === "offline") b.data.disconnecting = second.data.disconnecting = true;
+            // eslint-disable-next-line no-await-in-loop -- one situation at a time, in order
             const id = await ring();
             if (reason === "quiet" || reason === "offline") expect(b.events).toHaveLength(0);
             if (reason === "decline") calls.stop(b, id, true);
@@ -214,5 +218,81 @@ describe("Private calls across tabs", () => {
         expect(await calls.answer(b, id, "two")).toBe("gone");
         expect(last(a).phase).toBe("ended");
         expect(last(b).spaceName).toBe("");
+    });
+
+    it("a change by one person refuses only the starts that are theirs or towards them", async () => {
+        const { a, b, calls, check } = setup();
+        let answer!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            answer = resolve;
+        });
+        check.mockImplementation(async (_from: string, target: string) => {
+            await gate;
+            const uuid = target.replace("@", "");
+            return { allowed: true, isFriend: true, targetUuid: uuid, chatId: "@" + uuid };
+        });
+        const start = calls.start(a, "@B", "one");
+        calls.changed("C");
+        calls.changed("D", "E", true);
+        answer();
+        expect(await start).toBe("ok");
+        expect(last(b).phase).toBe("incoming");
+    });
+
+    it.each(["B", "@B"])("a door closing towards %s while Orbit answers refuses that start", async (target) => {
+        const { a, b, calls, check } = setup();
+        let answer!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            answer = resolve;
+        });
+        check.mockImplementation(async () => {
+            await gate;
+            return { allowed: true, isFriend: true, targetUuid: "B" };
+        });
+        const start = calls.start(a, target, "one");
+        calls.changed("B");
+        answer();
+        expect(await start).toBe("denied");
+        expect(b.events).toHaveLength(0);
+    });
+
+    it("a door closed to new calls leaves a running call alone, also when it reconnects", async () => {
+        const { a, b, second, calls, check, ring } = setup();
+        const id = await ring();
+        await calls.answer(b, id, "two");
+        // Orbit refuses a new call but lets a running one go on.
+        check.mockImplementation((_from: string, targetUuid: string, running?: boolean) =>
+            Promise.resolve(
+                running ? { allowed: true, isFriend: true, targetUuid } : { allowed: false, isFriend: false }
+            )
+        );
+        calls.changed("B");
+        await vi.advanceTimersByTimeAsync(0);
+        expect([last(a).phase, last(b).phase]).toEqual(["active", "active"]);
+        expect(await calls.sync(second, "other", id)).toBe("ok");
+        expect(last(second).phase).toBe("active");
+        expect(check).toHaveBeenLastCalledWith("A", "B", true);
+    });
+
+    it("a door closed while still ringing stops the ring", async () => {
+        const { a, b, calls, check, ring } = setup();
+        await ring();
+        check.mockResolvedValue({ allowed: false, isFriend: false });
+        calls.changed("B");
+        await vi.advanceTimersByTimeAsync(0);
+        expect([last(a).phase, last(b).phase]).toEqual(["ended", "ended"]);
+        expect(check).toHaveBeenLastCalledWith("A", "B", false);
+    });
+
+    it("Stop beside one person ends the call with them at once and no other call", async () => {
+        const { a, b, calls, ring } = setup();
+        const id = await ring();
+        await calls.answer(b, id, "two");
+        const space = last(a).spaceName;
+        calls.stopped("B", "C");
+        expect(last(a).phase).toBe("active");
+        calls.stopped("B", "A");
+        expect([last(a).phase, last(b).phase]).toEqual(["ended", "ended"]);
+        expect(ownsPrivateSpace(a.data, space)).toBe(false);
     });
 });
