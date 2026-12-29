@@ -7,7 +7,16 @@ const exit = { id: "e", type: "exit", url: "/@/a/b/c", areaName: "" } as const;
 describe("doors", () => {
     it("keeps an exit saved before doors existed as it was", () => {
         expect(ExitPropertyData.parse(exit)).toEqual(exit);
-        const area = AreaData.parse({ id: "a", name: "Exit", x: 0, y: 0, width: 32, height: 32, properties: [exit] });
+        const area = AreaData.parse({
+            id: "a",
+            name: "Exit",
+            x: 0,
+            y: 0,
+            width: 32,
+            height: 32,
+            visible: true,
+            properties: [exit],
+        });
         expect(doorOf(area)).toBeUndefined();
     });
 
@@ -26,7 +35,8 @@ describe("doors", () => {
 
     it("puts the strip people walk into under the middle of the picture", () => {
         const box = doorArea({ style: "butterfly" }, 500, 400);
-        expect(box.x + box.width / 2).toBeCloseTo(500, 0);
+        // Whole pixels: a strip of odd width sits half a pixel off centre.
+        expect(Math.abs(box.x + box.width / 2 - 500)).toBeLessThanOrEqual(0.5);
         expect(box.y + box.height).toBe(400);
         expect(box.height).toBe(DOOR_THRESHOLD_HEIGHT);
         expect(box.width).toBeGreaterThanOrEqual(32);
