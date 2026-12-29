@@ -314,7 +314,7 @@ export function appNotUsedLine(reason: AppUseRefusal, context: AppUseContext = {
         case 'not_owner':
             return `That App is only for its owner, so it cannot be used for this request.${tail}`;
         case 'off':
-            return `That App is switched off for this bot.${tail}`;
+            return `That App is switched off for this Brick.${tail}`;
         case 'choose':
             return `Nothing ran: they have two ways into that App and have not picked one yet.${tail}`;
         case 'paused':
