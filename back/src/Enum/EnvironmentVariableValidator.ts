@@ -24,6 +24,11 @@ export const EnvironmentVariables = z.object({
         .optional()
         .transform(emptyStringToUndefined)
         .describe("Authentication token for the admin API"),
+    SECRET_KEY: z
+        .string()
+        .optional()
+        .transform(emptyStringToUndefined)
+        .describe("The same secret as map-storage's. It signs the confirmed WAM reads that back asks of it"),
     CPU_OVERHEAT_THRESHOLD: PositiveIntAsString.optional()
         .transform((val) => toNumber(val, 80))
         .describe(
