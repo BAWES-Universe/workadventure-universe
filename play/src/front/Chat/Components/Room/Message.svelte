@@ -16,6 +16,8 @@
     import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
+    import FriendCard from "../../Bricks/Friends/FriendCard.svelte";
+    import { friendNote } from "../../Bricks/Friends/FriendNote";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
@@ -74,6 +76,7 @@
      */
     let forwardInBar = true;
     const actions = availableActions(message);
+    const friend = replyDepth === 0 ? friendNote(message) : undefined;
     /** One bar button and the gap before it. */
     const BAR_BUTTON_WIDTH = 31;
 
@@ -191,6 +194,7 @@
         !unsent &&
         !isSteps &&
         !isAnswers &&
+        !$friend &&
         replyDepth === 0 &&
         !isQuotedMessage &&
         !$isDeleted &&
@@ -363,6 +367,7 @@
             !$isDeleted &&
             !isSteps &&
             !isAnswers &&
+            !$friend &&
             !artifactCard &&
             replyDepth === 0
                 ? 'bg-contrast'
@@ -412,6 +417,8 @@
                         {answers}
                         undo={message.undoAnswers && (() => message.undoAnswers?.() ?? Promise.resolve())}
                     />
+                {:else if $friend}
+                    <FriendCard note={$friend} sender={sender?.chatId} fallback={$content?.body ?? ""} />
                 {:else if !notSent}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
