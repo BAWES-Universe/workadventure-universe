@@ -58,7 +58,7 @@ function hello(options: {
     allowance?: Awaited<ReturnType<HelloPorts['allowance']['checkVoiceAllowance']>>;
     preview?: HelloPreviewAnswer | (() => Promise<HelloPreviewAnswer>);
     /** What the voice of a speech server typed for at the door reads as (see `VoiceSettings.ownSpeech`) */
-    ownSpeech?: SessionSettings['speech'] | null;
+    ownSpeech?: (SessionSettings['speech'] & { keyVersion?: string }) | null;
 } = {}) {
     const report = vi.fn();
     const voice: VoiceSettings = {
@@ -394,6 +394,13 @@ describe('a voice name typed at the door, before voice is on (#1874)', () => {
         expect(h.preview.mock.calls[0][0]).toMatchObject({ speech: OWN_SPEECH, text: HELLO_LINES.en, expression: 'natural' });
         expect(h.checkVoiceAllowance).not.toHaveBeenCalled();
         expect(h.report).toHaveBeenCalledWith('my-server', 'speech', { ok: true });
+    });
+
+    it('names the key version with how the call went, and leaves it out of what is spoken with', async () => {
+        const h = hello({ active: off, ownSpeech: { ...OWN_SPEECH, keyVersion: 'v1' } });
+        await say(h.hello, { voiceId: 'bm_george', source: SOURCE });
+        expect(h.preview.mock.calls[0][0].speech).not.toHaveProperty('keyVersion');
+        expect(h.report).toHaveBeenCalledWith('my-server', 'speech', { ok: true }, 'v1');
     });
 
     it('keeps one hello for each name, as the bot\'s own does', async () => {

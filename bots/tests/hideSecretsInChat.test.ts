@@ -868,9 +868,14 @@ describe('a header given to a command (vote of 9 Dec: hide when unsure)', () => 
     it('the final text of a reply full of headers is read in straight-line time, and fast (Opus L22 on 5ea0aed2c)', () => {
         for (const one of [' -H "X-B: z"', ' -H a:b', ' -Ha:b']) {
             const text = `curl${one.repeat(Math.ceil(1_600_000 / one.length))} https://e.test done`;
-            const started = Date.now();
-            const out = hideSecrets(text);
-            const took = Date.now() - started;
+            // The best of three: a busy runner can slow one read past the bound, while a read that is too slow is slow every time
+            let out = '';
+            let took = Infinity;
+            for (let attempt = 0; attempt < 3 && took >= 2_500; attempt++) {
+                const started = Date.now();
+                out = hideSecrets(text);
+                took = Math.min(took, Date.now() - started);
+            }
             expect(out, one).not.toMatch(/X-B: z|a:b/);
             // (this took 2 to 6 s at 5ea0aed2c, 0.4 to 0.6 s before it: a shared CI runner is slower than a laptop, but not by that much)
             expect(took, one).toBeLessThan(2_500);

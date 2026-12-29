@@ -4,6 +4,9 @@ import { tick } from "svelte";
 vi.mock("../../../Connection/ConnectionManager", () => ({
     connectionManager: { applications: [], youtubeToolActivated: true, googleDocsToolActivated: true },
 }));
+// Room links have their own tests (LinkPreviewRoom); their card reads the game's stores
+vi.mock("../roomLinkOfChat", () => ({ roomLinkOfChat: () => undefined }));
+vi.mock("../RoomLinkCard.svelte", () => ({ default: class {} }));
 vi.mock("../../../Stores/CoWebsiteStore", () => ({
     coWebsites: { add: vi.fn() },
     openedByPersonCoWebsite: <T>(coWebsite: T) => coWebsite,
@@ -11,6 +14,7 @@ vi.mock("../../../Stores/CoWebsiteStore", () => ({
 vi.mock("../../ChatSheetStore", () => ({ lowerChatSheet: vi.fn() }));
 vi.mock("../../../WebRtc/CoWebsite/SimpleCoWebsite", () => ({ SimpleCoWebsite: class {} }));
 vi.mock("../../../WebRtc/CoWebsite/ArtifactCoWebsite", () => ({ ArtifactCoWebsite: class {} }));
+vi.mock("../../../Artifacts/versionPicture", () => ({ versionPicture: vi.fn(() => Promise.resolve(undefined)) }));
 vi.mock("../../../Artifacts/artifactLinkCard", () => ({
     artifactIdOfLink: () => undefined,
     linkedArtifactCard: vi.fn(),

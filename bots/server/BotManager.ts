@@ -10,6 +10,8 @@ import { MapDataService } from './MapDataService';
 import type { BotConfiguration } from './AdminApiService';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { PersistentMemory } from '../memory/PersistentMemory';
+import type { MemoryForgetHandler } from '../memory/ForgetNotice';
+import { HeldSaves, type HeldSavesRedis } from '../memory/HeldSaves';
 import { RedisForgetQueue } from '../memory/ForgetQueue';
 import { MemoryStorage } from '../memory/MemoryStorage';
 import { ResponseProcessor } from '../ai/ResponseProcessor';
@@ -41,6 +43,7 @@ import { chatFileKeeper } from '../services/ChatFileKeeper';
 import { FileRemovalSweeper } from '../services/FileRemovals';
 import { heardInDm, type Heard } from '../memory/Heard';
 import { DM_SPACE_NAME } from './DmReplyService';
+import { noLongerThan } from './noLongerThan';
 
 export interface BotInstance {
     botId: string;
@@ -170,6 +173,13 @@ export interface VisitSince {
     clientId: string;
 }
 
+/** How long shutdown waits for memory to reach Orbit: saves usually take well under a second. */
+const SHUTDOWN_SAVE_GRACE_MS = 5000;
+/** How long shutdown waits for any other step. All the limits of a stop add up to 29 s: a container given 30 s only just fits them. */
+const SHUTDOWN_STEP_MS = 3000;
+/** For leaving what Orbit has not taken in the shared store: one try to clear it, then the write. */
+const SHUTDOWN_HANDOVER_MS = 6000;
+
 /** What a visit sync answers: the Brick now on the map, or why none was put there. */
 export interface VisitSyncAnswer {
     botId: string | null;
@@ -259,10 +269,14 @@ export class BotManager {
             this.conversationMemory = persistentMemory;
             // Orbit tells the bot server who a manager asked a private bot to forget (#435)
             // Files still being kept for them are dropped too (#1508); Orbit already removed what it had
-            this.adminApiService.setForgetHandler?.((botId, notice) => {
+            // A memory save and read bring the same notice as the check does, each Forget once: all go to the same place
+            const forgetPeople: MemoryForgetHandler = (botId, notice) => {
                 chatFileKeeper.forget(botId, notice);
                 persistentMemory.forget(botId, notice);
-            });
+            };
+            this.adminApiService.setForgetHandler?.(forgetPeople);
+            persistentMemory.getMemoryStorage?.()?.setForgetHandler?.(forgetPeople);
+            this.adminApiService.setForgetsHeard?.(persistentMemory.forgetsHeard);
             // Things a person forgot one at a time, in their list in Orbit or in the chat (#2003)
             this.adminApiService.setItemForgetHandler?.((botId, items) => persistentMemory.forgetItems(botId, items));
             
@@ -375,6 +389,7 @@ export class BotManager {
                     () => this.botRegistry.forgetQueueClient(),
                     () => this.botRegistry.forgetQueueInUse()
                 ));
+        await this.takeUnsentMemory();
         
         // Register this server with capacity
         const capacity = parseInt(process.env.BOT_SERVER_CAPACITY || '100', 10);
@@ -617,9 +632,9 @@ export class BotManager {
     }
 
     /**
-     * Despawn a bot instance
+     * Despawn a bot instance. `drains`: given by a shutdown, which waits for what the bot's voice still has to send.
      */
-    async despawnBot(botId: string): Promise<void> {
+    async despawnBot(botId: string, drains?: Promise<unknown>[]): Promise<void> {
         const instance = this.bots.get(botId);
         if (!instance) {
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -635,7 +650,8 @@ export class BotManager {
         try {
             // Disconnect bot. What its call still has to send to Orbit goes on in the background (the client keeps it for `BotClient.drained()`,
             // which a shutdown waits for): a respawn, a visitor leaving or a room sync that despawned it must not be held up by it
-            void instance.client.disconnect().catch(() => undefined);
+            const drained = Promise.resolve(instance.client.disconnect()).catch(() => undefined);
+            drains?.push(drained);
 
             // Unregister from bot registry
             await this.botRegistry.unassignBot(botId);
@@ -2046,6 +2062,48 @@ export class BotManager {
         }
     }
 
+    /** Where memory Orbit has not taken waits between two bot servers. */
+    private readonly heldSaves = new HeldSaves(() => this.botRegistry.forgetQueueClient() as unknown as HeldSavesRedis | null);
+
+    private async takeUnsentMemory(): Promise<void> {
+        if (!(this.conversationMemory instanceof PersistentMemory)) return;
+        try {
+            await this.conversationMemory.takeFromLastServer(this.heldSaves);
+        } catch (error) {
+            console.warn(`[BotManager] Could not fetch the memory the last bot server left: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
+    }
+
+    /**
+     * Waiting and in-flight saves of memory, within what is left of the container's stop time. `leaving`: Bricks still on their
+     * way out, which may yet save something: within the same time, what is waiting is sent once more when they have gone.
+     */
+    async saveMemoryBeforeStopping(leaving?: Promise<unknown>): Promise<void> {
+        const memory = this.conversationMemory;
+        if (!(memory instanceof PersistentMemory)) return;
+        memory.sendAtOnce();
+        const save = async (): Promise<boolean> => {
+            await memory.flushAllPendingSaves();
+            if (leaving) {
+                await leaving;
+                await memory.flushAllPendingSaves();
+            }
+            return true;
+        };
+        let limit: ReturnType<typeof setTimeout> | undefined;
+        const late = new Promise<boolean>((resolve) => {
+            limit = setTimeout(() => resolve(false), SHUTDOWN_SAVE_GRACE_MS);
+        });
+        const saved = await Promise.race([save(), late]);
+        clearTimeout(limit);
+        if (!saved) console.warn('[BotManager] Some memory was still being saved at shutdown');
+        try {
+            await noLongerThan(SHUTDOWN_HANDOVER_MS, 'memory to be left in the shared store', memory.keepForNextServer(this.heldSaves));
+        } catch (error) {
+            console.error(`[BotManager] Memory Orbit has not taken is lost with this process: ${error instanceof Error ? error.message : 'unknown error'}`);
+        }
+    }
+
     /**
      * Shutdown all bots gracefully
      */
@@ -2060,28 +2118,38 @@ export class BotManager {
         for (const starting of this.startingCalls.values()) starting.cancelled = true;
         this.startingCalls.clear();
         // What each call used is sent to Orbit before the server goes: the disconnects are waited for
-        const shutdownPromises: Promise<unknown>[] = [];
+        const drains: Promise<unknown>[] = [];
         for (const call of this.calls.values()) {
             clearCallTimers(call);
-            shutdownPromises.push(Promise.resolve(call.client.disconnect()));
+            drains.push(Promise.resolve(call.client.disconnect()));
         }
         this.calls.clear();
-        for (const botId of this.bots.keys()) shutdownPromises.push(this.despawnBot(botId));
-        try {
-            // One that fails to leave (Redis down) does not stop the others, nor the wait for what they used
-            for (const result of await Promise.allSettled(shutdownPromises)) {
+        // A Brick has left once it is despawned and what it still had to send has gone: the same for each call, ended just above
+        const despawns = Array.from(this.bots.keys()).map(botId => this.despawnBot(botId, drains));
+        // One that fails to leave (Redis down) does not stop the others, nor the wait for what they used
+        const leaving = Promise.allSettled(despawns).then(async (results) => {
+            for (const result of results) {
                 if (result.status === 'rejected') console.error('[BotManager] A bot did not shut down cleanly:', result.reason);
             }
-        } finally {
             // Bots that left their call just before (nothing holds them any more) may still be sending what it used
-            await BotClient.drained();
+            await Promise.allSettled([...drains, BotClient.drained()]);
+        });
+        // Waited for beside the memory save, never after it: the whole of stopping stays within the container's stop time
+        const sent = noLongerThan(SHUTDOWN_STEP_MS + SHUTDOWN_SAVE_GRACE_MS, 'what the calls used to reach Orbit', leaving);
+        let left: unknown;
+        try {
+            left = await noLongerThan(SHUTDOWN_STEP_MS, 'the Bricks to leave', leaving.then(() => true));
+        } finally {
+            // Before the shared store closes and the process ends: what people said last may not be in Orbit yet
+            await this.saveMemoryBeforeStopping(left ? undefined : leaving);
         }
+        await sent;
 
         // Clear room tracking
         this.roomsWithBots.clear();
 
         // Disconnect bot registry
-        await this.botRegistry.disconnect();
+        await noLongerThan(SHUTDOWN_STEP_MS, 'the shared store to close', this.botRegistry.disconnect());
 
         this.isInitialized = false;
         console.log('[BotManager] Shutdown complete');

@@ -33,6 +33,7 @@ export const GROUP_RADIUS = env.GROUP_RADIUS;
 export const ADMIN_API_URL = env.ADMIN_API_URL;
 export const ADMIN_API_RETRY_DELAY = parseInt(process.env.ADMIN_API_RETRY_DELAY || "500");
 export const ADMIN_API_TOKEN = env.ADMIN_API_TOKEN;
+export const SECRET_KEY = env.SECRET_KEY;
 export const CPU_OVERHEAT_THRESHOLD = env.CPU_OVERHEAT_THRESHOLD;
 export const JITSI_URL = env.JITSI_URL;
 export const JITSI_ISS = env.JITSI_ISS;

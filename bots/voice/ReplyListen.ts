@@ -87,7 +87,9 @@ export class ReplyListen {
         if (!session) return fail({ status: 503, error: 'unavailable' });
         const words = listenWords(text, active.replyLimits?.maxChars ?? this.ports.limits.maxChars);
         if (!words) return fail({ status: 503, error: 'unavailable' });
-        const { providerId, owner } = active.providers.speech;
+        // Read after the keys were served: it says which key spoke, named back with the report
+        const { providerId, owner, keyVersion } = active.providers.speech;
+        const version = keyVersion ? [keyVersion] : [];
         const cacheKey = helloCacheKey({ speechProviderId: providerId, speech: session.speech, expression: session.expression, text: words });
         const kept = this.ports.cache.get(cacheKey);
         if (kept) return { ok: true, wav: kept.wav, ms: kept.ms };
@@ -110,14 +112,14 @@ export class ReplyListen {
             if (answer.ok === false) {
                 if (answer.kind === 'provider') {
                     if (owner) {
-                        settings.report(providerId, 'speech', { ok: false, ...(answer.status !== undefined ? { status: answer.status } : {}), ...(answer.rejected ? { rejected: true } : {}) });
+                        settings.report(providerId, 'speech', { ok: false, ...(answer.status !== undefined ? { status: answer.status } : {}), ...(answer.rejected ? { rejected: true } : {}) }, ...version);
                     }
                     return fail({ status: 502, error: 'provider' });
                 }
                 this.ports.log?.(`listen: the voice worker could not speak it (${answer.kind})`);
                 return fail(answer.kind === 'busy' ? { status: 429, error: 'busy' } : { status: 503, error: 'unavailable' });
             }
-            if (owner) settings.report(providerId, 'speech', { ok: true });
+            if (owner) settings.report(providerId, 'speech', { ok: true }, ...version);
             delivered = true;
             this.ports.meter(botId).add({ part: 'speaking', key: turnId, ms: answer.ms, who: { userId: personId, isGuest: false }, owner });
             this.ports.cache.set(cacheKey, { text: words, wav: answer.wav, ms: answer.ms });

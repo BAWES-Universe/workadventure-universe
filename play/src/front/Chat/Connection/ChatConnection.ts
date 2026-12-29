@@ -3,8 +3,10 @@ import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
+import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
@@ -118,7 +120,8 @@ export interface ChatRoom {
         mimeType?: string,
         galleryUrls?: string[]
     ) => void;
-    readonly sendFiles: (files: FileList) => Promise<void>;
+    /** Where some files went and others did not upload, answers the places (in the list given) of those that did not. */
+    readonly sendFiles: (files: FileList) => Promise<number[] | void>;
     /**
      * Words sent from a Brick's card, answered once the chat server has them (`onNotSent` when they wait on the chat's own Retry).
      * Chats on the chat server have it; a bubble's refuses the words when no bubble is joined (nobody would hear them).
@@ -264,6 +267,8 @@ export interface ChatMessage {
     brickDirect?: boolean;
     /** The cards a Brick's direct-message reply carries (reply cards), when the game draws them and the message is unedited. */
     replyCards?: ParsedReply;
+    /** Set for a message that carries the reply cards field, drawn or not: the only words a link preview may come from. */
+    wordsOutsideCards?: string;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
     /** A Brick's reply to a voice note: it has a Listen button. */
@@ -274,6 +279,10 @@ export interface ChatMessage {
     brickMade?: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"): "Sent to the Universe team" under it. */
     brickReports?: BrickReport[];
+    /** A Brick tried to send a note to the Universe team and never heard back: the line under its answer says so. */
+    brickReportUnconfirmed?: boolean;
+    /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */
+    brickWork?: BrickWorkNote;
     /**
      * Set on the one message a Brick leaves when someone signs in with a chat they had with the Brick for guests
      * (#1997): the lines of that chat, which the chat draws as they were said, then the Brick's welcome.
@@ -283,6 +292,10 @@ export interface ChatMessage {
     guestKeep?: boolean;
     /** Set on a message the game drew itself on this device (#1997): nothing was sent, so there is nothing to react to, reply to, edit or delete. */
     local?: boolean;
+    /** When it was sent or arrived on this device's clock, to place a message that was not sent among the others. */
+    sentHereAt?: number;
+    /** Set on a message of mine that the chat server did not take: "Not sent", with Try again and Delete. */
+    unsent?: { eventId: () => string | undefined; retry: () => void; discard: () => void };
     /** Set on a message that is still being sent: drawn faded until the chat server has it, and normal from then on. */
     sending?: Readable<boolean>;
     /** Set while a delete of this message is on its way, or when it did not go through (then `remove` tries again). */
@@ -302,6 +315,10 @@ export interface ChatMessage {
     ask?: Readable<BotAsk | undefined>;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
+    /** Set when a bot's notice is the card of a change to how much it says: drawn as a slim card with Undo. */
+    answers?: Readable<AnswersCard | undefined>;
+    /** "Undo" on that card. */
+    undoAnswers?: () => Promise<void>;
     /** Set when a bot's notice only carries what it heard in a voice note: never drawn, its words show in the note's bubble. */
     transcriptNotice?: boolean;
     /**
@@ -458,8 +475,6 @@ export interface ChatConnectionInterface {
     directRoomsUsers: Readable<ChatUser[]>;
     isUserExist: (address: string) => Promise<boolean>;
     getRoomByID(roomId: string): ChatRoom;
-    retrySendingEvents: () => Promise<void>;
-    shouldRetrySendingEvents: Readable<boolean>;
     /** Whether someone is online on chat, from any app (the game, Element...). */
     userPresence(userChatId: string): Readable<ChatPresence>;
     /** People you blocked in chat: their messages are hidden on every device. */

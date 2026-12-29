@@ -4,7 +4,17 @@ import type { Readable, Writable } from "svelte/store";
 import { derived, get, writable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { MapStore } from "@workadventure/store-utils";
-import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, type ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import {
+    ANSWERS_UNDO_EVENT,
+    answersUndoContent,
+    type AnswersCard,
+} from "@workadventure/shared-utils/src/AnswerSetting";
+import {
+    CARD_PICTURES_EVENT,
+    REPLY_BLOCKS_FIELD,
+    wordsOutsideCards,
+    type ParsedReply,
+} from "@workadventure/shared-utils/src/ReplyCards";
 import { CALL_SPOKEN_KEY, callSpokenOf } from "@workadventure/shared-utils/src/Space/callSpaceName";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
@@ -29,11 +39,13 @@ import {
     type GuestChatLine,
     type MadeBrick,
 } from "../../Bricks/Brick";
-import { readBrickReports, type BrickReport } from "../../Bricks/BrickReport";
+import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
+import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
+import { readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
     ChatMessage,
@@ -232,6 +244,8 @@ export class MatrixChatMessage implements ChatMessage {
     brickDirect: boolean;
     /** The cards of a Brick's reply (reply cards), read against its words; undefined when there is nothing to draw. */
     replyCards: ParsedReply | undefined;
+    /** Set for a message that carries the cards field, drawn or not: the only words a link preview may come from. */
+    wordsOutsideCards: string | undefined;
     answeredNearby: boolean;
     listenable: ListenableReply | undefined;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
@@ -240,6 +254,9 @@ export class MatrixChatMessage implements ChatMessage {
     brickMade: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
+    /** A note the Brick tried to send and could not confirm. */
+    brickReportUnconfirmed: boolean;
+    brickWork: BrickWorkNote | undefined;
     /** A Brick's suggestion of a Brick for a job that keeps coming back (#1996). */
     brickOffer: BrickOffer | undefined;
     /** A Brick's offer to connect an App (#2001): "Connect your calendar?". */
@@ -252,6 +269,8 @@ export class MatrixChatMessage implements ChatMessage {
     readonly ask: Writable<BotAsk | undefined>;
     /** A bot's steps line (#1545): the bot server updates this one message while the bot works. */
     readonly steps: Writable<BotSteps | undefined>;
+    /** The card of a change to how much a Brick says; the bot server edits it once it is taken back. */
+    readonly answers: Writable<AnswersCard | undefined>;
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
@@ -285,6 +304,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
         this.replyCards = cards.replyCards;
+        this.wordsOutsideCards = cards.wordsOutsideCards;
         this.replyLimit = cards.replyLimit;
         this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
@@ -295,11 +315,14 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
+        this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
+        this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
+        this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
         this.ask = writable(readBotAsk(event.getSender(), this.stepsContent(), this.latestContentReceivedAt()));
@@ -344,6 +367,11 @@ export class MatrixChatMessage implements ChatMessage {
         event.on(MatrixEventEvent.Decrypted, this.onDecrypted);
 
         this.initReactions();
+    }
+
+    /** When it was sent or arrived, on this device's clock. */
+    get sentHereAt(): number | undefined {
+        return this.event.localTimestamp;
     }
 
     private getSender() {
@@ -560,6 +588,12 @@ export class MatrixChatMessage implements ChatMessage {
         return read;
     }
 
+    private readWordsOutsideCards(content: Record<string, unknown>): string | undefined {
+        if (!Object.prototype.hasOwnProperty.call(content, REPLY_BLOCKS_FIELD)) return undefined;
+        const { body } = content;
+        return typeof body === "string" ? wordsOutsideCards(body, content[REPLY_BLOCKS_FIELD]) : "";
+    }
+
     /** The pictures events that point at this message, oldest first: the ones the room timeline holds and the ones told to this message. Removed ones are left out. */
     private picturesEvents(): MatrixEvent[] {
         const found = new Map(this.pictureEvents);
@@ -623,6 +657,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
             replyCards: this.readReplyCards(sender, content),
+            wordsOutsideCards: this.readWordsOutsideCards(content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
@@ -639,6 +674,8 @@ export class MatrixChatMessage implements ChatMessage {
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
+            brickReportUnconfirmed: readReportUnconfirmed(sender, content),
+            brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
             newJobOffer: readNewJobOffer(sender, content),
@@ -679,6 +716,7 @@ export class MatrixChatMessage implements ChatMessage {
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
             replyCards: this.replyCards,
+            wordsOutsideCards: this.wordsOutsideCards,
             replyLimit: this.replyLimit,
             keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
@@ -689,6 +727,8 @@ export class MatrixChatMessage implements ChatMessage {
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,
+            brickReportUnconfirmed: this.brickReportUnconfirmed,
+            brickWork: this.brickWork,
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,
             newJobOffer: this.newJobOffer,
@@ -776,6 +816,7 @@ export class MatrixChatMessage implements ChatMessage {
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||
+            get(this.answers) ||
             get(this.ask)
         );
     }
@@ -1152,6 +1193,22 @@ export class MatrixChatMessage implements ChatMessage {
         if (!sender || sender !== this.event.getSender()) return;
         const steps = readBotSteps(sender, newContent);
         if (steps) this.steps.set(steps);
+    }
+
+    /** An update of the card of a change to how much a Brick says: only its own sender can change it. */
+    public modifyAnswers(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
+        if (!sender || sender !== this.event.getSender()) return;
+        const answers = readBotAnswers(sender, newContent);
+        if (answers) this.answers.set(answers);
+    }
+
+    /** "Undo" on that card: the event names the card and nothing else; the bot server reads what to put back from it. */
+    async undoAnswers(): Promise<void> {
+        await this.room.client.sendEvent(
+            this.room.roomId,
+            ANSWERS_UNDO_EVENT as never,
+            answersUndoContent(this.id) as never
+        );
     }
 
     /**

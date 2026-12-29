@@ -188,7 +188,10 @@ describe('the call client', () => {
         const { bot, speech, send, internals } = callClient();
         const turn = bot.startCallReply(SPACE)!;
         const responseId = speech.begin.mock.calls[0][0] as string;
-        expect(responseId).toMatch(/^bot-b1-player-7-call-/);
+        // The number the voice knows them by: a caller from another room has one of this connection's own, not their room's 7
+        const number = (bot as unknown as { personNumber(spaceUserId: string): number }).personNumber('room_7');
+        expect(number).toBeGreaterThan(1_500_000_000);
+        expect(responseId.startsWith(`bot-b1-player-${number}-call-`)).toBe(true);
         turn.moreWords();
         expect(speech.restart).toHaveBeenCalledWith(responseId);
         await expect(turn.say('Hello Sam', '🙂')).resolves.toBe(true);
@@ -197,6 +200,30 @@ describe('the call client', () => {
         // The call is over: nothing more is said in it
         internals.spaces.delete(SPACE);
         await expect(turn.say('Bye')).resolves.toBe(false);
+    });
+
+    it('knows a caller in the bot’s own room by their player number', () => {
+        const { bot, speech, internals } = callClient();
+        internals.callerIds.set(SPACE, 'http://play.example.test/_/global/maps.example.test/lobby.tmj_7');
+        bot.startCallReply(SPACE);
+        expect(speech.begin.mock.calls[0][0]).toMatch(/^bot-b1-player-7-call-/);
+    });
+
+    it('books what a call used for a caller from another room, also in the last report after the call ended', () => {
+        const { bot, speech, internals } = callClient();
+        Object.assign(speech, { shutdown: vi.fn() });
+        Object.assign((bot as unknown as { voice: object }).voice, { shutdown: vi.fn() });
+        const inside = bot as unknown as {
+            personNumber(spaceUserId: string): number;
+            noteVoiceWho(user: { spaceUserId: string; uuid: string; isLogged: boolean }): void;
+            talkerInOwnRoom(player: number): { userId: string; isGuest: boolean } | null;
+        };
+        inside.noteVoiceWho({ spaceUserId: 'room_7', uuid: 'uuid-1', isLogged: true });
+        internals.callerIds.set(SPACE, 'room_7');
+        const number = inside.personNumber('room_7');
+        expect(inside.talkerInOwnRoom(number)).toEqual({ userId: 'uuid-1', isGuest: false });
+        bot.disconnect();
+        expect(inside.personNumber('room_7')).toBe(number);
     });
 
     it('keeps a reply that arrives on hold, and says it after Resume', async () => {
@@ -222,7 +249,9 @@ describe('the call client', () => {
         await bot.startCallReply(SPACE)!.say('Here it is.', undefined, true);
         takesMicFrom.mockReturnValue(true);
         (bot as unknown as { sayHeldReply(space: string, person: string): void }).sayHeldReply(SPACE, 'room_7');
-        expect(readItAll).toHaveBeenCalledWith(SPACE, 7);
+        // The number the voice knows the caller by, as in the reply's own id: not their room's 7
+        const number = (bot as unknown as { personNumber(spaceUserId: string): number }).personNumber('room_7');
+        expect(readItAll).toHaveBeenCalledWith(SPACE, number);
     });
 
     it('counts the quiet of a call only while nothing is under way and the caller is not on hold', () => {
