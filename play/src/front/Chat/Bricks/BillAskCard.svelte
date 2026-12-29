@@ -5,7 +5,7 @@
     import { billAnswers, type BillAsk } from "./Bill";
 
     /**
-     * "Ask the Universe team about this bill?" (item 6): under a Brick's answer when the person says a bill is wrong. Nothing is
+     * "Ask the Universe team about this bill?": under a Brick's answer when the person says a bill is wrong. Nothing is
      * sent until they tap; then that one bill and what they wrote go, and nothing else. "Not now" sends nothing. Only they see it.
      */
     export let ask: BillAsk;

@@ -1,5 +1,5 @@
 /**
- * The bill line (item 6): said once by the owner's own Brick in their direct chat, before the answer. Never with anyone else in the
+ * The bill line: said once by the owner's own Brick in their direct chat, before the answer. Never with anyone else in the
  * chat, never a price the server did not send, and nothing about it ever holds the answer back.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";

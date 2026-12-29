@@ -7,7 +7,7 @@
     import type { Bill } from "./Usage";
 
     /**
-     * The person's bills on their Usage page (item 6): until when, the price the admin typed, and "Request assistance". The button
+     * The person's bills on their Usage page: until when, the price the admin typed, and "Request assistance". The button
      * sends that one bill to the Universe team and nothing else. Nothing here says whether it was paid.
      */
     export let bills: Bill[];

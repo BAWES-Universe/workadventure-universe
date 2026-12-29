@@ -2348,7 +2348,7 @@ export class AIService {
             // The Apps this Brick has and can offer, read once for the Apps note and for what it is told it can do
             const brickApps = channel === 'dm' && botId && playerId !== undefined ? await this.appsForBrick(botId, playerId, botClient, adminApiService) : null;
 
-            // Running bills of the owner (item 6): only for their own words in their own direct chat, with nothing attached
+            // Running bills of the owner: only for their own words in their own direct chat, with nothing attached
             const bills =
                 brickChat && !isRetry && !greeting && !images?.length && playerId !== undefined
                     ? await this.billsFor(botId!, playerId, adminApiService)

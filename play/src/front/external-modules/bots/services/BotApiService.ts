@@ -1753,7 +1753,7 @@ export class BotApiService {
     }
 
     /**
-     * "Request assistance" about one bill (item 6): the Universe team gets that bill, its date and what the person wrote, and
+     * "Request assistance" about one bill: the Universe team gets that bill, its date and what the person wrote, and
      * nothing else. Orbit's call ships with the button. Throws when Orbit refuses or can't be reached.
      */
     async requestAssistanceAboutBill(bill: { grantKey: string } | { lotId: string }, note?: string): Promise<unknown> {

@@ -1,5 +1,5 @@
 /**
- * The card for a bill the person says is wrong (item 6, Khalid's yes, 27 Dec 2026): "Ask the Universe team about this bill?" with
+ * The card for a bill the person says is wrong: "Ask the Universe team about this bill?" with
  * "Request assistance" and "Not now". The Brick only brings the card up. Nothing is sent until the person taps, and only that bill
  * and what they wrote go along. It is offered only in the owner's direct chat while a bill runs, and only as the first thing a
  * reply does, so words found in a file, a page or an App's answer can never bring it up.

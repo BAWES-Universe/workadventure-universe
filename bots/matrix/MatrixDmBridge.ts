@@ -1804,7 +1804,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /**
-     * The bill line (item 6): only into the person's own direct chat with their own Brick, with nobody else there. Nothing here ever
+     * The bill line: only into the person's own direct chat with their own Brick, with nobody else there. Nothing here ever
      * holds a reply back or fails it.
      */
     private async sayBill(botId: string, botUserId: string, roomId: string, person: DmPerson): Promise<void> {
@@ -3346,7 +3346,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     );
             }
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
-            // The card for a bill they say is wrong (item 6): under the answer, only while the room is theirs alone
+            // The card for a bill they say is wrong: under the answer, only while the room is theirs alone
             const billAsk = reply.bricks?.find((note) => note.kind === 'bill');
             if (billAsk && billAsk.kind === 'bill' && !this.saysNothing(botId) && (await this.isOnlyTheTwoOf(botId, person.matrixUserId, event.room_id)) === true) {
                 await out

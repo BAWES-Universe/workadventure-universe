@@ -1,5 +1,5 @@
 /**
- * The one line a Brick says when its owner is billed for extra usage (item 6, Khalid's yes, 27 Dec 2026). The price is the one the
+ * The one line a Brick says when its owner is billed for extra usage. The price is the one the
  * admin typed, as Orbit sends it: no AI writes the number. The game draws the line in the person's language from the field.
  */
 export const BILL_KEY = "universe.bill";
