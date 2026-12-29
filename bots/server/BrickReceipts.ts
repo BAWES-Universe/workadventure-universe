@@ -62,11 +62,16 @@ export function receiptOf(raw: unknown): PendingReceipt | null {
 }
 
 export class RedisReceipts implements ReceiptStore {
-    constructor(private readonly redis: () => EvidenceRedis | null, private readonly log: Pick<Console, 'warn'> = console) {}
+    constructor(
+        private readonly redis: () => EvidenceRedis | null,
+        private readonly log: Pick<Console, 'warn'> = console,
+        /** Whether there is a store that should answer: then no client means it is down, not that there is none. */
+        private readonly expected: () => boolean = () => false
+    ) {}
 
     async put(runId: string, receipt: PendingReceipt): Promise<boolean> {
         const redis = this.redis();
-        if (!redis) return true;
+        if (!redis) return !this.expected();
         try {
             const key = RECEIPT_PREFIX + runId;
             await redis.hSet(key, 'v', JSON.stringify(receipt));
@@ -80,6 +85,7 @@ export class RedisReceipts implements ReceiptStore {
 
     async get(runId: string): Promise<PendingReceipt | null> {
         const redis = this.redis();
+        if (!redis && this.expected()) throw new Error('The receipt store is down');
         if (!redis) return null;
         const row = await redis.hGetAll(RECEIPT_PREFIX + runId);
         if (!row.v) return null;

@@ -5,13 +5,15 @@ import { meaning, onlySeen, refOf, type RaisedRef } from './BrickCheckRecords';
 const SEEN_MAX = 600_000;
 /** `at`: the latest time a receipt gives, with the state it has then; null when none gives one. `tie`: two of that time disagree. `untimed`: the states of receipts that give no time. */
 type Payment = { at: number | null; state: string; tie?: boolean; untimed: string[] };
-type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; lookup: string; next: string[]; pages: Set<string>; complete: boolean };
+type Read = { source?: string; ids: Set<string>; payments: Map<string, Payment>; money: Set<string>; lookup: string; next: string[]; pages: Set<string>; complete: boolean };
 
 /** The words a receipt gives a state in. Anything else in a `status` field is not about a payment. */
 const RECEIPT_STATES = new Set([
     'paid', 'settled', 'reversed', 'failed', 'payment_failed', 'unpaid', 'due', 'overdue', 'refunded', 'partially_refunded',
     'void', 'voided', 'declined', 'canceled', 'cancelled', 'disputed', 'chargeback', 'charged_back',
 ]);
+/** The states only money is ever in (a thing can be cancelled, overdue or failed without being a payment). */
+const MONEY_STATES = new Set(['refunded', 'partially_refunded', 'declined', 'disputed', 'chargeback', 'charged_back']);
 /** When a receipt says it was: its own words for it, or seconds or milliseconds since 1970. */
 const timeOf = (date: unknown): number | null => {
     const at = typeof date === 'string' ? Date.parse(date) : typeof date === 'number' && date > 0 ? (date < 1e12 ? date * 1000 : date) : NaN;
@@ -45,13 +47,17 @@ function pagesOf(args: unknown, depth = 0, found = new Set<string>(), paging = f
 const APP_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** What a lookup for a later receipt asks about (the reference itself taken out first, so an id that holds a word proves nothing). */
 const RECEIPT_WORDS = /(?<![\p{L}\p{N}])(?:receipt|payment|paid|settle|refund|revers|charge|transaction|إيصال|دفع|سداد)/iu;
+/** A field only a payment has. */
+const MONEY_FIELD = /amount|currency|price|total|balance|invoice|payment|paid|refund|charge|billing/i;
+/** A row that holds someone's message: what its text says is theirs, never a record of the App. */
+const isMessage = (row: Record<string, unknown>): boolean => ['from', 'sender', 'subject', 'snippet'].some((key) => typeof row[key] === 'string');
 const ID_FIELD = /^(?:id|ids|ref|uid|(?:invoice|payment|transaction|thread|message|resource|order|alert|event|record|item|issue|task|ticket|external)_?(?:id|ids|ref|number))$/i;
 
 /**
  * Inspect structured answers (including JSON inside App text blocks). Never infer a receipt from a sender,
  * subject or a nearby amount. A later timestamp and the same invoice/payment reference are both required.
  */
-function inspect(text: string, { ids, payments, next }: Read): 'ok' | 'partial' | 'failed' {
+function inspect(text: string, { source, ids, payments, money, next }: Read): 'ok' | 'partial' | 'failed' {
     if (!text.trim() || text.trim() === 'null') return 'failed';
     let partial = /Only the first [\d,]+ of [\d,]+ characters fit|left out because the whole answer was too long/.test(text);
     const pending: unknown[] = [text];
@@ -87,12 +93,15 @@ function inspect(text: string, { ids, payments, next }: Read): 'ok' | 'partial' 
                     if (typeof id === 'string' || Number.isSafeInteger(id)) ids.add(String(id));
                 }
             }
-            if (typeof nested === 'object' || (typeof nested === 'string' && ['text', 'data', 'result', 'content'].includes(key))) pending.push(nested);
+            // Text holding JSON is read as the answer it is, except in a message (anyone can write one that says "paid"). `content` only for a web page,
+            // where the reader puts the page's text
+            if (typeof nested === 'object' || (typeof nested === 'string' && !isMessage(row) && (['text', 'data', 'result'].includes(key) || (key === 'content' && source === undefined)))) pending.push(nested);
         }
         const ref = row.invoiceId ?? row.invoice_id ?? row.paymentId ?? row.payment_id ?? row.id;
         const said = row.payment_status ?? row.status ?? row.state;
         // "paid" or "succeeded" on a thing marked as given back says nothing about money that stayed
         const state = row.refunded === true ? 'refunded' : row.disputed === true ? 'disputed' : typeof said === 'string' ? said.toLowerCase() : '';
+        if (typeof ref === 'string' && Object.keys(row).some((key) => MONEY_FIELD.test(key))) money.add(ref);
         if (typeof ref !== 'string' || !RECEIPT_STATES.has(state)) continue;
         // When it came to be in this state: `paid_at` says that of a payment that stayed. A later state has its own time, and a `paid_at` kept
         // from before must not stand in for it
@@ -123,7 +132,7 @@ export class CheckReads {
 
     /** An error is never evidence, however confidently a model says it finished. */
     add(text: string, source?: string | null, args?: Record<string, unknown>): string {
-        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), lookup: JSON.stringify(args ?? {}), next: [], pages: pagesOf(args), complete: false };
+        const read: Read = { source: source ?? undefined, ids: new Set(), payments: new Map(), money: new Set(), lookup: JSON.stringify(args ?? {}), next: [], pages: pagesOf(args), complete: false };
         const status = inspect(text, read);
         // A cut or paged answer proves nothing about what it does not show: only a whole one can say there is no later receipt
         read.complete = status === 'ok' && read.next.length === 0;
@@ -169,7 +178,9 @@ export class CheckReads {
             if (latest && latest.at !== null && !latest.tie && (!conflicted || meaning(latest.state) !== 'paid') && meaning(actual.state)) actual.state = latest.state;
             // No dated receipt at all: the one payment state the source shows stands over the model's word, but never to call the money fine
             const shown = latest && latest.at === null && latest.untimed.length === 1 ? latest.untimed[0] : undefined;
-            if (shown && meaning(shown) !== 'paid' && actual.state) actual.state = shown;
+            // Only between words that are about money on both sides (or against a claim that it was paid): a cancelled order or a failed build is not a payment
+            const money = !!shown && (!!meaning(shown) || MONEY_STATES.has(shown));
+            if (shown && meaning(shown) !== 'paid' && (meaning(actual.state) === 'paid' || (money && meaning(actual.state)))) actual.state = shown;
             return [{ original, actual, conflicted }];
         });
     }
@@ -185,14 +196,23 @@ export class CheckReads {
     /**
      * A bill found in an inbox needs a later same-source lookup made for THAT reference (its id is in the lookup's own arguments, and the lookup
      * is not the first one again) or an already visible dated settlement. The id turning up once more in a list proves no receipt was asked for.
+     * The lookup asks about receipts or payments, or its answer gives that very thing's state now. "failed" is also what a build or a job does:
+     * where nothing the App showed marks the thing as money, a second look that names it is enough.
      */
     needsReceiptLookup(refs: RaisedRef[]): boolean {
         return this.verify(refs).some(({ actual }) => {
             if (!actual.state || !['bill', 'unpaid', 'due', 'payment_failed', 'failed'].includes(actual.state)) return false;
             const same = this.reads.filter((read) => read.source === actual.source);
             const first = same.findIndex((read) => read.ids.has(actual.ref));
-            // A later read that names the thing AND asks about receipts or payment status: an invoice lookup of any other kind shows no later receipt
-            return first >= 0 && !same.slice(first + 1).some((read) => read.complete && read.lookup !== same[first].lookup && onlySeen([actual], read.lookup).length > 0 && RECEIPT_WORDS.test(read.lookup.split(actual.ref).join(' ')));
+            if (first < 0) return false;
+            const after = same.slice(first + 1);
+            const isMoney = MONEY_FIELD.test(actual.ref) || MONEY_FIELD.test(same[first].lookup) || same.some((read) => read.money.has(actual.ref));
+            if (actual.state === 'failed' && !isMoney) {
+                return !after.some((read) => read.ids.has(actual.ref) || (read.complete && onlySeen([actual], read.lookup).length > 0));
+            }
+            // A later read that names the thing AND asks about receipts or payment status, or answers with its state: any other lookup shows no later receipt
+            return !after.some((read) => read.complete && read.lookup !== same[first].lookup && onlySeen([actual], read.lookup).length > 0 &&
+                (read.payments.has(actual.ref) || RECEIPT_WORDS.test(read.lookup.split(actual.ref).join(' '))));
         });
     }
 }

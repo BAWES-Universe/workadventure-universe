@@ -291,13 +291,22 @@ export const transactionIdOfRun = (runId: string) => `brick-run:${runId}`;
 /** A goal's question has its own: news an earlier try sent under the run's id must never stand in for it. */
 export const transactionIdOfAsk = (runId: string) => `brick-ask:${runId}`;
 
+/** One thing in one state, as the message's `told` lists it. */
+const thingKey = (one: RaisedRef) => createHash('sha256').update(JSON.stringify([one.source, one.ref, one.state ?? null])).digest('hex').slice(0, 8);
+
+function inThatOrder(raised: RaisedRef[], order: string): RaisedRef[] {
+    const at = order.split('.');
+    return [...raised].sort((a, b) => at.indexOf(thingKey(a)) - at.indexOf(thingKey(b)));
+}
+
 /**
  * A report of a try when other words of an earlier one are in the chat. The result is what is really there. Unless that message told the
  * very same things, nothing these carried was told: the next run looks from where the last one did, and a watch stays on for it.
  */
 function inChatReport<T extends { raised?: unknown; held?: unknown; complete?: boolean; result?: string; more?: boolean }>(report: T, earlier: EarlierWords, kind: DueRun['kind']): T {
     const result = (earlier.words ?? 'Said in chat').slice(0, RESULT_MAX);
-    if (earlier.sameThings) return { ...report, result };
+    // The same things listed in another order: what the person taps under that message is matched by position, so Orbit gets the message's order
+    if (earlier.sameThings) return { ...report, result, ...(earlier.order && Array.isArray(report.raised) ? { raised: inThatOrder(report.raised as RaisedRef[], earlier.order) } : {}) };
     const { raised: _raised, held: _held, complete: _complete, ...rest } = report;
     return { ...rest, result, ...(kind === 'watch' ? { more: true } : {}) } as T;
 }
@@ -308,7 +317,7 @@ const RESULT_MAX = 1000;
 function checkMessage(run: DueRun, raised?: RaisedRef[], names?: (string | null)[], offer?: CheckOffer): CheckMessage | undefined {
     if (!raised?.length) return undefined;
     const items = raised.map((_, index) => ({ name: names?.[index] ? hideSecrets(names[index]) : null }));
-    const told = createHash('sha256').update(JSON.stringify(raised.map((one) => [one.source, one.ref, one.state ?? null]).map((one) => JSON.stringify(one)).sort())).digest('hex').slice(0, 16);
+    const told = raised.map(thingKey).join('.');
     // An offer belongs to a message about ONE thing: with more, a yes could not be said to be about any of them
     return { v: 1, runId: run.runId, itemId: run.itemId, items, told, ...(offer && raised.length === 1 ? { offer } : {}) };
 }

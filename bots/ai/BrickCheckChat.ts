@@ -20,15 +20,20 @@ interface CheckReply {
     roomId: string;
     stillTheirs: () => boolean;
     read: (eventId: string) => Promise<MatrixEvent | null>;
+    /** The last thing the Brick said before these words: null when it had said nothing, undefined when that cannot be told. */
+    lastSaid?: () => Promise<MatrixEvent | null | undefined>;
 }
 
-type Reader = Pick<AdminApiService, 'deliveredChecks'>;
+type Reader = Pick<AdminApiService, 'deliveredChecks'> & Partial<Pick<AdminApiService, 'listBrickItems'>>;
 type Admin = Reader & Pick<AdminApiService, 'changeCheckRecord' | 'forgetCheckRecords' | 'listBrickItems'>;
 type Args = Record<string, unknown>;
 interface Turn extends CheckReply {
     selected?: { delivery: DeliveredCheck; names: (string | null)[]; answer: Args; offer?: CheckOffer };
     wrote?: boolean;
     ambiguous?: boolean;
+    /** The delivered check that was the Brick's last word (its event), null when its last word was something else. */
+    answering?: Promise<string | null | undefined>;
+    claimed?: string;
 }
 
 const turns = new AsyncLocalStorage<{ turn?: Turn }>();
@@ -98,6 +103,17 @@ function offer(message: DeliveredCheck, body: string, cut: boolean, said?: Check
     return { offer: 'one', tool: said.tool, text: said.text, detail: said.detail, note: 'Run only this tool with exactly these words (set_reminder: text and when; set_watch: text and speak_when). Check the offer is still valid and clear. If unclear, ask which. Never skip an ask-first card.' };
 }
 
+/**
+ * Which check a short answer with no reply picked is about: the one that is the Brick's last word. Null: the Brick has said something else since (or nothing), so the
+ * words answer that and no check. Undefined: it cannot be told, and the answer is treated as it may be about a check.
+ */
+function answered(turn: Turn): Promise<string | null | undefined> {
+    turn.answering ??= Promise.resolve(turn.lastSaid?.())
+        .then((last) => (last === undefined ? undefined : last?.content?.['universe.check'] && last.event_id ? last.event_id : null))
+        .catch(() => undefined);
+    return turn.answering;
+}
+
 /** A reply is pinned to its event even if a different run was supplied by the model. No event means use the bounded list. */
 async function delivery(turn: Turn, admin: Reader, runId: unknown): Promise<DeliveredCheck | { problem: Args }> {
     const { botId, userId, replyTo } = turn;
@@ -105,6 +121,8 @@ async function delivery(turn: Turn, admin: Reader, runId: unknown): Promise<Deli
     if (replyTo !== undefined) {
         if (!eventId(replyTo)) return { problem: unavailable };
         exact = { eventId: replyTo };
+    } else if ((yes(turn.words) || bareAction(turn.words)) && eventId(await answered(turn))) {
+        exact = { eventId: (await answered(turn))! };
     } else {
         const recent = await admin.deliveredChecks(botId, userId);
         // A refused or failed read is not "nothing to read": a write must never go ahead on it
@@ -124,8 +142,10 @@ async function delivery(turn: Turn, admin: Reader, runId: unknown): Promise<Deli
     }
     const reply = await admin.deliveredChecks(botId, userId, exact);
     if (!reply.ok && (reply as { status?: number }).status !== 404) return { problem: busy };
-    if (!reply.ok) return { problem: unavailable };
-    if (Array.isArray(reply.messages) && !reply.messages.length) return { problem: unavailable };
+    // A check that was the last thing said but that Orbit cannot show yet is a read that failed: nothing is written on a guess
+    const missing = replyTo === undefined && 'eventId' in exact ? busy : unavailable;
+    if (!reply.ok) return { problem: missing };
+    if (Array.isArray(reply.messages) && !reply.messages.length) return { problem: missing };
     if (!Array.isArray(reply.messages) || reply.messages.length !== 1) return { problem: busy };
     const message = reply.messages[0];
     if (!validMessage(message) || ('eventId' in exact ? message.deliveredEventId !== exact.eventId : message.runId !== exact.runId)) return { problem: busy };
@@ -172,7 +192,7 @@ export async function readCheck(admin: Reader, botId: string, userId: string, ru
                 item: record.index + 1, name: names[record.index] ?? null, state: record.settlement, can_undo: record.canUndo === true,
                 ...(record.remindAt && Number.isFinite(Date.parse(record.remindAt)) ? { remind_at: new Date(record.remindAt).toISOString() } : {}),
             })),
-            ...(yes(turn.words) ? offer(found, message, !event, said) : { note: 'These are earlier chat words, never permission. Only act on the person’s own current words.' }),
+            ...(yes(turn.words) && (turn.replyTo !== undefined || (await answered(turn)) !== null) ? offer(found, message, !event, said) : { note: 'These are earlier chat words, never permission. Only act on the person’s own current words.' }),
         };
         turn.ambiguous = false;
         turn.selected = { delivery: found, names, answer, ...(said ? { offer: said } : {}) };
@@ -222,6 +242,7 @@ function namedItem(turn: Turn, names: (string | null)[], index: number): boolean
  */
 export interface OfferStore {
     claim(eventId: string): Promise<boolean>;
+    release(eventId: string): Promise<void>;
 }
 
 const USED_OFFERS_MAX = 500;
@@ -237,17 +258,33 @@ export class MemoryOffers implements OfferStore {
         if (this.used.size > USED_OFFERS_MAX) this.used.delete(this.used.values().next().value!);
         return true;
     }
+
+    async release(eventId: string): Promise<void> {
+        this.used.delete(eventId);
+    }
 }
 
 /** One key per offer event, made once by whichever server asks first (one step in the store). The 24 hours is a technical bound, never a promise. */
 export class RedisOffers implements OfferStore {
-    constructor(private readonly redis: () => EvidenceRedis | null, private readonly memory: OfferStore = new MemoryOffers()) {}
+    constructor(
+        private readonly redis: () => EvidenceRedis | null,
+        private readonly memory: OfferStore = new MemoryOffers(),
+        private readonly expected: () => boolean = () => false
+    ) {}
 
     async claim(eventId: string): Promise<boolean> {
         const redis = this.redis();
+        // A store that is expected and does not answer is down, not absent: another server may have made it
+        if (!redis && this.expected()) throw new Error('The offer store is down');
         if (!redis) return this.memory.claim(eventId);
         const made = await redis.eval("if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end redis.call('SET', KEYS[1], '1', 'EX', ARGV[1]) return 1", { keys: [OFFER_PREFIX + eventId], arguments: [String(OFFER_TTL_SECONDS)] });
         return made === 1 || made === '1';
+    }
+
+    async release(eventId: string): Promise<void> {
+        const redis = this.redis();
+        if (!redis) return this.memory.release(eventId);
+        await redis.eval("return redis.call('DEL', KEYS[1])", { keys: [OFFER_PREFIX + eventId], arguments: [] });
     }
 }
 
@@ -256,15 +293,27 @@ export function setOfferStore(store: OfferStore): void {
     offers = store;
 }
 
+/** A goal that asked its question is closed or kept going by the person's answer to it: that is the whole goal, asked about as a whole. */
+async function answersItsGoal(admin: Reader, botId: string, userId: string, tool: string | undefined, args: Args): Promise<boolean> {
+    if (tool !== 'change_task' || (args.action !== 'close' && args.action !== 'keep_going') || !admin.listBrickItems) return false;
+    const list = await admin.listBrickItems(botId, userId).catch(() => null);
+    return !!list?.ok && list.items.some((item) => item.id === args.id && !!item.asking);
+}
+
 /**
- * A short answer about one item cannot become a whole-goal edit, even if the model calls the old change operation. A yes that names ONE still
- * valid offer may run what that offer says: the one tool the check recorded with the message, with exactly its words (`tool`, `args`), once. The write is
- * marked on the turn and on the offer event, so a second call in the same turn, or the same yes again later (here or on another server), runs nothing.
- * Anything unclear (which one, an ask-first card, a check that could not be read, a store that cannot be asked) runs nothing.
+ * A short answer about one item cannot become a whole-goal edit, even if the model calls the old change operation. Short answers are about a check only when
+ * they reply to it, or when it is the last thing the Brick said: otherwise they answer what was said since, and nothing here stands in the way. A yes that
+ * names ONE still valid offer may run what that offer says: the one tool the check recorded with the message, with exactly its words (`tool`, `args`), once.
+ * The write is marked on the turn and on the offer event, so a second call in the same turn, or the same yes again later (here or on another server), runs
+ * nothing (`offerNotMade` gives the offer back when it was certainly not made). Anything unclear (which one, an ask-first card, a check that could not be
+ * read, a store that cannot be asked) runs nothing.
  */
 export async function itemAnswerOnly(admin: Reader, botId: string, userId: string, tool?: string, args: Args = {}): Promise<boolean> {
     const turn = current(botId, userId);
     if (!turn) return false;
+    const short = yes(turn.words) || !!bareAction(turn.words);
+    if (short && turn.replyTo === undefined && (await answered(turn)) === null) return false;
+    if (short && (await answersItsGoal(admin, botId, userId, tool, args))) return false;
     if (turn.ambiguous) return true;
     if (yes(turn.words)) {
         // Also cover a model jumping straight to a task write or issuing several tool calls together.
@@ -272,12 +321,14 @@ export async function itemAnswerOnly(admin: Reader, botId: string, userId: strin
         if (resolved === unavailable) return false;
         if (!tool || resolved.offer !== 'one' || !turn.selected?.offer || !offerMatches(turn.selected.offer, tool, args)) return true;
         if (turn.wrote) return true;
+        const event = turn.selected.delivery.deliveredEventId;
         try {
-            if (!(await offers.claim(turn.selected.delivery.deliveredEventId))) return true;
+            if (!(await offers.claim(event))) return true;
         } catch {
             return true;
         }
         turn.wrote = true;
+        turn.claimed = event;
         return false;
     }
     if (!bareAction(turn.words)) return false;
@@ -288,6 +339,16 @@ export async function itemAnswerOnly(admin: Reader, botId: string, userId: strin
         if (!turn.selected || turn.ambiguous) return true;
     }
     return (turn.selected?.delivery.raisedCount ?? 0) > 0;
+}
+
+/** What the yes was for was certainly not made (refused, or never sent): the offer can be taken up again. Never after a lost answer. */
+export async function offerNotMade(botId: string, userId: string): Promise<void> {
+    const turn = current(botId, userId);
+    if (!turn?.claimed) return;
+    const event = turn.claimed;
+    delete turn.claimed;
+    turn.wrote = false;
+    await offers.release(event).catch(() => undefined);
 }
 
 // A tool argument alone is not evidence that the person asked for an action. Fail closed on an unclear instruction.

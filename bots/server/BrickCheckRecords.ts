@@ -19,7 +19,7 @@ export interface CheckMessage {
     runId: string;
     itemId: string;
     items: { name: string | null }[];
-    /** A digest of the things told, so two wordings of the same news are known as the same. */
+    /** One short digest for each thing told, in the message's order (joined by dots): two wordings of the same news are known as the same. */
     told: string;
     /** The one thing the message offers to set up, exactly as the tool would be called: a plain yes may run this and nothing else. */
     offer?: CheckOffer;

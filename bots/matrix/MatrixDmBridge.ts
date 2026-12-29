@@ -1487,9 +1487,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const words = typeof inChat?.content?.body === 'string' ? inChat.content.body : null;
             const told = extra?.check?.told;
             // The same words can still be about other things, which what they were told about shows
-            const sameThings = !!told && inChat?.content?.[CHECK_KEY]?.told === told;
+            const order: unknown = inChat?.content?.[CHECK_KEY]?.told;
+            const inAnyOrder = (digests: string) => digests.split('.').sort().join('.');
+            const sameThings = !!told && typeof order === 'string' && inAnyOrder(order) === inAnyOrder(told);
             const earlier: EarlierWords | undefined =
-                extra?.again && (words !== hideSecretsInContent(content).body || (!!told && !sameThings)) ? { words, sameThings } : undefined;
+                extra?.again && (words !== hideSecretsInContent(content).body || (!!told && order !== told))
+                    ? { words, sameThings, ...(typeof order === 'string' ? { order } : {}) }
+                    : undefined;
             // The person may answer it, so it goes in the conversation: what is really in the chat, when an earlier try's words are there
             // A try handed out again whose message cannot be read: these words may never have been in the chat, so they are not kept as said
             if (!extra?.again || words !== null) this.keepPost(botId, matrixUserId, room.person, eventId, words ?? text, postedAt, forgets);
@@ -3061,6 +3065,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 replyTo: content['m.relates_to']?.['m.in_reply_to']?.event_id,
                 stillTheirs: () => !person.isGuest && !connectedApp && !forwardedOf(content) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId),
                 read: (id) => this.client.getEvent(botUserId, event.room_id, id),
+                // What these words answer when they pick no message: the Brick's last one before them, when it can be seen
+                lastSaid: async () => {
+                    const recent = await this.client.getRecentMessages(botUserId, event.room_id, 20, { types: ['m.room.message'] });
+                    const at = recent.findIndex((one) => one.event_id === event.event_id);
+                    if (at < 0) return undefined;
+                    return recent.slice(0, at).reverse().find((one) => one.sender === botUserId) ?? null;
+                },
             }, (ownWords) => this.deps.reply(botId, person, ownWords, attachments, {
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),

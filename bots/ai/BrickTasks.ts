@@ -9,7 +9,7 @@
  * runner does that, from Orbit's due list), and nothing here is set unless the person asked.
  */
 import { randomUUID } from 'crypto';
-import { CHECK_ACTIONS, CHECK_CHANGE_RULE, CHECK_READ_RULE, changeCheck, checkReplyNote, itemAnswerOnly, readCheck } from './BrickCheckChat';
+import { CHECK_ACTIONS, CHECK_CHANGE_RULE, CHECK_READ_RULE, changeCheck, checkReplyNote, itemAnswerOnly, offerNotMade, readCheck } from './BrickCheckChat';
 import type { AdminApiService, BrickItemView, ItemAnswer, ItemRefused } from '../server/AdminApiService';
 import { isTimeZone, localToInstant, sayMoment, sayNow, timeOfDayOf } from './BrickTime';
 
@@ -300,12 +300,16 @@ async function askSettings(admin: Pick<AdminApiService, 'brickItemSettings' | 'i
 
 // --- the tools --------------------------------------------------------------------------------------------------------------------------
 
+type Sent = 'unknown' | 'made' | 'refused';
+
 export interface TaskToolContext {
     admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'isConfigured' | 'deliveredChecks' | 'changeCheckRecord' | 'forgetCheckRecords'>;
     /** The Brick that asks, and the person it belongs to (their game uuid). */
     botId: string;
     userId: string;
     now?: () => number;
+    /** Told when a new item is sent to Orbit and how that went ('unknown' until it answers). */
+    sent?: (how: Sent) => void;
 }
 
 const text = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -447,13 +451,17 @@ export async function runTaskTool(name: string, args: Record<string, unknown>, c
         if (name !== MY_TASKS_TOOL && await itemAnswerOnly(context.admin, context.botId, context.userId, name, args)) {
             return { error: 'Ask which item they mean. Never change the whole check for an item reply.' };
         }
+        // What an offer's yes runs: certainly not made (never sent, or refused) gives the offer back; a lost answer does not
+        let sent: Sent | undefined;
+        if (name === SET_REMINDER_TOOL || name === SET_WATCH_TOOL) {
+            const asked: TaskToolContext = { ...context, sent: (how) => { sent = how; } };
+            const made = name === SET_REMINDER_TOOL ? await setReminder(args, settings, asked, now) : await setTimed('watch', args, settings, asked, now);
+            if (!made.set && (sent === undefined || sent === 'refused')) await offerNotMade(context.botId, context.userId);
+            return made;
+        }
         switch (name) {
-            case SET_REMINDER_TOOL:
-                return await setReminder(args, settings, context, now);
             case SET_BRIEFING_TOOL:
                 return await setTimed('schedule', args, settings, context, now);
-            case SET_WATCH_TOOL:
-                return await setTimed('watch', args, settings, context, now);
             case SET_GOAL_TOOL:
                 return await setTimed('goal', args, settings, context, now);
             case MY_TASKS_TOOL: {
@@ -587,6 +595,7 @@ async function createItem(
     context: TaskToolContext,
     now: number
 ): Promise<Record<string, unknown>> {
+    context.sent?.('unknown');
     const answer = await context.admin.setBrickItem(context.botId, {
         userId: context.userId,
         kind: made.kind,
@@ -597,6 +606,7 @@ async function createItem(
         // Kept with the item, so a person who moves is not moved with it; and when none was kept the one they just told us
         timeZone,
     });
+    context.sent?.(refused(answer) ? 'refused' : 'made');
     if (refused(answer)) return refusal(answer);
     const item = answer.item;
     const repeats = cadenceWords(item.cadence, settings.workdays);

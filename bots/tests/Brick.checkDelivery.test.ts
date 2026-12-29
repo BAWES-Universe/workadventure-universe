@@ -44,6 +44,7 @@ function fixture(guest = false) {
         }),
         getJoinedMembers: vi.fn(async () => [owner, bot]),
         getEvent: vi.fn(async () => delivered),
+        getRecentMessages: vi.fn(async (): Promise<MatrixEvent[]> => []),
         sendText: vi.fn(async () => '$answer'),
         setTyping: vi.fn(async () => undefined),
         ensureRegistered: vi.fn(async () => undefined),
@@ -137,5 +138,22 @@ describe('a check in its actual direct chat', () => {
         expect(reply).toHaveBeenCalledWith(botId, expect.anything(), 'Good morning', [], expect.anything());
         expect(client.getEvent).not.toHaveBeenCalled();
         expect(admin.deliveredChecks).not.toHaveBeenCalled();
+    });
+
+    it.each([[false, 1], [true, 0]])('reads what a yes with no reply answers from the chat (something said since: %s)', async (since, reads) => {
+        const { bridge, reply, context, client, admin, runner } = fixture();
+        await runner.tick();
+        await runner.idle();
+        const own = incoming('yes', false);
+        const post = await client.getEvent();
+        client.getRecentMessages.mockResolvedValue([post!, ...(since ? [{ ...post!, event_id: '$since', content: { msgtype: 'm.text', body: 'Call home?' } }] : []), own]);
+        reply.mockImplementation(async () => {
+            await runTaskTool(CHANGE_TASK_TOOL, { action: 'pause', id: itemId }, context);
+            return { text: 'OK', media: [] };
+        });
+        await bridge.onEvent(own);
+        expect(client.getRecentMessages).toHaveBeenCalledWith(bot, room, 20, { types: ['m.room.message'] });
+        expect(admin.deliveredChecks).toHaveBeenCalledTimes(reads);
+        if (reads) expect(admin.deliveredChecks).toHaveBeenCalledWith(botId, userId, { eventId });
     });
 });
