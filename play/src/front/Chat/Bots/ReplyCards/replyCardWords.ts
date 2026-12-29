@@ -1,4 +1,8 @@
+import { quietLinks } from "@workadventure/shared-utils/src/ChatLinks/findLinks";
 import type { ShortlistCard, ShortlistItem } from "@workadventure/shared-utils/src/ReplyCards";
+
+// What a tap sends carries the card's names as the person's own message: a site name in one goes without a preview
+const unpreviewed = (words: string): string => quietLinks(words, undefined, true);
 
 /** The words of the person's own message when they tap "I prefer this": the template is localized, the names are the card's. */
 export interface PickTemplates {
@@ -18,7 +22,9 @@ export const shownSource = (item: ShortlistItem): string | undefined => item.sou
 /** The fixed sentence of a tap, in the chat's language, built from the tapped item and nothing else. */
 export function pickWords(item: ShortlistItem, say: PickTemplates): string {
     const source = shownSource(item);
-    return source ? say.pickFrom({ title: shownTitle(item), source }) : say.pick({ title: shownTitle(item) });
+    return unpreviewed(
+        source ? say.pickFrom({ title: shownTitle(item), source }) : say.pick({ title: shownTitle(item) })
+    );
 }
 
 export function compareWords(card: ShortlistCard, say: PickTemplates, locale: string): string {
@@ -29,7 +35,7 @@ export function compareWords(card: ShortlistCard, say: PickTemplates, locale: st
     } catch {
         titles = names.join(", ");
     }
-    return say.compare({ titles });
+    return unpreviewed(say.compare({ titles }));
 }
 
 /** The site of an item's link, as the person would read it ("lumo-store.example"). Undefined for a link that is not a web address. */

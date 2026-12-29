@@ -18,6 +18,11 @@ export class ByteBudget {
         private readonly also?: ByteBudget
     ) {}
 
+    /** The bytes counted here so far. */
+    get spent(): number {
+        return this.used;
+    }
+
     get remaining(): number {
         const own = Math.max(0, this.limit - this.used);
         return this.also ? Math.min(own, this.also.remaining) : own;
