@@ -686,6 +686,21 @@ describe.runIf(!!REAL_REDIS)('the runner and the computer job controls (piece 6)
             expect(order.indexOf('notes-sent:ok')).toBeGreaterThan(order.indexOf('turn:opened'));
         });
 
+        it('a turn the agent was already on that ends the job (busy) never ends it past a note it did not have: the note is given first', async () => {
+            const { orbit, state, scripts, person } = controlsOrbit({ turnOpen: (n) => (n === 1 ? 'busy' : 'ok') });
+            person.note('Use 12 March');
+            scripts.push({ kind: 'done', words: 'Booked for the 10th. [[done]]' }, { kind: 'done' });
+            const runner = runnerOf(orbit);
+            await runner.tick();
+            await idleWithin(runner, 3000);
+            expect(state.inputs).toHaveLength(1);
+            expect(state.inputs[0]).toContain('> Use 12 March');
+            expect(state.notes[0].state).toBe('sent');
+            expect(state.finishes).toHaveLength(1);
+            const order = state.requests.map((one) => one.kind);
+            expect(order.indexOf('finish')).toBeGreaterThan(order.indexOf('notes-sent'));
+        });
+
         it('a note to a job that is paused is given with its first turn when it carries on (after the resumed words)', async () => {
             const { orbit, state, scripts, person } = controlsOrbit();
             scripts.push({ kind: 'hang', cut: 'completed' });

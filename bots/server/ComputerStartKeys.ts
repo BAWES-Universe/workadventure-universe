@@ -96,6 +96,8 @@ export function startPayloadOf(raw: unknown): StoredStartPayload | undefined {
  * A payload as it is written. Words not yet cleared, or that take a file, keep their title as `askTitle`, so a server from before (beside this one while servers are replaced, or
  * after a roll back) finds no words it can read in the record: it only looks the key up and never sends the start again, which it would do without the file and without holding the
  * words against the person's own. Cleared words with no file are written as they always were: such a server may send them, so a start Orbit never saw does not stay open for a day.
+ * The cost, taken on purpose: a start of the first kind that never reached Orbit cannot be let go by such a server either. It answers that it could not check, for that Brick and
+ * person, until a server of this version reads the record or the record lives out (a day at most). Replace the bot servers together, so none from before is left beside them.
  */
 function asStored(payload: StoredStartPayload): object {
     if (payload.checked && !payload.files) return payload;

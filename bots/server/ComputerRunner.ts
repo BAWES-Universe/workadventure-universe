@@ -2194,8 +2194,9 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             }
             // The person told the job something while this turn went on (Orbit cut the turn short for it, or it came as the turn ended): the turn's words are not acted on (an
             // ending they said may be what the person just changed), it is neither a failure nor a refusal, it does not count in the streak or in the job's turns, and the next turn
-            // gives the agent the person's words at once. A note that was in this turn's own words is no new one: a turn that could not even take them is judged as usual
-            if (newNotes(after, Math.max(offered, given())).length > 0) {
+            // gives the agent the person's words at once. A note that was in this turn's own words is no new one: a turn that could not even take them is judged as usual. A turn the agent
+            // was already on never had them, so what it ends with is not acted on either (when that turn failed there is nothing to act on, and it is judged as usual)
+            if (newNotes(after, accepted.joined && !result.failed ? given() : Math.max(offered, given())).length > 0) {
                 input = follow(NOTE_PROMPT);
                 turns--;
                 continue;

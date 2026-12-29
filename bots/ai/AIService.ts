@@ -5422,11 +5422,13 @@ ${toolsOffClosing()}`;
             const provider = this.providerRegistry.getOrCreateProvider(config);
             if (!provider) return 'unchecked';
             const response = await provider.generate(ORDER_CHECK_SYSTEM, prompt, config, undefined, controller.signal);
-            where.ledger.add(priceMetadata(where.config, { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error }, sentAt));
+            where.ledger.add(priceMetadata(where.config, { tokensUsed: response.tokensUsed, ...(response.usage ?? {}), error: response.error, costUnknown: response.costUnknown }, sentAt));
             where.spent?.({ tokensUsed: response.tokensUsed ?? 0, promptTokens: response.usage?.promptTokens ?? 0, completionTokens: response.usage?.completionTokens ?? 0 });
             return response.error ? 'unchecked' : orderAnswer(response.content ?? '');
         } catch (error) {
             console.warn('[AIService] The order check did not answer:', error instanceof Error ? error.message : error);
+            // A call that was answered and then failed may have been billed: it is on the reply's cost as not known, never left out
+            if ((error as { costUnknown?: boolean } | undefined)?.costUnknown === true) where.ledger.add(priceMetadata(where.config, { error: true, costUnknown: true }, sentAt));
             return 'unchecked';
         } finally {
             clearTimeout(timer);
