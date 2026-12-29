@@ -2,6 +2,21 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const chat: DeepPartial<Translation["chat"]> = {
+    fileViewer: {
+        from: "من {name}",
+        fromYou: "منك",
+        opening: "جارٍ الفتح…",
+        download: "تنزيل",
+        downloadFile: "تنزيل {name}",
+        close: "إغلاق",
+        search: "بحث",
+        searchPlaceholder: "بحث في الملف",
+        zoomIn: "تكبير",
+        zoomOut: "تصغير",
+        matchCount: "{current:number} من {total:number}",
+        noMatches: "لا توجد نتائج",
+        pageList: "الصفحات",
+    },
     intro: "هنا سجل الدردشة الخاص بك:",
     adventurers: "المستخدمون",
     onlineUsers: "المستخدم المتصل",
