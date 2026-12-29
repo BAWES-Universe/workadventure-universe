@@ -1303,6 +1303,13 @@ describe("folder changes and unsaved edits", () => {
             ["avatar.png", undefined],
             ["/legacy.png", undefined],
             ["backups/db.sql", { "written-by": "someone-else" }],
+            ["locked/key.bin", undefined],
+            ["own-key.bin", undefined],
+        ]);
+        // Another service's files that these credentials may list and not read.
+        const refused = new Map([
+            ["locked/key.bin", 403],
+            ["own-key.bin", 400],
         ]);
         const removed: string[] = [];
         const written: string[] = [];
@@ -1319,6 +1326,11 @@ describe("folder changes and unsaved edits", () => {
             }
             if (command instanceof HeadObjectCommand) {
                 const { Key = "" } = command.input;
+                const status = refused.get(Key);
+                if (status) {
+                    const no = { name: "Refused", $fault: "client" as const, $metadata: { httpStatusCode: status } };
+                    return Promise.reject(new S3ServiceException(no));
+                }
                 if (!objects.has(Key)) {
                     const missing = { name: "NotFound", $fault: "client" as const, $metadata: { httpStatusCode: 404 } };
                     return Promise.reject(new S3ServiceException(missing));

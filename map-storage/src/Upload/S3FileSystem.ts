@@ -367,6 +367,7 @@ export class S3FileSystem implements FileSystemInterface {
 
     private async writtenHere(objects: { Key?: string }[]): Promise<{ Key?: string }[]> {
         const limit = pLimit(30);
+        let unread = 0;
         const results = await Promise.allSettled(
             objects.map((object) =>
                 limit(async () => {
@@ -378,11 +379,18 @@ export class S3FileSystem implements FileSystemInterface {
                     } catch (error) {
                         // Gone already is what was wanted.
                         if (statusOf(error) === 404) return undefined;
-                        throw error;
+                        // Refused (another service's file, or one encrypted with its own key): not shown to be
+                        // ours, so it stays, and must not stop the upload.
+                        if (statusOf(error) !== 403 && statusOf(error) !== 400) throw error;
+                        unread++;
+                        return undefined;
                     }
                 })
             )
         );
+        if (unread) {
+            console.warn(`[${new Date().toISOString()}] Kept ${unread} files in the bucket that could not be read`);
+        }
         return results.flatMap((result) => {
             if (result.status === "rejected") throw result.reason;
             return result.value ? [result.value] : [];
