@@ -29,6 +29,15 @@ async function service(showToolCalls: boolean | undefined, answer: 'brick' | 'do
 }
 
 describe('"Show app use" for a Brick in a direct message', () => {
+    it('keeps a pasted key out of the queue and points to rotation and the key form', async () => {
+        const { DmReplyService } = await import('../server/DmReplyService');
+        const dm = Object.create(DmReplyService.prototype) as InstanceType<typeof DmReplyService>;
+        const key = 'sk-proj-fake0123456789';
+        const reply = await dm.reply(BRICK, {} as never, 'Here is my key ' + key);
+        expect(reply?.text).toContain('Rotate');
+        expect(reply?.text).toContain('secure key form');
+        expect(reply?.text).not.toContain(key);
+    }, 30_000);
     it('reads the Brick by name, so an explicit off is seen', async () => {
         const { dm, getBotConfiguration } = await service(false);
         expect(await dm.shouldShowToolCalls(BRICK)).toBe(false);

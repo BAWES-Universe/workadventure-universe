@@ -6,7 +6,7 @@
 import axios from 'axios';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIService, SETTLE_RETRY_MS } from '../ai/AIService';
-import { appNotUsedLine, askOrbitAboutAppUse, orbitBase, orbitHeadingOf, settleWithOrbit, useBody, type AppUseCheck, type AppUseSettle } from '../mcp/AppUse';
+import { appNotUsedLine, appRouteLine, appRouteWords, askOrbitAboutAppUse, orbitBase, orbitHeadingOf, settleWithOrbit, useBody, type AppRouteChoice, type AppUseCheck, type AppUseSettle } from '../mcp/AppUse';
 import { APP_BATCH_TOOL } from '../mcp/AppActions';
 import { MCPConnector } from '../mcp/MCPConnector';
 
@@ -26,6 +26,7 @@ describe('what Orbit is sent', () => {
     });
 
     it('sends the call id and the heading, and only what it has', () => {
+        expect(useBody({ callId: 'c1', taskKey: 'run:r1' })).toEqual({ callId: 'c1', taskKey: 'run:r1' });
         expect(useBody({ callId: 'c1', heading: 'makesNew', requesterKey: 'u-1' })).toEqual({ callId: 'c1', heading: 'make', requesterKey: 'u-1' });
         expect(useBody({ callId: 'c1' })).toEqual({ callId: 'c1' });
         expect(useBody({ callId: 'c1', forOwner: true })).toEqual({ callId: 'c1', forOwner: true });
@@ -505,6 +506,51 @@ describe('own connection receipts', () => {
     });
 });
 
+describe('own Apps behind Orbit', () => {
+    const own = {
+        serverId: 's1', serverUrl: 'urn:orbit:app:s1', authType: 'oauth', fingerprint: 'approved',
+        orbitLink: true, orbitUrl: 'https://orbit.example', authRevision: 'rev1',
+        lookOnly: 'universe' as const, readTools: ['search'],
+    };
+    it('requires a fresh grant before reserving or executing a delayed card', async () => {
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, ownUse: true }));
+        const ai = service(check);
+        ai['toolGate'].permitsDispatch = vi.fn(async () => false);
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall');
+        const result = await ai.runApprovedTool('b1', own, 'search', {}, 'requester', undefined, { heading: 'looksUp', callId: 'old' });
+        expect(result).toMatchObject({ outcome: 'not_sent' });
+        expect(check).not.toHaveBeenCalled();
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('binds the proxy call to the exact authorization, leaving no task key on setup messages and requiring a confirmed result', async () => {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'svc');
+        const check = vi.fn<AppUseCheck>(async () => ({ allowed: true, ownUse: true }));
+        const finish = vi.fn(async () => true);
+        const ai = service(check);
+        ai.useAppSettle(finish);
+        ai['toolGate'].permitsDispatch = vi.fn(async () => true);
+        const messages: Array<{ url: string; body: any }> = [];
+        vi.spyOn(axios, 'post').mockImplementation(async (url: string, body: any) => {
+            messages.push({ url, body });
+            const payload = { jsonrpc: '2.0', id: body.message.id, result: { content: [{ type: 'text', text: 'ok' }] } };
+            return { data: { status: 200, contentType: 'application/json', body: JSON.stringify(payload) } };
+        });
+        try {
+            await ai.runApprovedTool('b1', own, 'search', {}, 'requester', undefined, { taskKey: 'run:r1', heading: 'looksUp', callId: 'same' });
+            expect(check).toHaveBeenCalledWith('b1', 's1', expect.objectContaining({ taskKey: 'run:r1', callId: 'same' }));
+            expect(messages.map(item => item.body.message.method)).toEqual(['initialize', 'notifications/initialized', 'tools/call']);
+            expect(messages.every(item => item.url === 'https://orbit.example/api/bots/b1/mcp-servers/s1/link' && item.body.authRevision === 'rev1')).toBe(true);
+            expect(messages[0].body).not.toHaveProperty('callId');
+            expect(messages[2].body).toMatchObject({ botId: 'b1', serverId: 's1', callId: 'same' });
+            expect(finish).toHaveBeenCalledWith('b1', 's1', 'same', { ownUse: true, outcome: 'ok' });
+        } finally {
+            vi.unstubAllEnvs();
+            MCPConnector.clearCache();
+        }
+    });
+});
+
 describe('a ready-made App', () => {
     const READY = new Map([['send_email', { serverId: 's3', serverUrl: 'https://stored.link/mcp', authType: 'none', fingerprint: 'fp', connectionId: 'conn-2', readyMade: true, orbitUrl: 'https://orbit.example' }]]);
     const json = (id: string, body: unknown) => ({ jsonrpc: '2.0', id, result: body });
@@ -787,5 +833,29 @@ describe('a ready-made App', () => {
         const ai = service(async () => ({ allowed: true }));
         const [result] = await ai['executeToolCalls']([{ id: 'c', name: 'send_email', arguments: '{}' }], signedIn as never, undefined, READY as never, undefined, 'room', 'bot-x', 7);
         expect(result.result.outcome).toBe('not_sent');
+    });
+});
+
+describe('two ways into one App', () => {
+    const choose = { appName: 'Linear', serverId: 'srv-own', connectionId: 'conn-own', signIn: 'signIn', signedInAt: '2026-12-22T10:00:00.000Z', can: ['reads', 'adds'], why: 'othersOnlyRead' };
+    const ask = () => askOrbitAboutAppUse(() => SIDE)('b', 's', { callId: 'c', canAsk: true });
+
+    it('says it can show a card only when it can, and reads the question Orbit puts', async () => {
+        expect(useBody({ callId: 'c' })).not.toHaveProperty('canAsk');
+        const post = vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 200, data: { allowed: false, reason: 'choose', viaConnection: true, choose } });
+        expect(await ask()).toEqual({ allowed: false, reason: 'choose', choose });
+        expect(post.mock.calls[0][1]).toMatchObject({ canAsk: true });
+    });
+
+    it('treats a question with no card to show as not checked', async () => {
+        vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 200, data: { allowed: false, reason: 'choose', choose: { ...choose, serverId: '' } } });
+        expect(await ask()).toEqual({ allowed: false, reason: 'unavailable' });
+    });
+
+    it('has the Brick say which it would use and why', () => {
+        expect(appRouteWords(choose as AppRouteChoice)).toBe("You have two ways into Linear. I'd use your own sign-in, because the other one can only read.");
+        expect(appRouteWords({ ...choose, signIn: 'quick' } as AppRouteChoice)).toBe("You have two ways into Linear. I'd use quick connect, because your own sign-in can only read.");
+        expect(appRouteWords({ ...choose, why: 'own' } as AppRouteChoice)).toContain('uses none of your monthly allowance');
+        expect(appRouteLine(choose as AppRouteChoice)).toContain('have not picked one yet');
     });
 });

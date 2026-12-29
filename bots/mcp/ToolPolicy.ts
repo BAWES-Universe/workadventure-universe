@@ -8,6 +8,7 @@
  * tools), and after that nothing is let through: a policy that can't be read is never guessed.
  */
 import axios from 'axios';
+import { readGrant, type LookOnly } from './LookOnly';
 import { TOOL_HEADINGS, type OrbitConnection, type ToolHeading } from './ToolCatalog';
 
 export const TOOL_SETTINGS = ['rightAway', 'asksFirst', 'off'] as const;
@@ -35,7 +36,7 @@ export interface PolicyTool {
  */
 export type ServerKind = 'tools' | 'appActions';
 
-export interface ServerPolicy {
+export interface ServerPolicy extends LookOnly {
     serverId: string;
     kind: ServerKind;
     state: ServerToolsState;
@@ -80,7 +81,7 @@ export function parseServerPolicy(serverId: string, data: unknown): ServerPolicy
         });
     }
     const kind: ServerKind = body.kind === 'appActions' ? 'appActions' : 'tools';
-    return { serverId, kind, state: body.state, policyRevision: body.policyRevision, settings, tools };
+    return { serverId, kind, state: body.state, policyRevision: body.policyRevision, settings, tools, ...readGrant(body) };
 }
 
 export class ToolPolicyUnavailable extends Error {
@@ -121,6 +122,11 @@ export class ToolPolicySource {
             if (known && this.now() - known.at < POLICY_STALE_OK_MS) return known.policy;
             throw error instanceof ToolPolicyUnavailable ? error : new ToolPolicyUnavailable(error);
         }
+    }
+
+    /** Final check for a restricted App, including approvals and scheduled calls. Never use stale policy on failure. */
+    fresh(botId: string, serverId: string): Promise<ServerPolicy> {
+        return this.ask(`${botId}|${serverId}`, botId, serverId);
     }
 
     private noteFailure(key: string): void {

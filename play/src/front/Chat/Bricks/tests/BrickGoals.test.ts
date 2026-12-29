@@ -395,8 +395,11 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
                 orbit.tapBrickItem.mockRejectedValueOnce(Object.assign(new Error("no"), code ? { code } : {}));
             refuse("busy");
             expect(await list.tap("i1", "run")).toBe("busy");
-            refuse("no_room");
-            expect(await list.tap("i1", "run")).toBe("no_room");
+            const onHeld = vi.fn();
+            const retryAt = "2027-01-14T10:00:00.000Z";
+            orbit.tapBrickItem.mockRejectedValueOnce(Object.assign(new Error("no"), { code: "no_room", retryAt }));
+            expect(await list.tap("i1", "run", onHeld)).toBe("no_room");
+            expect(onHeld).toHaveBeenCalledWith(retryAt);
             refuse("no_usage");
             expect(await list.tap("i1", "run")).toBe("no_usage");
             refuse("runs_a_day");
@@ -409,7 +412,7 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             refuse("busy");
             expect(await list.tap("i1", "pause")).toBe("refused");
             expect(sayTapProblem("busy", ll())).toBe("It's running right now.");
-            expect(sayTapProblem("no_room", ll())).toMatch(/^Your usage for goals and tasks is used up/);
+            expect(sayTapProblem("no_room", ll())).toBeNull();
             expect(sayTapProblem("runs_a_day", ll())).toBe("That's the most runs for today.");
             expect(sayTapProblem("no_usage", ll())).toBe(
                 "Your account has no Universe AI usage right now. Use your own AI key to run this."

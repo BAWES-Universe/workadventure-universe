@@ -52,6 +52,7 @@ import type { CheckMessage } from '../server/BrickCheckRecords';
 export const CHECK_KEY = 'universe.check';
 /** Marks what a Brick says on its own (a reminder, a goal's news), never an answer in a chat. Orbit reads it to show the news as the title on a locked phone; it counts only from our own bot. */
 export const OWN_INITIATIVE_KEY = 'net.bawes.universe.alone';
+export const USAGE_RECOVERY_KEY = 'universe.usage_recovery';
 
 /** How the chat shows a file a computer made: a picture, a sound or a video where the game has a player for it; anything else (a page, a script, an unknown type) is a file to download. */
 export function computerFileMsgtype(mime: string): 'm.image' | 'm.audio' | 'm.video' | 'm.file' {
@@ -134,6 +135,8 @@ export const BRICK_REPORTS_KEY = 'universe.brick_reports';
 /** On the words of a Brick's answer: a note it tried to send may not have gone. The game says so under the answer; never "Sent". */
 export const BRICK_REPORT_UNCONFIRMED_KEY = 'universe.brick_report_unconfirmed';
 export const APP_OFFER_KEY = 'universe.app_offer';
+/** Two ways into one App and no pick yet: the card under the answer (bots/mcp/AppUse.ts). */
+export const APP_ROUTE_KEY = 'universe.app_route';
 /**
  * The event the game sends once the person connected an App from that card and the Brick may use it: `{ app, name }`. The
  * Brick carries on with what they asked, and then says what it may do with it. No message of the person's goes with it.
@@ -1448,7 +1451,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; check?: CheckMessage; again?: boolean }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; usage?: import('../server/BrickRunner').UsageRecovery; check?: CheckMessage; again?: boolean }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1473,7 +1476,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Asked again right before the message: someone may have joined while the line above was on its way, and then nothing goes there (the work's own chat is
             // gone; for anything else the next try looks again)
             if (!this.roomStillTheirs(botId, room.roomId, matrixUserId)) return { ok: false, reason: extra?.room ? 'origin_gone' : 'unsure' };
-            const content = { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.check ? { [CHECK_KEY]: extra.check } : {}) };
+            const content = { msgtype: 'm.text', body: text, [OWN_INITIATIVE_KEY]: true, ...(extra?.check ? { [CHECK_KEY]: extra.check } : {}),
+                ...(extra?.usage ? { [USAGE_RECOVERY_KEY]: { product: extra.usage.product, resumesAt: extra.usage.resumesAt } } : {}) };
             if (forgets !== undefined) {
                 this.firstMarks.set(run, forgets);
                 if (this.firstMarks.size > DIRECT_ROOMS_MAX) this.firstMarks.delete(this.firstMarks.keys().next().value!);
@@ -3346,6 +3350,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         // The card never reached the person, so Orbit takes the claim back
                         await reply.releaseApp?.().catch(() => undefined);
                     });
+            }
+            // Two ways into one App and no pick yet: the card the owner picks on, after the words that say which the Brick would use
+            const appRoute = reply.text ? reply.bricks?.find((note) => note.kind === 'appRoute') : undefined;
+            if (appRoute && appRoute.kind === 'appRoute' && alone()) {
+                const { kind: _kind, ...card } = appRoute;
+                const txnId = randomUUID();
+                const content = { msgtype: 'm.text', body: `Which sign-in for ${appRoute.appName}?`, [APP_ROUTE_KEY]: card, [NOTICE_TXN_KEY]: txnId };
+                await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send the two ways into an App from bot ${botId}:`, error?.message ?? error));
             }
             // Once the Brick carried on after an App was connected, what it may do with it (fixed words)
             const justConnected = reply.text ? connectedApp : null;

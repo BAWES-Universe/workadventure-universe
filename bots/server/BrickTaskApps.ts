@@ -19,6 +19,7 @@ import { actionName } from '../mcp/AppBatch';
 import { isJoinedLookup, joinLookupAnswers, lookupRequests, retryWithoutSession, SessionOwners, withoutSession } from '../mcp/AppLookups';
 import type { ToolServerEntry } from '../mcp/MCPConnector';
 import type { GateCall, GateDecision, ToolGate } from '../mcp/ToolGate';
+import { readGrant } from '../mcp/LookOnly';
 import { TASK_ALWAYS_ASK, type ProposeInput, type Proposed } from '../mcp/ToolApprovals';
 import type { ToolHeading } from '../mcp/ToolCatalog';
 import type { DueRun } from './BrickRunner';
@@ -40,7 +41,7 @@ export interface TaskAppsDeps {
     /** The person's own chat with the Brick, where the card goes; never made here. */
     room(brickId: string, matrixUserId: string): Promise<{ ok: true; roomId: string } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' }>;
     /** One call to the tool as an owner's chat would make it (an App on a connection is checked again with Orbit right before it runs). */
-    call(brickId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, ownerId: string, use: { heading: ToolHeading; callId: string }): Promise<unknown>;
+    call(brickId: string, entry: ToolServerEntry, toolName: string, args: Record<string, unknown>, ownerId: string, use: { heading: ToolHeading; callId: string; taskKey?: string }): Promise<unknown>;
 }
 
 /** What one run may do with the Apps: the tools to offer the model, and what each call does. */
@@ -157,6 +158,7 @@ export class TaskApps {
             ...(args !== undefined ? { args } : {}),
             ...(entry.title ? { toolTitle: entry.title } : {}),
             serverId: entry.serverId,
+            ...readGrant(entry, entry.orbitLink),
             ...(entry.fingerprint ? { fingerprint: entry.fingerprint } : {}),
             // The owner, whose Brick it is: a run is theirs, never a visitor's
             person: { signedIn: true, identifier: run.userId },
@@ -196,7 +198,7 @@ export class TaskApps {
             const heading = verdict.heading!;
             const asks = verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading);
             if (!asks) {
-                const answer = await this.callWithSessionFallback(run.brickId, entry, name, args, run.userId, { heading, callId: stepId(run.runId, name, args) });
+                const answer = await this.callWithSessionFallback(run.brickId, entry, name, args, run.userId, { taskKey: 'run:' + run.runId, heading, callId: stepId(run.runId, name, args) });
                 // The actual connection after routing, never the model's guess. Tool discovery is not a source of items.
                 if (!isJoinedLookup(name)) onSource?.(entry.serverId);
                 if (entry.readyMade && isJoinedLookup(name)) this.sessionOwners.note(run.brickId, answer, entry.serverId);
@@ -222,7 +224,7 @@ export class TaskApps {
      * session one App's link gave to another App's link). Only a ready-made App's lookups (search, schemas: they change nothing), and only a refusal that names the session and says nothing
      * more, is tried again, only without the session, and as its own try (its own call id). Never the batch that runs actions.
      */
-    private async callWithSessionFallback(brickId: string, entry: ToolServerEntry, name: string, args: Record<string, unknown>, ownerId: string, use: { heading: ToolHeading; callId: string }): Promise<unknown> {
+    private async callWithSessionFallback(brickId: string, entry: ToolServerEntry, name: string, args: Record<string, unknown>, ownerId: string, use: { heading: ToolHeading; callId: string; taskKey?: string }): Promise<unknown> {
         const answer = await this.deps.call(brickId, entry, name, args, ownerId, use);
         const bare = retryWithoutSession(entry, name, args, answer);
         return bare ? this.deps.call(brickId, entry, name, bare, ownerId, { ...use, callId: `${use.callId}:no-session` }) : answer;
@@ -265,7 +267,7 @@ export class TaskApps {
             going.map(async ({ app, args: own, verdict }) => {
                 let answer: unknown;
                 try {
-                    answer = await this.callWithSessionFallback(run.brickId, app, name, own, run.userId, { heading: (verdict as { heading: ToolHeading }).heading, callId: requests.length === 1 ? step : `${step}:${app.serverId}` });
+                    answer = await this.callWithSessionFallback(run.brickId, app, name, own, run.userId, { taskKey: 'run:' + run.runId, heading: (verdict as { heading: ToolHeading }).heading, callId: requests.length === 1 ? step : `${step}:${app.serverId}` });
                 } catch (error) {
                     console.warn(`[TaskApps] A lookup of a goal or task failed (${name}):`, error instanceof Error ? error.message : error);
                     answer = { error: 'That did not work just now.' };

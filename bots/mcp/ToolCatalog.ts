@@ -43,9 +43,8 @@ export interface RawTool {
 export interface ToolServerIdentity {
     serverUrl: string;
     authType: string;
-    /** The decrypted credential. Only ever hashed into the fingerprint, never sent anywhere. */
-    authConfig?: string;
-    headers?: Record<string, string>;
+    /** Stable, nonsecret account and configuration version supplied by Orbit. */
+    authRevision?: string;
 }
 
 /** One tool as Orbit keeps it (the body of `PUT .../tools`). */
@@ -100,14 +99,13 @@ export function stableJson(value: unknown): string {
 }
 
 /**
- * What one tool is, as a fingerprint. Keyed, so the account part (a key or token) can't be guessed back from it. An OAuth
- * connection's token renews on its own, so it is not part of it: the server's address and the way it signs in are.
+ * Bind a tool to Orbit's nonsecret account/configuration revision. A normal token refresh keeps that revision.
  */
 export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): string {
     // TOOL_FINGERPRINT_KEY, when set, is a key of its own that is never rotated with the service token: changing the key
     // puts every confirmed tool back to "not confirmed yet". Without it the service token is the key, as before.
     const secret = process.env.TOOL_FINGERPRINT_KEY || process.env.BOT_SERVICE_TOKEN || 'universe-tool-fingerprint';
-    const account = server.authType === 'bearer' || server.authType === 'api-key' ? (server.authConfig ?? null) : null;
+    const account = server.authRevision ?? null;
     return createHmac('sha256', secret)
         .update(
             stableJson({
@@ -120,7 +118,7 @@ export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): stri
                     outputSchema: tool.outputSchema ?? null,
                     annotations: tool.annotations ?? null,
                 },
-                server: { url: server.serverUrl, authType: server.authType, account, headers: server.headers ?? null },
+                server: { url: server.serverUrl, authType: server.authType, account, headers: null },
             })
         )
         .digest('hex');

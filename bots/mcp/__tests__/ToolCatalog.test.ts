@@ -22,7 +22,7 @@ import {
 vi.mock('axios', () => ({ default: { get: vi.fn(), put: vi.fn() } }));
 const http = vi.mocked(axios, true);
 
-const SERVER: ToolServerIdentity = { serverUrl: 'https://linear.example/mcp', authType: 'bearer', authConfig: 'key-sara' };
+const SERVER: ToolServerIdentity = { serverUrl: 'https://linear.example/mcp', authType: 'bearer', authRevision: 'account-A' };
 const ORBIT = { adminApiUrl: 'https://orbit.test', adminApiToken: 'admin' };
 
 const tool = (name: string, extra: Partial<RawTool> = {}): RawTool => ({ name, description: `${name} does a thing`, inputSchema: { type: 'object', properties: { id: { type: 'string' } } }, ...extra });
@@ -139,8 +139,8 @@ describe('the fingerprint', () => {
         ['its outputs', { ...base, outputSchema: { type: 'object' } }, SERVER],
         ['its labels', { ...base, annotations: { readOnlyHint: true } }, SERVER],
         ['its server’s address', base, { ...SERVER, serverUrl: 'https://elsewhere.example/mcp' }],
-        ['the account it uses', base, { ...SERVER, authConfig: 'key-omar' }],
-        ['the headers it sends', base, { ...SERVER, headers: { 'X-Team': 'other' } }],
+        ['the account it uses', base, { ...SERVER, authRevision: 'account-B' }],
+        ['the headers it sends', base, { ...SERVER, authRevision: 'headers-v2' }],
     ])('changes when %s changes', (_what, changed, server) => {
         expect(print(changed, server)).not.toBe(print());
     });
@@ -151,7 +151,7 @@ describe('the fingerprint', () => {
     });
 
     it('survives an OAuth token renewing, because the token is not the account', () => {
-        const oauth = (token: string): ToolServerIdentity => ({ serverUrl: 'https://x.test/mcp', authType: 'oauth', authConfig: JSON.stringify({ accessToken: token }) });
+        const oauth = (_token: string): ToolServerIdentity => ({ serverUrl: 'https://x.test/mcp', authType: 'oauth', authRevision: 'account-A' });
         expect(print(base, oauth('one'))).toBe(print(base, oauth('two')));
     });
 });

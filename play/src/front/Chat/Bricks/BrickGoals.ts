@@ -397,7 +397,8 @@ export function sayTapProblem(result: GoalTapResult, ll: TranslationFunctions): 
         case "busy":
             return g.runBusy();
         case "no_room":
-            return g.runNoRoom();
+            // The recovery actions and local renewal time replace the warning.
+            return null;
         case "no_usage":
             return g.runNoUsage();
         case "runs_a_day":
@@ -427,7 +428,7 @@ export interface BrickGoalsList {
     /** Forgets what shows and drops any read still on its way: the list belongs to somebody else now. */
     reset(): void;
     /** Sends a tap. The list is read again afterwards, whatever Orbit said: it is the one that knows. */
-    tap(itemId: string, action: GoalTap): Promise<GoalTapResult>;
+    tap(itemId: string, action: GoalTap, onHeld?: (resumesAt: string) => void): Promise<GoalTapResult>;
 }
 
 /** One Brick's goals and tasks. A read that fails says so; it never shows a list it did not read. */
@@ -441,8 +442,8 @@ export function brickGoalsList(brickId: string): BrickGoalsList {
     );
     return {
         ...own,
-        async tap(itemId, action) {
-            const result = await own.tap(itemId, action);
+        async tap(itemId, action, onHeld) {
+            const result = await own.tap(itemId, action, onHeld);
             // The row and page across all Bricks show this too: read them again once Orbit has taken the tap, even if this page was left meanwhile
             myGoalsList.load().catch((error) => console.error(error));
             return result;
@@ -519,7 +520,7 @@ function goalsList(
             if (get(state) !== "ready") state.set("loading");
             await read();
         },
-        async tap(itemId, action) {
+        async tap(itemId, action, onHeld) {
             const item = get(items).find((one) => one.id === itemId);
             let taken = item !== undefined;
             let refusal: GoalTapResult = "refused";
@@ -532,6 +533,10 @@ function goalsList(
                     taken = false;
                     const code = (error as { code?: unknown } | null)?.code;
                     if (action === "run" && typeof code === "string") refusal = RUN_REFUSALS[code] ?? "refused";
+                    if (refusal === "no_room" && onHeld) {
+                        const when = (error as { retryAt?: unknown }).retryAt;
+                        onHeld(typeof when === "string" && Number.isFinite(Date.parse(when)) ? when : "");
+                    }
                 }
             }
             // Read again either way: if it was refused, the list shows how it really stands.

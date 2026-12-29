@@ -361,8 +361,8 @@ describe('research Apps on by default: what the Brick knows about them', () => {
         expect(note).toMatch(/Never offer more credit or a top-up/);
         expect(note).not.toMatch(/instant_app_|search right away|A card asks them/);
         expect(note).not.toMatch(/\$\d|cents|composio/i);
-        // Spent: it comes back on the 1st when it is monthly
-        expect(instantToolsNote(listing({ tools: [], research: { state: 'used_up', renewsAt: '2026-12-01T00:00:00.000Z' } }))).toMatch(/Their monthly credit for it is used up and comes back on the 1st\./);
+        // Monthly exhaustion gets one private recovery message with a localized date, never a model's guess.
+        expect(instantToolsNote(listing({ tools: [], research: { state: 'used_up', renewsAt: '2026-12-01T00:00:00.000Z' } }))).toContain('Never repeat it');
         expect(instantToolsNote(listing({ tools: [], research: { state: 'used_up', renewsAt: null } }))).toMatch(/Their credit for it is used up\./);
     });
 
@@ -458,6 +458,16 @@ describe('one Instant run', () => {
         return runInstantTool({ admin: { instantRun }, botId: BRICK, who, tool: TOOL, arguments: { query: 'x' }, sleep: async (ms) => void (clock += ms), now: () => clock, ...over });
     };
     const noMoney = (value: unknown) => expect(JSON.stringify(value)).not.toMatch(/\$|micro|cents|\d+ ?%|exposure|composio/i);
+
+    it('leaves a monthly search refusal to the single private recovery notice for any research provider', async () => {
+        const ran = await go(answers({ status: 'refused', reason: 'credit_used_up', message: 'Never repeat this.', stop: false, renewsAt: '2027-01-01T00:00:00Z', canAskForMore: true }), {
+            tool: { ...TOOL, name: 'OTHER_SEARCH', kind: 'research' },
+        });
+        expect(ran).toMatchObject({ carryOn: null, notSent: true, result: { success: false, reason: 'credit_used_up' } });
+        expect(ran.result.note).toContain('one separate notice');
+        expect(JSON.stringify(ran.result)).not.toContain('Never repeat this.');
+        noMoney(ran);
+    });
 
     it('sends the real tool name with the person’s arguments, and gives the answer as data under a note that says no price', async () => {
         const instantRun = answers({ status: 'done', data: { results: ['a'] }, chargedMicros: 7000 });

@@ -29,6 +29,7 @@ import type { BotAccessGate } from '../server/BotAccessGate';
 import { batchParts, isBatchTool, judgeAction, linkToolHeading, offLine, strictestOf, type BatchPart } from './AppActions';
 import { type ToolHeading } from './ToolCatalog';
 import { ToolPolicySource, type ServerPolicy } from './ToolPolicy';
+import { listedRead, restricted, type LookOnly } from './LookOnly';
 import { WORKFLOW_TOOLS, type WorkflowCheck } from './GitHubWorkflowCheck';
 
 export type GateRefusal = 'cannot_check' | 'not_confirmed' | 'changed' | 'off' | 'no_permission' | 'voice_unchecked';
@@ -53,7 +54,7 @@ export type GateDecision =
       }
     | { kind: 'refuse'; why: GateRefusal; line: string };
 
-export interface GateCall {
+export interface GateCall extends LookOnly {
     botId: string;
     botName?: string;
     toolName: string;
@@ -109,6 +110,17 @@ export const CANNOT_CHECK_TOOL_LINE = "I can't check that tool right now. Try ag
 
 const nameOf = (call: GateCall) => call.toolTitle || call.toolName;
 
+// Both the discovery snapshot and the policy for this call must authorize this exact confirmed read.
+// A manager trial, voice, an approval, a task or a suggested heading can never widen a Look only grant.
+function permitsRead(policy: ServerPolicy, call: LookOnly & { toolName: string; fingerprint?: string }): boolean {
+    if (!restricted(policy) && !restricted(call)) return true;
+    if (policy.kind !== 'tools' || policy.state === 'notCheckedYet' || !listedRead(policy, call.toolName)) return false;
+    if (restricted(call) && !listedRead(call, call.toolName)) return false;
+    const tool = policy.tools.get(call.toolName);
+    return !!tool?.confirmed && tool.heading === 'looksUp' && !!call.fingerprint && tool.fingerprint === call.fingerprint &&
+        (tool.setting ?? policy.settings.looksUp) !== 'off';
+}
+
 const refusal = (why: GateRefusal, line: string): GateDecision => ({ kind: 'refuse', why, line });
 
 /**
@@ -154,8 +166,19 @@ export class ToolGate {
         return (await this.decide(call)).kind !== 'refuse';
     }
 
+    async permitsDispatch(botId: string, entry: LookOnly & { serverId: string; fingerprint?: string; orbitLink?: boolean }, toolName: string): Promise<boolean> {
+        try {
+            const policy = await this.policy.fresh(botId, entry.serverId);
+            if (entry.orbitLink && !policy.lookOnly) return false;
+            return permitsRead(policy, { ...entry, toolName });
+        } catch {
+            return false;
+        }
+    }
+
     private async decideNow(call: GateCall): Promise<GateDecision> {
         const policy = await this.policy.read(call.botId, call.serverId);
+        if (!permitsRead(policy, call)) return refusal('off', 'Look only does not allow that action. Nothing was sent.');
 
         // A ready-made App's grant: its rows are the App's actions, each judged on its own
         if (policy.kind === 'appActions') return this.decideApp(call, policy);
@@ -208,6 +231,9 @@ export class ToolGate {
         if (!isBatchTool(call.toolName)) return { kind: 'whole' };
         try {
             const policy = await this.policy.read(call.botId, call.serverId);
+            if (restricted(policy) || restricted(call)) {
+                return { kind: 'refuse', decision: { kind: 'refuse', why: 'off', line: 'Look only does not allow that action. Nothing was sent.' } };
+            }
             if (policy.kind !== 'appActions') return { kind: 'whole' };
             const parts = batchParts(call.args);
             if (!parts) return { kind: 'refuse', decision: refusal('off', NOTHING_TO_RUN_LINE) as Extract<GateDecision, { kind: 'refuse' }> };

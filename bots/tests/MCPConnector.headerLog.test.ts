@@ -1,6 +1,6 @@
 /**
- * A header that cannot be sent is refused and logged by its name and the method only: the server address (it can carry a key in
- * its query) is never in the log.
+ * The game server holds no App credential. A call that carries one is refused before anything is sent, and neither the
+ * credential nor the server address (it can carry a key in its query) reaches the log.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -8,18 +8,20 @@ vi.mock('axios', () => ({ default: { post: vi.fn(), isCancel: () => false } }));
 vi.mock('../mcp/outboundGuard', () => ({ checkOutboundUrl: async () => ({ allowed: true }), guardedLookup: vi.fn() }));
 vi.mock('@sentry/node', () => ({ captureException: vi.fn(), addBreadcrumb: vi.fn() }));
 
+import axios from 'axios';
 import { MCPConnector } from '../mcp/MCPConnector';
 
 afterEach(() => vi.restoreAllMocks());
 
-describe('a header that cannot be sent', () => {
-    it('is logged without the server address, which can carry a key', async () => {
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        const outcome = await MCPConnector.executeToolCall('s-h', 'https://tools.example/mcp?key=secret-key', 'x', {}, 'bearer', 'bad\nvalue', undefined, 'u-sara');
+describe('a call that carries its own credential', () => {
+    it('is not sent, and nothing about it is logged', async () => {
+        const logs = (['log', 'warn', 'error'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => undefined));
+        const outcome = await MCPConnector.executeToolCall('s-h', 'https://tools.example/mcp?key=secret-key', 'x', {}, 'bearer', 'secret-token', undefined, 'u-sara');
         expect(outcome).toMatchObject({ outcome: 'not_sent' });
-        const logged = warn.mock.calls.map((call) => call.join(' ')).join('\n');
-        expect(logged).toContain('cannot be sent');
+        expect(axios.post).not.toHaveBeenCalled();
+        const logged = logs.flatMap((spy) => spy.mock.calls).map((call) => call.join(' ')).join('\n');
         expect(logged).not.toContain('secret-key');
+        expect(logged).not.toContain('secret-token');
         expect(logged).not.toContain('tools.example');
     });
 });

@@ -46,12 +46,39 @@ function gateFor(served: ServerPolicy | Error, options: { allowed?: (action: str
         return verdict ? ({ allowed: true, kind: 'allowed' } as const) : ({ allowed: false, kind: 'refused', code: 'not_allowed', line: `You can't ${action} here.` } as const);
     });
     const canManageBotTools = vi.fn(async (_bot: string, identifier: string) => (options.managers ?? ['sara']).includes(identifier));
-    const gate = new ToolGate({ read } as never, { check } as never, { canManageBotTools }, () => 1_000);
+    const gate = new ToolGate({ read, fresh: read } as never, { check } as never, { canManageBotTools }, () => 1_000);
     return { gate, read, check, canManageBotTools };
 }
 
 beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+
+describe('Look only', () => {
+    const grant = { lookOnly: 'universe' as const, readTools: ['tool'] };
+    it.each(['app', 'universe'] as const)('requires a classified, explicitly named read even for %s', async lookOnly => {
+        for (const details of [
+            { confirmed: false }, { fingerprint: 'old' }, { heading: 'deletesOrSends' as const },
+            { heading: null, suggestedHeading: 'looksUp' as const }, { setting: 'off' as const },
+        ]) {
+            const { gate } = gateFor(policy({ ...grant, lookOnly, tools: [['tool', details]] }));
+            expect(await gate.decide(call({ person: MANAGER }))).toMatchObject({ kind: 'refuse' });
+            expect(await gate.permitsDispatch('b1', call(grant), 'tool')).toBe(false);
+        }
+        const { gate } = gateFor(policy({ ...grant, lookOnly, tools: [['tool', {}], ['new', {}]] }));
+        expect(await gate.offers(call(grant))).toBe(true);
+        expect(await gate.permitsDispatch('b1', call(grant), 'tool')).toBe(true);
+        expect(await gate.permitsDispatch('b1', call(grant), 'new')).toBe(false);
+        expect(await gate.offers(call({ toolName: 'new' }))).toBe(false);
+        expect(await gate.offers(call({ ...grant, readTools: [] }))).toBe(false);
+    });
+
+    it('refuses unchecked servers, missing policy and a lost grant on a delayed approval', async () => {
+        for (const served of [policy({ ...grant, state: 'notCheckedYet', tools: [['tool', {}]] }), policy({ tools: [['tool', {}]] }), new Error('offline')]) {
+            const { gate } = gateFor(served);
+            expect(await gate.permitsDispatch('b1', call(grant), 'tool')).toBe(false);
+        }
+    });
 });
 
 describe('a server that was never checked', () => {

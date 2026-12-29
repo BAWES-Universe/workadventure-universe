@@ -5,7 +5,9 @@ import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
+import type { AppRoute } from "../Bricks/Apps/AppRoute";
 import type { BrickReport } from "../Bricks/BrickReport";
+import type { UsageRecovery } from "../Bricks/UsageRecovery";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
@@ -297,6 +299,9 @@ export interface ChatMessage {
     brickOffer?: BrickOffer;
     /** Set on a Brick's offer to connect an App (#2001): while it is the newest message it is a card above the message box. */
     appOffer?: AppOffer;
+    /** Two ways into one App and no pick yet: the card under the Brick's words. */
+    appRoute?: AppRoute;
+    usageRecovery?: UsageRecovery;
     /**
      * Set on a Brick's offer of a new computer job, after an answer that says Orbit would not carry one on (GPT's sixth answer, finding 6): while it is the newest message it is a
      * card above the message box with one button, "Start a new job". Nothing was started.

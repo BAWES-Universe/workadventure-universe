@@ -35,6 +35,19 @@ beforeEach(() => {
 });
 
 describe('parseServerPolicy', () => {
+    it('keeps an exact read list and never widens a broken grant', () => {
+        expect(parseServerPolicy('s1', answer({ lookOnly: 'app', readTools: ['search'] }).data)).toMatchObject({ lookOnly: 'app', readTools: ['search'] });
+        for (const input of [{ lookOnly: 'universe' }, { lookOnly: 'unknown' }, { readTools: ['search'] }, { lookOnly: 'app', readTools: ['search', null] }]) {
+            expect(parseServerPolicy('s1', answer(input).data)).toMatchObject({ lookOnly: 'universe', readTools: [] });
+        }
+    });
+    it('does not use an old read on a failed dispatch policy fetch', async () => {
+        const source = sourceAt({ now: 0 });
+        get.mockResolvedValueOnce(answer()).mockRejectedValueOnce(new Error('offline'));
+        await source.read('bot', 's1');
+        await expect(source.fresh('bot', 's1')).rejects.toThrow('offline');
+        expect(get).toHaveBeenCalledTimes(2);
+    });
     it('reads the state, revision, settings and each tool', () => {
         const policy = parseServerPolicy('s1', answer().data)!;
         expect(policy.state).toBe('confirmed');

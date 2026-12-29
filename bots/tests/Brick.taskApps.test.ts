@@ -109,7 +109,7 @@ describe('what a run does with an App', () => {
         expect(await session.call('search', { q: 'visa' })).toContain('Found 3 issues');
         await session.call('update', { id: '1' });
         expect(call).toHaveBeenCalledTimes(2);
-        expect(call).toHaveBeenCalledWith('brick-1', expect.objectContaining({ serverId: 'server-search' }), 'search', { q: 'visa' }, 'sara-uuid', { heading: 'looksUp', callId: expect.stringMatching(/^run-1:/) });
+        expect(call).toHaveBeenCalledWith('brick-1', expect.objectContaining({ serverId: 'server-search' }), 'search', { q: 'visa' }, 'sara-uuid', { taskKey: 'run:run-1', heading: 'looksUp', callId: expect.stringMatching(/^run-1:/) });
         expect(propose).not.toHaveBeenCalled();
         const first = call.mock.calls[0][5].callId;
         const again = (await setUp({ search: RUN('looksUp') }, { call }).apps.open(run({ attempt: 2 })))!;
@@ -472,7 +472,7 @@ describe('a ready-made App’s batch of actions in a run', () => {
         const session = (await apps.open(run()))!;
         expect(session.definitions.map((definition) => definition.function.name)).toEqual([BATCH]);
         expect(await session.call(BATCH, actions('GMAIL_FETCH_EMAILS'))).toContain('Found 3 issues');
-        expect(call).toHaveBeenCalledWith('brick-1', expect.objectContaining({ serverId: 'g1' }), BATCH, { tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: { id: 'gmail_fetch_emails' } }], thought: 'x' }, 'sara-uuid', { heading: 'looksUp', callId: expect.any(String) });
+        expect(call).toHaveBeenCalledWith('brick-1', expect.objectContaining({ serverId: 'g1' }), BATCH, { tools: [{ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: { id: 'gmail_fetch_emails' } }], thought: 'x' }, 'sara-uuid', { taskKey: 'run:run-1', heading: 'looksUp', callId: expect.any(String) });
         expect(propose).not.toHaveBeenCalled();
     });
 

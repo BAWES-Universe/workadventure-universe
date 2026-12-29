@@ -358,7 +358,7 @@ function refusal(answer: ItemRefused): Record<string, unknown> {
         case 'busy':
             return { error: 'It is running right now. Say so, and that they can ask again when it is done.' };
         case 'no_room':
-            return { error: 'Their usage for goals and tasks is used up for now, so it cannot run until it is back. Say so plainly.' };
+            return { error: 'The run did not start. They get a separate notice with the time and their options. Do not repeat the notice or the routine.' };
         case 'no_usage':
             return { error: 'Their account has no Universe AI usage right now, so it cannot run. Say so plainly, and that they can switch you to their own AI key to run it. Do not say it comes back.' };
         case 'runs_a_day':

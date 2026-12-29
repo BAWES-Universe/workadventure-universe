@@ -15,7 +15,7 @@ vi.mock("@sentry/node", () => ({
 vi.mock("../ai/encryption", () => ({ decryptApiKey: vi.fn(() => "key") }));
 
 import { OpenAIProvider, isOpenAIHost } from "../ai/providers/OpenAIProvider";
-import { sortToolsByName } from "../ai/toolOrder";
+import { ConversationAppTools, sortToolsByName } from "../ai/toolOrder";
 import type { AIProviderConfig } from "../ai/types";
 
 function config(endpoint: string, extra: Record<string, any> = {}): AIProviderConfig {
@@ -81,6 +81,30 @@ describe("sortToolsByName", () => {
         const input = [tool("b"), tool("a")];
         sortToolsByName(input);
         expect(input.map((t) => t.function.name)).toEqual(["b", "a"]);
+    });
+});
+
+describe("the App list for one conversation", () => {
+    const tool = (name: string) => ({ function: { name, description: "first" } });
+    const source = { serverId: "s", authRevision: "a", fingerprint: "fp", policyRevision: 1 };
+    const entries = new Map([["a", source], ["b", source]]);
+    it("keeps the authorized prefix stable and isolates the snapshot from mutable provider requests", () => {
+        const list = new ConversationAppTools();
+        const memory = {};
+        list.stable(memory, "owner", [tool("a")], entries)[0].function.description = "mutated";
+        expect(list.stable(memory, "owner", [tool("b"), tool("a")], entries)).toEqual([tool("a")]);
+        expect(list.stable({}, "owner", [tool("b"), tool("a")], entries)).toEqual([tool("a"), tool("b")]);
+        expect(list.stable(memory, "visitor", [tool("b")], entries)).toEqual([tool("b")]);
+    });
+    it("replaces the snapshot on withdrawal, permission or account changes", () => {
+        for (const update of [{ authRevision: "b" }, { fingerprint: "fp2" }, { policyRevision: 2 }]) {
+            const list = new ConversationAppTools();
+            const memory = {};
+            list.stable(memory, "owner", [tool("a")], entries);
+            const fresh = new Map([["a", { ...source, ...update }], ["b", source]]);
+            expect(list.stable(memory, "owner", [tool("b"), tool("a")], fresh)).toEqual([tool("a"), tool("b")]);
+            expect(list.stable(memory, "owner", [tool("b")], fresh)).toEqual([tool("b")]);
+        }
     });
 });
 
