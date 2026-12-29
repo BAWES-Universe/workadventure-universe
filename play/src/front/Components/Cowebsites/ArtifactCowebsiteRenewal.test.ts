@@ -37,6 +37,7 @@ vi.mock("./FileViewer/CodeView.svelte", async () => ({ default: (await import(".
 import { loadLocale } from "../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../i18n/i18n-svelte";
 import { ArtifactRequestError } from "../../Artifacts/ArtifactApi";
+import { heldAddress } from "../../../../tests/front/Chat/heldAddress";
 import ArtifactCowebsiteComponent from "./ArtifactCowebsiteComponent.svelte";
 
 const opened = (number: number, url: string) => ({
@@ -110,7 +111,7 @@ describe("an artifact window's renewals of the address on show", () => {
             props: { actualCowebsite: cowebsite as never, visible: true },
         });
         await settle();
-        expect(target.querySelector("iframe")?.getAttribute("src")).toBe("https://files.test/1-first");
+        expect(heldAddress(target.querySelector("iframe"))).toBe("https://files.test/1-first");
 
         // The address is about to stop: version 1 is opened again, quietly, and the answer is slow
         await vi.advanceTimersByTimeAsync(275_000);
@@ -120,12 +121,12 @@ describe("an artifact window's renewals of the address on show", () => {
         await settle();
         version.set(1);
         await settle();
-        expect(target.querySelector("iframe")?.getAttribute("src")).toBe("https://files.test/1-again");
+        expect(heldAddress(target.querySelector("iframe"))).toBe("https://files.test/1-again");
 
         // The old renewal ends: its "kept private" is about what was on show before, and puts nothing away
         answerRenewal(new ArtifactRequestError(404, "kept_private"));
         await settle();
-        expect(target.querySelector("iframe")?.getAttribute("src")).toBe("https://files.test/1-again");
+        expect(heldAddress(target.querySelector("iframe"))).toBe("https://files.test/1-again");
         view.$destroy();
     });
     function mount() {
@@ -175,7 +176,7 @@ describe("an artifact window's renewals of the address on show", () => {
         await settle();
         answerTwo(opened(2, "https://files.test/2"));
         await settle();
-        expect(target.querySelector("iframe")?.getAttribute("src")).toBe("https://files.test/2");
+        expect(heldAddress(target.querySelector("iframe"))).toBe("https://files.test/2");
         view.$destroy();
     });
 
@@ -200,7 +201,7 @@ describe("an artifact window's renewals of the address on show", () => {
         await settle();
         answerRenewal(opened(1, "https://files.test/1-late"));
         await settle();
-        expect(target.querySelector("iframe")?.getAttribute("src")).toBe("https://files.test/2");
+        expect(heldAddress(target.querySelector("iframe"))).toBe("https://files.test/2");
         view.$destroy();
     });
 
@@ -227,7 +228,7 @@ describe("an artifact window's renewals of the address on show", () => {
         expect(asked).toBe(2);
         answerTwo(opened(2, "https://files.test/2"));
         await settle();
-        expect(target.querySelector("iframe")?.getAttribute("src")).toBe("https://files.test/2");
+        expect(heldAddress(target.querySelector("iframe"))).toBe("https://files.test/2");
         view.$destroy();
     });
 
@@ -245,12 +246,12 @@ describe("an artifact window's renewals of the address on show", () => {
         version.set(2);
         await settle();
         expect(asked).toBe(2);
-        expect(target.querySelector("iframe")?.getAttribute("src")).toBe("https://files.test/1-first");
+        expect(heldAddress(target.querySelector("iframe"))).toBe("https://files.test/1-first");
         // The renewal that was dropped when 2 started to open is asked for again at its original time (270 s), and the page
         // is shown at its new address
         await vi.advanceTimersByTimeAsync(271_000);
         expect(asked).toBe(3);
-        expect(target.querySelector("iframe")?.getAttribute("src")).toBe("https://files.test/1-renewed");
+        expect(heldAddress(target.querySelector("iframe"))).toBe("https://files.test/1-renewed");
         view.$destroy();
     });
 
@@ -277,10 +278,10 @@ describe("an artifact window's renewals of the address on show", () => {
         await settle();
         // The address stopped and the browser drew the frame again: it is renewed, and is not drawn until it is
         await vi.advanceTimersByTimeAsync(301_000);
-        target.querySelector('iframe[src^="https://files.test"]')?.dispatchEvent(new Event("load"));
+        target.querySelector("iframe[srcdoc]")?.dispatchEvent(new Event("load"));
         await settle();
         expect(asked).toBe(2);
-        expect(target.querySelector('iframe[src^="https://files.test"]')).toBeNull();
+        expect(target.querySelector("iframe[srcdoc]")).toBeNull();
         // Version 2 starts to open, dropping that renewal, and fails: the page must not stay behind the loading line
         version.set(2);
         await settle();
@@ -289,9 +290,7 @@ describe("an artifact window's renewals of the address on show", () => {
         await vi.advanceTimersByTimeAsync(1);
         await settle();
         expect(asked).toBe(4);
-        expect(target.querySelector('iframe[src^="https://files.test"]')?.getAttribute("src")).toBe(
-            "https://files.test/1-renewed"
-        );
+        expect(heldAddress(target.querySelector("iframe[srcdoc]"))).toBe("https://files.test/1-renewed");
         view.$destroy();
     });
 
@@ -328,7 +327,7 @@ describe("an artifact window's renewals of the address on show", () => {
         version.set(2);
         await settle();
         expect(asked).toBe(2);
-        expect(target.querySelector("iframe")?.getAttribute("src")).toBe("https://files.test/2-2");
+        expect(heldAddress(target.querySelector("iframe"))).toBe("https://files.test/2-2");
         await vi.advanceTimersByTimeAsync(60_000);
         expect(asked).toBe(2);
         // Its own address renews after its own wait
@@ -403,7 +402,7 @@ describe("an artifact window's renewals of the address on show", () => {
         expect(asked).toBe(4);
         answerRenewal(opened(1, "https://files.test/1-stale"));
         await settle();
-        expect(target.querySelector("iframe")?.getAttribute("src")).toBe("https://files.test/1-renewed-4");
+        expect(heldAddress(target.querySelector("iframe"))).toBe("https://files.test/1-renewed-4");
         view.$destroy();
     });
 
