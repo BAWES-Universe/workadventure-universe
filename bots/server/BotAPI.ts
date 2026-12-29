@@ -104,7 +104,7 @@ async function requireBotManager(
         return;
     }
     if (!req.sessionToken || !(await adminApiService.canSessionManageBot(req.sessionToken, botId))) {
-        res.status(403).json({ error: 'You cannot manage this bot' });
+        res.status(403).json({ error: 'You cannot manage this Brick' });
         return;
     }
     next();
@@ -115,15 +115,33 @@ async function requireBotManager(
  * improvement runs). No person's session is enough: the caller must also present BOT_SERVICE_TOKEN.
  */
 function requireServiceOperator(req: BotAPIRequest, res: Response, next: NextFunction): void {
-    const expected = process.env.BOT_SERVICE_TOKEN;
-    const presented = req.headers['x-bot-service-token'];
-    const a = Buffer.from(typeof presented === 'string' ? presented : '');
-    const b = Buffer.from(expected || '');
-    if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+    if (!presentsToken(req, process.env.BOT_SERVICE_TOKEN)) {
         res.status(403).json({ error: 'Operator access only' });
         return;
     }
     next();
+}
+
+/**
+ * The test and movement tools also take BOT_TEST_TOKEN, which opens nothing else here or in another service: it is
+ * the one to give an AI assistant or a script. A value under 32 characters is too easy to guess and is ignored.
+ */
+function requireTestOperator(req: BotAPIRequest, res: Response, next: NextFunction): void {
+    const testToken = process.env.BOT_TEST_TOKEN ?? '';
+    const usable = testToken.length >= 32 ? testToken : undefined;
+    if (!presentsToken(req, usable) && !presentsToken(req, process.env.BOT_SERVICE_TOKEN)) {
+        res.status(403).json({ error: 'Operator access only' });
+        return;
+    }
+    next();
+}
+
+/** True when the request carries this token; never for a token that is not set */
+function presentsToken(req: BotAPIRequest, expected: string | undefined): boolean {
+    const presented = req.headers['x-bot-service-token'];
+    const a = Buffer.from(typeof presented === 'string' ? presented : '');
+    const b = Buffer.from(expected || '');
+    return !!expected && a.length === b.length && timingSafeEqual(a, b);
 }
 
 /**
@@ -326,6 +344,9 @@ export function changesPersonalKey(existing: BotConfiguration, updates: Partial<
     return false;
 }
 
+/** How long a stop waits for requests still being answered. */
+const API_STOP_GRACE_MS = 3_000;
+
 export class BotAPI {
     private app: express.Application;
     private botManager: BotManager;
@@ -485,7 +506,7 @@ export class BotAPI {
         });
 
         // Debug endpoint to check environment variables
-        this.app.get('/api/debug/env', (req, res) => {
+        this.app.get('/api/debug/env', requireOperator, (req, res) => {
             res.json({
                 ENABLE_MOVEMENT_LOGGING: process.env.ENABLE_MOVEMENT_LOGGING,
                 NODE_ENV: process.env.NODE_ENV,
@@ -576,7 +597,7 @@ export class BotAPI {
                 if (verdict.kind === 'allowed') {
                     // Calling is also a voice: the call button is drawn only for a bot that has one (the start still checks)
                     if (action === 'call' && !(await this.botManager.canTakeCall(botId))) {
-                        res.json({ allowed: false, code: 'no_voice', reason: 'This bot has no voice.' });
+                        res.json({ allowed: false, code: 'no_voice', reason: 'This Brick has no voice.' });
                         return;
                     }
                     res.json({ allowed: true });
@@ -614,13 +635,13 @@ export class BotAPI {
                         res.status(401).json({ error: 'Invalid or expired Orbit session', code: 'session_expired' });
                         return;
                     }
-                    res.status(403).json({ error: 'You can only summon a bot to yourself', code: 'not_you' });
+                    res.status(403).json({ error: 'You can only summon a Brick to yourself', code: 'not_you' });
                     return;
                 }
 
                 const bot = this.botManager.getBot(botId);
                 if (!bot) {
-                    res.status(404).json({ error: 'Bot not found or not spawned', code: 'not_here' });
+                    res.status(404).json({ error: 'Brick not found or not spawned', code: 'not_here' });
                     return;
                 }
 
@@ -658,7 +679,7 @@ export class BotAPI {
                 if (!targetPosition) {
                     res.status(409).json({
                         summoned: false,
-                        reason: 'The bot cannot see you in its room',
+                        reason: 'The Brick cannot see you in its room',
                         code: 'cannot_see_you',
                     });
                     return;
@@ -708,7 +729,7 @@ export class BotAPI {
                         res.status(401).json({ error: 'Invalid or expired Orbit session', code: 'session_expired' });
                         return;
                     }
-                    res.status(403).json({ error: 'You can only call a bot for yourself', code: 'not_you' });
+                    res.status(403).json({ error: 'You can only call a Brick for yourself', code: 'not_you' });
                     return;
                 }
 
@@ -781,7 +802,7 @@ export class BotAPI {
                 // A bot's feelings about a person are for that person: a guest's game token carries their uuid, and
                 // a member proves theirs with their Orbit session next to the game token.
                 if (!(await this.isAskingAboutThemselves(req, userUuid))) {
-                    res.status(403).json({ error: 'You can only see how a bot feels about you' });
+                    res.status(403).json({ error: 'You can only see how a Brick feels about you' });
                     return;
                 }
 
@@ -870,11 +891,11 @@ export class BotAPI {
                 // The bot starts in its own room. A manager may name that room (the editor does), but never another one.
                 const botConfig = await this.adminApiService.getBotConfiguration(botId);
                 if (!botConfig) {
-                    res.status(404).json({ error: 'Bot not found in Admin API' });
+                    res.status(404).json({ error: 'Brick not found in Admin API' });
                     return;
                 }
                 if (!botConfig.roomUrl || (roomId && !sameRoomAddress(roomId, botConfig.roomUrl))) {
-                    res.status(403).json({ error: 'That bot belongs to another room' });
+                    res.status(403).json({ error: 'That Brick belongs to another room' });
                     return;
                 }
                 // The room the bot belongs to, written the way its configuration writes it
@@ -886,7 +907,7 @@ export class BotAPI {
                         botId,
                         roomId,
                         spawned: true,
-                        reason: 'Bot already spawned',
+                        reason: 'Brick already spawned',
                     });
                     return;
                 }
@@ -946,7 +967,7 @@ export class BotAPI {
                     res.json({
                         botId,
                         despawned: false,
-                        reason: 'Bot not currently spawned',
+                        reason: 'Brick not currently spawned',
                     });
                     return;
                 }
@@ -999,7 +1020,7 @@ export class BotAPI {
                     res.status(404).json({
                         botId,
                         updated: false,
-                        reason: result.reason || 'Bot not found or not running',
+                        reason: result.reason || 'Brick not found or not running',
                     });
                     return;
                 }
@@ -1033,7 +1054,7 @@ export class BotAPI {
                 ),
             ];
             if (ids.length === 0 || ids.length > DM_STATUS_MAX_IDS) {
-                res.status(400).json({ error: `Send 1 to ${DM_STATUS_MAX_IDS} bot ids` });
+                res.status(400).json({ error: `Send 1 to ${DM_STATUS_MAX_IDS} Brick ids` });
                 return;
             }
             try {
@@ -1062,7 +1083,7 @@ export class BotAPI {
             }
             const { botId } = req.params;
             if (!/^[A-Za-z0-9_-]{1,64}$/.test(botId)) {
-                res.status(400).json({ error: 'Not a bot id' });
+                res.status(400).json({ error: 'Not a Brick id' });
                 return;
             }
             try {
@@ -1090,7 +1111,7 @@ export class BotAPI {
             }
             const { botId } = req.params;
             if (!/^[A-Za-z0-9_-]{1,64}$/.test(botId)) {
-                res.status(400).json({ error: 'Not a bot id' });
+                res.status(400).json({ error: 'Not a Brick id' });
                 return;
             }
             const chatId = req.body?.chatId;
@@ -1105,7 +1126,7 @@ export class BotAPI {
                     return;
                 }
                 if (!access.allowed || !access.user || !req.sessionUuid || access.user.uuid !== req.sessionUuid) {
-                    res.status(403).json({ error: 'You cannot message this bot', code: 'not_allowed' });
+                    res.status(403).json({ error: 'You cannot message this Brick', code: 'not_allowed' });
                     return;
                 }
                 res.json(await this.directChat(botId, chatId));
@@ -1317,7 +1338,7 @@ export class BotAPI {
         this.app.post('/api/bots/:botId/brick-changed', requireSession, (req: BotAPIRequest, res: Response) => {
             const { botId } = req.params;
             if (!/^[A-Za-z0-9_-]{1,64}$/.test(botId) || !req.sessionUserId) {
-                res.status(400).json({ error: 'Not a bot id' });
+                res.status(400).json({ error: 'Not a Brick id' });
                 return;
             }
             if (!this.brickChangedAllowed(req.sessionUserId)) {
@@ -1397,7 +1418,7 @@ export class BotAPI {
         this.app.get('/api/bots/:botId/hears', requireSession, async (req: BotAPIRequest, res: Response) => {
             const { botId } = req.params;
             if (!/^[A-Za-z0-9_-]{1,64}$/.test(botId)) {
-                res.status(400).json({ error: 'Not a bot id' });
+                res.status(400).json({ error: 'Not a Brick id' });
                 return;
             }
             try {
@@ -1513,7 +1534,7 @@ export class BotAPI {
 
                 const config = await this.adminApiService.getBotConfiguration(botId);
                 if (!config) {
-                    res.status(404).json({ error: 'Bot not found' });
+                    res.status(404).json({ error: 'Brick not found' });
                     return;
                 }
 
@@ -1542,7 +1563,7 @@ export class BotAPI {
                 const now = new Date();
                 const fullConfig: BotConfiguration = {
                     botId,
-                    name: config.name || `Bot ${botId}`,
+                    name: config.name || `Brick ${botId}`,
                     roomUrl: config.roomUrl,
                     worldUrl: config.worldUrl || '',
                     universeUrl: config.universeUrl,
@@ -1589,7 +1610,7 @@ export class BotAPI {
                 // Get existing config
                 const existingConfig = await this.adminApiService.getBotConfiguration(botId);
                 if (!existingConfig) {
-                    res.status(404).json({ error: 'Bot not found' });
+                    res.status(404).json({ error: 'Brick not found' });
                     return;
                 }
 
@@ -1763,14 +1784,14 @@ export class BotAPI {
 
                 // Check if already spawned
                 if (this.botManager.getBot(botId)) {
-                    res.status(400).json({ error: 'Bot already spawned' });
+                    res.status(400).json({ error: 'Brick already spawned' });
                     return;
                 }
 
                 // Load configuration
                 const config = await this.adminApiService.getBotConfiguration(botId);
                 if (!config) {
-                    res.status(404).json({ error: 'Bot configuration not found' });
+                    res.status(404).json({ error: 'Brick configuration not found' });
                     return;
                 }
 
@@ -1810,7 +1831,7 @@ export class BotAPI {
                 const instance = this.botManager.getAllBotInstances().find(i => i.botId === botId);
 
                 if (!status && !instance) {
-                    res.status(404).json({ error: 'Bot not found' });
+                    res.status(404).json({ error: 'Brick not found' });
                     return;
                 }
 
@@ -2227,11 +2248,12 @@ export class BotAPI {
 
         // ========================================
         // ON-DEMAND TEST API (DEVELOPMENT ONLY)
-        // These endpoints allow the AI assistant to run tests directly
+        // These endpoints allow the AI assistant to run tests directly. They run chats that cost money, so they ask for the
+        // operator's token in every mode, not only in production
         // ========================================
 
         // Run specific test cases on demand
-        this.app.post('/api/test/run', async (req: BotAPIRequest, res: Response) => {
+        this.app.post('/api/test/run', requireTestOperator, async (req: BotAPIRequest, res: Response) => {
             // Block in production
             if (process.env.NODE_ENV === 'production') {
                 res.status(403).json({ error: 'Test endpoints disabled in production' });
@@ -2287,7 +2309,7 @@ export class BotAPI {
         });
 
         // Simulate a full conversation (multi-turn)
-        this.app.post('/api/test/conversation', async (req: BotAPIRequest, res: Response) => {
+        this.app.post('/api/test/conversation', requireTestOperator, async (req: BotAPIRequest, res: Response) => {
             // Block in production
             if (process.env.NODE_ENV === 'production') {
                 res.status(403).json({ error: 'Test endpoints disabled in production' });
@@ -2371,7 +2393,7 @@ export class BotAPI {
         });
 
         // Get test runner status and capabilities
-        this.app.get('/api/test/status', async (req: BotAPIRequest, res: Response) => {
+        this.app.get('/api/test/status', requireTestOperator, async (req: BotAPIRequest, res: Response) => {
             // Block in production
             if (process.env.NODE_ENV === 'production') {
                 res.status(403).json({ error: 'Test endpoints disabled in production' });
@@ -2410,11 +2432,11 @@ export class BotAPI {
             console.log('[BotAPI] Registering movement endpoints in start() (dev mode)');
             
             // Register movement endpoints - simple, no conditions
-            this.app.get('/dev/movement/test', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/test', requireTestOperator, (req: Request, res: Response) => {
                 res.json({ status: 'ok', message: 'Movement API is accessible', timestamp: new Date().toISOString() });
             });
             
-            this.app.get('/dev/movement/logs', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/logs', requireTestOperator, (req: Request, res: Response) => {
                 try {
                     const botId = req.query.botId as string | undefined;
                     const count = parseInt(req.query.count as string || '100', 10);
@@ -2431,7 +2453,7 @@ export class BotAPI {
                 }
             });
             
-            this.app.get('/dev/movement/analyze/:botId', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/analyze/:botId', requireTestOperator, (req: Request, res: Response) => {
                 try {
                     const { botId } = req.params;
                     const timeWindow = parseInt(req.query.timeWindow as string || '10000', 10);
@@ -2443,7 +2465,7 @@ export class BotAPI {
                 }
             });
             
-            this.app.get('/dev/movement/summary', (req: Request, res: Response) => {
+            this.app.get('/dev/movement/summary', requireTestOperator, (req: Request, res: Response) => {
                 try {
                     const summary = movementLogger.getSummary();
                     res.json(summary);
@@ -2481,12 +2503,19 @@ export class BotAPI {
     }
     
     /**
-     * Stop the API server
+     * Stop the API server. A request still being answered (a computer's model call can take minutes) gets a moment,
+     * then it is cut: what a stopping server does after this, the last memory save too, must not wait for it.
      */
-    async stop(): Promise<void> {
+    async stop(limitMs = API_STOP_GRACE_MS): Promise<void> {
         return new Promise((resolve) => {
             if (this.server) {
+                const limit = setTimeout(() => {
+                    console.warn('[BotAPI] Some requests were still being answered at shutdown');
+                    this.server.closeAllConnections();
+                    resolve();
+                }, limitMs);
                 this.server.close(() => {
+                    clearTimeout(limit);
                     console.log('[BotAPI] Server stopped');
                     resolve();
                 });

@@ -32,6 +32,7 @@ function roomSending(sendMessage = vi.fn(() => Promise.resolve({ event_id: "$sen
     let made = 0;
     Object.assign(room, {
         type: "direct",
+        refusedSends: new Map(),
         matrixRoom: {
             client: { sendMessage, makeTxnId: () => (made++ === 0 ? "m1.7" : `m1.${7 + made}`) },
             roomId: "!brick:chat.example.com",

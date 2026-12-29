@@ -40,6 +40,8 @@ export interface GuestMedia {
     heard?: string;
     /** The note could not be heard. */
     unheard?: true;
+    /** It was heard, but not clearly enough to act on: its bubble asks to say it again. */
+    unclear?: true;
     /** A carried file that no longer existed when the chat came along. */
     gone?: true;
 }
@@ -65,7 +67,7 @@ function readMedia(value: unknown): GuestMedia[] {
     const media: GuestMedia[] = [];
     for (const one of value.slice(0, MEDIA_MAX)) {
         if (!one || typeof one !== "object") continue;
-        const { kind, name, type, url, receipt, size, duration, waveform, heard, unheard } = one as Record<
+        const { kind, name, type, url, receipt, size, duration, waveform, heard, unheard, unclear } = one as Record<
             string,
             unknown
         >;
@@ -88,6 +90,7 @@ function readMedia(value: unknown): GuestMedia[] {
                 : {}),
             ...(typeof heard === "string" && heard.trim() ? { heard: heard.trim().slice(0, 8000) } : {}),
             ...(unheard === true ? { unheard: true as const } : {}),
+            ...(unclear === true ? { unclear: true as const } : {}),
         });
     }
     return media;
@@ -368,10 +371,14 @@ export type GuestAnswer =
     | { kind: "limit"; limit: "guest" | "universe"; resetsAt: string }
     | { kind: "busy" }
     | { kind: "failed" }
-    | { kind: "unheard"; why: "too-long" | "busy" | "failed" | "uncertain" | "expired"; longestSeconds?: number }
+    | {
+          kind: "unheard";
+          why: "too-long" | "busy" | "failed" | "unclear" | "uncertain" | "expired";
+          longestSeconds?: number;
+      }
     | { kind: "upload"; why: "expired" | "refused" | "too-big" };
 
-const UNHEARD = ["too-long", "busy", "failed", "uncertain", "expired"] as const;
+const UNHEARD = ["too-long", "busy", "failed", "unclear", "uncertain", "expired"] as const;
 const UPLOAD = ["expired", "refused", "too-big"] as const;
 
 /** An answer as the bot server sends it; anything else is a failure, never a guess. */

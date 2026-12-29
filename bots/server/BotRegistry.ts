@@ -394,6 +394,32 @@ export class BotRegistry {
     }
 
     /**
+     * Cards of a saved change to how much a Brick says that are not in the chat yet: written down when the change is saved,
+     * cleared once the card is sent, so a server that stops in between does not leave the change without its Undo. Without a
+     * store there is nothing to write to, and the server that made it keeps the only copy. Throws while the store is down, so
+     * it is written down again later.
+     */
+    async rememberOwedAnswerCard(txnId: string, value: string): Promise<void> {
+        if (isUp(this.redis)) await this.redis.hSet('bots:matrix:owed-answer-cards', txnId, value);
+        else if (this.redis) throw new Error('The shared store is down');
+    }
+
+    async owedAnswerCards(): Promise<Array<{ txnId: string; value: string }>> {
+        if (!isUp(this.redis)) return [];
+        return Object.entries(await this.redis.hGetAll('bots:matrix:owed-answer-cards')).map(([txnId, value]) => ({ txnId, value }));
+    }
+
+    async clearOwedAnswerCard(txnId: string): Promise<void> {
+        if (isUp(this.redis)) await this.redis.hDel('bots:matrix:owed-answer-cards', txnId);
+    }
+
+    /** One server at a time sends an owed card. */
+    async claimOwedAnswerCard(txnId: string, forMs: number): Promise<boolean> {
+        if (!isUp(this.redis)) return true;
+        return (await this.redis.set(`bots:matrix:owed-answer-claim:${txnId}`, this.serverId, { NX: true, PX: forMs })) === 'OK';
+    }
+
+    /**
      * One device at a time makes the direct chat of a bot and a person (game #1995), across every bot server: true for
      * the first to ask, false for anyone who asks while that claim lasts. Null without Redis, and the caller keeps its
      * own in-process claim. Throws while a Redis that was in use is down: another server may hold the claim, so the
