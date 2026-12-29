@@ -38,8 +38,29 @@ describe('Soniox note hearing', () => {
         expect(heard.text).toBe('hello there');
         expect(heard.seconds).toBe(4.2);
         const made = fake.calls.find((c) => c.method === 'POST' && c.url === '/transcriptions');
-        expect(made?.body).toEqual({ model: 'stt-async-v6', file_id: 'file-1', language_hints: ['ar'], context: { terms: ['Linear'] } });
+        expect(made?.body).toEqual({ model: 'stt-async-v6', file_id: 'file-1', enable_language_identification: true, language_hints: ['ar'], context: { terms: ['Linear'] } });
         expect(fake.calls.filter((c) => c.method === 'DELETE').map((c) => c.url).sort()).toEqual(['/files/file-1', '/transcriptions/tr-1']);
+    });
+
+    it('leans to the languages the person writes in, unless a language is fixed for the bot, and reads how sure it was', async () => {
+        const hinted = async (settings: RecognitionConfig, expected?: string[]) => {
+            const fake = fakeSoniox();
+            const fetcher = (async (url: string, init: RequestInit = {}) =>
+                url.endsWith('/transcript')
+                    ? new Response(JSON.stringify({ text: 'ذكرني', tokens: [{ text: 'ذكرني', confidence: 0.9, language: 'ar' }] }))
+                    : fake.fetcher(url, init)) as unknown as typeof fetch;
+            const heard = await new SonioxNotes({ fetch: fetcher, sleep: async () => undefined }).hear(settings, { bytes: new Uint8Array([1]), filename: 'note.ogg', ...(expected ? { expect: expected } : {}) });
+            return { heard, body: fake.calls.find((c) => c.method === 'POST' && c.url === '/transcriptions')?.body as Record<string, unknown> };
+        };
+        const open: RecognitionConfig = { ...soniox, language: undefined };
+        expect((await hinted(open, ['ar', 'en'])).body.language_hints).toEqual(['ar', 'en']);
+        expect((await hinted(open)).body).not.toHaveProperty('language_hints');
+        expect((await hinted(soniox, ['en'])).body.language_hints).toEqual(['ar']);
+        // A hint, never a limit
+        expect((await hinted(open, ['en'])).body).not.toHaveProperty('language_hints_strict');
+        const { heard } = await hinted(open);
+        expect(heard.language).toBe('ar');
+        expect(heard).toMatchObject({ confidence: 0.9, tokens: 1 });
     });
 
     it('leaves the deletes to the cleanup jobs when Orbit keeps them, and deletes at once what Orbit could not keep', async () => {
@@ -134,6 +155,30 @@ describe('NoteHearing', () => {
         expect(a.ok && a.text).toBe('words');
         await hearing.hear('$m1', clip);
         expect(h.hear).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives no words for a note it was too unsure of, and acts on a sure one', async () => {
+        const sure = (confidence: number, text = 'secret words'): ClipHearer => ({ hear: vi.fn(async () => ({ text, uploadMs: 1, waitMs: 1, confidence, tokens: 2, language: 'ar' })) });
+        await expect(build(sure(0.2), settings(), { unclearBelow: 0.5 }).hear('$u', clip)).resolves.toEqual({ ok: false, reason: 'unclear', language: 'ar' });
+        await expect(build(sure(0.8), settings(), { unclearBelow: 0.5 }).hear('$s', clip)).resolves.toMatchObject({ ok: true, text: 'secret words' });
+        // No threshold, or a provider that does not say: taken at its word
+        await expect(build(sure(0.2)).hear('$n', clip)).resolves.toMatchObject({ ok: true });
+        await expect(build(hearer(), settings(), { unclearBelow: 0.5 }).hear('$q', clip)).resolves.toMatchObject({ ok: true });
+    });
+
+    it('logs the score, the token count and the outcome of a heard note, taken or not, and never its words', async () => {
+        const lines: string[] = [];
+        const log = (line: string) => void lines.push(line);
+        for (const [id, confidence, text] of [['$a', 0.8, 'secret words'], ['$b', 0.2, 'secret words'], ['$c', 0.8, '']] as const) {
+            const h: ClipHearer = { hear: vi.fn(async () => ({ text, uploadMs: 1, waitMs: 1, confidence, tokens: 2 })) };
+            await build(h, settings(), { unclearBelow: 0.5, log }).hear(id, clip);
+        }
+        expect(lines.filter((line) => line.includes('hearing '))).toEqual([
+            'voice note: hearing accepted: median confidence 0.800, 2 tokens, cut-off 0.5',
+            'voice note: hearing unclear: median confidence 0.200, 2 tokens, cut-off 0.5',
+            'voice note: hearing no words: median confidence 0.800, 2 tokens, cut-off 0.5',
+        ]);
+        expect(lines.join()).not.toContain('secret');
     });
 
     it('does not fetch a clip that is over the limit', async () => {

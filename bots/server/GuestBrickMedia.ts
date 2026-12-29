@@ -28,7 +28,8 @@ export async function readGuestUpload(
     now: number = Date.now(),
     expiredOk = false
 ): Promise<GuestUpload> {
-    const check = checkReceipt(receipt, secret, guestId, ['guest-brick', 'chat-file', 'chat-note'], expiredOk ? -Infinity : now);
+    // Only an upload made for the Brick for guests: the game marks every file and note it sends it, and a file sent up for a chat is not one
+    const check = checkReceipt(receipt, secret, guestId, ['guest-brick'], expiredOk ? -Infinity : now);
     if ('reason' in check) return { ok: false, why: check.reason === 'expired' ? 'expired' : 'refused' };
     const file = await readReceiptFile(check.claims, uploaderUrl, GUEST_FILE_BYTES_MAX, fetchBytes);
     if ('reason' in file) return { ok: false, why: file.reason === 'too-big' ? 'too-big' : file.reason === 'not-now' ? 'not-now' : 'refused' };
