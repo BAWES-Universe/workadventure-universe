@@ -20,4 +20,8 @@ export interface RedeemedTurn {
     contentHash: string;
     seconds: number;
     defaultVoice: DefaultVoice | null;
+    /** The link's own record: it was made on a screen that said the device can have things done. Otherwise talk only. */
+    canAct?: boolean;
+    /** Goes up each time the device is linked or unlinked. */
+    linkNumber?: number;
 }

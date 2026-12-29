@@ -244,7 +244,7 @@ export class Connection {
                 return;
             case "turn_done":
                 if (!this.linked) return this.reject();
-                return this.host.turns.done(this.port, message.turn);
+                return this.host.turns.done(this.port, message.turn, message.whole === 1);
         }
     }
 

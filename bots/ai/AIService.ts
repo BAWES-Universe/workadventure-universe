@@ -6401,6 +6401,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             // A private answer was offered no tools: whatever the model asks for anyway would show its steps, cards and files to the whole space
             if (noTools) return { id: toolCall.id, name: toolCall.name, result: { error: 'That cannot be used in an answer for one person alone. Answer in words.' }, endedAt: Date.now() };
             try {
+                // A turn from a linked device that was stopped or unlinked before anything was done: nothing runs
+                const stillOn = botId && playerId !== undefined && !botClient ? this.conversationMemory?.getMemory(botId, playerId)?.dmStillOn : undefined;
+                if (stillOn && !(await stillOn())) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: 'This was not done: their turn on the device is over.' }, endedAt: Date.now() };
                 // A Universe share address asked of the web reader is read with the artifact reader (see artifactLinkRead). Inside the
                 // call's own try, so arguments it cannot read end this call alone, never the whole round
                 if (!forOthers) toolCall = this.artifactLinkRead(asked, adminApiService, toolServerMap);
@@ -8875,7 +8878,8 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         const { botId, providerId, userId, signal } = input;
         const startedAt = Date.now();
         const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
-        if (resolved.resting) return { text: resolved.line };
+        // Narrowed by the field: the compiler here does not narrow on `resting`
+        if ('line' in resolved) return { text: resolved.line };
         const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source });
         if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
         if (signal.aborted || (input.stillOn && !(await input.stillOn()))) return { failed: true, unasked: true };

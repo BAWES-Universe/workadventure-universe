@@ -4,9 +4,12 @@
  *
  * 1. Orbit says whose turn the ticket is (one use). The sound must be the bytes that ticket was made for.
  * 2. It is heard as a voice note to the Brick: the same turn at Orbit, reserved and counted once, however often it is sent.
- * 3. The words get an answer that is talk only (`AIService.talkOnly`): no tool, so nothing can be run, changed or bought by what
- *    was said, and nothing is read from or added to the Brick's memory. The words and the Brick's answer go to the owner's own
- *    chat with the Brick.
+ * 3. On a link made on a screen that said so (`canAct`), the words are a message of theirs in their chat with the Brick
+ *    (`DeviceActing.answer`): the ordinary reply path, with its memory, tools and limits, held as words said out loud are. What
+ *    can't be undone is asked about first; a yes is the next hold, judged before the model is asked (server/CallReplies).
+ *    Paying and deleting for good take a tap on the phone.
+ *    On an older link the answer is talk only (`AIService.talkOnly`): no tool, nothing read from or added to the memory.
+ *    Either way the words and the Brick's answer go to the owner's own chat with the Brick.
  * 4. The board gets the first sentences, as a caption and as sound.
  *
  * A stop, a disconnect or the deadline ends the work, not only what reaches the board: it is asked about before every step that
@@ -17,6 +20,8 @@
  * owner's chat keeps them, where the owner can delete them, and words that hold a key are not written there. Neither is logged.
  */
 import { createHash } from 'node:crypto';
+import type { DeviceLine } from '../matrix/MatrixDmBridge';
+import type { SpeechEvidence } from '../voice/protocol';
 import type { TalkAnswer } from '../ai/AIService';
 import { parseEmotionsFromResponse } from '../ai/EmotionParser';
 import { SPOKEN_TURN } from '../ai/brickRules';
@@ -24,9 +29,9 @@ import { instructionsFor, type DmReply } from '../server/DmReplyService';
 import type { BotConfiguration } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import type { SpokenNotes, SpokenTurn } from '../voice/NoteTurns';
-import { detectLanguage } from '../matrix/BotStatusNotes';
+import { detectLanguage, type NoteLanguage } from '../matrix/BotStatusNotes';
 import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
-import { spokenFrom } from './spokenText';
+import { CAPTION_MAX, cutAtWord, spokenFrom } from './spokenText';
 import type { SpeakInput } from './SpokenVoice';
 import type { RedeemedTurn } from './types';
 
@@ -40,6 +45,24 @@ export interface SpokenChat {
     deliverSpokenWords(botId: string, roomId: string, turnId: string, words: string, stillOn?: () => Promise<boolean>): Promise<void>;
 }
 
+/** What a turn needs to be a message of theirs like any other (the chat bridge and the approvals). */
+export interface DeviceActing {
+    /** The line, answered in their chat as their message would be. Undefined when no reply was made. */
+    answer(roomId: string, matrixUserId: string, line: DeviceLine & { eventId: string; words: string }): Promise<DmReply | undefined>;
+    /** The Brick's next line about something they said yes to. */
+    followUp(botId: string, matrixUserId: string): { line: Promise<string>; cancel: () => void };
+    /** The question being asked out loud here, if any. */
+    question(botId: string, roomId: string, person: { uuid: string }): string | undefined;
+    /** That question is about something only a tap does: the board says so from the start. */
+    needsTap(botId: string, roomId: string, person: { uuid: string }): boolean;
+    /** That question was played to its end: a yes may answer it now. */
+    heard(botId: string, roomId: string, person: { uuid: string }, question: string): void;
+    /** The question is no longer open out loud: their device moved on to another Brick. */
+    drop(botId: string, roomId: string, person: { uuid: string }): void;
+    /** Whether a card waiting for their tap went into the chat since then. */
+    cardSince(roomId: string, at: number): boolean;
+}
+
 export interface DeviceTurnsPorts {
     /** Null when the ticket is no good. Throws when Orbit can't be asked. */
     redeem(ticket: string): Promise<RedeemedTurn | null>;
@@ -50,6 +73,9 @@ export interface DeviceTurnsPorts {
     /** What the answer would run on for this person, so the reply is counted against whoever pays. Null when it can't be told. */
     replySource(providerId: string, botId: string, userId: string): Promise<'universe-ai' | 'provider' | 'own-key' | null>;
     talk(input: { botId: string; providerId: string; instructions: string; words: string; userId: string; signal: AbortSignal; stillOn: () => Promise<boolean> }): Promise<TalkAnswer>;
+    acting?: DeviceActing;
+    /** Whether a voice is in the recording. Asked only while a question waits for their yes. */
+    voiceIn?(bytes: Uint8Array): Promise<SpeechEvidence>;
     chat?: SpokenChat;
     speak(input: SpeakInput): Promise<Buffer | null>;
     now?: () => number;
@@ -61,6 +87,8 @@ export type TurnReason = 'too-long' | 'limit' | 'busy' | 'no-hearing' | 'no-bric
 export interface SpokenAnswer {
     caption: string;
     more: boolean;
+    /** Something waits for their tap on the phone. */
+    needsOk?: boolean;
 }
 
 /** What the gateway reads of a turn. `rev` goes up with every change. */
@@ -85,6 +113,12 @@ interface Turn {
     running: boolean;
     waiting: Set<() => void>;
     changedAt: number;
+    /** When the hold began, by the server's clock. Unset when the gateway didn't say: no yes of it counts. */
+    startedAt?: number;
+    /** Set while the line is with the reply path: at the deadline the board is told so, and the work goes on. */
+    onDeadline?: () => Promise<void>;
+    /** The question this turn's sound asks, whole: once the board says it played to its end, a yes may answer it. */
+    asks?: { botId: string; roomId: string; person: { uuid: string }; question: string };
 }
 
 export interface DeviceTurnsLimits {
@@ -112,6 +146,22 @@ export const maxBytesFor = (seconds: number): number => seconds * 8000 + 16 * 10
 const TALK_ONLY =
     '\n\nHere you can only talk. You cannot use Apps or your computer, look anything up, make, send, change or set anything, and you cannot see what you know or remember about them or any earlier message. When what they ask needs one of those, say in one short sentence that they can ask you for it in chat.';
 
+/** Said and written when an answer is not ready within the turn's time, or comes by itself. */
+const ON_IT: Record<NoteLanguage, string> = {
+    en: "I'm on it, I'll put it in our chat.",
+    ar: 'أعمل على ذلك، وسأضعه في محادثتنا.',
+    ca: "M'hi poso, ho deixaré al nostre xat.",
+    de: 'Ich kümmere mich darum und schreibe es in unseren Chat.',
+    es: 'Estoy en ello, lo pondré en nuestro chat.',
+    fr: "Je m'en occupe, je le mettrai dans notre discussion.",
+    it: 'Ci penso io, lo metto nella nostra chat.',
+    ja: '対応中です。チャットに入れておきます。',
+    ko: '처리 중이에요. 우리 채팅에 올려 둘게요.',
+    nl: 'Ik ben ermee bezig, ik zet het in onze chat.',
+    pt: 'Estou tratando disso, vou colocar no nosso chat.',
+    zh: '我正在处理，会发到我们的聊天里。',
+};
+
 const digestOf = (value: string | Uint8Array): string => createHash('sha256').update(value).digest('hex');
 const finished = (turn: Turn): boolean => turn.view.state === 'done' || turn.view.state === 'failed';
 
@@ -119,6 +169,8 @@ export type Submitted = { ok: true } | { ok: false; status: number; reason: Turn
 
 export class DeviceTurns {
     private readonly turns = new Map<string, Turn>();
+    /** The Brick whose question each device last heard: another Brick's turn drops it. */
+    private readonly askedOn = new Map<string, NonNullable<Turn['asks']>>();
     /** Which turn each ticket seen opens. A ticket is kept only as its digest. */
     private readonly byTicket = new Map<string, Turn>();
     /** Recordings being read now. */
@@ -188,7 +240,8 @@ export class DeviceTurns {
      * Takes a turn: the ticket is used at Orbit first, so nobody without one gets a byte read, and there has to be room for
      * the turn before its sound is read. `read` gives the sound, at most `maxBytes` of it, or null when there is more.
      */
-    async submit(ticket: string, read: (maxBytes: number) => Promise<Uint8Array | null>): Promise<Submitted> {
+    async submit(ticket: string, read: (maxBytes: number) => Promise<Uint8Array | null>, heldMs?: number): Promise<Submitted> {
+        const startedAt = heldMs === undefined ? undefined : this.now() - heldMs;
         this.sweep();
         let redeemed: RedeemedTurn | null;
         try {
@@ -232,6 +285,7 @@ export class DeviceTurns {
             running: true,
             waiting: new Set(),
             changedAt: this.now(),
+            ...(startedAt === undefined ? {} : { startedAt }),
         };
         this.turns.set(redeemed.turnId, turn);
         this.byTicket.set(digest, turn);
@@ -241,6 +295,11 @@ export class DeviceTurns {
         // Over the deadline the turn is over and its place is free, whether or not something it asked for ever answers
         const overdue = new Promise<void>((resolve) => {
             deadline = setTimeout(() => {
+                // A reply at work is not thrown away: the board hears it is on the way, and it lands in the chat
+                if (taken.onDeadline) {
+                    void taken.onDeadline().catch(() => this.fail(taken, 'failed')).finally(resolve);
+                    return;
+                }
                 this.fail(taken, 'failed');
                 taken.stop.abort();
                 resolve();
@@ -282,8 +341,13 @@ export class DeviceTurns {
         this.fail(turn, 'unknown');
     }
 
-    /** The board showed and played the answer: Orbit lets go of what it kept, and so does this server. */
-    async delivered(turn: Turn): Promise<void> {
+    /**
+     * The board showed and played the answer: Orbit lets go of what it kept, and so does this server. `whole`: the board says the
+     * voice played to its natural end on a working speaker, so a question in it was heard.
+     */
+    async delivered(turn: Turn, whole = false): Promise<void> {
+        if (whole && turn.asks) this.ports.acting?.heard(turn.asks.botId, turn.asks.roomId, turn.asks.person, turn.asks.question);
+        turn.asks = undefined;
         turn.sound = undefined;
         if (turn.noteTurnId) await this.ports.notes.delivered(turn.noteTurnId);
     }
@@ -382,12 +446,19 @@ export class DeviceTurns {
 
         turn.noteTurnId = heard.turnId;
         const words = heard.transcript;
+        const acting = held.canAct ? this.ports.acting : undefined;
         const giveUp = () => this.ports.notes.answerFailed(heard.turnId, heard.generation);
         if (!words.trim() || !(await this.goOn(turn))) {
             await giveUp();
             return this.fail(turn, 'failed');
         }
         this.set(turn, { state: 'heard' });
+
+        if (acting && chat && chatId && !holdsAKey(words)) {
+            const room = await chat.roomToSpeakIn(botId, chatId).catch(() => ({ ok: false as const, reason: 'unsure' }));
+            // With no chat of their own there is nowhere to ask or show anything: talk only
+            if (room.ok) return this.act(turn, held, heard, room.roomId, chatId, bytes, inOwnChat, post);
+        }
 
         let answer: TalkAnswer;
         // Sent while the answer is made, so it costs no time, and waited for before the answer so that the chat has them in order
@@ -428,17 +499,138 @@ export class DeviceTurns {
         await this.answer(turn, held, text);
     }
 
-    private async answer(turn: Turn, held: RedeemedTurn, text: string): Promise<void> {
-        if (!(await this.goOn(turn))) return;
-        const spoken = spokenFrom(text);
+    /** The turn as a message of theirs: the ordinary reply path, and what a spoken yes approved. */
+    private async act(
+        turn: Turn,
+        held: RedeemedTurn,
+        heard: Extract<SpokenTurn, { kind: 'heard' }>,
+        roomId: string,
+        chatId: string,
+        bytes: Uint8Array,
+        inOwnChat: (what: string, send: (chat: SpokenChat, roomId: string) => Promise<void>) => Promise<void>,
+        post: (reply: Pick<DmReply, 'text' | 'replyLimit'>) => Promise<void>
+    ): Promise<void> {
+        const acting = this.ports.acting!;
+        const { botId } = held;
+        const words = heard.transcript;
+        const person = { uuid: held.person.uuid };
+        /**
+         * Set once this turn may have done something: Orbit is told the turn is used before that happens, so the same turn sent
+         * again, after a restart too, is never run a second time. From then on there is no second record of it.
+         */
+        let used: Promise<boolean> | undefined;
+        const use = (): Promise<boolean> =>
+            (used ??= this.ports.notes.answered(heard.turnId, heard.generation, '').then(
+                () => true,
+                () => {
+                    this.log('could not keep a spoken turn at Orbit');
+                    return false;
+                }
+            ));
+        const keep = async (text: string): Promise<void> => {
+            if (used) return;
+            await this.ports.notes.answered(heard.turnId, heard.generation, text).catch(() => this.log('could not keep a spoken answer at Orbit'));
+        };
+        const giveUp = async (): Promise<void> => {
+            if (!used) await this.ports.notes.answerFailed(heard.turnId, heard.generation);
+        };
+        // Swiped to another Brick: what the last one asked is not open out loud any more
+        const before = this.askedOn.get(held.deviceId);
+        if (before && before.botId !== botId) {
+            acting.drop(before.botId, before.roomId, before.person);
+            this.askedOn.delete(held.deviceId);
+        }
+        // The detector is only asked while something waits for their yes
+        const speech: SpeechEvidence = acting.question(botId, roomId, person) && this.ports.voiceIn ? await this.ports.voiceIn(bytes).catch(() => 'unknown' as const) : 'unknown';
+        // Before the reply, so that the chat has them in order
+        await inOwnChat('the spoken words', (chat, room) => chat.deliverSpokenWords(botId, room, heard.turnId, words, () => this.goOn(turn)));
+        if (!(await this.goOn(turn))) return giveUp();
+        this.set(turn, { state: 'working' });
+
+        /** The one line for the board when the answer is not here to say: written too, so both are the same words. */
+        const onIt = async (): Promise<void> => {
+            turn.onDeadline = undefined;
+            const text = ON_IT[detectLanguage(words)];
+            await post({ text });
+            await this.answer(turn, held, text);
+        };
+        const followUp = acting.followUp(botId, chatId);
+        turn.onDeadline = onIt;
+        try {
+            const began = this.now();
+            let started = false;
+            const mayStart = async (): Promise<boolean> => {
+                if (started) return true;
+                if (!(await this.goOn(turn)) || !(await use())) return false;
+                return (started = true);
+            };
+            const reply = await acting.answer(roomId, chatId, {
+                // Made from the device turn's own id: whatever this starts is keyed by it, and starts once
+                eventId: `$device-${held.turnId}`,
+                words,
+                via: `${held.deviceId}:${held.linkNumber ?? 0}`,
+                heard: { ...(turn.startedAt === undefined ? {} : { startedAt: turn.startedAt }), speech },
+                live: () => this.goOn(turn),
+                // Stopped or unlinked before anything was done: nothing is. Once something started, the reply finishes it
+                stillOn: mayStart,
+            });
+
+            if (reply?.replyLimit) {
+                await giveUp();
+                return this.fail(turn, 'limit', reply.replyLimit.resetsAt);
+            }
+            if (!reply || reply.failed || reply.answeredTogether === false) {
+                await giveUp();
+                return this.fail(turn, 'failed');
+            }
+            let text: string;
+            if (reply.spokenYes) {
+                await use();
+                // What their yes did comes by itself, as after a tap. Not here in time: the deadline says it is on the way
+                text = hideSecrets(parseEmotionsFromResponse(await followUp.line).cleanedResponse).trim();
+            } else text = reply.answeredTogether ? '' : hideSecrets(parseEmotionsFromResponse(reply.text).cleanedResponse).trim();
+            // Past the deadline the board has had its line, and the reply is in the chat
+            if (finished(turn)) return keep(turn.view.answer?.caption ?? '');
+            turn.onDeadline = undefined;
+            const question = acting.question(botId, roomId, person);
+            const asked = question && text.includes(question) ? { botId, roomId, person, question } : undefined;
+            // A card that waits for them, unless a spoken yes can answer it
+            const needsOk = !!reply.needsTap || (acting.cardSince(roomId, began) && (!asked || acting.needsTap(botId, roomId, person)));
+            if (!text) {
+                // Answered with no words here (with another message, or a card alone): it is in the chat
+                text = ON_IT[detectLanguage(words)];
+                await post({ text });
+            }
+            await keep(turn.stop.signal.aborted ? '' : text);
+            await this.answer(turn, held, text, { needsOk, ...(asked ? { asks: asked } : {}) });
+        } catch (error) {
+            await giveUp();
+            throw error;
+        } finally {
+            turn.onDeadline = undefined;
+            followUp.cancel();
+        }
+    }
+
+    private async answer(turn: Turn, held: RedeemedTurn, text: string, extra: { needsOk?: boolean; asks?: Turn['asks'] } = {}): Promise<void> {
+        if (finished(turn) || !(await this.goOn(turn))) return;
+        const first = spokenFrom(text);
+        const asks = extra.asks;
+        // A question is said whole, or a yes could not answer it: where the first sentences do not hold it, it is what is said
+        const spoken = asks && !first.said.includes(asks.question) ? { said: asks.question, caption: cutAtWord(asks.question, CAPTION_MAX), more: true } : first;
+        let cut = false;
         const sound = spoken.said
-            ? await this.ports.speak({ botId: held.botId, userId: held.person.uuid, turnId: held.turnId, text: spoken.said, defaultVoice: held.defaultVoice, signal: turn.stop.signal, stillOn: () => this.goOn(turn) })
+            ? await this.ports.speak({ botId: held.botId, userId: held.person.uuid, turnId: held.turnId, text: spoken.said, defaultVoice: held.defaultVoice, signal: turn.stop.signal, stillOn: () => this.goOn(turn), onCut: () => (cut = true) })
             : null;
         if (turn.stop.signal.aborted) return;
         if (sound) this.keepSound(turn, sound);
+        if (asks && turn.sound && !cut) {
+            turn.asks = asks;
+            this.askedOn.set(held.deviceId, asks);
+        }
         this.set(turn, {
             state: 'done',
-            answer: { caption: spoken.caption, more: spoken.more },
+            answer: { caption: spoken.caption, more: spoken.more, ...(extra.needsOk ? { needsOk: true } : {}) },
             ...(turn.sound ? { sound: { bytes: turn.sound.byteLength, sha256: digestOf(turn.sound) } } : {}),
         });
     }

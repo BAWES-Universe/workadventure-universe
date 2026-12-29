@@ -84,6 +84,8 @@ interface Turn {
     frames: number;
     state: "receiving" | "sent" | "answered" | "over";
     ticket: string;
+    /** When the board named the turn, by this server's clock: the earliest it is known here. */
+    readonly beganAt: number;
     ticketAt: number;
     port?: DevicePort;
     /** Goes up to end the look that is running. */
@@ -156,6 +158,7 @@ export class Turns {
             state: "receiving",
             ticket: asked.ticket,
             ticketAt: Date.now(),
+            beganAt: Date.now(),
             port,
             look: 0,
             resubmitted: false,
@@ -228,10 +231,10 @@ export class Turns {
     }
 
     /** `turn_done`: shown and played. */
-    done(port: DevicePort, name: string): void {
+    done(port: DevicePort, name: string, whole = false): void {
         const turn = this.find(port, name);
         if (!turn) return;
-        if (turn.state === "answered") void this.bot?.tell(turn.ticket, "done");
+        if (turn.state === "answered") void this.bot?.tell(turn.ticket, "done", whole);
         turn.state = "over";
         this.forget(turn);
     }
@@ -331,7 +334,7 @@ export class Turns {
                 turn.ticketAt = Date.now();
             }
             if (this.byDevice.get(turn.publicKey) !== turn) return "failed";
-            const status = await this.bot!.submit(turn.ticket, turn.recording);
+            const status = await this.bot!.submit(turn.ticket, turn.recording, Date.now() - turn.beganAt);
             if (status === 202) return null;
             if (status === 413) return "too-long";
             if (status === 429) return "busy";

@@ -186,6 +186,23 @@ describe('a held clip (hold to talk)', () => {
         expect(await held(0xff, { load: async () => detector() })).toMatchObject({ text: 'yes', speech: 'none' });
     });
 
+    it('is judged alone through /speech, with no words asked of any provider', async () => {
+        let listened = 0;
+        const connectors = new ConnectorRegistry();
+        connectors.registerRecognition('test', { listen: () => { listened++; return { push: () => undefined, finish: () => undefined, close: () => undefined }; } });
+        const worker = new VoiceWorker({ port: 0, host: '127.0.0.1', maxLanes: 1, maxSessionsPerConnection: 1, ice: { iceServers: [] }, secret: 's3cret', connectors, speechObserver: { load: async () => detector() } });
+        workers.push(worker);
+        const port = await worker.listen();
+        await sleep(20);
+        const speech = (byte: number, headers: Record<string, string>) =>
+            fetch(`http://127.0.0.1:${port}/speech`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify({ audio: Buffer.alloc(16_000, byte).toString('base64') }) });
+        const mine = { authorization: 'Bearer s3cret' };
+        expect((await speech(0x80, {})).status).toBe(401);
+        expect(await (await speech(0x80, mine)).json()).toEqual({ speech: 'heard' });
+        expect(await (await speech(0xff, mine)).json()).toEqual({ speech: 'none' });
+        expect(listened).toBe(0);
+    });
+
     it('is `unknown` with the observer off, failing, or too slow, and the words come back all the same', async () => {
         expect(await held(0x80)).toMatchObject({ text: 'yes', speech: 'unknown' });
         expect(await held(0x80, { load: async () => detector('broken') })).toMatchObject({ text: 'yes', speech: 'unknown' });

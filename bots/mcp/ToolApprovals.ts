@@ -848,6 +848,19 @@ export class ToolApprovals {
         return this.spokenAsks.get(SpokenAsks.key(botId, roomId, person.uuid))?.question;
     }
 
+    /** The question asked out loud here is about something only a tap does (paying, deleting for good). */
+    spokenQuestionNeedsTap(botId: string, roomId: string, person: Asker): boolean {
+        return !!this.spokenAsks.get(SpokenAsks.key(botId, roomId, person.uuid))?.tap;
+    }
+
+    /** The question asked out loud here is no longer open (their device moved on to another Brick): its card can still be tapped. */
+    dropSpokenQuestion(botId: string, roomId: string, person: Asker): void {
+        const key = SpokenAsks.key(botId, roomId, person.uuid);
+        if (!this.spokenAsks.get(key)) return;
+        this.spokenAsks.drop(key);
+        void this.unsay(botId, roomId, person);
+    }
+
     /** These words hold a question that is being asked: they are said as they are. */
     isSpokenQuestion(words: string): boolean {
         return this.spokenAsks.holds(words);

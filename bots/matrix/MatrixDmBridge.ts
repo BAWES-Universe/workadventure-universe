@@ -97,6 +97,16 @@ export const GUEST_CHAT_KEY = 'universe.guest_chat';
 export const GUEST_CHAT_PART_KEY = 'universe.guest_chat_part';
 /** On the notice that holds what the owner said to a linked device (the game reads the same key: play/src/front/Chat/Bots/FromDevice.ts). */
 export const FROM_DEVICE_KEY = 'universe.from_device';
+
+/** What goes with a line said into a linked device (answerDeviceLine). */
+export interface DeviceLine {
+    /** The link it was said over: what the Brick asks aloud is answered only there. */
+    via: string;
+    /** When the hold began by the server's clock, and whether a voice was heard in it. */
+    heard: { startedAt?: number; speech?: string };
+    live?: () => Promise<boolean>;
+    stillOn?: () => Promise<boolean>;
+}
 /** One part of a chat carried in parts: its lines' place in the chat, and whether it is the last. */
 export interface CarriedPart {
     from: number;
@@ -923,6 +933,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * as spoken). Only this bridge sets it, never the content of a message.
      */
     private connectedNotes = new WeakMap<MatrixEvent, { app: string; name: string; spoken?: false; askedAt?: number }>();
+    /** Lines from linked devices being answered now, by their event id, and who waits for what a spoken yes did. */
+    private readonly deviceLines = new Map<string, DeviceLine & { reply?: DmReply }>();
+    private readonly deviceFollowUps = new Map<string, (words: string) => void>();
     /** Per Connect card (chat, App and card): whether the request it was made for was said out loud, and when. Kept with the offer, however long the sign-in takes. */
     private readonly appOfferSpoken = new Map<string, { spoken: boolean; askedAt?: number }>();
     /** When each person's asked-for Apps were last looked up (a ready App is said at a reply, never on every one) */
@@ -1093,10 +1106,50 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
                 keep?.(typeof sent === 'string' ? sent : undefined);
+                if (outcome.saidYes) this.deviceFollowUps.get(MatrixDmBridge.pair(botId, person.matrixUserId))?.(words);
             }
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not say how an approved action ended in ${roomId}:`, error?.message ?? error);
         }
+    }
+
+    /**
+     * A line the owner said into their linked device, answered as a message of theirs in that chat: the same checks, memory,
+     * tools, limits and cards. Only what is heard and how the turn is stopped are added. The words are not sent into the chat
+     * here (deliverSpokenWords shows them). `eventId` is made from the device turn, so what it starts is keyed by it and it is
+     * handled once. Returns what the reply was, or nothing when none was made.
+     */
+    async answerDeviceLine(roomId: string, matrixUserId: string, line: DeviceLine & { eventId: string; words: string }): Promise<DmReply | undefined> {
+        const held: DeviceLine & { reply?: DmReply } = { via: line.via, heard: line.heard, live: line.live, stillOn: line.stillOn };
+        if (this.deviceLines.has(line.eventId)) return undefined;
+        this.deviceLines.set(line.eventId, held);
+        try {
+            await this.onMessage({
+                type: 'm.room.message',
+                room_id: roomId,
+                sender: matrixUserId,
+                event_id: line.eventId,
+                origin_server_ts: line.heard.startedAt ?? Date.now(),
+                content: { msgtype: 'm.text', body: line.words },
+            });
+        } finally {
+            this.deviceLines.delete(line.eventId);
+        }
+        return held.reply;
+    }
+
+    /** The next line this Brick says to this person about something they said yes to out loud. `cancel` once it is no longer waited for. */
+    nextDeviceFollowUp(botId: string, matrixUserId: string): { line: Promise<string>; cancel: () => void } {
+        const key = MatrixDmBridge.pair(botId, matrixUserId);
+        let take!: (words: string) => void;
+        const line = new Promise<string>((resolve) => (take = resolve));
+        this.deviceFollowUps.set(key, take);
+        return {
+            line,
+            cancel: () => {
+                if (this.deviceFollowUps.get(key) === take) this.deviceFollowUps.delete(key);
+            },
+        };
     }
 
     /**
@@ -2866,8 +2919,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!catchUp) {
             // It never throws; a slow Orbit holds the answer back only for a moment (the cards close with the next message)
             // A line said in a call is handed on with its words: only a refusal or a change closes an approval card with it (#2004)
-            if (!callSpokenOf(content[CALL_SPOKEN_KEY])) this.deps.approvals?.typedWords?.(botId, event.room_id, asker, String(content.body ?? ''));
-            const closing = callSpokenOf(content[CALL_SPOKEN_KEY])
+            const saidAloud = !!callSpokenOf(content[CALL_SPOKEN_KEY]) || this.deviceLines.has(event.event_id ?? '');
+            if (!saidAloud) this.deps.approvals?.typedWords?.(botId, event.room_id, asker, String(content.body ?? ''));
+            const closing = saidAloud
                 ? this.deps.approvals?.onPersonMessage(botId, event.room_id, asker, String(content.body ?? ''))
                 : this.deps.approvals?.onPersonMessage(botId, event.room_id, asker);
             if (closing) await withinMs(closing, APPROVALS_WAIT_MS);
@@ -2893,6 +2947,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await refuseKey();
             return;
         }
+        // What was said into a device is never kept to be answered later: by then nothing would say it was spoken
+        if ((config.enabled === false || !config.aiProviderRef) && this.deviceLines.has(event.event_id ?? '')) return;
         if (config.enabled === false) {
             if (!catchUp) this.notAnswered(botId, content);
             // Resting again is not a failed answer, so a message already tried keeps its count.
@@ -3066,9 +3122,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // A line the person said in a call, sent by their game into this chat (#2004)
             const saidInCall = callSpokenOf(content[CALL_SPOKEN_KEY]);
             const spokenTurn = catchUp ? undefined : saidInCall?.turnId;
+            const device = this.deviceLines.get(event.event_id ?? '');
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 ...(spokenTurn ? { spoken: { turnId: spokenTurn, words: String(content.body ?? '') } } : {}),
                 ...(saidInCall || saidInNote ? { outLoud: true } : {}),
+                // Said into their linked device: held as speech is, asked about aloud, and a yes counts only there
+                ...(device ? { outLoud: true, inCall: true, via: device.via, device: { heard: device.heard, live: device.live }, stillOn: device.stillOn } : {}),
                 roomId: event.room_id,
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
@@ -3153,6 +3212,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     .sendMessage(botUserId, event.room_id, notice)
                     .catch((error) => console.warn(`[MatrixDmBridge] Could not send the GitHub card from bot ${botId}:`, error?.message ?? error));
             };
+            if (device) device.reply = reply ?? undefined;
             // Answered together with the messages that waited with it (#1159): that one answer was sent for all of them
             if (reply?.answeredTogether !== undefined) {
                 answered = reply.answeredTogether;

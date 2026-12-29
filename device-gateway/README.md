@@ -100,12 +100,16 @@ at a time per device.
 |                                                      | `sound` { turn, bytes, sha256, format: "mp3" }, binary frames, `sound_end` { turn } |
 | `turn_ask` { turn }, after a reconnect               | how it stands and the answer again, or `turn_no` { reason: "unknown" }              |
 | `turn_stop` { turn }                                 | nothing more for that turn                                                          |
-| `turn_done` { turn }, shown and played               |                                                                                     |
+| `turn_done` { turn, whole? }, shown and played       |                                                                                     |
 
 The device waits for `turn_go` before it sends sound, and `have` is how many bytes the gateway already holds: 0 for a
 new turn, more after a drop. `seconds` is the recording's length rounded up, and `bytes` may be at most 8,000 a second
 plus 16 KB. A recording comes in at most one frame for each 64 bytes of it, and 32 more. `reason` is one of `too-long`, `limit`, `busy`, `no-hearing`, `no-brick`, `unknown`, `failed`. `answer`
 may come with no `sound` after it (no voice, or the voice replies are used up).
+
+`whole` is 1, or left out. A board says it only when the voice ran to its natural end on a working speaker with the
+volume above zero, never when a hold, a tap, a button or the screen going off cut it. A question the Brick asked aloud
+counts as heard only then; without it a spoken yes runs nothing, and the card in the chat can be tapped.
 
 A turn spoken on a device is talk only: it runs no App or computer, makes and changes nothing, and reads and adds
 nothing to the Brick's memory. So `made` and `needsOk` are not sent yet. A stop, or a device gone for a minute, ends

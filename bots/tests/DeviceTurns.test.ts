@@ -480,6 +480,23 @@ describe('where the gateway hands over a spoken turn', () => {
         return `http://127.0.0.1:${(server!.address() as { port: number }).port}/api/devices/turns`;
     }
 
+    it('passes on how long ago the hold began, and that the voice played whole only when the gateway says it did', async () => {
+        const h = harness();
+        const submit = vi.spyOn(h.turns, 'submit');
+        const delivered = vi.spyOn(h.turns, 'delivered');
+        const url = await listen(h);
+        const post = async (query: string) => {
+            const auth = { Authorization: `Bearer ${h.ticket()}` };
+            await fetch(`${url}${query}`, { method: 'POST', headers: auth, body: SOUND });
+            return auth;
+        };
+        const auth = await post('?held=4200');
+        for (const query of ['', '?held=soon', '?held=-1']) await post(query);
+        expect(submit.mock.calls.map((call) => call[2])).toEqual([4200, undefined, undefined, undefined]);
+        for (const query of ['', '?whole=yes', '?whole=1']) await fetch(`${url}/done${query}`, { method: 'POST', headers: auth });
+        expect(delivered.mock.calls.map((call) => call[1])).toEqual([false, false, true]);
+    });
+
     it('takes the sound with its ticket, and gives that ticket alone the answer and its sound', async () => {
         const h = harness();
         const url = await listen(h);

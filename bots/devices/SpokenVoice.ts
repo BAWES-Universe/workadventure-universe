@@ -32,6 +32,8 @@ export interface SpeakInput {
     signal?: AbortSignal;
     /** Asked right before the provider is: false once the turn may not be worked on any more. */
     stillOn?: () => Promise<boolean>;
+    /** Told when not all of the text is in the sound: it was longer than a voice reply may be. */
+    onCut?: () => void;
 }
 
 /** Orbit's side of one turn's sound. */
@@ -138,6 +140,7 @@ export class SpokenVoice {
         const maxChars = Math.min(chosen.maxChars ?? limits?.replyCharacters ?? WORKER_MAX_CHARACTERS, WORKER_MAX_CHARACTERS);
         const maxSeconds = chosen.maxSeconds ?? limits?.replySeconds ?? UNKNOWN_REPLY_SECONDS;
         const text = cutAtWord(input.text, maxChars);
+        if (text !== input.text) input.onCut?.();
 
         const payer = chosen.owner ? 'owner' : 'universe-ai';
         if (input.signal?.aborted) return null;
@@ -198,6 +201,7 @@ export class SpokenVoice {
             }
             const made = heard as { wav: Buffer; ms: number };
             if (chosen.owner) settings.report(chosen.providerId, 'speech', { ok: true });
+            if (made.ms >= maxSeconds * 1000) input.onCut?.();
             // Counted before it is turned into MP3: the provider made it whether or not that works
             counted = true;
             await count(made.ms > 0 ? Math.min(Math.ceil(made.ms / 1000), maxSeconds) : maxSeconds);

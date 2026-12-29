@@ -114,6 +114,44 @@ describe('MatrixDmBridge', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Typed back.');
     });
 
+    it('answers a line said into a linked device as their message, once, with what was heard and how it is stopped', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValue({ text: 'Noon.', media: [] });
+        const live = async () => true;
+        const stillOn = async () => true;
+        const line = { eventId: '$device-dev:d1:s1:a', words: 'what time is it', via: 'd1:1', heard: { startedAt: 5_000, speech: 'heard' as const }, live, stillOn };
+        const [first, second] = await Promise.all([bridge.answerDeviceLine(ROOM, ALICE, line), bridge.answerDeviceLine(ROOM, ALICE, line)]);
+        expect(first).toMatchObject({ text: 'Noon.' });
+        expect(second).toBeUndefined();
+        expect(deps.reply).toHaveBeenCalledTimes(1);
+        expect(deps.reply.mock.calls[0][2]).toBe('what time is it');
+        expect(deps.reply.mock.calls[0][4]).toMatchObject({ roomId: ROOM, eventId: '$device-dev:d1:s1:a', eventTs: 5_000, outLoud: true, inCall: true, via: 'd1:1', device: { heard: line.heard, live }, stillOn });
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Noon.');
+    });
+
+    it('asks no model for a line said into a device when the Brick cannot answer now, and keeps none for later', async () => {
+        await bridge.onEvent(invite());
+        deps.getBotConfig.mockResolvedValue({ botId: BOT, name: 'Guide', enabled: false, aiProviderRef: 'p' } as never);
+        expect(await bridge.answerDeviceLine(ROOM, ALICE, { eventId: '$device-b', words: 'hello', via: 'd1:1', heard: {} })).toBeUndefined();
+        expect(deps.reply).not.toHaveBeenCalled();
+        expect((bridge as any).localWaiting.size).toBe(0);
+    });
+
+    it('hands the line about a spoken yes to the device that waits for it, and no other line', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValue({ text: 'I sent it.', media: [] });
+        const person = { uuid: 'uuid-alice', matrixUserId: ALICE };
+        const waiting = bridge.nextDeviceFollowUp(BOT, ALICE);
+        const heard = vi.fn();
+        void waiting.line.then(heard);
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', person });
+        expect(heard).not.toHaveBeenCalled();
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', saidYes: true, person });
+        expect(await waiting.line).toBe('I sent it.');
+        waiting.cancel();
+        expect((bridge as any).deviceFollowUps.size).toBe(0);
+    });
+
     it('marks a question that names what would be forgotten, apart from what else the reply says', async () => {
         await bridge.onEvent(invite());
         const question = 'I will forget this for good: that you like tea. Shall I go ahead?';

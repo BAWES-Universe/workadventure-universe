@@ -176,6 +176,8 @@ export interface BotPlayerMemory {
     dmInCall?: boolean;
     /** The device this turn was said on (its link), when it was: a yes to what it asks counts only there (mcp/SpokenAsk). */
     dmVia?: string;
+    /** Asked right before a tool of this turn runs, for a turn that can be stopped from the device. Runtime only. */
+    dmStillOn?: () => Promise<boolean>;
     /** This turn is their spoken yes to a question about the computer (SpokenAsk). Runtime only. */
     dmSaidYes?: import('../mcp/SpokenAsk').ComputerYes;
     /** The question this turn asks the person out loud: it is the whole reply. Runtime only. */

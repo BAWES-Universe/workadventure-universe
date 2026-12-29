@@ -71,3 +71,27 @@ export async function hearAtWorker(hearUrl: string, secret: string | undefined, 
         return typeof code === 'string' && NOT_REACHED.has(code) ? { ok: false } : { ok: false, sent: true };
     }
 }
+
+export function workerSpeechUrl(bridgeUrl: string): string {
+    return new URL('speech', workerHearUrl(bridgeUrl)).toString();
+}
+
+/**
+ * Whether the worker's speech detector hears a voice in a clip. No provider is asked and nothing is paid. `unknown` whenever
+ * it can't tell, the worker can't be reached, or it is from before it had this door. Never throws.
+ */
+export async function speechAtWorker(speechUrl: string, secret: string | undefined, audio: Uint8Array, fetcher: typeof fetch = fetch): Promise<SpeechEvidence> {
+    try {
+        const response = await fetcher(speechUrl, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', ...(secret ? { Authorization: `Bearer ${secret}` } : {}) },
+            body: JSON.stringify({ audio: Buffer.from(audio).toString('base64') }),
+            signal: AbortSignal.timeout(HEAR_WAIT_MS),
+        });
+        if (!response.ok) return 'unknown';
+        const { speech } = (await response.json()) as { speech?: unknown };
+        return speech === 'heard' || speech === 'none' ? speech : 'unknown';
+    } catch {
+        return 'unknown';
+    }
+}

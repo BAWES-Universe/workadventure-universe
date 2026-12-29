@@ -10,6 +10,8 @@ export interface Submitted {
 export class FakeBot {
     readonly submitted: Submitted[] = [];
     readonly told: string[] = [];
+    /** How long ago each hand-over said the board began its turn. */
+    readonly held: (string | null)[] = [];
     /** Statuses the next hand-overs get instead of 202. */
     readonly refusals: number[] = [];
     answerSound = Buffer.alloc(0);
@@ -56,12 +58,13 @@ export class FakeBot {
             const status = this.refusals.shift();
             if (status) return json(status, { reason: "failed" });
             this.submitted.push({ ticket, sound: body });
+            this.held.push(url.searchParams.get("held"));
             this.tickets.add(ticket);
             return json(202, { ok: true });
         }
         if (!this.tickets.has(ticket)) return json(404, { reason: "unknown" });
         if (path === "/stop" || path === "/done") {
-            this.told.push(path.slice(1));
+            this.told.push(`${path.slice(1)}${url.search}`);
             return json(200, { ok: true });
         }
         if (path === "/sound") {
