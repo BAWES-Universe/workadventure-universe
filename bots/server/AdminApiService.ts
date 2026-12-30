@@ -777,7 +777,8 @@ export interface ComputerControlJob {
     stepTotal: number | null;
     /** What a waiting job needs from the person: `details`, `signin`, `upload`, `pay`, `submit`, `answer`. */
     waitingFor: string | null;
-    /** `person` while they hold the screen. */
+    /** Orbit confirms a finished takeover separately from a pending control transition. */
+    screenHeldByPerson?: boolean;
     control: 'brick' | 'person';
     /** The job has been paused before (Orbit's `pausedBefore`, or a pause count above 0): a job put back in line after it ran is `queued` with `queuedFor` `turn` and has this set. */
     pausedBefore: boolean;
@@ -827,6 +828,7 @@ export function controlJobOf(value: unknown): ComputerControlJob | null {
         stepDone: countOrNull(value.stepDone),
         stepTotal: countOrNull(value.stepTotal),
         waitingFor: textOrNull(value.waitingFor),
+        ...(typeof value.screenHeldByPerson === 'boolean' ? { screenHeldByPerson: value.screenHeldByPerson } : {}),
         control: value.control === 'person' ? 'person' : 'brick',
         pausedBefore: value.pausedBefore === true || (countOrNull(value.pauses) ?? 0) > 0,
         ...(typeof value.askedAt === 'string' && Number.isFinite(Date.parse(value.askedAt)) ? { askedAt: Date.parse(value.askedAt) } : typeof value.askedAt === 'number' && Number.isFinite(value.askedAt) && value.askedAt > 0 ? { askedAt: value.askedAt } : {}),
@@ -990,6 +992,8 @@ export type BotAiCredentialsAnswer =
           keyAddressTyped?: boolean;
           /** Own key only: the number of the Brick's choice of key and model this answer is for; a report of the reply names it back (Orbit #1102). */
           assignment?: number;
+          /** Own key only: which address and secret of the key this answer is for; a report of the reply names it back. */
+          keyVersion?: string;
           standingInFor?: string;
           movedFromKey?: string;
           /** Orbit says the answer is for someone the Brick does not belong to (#2005): its owner's apps, files and computer stay out of the reply. */
@@ -1030,6 +1034,10 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
     providerId?: string;
     model?: string;
     assignment?: number;
+    /** The model the reply went out on, whoever it was served to: Orbit keeps health for each model of a key. */
+    sentModel?: string;
+    /** Which address and secret of the key it went out on, as Orbit served it. */
+    keyVersion?: string;
 };
 
 export class AdminApiService {

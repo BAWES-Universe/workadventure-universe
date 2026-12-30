@@ -2,6 +2,7 @@ import type { Readable, Writable } from "svelte/store";
 import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
+import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
@@ -116,7 +117,8 @@ export interface ChatRoom {
         mimeType?: string,
         galleryUrls?: string[]
     ) => void;
-    readonly sendFiles: (files: FileList) => Promise<void>;
+    /** Where some files went and others did not upload, answers the places (in the list given) of those that did not. */
+    readonly sendFiles: (files: FileList) => Promise<number[] | void>;
     /**
      * Words sent from a Brick's card, answered once the chat server has them (`onNotSent` when they wait on the chat's own Retry).
      * Chats on the chat server have it; a bubble's refuses the words when no bubble is joined (nobody would hear them).
@@ -253,6 +255,10 @@ export interface ChatMessage {
     voiceReply?: { responseId: string; botSpaceUserId: string };
     /** Set when a bot's direct message carries an artifact it made: drawn as a card the person taps to open. */
     artifact?: ArtifactCard;
+    /** A Brick's message in a direct chat: its text and link card ask no outside site for anything on their own (reply cards, F9). */
+    brickDirect?: boolean;
+    /** The cards a Brick's direct-message reply carries (reply cards), when the game draws them and the message is unedited. */
+    replyCards?: ParsedReply;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
@@ -283,7 +289,7 @@ export interface ChatMessage {
      * Set on a Brick's offer of a new computer job, after an answer that says Orbit would not carry one on (GPT's sixth answer, finding 6): while it is the newest message it is a
      * card above the message box with one button, "Start a new job". Nothing was started.
      */
-    newJobOffer?: { title: string };
+    newJobOffer?: { title: string; ask?: true; running?: string };
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;

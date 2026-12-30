@@ -1,7 +1,7 @@
 <script lang="ts">
     import { getBrowserInfo, getBrowserDisplayName } from "../../Utils/BrowserCompatibility";
     import { LL } from "../../../i18n/i18n-svelte";
-    import bgMap from "../images/map-exemple.png";
+    import bgMap from "../images/map-exemple-blur-960.webp";
 
     let browserInfo = getBrowserInfo();
     let browserName = getBrowserDisplayName();

@@ -83,6 +83,7 @@
     import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
     import { isTouchScreen, SETTLE_CHECKS_MS } from "../../../Utils/ViewportGuard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../../Artifacts/artifactChatContext";
+    import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "../../Bots/ReplyCards/replyCardsContext";
     import PrivateReplyNote from "../../Bots/PrivateReplyNote.svelte";
     import { STARTER_IDEAS, brickChatId } from "../../Bricks/Brick";
     import {
@@ -92,7 +93,7 @@
         BRICK_NEW_JOB_CARD,
         BRICK_OFFER_CARD,
         BRICK_STARTERS_CARD,
-        NEW_JOB_START,
+        newJobTap,
         STARTER_APPS,
         STARTER_GOAL,
         STARTER_MAKE,
@@ -163,6 +164,7 @@
         stillPinnedToBottom,
     } from "./TimelinePin";
     import MessageInputBar from "./MessageInputBar.svelte";
+    import DropPickedReply from "./DropPickedReply.svelte";
     import MessageSystem from "./MessageSystem.svelte";
     import CopiedPill from "./MessageActions/CopiedPill.svelte";
     import SessionDivider from "./Thread/SessionDivider.svelte";
@@ -218,6 +220,21 @@
             return ref ? { kind: "nearby", ref } : undefined;
         }
         return room instanceof MatrixChatRoom && room.type === "direct" ? { kind: "dm", ref: room.id } : undefined;
+    });
+
+    // The cards of a Brick's reply act in this chat only: a direct chat, for the account it is open for, while that account is in it. A tap
+    // sends plain words as the person and touches nothing in the message box (the draft, its files and a voice note stay).
+    setContext<ReplyCardsActions>(REPLY_CARDS_CONTEXT, {
+        accountId: () => (room instanceof MatrixChatRoom ? room.accountId() : null),
+        usable: () => room instanceof MatrixChatRoom && room.type === "direct" && room.stillJoined(),
+        send: (words, pick) =>
+            room instanceof MatrixChatRoom
+                ? room.sendMessageConfirmed(words, pick)
+                : Promise.reject(new Error("no chat")),
+        holdPicture: (reference) =>
+            room instanceof MatrixChatRoom
+                ? room.holdCardPicture(reference)
+                : { url: Promise.resolve(undefined), release: () => undefined },
     });
 
     // In a direct chat and a proximity chat, each person's woka sits on their colour from People (header, profile,
@@ -770,7 +787,13 @@
                 const job = shownNewJob?.newJobOffer;
                 // The card that was tapped: a message that arrives meanwhile changes brickCardKey, not which card closes
                 const tappedKey = brickCardKey;
-                if (!job || !tappedKey || tap.choices[0] !== NEW_JOB_START) return false;
+                const what = newJobTap(job, tap.choices[0]);
+                if (!job || !tappedKey || !what) return false;
+                if (what === "close") {
+                    // "Not now": nothing is sent and nothing starts; the card closes and the running job goes on
+                    closeBrickCard(tappedKey);
+                    return true;
+                }
                 // The person's own words, carrying the job's title: the Brick starts THAT job afresh, with a key of its own
                 await matrixRoom.sendNewJob($LL.chat.brick.newJobCard.start(), job);
                 closeBrickCard(tappedKey);
@@ -1865,6 +1888,7 @@
 
         {#if isEnded && shownSession}
             <!-- An ended proximity chat can't receive anything: a way back to the people replaces the composer. -->
+            <DropPickedReply />
             <ProximityEndedFooter
                 session={shownSession}
                 live={liveSession}
@@ -1876,6 +1900,7 @@
                  Keyed by id: re-selecting the same room must not remount it (files, focus and uploads are kept). -->
             {#if botClosed}
                 <!-- The bot was deleted: nothing can reach it, so the message box gives way to a plain closed bar. -->
+                <DropPickedReply />
                 <div
                     class="mx-2.5 mb-2.5 mt-1.5 flex min-h-12 items-center justify-center rounded-full border border-dashed border-white/12 bg-white/[0.03] px-3.5 text-sm text-white/50"
                     data-testid="botChatClosed"
@@ -1944,7 +1969,9 @@
                             docked
                             ask={brickCard}
                             botName={ownBrick.name}
-                            headLine={$LL.chat.brick.suggests({ name: ownBrick.name })}
+                            headLine={brickCard.id === BRICK_NEW_JOB_CARD && shownNewJob?.newJobOffer?.ask
+                                ? $LL.chat.brick.newJobCard.head({ name: ownBrick.name })
+                                : $LL.chat.brick.suggests({ name: ownBrick.name })}
                             compact={askCompact}
                             onTap={tapBrickCard}
                             onOpen={() => chatSheetSnapStore.set("full")}

@@ -12,6 +12,9 @@
     import { selectedChatMessageToEdit } from "../../Stores/ChatStore";
     import { ProximityChatMessage } from "../../Connection/Proximity/ProximityChatRoom";
     import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
+    import ReplyCards from "../../Bots/ReplyCards/ReplyCards.svelte";
+    import { firstLinkIsInACard } from "../../Bots/ReplyCards/replyCardLinks";
+    import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
@@ -123,6 +126,7 @@
         isMine: isMyMessage,
         messageId: id,
         sentAt: date ?? undefined,
+        brickDirect: message.brickDirect === true,
     });
 
     $: senderPicture = personPicture($wokaByChatId, sender?.chatId, sender?.pictureStore) ?? readable(undefined);
@@ -205,6 +209,33 @@
     // A gallery in a chat that keeps one message per file (direct, group, Brick chats) is kept about one picture wide, so a send of
     // several files is not a block as wide as the chat; nearby chat's gallery keeps the width of its bubble.
     $: galleryProps = contentType === "gallery" && !(message instanceof ProximityChatMessage) ? { capped: true } : {};
+
+    // A Brick's reply with cards (reply cards): drawn for a message that is neither edited nor deleted and
+    // whose words are still the ones the cards were written for. "Show as text" turns this one reply back into its words, on this device only.
+    let showAsText = false;
+    // What the cards' buttons did lives here, not in the cards: showing the reply as text and back draws them again
+    const cardTaps = messageCardTaps();
+    $: replyCards = message.replyCards;
+    $: cardsBody = replyCards ? replyCards.segments.map((segment) => segment.text).join("") : undefined;
+    $: cardsDrawn =
+        replyCards?.hasCards === true &&
+        !showAsText &&
+        !$isDeleted &&
+        !$isModified &&
+        replyDepth === 0 &&
+        !isQuotedMessage &&
+        contentType === "text" &&
+        $content?.body === cardsBody;
+    // The toggle is offered only where the cards can be drawn: a top-level message that is not quoted
+    $: cardsAvailable =
+        replyCards?.hasCards === true &&
+        !$isDeleted &&
+        !$isModified &&
+        replyDepth === 0 &&
+        !isQuotedMessage &&
+        contentType === "text" &&
+        $content?.body === cardsBody;
+    $: linkIsInACard = replyCards ? firstLinkIsInACard(replyCards.segments) : false;
 
     // A text message with a link gets a card under it.
     // A bot's artifact is a card, not text: from the field of its direct message, or from the line it put in nearby chat.
@@ -355,7 +386,26 @@
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
                     {/if}
                     {#if artifactCard}
-                        <ArtifactCardView card={artifactCard} makerName={sender?.username} />
+                        <div class="artifact-card-holder">
+                            <ArtifactCardView card={artifactCard} makerName={sender?.username} />
+                        </div>
+                    {:else if cardsDrawn && replyCards}
+                        <ReplyCards
+                            segments={replyCards.segments}
+                            {content}
+                            botName={sender?.username ?? ""}
+                            messageId={id}
+                            taps={cardTaps}
+                            on:updateMessageBody={updateMessageBody}
+                        />
+                        {#if !linkIsInACard}
+                            <LinkPreview
+                                body={$content?.body}
+                                mine={isMyMessage}
+                                alone={false}
+                                brick={message.brickDirect === true}
+                            />
+                        {/if}
                     {:else if !hasLinkCard}
                         <svelte:component
                             this={messageType[contentType]}
@@ -371,7 +421,17 @@
                                 content={shownContent}
                             />
                         {/if}
-                        <LinkPreview body={$content?.body} mine={isMyMessage} alone={shownBody === ""} />
+                        <LinkPreview
+                            body={$content?.body}
+                            mine={isMyMessage}
+                            alone={shownBody === ""}
+                            brick={message.brickDirect === true}
+                        />
+                    {/if}
+                    {#if cardsAvailable}
+                        <button class="show-as-text" type="button" on:click={() => (showAsText = !showAsText)}>
+                            {showAsText ? $LL.chat.replyCards.showCards() : $LL.chat.replyCards.showText()}
+                        </button>
                     {/if}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="body" />
@@ -589,6 +649,22 @@
     }
 
     /* Outside the bubble. The name is a little smaller than the text but heavier, so it reads as a label. */
+    /* Turns one reply between its cards and its plain words (this device only). */
+    .show-as-text {
+        display: block;
+        margin: 0 10px 6px;
+        padding: 2px 0;
+        background: none;
+        border: 0;
+        color: rgba(255, 255, 255, 0.65);
+        font-size: 11px;
+        text-decoration: underline;
+        cursor: pointer;
+    }
+    .show-as-text:hover,
+    .show-as-text:focus-visible {
+        color: white;
+    }
     .messageHeader {
         grid-area: label;
         display: flex;
@@ -632,6 +708,13 @@
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
         min-width: 0;
+    }
+
+    /* A bot's artifact card sits inside its message like a link's preview: as wide, with the same edge (game #1494). */
+    .artifact-card-holder {
+        width: 300px;
+        max-width: calc(100% - 16px);
+        margin: 8px;
     }
 
     .message {

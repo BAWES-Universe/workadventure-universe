@@ -14,8 +14,10 @@ import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
+import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
+import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
-import type { PendingMedia } from '../memory/ConversationMemory';
+import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
@@ -174,6 +176,8 @@ export interface DmReply {
     keyFailure?: KeyFailure;
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
     keep?: (eventId?: string) => void;
+    /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
+    newJobDelivered?: () => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -182,6 +186,8 @@ export interface DmReply {
     roomLink?: DmRoomLink;
     /** Live artifacts the bot made or changed in this turn: a card for each, sent after the text. */
     artifacts?: ArtifactCard[];
+    /** Reply cards (`show_cards`): the `universe.blocks` field the words carry, and the pictures to store in the chat first. */
+    cards?: ReplyCardsToSend;
     /** The person reached a reply limit (#1159): no AI was called, and the game shows the fixed card instead. */
     replyLimit?: ReplyLimitReached;
     /** The text is a Brick's fixed "what I can do" (#1995): the game shows its ideas to tap with it. */
@@ -198,7 +204,7 @@ export interface DmReply {
      * Orbit refused to carry a job on and a new job is a sensible next step (GPT's sixth answer, finding 6): a card with one "Start a new job" button goes out after the text, for
      * the job of this title. Nothing was started; the tap is an ordinary new start.
      */
-    newJob?: { title: string };
+    newJob?: { title: string; running?: string; ask?: boolean };
     /**
      * For a reply with a suggestion: asks Orbit, right before its card is sent, whether it may be shown now. The topic
      * as Orbit keeps it, or null to leave the card out. Asks once however often it is called.
@@ -659,6 +665,11 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pendingBricks = [];
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
+            // Cards of a turn that failed are never sent with a later reply
+            delete turnMemory.pendingCards;
+            // What the web lookups of an earlier turn showed is not this turn's
+            delete turnMemory.linksSeen;
+            delete turnMemory.newJobAskedLine;
             // They tapped "Start a new job" (finding 6): this turn starts that job afresh, so carrying one on is not offered in
             // it. Written here, after the memory exists and the person's saved memory is in place, and only for this turn.
             if (hooks.newJobAsked) turnMemory.newJobAsked = { title: hooks.newJobAsked.title };
@@ -807,7 +818,28 @@ export class DmReplyService extends BaseBehavior {
                           total: tokensUsed,
                       }
                     : undefined;
-                const processed = this.responseProcessor.processResponse(botId, playerId, replyText, chatInstructions, responseTime, tokenUsage);
+                // The answer checks are for the model's own words: a reply's cards stand aside as markers while they run (and go back in after).
+                // Their words are never free text for those checks, so the whole reply (the words and the card's words together, as the person would
+                // read it: a leak can start in the words and end in a card) is read first for what the prompt-leak cleanup would remove: a card
+                // that carries it is dropped, and its words go through the checks with the rest (the person gets words, as for any card that is dropped)
+                const dropLeakingCards = () => {
+                    const held = memory.getMemory(botId, playerId);
+                    if (held?.pendingCards && (this.responseProcessor.leaksPrompt(wholeReplyOf(held.pendingCards)) || cardTextsOf(held.pendingCards).some((words) => this.responseProcessor.hasInstructionProse(words)))) {
+                        console.log('[ReplyCards] card_dropped:prompt_leak');
+                        delete held.pendingCards;
+                    }
+                };
+                dropLeakingCards();
+                const shield = shieldCards(memory.getMemory(botId, playerId)?.pendingCards, replyText);
+                // What the checks left of the cards goes back into the reply, and into what is kept for the send
+                const keepCards = (restored: { pending?: PendingCards | null }) => {
+                    if (restored.pending === undefined) return;
+                    const held = memory.getMemory(botId, playerId);
+                    if (!held) return;
+                    if (restored.pending) held.pendingCards = restored.pending;
+                    else delete held.pendingCards;
+                };
+                const processed = this.responseProcessor.processResponse(botId, playerId, shield.text, chatInstructions, responseTime, tokenUsage);
                 const regenerated = await this.regenerateOnRepetition({
                     botId,
                     playerId,
@@ -828,8 +860,23 @@ export class DmReplyService extends BaseBehavior {
                     toolTimeoutSeconds: config.toolTimeoutSeconds,
                     homeRoomUrl: config.roomUrl,
                     peopleInRoom,
+                    // A replacement attempt may make cards of its own: they stand aside for its checks the same way
+                    shieldReplacement: (replacement) => {
+                        dropLeakingCards();
+                        const own = shieldCards(memory.getMemory(botId, playerId)?.pendingCards, replacement);
+                        return {
+                            text: own.text,
+                            restore: (checked) => {
+                                const restoredOwn = own.restore(checked);
+                                keepCards(restoredOwn);
+                                return restoredOwn.text;
+                            },
+                        };
+                    },
                 });
-                replyText = regenerated.processedMessage;
+                const restored = shield.restore(regenerated.processedMessage);
+                replyText = restored.text;
+                keepCards(restored);
                 // The retry's own tool runs are the newest: their card, or none when they ran without a refusal (tools are not run again for
                 // it). A retry that ran no tool leaves the first try's card, whose refusal still stands
                 if (regenerated.toolsRan || regenerated.githubAccess) githubAccess = regenerated.githubAccess;
@@ -841,6 +888,8 @@ export class DmReplyService extends BaseBehavior {
             // reply that is sent, so an answer asked for again after a repeat goes by its own mark.
             askedForRoom = replyText.toUpperCase().includes(ROOM_CARD_MARK);
             // No part of a key, token, password or login code is said, or kept in the chat's memory where the next reply would read it again (the chat's own send hides them too)
+            // When this changes the words of a reply that has cards, the cards are dropped on purpose (cardsForReply: text_changed): the card field
+            // holds the original words, so it must never ride on words that were cleaned of a key. The person gets the cleaned words alone.
             replyText = hideSecrets(withoutRoomCardMark(replyText));
         } catch (error) {
             await stopSteps();
@@ -878,9 +927,16 @@ export class DmReplyService extends BaseBehavior {
         const playerMemory = memory.getMemory(botId, playerId);
         const media = playerMemory?.pendingMedia?.splice(0) ?? [];
         const artifacts = playerMemory?.pendingArtifacts?.splice(0) ?? [];
+        // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
+        const pendingCards = playerMemory?.pendingCards;
+        if (playerMemory) delete playerMemory.pendingCards;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
-        const newJob = playerMemory?.pendingNewJob;
+        // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
+        // take it from the one value, so what the person sees, what a yes starts and what a tap starts are the same words (CodeRabbit on c28ac7de)
+        const pendingJob = playerMemory?.pendingNewJob;
+        const newJob = pendingJob ? { ...pendingJob, title: hideSecrets(pendingJob.title), ...(pendingJob.running ? { running: hideSecrets(pendingJob.running) } : {}) } : undefined;
+        let askedLine: ConversationMessage | undefined;
         if (playerMemory) delete playerMemory.pendingNewJob;
         // A Brick it made with no words around it (the model said nothing else): the fixed line, so the person still gets
         // its chat one tap away instead of a "couldn't answer" note
@@ -895,6 +951,9 @@ export class DmReplyService extends BaseBehavior {
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
         replyText = withJobLines(replyText, lines);
+        // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
+        const cardsOutcome = cardsForReply(pendingCards, replyText);
+        if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);
         // A suggestion goes out only with words, and Orbit is asked about it only as its card is sent (claimOffer)
         if (!replyText.trim()) bricks = bricks.filter((note) => note.kind !== 'offer' && note.kind !== 'app');
         const claimOffer = this.offerClaim(bricks, botId, person.uuid);
@@ -926,11 +985,25 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             media,
-            keep,
+            newJobDelivered: () => {
+                if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
+            },
+            keep: (...args: Parameters<typeof keep>) => {
+                // Inspect only the words actually kept by the delivery callback, after any edits to the outgoing reply.
+                const wasKept = kept;
+                keep(...args);
+                if (!wasKept && kept && args[0] && !hooks.note && turnMemory?.computerConfirmations === confirmations) {
+                    // A card that asks “Start a new job?” is answered by a typed yes after it as well as by its tap, but only once the CARD is in the chat (`newJobDelivered`, called by the bridge after
+                    // the card was sent): the words alone are no offer
+                    if (newJob?.ask) askedLine = turnMemory?.conversationHistory.at(-1);
+                    else if (!newJob) rememberComputerOffer(turnMemory?.conversationHistory.at(-1), hooks.roomId);
+                }
+            },
             keepWarning,
             mediaSent,
             ...(replyText.trim() ? {} : silent),
             ...(roomLink ? { roomLink } : {}),
+            ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),

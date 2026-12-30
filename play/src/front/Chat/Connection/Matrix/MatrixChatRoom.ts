@@ -29,6 +29,7 @@ import type { Readable, Writable } from "svelte/store";
 import { derived, get, readable, writable } from "svelte/store";
 import type { MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
 import { MapStore, SearchableArrayStore } from "@workadventure/store-utils";
+import { CARD_PICTURES_EVENT } from "@workadventure/shared-utils/src/ReplyCards";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
 import type {
     ChatRoom,
@@ -62,6 +63,7 @@ import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
+import { CARD_PICK_KEY, type CardPick } from "../../Bots/ReplyCards/replyCardsContext";
 import {
     FORWARDED_KEY,
     cleanNote,
@@ -72,6 +74,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
+import { dropFailedSend } from "./dropFailedSend";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { SEND_GROUP_KEY, SEND_TOTAL_KEY } from "./MatrixMediaGroup";
 import { MediaGroupAssembler } from "./MatrixMediaGroupAssembler";
@@ -79,7 +82,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
-import { changingMatrixAvatarStore } from "./MatrixMedia";
+import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
 import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
 import { saveDirectRooms } from "./directRooms";
@@ -154,6 +157,9 @@ function markAsOneSend(contents: Record<string, unknown>[]): void {
     for (const content of contents)
         Object.assign(content, { [SEND_GROUP_KEY]: group, [SEND_TOTAL_KEY]: contents.length });
 }
+
+// The upload each voice note's last try made: what tells a note that got through although its send failed
+const voiceNoteUploads = new WeakMap<File, unknown>();
 
 export class MatrixChatRoom
     implements ChatRoom, ChatRoomMembershipManagement, ChatRoomModeration, ChatRoomNotificationControl, ChatRoomPins
@@ -586,7 +592,17 @@ export class MatrixChatRoom
             if (event.getType() === "m.reaction") {
                 this.handleNewMessageReaction(event, this.messages);
             }
+            // The pictures of a Brick's card reply: an event of its own that points at the words (never an edit of them). A message
+            // read from history finds its own in the timeline's relations when it is built
+            if (event.getType() === CARD_PICTURES_EVENT) this.handleCardPictures(event);
         });
+    }
+
+    /** A pictures event of a Brick's card reply came in live: the message it points at (if the list holds it) takes it when it passes the rule. */
+    private handleCardPictures(event: MatrixEvent) {
+        // The message checks the kind of relation itself, and that the event is its Brick's own
+        const target = event.getRelation()?.event_id;
+        if (target) this.messages.get(target)?.takePicturesEvent(event);
     }
 
     private enqueueListWork(work: () => Promise<void>): void {
@@ -873,6 +889,10 @@ export class MatrixChatRoom
                     case "m.reaction":
                         this.handleReactionDeletion(redactionEvent, sourceEventId);
                         break;
+                    case CARD_PICTURES_EVENT:
+                        // A removed pictures event has no content left to say which message it was for: the cards that hold one read again
+                        this.messages.forEach((message) => message.refreshPictures());
+                        break;
                 }
             }
         }
@@ -1086,27 +1106,76 @@ export class MatrixChatRoom
     }
 
     sendMessage(message: string) {
-        this.matrixRoom.client
-            .sendMessage(this.matrixRoom.roomId, this.getMessageContent(message))
-            .then(() => {
-                selectedChatMessageToReply.set(null);
-            })
-            .catch((error) => {
-                console.error(error);
-            });
+        const content = this.getMessageContent(message);
+        // The reply is this message's from now on. Let go when the server answers, it would stay in the draft of a chat
+        // left meanwhile, and the answer would clear a reply picked since in another chat.
+        if (content["m.relates_to"]) selectedChatMessageToReply.set(null);
+        this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content).catch((error) => {
+            console.error(error);
+        });
+    }
+
+    /** The account this chat is open for: a card acts only for the account it was drawn for. */
+    accountId(): string | null {
+        return this.matrixRoom.client.getUserId();
+    }
+
+    /** Whether this account is still in the chat (not left, not removed): what a card's button needs before it sends. */
+    stillJoined(): boolean {
+        return this.matrixRoom.getMyMembership() === "join";
+    }
+
+    /** A picture a Brick's card names (a media reference on this chat's own server), held while it is shown. */
+    holdCardPicture(reference: string): MatrixMediaHold {
+        return holdMatrixMedia(this.matrixRoom.client, reference, "image/jpeg");
     }
 
     /**
      * Sends the words and answers once the chat server has them; rejects when it did not. For words written while a Brick's
      * chat was still being made, which must go once and in order, and show as sent only when they did.
      */
-    async sendMessageConfirmed(message: string): Promise<void> {
+    async sendMessageConfirmed(message: string, pick?: CardPick): Promise<void> {
         // Plain words: a reply picked in another chat (the composer's reply target is global) is not this message's
-        await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
+        await this.sendOrDrop({
             body: message,
             msgtype: MsgType.Text,
             formatted_body: message,
+            // A tap on a card says which card and item it was about (the words are all the person saw and said)
+            ...(pick ? { [CARD_PICK_KEY]: { v: 1, ...pick } } : {}),
         });
+    }
+
+    /**
+     * Sends one message and rejects when the chat server did not take it, leaving no copy behind. The SDK would keep a refused one
+     * out of sight (pending events are detached): it never reaches the timeline, holds back later sends, and may go after a reload.
+     */
+    private async sendOrDrop(content: RoomMessageEventContent): Promise<void> {
+        // The send's own transaction id: the event the chat keeps for it is found by this, never by its words
+        const txnId = this.matrixRoom.client.makeTxnId();
+        // The local copy, seen while the request is out: the server can take it (its copy comes back by sync) before the
+        // request itself fails, and then it was sent, not lost
+        let local: MatrixEvent | undefined;
+        const onEcho = (event: MatrixEvent) => {
+            if (event.getTxnId() === txnId) local = event;
+        };
+        this.matrixRoom.on(RoomEvent.LocalEchoUpdated, onEcho);
+        try {
+            await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content, txnId);
+        } catch (error) {
+            // The event the chat kept for a try again is dropped: only the person's own next try may send this
+            const dropped = dropFailedSend(this.matrixRoom, this.matrixRoom.client, txnId);
+            for (const eventId of dropped) {
+                this.notSentEvents.delete(eventId);
+            }
+            // Left as is, on purpose: when the answer was lost and sync has not shown the copy yet, a new try is a new transaction and the message can
+            // arrive twice. The SDK (32.4.0, Room.addPendingEvent) refuses a transaction id it has seen, even after the event was cancelled, so the old one cannot be used
+            // again; keeping the unsent copy for the chat's own Retry would show a second, not-sent message.
+            // Nothing was left to drop and the server's copy replaced the local one (or says sent): it went, so this is not a failure
+            if (dropped.length === 0 && local && (local.status === null || local.status === EventStatus.SENT)) return;
+            throw error;
+        } finally {
+            this.matrixRoom.off(RoomEvent.LocalEchoUpdated, onEcho);
+        }
     }
 
     /**
@@ -1323,22 +1392,27 @@ export class MatrixChatRoom
     /**
      * Files sent with no words. As for files sent with words, every file is uploaded FIRST (together), and only then are the messages sent,
      * back to back and in the order the files were picked, each with the same send mark and the number of files: the other side gets the
-     * send whole and in order (a Brick answers it once, and our chat draws it as one gallery). A file that does not upload is left out, and
-     * the number is of the ones that did; one that the chat server refuses is logged, as before.
+     * send whole and in order (a Brick answers it once, and our chat draws it as one gallery). A file that does not upload is left out (the
+     * number is of the ones that did) and its place in the list is answered; one that the chat server refuses is logged, as before.
      */
     async sendFiles(files: FileList) {
-        try {
-            const list = Array.from(files);
-            // The message being replied to is taken now, before any upload: the composer's reply target is global
-            const replyTo = get(selectedChatMessageToReply)?.id;
-            const built = await Promise.allSettled(
-                list.map((file) => this.fileContent(file, undefined, undefined, true))
-            );
-            const contents: Record<string, unknown>[] = [];
-            for (const result of built) {
-                if (result.status === "fulfilled") contents.push(result.value);
-                else console.error(result.reason);
+        const list = Array.from(files);
+        // The message being replied to is taken now, before any upload: the composer's reply target is global
+        const replyTo = get(selectedChatMessageToReply)?.id;
+        const built = await Promise.allSettled(list.map((file) => this.fileContent(file, undefined, undefined, true)));
+        const contents: Record<string, unknown>[] = [];
+        const failedToUpload: number[] = [];
+        built.forEach((result, at) => {
+            if (result.status === "fulfilled") {
+                contents.push(result.value);
+            } else {
+                console.error(result.reason);
+                failedToUpload.push(at);
             }
+        });
+        // Not one file uploaded, so nothing is in the chat: the composer is told, and keeps the files and the reply
+        if (built[0]?.status === "rejected" && contents.length === 0) throw built[0].reason;
+        try {
             if (replyTo !== undefined) {
                 for (const content of contents)
                     Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
@@ -1348,6 +1422,7 @@ export class MatrixChatRoom
         } catch (error) {
             console.error(error);
         }
+        return failedToUpload;
     }
 
     /** One after the other, in the order given. A refused one is logged and the rest still go. */
@@ -1416,10 +1491,6 @@ export class MatrixChatRoom
         // One after the other, in the order picked. A refused send is the chat's own message once uploaded, with its retry like any message
         // that was refused: it stays in the chat, so the composer must not also keep it
         await this.sendInOrder(contents);
-        // The reply the first message carried is used up: the next one does not reply again (as for typed words). A reply
-        // picked meanwhile, for the next message, stays.
-        if (replyTo !== undefined && get(selectedChatMessageToReply)?.id === replyTo)
-            selectedChatMessageToReply.set(null);
         return failedToUpload;
     }
 
@@ -1548,10 +1619,27 @@ export class MatrixChatRoom
 
     /**
      * Sends a recorded voice note as an audio message with Element's voice flag, so Element shows it as a voice message
-     * (and draws its shape) as it does ours. Unlike `sendFiles` it fails loudly: the composer keeps the note to retry.
+     * (and draws its shape) as it does ours. Unlike `sendFiles` it fails loudly, also when the chat server refuses the message:
+     * the composer keeps the note, the only copy, to retry.
      */
     async sendVoiceNote(file: File, details: VoiceNoteDetails): Promise<void> {
-        await this.postFile(file, details);
+        // Taken now, before the upload: the composer's reply target is global, and may be gone or another chat's after it
+        const replyTo = get(selectedChatMessageToReply)?.id;
+        const content = await this.fileContent(file, details, undefined, true);
+        voiceNoteUploads.set(file, content.url);
+        if (replyTo !== undefined)
+            Object.assign(content, { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } });
+        await this.sendOrDrop(content as unknown as RoomMessageEventContent);
+    }
+
+    /** Whether a note whose send failed is in the chat after all: the answer was lost, and sync has shown it since. */
+    voiceNoteArrived(file: File): boolean {
+        const url = voiceNoteUploads.get(file);
+        if (url === undefined) return false;
+        return this.matrixRoom
+            .getLiveTimeline()
+            .getEvents()
+            .some((event) => !event.status && event.getContent().url === url);
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
