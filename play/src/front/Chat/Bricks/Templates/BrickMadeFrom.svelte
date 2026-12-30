@@ -1,7 +1,8 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import { openModal } from "svelte-modals";
-    import LL from "../../../../i18n/i18n-svelte";
+    import LL, { locale } from "../../../../i18n/i18n-svelte";
+    import { discoverWords } from "../../../../i18n/discover";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { joinNames, missingNeeds, type MadeFromView, type UpdateField } from "./Template";
     import TemplateUpdateSheet from "./TemplateUpdateSheet.svelte";
@@ -32,7 +33,7 @@
 
     $: t = $LL.chat.brick.templates;
     $: missing = view ? missingNeeds(view.setup.needs) : [];
-    $: maker = view?.madeFrom.makerName ?? "";
+    $: maker = view?.madeFrom.anonymousMaker ? discoverWords($locale).member : view?.madeFrom.makerName ?? "";
 
     // Counts reads: an older answer that comes back after a newer one is not shown
     let reads = 0;

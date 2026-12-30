@@ -21,6 +21,8 @@ export interface TemplateCard {
     starred: boolean;
     /** The viewer made it. */
     mine: boolean;
+    /** Someone else's, and its maker has no public name: say "A Universe member" in the reader's language. */
+    anonymousMaker?: true;
 }
 
 /** What a Brick made from a template needs to do its main job: names only, never the way into anything. */
@@ -75,6 +77,7 @@ export function parseTemplateCard(value: unknown): TemplateCard | undefined {
         version: typeof value.version === "number" ? value.version : 1,
         starred: value.starred === true,
         mine: value.mine === true,
+        ...(isRecord(value.maker) && value.maker.anonymous === true ? { anonymousMaker: true as const } : {}),
     };
 }
 
@@ -272,6 +275,8 @@ export function parseMakerTemplate(value: unknown): MakerTemplate | undefined {
 export interface MadeFrom {
     templateName: string;
     makerName: string;
+    /** Someone else's template, and its maker has no public name. */
+    anonymousMaker?: true;
     version: number;
     /** The template is still shared. */
     shared: boolean;
@@ -330,6 +335,7 @@ function parseMadeFrom(value: unknown): MadeFrom | undefined {
     return {
         templateName,
         makerName: maker ?? "",
+        ...(isRecord(value.maker) && value.maker.anonymous === true ? { anonymousMaker: true as const } : {}),
         version: typeof value.version === "number" ? value.version : 1,
         shared: value.shared === true,
     };
