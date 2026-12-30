@@ -207,10 +207,14 @@ export async function runProposeMeet(args: Record<string, unknown>, context: Pro
     }
     let choices = tapped ? found.people.filter((person) => person.uuid === tapped.uuid) : found.people;
     if (choices.length > 1) {
-        // The one they were already shown in this chat, when only one of these was
-        const shown = choices.filter((person) => context.met.some((one) => one.uuid === person.uuid));
+        // The one they were already shown in this chat, when only one of these was. A full name they typed is never turned into
+        // someone else who only starts with it: when the two disagree, ask.
+        const seen = (person: FoundPerson) => context.met.some((one) => one.uuid === person.uuid);
+        const shown = choices.filter(seen);
         const exact = choices.filter((person) => same(person.name, name));
-        if (shown.length === 1) choices = shown;
+        const shownExact = exact.filter(seen);
+        if (exact.length === 0 && shown.length === 1) choices = shown;
+        else if (shownExact.length === 1) choices = shownExact;
         else if (shown.length === 0 && exact.length === 1) choices = exact;
     }
     if (choices.length === 0) return refused(nobody(name));

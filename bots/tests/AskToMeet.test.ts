@@ -128,6 +128,28 @@ describe('asking to meet', () => {
         expect(shown.propose).toHaveBeenCalledWith(expect.objectContaining({ targetUuid: 'uuid-2' }));
     });
 
+    it('asks which one when the full name typed is not the person shown before, and then takes the full name', async () => {
+        const full = lina({ name: 'Lina Ahmed' });
+        const longer = lina({ uuid: 'uuid-2', name: 'Lina Ahmed Ali' });
+        const ctx = context(finds(full, longer));
+        ctx.met.push({ uuid: 'uuid-2', name: 'Lina Ahmed Ali' });
+        expect((await runProposeMeet({ name: 'Lina Ahmed', hello: HELLO }, ctx)).error).toMatch(/Several people/);
+        expect(ctx.propose).not.toHaveBeenCalled();
+        // Both cards are in the chat now, so the full name picks its own person
+        rememberShown(ctx.met, ctx.notes[0].people);
+        await runProposeMeet({ name: 'lina ahmed', hello: HELLO }, ctx);
+        expect(ctx.propose).toHaveBeenLastCalledWith(expect.objectContaining({ targetUuid: 'uuid-lina' }));
+        await runProposeMeet({ name: 'Lina Ahmed Ali', hello: HELLO }, ctx);
+        expect(ctx.propose).toHaveBeenLastCalledWith(expect.objectContaining({ targetUuid: 'uuid-2' }));
+    });
+
+    it('takes a short name as the one shown before', async () => {
+        const ctx = context(finds(lina({ name: 'Lina Ahmed' }), lina({ uuid: 'uuid-2', name: 'Lina Ahmed Ali' })));
+        ctx.met.push({ uuid: 'uuid-2', name: 'Lina Ahmed Ali' });
+        await runProposeMeet({ name: 'Lina', hello: HELLO }, ctx);
+        expect(ctx.propose).toHaveBeenCalledWith(expect.objectContaining({ targetUuid: 'uuid-2' }));
+    });
+
     it.each([
         [lina({ relationship: 'friends', canAsk: false }), /already your friend/],
         [lina({ relationship: 'request_sent', canAsk: false, noteSent: true }), /already asked Lina/],
