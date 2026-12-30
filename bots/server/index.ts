@@ -409,7 +409,8 @@ async function setupMatrix(): Promise<void> {
             report: (runId, report) => adminApiService.reportItemRun(runId, report),
             keepTold: (runId) => adminApiService.keepItemTold(runId),
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
-            keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
+            keepHeldTold: (itemId, waitId, eventId, delivery) =>
+                adminApiService.keepItemHeldTold(itemId, waitId, eventId, delivery),
         },
         {
             // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
