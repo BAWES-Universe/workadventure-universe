@@ -353,9 +353,7 @@ export function failedText(run: Pick<DueRun, 'words'> & { kind?: DueRun['kind'] 
     return run.kind === 'reminder' ? `${why} I won't try it again on my own. Ask me and I'll try again.` : `${why} I'll try again at the next time, or ask me any time.`;
 }
 
-/** The goal's one question, as the person reads it: what the goal found, and the three answers. */
-
-/** The goal's one question, as the person reads it: what the goal found, and the three answers. */
+/** A goal's one question as it is sent: what the goal found, then how to answer in words. */
 export function askedText(message: string): string {
     return `${message.trim()}\n\n${ASK_ANSWERS_LINE}`;
 }

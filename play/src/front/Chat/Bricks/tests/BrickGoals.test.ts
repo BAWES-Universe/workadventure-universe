@@ -465,6 +465,42 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             expect(get(list.items)[0].state).toBe("done");
         });
 
+        it("answers only the question the page shows: a newer one asked meanwhile is refused and shown (two tabs)", async () => {
+            const asking = (askRun: string) => ({ items: [row({ kind: "goal", asking: "unsure", askRun })] });
+            orbit.getAllBrickItems.mockResolvedValue({ items: [] });
+            for (const action of ["done", "keep"] as const) {
+                orbit.getBrickItems.mockResolvedValueOnce(asking("run-1"));
+                const list = brickGoalsList(BRICK);
+                // eslint-disable-next-line no-await-in-loop
+                await list.load();
+                // Another tab answered, and the Brick has asked again since: this page still shows the first question
+                orbit.tapBrickItem.mockRejectedValueOnce(new Error("wrong_state"));
+                orbit.getBrickItems.mockResolvedValueOnce(asking("run-2"));
+                // eslint-disable-next-line no-await-in-loop
+                expect(await list.tap("i1", action)).toBe("refused");
+                expect(orbit.tapBrickItem).toHaveBeenLastCalledWith(BRICK, "i1", action, undefined, "run-1");
+                expect(get(list.items)[0].askRun).toBe("run-2");
+                // The newer one, now on screen, is answered by its own run
+                orbit.tapBrickItem.mockResolvedValueOnce({});
+                orbit.getBrickItems.mockResolvedValueOnce({ items: [row({ kind: "goal" })] });
+                // eslint-disable-next-line no-await-in-loop
+                expect(await list.tap("i1", action)).toBe("taken");
+                expect(orbit.tapBrickItem).toHaveBeenLastCalledWith(BRICK, "i1", action, undefined, "run-2");
+            }
+        });
+
+        it("names the question from the list across all Bricks too, and no run on a tap that answers nothing", async () => {
+            const asking = { items: [row({ kind: "goal", brickId: BRICK, asking: "date_passed", askRun: "run-1" })] };
+            orbit.getAllBrickItems.mockResolvedValue(asking);
+            orbit.tapBrickItem.mockResolvedValue({});
+            const list = allGoalsList();
+            await list.load();
+            await list.tap("i1", "keep");
+            expect(orbit.tapBrickItem).toHaveBeenLastCalledWith(BRICK, "i1", "keep", undefined, "run-1");
+            await list.tap("i1", "pause");
+            expect(orbit.tapBrickItem).toHaveBeenLastCalledWith(BRICK, "i1", "pause");
+        });
+
         it("reads the list across all Bricks again once a tap on one Brick has been taken", async () => {
             orbit.getBrickItems.mockResolvedValue({ items: [row()] });
             orbit.getAllBrickItems.mockClear();
