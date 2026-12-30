@@ -9,9 +9,25 @@ The bot system integrates with WorkAdventure's Admin API to track bot configurat
 Set these environment variables to enable Admin API integration:
 
 ```bash
-ADMIN_API_URL=http://your-admin-api.com
+ADMIN_API_URL=https://orbit.example.test
 ADMIN_API_TOKEN=your-api-token
 ```
+
+### App authorization and receipts
+
+Point `ADMIN_API_URL` directly at the HTTPS endpoint, including on the internal network. App checks and settlement requests require the server's `BOT_SERVICE_TOKEN` and refuse redirects. Provide both secrets through the deployment's secret store.
+
+Apply the Orbit migrations for App receipts, permission withdrawals and Instant fee corrections first. Drain App requests and background work before updating all Orbit instances, then update the bot servers. Verify that an own connection receives an explicit reservation, a repeat of its call ID is refused, and its result reaches Orbit. Keep older versions out of service after accepting new reservations. They cannot enforce the same spending or replay rules.
+
+The bot servers use their shared Redis database to retain pending own-connection receipts across restarts. Configure persistence and sufficient capacity to avoid evicting these records. Before requesting direct authorization, the server saves the bot, server, call and attempt IDs with an expiry. A failed save stops that request. A verified refusal stops the call and the bot tries to clear its intent. If cleanup fails, expiry recovery can withdraw it once Redis is available. An expired intent is withdrawn by attempt ID so a lost grant can be released without affecting a different call.
+
+Every replica must select the same Redis database successfully before accepting or replaying own connections. A connection that has not completed database selection cannot admit a call. Check selection again after a reconnect.
+
+If an older build wrote pending receipts to the default Redis database during a selection error, drain App traffic and take isolated copies of both databases. Confirm the source deployment for each entry in the receipt hash `bots:app-use:own:pending:v1` against the matching Orbit reservation and deployment records. Keep ambiguous or conflicting entries for manual reconciliation. Restore verified missing entries using insert-only writes to the configured receipt hash. Keep the original copies until Orbit confirms delivery. Let the normal replay deliver the reports without invoking any App action.
+
+Before dispatch the server atomically replaces the unexpired intent with an unknown outcome. A failed transition prevents execution. From then on, recovery can report only the outcome, never execute the action. A confirmed result takes precedence over unknown. Orbit reserves the bot and call ID once, even for different permission attempts. Acknowledging an unknown receipt cannot authorize a repeat. A later confirmed outcome resolves that hold, and another unknown cannot undo the resolution. Receipt delivery resumes at startup and every five minutes. Acknowledgement removes only the corresponding version of the entry. Arguments, credentials and App content stay out of these records.
+
+If Redis disconnects during a call, the bot server still tries Orbit and keeps an unsaved report in memory while running. Avoid restarting it while both services are unavailable. If the process stops before either service has received the result, the original reservation remains pending. Do not replay the action to fill that gap.
 
 ## Security Note
 

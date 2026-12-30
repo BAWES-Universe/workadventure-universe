@@ -169,7 +169,7 @@ describe("AIService: no words reach PostHog or Sentry", () => {
 
     it("keeps typed words, tool arguments, tool results and memory out of a tool turn, and still sends the figures", async () => {
         const { admin, memory } = buildMocks();
-        mockExecuteToolCall.mockResolvedValueOnce({ content: [{ type: "text", text: `From ${CANARY.toolResult}` }] });
+        mockExecuteToolCall.mockResolvedValueOnce([{ type: "text", text: `From ${CANARY.toolResult}` }]);
         mockGenerateStream
             .mockImplementationOnce(callsTool("read_mail", { query: CANARY.toolArgs }))
             .mockImplementationOnce(says(`Your mail is from ${CANARY.toolResult}`));

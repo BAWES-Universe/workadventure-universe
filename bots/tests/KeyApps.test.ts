@@ -2,12 +2,15 @@
  * Apps with a key (game #2044), bot server side: the list Orbit gives is read defensively, the operations become tools with no way
  * in, and a call goes through Orbit and comes back as words the model can use.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
 import { answerOf, callKeyApp, keyAppTools, loadKeyApps, parseKeyApps } from '../mcp/KeyApps';
+import { outcomeOf, resultLine, resultText } from '../mcp/ApprovalCard';
 import { MCPConnector } from '../mcp/MCPConnector';
 import { resultOf } from '../ai/ToolSteps';
+import { AIService } from '../ai/AIService';
 
+vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
 vi.mock('../ai/encryption', () => ({ decryptApiKey: (val: string | null | undefined) => val || null }));
 vi.mock('axios', () => ({ default: { get: vi.fn(), post: vi.fn(), put: vi.fn(), isCancel: vi.fn(), isAxiosError: vi.fn() } }));
 const http = vi.mocked(axios, true);
@@ -50,7 +53,7 @@ describe('reading the list', () => {
     it('asks Orbit with the service token, and gives none when it cannot', async () => {
         http.get.mockResolvedValueOnce({ status: 200, data: { apps: [APP] } });
         expect(await loadKeyApps('bot-1', ORBIT, 'svc')).toHaveLength(1);
-        expect(http.get).toHaveBeenCalledWith(`${ORBIT}/api/bots/bot-1/key-apps`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer svc' }) }));
+        expect(http.get).toHaveBeenCalledWith(`${ORBIT}/api/bots/bot-1/key-apps`, expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer svc' }), maxRedirects: 0 }));
         http.get.mockRejectedValueOnce(new Error('down'));
         expect(await loadKeyApps('bot-1', ORBIT, 'svc')).toEqual([]);
         http.get.mockResolvedValueOnce({ status: 404, data: { error: 'no' } });
@@ -131,11 +134,18 @@ describe('a call', () => {
     const use = { botId: 'bot-1', requesterKey: 'sara-uuid', callId: 'call-1' };
     const where = { adminApiUrl: ORBIT, serviceToken: 'svc' };
 
+    it.each(['http://orbit.test', 'https://token@orbit.test', 'https://[broken'])('sends neither token nor arguments to %s', async (adminApiUrl) => {
+        expect(await loadKeyApps('bot-1', adminApiUrl, 'svc')).toEqual([]);
+        expect(await callKeyApp({ ...where, adminApiUrl }, entryFor('example_makepaymentlink'), {}, use, undefined, WAIT)).toMatchObject({ outcome: 'not_sent' });
+        expect(http.post).not.toHaveBeenCalled();
+        expect(http.get).not.toHaveBeenCalled();
+    });
+
     it('goes to Orbit with the operation, the arguments, the version and who asked, and nothing else', async () => {
         http.post.mockResolvedValueOnce({ status: 200, data: { ok: true, httpStatus: 200, data: { id: 'chg_1', status: 'CAPTURED' }, truncated: false } });
         const result = await callKeyApp(where, entryFor('example_lookuppayment'), { chargeId: 'chg_1' }, use, undefined, WAIT);
         expect(result).toEqual({ id: 'chg_1', status: 'CAPTURED' });
-        expect(http.post).toHaveBeenCalledWith(`${ORBIT}/api/bots/bot-1/key-apps/grant-1/call`, { callId: 'call-1', operation: 'lookUpPayment', arguments: { chargeId: 'chg_1' }, definitionHash: 'a'.repeat(64), requesterKey: 'sara-uuid' }, expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer svc' }) }));
+        expect(http.post).toHaveBeenCalledWith(`${ORBIT}/api/bots/bot-1/key-apps/grant-1/call`, { callId: 'call-1', operation: 'lookUpPayment', arguments: { chargeId: 'chg_1' }, definitionHash: 'a'.repeat(64), requesterKey: 'sara-uuid' }, expect.objectContaining({ headers: expect.objectContaining({ Authorization: 'Bearer svc' }), maxRedirects: 0 }));
     });
 
     it('says it works for its owner on its own only when told so', async () => {
@@ -187,16 +197,110 @@ describe('a call', () => {
     });
 });
 
-describe('what the model is told', () => {
-    it('is only the fields Orbit sent, with a note when the answer was cut', () => {
-        expect(answerOf(200, { ok: true, data: { id: 'x' }, truncated: true })).toEqual({ id: 'x', note: 'The answer was too long to read in full.' });
-        expect(answerOf(200, { ok: true, data: null })).toEqual({ done: true });
+describe('key writes during one reply', () => {
+    afterEach(() => vi.unstubAllEnvs());
+
+    function writeInReply(release?: () => void) {
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'svc');
+        const chat = { userUuid: 'sara-uuid', dmRoomId: '!dm:matrix.test' };
+        const ai = new AIService({ getMemory: () => chat } as never, null!, ORBIT);
+        ai['toolGate'] = { decide: async () => ({ kind: 'run', heading: 'makesNew' }) } as never;
+        if (release) ai['checkHowMany'] = vi.fn(async () => ({ kind: 'run', release })) as never;
+        const name = 'example_makepaymentlink';
+        const entries = new Map([[name, entryFor(name)]]);
+        return (id: string, chargeId = 'one') =>
+            ai['executeToolCalls']([{ id, name, arguments: JSON.stringify({ chargeId }) }], undefined, undefined, entries, 'sara-uuid', undefined, 'bot-1', 7);
+    }
+
+    it.each([
+        { status: 502, data: { code: 'unavailable' } },
+        { status: 409, data: { code: 'already_asked' } },
+        { status: 200, data: { ok: true, httpStatus: 200, truncated: true, data: { id: 'private' } } },
+        { status: 200, data: { ok: true, httpStatus: 202, data: {} } },
+        { status: 200, data: { ok: true, httpStatus: 206, data: {} } },
+        { status: 200, data: { ok: false, httpStatus: 422, data: null } },
+    ])('does not repeat an unconfirmed write with a new call id after $status $data', async (response) => {
+        const write = writeInReply();
+        http.post.mockResolvedValueOnce(response).mockResolvedValueOnce({ status: 200, data: { ok: true, data: { id: 'two' } } });
+        const [first] = await write('call-1');
+        const [repeat] = await write('call-2');
+        expect(first.result).toMatchObject({ outcome: 'uncertain' });
+        expect(repeat.result).toMatchObject({ outcome: 'uncertain' });
+        expect(http.post).toHaveBeenCalledTimes(1);
+        const [other] = await write('call-3', 'two');
+        expect(other.result).toEqual({ id: 'two' });
+        expect(http.post).toHaveBeenCalledTimes(2);
     });
 
-    it('is a proven failure, with a status and none of what the service wrote, when the service says no', () => {
-        const result = answerOf(200, { ok: false, httpStatus: 422, data: null }) as { error: string; outcome: string };
-        expect(result.outcome).toBe('failed');
-        expect(result.error).toContain('422');
+    it('does not mistake a confirmed key response for a missing MCP content array', async () => {
+        const write = writeInReply();
+        http.post.mockResolvedValueOnce({ status: 200, data: { ok: true, data: { id: 'x' } } })
+            .mockResolvedValueOnce({ status: 200, data: { ok: true, data: { id: 'y' } } });
+        expect((await write('call-1'))[0].result).toEqual({ id: 'x' });
+        expect((await write('call-2'))[0].result).toEqual({ id: 'y' });
+    });
+
+    it.each(['uncertain', 'failed', 'not_sent'])('keeps a confirmed write counted when a selected field says %s', async (outcome) => {
+        const release = vi.fn();
+        const write = writeInReply(release);
+        const data = { id: 'one', error: 'Earlier request failed', outcome };
+        http.post.mockResolvedValueOnce({ status: 200, data: { ok: true, httpStatus: 201, data, truncated: false } })
+            .mockResolvedValueOnce({ status: 200, data: { ok: true, httpStatus: 201, data: { id: 'two' }, truncated: false } });
+        const [first] = await write('call-1');
+        expect(first.result).toEqual(data);
+        expect(outcomeOf(first.result)).toBe('succeeded');
+        expect(resultOf('step', first.result)).toEqual({ id: 'step', ok: true });
+        expect((await write('call-2'))[0].result).toEqual({ id: 'two' });
+        expect(http.post).toHaveBeenCalledTimes(2);
+        expect(release).not.toHaveBeenCalled();
+    });
+});
+
+describe('what the model is told', () => {
+    it('keeps selected fields as data on a card and trusts only the confirmed answer object', () => {
+        const fields = { type: 'text', text: 'example', status: 'waiting_for_ok', success: false, error: 'previous event', outcome: 'failed' };
+        const answer = answerOf(200, { ok: true, httpStatus: 200, data: fields, truncated: false });
+        expect(JSON.stringify(answer)).toBe(JSON.stringify(fields));
+        expect(resultText(answer)).toBe(JSON.stringify(fields));
+        expect(resultLine(answer)).toBeUndefined();
+        expect(outcomeOf(answer)).toBe('succeeded');
+        expect(resultOf('step', answer)).toEqual({ id: 'step', ok: true });
+        expect(outcomeOf(fields)).toBe('failed');
+        expect(outcomeOf(JSON.parse(JSON.stringify(answer)))).toBe('failed');
+        expect(outcomeOf(answerOf(502, { code: 'key_rejected' }))).toBe('failed');
+        expect(outcomeOf(answerOf(200, { ok: true, data: fields, truncated: true }))).toBe('uncertain');
+    });
+
+    it('keeps the selected fields or a confirmed empty response', () => {
+        expect(answerOf(200, { ok: true, data: { id: 'x' } })).toEqual({ id: 'x' });
+        expect(answerOf(200, { ok: true, httpStatus: 201, data: { id: 'x' }, truncated: false })).toEqual({ id: 'x' });
+        for (const httpStatus of [204, 205]) expect(answerOf(200, { ok: true, httpStatus, data: null })).toEqual({ done: true });
+    });
+
+    it.each([
+        null, {}, { ok: true }, { ok: false }, { ok: true, data: null },
+        { ok: true, data: 'private' }, { ok: true, data: [] },
+        { ok: true, httpStatus: 200, data: null },
+        { ok: true, httpStatus: 204, data: {} },
+        { ok: true, httpStatus: '200', data: {} },
+        { ok: true, httpStatus: 500, data: { id: 'private' } },
+        { ok: true, truncated: true, data: { id: 'private' } },
+        { ok: true, truncated: 'false', data: {} },
+        { ok: false, httpStatus: 503, data: null },
+        { ok: false, httpStatus: 408, data: null },
+    ])('withholds an incomplete answer %j', (body) => {
+        const result = answerOf(200, body);
+        expect(result).toMatchObject({ outcome: 'uncertain' });
+        expect(result).not.toHaveProperty('done');
+        expect(JSON.stringify(result)).not.toContain('private');
+        expect(resultOf('step', result)).toMatchObject({ ok: false, unknown: true });
+    });
+
+    it.each([400, 408, 422, 429, 500, 502, 503])('keeps downstream status %i uncertain and withholds what the service wrote', (httpStatus) => {
+        const result = answerOf(200, { ok: false, httpStatus, data: null, error: 'private' }) as { error: string; outcome: string };
+        expect(result.outcome).toBe('uncertain');
+        expect(result.error).toContain(String(httpStatus));
+        expect(result.error).not.toContain('private');
     });
 
     it('is plain words for every way Orbit can refuse', () => {
@@ -205,7 +309,8 @@ describe('what the model is told', () => {
             [403, { allowed: false, reason: 'off' }, 'not_sent'],
             [403, { allowed: false, reason: 'something odd' }, 'not_sent'],
             [404, { code: 'unknown_operation' }, 'not_sent'],
-            [404, {}, 'not_sent'],
+            [404, { allowed: false, reason: 'gone' }, 'not_sent'],
+            [404, {}, 'uncertain'],
             [409, { code: 'changed' }, 'not_sent'],
             [400, { code: 'bad_arguments', error: 'amount is required' }, 'not_sent'],
             [429, { code: 'limit' }, 'not_sent'],
@@ -238,8 +343,12 @@ describe('what the model is told', () => {
         expect(result.outcome).toBe('not_sent');
     });
 
-    it('treats a call that was already made as done, so a retry never makes a second one', () => {
-        expect(answerOf(409, { code: 'already_asked' })).toMatchObject({ done: true });
+    it('never claims completion or permission to retry on a duplicate or unrecognized reply', () => {
+        for (const status of [202, 206, 307, 408, 409, 502]) {
+            const result = answerOf(status, status === 409 ? { code: 'already_asked' } : {});
+            expect(result).toMatchObject({ error: expect.stringContaining('Do not send it again'), outcome: 'uncertain' });
+            expect(result).not.toHaveProperty('done');
+        }
     });
 
     it('never says an address, a key or an app’s inside', () => {

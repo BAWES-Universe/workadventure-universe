@@ -10,7 +10,7 @@
  */
 import axios from 'axios';
 import type { McpToolDefinition, ToolServerEntry } from './MCPConnector';
-import { appNotUsedLine, type AppUseRefusal } from './AppUse';
+import { appNotUsedLine, orbitBase, type AppUseRefusal } from './AppUse';
 
 export interface KeyAppOperation {
     id: string;
@@ -55,11 +55,13 @@ export interface KeyService {
 /** The same list with the services Universe ships a setup for. */
 export async function loadKeyAppList(botId: string, adminApiUrl: string, serviceToken: string): Promise<{ apps: KeyApp[]; services: KeyService[] }> {
     const none = { apps: [], services: [] };
-    if (!adminApiUrl || !serviceToken) return none;
+    const base = orbitBase(adminApiUrl);
+    if (!base || !serviceToken) return none;
     try {
-        const response = await axios.get(`${adminApiUrl}/api/bots/${encodeURIComponent(botId)}/key-apps`, {
+        const response = await axios.get(`${base}/api/bots/${encodeURIComponent(botId)}/key-apps`, {
             headers: { Authorization: `Bearer ${serviceToken}`, 'Cache-Control': 'no-store' },
             timeout: TIMEOUT_MS,
+            maxRedirects: 0,
             validateStatus: (status) => status === 200 || status === 404,
         });
         return response.status === 200 ? { apps: parseKeyApps(response.data), services: parseServices(response.data) } : none;
@@ -166,7 +168,8 @@ export async function callKeyApp(
     /** How long the bot waits for the answer: its Patience, or the same default as for every other tool */
     timeoutMs: number
 ): Promise<unknown> {
-    if (!entry.keyApp || !where.adminApiUrl || !where.serviceToken) return { error: "That App can't be used right now. This was not done.", outcome: 'not_sent' };
+    const base = orbitBase(where.adminApiUrl);
+    if (!entry.keyApp || !base || !where.serviceToken) return { error: "That App can't be used right now. This was not done.", outcome: 'not_sent' };
     // Stopped before anything was sent: that is proof it did not run. Stopped after, it is not (see the catch below).
     if (abortSignal?.aborted) return { error: 'The turn was stopped before this was sent. This was not done.', outcome: 'not_sent' };
     const body = {
@@ -179,48 +182,76 @@ export async function callKeyApp(
     };
     let response;
     try {
-        response = await axios.post(`${where.adminApiUrl}/api/bots/${encodeURIComponent(use.botId)}/key-apps/${encodeURIComponent(entry.serverId)}/call`, body, {
+        response = await axios.post(`${base}/api/bots/${encodeURIComponent(use.botId)}/key-apps/${encodeURIComponent(entry.serverId)}/call`, body, {
             headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
             timeout: timeoutMs,
+            maxRedirects: 0,
             validateStatus: () => true,
             ...(abortSignal ? { signal: abortSignal } : {}),
         });
-    } catch (error) {
-        console.warn('[KeyApps] A key app could not be reached:', error instanceof Error ? error.message : error);
-        // The request may have reached Orbit and the service: there is no proof either way
-        return { error: "I couldn't tell whether that worked. Don't try it again without asking the person.", outcome: 'uncertain' };
+    } catch {
+        console.warn('[KeyApps] Could not confirm the App call');
+        return uncertain();
     }
-    return answerOf(response.status, response.data);
+    return response ? answerOf(response.status, response.data) : uncertain();
 }
 
 const REASONS: readonly AppUseRefusal[] = ['gone', 'off', 'not_owner', 'incomplete', 'paused'];
+
+function uncertain(status?: number) {
+    const detail = status ? `The service answered ${status}. ` : '';
+    return { error: `${detail}I couldn't tell whether that worked. Do not send it again. Ask the person to check first.`, outcome: 'uncertain' };
+}
+
+// A selected field can itself be named error, outcome, or status. Keep the proof
+// of success separate from the App's data and out of the model's JSON.
+const confirmedAnswers = new WeakSet<object>();
+
+function confirmedAnswer(fields: Record<string, unknown>) {
+    const answer = { ...fields };
+    confirmedAnswers.add(answer);
+    return answer;
+}
+
+export function isConfirmedKeyAppAnswer(value: unknown): boolean {
+    return isRecord(value) && confirmedAnswers.has(value);
+}
 
 /** What the model is told for Orbit's answer, in plain words. Exported for tests. */
 export function answerOf(status: number, data: unknown): unknown {
     const body = isRecord(data) ? data : {};
     if (status === 200) {
-        if (body.ok === true) return isRecord(body.data) ? { ...body.data, ...(body.truncated === true ? { note: 'The answer was too long to read in full.' } : {}) } : { done: true };
-        // The service said no: that is a proven "did not work", with its status and nothing it wrote
-        return { error: `The service did not do it (it answered ${typeof body.httpStatus === 'number' ? body.httpStatus : 'with an error'}). Say so in one plain line.`, outcome: 'failed' };
+        const code = body.httpStatus;
+        if (body.truncated !== undefined && body.truncated !== false) return uncertain();
+        if (body.ok === true) {
+            // Older Orbit versions sent a null value on malformed JSON too. Only a
+            // confirmed empty response can succeed without the selected fields.
+            if (code === 204 || code === 205) return body.data === null ? confirmedAnswer({ done: true }) : uncertain();
+            if (code !== undefined && (typeof code !== 'number' || !Number.isInteger(code) || code < 200 || code >= 300 || code === 202 || code === 206)) return uncertain();
+            return isRecord(body.data) ? confirmedAnswer(body.data) : uncertain();
+        }
+        // A downstream error can follow a completed action. Only Orbit's key_rejected
+        // response below confirms a rejection. Discard all fields sent with an error.
+        if (body.ok === false && typeof code === 'number' && Number.isInteger(code) && code >= 400 && code < 600) return uncertain(code);
+        return uncertain();
     }
-    if (status === 403) {
+    if (status === 403 && body.allowed === false) {
         const reason = typeof body.reason === 'string' && (REASONS as readonly string[]).includes(body.reason) ? (body.reason as AppUseRefusal) : 'gone';
         return { error: appNotUsedLine(reason), outcome: 'not_sent' };
     }
-    if (status === 404) {
+    if (status === 404 && (body.code === 'unknown_operation' || body.allowed === false)) {
         return { error: body.code === 'unknown_operation' ? 'That is not something this App can do. This was not done.' : appNotUsedLine('gone'), outcome: 'not_sent' };
     }
     if (status === 409) {
-        if (body.code === 'already_asked') return { done: true, note: 'This was already done a moment ago. Do not do it again.' };
+        // already_asked prevents another dispatch but says nothing about how the first one ended.
+        if (body.code !== 'changed') return uncertain();
         return { error: 'This App was changed since it was set up for you. This was not done. Tell the person to open Apps and check it.', outcome: 'not_sent' };
     }
-    if (status === 400) return { error: `${text(body.error, 300) || 'Those details did not fit.'} This was not done. Fix the details and try once more.`, outcome: 'not_sent' };
-    if (status === 429) return { error: 'Too many requests to Apps for now. This was not done. Tell the person to try again in a while.', outcome: 'not_sent' };
-    // Any server error is uncertain, not only 502: Orbit or a proxy in front of it can answer 500, 503 or 504 after the request was sent on
-    if (status >= 500 && status < 600) {
-        if (body.code === 'key_rejected') return { error: "The service did not accept the key, so it may have stopped working. This was not done. Tell the person to open Apps and tap Replace key.", outcome: 'failed' };
-        // Orbit may have sent it and lost the answer (a timeout): there is no proof either way, so it is never said to be undone
-        return { error: "I couldn't tell whether that worked. Don't try it again without asking the person.", outcome: 'uncertain' };
+    if (status === 400 && body.code === 'bad_arguments') return { error: `${text(body.error, 300) || 'Those details did not fit.'} This was not done. Fix the details and try once more.`, outcome: 'not_sent' };
+    if (status === 429 && body.code === 'limit') return { error: 'Too many requests to Apps for now. This was not done. Tell the person to try again in a while.', outcome: 'not_sent' };
+    if (status >= 500 && status < 600 && body.code === 'key_rejected' && (body.httpStatus === undefined || body.httpStatus === 401 || body.httpStatus === 403)) {
+        return { error: "The service did not accept the key, so it may have stopped working. This was not done. Tell the person to open Apps and tap Replace key.", outcome: 'failed' };
     }
-    return { error: "That App can't be used right now. This was not done.", outcome: 'not_sent' };
+    // Orbit or a proxy may have lost the response after the request was sent.
+    return uncertain();
 }

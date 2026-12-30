@@ -69,8 +69,9 @@ function brickService(policy: ServerPolicy, options: { memory?: unknown; approva
     const service = new AIService((options.memory ?? DM_MEMORY) as never, null!, '');
     const check = vi.fn(async (_bot: string, action: string) => ((options.allowed ?? (() => true))(action) ? { kind: 'allowed', allowed: true } : { kind: 'refused', allowed: false, line: `You can't ${action} here.` }));
     service['toolGate'] = new ToolGate({ read: async () => policy } as never, { check } as never, { canManageBotTools: async () => false });
-    const appUse = vi.fn(async () => ({ allowed: true }));
+    const appUse = vi.fn(async (_bot: string, serverId: string) => serverId === 'own1' ? { allowed: true, ownUse: true as const } : { allowed: true });
     service.useAppUse(appUse as never);
+    service.useAppSettle(async () => true);
     service['noteBrick']('b1', { isDefault: false, ownerId: 'o1' }, 'Sam');
     const propose = vi.fn(async () => ({ kind: 'waiting', result: { status: 'waiting_for_ok', message: 'A card was shown.' } }));
     const remembered = vi.fn(async () => false);

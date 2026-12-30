@@ -1,5 +1,5 @@
 /**
- * The check right before a Brick or bot uses an App that sits on a connection (game #2001, Orbit `POST
+ * The check right before a Brick or bot uses an App, including one set up directly on the bot (game #2001, Orbit `POST
  * /api/bots/:id/mcp-servers/:serverId/use`): a person's own App, one lent to a universe, or a universe's own App.
  *
  * It is asked on EVERY use, not once per chat, so an App taken back, a lend whose uses ran out or a switch turned off stops
@@ -34,6 +34,8 @@ export type AppUseRefusal =
 export interface AppUseAnswer {
     allowed: boolean;
     reason?: AppUseRefusal;
+    /** Orbit recorded this own connection before dispatch. Report its outcome under the same bot, server and call. */
+    ownUse?: true;
     /**
      * Someone else asking for a job its owner shared (#2006): which fields of the answer may be given back (null: the whole answer).
      * Set only on an allowed ask like that. The try is on Orbit's books, so what it came to is told back (see `settleAppUse`).
@@ -75,6 +77,8 @@ export function orbitHeadingOf(heading: ToolHeading | undefined): OrbitHeading |
 }
 
 export interface AppUseRequest {
+    /** Identifies one permission request in case its response never reaches the caller. */
+    attemptId?: string;
     /** Who is asking, as the bot server knows them (their WorkAdventure uuid). A guest has none. */
     requesterKey?: string;
     /** The Brick works for its owner on its own (a goal they set): no one else is asking. */
@@ -94,11 +98,36 @@ export type AppUseCheck = (botId: string, serverId: string, request: AppUseReque
 const REASONS: readonly AppUseRefusal[] = ['gone', 'off', 'not_owner', 'not_lent', 'limit_reached', 'incomplete', 'paused', 'not_shared', 'busy', 'already_asked'];
 const TIMEOUT_MS = 8_000;
 
+export function validAppUseId(value: unknown): value is string {
+    return typeof value === 'string' && value.length > 0 && value.length <= 200 && value.trim() === value
+        && value !== '.' && value !== '..' && !/\p{Cc}/u.test(value);
+}
+
+export function validAppAttemptId(value: unknown): value is string {
+    return typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+
+/**
+ * Deploy ADMIN_API_URL as the final HTTPS address, including on internal networks.
+ * App requests must not follow redirects with the bot service token.
+ */
+export function orbitBase(address: string): string | undefined {
+    if (!/^https:\/\//i.test(address)) return undefined;
+    try {
+        const url = new URL(address);
+        if (url.protocol !== 'https:' || url.username || url.password || /[?#]/.test(address)) return undefined;
+        return url.href.replace(/\/+$/, '');
+    } catch {
+        return undefined;
+    }
+}
+
 /** The body Orbit takes: only what it was given, so nothing is sent as "undefined". */
 export function useBody(request: AppUseRequest): Record<string, unknown> {
     const heading = orbitHeadingOf(request.heading);
     return {
         callId: request.callId,
+        ...(request.attemptId ? { attemptId: request.attemptId } : {}),
         ...(request.requesterKey ? { requesterKey: request.requesterKey } : {}),
         ...(request.forOwner === true ? { forOwner: true } : {}),
         ...(heading ? { heading } : {}),
@@ -135,37 +164,58 @@ function ownerNoteOf(value: unknown): OwnerNote | undefined {
 /** The question to Orbit, with BOT_SERVICE_TOKEN. A 404 is an answer (this bot has no such App: refused), a failure is `unavailable`. */
 export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceToken: string } | null): AppUseCheck {
     return async (botId, serverId, request) => {
+        if (![botId, serverId, request.callId].every(validAppUseId) || (request.attemptId !== undefined && !validAppAttemptId(request.attemptId))) {
+            return { allowed: false, reason: 'incomplete' };
+        }
         const where = side();
         if (!where || !where.serviceToken) return { allowed: false, reason: 'unavailable' };
         try {
+            const base = orbitBase(where.adminApiUrl);
+            if (!base) return { allowed: false, reason: 'unavailable' };
             const response = await axios.post(
-                `${where.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use`,
+                `${base}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use`,
                 useBody(request),
                 {
                     headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
                     timeout: TIMEOUT_MS,
+                    maxRedirects: 0,
                     validateStatus: (status) => (status >= 200 && status < 300) || status === 404,
                 }
             );
-            if (response.status === 404) return { allowed: false, reason: 'gone' };
+            if (response.status === 404) {
+                // Even a 404 must carry a clean refusal. Contradictory grant fields
+                // cannot authorize a call or justify deleting an outstanding intent.
+                if (response.data?.allowed !== false || response.data.reason !== 'gone') return { allowed: false, reason: 'unavailable' };
+            } else if (!(response.status >= 200 && response.status < 300)) return { allowed: false, reason: 'unavailable' };
             if (response.data?.allowed === true) {
                 const shared = sharedOf(response.data?.shared);
                 const note = ownerNoteOf(response.data?.ownerNote);
-                return { allowed: true, ...(shared ? { shared } : {}), ...(note ? { ownerNote: note } : {}) };
+                const ownUse = response.data.ownUse;
+                if (response.data.reason !== undefined || (ownUse !== undefined && (ownUse !== true || response.data.shared !== undefined || response.data.readyMade === true))) {
+                    return { allowed: false, reason: 'unavailable' };
+                }
+                return { allowed: true, ...(ownUse === true ? { ownUse: true as const } : {}), ...(shared ? { shared } : {}), ...(note ? { ownerNote: note } : {}) };
             }
             const reason = response.data?.reason;
+            // Silence, a malformed body or a contradictory answer cannot prove
+            // rejection. Orbit may already have recorded this attempt.
+            if (response.data?.allowed !== false || !REASONS.includes(reason)
+                || response.data.ownUse !== undefined || response.data.shared !== undefined || response.data.readyMade !== undefined
+                || response.data.paidBy !== undefined) {
+                return { allowed: false, reason: 'unavailable' };
+            }
             const resetsAt = typeof response.data?.resetsAt === 'string' ? response.data.resetsAt : undefined;
             const earlier = typeof response.data?.earlier === 'string' ? response.data.earlier : undefined;
             const note = ownerNoteOf(response.data?.ownerNote);
             return {
                 allowed: false,
-                reason: REASONS.includes(reason) ? reason : 'gone',
+                reason,
                 ...(resetsAt ? { resetsAt } : {}),
                 ...(earlier ? { earlier } : {}),
                 ...(note ? { ownerNote: note } : {}),
             };
-        } catch (error) {
-            console.warn('[AppUse] Orbit could not be asked about an App:', error instanceof Error ? error.message : error);
+        } catch {
+            console.warn('[AppUse] Orbit could not be asked about an App');
             return { allowed: false, reason: 'unavailable' };
         }
     };
@@ -244,33 +294,65 @@ export type SettleOutcome = 'done' | 'failed' | 'unknown';
  * counted and is never run again, so nothing is given back by guessing (#2006, check 31).
  */
 export function settleOutcomeOf(result: unknown): SettleOutcome {
-    const outcome = result && typeof result === 'object' && !Array.isArray(result) ? (result as { outcome?: unknown; error?: unknown }) : undefined;
-    if (!outcome || outcome.error === undefined) return 'done';
+    // The strict connector returns a content array for a matched success, including one with no content.
+    if (Array.isArray(result)) return 'done';
+    if (!result || typeof result !== 'object') return 'unknown';
+    const outcome = result as { outcome?: unknown; error?: unknown };
+    if (typeof outcome.error !== 'string') return 'unknown';
     if (outcome.outcome === 'not_sent' || outcome.outcome === 'failed') return 'failed';
     return 'unknown';
 }
 
-/** Where a shared try is settled: Orbit, with BOT_SERVICE_TOKEN. Never throws; false when Orbit could not be told (the try stays counted, which is the safe side). */
-export type AppUseSettle = (botId: string, serverId: string, callId: string, outcome: SettleOutcome) => Promise<boolean>;
+/** Own connections have a separate receipt. Only the connector's content array is a confirmed success. */
+export type OwnUseOutcome = 'ok' | 'failed' | 'unknown';
+
+export function ownUseOutcomeOf(result: unknown): OwnUseOutcome {
+    const outcome = settleOutcomeOf(result);
+    return outcome === 'done' ? 'ok' : outcome;
+}
+
+/** Keep the shared-job quota report distinct from a receipt for an own connection. */
+export type AppUseSettlement = SettleOutcome | { ownUse: true; outcome: OwnUseOutcome; attemptId?: string };
+export type AppUseSettle = ((botId: string, serverId: string, callId: string, settlement: AppUseSettlement) => Promise<boolean>) & {
+    /** Whether a new receipt can be kept for delivery if Orbit is unavailable. */
+    available?: () => boolean;
+    /** A direct call records authorization intent before Orbit, then possible dispatch before any App I/O. */
+    prepare?: (botId: string, serverId: string, callId: string, attemptId: string) => Promise<boolean>;
+    dispatch?: (botId: string, serverId: string, callId: string, attemptId: string) => Promise<boolean>;
+    /** Discard only an unconsumed intent after a verified refusal or a shared grant. */
+    cancel?: (botId: string, serverId: string, callId: string, attemptId: string) => Promise<void>;
+};
 
 export function settleWithOrbit(side: () => { adminApiUrl: string; serviceToken: string } | null): AppUseSettle {
-    return async (botId, serverId, callId, outcome) => {
+    return async (botId, serverId, callId, settlement) => {
+        if (![botId, serverId, callId].every(validAppUseId)) return false;
+        if (typeof settlement !== 'string' && settlement.attemptId !== undefined
+            && (settlement.outcome !== 'failed' || !validAppAttemptId(settlement.attemptId))) return false;
         const where = side();
         if (!where || !where.serviceToken) return false;
         try {
-            await axios.post(
-                `${where.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use/settle`,
-                { callId, outcome },
+            const base = orbitBase(where.adminApiUrl);
+            if (!base) return false;
+            const response = await axios.post(
+                `${base}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use/settle`,
+                typeof settlement === 'string' ? { callId, outcome: settlement } : {
+                    callId, ownUse: true, outcome: settlement.outcome, ...(settlement.attemptId ? { attemptId: settlement.attemptId } : {}),
+                },
                 {
                     headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
                     timeout: TIMEOUT_MS,
-                    // A try that already ended the other way (409) or is not found is settled: asking again changes nothing
+                    maxRedirects: 0,
                     validateStatus: (status) => (status >= 200 && status < 300) || status === 404 || status === 409,
                 }
             );
-            return true;
-        } catch (error) {
-            console.warn('[AppUse] Orbit could not be told what a shared try came to:', error instanceof Error ? error.message : error);
+            // Older shared jobs consider a missing or already settled try final. An own receipt
+            // stays queued until Orbit acknowledges its result or reports its specific conflict.
+            const ok = response.status >= 200 && response.status < 300;
+            if (typeof settlement === 'string') return ok || response.status === 404 || response.status === 409;
+            return (ok && response.data?.status === settlement.outcome)
+                || (response.status === 409 && response.data?.error === 'No matching open call');
+        } catch {
+            console.warn('[AppUse] Orbit could not be told how the App call ended');
             return false;
         }
     };

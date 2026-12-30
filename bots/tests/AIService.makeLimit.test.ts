@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AIService } from '../ai/AIService';
 import { MCPConnector } from '../mcp/MCPConnector';
 import { MakeCounts } from '../mcp/ToolQuantity';
+import { allowOwnApps } from './helpers/openToolGate';
 
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
 
@@ -24,6 +25,7 @@ const WAITING = { kind: 'waiting', result: { status: 'waiting_for_ok', message: 
 
 function setup(options: { limit?: number | null; verdict?: unknown; mem?: unknown } = {}) {
     const service = new AIService((options.mem ?? memory) as never, null!, '');
+    allowOwnApps(service);
     service['toolGate'] = { decide: async () => options.verdict ?? RUN, offers: async () => true } as never;
     const counts = new MakeCounts();
     const propose = vi.fn(async () => WAITING);
@@ -99,6 +101,19 @@ describe('making new things', () => {
         const { service, counts } = setup();
         execute.mockResolvedValueOnce({ error: 'No answer came back.' } as never);
         await call(service, 'make_images', { prompt: 'a', n: 5 });
+        expect(counts.soFar('uuid-sara')).toBe(5);
+    });
+
+    it('checks a repeated owner write before counting makes or asking for approval again', async () => {
+        const chat = memory.getMemory();
+        const { service, counts, propose } = setup({ mem: { getMemory: () => chat } });
+        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue({ error: 'No answer', outcome: 'uncertain' } as never);
+        const write = (id: string) => ({ id, name: 'make_images', arguments: JSON.stringify({ prompt: 'a', n: 5 }) });
+        const run = (...ids: string[]) => service['executeToolCalls'](ids.map(write), undefined, undefined, SERVERS as never, undefined, undefined, 'b1', 7);
+        const results = [...await run('a', 'b'), ...await run('c')];
+        expect(results.map(({ result }) => result.outcome)).toEqual(['uncertain', 'uncertain', 'uncertain']);
+        expect(execute).toHaveBeenCalledTimes(1);
+        expect(propose).not.toHaveBeenCalled();
         expect(counts.soFar('uuid-sara')).toBe(5);
     });
 
