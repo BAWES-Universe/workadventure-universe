@@ -11,13 +11,14 @@ import { ASK_IN_PRIVATE } from './PrivateAnswers';
 import { fileNote, type FileKind, type FileStore } from '../services/ChatFiles';
 import { isArtifactId } from './ArtifactReferences';
 import type { BotLimits } from './types';
+import { SPREADSHEET_TOOL_NAMES, formatSpreadsheetResult, isSpreadsheetTool, runSpreadsheetTool, spreadsheetToolDefinitions, type SheetToolContext } from './SpreadsheetTools';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, REVIEW_TOOL_NAMES, START_REVIEW_TOOL, formatReviewResult, isReviewTool, reviewToolDefinitions, runReviewTool, type ReviewToolContext } from './FileReviewTools';
 
 export const FIND_FILES_TOOL = 'find_files';
 export const OPEN_FILE_TOOL = 'open_file';
 export const SEND_AGAIN_TOOL = 'send_again';
 
-export const FILE_TOOL_NAMES: readonly string[] = [FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, ...REVIEW_TOOL_NAMES];
+export const FILE_TOOL_NAMES: readonly string[] = [FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, ...REVIEW_TOOL_NAMES, ...SPREADSHEET_TOOL_NAMES];
 
 export function isFileTool(name: string): boolean {
     return FILE_TOOL_NAMES.includes(name);
@@ -28,10 +29,17 @@ const FIND_TYPES: readonly string[] = [...FILE_KINDS, 'artifact'];
 const SHORT_ID = /^f[1-9][0-9]{0,9}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
-export function fileToolDefinitions(options: { artifacts: boolean; /** The person's own direct chat: long reviews of one file (step 8). */ reviews?: boolean }): Array<{ type: 'function'; function: { name: string; description: string; parameters: object } }> {
+export function fileToolDefinitions(options: {
+    artifacts: boolean;
+    /** The person's own direct chat: long reviews of one file (step 8). */
+    reviews?: boolean;
+    /** A new file can be sent here, so spreadsheets can be copied and changed (#2200). */
+    spreadsheets?: boolean;
+}): Array<{ type: 'function'; function: { name: string; description: string; parameters: object } }> {
     const types = options.artifacts ? FIND_TYPES : FILE_KINDS;
     return [
         ...(options.reviews ? reviewToolDefinitions() : []),
+        ...(options.spreadsheets ? spreadsheetToolDefinitions() : []),
         {
             type: 'function',
             function: {
@@ -122,6 +130,8 @@ export interface FileToolContext {
     send: (file: BotFileView, url: string) => Promise<string | null>;
     /** Put an artifact's card in this chat again (#1815), as the tool's result. Left out when artifacts are off here. */
     sendArtifact?: (id: string) => Promise<Record<string, unknown>>;
+    /** Copying, splitting and changing spreadsheets (#2200). Left out when no new file can be sent here. */
+    sheets?: SheetToolContext;
 }
 
 function argString(value: unknown): string {
@@ -170,6 +180,7 @@ function whenOf(iso: string): string {
 /** Runs one file tool for one person in one chat. Never throws: a failure comes back as `{ error }` for the model. */
 export async function runFileTool(name: string, args: Record<string, unknown>, context: FileToolContext): Promise<Record<string, unknown>> {
     try {
+        if (isSpreadsheetTool(name)) return await runSpreadsheetTool(name, args, context);
         switch (name) {
             case FIND_FILES_TOOL:
                 return await findFiles(args, context);
@@ -303,6 +314,7 @@ function whoLine(file: { source: string }): string {
 
 /** The line a tool result becomes in the model's next round. */
 export function formatFileResult(name: string, result: Record<string, unknown>): string {
+    if (isSpreadsheetTool(name)) return formatSpreadsheetResult(name, result);
     if (typeof result.error === 'string') return `${name}: ${result.error}`;
     switch (name) {
         case FIND_FILES_TOOL: {

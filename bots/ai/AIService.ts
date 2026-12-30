@@ -153,6 +153,7 @@ import {
 import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
+import { COPY_SPREADSHEET_TOOL, EDIT_SPREADSHEET_TOOL, SPREADSHEET_CUT_OFF_MESSAGE, isSpreadsheetTool, queueSheetPart, sheetContextFor, waitingSheetParts, type SheetToolContext } from './SpreadsheetTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
@@ -315,9 +316,16 @@ const ARTIFACT_NOT_PLACED = 'The conversation ended before the card could be pla
 const unshownCards = new WeakMap<object, ArtifactCard>();
 const SOMEONE_CAME = "Someone else just joined, so it wasn't sent. Say so in one short line; they can ask again.";
 /** The one line everyone reads instead of a reply built from files or pages when someone walked up while it was made (#1993). */
+const CHAT_FILES_FULL = 'There are already as many files waiting to go with this reply as it can carry. Send it in the next one.';
 const SOMEONE_CAME_READING = "Someone else just joined, so I'm not going to say what I found in your files here. Ask me again and I'll answer for everyone who is here now.";
-/** The tools that read what only the people who were here for it may be told (find, open, read, list). */
-const readsForTheGroup = (name: string): boolean => name === FIND_FILES_TOOL || name === OPEN_FILE_TOOL || name === READ_ARTIFACT_TOOL || name === LIST_ARTIFACTS_TOOL;
+/** The tools that read what only the people who were here for it may be told (find, open, read, list, and a spreadsheet's names and cells). */
+/**
+ * A tool whose answer is the one person's own file material: in a direct message the words written from it go only while the chat is
+ * still the two of theirs.
+ */
+export const readsForThePerson = (name: string): boolean =>
+    name === START_REVIEW_TOOL || name === KEEP_NOTE_TOOL || name === FINISH_REVIEW_TOOL || name === READ_REVIEW_TOOL || isSpreadsheetTool(name);
+export const readsForTheGroup = (name: string): boolean => name === FIND_FILES_TOOL || name === OPEN_FILE_TOOL || name === READ_ARTIFACT_TOOL || name === LIST_ARTIFACTS_TOOL || isSpreadsheetTool(name);
 /**
  * The tool names an analytics event may carry (#1841): only the bot's own tools, which are named here and reviewed. The name of a tool
  * from an App or another tool server is the server's to choose, and a name the model made up is the model's: a name that is a valid
@@ -2696,8 +2704,9 @@ export class AIService {
                                 readForTheGroup = true;
                                 if (turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
                             }
-                            // A review's notes were read into this turn (the person's own file material): the bridge checks right before the words go that nobody joined
-                            if (channel === 'dm' && toolResults.some((tr) => tr.name === START_REVIEW_TOOL || tr.name === KEEP_NOTE_TOOL || tr.name === FINISH_REVIEW_TOOL || tr.name === READ_REVIEW_TOOL)) {
+                            // A review's notes were read into this turn, or a spreadsheet of theirs was (the person's own file material): the bridge checks right before
+                            // the words go that nobody joined
+                            if (channel === 'dm' && toolResults.some((tr) => readsForThePerson(tr.name))) {
                                 yield { content: '', done: false, usedReviewNotes: true };
                             }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');
@@ -4239,7 +4248,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         if (artifactsEnabled() && (botClient || channel === 'dm') && adminApiService?.isConfigured?.()) {
             tools.push(...artifactToolDefinitions({ ...(files ? { findWith: FIND_FILES_TOOL } : {}), fileWith: this.makeFileOn() }));
         }
-        if (files) tools.push(...fileToolDefinitions({ artifacts: artifactsEnabled(), reviews: channel === 'dm' && !botClient }));
+        if (files) tools.push(...fileToolDefinitions({ artifacts: artifactsEnabled(), reviews: channel === 'dm' && !botClient, spreadsheets: this.makeFileOn() }));
         // Tool: make a real .md, .csv or .xlsx file from text or rows and send it as the chat's file card. Needs the uploader, and a chat to send it in.
         if ((botClient || channel === 'dm') && this.makeFileOn()) tools.push(makeFileToolDefinition());
 
@@ -5343,13 +5352,13 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
     private async sendMadeFile(
         file: BuiltFile,
         url: string,
-        where: { botClient?: BotClient; spaceName?: string; botId: string; playerId: number; only?: number; mayGo?: () => boolean },
+        where: { botClient?: BotClient; spaceName?: string; botId: string; playerId: number; only?: number; mayGo?: () => boolean; madeWith?: string; queue?: (item: PendingMedia) => void },
         memory: BotPlayerMemory | undefined
     ): Promise<string | null> {
         const { botClient, spaceName, playerId, only, mayGo } = where;
         const notSent = "It couldn't be sent right now. Say so in one plain sentence and offer to try again in a moment.";
         // How it was made, kept with the file on the person's list
-        this.madeMedia.set(url, { with: MAKE_FILE_TOOL, prompt: null });
+        this.madeMedia.set(url, { with: where.madeWith ?? MAKE_FILE_TOOL, prompt: null });
         while (this.madeMedia.size > MAX_MADE_MEDIA) this.madeMedia.delete(this.madeMedia.keys().next().value!);
         if (botClient) {
             if (!spaceName || !botClient.isInSpace(spaceName)) return 'The conversation ended before it could be sent. Say so; do not claim it was sent.';
@@ -5366,8 +5375,8 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         }
         if (!memory) return notSent;
         const pending = (memory.pendingMedia ??= []);
-        if (pending.length >= (memory.maxPendingMedia || 5)) return 'There are already as many files waiting to go with this reply as it can carry. Send it in the next one.';
-        pending.push({
+        if (pending.length + waitingSheetParts(memory) >= (memory.maxPendingMedia || 5)) return CHAT_FILES_FULL;
+        const item: PendingMedia = {
             url,
             originalUrl: url,
             mediaType: 'file',
@@ -5377,7 +5386,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             retryCount: 0,
             name: file.name,
             ...(only !== undefined ? { audience: only } : {}),
-        });
+        };
+        if (where.queue) where.queue(item);
+        else pending.push(item);
         return null;
     }
 
@@ -5410,7 +5421,9 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const who = this.chatCallFor(botId, playerId, botClient, spaceName);
         if (!who) return { error: "Earlier files can't be looked up in this chat." };
         const limits = this.limitsFor(botId);
+        const sheets = isSpreadsheetTool(name) && this.makeFileOn() ? this.sheetContext({ botClient, spaceName, botId, playerId, abortSignal, present }) : undefined;
         return runFileTool(name, args, {
+            ...(sheets ? { sheets } : {}),
             admin,
             // With other people reading, Orbit answers with only the files all of them were there for (#1993)
             call: { botId, ...who, ...reachFor(present) },
@@ -5436,6 +5449,39 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
             ...(artifactsEnabled() ? { sendArtifact: (id: string) => this.sendArtifactCardAgain(id, { botClient, admin, spaceName, botId, playerId, present }) } : {}),
             // A review that did not finish shows the person a card: what is left, and "Continue review" or "Report so far" (their pick comes back as their next message)
             ...(where.channel === 'dm' && !botClient ? { askNotFinished: (question: string, choices: Array<{ label: string; line?: string }>) => this.askPerson(botId, { question, choices, before: 'review the files' }, playerId, botClient, spaceName, true, true) } : {}),
+        });
+    }
+
+    /**
+     * What copying, splitting and changing a spreadsheet needs of this turn (#2200): a new file goes the way make_file's does, in a
+     * bubble at once, in a direct message with the reply (where it waits apart, so that it is checked again as it goes).
+     */
+    private sheetContext(where: { botClient?: BotClient; spaceName?: string; botId: string; playerId: number; abortSignal?: AbortSignal; present?: readonly string[] }): SheetToolContext | undefined {
+        const { botClient, spaceName, botId, playerId, abortSignal, present } = where;
+        if (botClient && !spaceName) return undefined;
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        const only = present === undefined ? playerId : undefined;
+        return sheetContextFor({
+            memory,
+            owner: `${botId}:${playerId}`,
+            signal: abortSignal,
+            forOne: present === undefined,
+            audienceChanged: () => this.someoneCameSince(botClient, spaceName, playerId, present),
+            upload: async (file) => (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null,
+            send: async (file, url, madeWith, sheetPart) => {
+                const refused = await this.sendMadeFile(file, url, {
+                    botClient,
+                    spaceName,
+                    botId,
+                    playerId,
+                    only,
+                    madeWith,
+                    ...(present ? { mayGo: () => !this.someoneCameSince(botClient, spaceName, playerId, present) } : {}),
+                    ...(botClient ? {} : { queue: (item) => queueSheetPart(memory!, { ...item, sheetPart }) }),
+                }, memory);
+                if (refused === CHAT_FILES_FULL) return { full: true };
+                return refused ? { refused } : { state: botClient ? 'sent' : 'queued' };
+            },
         });
     }
 
@@ -6123,6 +6169,20 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         // A reply cut off at its length cap can end inside the list of files, and the cut arguments are mended before they are read: a review of a list that may be cut short is never started
                         if (replyCutOff) {
                             result = { error: 'That request was cut off before it was complete, so no review was started. Say so in one plain sentence and, if they still want it, ask for it again with fewer files in one go.' };
+                            break;
+                        }
+                        result = await this.runFileToolCall(
+                            toolCall.name,
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { botClient, adminApiService, spaceName, botId, playerId, abortSignal, source, present, vision, channel }
+                        );
+                        break;
+
+                    case COPY_SPREADSHEET_TOOL:
+                    case EDIT_SPREADSHEET_TOOL:
+                        // A list of tabs or cells that may be cut short is never acted on
+                        if (replyCutOff) {
+                            result = { error: SPREADSHEET_CUT_OFF_MESSAGE };
                             break;
                         }
                         result = await this.runFileToolCall(
