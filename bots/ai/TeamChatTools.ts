@@ -18,7 +18,7 @@ export interface TeamChatPort {
 }
 
 export const TEAM_CHAT_NOTE =
-    "This Brick also has a team chat that everyone in it reads. This chat is private to the person: nothing said here reaches the team by itself, and you never say in this chat that you told the team anything. Use read_team_chat when they ask about what the team said or shared. When they want words to go to the team, call share_with_team with exactly those words: they see them on a card and only their tap sends them.";
+    "This Brick also has a team chat that the whole team reads. This chat is private to the person: nothing said here reaches the team by itself, and you never say in this chat that you told the team anything. Use read_team_chat when they ask about what the team said or shared. When they want words to go to the team, call share_with_team with exactly those words: they see them on a card and only their tap sends them.";
 
 export function teamChatToolDefinitions() {
     return [

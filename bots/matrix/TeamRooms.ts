@@ -77,7 +77,7 @@ const NOT_A_TEAM_MS = 60 * 1000;
 const NOT_A_TEAM_MAX = 1000;
 /** How often every team chat is matched to its Brick again: what ends a place in a Brick can happen anywhere in Orbit. */
 export const TEAM_SWEEP_MS = 60 * 1000;
-export const LEFT_BRICK_REASON = 'No longer in this Brick';
+export const LEFT_BRICK_REASON = 'Can no longer use this Brick';
 
 /**
  * The room a team chat is made as: invite only, nobody but the Brick can invite, remove or rename, and new teammates see

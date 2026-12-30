@@ -132,7 +132,7 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
         return { doing: name ? `Making ${name}` : 'Making a Brick', done: name ? `Made ${name}` : 'Made a Brick', detail: asDetail(shown(args.line)), group: `make_brick:${name ?? ''}`, kind: 'write' };
     },
     // Who is in a shared Brick. Asking to change it is no step: its card says it
-    [TEAM_READ_TOOL]: () => ({ doing: 'Looking at who is in it', done: 'Looked at who is in it', group: 'shared_brick_people', kind: 'read' }),
+    [TEAM_READ_TOOL]: () => ({ doing: 'Looking at who can use it', done: 'Looked at who can use it', group: 'shared_brick_people', kind: 'read' }),
     // A note to the Universe team (mock "Brick reports inbox"): "Sent to the Universe team", with its title under it
     [REPORT_TOOL]: () => ({ doing: 'Sending to the Universe team', done: 'Sent to the Universe team', group: 'send_to_universe_team', kind: 'write' }),
     // Forgetting something about the person (game #2003): "Forgot", with their own words under it
