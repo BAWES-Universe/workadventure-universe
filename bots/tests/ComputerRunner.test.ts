@@ -3923,6 +3923,22 @@ describe('the Brick answers a job’s plain question itself before the person is
         expect(handovers(seen)).toHaveLength(1);
     });
 
+    it('goes straight to the person when the handover did not say `answer` itself, or asked nothing', async () => {
+        for (const words of [
+            'Ready. [[handover details]]',
+            'Ready. [[handover details | Your passport number]]',
+            'Which one? [[handover]]',
+            'Which one? [[handover whatever | a | b]]',
+            '[[handover answer]]',
+        ]) {
+            const { orbit, seen } = fakeOrbit([done(words), done('[[done]]')]);
+            const answerer = vi.fn(async () => ({ kind: 'answer' as const, text: 'yes' }));
+            await answererRun(orbit, answerer);
+            expect(answerer, words).not.toHaveBeenCalled();
+            expect(handovers(seen), words).toEqual([{ action: 'handover', waitingFor: 'answer', responseId: 'r' }]);
+        }
+    });
+
     it('is never asked for details, a sign-in, a file, a payment or a submit: those are the person’s', async () => {
         for (const line of ['[[handover details | Your passport number | visa.example.com]]', '[[handover signin]]', '[[handover upload]]', '[[handover pay]]', '[[handover submit]]']) {
             const { orbit, seen } = fakeOrbit([done(line), done('[[done]]')]);

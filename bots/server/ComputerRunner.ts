@@ -180,13 +180,16 @@ export const RUNNER_GUARDS = {
 export type Ending =
     | { kind: 'done' }
     | { kind: 'failed' }
-    | { kind: 'handover'; waitingFor: 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer'; what: string | null; where: string | null }
+    | { kind: 'handover'; waitingFor: 'details' | 'signin' | 'upload' | 'pay' | 'submit' | 'answer'; what: string | null; where: string | null; plain?: true }
     | { kind: 'none' };
 
 const KINDS = ['details', 'signin', 'upload', 'pay', 'submit', 'answer'] as const;
 const clean = (value: string | undefined) => (value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 150);
 
-/** How the agent said its turn ended: the LAST marker in its words counts. `[[done]]`, `[[failed]]` or `[[handover kind | what | where]]`. */
+/**
+ * How the agent said its turn ended: the LAST marker in its words counts. `[[done]]`, `[[failed]]` or `[[handover kind | what | where]]`. A kind that is
+ * missing, unknown or incomplete waits as `answer` too, but only a handover that said `answer` itself is `plain`.
+ */
 export function endingOf(words: string): Ending {
     let last: Ending = { kind: 'none' };
     const pattern = /\[\[\s*(done|failed|handover)\s*([^\]]*)\]\]/gi;
@@ -202,7 +205,7 @@ export function endingOf(words: string): Ending {
             const where = clean(parts[2]) || null;
             // "details" is only ever asked with what and where named, so the person's one tap fills in exactly that; otherwise it is a question
             if (kind === 'details' && (!what || !where)) last = { kind: 'handover', waitingFor: 'answer', what: null, where: null };
-            else last = { kind: 'handover', waitingFor: kind ?? 'answer', what: kind === 'details' ? what : null, where: kind === 'details' ? where : null };
+            else last = { kind: 'handover', waitingFor: kind ?? 'answer', what: kind === 'details' ? what : null, where: kind === 'details' ? where : null, ...(kind === 'answer' ? { plain: true as const } : {}) };
         }
     }
     return last;
@@ -2049,18 +2052,18 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 return;
             }
             if (ending.kind === 'handover') {
-                // A plain question may be answered by the Brick itself (one try, on the owner's AI budget): only `answer`, never what is the person's own to do, never a turn that was
-                // told to ask the person, and never twice with no other stop between. Anything but an answer in words leaves the wait exactly as it was
-                const brickMayTry = ending.waitingFor === 'answer' && !personAsked && !brickAnswered;
+                // A plain question may be answered by the Brick itself (one try, on the owner's AI budget): only a handover that said `answer` and asked something in words, never what is
+                // the person's own to do, never a turn that was told to ask the person, and never twice with no other stop between. Anything but an answer in words leaves the wait as it was
+                const question = ending.plain && !personAsked && !brickAnswered ? questionOf(result.words) : '';
                 brickAnswered = false;
                 personAsked = false;
-                if (brickMayTry && deps.answerer) {
+                if (question && deps.answerer) {
                     const stillMine = async (): Promise<boolean> => {
                         if (signal.aborted || superseded.has(run)) return false;
                         const now_ = await orbit.job(job.botId, job.jobId).catch(() => null);
                         return !!now_ && now_.status === 'running' && now_.control === 'brick' && !now_.finishPending && (generation === undefined || now_.generation === generation);
                     };
-                    const reply = await deps.answerer({ jobId: job.jobId, botId: job.botId, title: job.title, brief: job.brief }, questionOf(result.words), stillMine).catch((): JobAnswer => ({ kind: 'person' }));
+                    const reply = await deps.answerer({ jobId: job.jobId, botId: job.botId, title: job.title, brief: job.brief }, question, stillMine).catch((): JobAnswer => ({ kind: 'person' }));
                     if (signal.aborted) return;
                     if (reply.kind === 'answer' && (await stillMine())) {
                         brickAnswered = true;
