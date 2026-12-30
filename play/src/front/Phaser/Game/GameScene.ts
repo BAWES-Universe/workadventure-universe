@@ -50,6 +50,7 @@ import { lazyLoadPlayerCompanionTexture } from "../Companion/CompanionTexturesLo
 import { iframeListener } from "../../Api/IframeListener";
 import { coWebsiteManager, coWebsites } from "../../Stores/CoWebsiteStore";
 import { dismissClosedItems } from "../../Stores/ClosedItemsStore";
+import { leaveYourPlace, showYourPlace } from "../../Stores/YourPlaceStore";
 import {
     ADMIN_URL,
     DEBUG_MODE,
@@ -1388,6 +1389,7 @@ export class GameScene extends DirtyScene {
 
     /** `reconnecting`: the same room is entered again, so what the person opened in the window stays open. */
     public cleanupClosingScene(reconnecting = false): void {
+        leaveYourPlace();
         this.unsubscribeChatBlockSync?.();
         this.unsubscribeChatBlockSync = undefined;
         this.unsubscribeOnACall?.();
@@ -2210,6 +2212,7 @@ export class GameScene extends DirtyScene {
                     return;
                 }
                 this.connection = onConnect.connection;
+                showYourPlace(this.roomUrl, this.connection.getAllTags() ?? []);
                 // How many people are inside each room with "Max people" (#1621): listened to from the start, so no
                 // count is missed before the areas are drawn.
                 this.areaLiveState?.destroy();

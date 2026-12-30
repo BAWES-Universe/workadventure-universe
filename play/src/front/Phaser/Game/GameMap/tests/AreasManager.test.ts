@@ -6,6 +6,7 @@ const accessibleAreaIds = new Set<string>();
 const labels: { text: string; destroyed: boolean }[] = [];
 
 vi.mock("@workadventure/map-editor", () => ({
+    doorOf: () => undefined,
     AreaPermissions: class {
         isUserHasAreaAccess(areaId: string): boolean {
             return accessibleAreaIds.has(areaId);

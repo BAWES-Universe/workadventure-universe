@@ -30,6 +30,8 @@ export interface FrontConfigurationInterface {
     FALLBACK_LOCALE: string | undefined;
     OPID_WOKA_NAME_POLICY: OpidWokaNamePolicy | undefined;
     ENABLE_REPORT_ISSUES_MENU: boolean | undefined;
+    /** Where everyone lands: the Doors tool offers it as "Headquarters". */
+    START_ROOM_URL?: string;
     REPORT_ISSUES_URL: string | undefined;
     SENTRY_DSN_FRONT: string | undefined;
     SENTRY_DSN_PUSHER: string | undefined;

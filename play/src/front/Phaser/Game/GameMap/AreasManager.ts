@@ -12,6 +12,9 @@ import { get } from "svelte/store";
 import type { AreaBlockReason } from "../../Entity/Area";
 import { Area } from "../../Entity/Area";
 import { AreaStatusLabel } from "../../Components/AreaStatusLabel";
+import { DoorView } from "../Doors/DoorView";
+import { doorOf } from "../Doors/doorStyles";
+import { doorsChanged } from "../../../Stores/DoorStore";
 import type { GameScene } from "../GameScene";
 import { mapEditorActivatedForThematics } from "../../../Stores/MenuStore";
 import { lockableRoomStore } from "../../../Stores/LockableRoomStore";
@@ -51,6 +54,8 @@ export class AreasManager {
     private areas: Area[] = [];
     private areaPermissions: AreaPermissions;
     private readonly statusLabels = new Map<string, AreaStatusLabel>();
+    /** Areas drawn as doors. */
+    private readonly doors = new Map<string, DoorView>();
     /**
      * Full rooms the player has just walked out of. The server still counts them inside until it hears they left, so
      * the room is not closed behind them before the new count arrives.
@@ -86,6 +91,7 @@ export class AreasManager {
         );
         this.areas.push(area);
         this.refreshAreaState(areaData.id);
+        this.refreshDoor(areaData.id);
         this.updateMapEditorOptionForSpecificAreas();
     }
 
@@ -101,6 +107,7 @@ export class AreasManager {
             this.areaPermissions.isUserHasAreaAccess(updatedArea.id) ? undefined : "noAccess"
         );
         this.refreshAreaState(updatedArea.id);
+        this.refreshDoor(updatedArea.id);
         this.refreshLockableRoom();
         this.updateMapEditorOptionForSpecificAreas();
     }
@@ -115,6 +122,9 @@ export class AreasManager {
         this.areas = this.areas.filter((area) => area.areaData.id !== deletedAreaId);
         this.statusLabels.get(deletedAreaId)?.destroy();
         this.statusLabels.delete(deletedAreaId);
+        this.doors.get(deletedAreaId)?.destroy();
+        this.doors.delete(deletedAreaId);
+        doorsChanged();
         this.justLeft.delete(deletedAreaId);
         this.refreshLockableRoom();
         this.updateMapEditorOptionForSpecificAreas();
@@ -135,6 +145,10 @@ export class AreasManager {
             label.destroy();
         }
         this.statusLabels.clear();
+        for (const door of this.doors.values()) {
+            door.destroy();
+        }
+        this.doors.clear();
         lockableRoomStore.set(undefined);
     }
 
@@ -414,8 +428,59 @@ export class AreasManager {
                 )
             );
             this.refreshAreaState(areaData.id);
+            this.refreshDoor(areaData.id);
         });
         this.updateMapEditorOptionForSpecificAreas();
+    }
+
+    /** Draws, moves or takes down the door an area stands for. */
+    private refreshDoor(areaId: string): void {
+        doorsChanged();
+        const areaData = this.gameMapAreas.getArea(areaId);
+        const exit = areaData && doorOf(areaData);
+        const view = this.doors.get(areaId);
+        if (areaData === undefined || exit === undefined) {
+            view?.destroy();
+            this.doors.delete(areaId);
+            return;
+        }
+        if (view) {
+            view.update(areaData, exit.door);
+        } else {
+            this.doors.set(areaId, new DoorView(this.scene, areaData, exit.door));
+        }
+    }
+
+    /** The box of a door's picture on the map. */
+    /** Plays a door opening, when the area is drawn as one. */
+    public openDoor(areaId: string): Promise<void> {
+        return this.doors.get(areaId)?.open() ?? Promise.resolve();
+    }
+
+    public getDoorBox(areaId: string): { x: number; y: number; width: number; height: number } | undefined {
+        return this.doors.get(areaId)?.box();
+    }
+
+    /** Shows a door where it is being dragged to, before the move is saved. Without a move, puts it back. */
+    public dragDoor(areaId: string, dx = 0, dy = 0): void {
+        const areaData = this.gameMapAreas.getArea(areaId);
+        const exit = areaData && doorOf(areaData);
+        if (areaData && exit) {
+            this.doors.get(areaId)?.update({ ...areaData, x: areaData.x + dx, y: areaData.y + dy }, exit.door);
+        }
+    }
+
+    /** The door whose picture is at this point of the map, the one in front when two overlap. */
+    public getDoorAt(x: number, y: number): string | undefined {
+        let found: { id: string; base: number } | undefined;
+        for (const [id, view] of this.doors) {
+            const areaData = this.gameMapAreas.getArea(id);
+            const base = areaData ? areaData.y + areaData.height : 0;
+            if (view.contains(x, y) && (!found || base > found.base)) {
+                found = { id, base };
+            }
+        }
+        return found?.id;
     }
 
     private updateMapEditorOptionForSpecificAreas() {

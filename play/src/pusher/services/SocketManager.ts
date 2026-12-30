@@ -13,6 +13,7 @@ import type {
     ChatMembersQuery,
     ChatPersonAnswer,
     ChatPersonQuery,
+    DoorBackQuery,
     EmoteEventMessage,
     ErrorApiData,
     ErrorMessage,
@@ -89,6 +90,7 @@ import { gaugeManager } from "./GaugeManager";
 import { apiClientRepository } from "./ApiClientRepository";
 import { getPeopleInRooms } from "./PeopleInRooms";
 import { adminService } from "./AdminService";
+import { askDoorBack } from "./DoorBack";
 import { chatIdVerifier, verifyChatId, withoutChatIdUpdate, withoutUncheckedChatId } from "./ChatIdVerifier";
 import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
@@ -1469,6 +1471,17 @@ export class SocketManager implements ZoneEventListener {
                 Sentry.captureException(e);
                 console.warn("SocketManager => handleRoomsFromSameWorldQuery => error while sending error message", e);
             }
+        }
+    }
+
+    async handleDoorBackQuery(client: Socket, query: DoorBackQuery): Promise<AnswerMessage["answer"]> {
+        const socketData = client.getUserData();
+        try {
+            return { $case: "doorBackAnswer", doorBackAnswer: await askDoorBack(socketData, query) };
+        } catch (e) {
+            console.warn("SocketManager => handleDoorBackQuery => could not reach the other room", e);
+            Sentry.captureException(e);
+            return { $case: "error", error: { message: "Could not reach the other room" } };
         }
     }
 
