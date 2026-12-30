@@ -28,6 +28,12 @@ describe("the other room a door back is asked about", () => {
         );
     });
 
+    it("has one address, with or without a closing slash", () => {
+        expect(otherRoomOfThisServer("/@/acme/office/cafe/", HERE)).toBe(
+            otherRoomOfThisServer("/@/acme/office/cafe", HERE)
+        );
+    });
+
     it("is never another server, this same room or a page that is not a room", () => {
         for (const target of [
             "https://elsewhere.example/@/acme/office/cafe",
