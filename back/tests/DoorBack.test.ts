@@ -66,6 +66,16 @@ const message = (action: DoorBackAction, extra: Partial<DoorBackMessage> = {}): 
 
 const noRoomOpen = () => Promise.resolve(undefined);
 
+/** Where a wooden door stands on the open floor. */
+function spot() {
+    const box = doorBackArea({ style: "wood" }, [], map());
+    if (!box) throw new Error("no spot on an open floor");
+    return box;
+}
+
+/** Every tile is a wall except the one people arrive on. */
+const walledIn = Array.from({ length: 400 }, (_, i) => i).filter((i) => i !== 15 * 20 + 10);
+
 beforeEach(() => {
     sent.length = 0;
     areas = [];
@@ -85,16 +95,33 @@ afterEach(() => {
 describe("where a door back stands", () => {
     it("stands above where people arrive, without them arriving inside it", () => {
         const start = startPoint([], map());
-        const box = doorBackArea({ style: "wood" }, [], map());
+        const box = spot();
         expect(box.y + box.height).toBeLessThan(start.y);
         expect(box.x + box.width / 2).toBeCloseTo(start.x, 0);
     });
 
     it("moves aside when there is a wall or another door there", () => {
-        const first = doorBackArea({ style: "wood" }, [], map());
+        const first = spot();
         const wall = [Math.floor(first.y / 32) * 20 + Math.floor((first.x + first.width / 2) / 32)];
         expect(doorBackArea({ style: "wood" }, [], map(wall))).not.toEqual(first);
         expect(doorBackArea({ style: "wood" }, [{ ...handMade, ...first }], map())).not.toEqual(first);
+    });
+
+    it("moves aside when the floor in front of it is blocked", () => {
+        const first = spot();
+        const below = Math.floor((first.y + first.height) / 32) * 20 + Math.floor((first.x + first.width / 2) / 32);
+        expect(doorBackArea({ style: "wood" }, [], map([below]))).not.toEqual(first);
+    });
+
+    it("offers nowhere when no spot is free, or the room is too small", () => {
+        expect(doorBackArea({ style: "wood" }, [], map(walledIn))).toBeUndefined();
+        const tiny = {
+            ...map(),
+            width: 3,
+            height: 3,
+            layers: [{ id: 1, name: "floor", type: "tilelayer", width: 3, height: 3, data: Array(9).fill(1) }],
+        } as unknown as ITiledMap;
+        expect(doorBackArea({ style: "wood" }, [], tiny)).toBeUndefined();
     });
 });
 
@@ -141,5 +168,40 @@ describe("a door back", () => {
         expect(sent.map((edit) => edit.editMapMessage?.message)).toEqual([
             { $case: "deleteAreaMessage", deleteAreaMessage: { id: "added" } },
         ]);
+    });
+
+    it("changes nothing when there is nowhere free to stand it", async () => {
+        vi.spyOn(GameRoom, "readSavedMap").mockResolvedValue({
+            wamUrl: "https://maps.example.test/acme/office/cafe/map.wam",
+            wam: { version: "1.0.0", mapUrl: "map.tmj", areas, entities: {} } as unknown as WAMFileFormat,
+            map: map(walledIn),
+        });
+        const answer = await handleDoorBack(message(DoorBackAction.DOOR_BACK_ADD), noRoomOpen);
+        expect(answer).toEqual({ allowed: true, present: false, removable: false });
+        expect(sent).toHaveLength(0);
+    });
+
+    it("adds only one door when two people ask at the same moment", async () => {
+        // Each read shows what map-storage has been sent so far.
+        vi.spyOn(GameRoom, "readSavedMap").mockImplementation(async () => {
+            const saved = sent.flatMap((edit) => {
+                const edited = edit.editMapMessage?.message;
+                return edited?.$case === "createAreaMessage" ? [edited.createAreaMessage as unknown as AreaData] : [];
+            });
+            await new Promise((resolve) => {
+                setTimeout(resolve, 5);
+            });
+            return {
+                wamUrl: "https://maps.example.test/acme/office/cafe/map.wam",
+                wam: { version: "1.0.0", mapUrl: "map.tmj", areas: saved, entities: {} } as unknown as WAMFileFormat,
+                map: map(),
+            };
+        });
+        const answers = await Promise.all([
+            handleDoorBack(message(DoorBackAction.DOOR_BACK_ADD), noRoomOpen),
+            handleDoorBack(message(DoorBackAction.DOOR_BACK_ADD, { userUUID: "u2" }), noRoomOpen),
+        ]);
+        expect(answers.map((answer) => answer.present)).toEqual([true, true]);
+        expect(sent).toHaveLength(1);
     });
 });

@@ -216,7 +216,10 @@
                     gameManager.getCurrentGameScene().room.roomName ??
                     doorLinkName(window.location.pathname, window.location.href),
             });
-            if (backFor === asked) back = answer;
+            if (backFor !== asked) return;
+            back = answer;
+            // Asked to add one and none is there: the room had no free spot for it.
+            backFailed = action === DoorBackAction.DOOR_BACK_ADD && answer.allowed && !answer.present;
         } catch (e) {
             console.warn("Door back did not work", e);
             if (backFor === asked && action !== DoorBackAction.DOOR_BACK_CHECK) backFailed = true;

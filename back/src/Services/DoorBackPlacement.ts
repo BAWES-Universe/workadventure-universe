@@ -90,18 +90,19 @@ const SPOTS = [
     [0, 128],
 ] as const;
 
-/** Where to stand a door back: near where people arrive, on open floor, without them arriving inside it. */
-export function doorBackArea(look: DoorLook, areas: AreaData[], map: ITiledMap): Box {
+/**
+ * Where to stand a door back: near where people arrive, on open floor, without them arriving inside it. Undefined when
+ * none of those spots is free: a door nobody can reach, or one they arrive in, must not be saved.
+ */
+export function doorBackArea(look: DoorLook, areas: AreaData[], map: ITiledMap): Box | undefined {
     const start = startPoint(areas, map);
     const colliding = collidingTiles(map);
     // Start areas and other doors are kept clear; a large room-wide area does not block the spot.
     const taken = areas.filter((area) => doorOf(area) || area.properties.some((property) => property.type === "start"));
     const candidates = SPOTS.map(([dx, dy]) => doorArea(look, start.x + dx, start.y + dy));
-    return (
-        candidates.find((box) => {
-            // The floor in front of the door has to be free too, or it can't be walked into.
-            const approach = { ...box, height: box.height + 32 };
-            return isWalkable(approach, map, colliding) && !taken.some((area) => overlaps(area, box));
-        }) ?? candidates[0]
-    );
+    return candidates.find((box) => {
+        // The floor in front of the door has to be free too, or it can't be walked into.
+        const approach = { ...box, height: box.height + 32 };
+        return isWalkable(approach, map, colliding) && !taken.some((area) => overlaps(area, box));
+    });
 }
