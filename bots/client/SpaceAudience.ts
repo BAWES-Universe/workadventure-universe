@@ -34,9 +34,16 @@ export class SpaceAudience {
         if (spaceUserId) this.spaces.get(spaceName)?.delete(spaceUserId);
     }
 
-    /** The bot left the space: it no longer sees who is there. */
-    spaceLeft(spaceName: string): void {
+    /** The bot left the space: it no longer sees who is there. Says who was, by space user id. */
+    spaceLeft(spaceName: string): string[] {
+        const were = [...(this.spaces.get(spaceName)?.keys() ?? [])];
         this.spaces.delete(spaceName);
+        return were;
+    }
+
+    /** The space user ids of everyone in any space the bot is in. */
+    everyone(): string[] {
+        return [...this.spaces.values()].flatMap((members) => [...members.keys()]);
     }
 
     reset(): void {

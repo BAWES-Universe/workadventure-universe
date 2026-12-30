@@ -47,7 +47,7 @@
             <p role="status">{directory.loadingList()}</p>
         {:else if $feed.failed}
             <p role="alert">{directory.listFailedTitle()}</p>
-            <PageButton on:click={feed.retry}>{form.tryAgain()}</PageButton>
+            <PageButton on:click={() => feed.retry()}>{form.tryAgain()}</PageButton>
         {:else}
             <div>
                 {#each $feed.apps as app (app.key)}
@@ -68,7 +68,7 @@
             </div>
             {#if $feed.failedMore}<p role="alert">{directory.moreFailed()}</p>{/if}
             {#if $feed.nextCursor}
-                <PageButton disabled={$feed.loadingMore} on:click={feed.more}
+                <PageButton disabled={$feed.loadingMore} on:click={() => feed.more()}
                     >{$feed.loadingMore ? directory.showingMore() : directory.showMore()}</PageButton
                 >
             {/if}

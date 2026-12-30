@@ -1,8 +1,8 @@
 <script lang="ts">
     import { onMount } from "svelte";
+    import { get } from "svelte/store";
     import MapApps from "../../../Chat/Bricks/Apps/MapApps.svelte";
     import ManageMapApp from "../../../Chat/Bricks/Apps/ManageMapApp.svelte";
-    import { get } from "svelte/store";
     import { botApiService, type McpServer, type McpServerTestResult } from "../services/BotApiService";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { toolSignInSince } from "../../../Chat/Bots/BotToolSignIn";
@@ -22,7 +22,7 @@
     /** The server was removed from its own page: go back to the list */
     export let onRemoved: (() => void) | undefined = undefined;
     /** The bot's name, for the lines that say what a lost sign-in means for it (#1819) */
-    export let botName = "This bot";
+    export let botName = "This Brick";
 
     // ─── State ─────────────────────────────────────────────────────────────────────
 

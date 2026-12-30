@@ -39,7 +39,7 @@
     {/if}
     <div class="text">
         <span class="who">{$LL.chat.messageActions.replyingTo({ name })}</span>
-        <span class="what">{description}</span>
+        <span class="what"><bdi>{description}</bdi></span>
     </div>
     <button
         class="close"

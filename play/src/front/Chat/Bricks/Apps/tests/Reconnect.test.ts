@@ -5,7 +5,7 @@ vi.hoisted(() => {
 });
 
 const game = vi.hoisted(() => ({
-    startOAuth: vi.fn(async () => "https://auth.example.org/sign-in"),
+    startOAuth: vi.fn(() => Promise.resolve("https://auth.example.org/sign-in")),
     startAppSignIn: vi.fn<(id: string, redirectUrl: string, callbackUrl: string) => Promise<string>>(),
     finishGitHubSignIn: vi.fn<(state: string, code: string) => Promise<{ installUrl: string | null }>>(),
 }));
