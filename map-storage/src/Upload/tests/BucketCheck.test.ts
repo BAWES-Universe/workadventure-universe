@@ -16,7 +16,15 @@ vi.hoisted(() => {
     process.env.MAP_STORAGE_API_TOKEN = "test";
 });
 
-type Flaw = "none" | "ignores conditions" | "rejects If-Match" | "rejects If-None-Match" | "no ETag" | "403 if missing";
+type Flaw =
+    | "none"
+    | "ignores conditions"
+    | "rejects If-Match"
+    | "rejects If-None-Match"
+    | "no ETag"
+    | "403 if missing"
+    | "matches bare ETags"
+    | "ignores bare ETags";
 
 let server: Server;
 let s3: S3;
@@ -37,7 +45,11 @@ async function bucket(flaw: Flaw) {
                 if (flaw === "rejects If-None-Match" && ifNoneMatch) return void res.status(501).end();
                 if (flaw !== "ignores conditions") {
                     if (ifNoneMatch && objects.has(key)) return void res.status(412).end();
-                    if (ifMatch && ifMatch !== objects.get(key)) return void res.status(412).end();
+                    // Ceph compares If-Match with the ETag as stored, which has no quotes.
+                    const bare = flaw === "matches bare ETags" || flaw === "ignores bare ETags";
+                    const current = bare ? objects.get(key)?.replace(/"/g, "") : objects.get(key);
+                    const ignored = flaw === "ignores bare ETags" && !ifMatch?.startsWith('"');
+                    if (ifMatch && !ignored && ifMatch !== current) return void res.status(412).end();
                 }
                 objects.set(key, '"current"');
                 if (flaw !== "no ETag") res.set("ETag", '"current"');
@@ -115,7 +127,22 @@ describe("the startup bucket check", () => {
         await expect(files.writeStringAsFile("__cache.json", "{}", { absent: true })).rejects.toThrow();
     });
 
-    it.each(["rejects If-Match", "no ETag", "ignores conditions"] as const)(
+    it("sends the ETag without quotes to a store that refuses it with them, and still refuses a stale write", async () => {
+        const files = await bucket("matches bare ETags");
+        await files.checkBucket();
+        expect(objects.size).toBe(0);
+        expect(console.error).not.toHaveBeenCalled();
+        expect(await update(files)).toMatchObject({ key: "map.wam", ifMatch: "current" });
+        // Twice in a row: the version kept after a write goes out the same way.
+        const version: FileVersion = {};
+        await files.readFileAsString("map.wam", version);
+        await files.writeStringAsFile("map.wam", "{}", version);
+        await files.writeStringAsFile("map.wam", "{}", version);
+        expect(puts[puts.length - 1].ifMatch).toBe("current");
+        await expect(files.writeStringAsFile("map.wam", "{}", { etag: '"old"' })).rejects.toThrow();
+    });
+
+    it.each(["rejects If-Match", "no ETag", "ignores conditions", "ignores bare ETags"] as const)(
         "updates no room file, and reports it, when the bucket %s, where an older map could replace a newer one",
         async (flaw) => {
             const files = await bucket(flaw);
