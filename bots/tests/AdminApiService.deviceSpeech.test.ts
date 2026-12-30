@@ -73,6 +73,17 @@ describe("a device turn's sound at Orbit", () => {
         expect(asked).toHaveLength(1);
     });
 
+    it('takes an answer that is neither yes nor no as no answer', async () => {
+        for (const body of ['{}', '<html>busy</html>']) {
+            asked = [];
+            answers = [{ status: 200, body }, { status: 200, body }, { status: 200, body: '{"recorded":true}' }];
+            expect(await claim()).toBeNull();
+            await vi.waitFor(() => expect(asked).toHaveLength(3));
+            expect(asked.map((call) => call.url)).toEqual([...Array(2).fill('/api/devices/turns/speak'), '/api/devices/turns/spoken']);
+            expect(asked[2].body).toMatchObject({ seconds: 0 });
+        }
+    });
+
     it('does not keep the caption waiting for the take-back', async () => {
         const slow = vi.spyOn(service, 'recordDeviceSpeech').mockReturnValue(new Promise<void>(() => undefined));
         answers = [{ status: 500, body: '{}' }, { status: 500, body: '{}' }];
