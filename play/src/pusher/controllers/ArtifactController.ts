@@ -56,10 +56,15 @@ const PayBody = z
         receiptCode: z.string().max(200).optional(),
         /** With a start: the version the window has open. Orbit never charges terms set on a newer version on it. */
         shownVersion: z.number().int().min(1).max(1_000_000).optional(),
+        /** A buyer who has paid tells the seller how to reach them. Only the page's owner is shown it. */
+        reach: z
+            .object({ contact: z.string().max(200).optional(), note: z.string().max(500).optional() })
+            .strict()
+            .optional(),
     })
     .strict();
 /**
- * One thing at a time: a checkout, a look at an order, a check of a wish, or a restore. A check is about one wish, and a wish
+ * One thing at a time: a checkout, a look at an order, a check of a wish, a restore, or word to the seller. A check is about one wish, and a wish
  * only goes with a start or a check. Null for anything else.
  */
 export function parsePayBody(
@@ -68,7 +73,8 @@ export function parsePayBody(
     const body = PayBody.safeParse(raw);
     if (!body.success) return null;
     const { chat, ...request } = body.data;
-    if ([request.start, request.order, request.check, request.restore].filter(Boolean).length > 1) return null;
+    if ([request.start, request.order, request.check, request.restore, request.reach].filter(Boolean).length > 1)
+        return null;
     if (request.check && !request.intentId) return null;
     if (request.intentId && !request.start && !request.check) return null;
     // The version on screen goes only with a start (it is what the start is checked against)

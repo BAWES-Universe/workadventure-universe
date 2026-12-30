@@ -138,6 +138,8 @@ const PayAnswer = z.object({
     paidAt: z.string().nullable().optional(),
     /** A start sent again found the order it had made */
     reused: z.boolean().optional(),
+    /** The buyer's word to the seller was kept */
+    saved: z.boolean().optional(),
     /** What Orbit used for the person who asked (a real account, or the recovery code): the asking person's kind, not the order's */
     // A word this does not know is dropped (see `pay`), never a reason to lose the rest of the answer (a paid status)
     buyer: z.string().optional(),
@@ -160,6 +162,8 @@ export interface ArtifactPayRequest {
     receiptCode?: string;
     /** With a start: the version the window has open (Orbit never charges terms set on a newer one on it) */
     shownVersion?: number;
+    /** After paying: how the seller can reach the buyer, and a note with the order */
+    reach?: { contact?: string; note?: string };
 }
 
 /**

@@ -254,6 +254,78 @@ export function parsePageUses(value: unknown): PageUse[] | undefined {
     });
 }
 
+export type SaleState = "paid" | "sent" | "partly_refunded" | "refunded" | "checking" | "cant_confirm";
+const SALE_STATES: readonly string[] = ["paid", "sent", "partly_refunded", "refunded", "checking", "cant_confirm"];
+
+export interface Sale {
+    id: string;
+    state: SaleState;
+    /** Marked as sent by the seller: a partly refunded sale may still be to send */
+    sent: boolean;
+    amount: string;
+    currency: string;
+    at: string;
+    /** What the buyer chose to tell the seller */
+    note: string | null;
+    contact: string | null;
+}
+
+export interface SalesList {
+    orders: Sale[];
+    /** Ask for the ones before these with this; null when there are none */
+    next: string | null;
+}
+
+export interface PageSales {
+    title: string;
+    active: boolean;
+    takesPayments: boolean;
+    live: SalesList;
+    /** Payments made with a test key, always apart: no money moved */
+    test: SalesList;
+    refundsReported: boolean;
+}
+
+function parseSalesList(value: unknown): SalesList | undefined {
+    if (!isRaw(value)) return undefined;
+    const orders = list(value.orders, (item): Sale | undefined => {
+        if (!isRaw(item)) return undefined;
+        const id = text(item.id);
+        const state = text(item.state);
+        const amount = text(item.amount);
+        const currency = text(item.currency);
+        const at = text(item.at);
+        if (!id || !state || !SALE_STATES.includes(state) || !amount || !currency || !at) return undefined;
+        return {
+            id,
+            state: state as SaleState,
+            sent: item.sent === true || state === "sent",
+            amount,
+            currency,
+            at,
+            note: text(item.note) ?? null,
+            contact: text(item.contact) ?? null,
+        };
+    });
+    return orders ? { orders, next: text(value.next) ?? null } : undefined;
+}
+
+/** `/api/me/apps/pages/:id/sales`. Undefined when it is not that. */
+export function parsePageSales(value: unknown): PageSales | undefined {
+    if (!isRaw(value) || !isRaw(value.page)) return undefined;
+    const live = parseSalesList(value.live);
+    const test = parseSalesList(value.test);
+    if (!live || !test) return undefined;
+    return {
+        title: text(value.page.title) ?? "",
+        active: value.page.status === "active",
+        takesPayments: value.page.takesPayments !== false,
+        live,
+        test,
+        refundsReported: value.refundsReported === true,
+    };
+}
+
 /** `/api/me/apps`: the person's apps and the Bricks they have. Undefined when it is not that. */
 export function parseMyApps(value: unknown): { apps: MyApp[]; bricks: BrickChoice[] } | undefined {
     if (!isRaw(value)) return undefined;
