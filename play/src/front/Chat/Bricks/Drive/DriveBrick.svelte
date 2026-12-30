@@ -308,7 +308,8 @@
                             <IconChevronRight font-size="18" />
                         </button>
                     {/each}
-                    {#if computerHome.files.length > 0}
+                    <!-- Folders come first, a page at a time: with more to come, the files may all be on a later page -->
+                    {#if computerHome.files.length > 0 || computerHome.nextCursor}
                         <button
                             type="button"
                             class="drv-tap drv-row"

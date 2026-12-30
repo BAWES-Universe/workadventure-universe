@@ -311,6 +311,22 @@ describe("The Drive (approved items 28 and 36)", () => {
             expect(get(driveView)).toEqual({ screen: "computer", botId: BOT, path: "" });
         });
 
+        it("offers to browse when the first page holds only folders and there is more", async () => {
+            game.getBrickFiles.mockResolvedValue(
+                answer({ computer: { state: "on", files: 9, bytes: 1024, savedAt: null } })
+            );
+            game.getBrickComputerFiles.mockResolvedValue({
+                state: "ready",
+                folders: [{ name: "a", path: "a", files: 1, changedAt: "2026-11-09T10:00:00.000Z" }],
+                files: [],
+                nextCursor: "next",
+                savedAt: "2026-11-09T10:00:00.000Z",
+            });
+            await openGroup();
+            byId("filesBrowse")?.click();
+            expect(get(driveView)).toEqual({ screen: "computer", botId: BOT, path: "" });
+        });
+
         describe("more than the first look", () => {
             const sentFile = (n: number) => file({ id: `s${n}`, name: `sent-${n}.pdf`, sizeBytes: 10 });
             const sentPage = (from: number, to: number) =>
