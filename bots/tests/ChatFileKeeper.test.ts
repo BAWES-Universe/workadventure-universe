@@ -86,6 +86,19 @@ describe('keeping the files people send (#1508)', () => {
         expect(bare.onFull).not.toHaveBeenCalled();
     });
 
+    it('asks nothing more when the person is forgotten while the file is being measured', async () => {
+        keeper = new ChatFileKeeper(parse as never, 1, [], async () => {
+            keeper.forget('bot1', { everyone: false, userUuids: ['uuid-alice'] });
+            return { sha256: 'b'.repeat(64), sizeBytes: 9 };
+        });
+        const bare = job({ text: 'all of it', onFull: vi.fn() });
+        delete bare.upload.sizeBytes;
+        admin.addBotFile.mockReset().mockRejectedValue(new ArtifactCallError('drive_full', 409, 'Your Drive is full.'));
+        expect(await keeper.keepAll(admin as never, [bare])).toEqual([null]);
+        expect(admin.addBotFile).toHaveBeenCalledTimes(1);
+        expect(bare.onFull).not.toHaveBeenCalled();
+    });
+
     it('tells Orbit a file is known to be theirs only for a proven nearby upload, or its own upload sent in a direct chat', async () => {
         const nearby = { ...call, chat: { kind: 'nearby' as const, ref: 'bubble' } };
         const own = 'https://cdn.test/2d7e3c80-5b4f-4ead-9c93-4a6b8f0e2c3d.png';

@@ -175,7 +175,7 @@ export class ChatFileKeeper {
     private async keep(admin: AdminApiService, job: FileJob): Promise<string | null> {
         const epoch = this.epochOf(job.call.botId, job.personRef);
         const wanted = () => this.epochOf(job.call.botId, job.personRef) === epoch;
-        const added = await this.add(admin, job);
+        const added = await this.add(admin, job, wanted);
         if (!added || !wanted()) return added?.ref ?? null;
         job.onRef?.(added.ref);
         this.keepFingerprint(admin, job, added.ref, wanted);
@@ -261,7 +261,7 @@ export class ChatFileKeeper {
         });
     }
 
-    private async add(admin: AdminApiService, job: FileJob): Promise<BotFileSummary | null> {
+    private async add(admin: AdminApiService, job: FileJob, wanted: () => boolean): Promise<BotFileSummary | null> {
         const { upload } = job;
         // Whether the stored file is known to be theirs, so Orbit may remove it with the row: one the person sent nearby with the
         // uploader's receipt, or one this server uploaded for what the Brick sent. (A direct chat file they sent needs no saying)
@@ -288,6 +288,8 @@ export class ChatFileKeeper {
             ...(job.call.chat.kind === 'nearby' && job.others?.length ? { others: job.others.slice(0, MAX_OTHERS_SENT) } : {}),
         };
         for (let attempt = 0; attempt < 2; attempt++) {
+            // A Forget during the wait before asking again (the measuring, or an Orbit out of reach) ends it here
+            if (!wanted()) return null;
             try {
                 return (await admin.addBotFile(job.call, file)).file;
             } catch (error) {
@@ -305,7 +307,7 @@ export class ChatFileKeeper {
                 // Orbit said no (or has no list yet): trying again gives the same answer
                 if (code !== 'orbit_unavailable' || attempt > 0) {
                     console.warn(`[ChatFileKeeper] A file for bot ${job.call.botId} was not kept (${code ?? 'error'})`);
-                    if (code === 'drive_full') job.onFull?.();
+                    if (code === 'drive_full' && wanted()) job.onFull?.();
                     return null;
                 }
                 await new Promise((resolve) => setTimeout(resolve, this.retryAfterMs));
