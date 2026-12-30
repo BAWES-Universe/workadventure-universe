@@ -1,0 +1,291 @@
+diff --git a/play/src/front/Components/ActionsMenu/WokaMenu.svelte b/play/src/front/Components/ActionsMenu/WokaMenu.svelte
+index 81e5ee16..d52cb87b 100644
+--- a/play/src/front/Components/ActionsMenu/WokaMenu.svelte
++++ b/play/src/front/Components/ActionsMenu/WokaMenu.svelte
+@@ -4,6 +4,8 @@
+     import { readable } from "svelte/store";
+     import { wokaMenuStore, wokaMenuProgressStore } from "../../Stores/WokaMenuStore";
+     import type { WokaMenuAction, WokaMenuData } from "../../Stores/WokaMenuStore";
++    import ProfileCard from "../VisitCard/ProfileCard.svelte";
++    import { mock } from "../../Stores/RemoveFromRoomStore";
+     import VisitCard from "../VisitCard/VisitCard.svelte";
+     import WokaFromUserId from "../Woka/WokaFromUserId.svelte";
+     import Woka from "../Woka/Woka.svelte";
+@@ -208,7 +210,7 @@
+             name={displayName(wokaMenuData.wokaName)}
+             {mood}
+             {status}
+-            {roles}
++            roles={mock(wokaMenuData).roles ?? roles}
+             {relation}
+             {blocked}
+             loading={waiting}
+@@ -244,6 +246,8 @@
+                 {#if $botInfo.emotions !== undefined}
+                     <BotFeelings botName={displayName(wokaMenuData.wokaName)} emotions={$botInfo.emotions} />
+                 {/if}
++            {:else if mock(wokaMenuData).card}
++                <div class="overflow-y-auto" style:max-height="420px"><ProfileCard card={mock(wokaMenuData).card} /></div>
+             {:else if wokaMenuData.visitCardUrl}
+                 <VisitCard visitCardUrl={wokaMenuData.visitCardUrl} isEmbedded={true} showSendMessageButton={false} />
+             {/if}
+diff --git a/play/src/front/Components/MainLayout.svelte b/play/src/front/Components/MainLayout.svelte
+index 348dfd7c..6292e2d7 100644
+--- a/play/src/front/Components/MainLayout.svelte
++++ b/play/src/front/Components/MainLayout.svelte
+@@ -56,6 +56,7 @@
+     import HelpNotificationSettingsPopup from "./HelpSettings/HelpNotificationSettingPopup.svelte";
+     import Menu from "./Menu/Menu.svelte";
+     import ReportMenu from "./ReportMenu/ReportMenu.svelte";
++    import RemoveFromRoom from "./RemoveFromRoom/RemoveFromRoom.svelte";
+     import ReportSentToast from "./ReportMenu/ReportSentToast.svelte";
+     import InstallCard from "./Install/InstallCard.svelte";
+     import InstallGuide from "./Install/InstallGuide.svelte";
+@@ -246,6 +247,7 @@
+                 <ReportMenu />
+             {/if}
+             <ReportSentToast />
++            <RemoveFromRoom />
+             <InstallCard />
+             <InstalledToast />
+             <InstallGuide />
+diff --git a/play/src/front/Components/RemoveFromRoom/RemoveFromRoom.svelte b/play/src/front/Components/RemoveFromRoom/RemoveFromRoom.svelte
+new file mode 100644
+index 00000000..b02614b8
+--- /dev/null
++++ b/play/src/front/Components/RemoveFromRoom/RemoveFromRoom.svelte
+@@ -0,0 +1,50 @@
++<script lang="ts">
++    import { fly } from "svelte/transition";
++    import { removeFromRoomStore, removedToastStore, words, mock } from "../../Stores/RemoveFromRoomStore";
++    import { IconCheck } from "@wa-icons";
++    $: w = $removeFromRoomStore || $removedToastStore ? words() : words();
++    const room = () => mock().room ?? "Studio";
++    function remove() {
++        removedToastStore.set($removeFromRoomStore?.userName);
++        removeFromRoomStore.set(undefined);
++        setTimeout(() => removedToastStore.set(undefined), 4000);
++    }
++</script>
++
++{#if $removeFromRoomStore}
++    <div
++        class="u-surface pointer-events-auto absolute left-0 right-0 top-3 mobile:portrait:top-[calc(12px+env(safe-area-inset-top))] md:top-16 z-[650] mx-auto flex w-[min(400px,calc(100vw-1.5rem))] flex-col rounded-2xl p-5 text-white"
++        transition:fly={{ y: -50, duration: 300 }}
++        role="alertdialog"
++        aria-labelledby="remove-title"
++        data-testid="remove-from-room"
++    >
++        <h2 id="remove-title" class="m-0 text-lg font-bold normal-case tracking-normal">
++            {w.title($removeFromRoomStore.userName, room())}
++        </h2>
++        <p class="m-0 mt-2 text-sm leading-6 text-white/75">{w.text($removeFromRoomStore.userName)}</p>
++        <div class="mt-5 grid grid-cols-2 gap-2">
++            <button
++                type="button"
++                class="m-0 flex h-11 items-center justify-center rounded-full border-0 bg-white/[0.08] px-5 text-sm font-semibold text-white hover:bg-white/[0.12]"
++                on:click={() => removeFromRoomStore.set(undefined)}>{w.cancel}</button
++            >
++            <button
++                type="button"
++                class="m-0 flex h-11 items-center justify-center rounded-full border-0 px-5 text-sm font-bold text-white"
++                style="background:#dc2626"
++                on:click={remove}>{w.remove}</button
++            >
++        </div>
++    </div>
++{/if}
++{#if $removedToastStore}
++    <div
++        class="u-surface pointer-events-auto absolute left-0 right-0 top-3 mobile:portrait:top-[calc(12px+env(safe-area-inset-top))] md:top-16 z-[650] mx-auto flex w-fit max-w-[calc(100vw-1.5rem)] items-center gap-2.5 rounded-full py-2 ps-2 pe-4 text-sm font-semibold text-white"
++        role="status"
++        transition:fly={{ y: -50, duration: 300 }}
++    >
++        <span class="flex h-7 w-7 flex-none items-center justify-center rounded-full bg-emerald-500/20 text-emerald-300"><IconCheck font-size="16" /></span>
++        {w.toast($removedToastStore, room())}
++    </div>
++{/if}
+diff --git a/play/src/front/Components/UI/ErrorScreen.svelte b/play/src/front/Components/UI/ErrorScreen.svelte
+index a34ea100..e2c59d23 100644
+--- a/play/src/front/Components/UI/ErrorScreen.svelte
++++ b/play/src/front/Components/UI/ErrorScreen.svelte
+@@ -6,6 +6,7 @@
+     import { gameManager } from "../../Phaser/Game/GameManager";
+     import { connectionManager } from "../../Connection/ConnectionManager";
+ 
++    import { mock, words } from "../../Stores/RemoveFromRoomStore";
+     import reload from "../images/reload.png";
+     // Orbit's butterfly (2.7 KB): the build puts files under 4 KB inside the script itself, so the reconnecting
+     // screen shows it without the network.
+@@ -60,6 +61,7 @@
+     const RELOAD_CODES = ["ROOM_CHANGED", "WAM_NOT_READY"];
+     $: canReload = errorScreen?.type === "error" && RELOAD_CODES.includes(errorScreen.code ?? "");
+ 
++    $: removed = errorScreen?.type === "error" && !!mock().removed;
+     function leaveMembersOnly() {
+         if (exit) window.location.assign(exit.href);
+     }
+@@ -205,7 +207,7 @@
+                         {offline ? $LL.warning.offlineTitle() : $errorScreenStore.title}
+                     </h2>{/if}
+                 {#if $errorScreenStore.subtitle && !offline}<p>{$errorScreenStore.subtitle}</p>{/if}
+-                {#if $errorScreenStore.type !== "retry" && $errorScreenStore.type !== "reconnecting" && !canReload}<p
++                {#if !removed && $errorScreenStore.type !== "retry" && $errorScreenStore.type !== "reconnecting" && !canReload}<p
+                         class="code"
+                     >
+                         Code : {$errorScreenStore.code}
+@@ -245,7 +247,7 @@
+                         {/if}
+                     </p>
+                 {/if}
+-                <div class="flex gap-2">
++                <div class="flex flex-col gap-3">
+                     {#if ($errorScreenStore.type === "retry" && $errorScreenStore.canRetryManual) || $errorScreenStore.type === "unauthorized"}
+                         <button type="button" class="btn-lg btn btn-light btn-border button" on:click={click}>
+                             {#if $errorScreenStore.type === "retry"}<img
+@@ -275,6 +277,9 @@
+                             {/if}
+                         </button>
+                     {/if}
++                    {#if removed}
++                        <button type="button" class="m-0 inline-flex h-11 min-w-[220px] items-center justify-center rounded-full border-0 bg-white/[0.08] px-5 text-sm font-semibold text-white hover:bg-white/[0.12]" on:click={() => window.location.reload()}>{words().again}</button>
++                    {/if}
+                 </div>
+             {/if}
+         </div>
+diff --git a/play/src/front/Components/VisitCard/ProfileCard.svelte b/play/src/front/Components/VisitCard/ProfileCard.svelte
+index 61e955b0..88318666 100644
+--- a/play/src/front/Components/VisitCard/ProfileCard.svelte
++++ b/play/src/front/Components/VisitCard/ProfileCard.svelte
+@@ -13,6 +13,12 @@
+      * links and up to three passport stamps, straight on the panel. A link the game can show opens in its window and
+      * has no new-tab icon; any other link, and a Ctrl, Cmd, Shift or middle click, opens a new tab.
+      */
++    import { IconApps, IconFileText, IconPhoto, IconWorld } from "@wa-icons";
++    import { words } from "../../Stores/RemoveFromRoomStore";
++    const icons = { app: IconApps, page: IconWorld, markdown: IconFileText, svg: IconPhoto };
++    const w = words();
++    $: best = card.best ?? [];
++
+     export let card: ProfileCardData;
+ 
+     const dispatch = createEventDispatcher<{ openedHere: void }>();
+@@ -45,6 +51,22 @@
+     {#if card.bio.trim()}
+         <p class="bio">{card.bio}</p>
+     {/if}
++    {#if best.length > 0}
++        <section class="best" aria-label={w.best}>
++            <div class="best-head"><span>{w.best}</span>{#if best.length > 3}<button type="button">{w.all}</button>{/if}</div>
++            <ul>
++                {#each best.slice(0, 3) as art (art.id)}
++                    <li>
++                        <button type="button" class="art">
++                            <span class="art-tile {art.kind}"><span class="kind">{w.kinds[art.kind]}</span><svelte:component this={icons[art.kind]} font-size="26" /></span>
++                            <b dir="auto">{art.title}</b>
++                            <small>{w.with(art.makerName)}</small>
++                        </button>
++                    </li>
++                {/each}
++            </ul>
++        </section>
++    {/if}
+     {#if card.links.length > 0}
+         <nav class="links" aria-label={$LL.menu.visitCard.links()}>
+             {#each card.links as link (link.url)}
+@@ -125,6 +147,20 @@
+         white-space: pre-wrap;
+         overflow-wrap: anywhere;
+     }
++    .best { display: grid; gap: 8px; }
++    .best-head { display: flex; align-items: center; justify-content: space-between; min-height: 32px; font-size: 13px; font-weight: 700; color: #fff; }
++    .best-head button { min-height: 44px; margin-block: -6px; padding: 0 4px; border: 0; background: none; color: #c4b5fd; font: inherit; font-weight: 600; cursor: pointer; }
++    .best ul { list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; padding: 0; }
++    .art { display: grid; align-content: start; gap: 1px; width: 100%; padding: 0; border: 0; background: none; color: #fff; font: inherit; text-align: start; cursor: pointer; border-radius: 12px; }
++    .art-tile { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 1.25; padding-top: 14px; border-radius: 12px; border: 1px solid #ffffff20; }
++    .art:hover .art-tile { border-color: #c4abff; }
++    .art-tile.app { color: #d7d1ff; background: radial-gradient(circle, #ffffff14 1px, transparent 1px) 0 0 / 9px 9px, linear-gradient(125deg, #241950, #403491); }
++    .art-tile.page { color: #b2efff; background: linear-gradient(135deg, #08243e, #17445d); }
++    .art-tile.markdown { color: #6c4208; background: #fff1c5; }
++    .art-tile.svg { color: #ffd0e7; background: linear-gradient(135deg, #642045, #8e164c); }
++    .kind { position: absolute; inset-block-start: 6px; inset-inline-start: 6px; padding: 2px 6px; border-radius: 6px; font-size: 9.5px; font-weight: 700; line-height: 1.4; text-transform: uppercase; color: #fff; background: #0a0814ba; }
++    .art b { margin-top: 5px; font-size: 13px; font-weight: 600; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
++    .art small { font-size: 12px; color: rgb(255 255 255 / 0.62); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+     .links {
+         display: grid;
+         gap: 8px;
+diff --git a/play/src/front/Phaser/Entity/RemotePlayer.ts b/play/src/front/Phaser/Entity/RemotePlayer.ts
+index fa9df3a3..bf2ed3b9 100644
+--- a/play/src/front/Phaser/Entity/RemotePlayer.ts
++++ b/play/src/front/Phaser/Entity/RemotePlayer.ts
+@@ -9,6 +9,8 @@ import type { GameScene } from "../Game/GameScene";
+ import type { ActivatableInterface } from "../Game/ActivatableInterface";
+ import { LL } from "../../../i18n/i18n-svelte";
+ import { blackListManager } from "../../WebRtc/BlackListManager";
++import { IconDoorExit } from "@wa-icons";
++import { mock, removeFromRoomStore, words } from "../../Stores/RemoveFromRoomStore";
+ import { showReportScreenStore } from "../../Stores/ShowReportScreenStore";
+ import { iframeListener } from "../../Api/IframeListener";
+ import banIcon from "../../Components/images/ban-icon.svg";
+@@ -266,6 +268,18 @@ export class RemotePlayer extends Character implements ActivatableInterface {
+                 actionIcon: banIcon,
+             });
+         }
++        if (!isBot && mock().canRemove) {
++            actions.push({
++                actionName: words().row,
++                protected: true,
++                priority: -2,
++                overflow: true,
++                style: "text-red-500",
++                testId: "wokamenu-remove-from-room",
++                callback: () => removeFromRoomStore.set({ userName: this.playerName }),
++                actionIcon: IconDoorExit,
++            });
++        }
+         if (!blackListManager.isBlackListed(this.userUuid)) {
+             actions.push({
+                 // Walks you to them: the same words as the People tab's button.
+diff --git a/play/src/front/Stores/RemoveFromRoomStore.ts b/play/src/front/Stores/RemoveFromRoomStore.ts
+new file mode 100644
+index 00000000..06ec7e8f
+--- /dev/null
++++ b/play/src/front/Stores/RemoveFromRoomStore.ts
+@@ -0,0 +1,37 @@
++import { writable } from "svelte/store";
++/** The person about to be removed from the room; undefined when nothing is asked. */
++export const removeFromRoomStore = writable<{ userName: string } | undefined>(undefined);
++export const removedToastStore = writable<string | undefined>(undefined);
++export const removeWords = {
++    en: {
++        row: "Remove from room",
++        title: (n: string, r: string) => `Remove ${n} from ${r}?`,
++        text: (n: string) => `${n} leaves right away and can come back. To keep someone out, ban them in Orbit.`,
++        cancel: "Cancel",
++        remove: "Remove",
++        toast: (n: string, r: string) => `${n} was removed from ${r}`,
++        again: "Go back in",
++        area: ["Board Room is open only to ", ". Ask an admin of HQ for this role."],
++        best: "Best artifacts",
++        all: "See all",
++        kinds: { app: "App", page: "Page", markdown: "Doc", svg: "Picture" } as Record<string, string>,
++        with: (n: string) => `with ${n}`,
++    },
++    ar: {
++        row: "إخراج من الغرفة",
++        title: (n: string, r: string) => `إخراج ${n} من ${r}؟`,
++        text: (n: string) => `سيخرج ${n} فورًا ويمكنه العودة. لمنع شخص من الدخول، احظره في Orbit.`,
++        cancel: "إلغاء",
++        remove: "إخراج",
++        toast: (n: string, r: string) => `تم إخراج ${n} من ${r}`,
++        again: "العودة إلى الغرفة",
++        area: ["غرفة الاجتماعات مفتوحة فقط لدور ", ". اطلب هذا الدور من أحد مشرفي HQ."],
++        best: "أفضل الأعمال",
++        all: "عرض الكل",
++        kinds: { app: "تطبيق", page: "صفحة", markdown: "مستند", svg: "صورة" } as Record<string, string>,
++        with: (n: string) => `مع ${n}`,
++    },
++};
++// eslint-disable-next-line @typescript-eslint/no-explicit-any
++export const mock = (_?: unknown): any => (window as any).__mock ?? {};
++export const words = () => removeWords[document.documentElement.lang.startsWith("ar") || mock().lang === "ar" ? "ar" : "en"];

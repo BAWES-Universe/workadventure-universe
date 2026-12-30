@@ -1,0 +1,289 @@
+diff --git a/play/src/front/Chat/Components/Room/Details/LinkRow.svelte b/play/src/front/Chat/Components/Room/Details/LinkRow.svelte
+index 5616a95d..e8b907d7 100644
+--- a/play/src/front/Chat/Components/Room/Details/LinkRow.svelte
++++ b/play/src/front/Chat/Components/Room/Details/LinkRow.svelte
+@@ -1,9 +1,11 @@
+ <script lang="ts">
+     import { onDestroy, onMount } from "svelte";
++    import { get } from "svelte/store";
+     import LL, { locale } from "../../../../../i18n/i18n-svelte";
+     import type { ChatMessage } from "../../../Connection/ChatConnection";
+     import { fetchWebPreview, type WebPreview } from "../../../LinkPreview/LinkPreviewFetcher";
+     import { classifyChatLink } from "../../../LinkPreview/ChatLinkKind";
++    import { sentWithoutPreview } from "../../../LinkPreview/ChatLinks";
+     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
+     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
+     import { sentLabel } from "./SharedItems";
+@@ -27,6 +29,8 @@
+     function load() {
+         if (asked) return;
+         asked = true;
++        // Sent as <link>: the row shows the site and the link alone
++        if (sentWithoutPreview(get(message.content).body, url)) return;
+         fetchWebPreview(url)
+             .then((result) => (preview = result))
+             .catch((error) => console.error(error));
+diff --git a/play/src/front/Chat/Components/Room/MessageEdition.svelte b/play/src/front/Chat/Components/Room/MessageEdition.svelte
+index 0d632653..40a9af3e 100644
+--- a/play/src/front/Chat/Components/Room/MessageEdition.svelte
++++ b/play/src/front/Chat/Components/Room/MessageEdition.svelte
+@@ -3,17 +3,19 @@
+     import type { ChatMessage } from "../../Connection/ChatConnection";
+     import { selectedChatMessageToEdit } from "../../Stores/ChatStore";
+     import LL from "../../../../i18n/i18n-svelte";
++    import { linksAfterEditing, linksForEditing } from "../../LinkPreview/ChatLinks";
+     import MessageInput from "./MessageInput.svelte";
+ 
+     export let message: ChatMessage;
+     let messageInput: HTMLDivElement;
+ 
+-    let inputValue = get(message.content).body;
++    const written = get(message.content).body;
++    let inputValue = linksForEditing(written);
+     let editError = false;
+ 
+     async function editMessage(newContent: string) {
+         try {
+-            await message.edit(newContent);
++            await message.edit(linksAfterEditing(newContent, written));
+             selectedChatMessageToEdit.set(null);
+         } catch (error) {
+             console.error(error);
+diff --git a/play/src/front/Chat/Connection/Matrix/MatrixChatMessage.ts b/play/src/front/Chat/Connection/Matrix/MatrixChatMessage.ts
+index e95e18b7..5a8dcf6e 100644
+--- a/play/src/front/Chat/Connection/Matrix/MatrixChatMessage.ts
++++ b/play/src/front/Chat/Connection/Matrix/MatrixChatMessage.ts
+@@ -11,6 +11,7 @@ import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused"
+ import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
+ import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
+ import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
++import { allWithoutPreview } from "../../LinkPreview/ChatLinks";
+ import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
+ import {
+     readAppOffer,
+@@ -591,8 +592,28 @@ export class MatrixChatMessage implements ChatMessage {
+         this.mediaHold = undefined;
+     }
+ 
++    /**
++     * A message with a newer version's reply cards is read here as its plain words: no link in them, the Brick's own
++     * included, is looked up before it is clicked.
++     */
++    private quietIfCards(content: ChatMessageContent): ChatMessageContent {
++        const edit = this.event.getUnsigned()["m.relations"]?.["m.replace"]?.content?.["m.new_content"];
++        if (
++            this.event.getOriginalContent()["universe.blocks"] === undefined &&
++            edit?.["universe.blocks"] === undefined
++        ) {
++            return content;
++        }
++        if (typeof content.body !== "string") return content;
++        return {
++            ...content,
++            body: allWithoutPreview(content.body),
++            plainBody: content.plainBody === undefined ? undefined : allWithoutPreview(content.plainBody),
++        };
++    }
++
+     private getMessageContent(): ChatMessageContent {
+-        const content = this.readMessageContent();
++        const content = this.quietIfCards(this.readMessageContent());
+         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
+         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
+         const original = this.event.getOriginalContent();
+@@ -1023,15 +1044,17 @@ export class MatrixChatMessage implements ChatMessage {
+     }
+ 
+     public modifyContent(newContent: string) {
+-        this.content.set({
+-            body: newContent,
+-            // A live edit of a reply: Forward sends on its own words, as it does after a reload
+-            plainBody: this.event.replyEventId ? this.withoutQuote(newContent) : undefined,
+-            url: undefined,
+-            urls: undefined,
+-            filename: undefined,
+-            fileNames: undefined,
+-        });
++        this.content.set(
++            this.quietIfCards({
++                body: newContent,
++                // A live edit of a reply: Forward sends on its own words, as it does after a reload
++                plainBody: this.event.replyEventId ? this.withoutQuote(newContent) : undefined,
++                url: undefined,
++                urls: undefined,
++                filename: undefined,
++                fileNames: undefined,
++            })
++        );
+         this.isModified.set(true);
+     }
+ 
+diff --git a/play/src/front/Chat/Connection/Matrix/tests/MatrixChatMessage.newerCards.test.ts b/play/src/front/Chat/Connection/Matrix/tests/MatrixChatMessage.newerCards.test.ts
+new file mode 100644
+index 00000000..2f65d2b7
+--- /dev/null
++++ b/play/src/front/Chat/Connection/Matrix/tests/MatrixChatMessage.newerCards.test.ts
+@@ -0,0 +1,66 @@
++import { describe, expect, it, vi } from "vitest";
++import { get } from "svelte/store";
++import type { MatrixEvent, Room } from "matrix-js-sdk";
++
++vi.mock("../MatrixMedia", () => ({
++    holdMatrixMedia: vi.fn(() => ({ url: Promise.resolve("blob:https://play.test/image"), release: vi.fn() })),
++}));
++vi.mock("../MatrixChatUser", () => ({
++    chatUserFactory: () => undefined,
++}));
++
++import { MatrixChatMessage } from "../MatrixChatMessage";
++import { chatLinksIn, extractChatLinks, sentWithoutPreview } from "../../../LinkPreview/ChatLinks";
++
++function fakeEvent(
++    content: Record<string, unknown>,
++    options: { decryptionFailure?: boolean; redacted?: boolean } = {}
++): MatrixEvent {
++    return {
++        getId: () => "$event",
++        getDate: () => new Date(0),
++        getSender: () => "@alice:matrix.test",
++        getOriginalContent: () => content,
++        getContent: () => content,
++        getUnsigned: () => ({}),
++        isDecryptionFailure: () => options.decryptionFailure === true,
++        isRedacted: () => options.redacted === true,
++        replacingEventId: () => undefined,
++        replyEventId: undefined,
++        on: () => {},
++        off: () => {},
++    } as unknown as MatrixEvent;
++}
++
++const fakeRoom = {
++    client: { getUserId: () => "@me:matrix.test", getSafeUserId: () => "@me:matrix.test", getUser: () => null },
++    getMember: () => null,
++    getLiveTimeline: () => ({ getState: () => undefined }),
++    getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
++    findEventById: () => undefined,
++} as unknown as Room;
++
++const make = (content: Record<string, unknown>, options = {}) =>
++    new MatrixChatMessage(fakeEvent(content, options), fakeRoom);
++
++// A newer version wrote reply cards into the message; this one reads the plain words
++const body = "I looked at https://shop.example/lamps and Amazon.com\n\n1. Lumo · <https://a.example/1>";
++
++describe("a message with a newer version's reply cards", () => {
++    it("has nothing to look up, in the Brick's own words or the card's", () => {
++        const shown = get(make({ msgtype: "m.text", body, "universe.blocks": [] }).content);
++        expect(extractChatLinks(shown.body, 9)).toEqual([]);
++        for (const url of chatLinksIn(shown.body)) expect(sentWithoutPreview(shown.body, url)).toBe(true);
++        expect(chatLinksIn(shown.body)).toHaveLength(3);
++    });
++
++    it("stays so when it is changed while the chat is open", () => {
++        const message = make({ msgtype: "m.text", body, "universe.blocks": [] });
++        message.modifyContent("Now https://shop.example/new");
++        expect(extractChatLinks(get(message.content).body, 9)).toEqual([]);
++    });
++
++    it("leaves any other message as it was", () => {
++        expect(get(make({ msgtype: "m.text", body }).content).body).toBe(body);
++    });
++});
+diff --git a/play/src/front/Chat/LinkPreview/ChatLinks.ts b/play/src/front/Chat/LinkPreview/ChatLinks.ts
+index 1490c9fb..e81cde95 100644
+--- a/play/src/front/Chat/LinkPreview/ChatLinks.ts
++++ b/play/src/front/Chat/LinkPreview/ChatLinks.ts
+@@ -94,6 +94,29 @@ function findLinks(text: string | undefined): FoundLink[] {
+     return found.sort((a, b) => a.index - b.index);
+ }
+ 
++// A link sent as <link>. The composer and a card's words both write it this way
++const BRACKETED = /<(https?:\/\/[^\s<>]*)>/gi;
++// Brackets a person typed, as the composer sends them
++const TYPED = /&lt;(https?:\/\/(?:(?!&lt;|&gt;)[^\s<>])*)&gt;/gi;
++const BRACKETED_OR_TYPED = new RegExp(`${BRACKETED.source}|${TYPED.source}`, "gi");
++/** The words as the edit box, which reads HTML, must be given them: each <link> as the characters it is. */
++export function linksForEditing(body: string): string {
++    return body.replace(BRACKETED, (_, url: string) => `&lt;${url.replace(/&(?!amp;)/g, "&amp;")}&gt;`);
++}
++
++/** The edit box's words as they are sent: each <link> goes back as it was written before the box was opened. */
++export function linksAfterEditing(edited: string, original: string): string {
++    // The box gives every & back as &amp;, so the two are matched without it
++    const key = (url: string) => url.replace(/&amp;/g, "&");
++    // The box shows a <link> and brackets the person typed alike, so each goes back in the order they stood
++    const had = new Map<string, string[]>();
++    for (const [written, bracketed, typed] of original.matchAll(BRACKETED_OR_TYPED)) {
++        const url = key(bracketed ?? typed);
++        had.set(url, [...(had.get(url) ?? []), written]);
++    }
++    return edited.replace(TYPED, (whole, url: string) => had.get(key(url))?.shift() ?? whole);
++}
++
+ // The composer keeps & as &amp;: the same link either way.
+ function sameLink(a: string, b: string): boolean {
+     return a.replace(/&amp;/g, "&") === b.replace(/&amp;/g, "&");
+@@ -113,6 +136,18 @@ export function chatLinksIn(text: string | undefined): string[] {
+     return urls.filter((url, index) => urls.indexOf(url) === index);
+ }
+ 
++/** Whether every time the text carries this link it was sent as <link>: its page is then asked for nothing. */
++export function sentWithoutPreview(text: string | undefined, url: string): boolean {
++    // `url` as chatLinksIn gives it
++    const same = findLinks(text).filter((link) => link.url.replace(/&amp;/g, "&") === url);
++    return same.length > 0 && same.every((link) => link.noPreview);
++}
++
++/** The words with every link in them as <link>. */
++export function allWithoutPreview(text: string): string {
++    return withoutPreview(text, extractChatLinks(text, Number.MAX_SAFE_INTEGER));
++}
++
+ /**
+  * The text to send when the sender closed a link's preview in the message box: the link goes as <link>, the way
+  * Discord marks a link without a preview. It stays a link (Markdown shows <https://…> as one) and bots still read it.
+diff --git a/play/src/front/Chat/LinkPreview/tests/sentWithoutPreview.test.ts b/play/src/front/Chat/LinkPreview/tests/sentWithoutPreview.test.ts
+new file mode 100644
+index 00000000..86f52a68
+--- /dev/null
++++ b/play/src/front/Chat/LinkPreview/tests/sentWithoutPreview.test.ts
+@@ -0,0 +1,38 @@
++/** @vitest-environment jsdom */
++import { describe, expect, it } from "vitest";
++import { chatLinksIn, extractChatLinks, linksAfterEditing, linksForEditing, sentWithoutPreview } from "../ChatLinks";
++
++// What a card's words look like once a newer version has written them, read by this one after a rollback.
++const card = "Lamps\n\n1. Lumo · <https://Amazon.com> · $40 · <https://shop.example/lamp?a=1&b=2>";
++
++describe("links sent with no preview", () => {
++    it("are all marked, in a card's words", () => {
++        const links = chatLinksIn(card);
++        expect(links).toEqual(["https://Amazon.com", "https://shop.example/lamp?a=1&b=2"]);
++        expect(links.filter((url) => !sentWithoutPreview(card, url))).toEqual([]);
++    });
++
++    it("are marked when typed in brackets", () => {
++        expect(sentWithoutPreview("see &lt;https://a.example&gt;", "https://a.example")).toBe(true);
++    });
++
++    it("are matched as the Links tab lists them, however the address is written", () => {
++        const body = "<https://shop.example/l?a=1&amp;amp;b=2>";
++        for (const url of chatLinksIn(body)) expect(sentWithoutPreview(body, url)).toBe(true);
++    });
++
++    it("are still marked after the person edits their words", () => {
++        const written = "Tell me about <https://amazon.com>";
++        const box = document.createElement("div");
++        box.innerHTML = linksForEditing(written);
++        const sent = linksAfterEditing(box.innerHTML + " more", written);
++        expect(sent).toBe(`${written} more`);
++        expect(extractChatLinks(sent, 9)).toEqual([]);
++    });
++
++    it("leave other links to be looked up", () => {
++        expect(sentWithoutPreview("see https://a.example", "https://a.example")).toBe(false);
++        expect(sentWithoutPreview("<https://a.example> and https://a.example", "https://a.example")).toBe(false);
++        expect(sentWithoutPreview(undefined, "https://a.example")).toBe(false);
++    });
++});

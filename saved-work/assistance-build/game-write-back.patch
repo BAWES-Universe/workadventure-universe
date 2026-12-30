@@ -1,0 +1,531 @@
+From ef3ac91eaf4c964b50039ec6d7e081d610a2cf80 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 14:51:03 +0000
+Subject: [PATCH 1/3] "Write back" under the team's answer
+
+The button on the card opens a box and sends what was typed to the team, never
+anything else from the chat.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JGxPLtPQwsvH7Ymtg4caDH
+---
+ play/src/front/Chat/Bots/BrickTellCard.svelte | 107 ++++++++++++++++--
+ play/src/front/Chat/Bots/BrickTellCard.ts     |   7 ++
+ .../Bots/tests/BrickTellCardWriteBack.test.ts |  59 ++++++++++
+ .../bots/services/BotApiService.ts            |   9 ++
+ play/src/i18n/en-US/chat.ts                   |   8 ++
+ 5 files changed, 181 insertions(+), 9 deletions(-)
+ create mode 100644 play/src/front/Chat/Bots/tests/BrickTellCardWriteBack.test.ts
+
+diff --git a/play/src/front/Chat/Bots/BrickTellCard.svelte b/play/src/front/Chat/Bots/BrickTellCard.svelte
+index b5aa8c3a9..1298ea3ba 100644
+--- a/play/src/front/Chat/Bots/BrickTellCard.svelte
++++ b/play/src/front/Chat/Bots/BrickTellCard.svelte
+@@ -1,8 +1,37 @@
+ <script lang="ts">
+-    import type { BrickTellCard } from "./BrickTellCard";
++    import LL from "../../../i18n/i18n-svelte";
++    import { botApiService } from "../../external-modules/bots/services/BotApiService";
++    import { replyRequestId, type BrickTellCard } from "./BrickTellCard";
+ 
+     /** The buttons under something a Brick tells its owner. A place in Universe is followed by the chat's own link handling. */
+     export let card: BrickTellCard;
++
++    $: words = $LL.chat.brick.told;
++
++    let writingTo: string | undefined;
++    let note = "";
++    let state: "writing" | "sending" | "sent" | "failed" | "tooMany" = "writing";
++
++    function write(requestId: string) {
++        writingTo = requestId;
++        state = "writing";
++    }
++
++    function send() {
++        if (!writingTo || !note.trim() || state === "sending") return;
++        state = "sending";
++        botApiService
++            .writeBackToTeam(writingTo, note.trim())
++            .then((sent) => {
++                state = sent ? "sent" : "failed";
++                if (sent) {
++                    writingTo = undefined;
++                    note = "";
++                }
++            })
++            // What was typed stays in the box, to send again
++            .catch((error: { status?: number }) => (state = error?.status === 429 ? "tooMany" : "failed"));
++    }
+ </script>
+ 
+ <div class="brick-tell-card" class:with-words={card.title || card.line} data-testid="brickTellCard">
+@@ -14,16 +43,53 @@
+     {/if}
+     <div class="brick-tell-actions">
+         {#each card.buttons as button, index (index)}
+-            <a
+-                class="brick-tell-button"
+-                class:u-cta={index === 0}
+-                class:second={index > 0}
+-                href={button.href}
+-                target={button.href.startsWith("#") ? undefined : "_blank"}
+-                rel="noreferrer noopener">{button.label}</a
+-            >
++            {@const requestId = replyRequestId(button.href)}
++            {#if !requestId}
++                <a
++                    class="brick-tell-button"
++                    class:u-cta={index === 0}
++                    class:second={index > 0}
++                    href={button.href}
++                    target={button.href.startsWith("#") ? undefined : "_blank"}
++                    rel="noreferrer noopener">{button.label}</a
++                >
++            {:else if !writingTo}
++                <button
++                    type="button"
++                    class="brick-tell-button"
++                    class:u-cta={index === 0}
++                    class:second={index > 0}
++                    on:click|stopPropagation={() => write(requestId)}>{button.label}</button
++                >
++            {/if}
+         {/each}
+     </div>
++    {#if writingTo}
++        <form class="brick-tell-write" on:submit|preventDefault={send}>
++            <!-- What is typed here is not a chat shortcut -->
++            <textarea
++                bind:value={note}
++                rows="3"
++                maxlength="900"
++                dir="auto"
++                aria-label={card.buttons.find((button) => replyRequestId(button.href))?.label}
++                on:keydown|stopPropagation
++                on:keyup|stopPropagation
++                on:keypress|stopPropagation
++            />
++            <div class="brick-tell-actions">
++                <button type="submit" class="brick-tell-button u-cta" disabled={state === "sending" || !note.trim()}
++                    >{words.send()}</button
++                >
++                <button type="button" class="brick-tell-button second" on:click={() => (writingTo = undefined)}
++                    >{words.cancel()}</button
++                >
++            </div>
++        </form>
++    {/if}
++    {#if state === "sent"}<span class="brick-tell-line" role="status">{words.sent()}</span>{/if}
++    {#if writingTo && state === "failed"}<span class="brick-tell-line" role="alert">{words.failed()}</span>{/if}
++    {#if writingTo && state === "tooMany"}<span class="brick-tell-line" role="alert">{words.tooMany()}</span>{/if}
+ </div>
+ 
+ <style lang="scss">
+@@ -79,6 +145,29 @@
+         color: white;
+         -webkit-tap-highlight-color: transparent;
+     }
++    button.brick-tell-button {
++        border: 0;
++        cursor: pointer;
++    }
++    button.brick-tell-button:disabled {
++        opacity: 0.5;
++    }
++    .brick-tell-write {
++        display: flex;
++        flex-direction: column;
++        gap: 6px;
++    }
++    .brick-tell-write textarea {
++        width: 100%;
++        box-sizing: border-box;
++        border-radius: 8px;
++        border: 1px solid rgba(255, 255, 255, 0.2);
++        background: rgba(0, 0, 0, 0.25);
++        color: white;
++        /* 16px keeps a phone from zooming into the box */
++        font-size: 16px;
++        padding: 8px;
++    }
+     .brick-tell-button.second {
+         background: rgba(255, 255, 255, 0.1);
+     }
+diff --git a/play/src/front/Chat/Bots/BrickTellCard.ts b/play/src/front/Chat/Bots/BrickTellCard.ts
+index 7589898a8..ed1680f1b 100644
+--- a/play/src/front/Chat/Bots/BrickTellCard.ts
++++ b/play/src/front/Chat/Bots/BrickTellCard.ts
+@@ -21,6 +21,13 @@ export const STATUS_PAGE = "/admin/status";
+ 
+ const PLACE = /^#[a-z][\w=-]{0,60}$/;
+ 
++const REPLY = /^#reply=([\w-]{1,54})$/;
++
++/** The request a "Write back" button answers, when it is one: it opens a box under the card instead of going anywhere. */
++export function replyRequestId(href: string): string | undefined {
++    return REPLY.exec(href)?.[1];
++}
++
+ function buttonOf(value: unknown): BrickTellButton | undefined {
+     if (!value || typeof value !== "object") return undefined;
+     const { label, href } = value as Partial<BrickTellButton>;
+diff --git a/play/src/front/Chat/Bots/tests/BrickTellCardWriteBack.test.ts b/play/src/front/Chat/Bots/tests/BrickTellCardWriteBack.test.ts
+new file mode 100644
+index 000000000..c0fdf893d
+--- /dev/null
++++ b/play/src/front/Chat/Bots/tests/BrickTellCardWriteBack.test.ts
+@@ -0,0 +1,59 @@
++import { tick } from "svelte";
++import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
++import { loadLocale } from "../../../../i18n/i18n-util.sync";
++import { setLocale } from "../../../../i18n/i18n-svelte";
++import Card from "../BrickTellCard.svelte";
++
++const actions = vi.hoisted(() => ({ writeBackToTeam: vi.fn<() => Promise<boolean>>() }));
++vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: actions }));
++
++const id = "0b7c1d2e-1111-4222-8333-944455556666";
++const card = { title: "", line: "", buttons: [{ label: "Write back", href: `#reply=${id}` }] };
++
++describe("Write back under the team's answer", () => {
++    let target: HTMLElement;
++    let shown: Card | undefined;
++    beforeAll(() => {
++        loadLocale("en-US");
++        setLocale("en-US");
++    });
++    beforeEach(() => {
++        vi.clearAllMocks();
++        target = document.createElement("div");
++        document.body.appendChild(target);
++        shown = new Card({ target, props: { card } });
++    });
++    afterEach(() => {
++        shown?.$destroy();
++        target.remove();
++    });
++
++    const button = (label: string) =>
++        [...target.querySelectorAll("button")].find((one) => one.textContent?.trim() === label) as HTMLButtonElement;
++
++    async function type(text: string) {
++        button("Write back").click();
++        await tick();
++        const box = target.querySelector("textarea") as HTMLTextAreaElement;
++        box.value = text;
++        box.dispatchEvent(new Event("input"));
++        await tick();
++        button("Send").click();
++    }
++
++    it("opens a box instead of going anywhere, sends what was typed and says so", async () => {
++        expect(target.querySelector("a")).toBeNull();
++        actions.writeBackToTeam.mockResolvedValueOnce(true);
++        await type("  Still not working  ");
++        await vi.waitFor(() => expect(target.textContent).toContain("✓ Sent to the team"));
++        expect(actions.writeBackToTeam).toHaveBeenCalledWith(id, "Still not working");
++        expect(target.querySelector("textarea")).toBeNull();
++    });
++
++    it("keeps what was typed when it didn't arrive", async () => {
++        actions.writeBackToTeam.mockRejectedValueOnce(Object.assign(new Error("no"), { status: 429 }));
++        await type("Hello");
++        await vi.waitFor(() => expect(target.textContent).toContain("Try again tomorrow."));
++        expect((target.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Hello");
++    });
++});
+diff --git a/play/src/front/external-modules/bots/services/BotApiService.ts b/play/src/front/external-modules/bots/services/BotApiService.ts
+index 0d7a4f3f2..4ef3a2b13 100644
+--- a/play/src/front/external-modules/bots/services/BotApiService.ts
++++ b/play/src/front/external-modules/bots/services/BotApiService.ts
+@@ -1717,6 +1717,15 @@ export class BotApiService {
+         });
+     }
+ 
++    /** "Write back" under the team's answer to "Request assistance". Answers whether Orbit has it. */
++    async writeBackToTeam(requestId: string, note: string): Promise<boolean> {
++        const answer = await this.appsCall("/api/me/usage/request-assistance", {
++            method: "POST",
++            body: JSON.stringify({ about: "reply", id: requestId, note }),
++        });
++        return (answer as { sent?: unknown } | null)?.sent === true;
++    }
++
+     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
+     async getMyApps(): Promise<unknown> {
+         return await this.appsCall("/api/me/apps");
+diff --git a/play/src/i18n/en-US/chat.ts b/play/src/i18n/en-US/chat.ts
+index 5b3d9b073..860145c1a 100644
+--- a/play/src/i18n/en-US/chat.ts
++++ b/play/src/i18n/en-US/chat.ts
+@@ -1916,6 +1916,14 @@ const chat: BaseTranslation = {
+             takeOverShared:
+                 "{name} is doing more than one job on this computer. You can take over when it's down to one, or pause the others first.",
+         },
++        // "Write back" under the team's answer to "Request assistance"
++        told: {
++            send: "Send",
++            cancel: "Cancel",
++            sent: "✓ Sent to the team",
++            failed: "I couldn't confirm it was sent. Try again.",
++            tooMany: "You have sent a lot today. Try again tomorrow.",
++        },
+         // Usage (#1999): one bar and plain words, never a count and never a price
+         usage: {
+             title: "Usage",
+-- 
+2.43.0
+
+
+From b6bc811eb2b1d0090c2c2739adea17bd65ae77eb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 15:02:43 +0000
+Subject: [PATCH 2/3] "Write back" as drawn: one quiet button under the answer
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JGxPLtPQwsvH7Ymtg4caDH
+---
+ play/src/front/Chat/Bots/BrickTellCard.svelte | 16 ++++++++++++----
+ 1 file changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/play/src/front/Chat/Bots/BrickTellCard.svelte b/play/src/front/Chat/Bots/BrickTellCard.svelte
+index 1298ea3ba..50d17c6c5 100644
+--- a/play/src/front/Chat/Bots/BrickTellCard.svelte
++++ b/play/src/front/Chat/Bots/BrickTellCard.svelte
+@@ -8,6 +8,9 @@
+ 
+     $: words = $LL.chat.brick.told;
+ 
++    // "Write back" is one quiet button the width of the message above it (the approved drawing)
++    $: answering = card.buttons.some((button) => replyRequestId(button.href));
++
+     let writingTo: string | undefined;
+     let note = "";
+     let state: "writing" | "sending" | "sent" | "failed" | "tooMany" = "writing";
+@@ -34,7 +37,7 @@
+     }
+ </script>
+ 
+-<div class="brick-tell-card" class:with-words={card.title || card.line} data-testid="brickTellCard">
++<div class="brick-tell-card" class:with-words={card.title || card.line} class:answering data-testid="brickTellCard">
+     {#if card.title}
+         <span class="brick-tell-title">{card.title}</span>
+     {/if}
+@@ -56,9 +59,7 @@
+             {:else if !writingTo}
+                 <button
+                     type="button"
+-                    class="brick-tell-button"
+-                    class:u-cta={index === 0}
+-                    class:second={index > 0}
++                    class="brick-tell-button second reply"
+                     on:click|stopPropagation={() => write(requestId)}>{button.label}</button
+                 >
+             {/if}
+@@ -152,6 +153,12 @@
+     button.brick-tell-button:disabled {
+         opacity: 0.5;
+     }
++    .brick-tell-card.answering {
++        width: 300px;
++    }
++    .brick-tell-button.reply {
++        flex: 1;
++    }
+     .brick-tell-write {
+         display: flex;
+         flex-direction: column;
+@@ -164,6 +171,7 @@
+         border: 1px solid rgba(255, 255, 255, 0.2);
+         background: rgba(0, 0, 0, 0.25);
+         color: white;
++        font-family: inherit;
+         /* 16px keeps a phone from zooming into the box */
+         font-size: 16px;
+         padding: 8px;
+-- 
+2.43.0
+
+
+From 74bbbef13f2fc3657ff579d9d0e0b185bed809d2 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Sun, 27 Dec 2026 16:37:24 +0000
+Subject: [PATCH 3/3] "Ask for more" under a told card asks with one tap
+
+It says so once sent, and says there is nothing to ask for yet when something is
+left. An ask carries the person's time zone.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JGxPLtPQwsvH7Ymtg4caDH
+---
+ play/src/front/Chat/Bots/BrickTellCard.svelte | 31 +++++++++++++++++--
+ play/src/front/Chat/Bots/BrickTellCard.ts     |  7 +++++
+ .../Bots/tests/BrickTellCardWriteBack.test.ts | 28 ++++++++++++++++-
+ .../bots/services/BotApiService.ts            |  8 +++--
+ play/src/i18n/en-US/chat.ts                   |  2 ++
+ 5 files changed, 71 insertions(+), 5 deletions(-)
+
+diff --git a/play/src/front/Chat/Bots/BrickTellCard.svelte b/play/src/front/Chat/Bots/BrickTellCard.svelte
+index 50d17c6c5..4c45ba2af 100644
+--- a/play/src/front/Chat/Bots/BrickTellCard.svelte
++++ b/play/src/front/Chat/Bots/BrickTellCard.svelte
+@@ -1,7 +1,7 @@
+ <script lang="ts">
+     import LL from "../../../i18n/i18n-svelte";
+     import { botApiService } from "../../external-modules/bots/services/BotApiService";
+-    import { replyRequestId, type BrickTellCard } from "./BrickTellCard";
++    import { askCategory, replyRequestId, type BrickTellCard } from "./BrickTellCard";
+ 
+     /** The buttons under something a Brick tells its owner. A place in Universe is followed by the chat's own link handling. */
+     export let card: BrickTellCard;
+@@ -15,6 +15,18 @@
+     let note = "";
+     let state: "writing" | "sending" | "sent" | "failed" | "tooMany" = "writing";
+ 
++    let asking: "no" | "sending" | "asked" | "notNeeded" | "failed" = "no";
++
++    function askMore(category: "replies" | "computer" | "apps") {
++        if (asking === "sending") return;
++        asking = "sending";
++        botApiService
++            .askForMoreUsage(category)
++            .then(() => (asking = "asked"))
++            // Orbit says "not used up" when there is nothing to ask for yet
++            .catch((error: { status?: number }) => (asking = error?.status === 409 ? "notNeeded" : "failed"));
++    }
++
+     function write(requestId: string) {
+         writingTo = requestId;
+         state = "writing";
+@@ -47,7 +59,19 @@
+     <div class="brick-tell-actions">
+         {#each card.buttons as button, index (index)}
+             {@const requestId = replyRequestId(button.href)}
+-            {#if !requestId}
++            {@const category = askCategory(button.href)}
++            {#if category}
++                {#if asking !== "asked" && asking !== "notNeeded"}
++                    <button
++                        type="button"
++                        class="brick-tell-button"
++                        class:u-cta={index === 0}
++                        class:second={index > 0}
++                        disabled={asking === "sending"}
++                        on:click|stopPropagation={() => askMore(category)}>{button.label}</button
++                    >
++                {/if}
++            {:else if !requestId}
+                 <a
+                     class="brick-tell-button"
+                     class:u-cta={index === 0}
+@@ -88,6 +112,9 @@
+             </div>
+         </form>
+     {/if}
++    {#if asking === "asked"}<span class="brick-tell-line" role="status">{words.asked()}</span>{/if}
++    {#if asking === "notNeeded"}<span class="brick-tell-line" role="status">{words.notNeeded()}</span>{/if}
++    {#if asking === "failed"}<span class="brick-tell-line" role="alert">{words.failed()}</span>{/if}
+     {#if state === "sent"}<span class="brick-tell-line" role="status">{words.sent()}</span>{/if}
+     {#if writingTo && state === "failed"}<span class="brick-tell-line" role="alert">{words.failed()}</span>{/if}
+     {#if writingTo && state === "tooMany"}<span class="brick-tell-line" role="alert">{words.tooMany()}</span>{/if}
+diff --git a/play/src/front/Chat/Bots/BrickTellCard.ts b/play/src/front/Chat/Bots/BrickTellCard.ts
+index ed1680f1b..5cc51efaa 100644
+--- a/play/src/front/Chat/Bots/BrickTellCard.ts
++++ b/play/src/front/Chat/Bots/BrickTellCard.ts
+@@ -23,6 +23,13 @@ const PLACE = /^#[a-z][\w=-]{0,60}$/;
+ 
+ const REPLY = /^#reply=([\w-]{1,54})$/;
+ 
++const ASK = /^#ask-more=(replies|computer|apps)$/;
++
++/** What an "Ask for more" button asks for, when it is one: the tap asks, instead of going anywhere. */
++export function askCategory(href: string): "replies" | "computer" | "apps" | undefined {
++    return ASK.exec(href)?.[1] as "replies" | "computer" | "apps" | undefined;
++}
++
+ /** The request a "Write back" button answers, when it is one: it opens a box under the card instead of going anywhere. */
+ export function replyRequestId(href: string): string | undefined {
+     return REPLY.exec(href)?.[1];
+diff --git a/play/src/front/Chat/Bots/tests/BrickTellCardWriteBack.test.ts b/play/src/front/Chat/Bots/tests/BrickTellCardWriteBack.test.ts
+index c0fdf893d..af259af29 100644
+--- a/play/src/front/Chat/Bots/tests/BrickTellCardWriteBack.test.ts
++++ b/play/src/front/Chat/Bots/tests/BrickTellCardWriteBack.test.ts
+@@ -4,7 +4,10 @@ import { loadLocale } from "../../../../i18n/i18n-util.sync";
+ import { setLocale } from "../../../../i18n/i18n-svelte";
+ import Card from "../BrickTellCard.svelte";
+ 
+-const actions = vi.hoisted(() => ({ writeBackToTeam: vi.fn<() => Promise<boolean>>() }));
++const actions = vi.hoisted(() => ({
++    writeBackToTeam: vi.fn<() => Promise<boolean>>(),
++    askForMoreUsage: vi.fn<() => Promise<unknown>>(),
++}));
+ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: actions }));
+ 
+ const id = "0b7c1d2e-1111-4222-8333-944455556666";
+@@ -56,4 +59,27 @@ describe("Write back under the team's answer", () => {
+         await vi.waitFor(() => expect(target.textContent).toContain("Try again tomorrow."));
+         expect((target.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Hello");
+     });
++
++    it("asks for more with one tap, and says when there is nothing to ask for yet", async () => {
++        const ended = {
++            title: "",
++            line: "",
++            buttons: [
++                { label: "See usage", href: "#usage" },
++                { label: "Ask for more", href: "#ask-more=computer" },
++            ],
++        };
++        shown?.$destroy();
++        shown = new Card({ target, props: { card: ended } });
++        actions.askForMoreUsage.mockResolvedValueOnce({ asked: true });
++        button("Ask for more").click();
++        await vi.waitFor(() => expect(target.textContent).toContain("✓ Asked"));
++        expect(actions.askForMoreUsage).toHaveBeenCalledWith("computer");
++        expect(target.querySelector("a")?.getAttribute("href")).toBe("#usage");
++        shown.$destroy();
++        shown = new Card({ target, props: { card: ended } });
++        actions.askForMoreUsage.mockRejectedValueOnce(Object.assign(new Error("no"), { status: 409 }));
++        button("Ask for more").click();
++        await vi.waitFor(() => expect(target.textContent).toContain("nothing to ask for yet"));
++    });
+ });
+diff --git a/play/src/front/external-modules/bots/services/BotApiService.ts b/play/src/front/external-modules/bots/services/BotApiService.ts
+index 4ef3a2b13..f2e6810fd 100644
+--- a/play/src/front/external-modules/bots/services/BotApiService.ts
++++ b/play/src/front/external-modules/bots/services/BotApiService.ts
+@@ -1695,11 +1695,15 @@ export class BotApiService {
+      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
+      * can't be reached.
+      */
+-    async askForMoreUsage(category?: "apps" | "computer"): Promise<unknown> {
++    async askForMoreUsage(category?: "apps" | "computer" | "replies"): Promise<unknown> {
+         const response = await this.fetch("/api/me/usage/ask-for-more", {
+             method: "POST",
++            // With their time zone, an answer of "no" can say when it comes back in their time
+             ...(category
+-                ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ category }) }
++                ? {
++                      headers: { "Content-Type": "application/json" },
++                      body: JSON.stringify({ category, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
++                  }
+                 : {}),
+         });
+         return response.json();
+diff --git a/play/src/i18n/en-US/chat.ts b/play/src/i18n/en-US/chat.ts
+index 860145c1a..c0fa20d08 100644
+--- a/play/src/i18n/en-US/chat.ts
++++ b/play/src/i18n/en-US/chat.ts
+@@ -1923,6 +1923,8 @@ const chat: BaseTranslation = {
+             sent: "✓ Sent to the team",
+             failed: "I couldn't confirm it was sent. Try again.",
+             tooMany: "You have sent a lot today. Try again tomorrow.",
++            asked: "✓ Asked",
++            notNeeded: "You still have some left, so there is nothing to ask for yet.",
+         },
+         // Usage (#1999): one bar and plain words, never a count and never a price
+         usage: {
+-- 
+2.43.0
+

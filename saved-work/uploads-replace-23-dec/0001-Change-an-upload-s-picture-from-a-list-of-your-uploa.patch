@@ -1,0 +1,2004 @@
+From db93d40bc411605f876aeee0028846390455910c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 11:15:23 +0000
+Subject: [PATCH 1/3] Change an upload's picture from a list of your uploads
+
+A "Your uploads" list in the object picker shows each upload with where it is
+placed. Replace the picture swaps in one of the same size, lists the rooms that
+change, offers Undo, and needs the same rights as deleting.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JGxPLvcUK2LPXiFSLsxLFT
+---
+ libs/map-editor/src/ImageSize.ts              |  55 +++
+ libs/map-editor/src/index.ts                  |   1 +
+ libs/map-editor/tests/ImageSize.test.ts       |  77 ++++
+ map-storage/src/MapStorageServer.ts           |  66 +++-
+ .../Services/CustomEntityCollectionService.ts |  34 ++
+ .../CustomEntityCollectionService.test.ts     |  45 ++-
+ map-storage/src/Upload/DiskFileSystem.ts      |   4 +
+ map-storage/src/Upload/FileSystemInterface.ts |   2 +
+ map-storage/src/Upload/S3FileSystem.ts        |   8 +
+ .../src/tests/MapStorageServer.test.ts        |  59 ++-
+ messages/protos/messages.proto                |  10 +
+ .../MapEditor/EditMode/ObjectsPanel.svelte    | 127 ++++++-
+ .../MapEditor/EditMode/ReplacePicture.svelte  | 359 ++++++++++++++++++
+ .../MapEditor/EditMode/UploadGuide.svelte     |  11 +-
+ .../MapEditor/EditMode/UploadList.svelte      | 217 +++++++++++
+ .../MapEditor/EditMode/replacePicture.ts      |  19 +
+ .../EditMode/tests/ReplacePicture.test.ts     | 139 +++++++
+ .../EditMode/tests/UploadList.test.ts         |  72 ++++
+ play/src/front/Connection/RoomConnection.ts   |  21 +
+ play/src/front/Phaser/ECS/Entity.ts           |   6 +
+ .../Phaser/Game/GameMap/EntitiesManager.ts    |  15 +
+ .../ReplaceCustomEntityPictureFrontCommand.ts |  37 ++
+ .../MapEditor/EntitiesCollectionsManager.ts   |  15 +
+ .../Game/MapEditor/Tools/EntityEditorTool.ts  |  27 ++
+ play/src/front/Stores/MapEditorStore.ts       |   4 +
+ play/src/i18n/ar-SA/mapEditor.ts              |  28 ++
+ play/src/i18n/en-US/mapEditor.ts              |  25 ++
+ 27 files changed, 1467 insertions(+), 16 deletions(-)
+ create mode 100644 libs/map-editor/src/ImageSize.ts
+ create mode 100644 libs/map-editor/tests/ImageSize.test.ts
+ create mode 100644 play/src/front/Components/MapEditor/EditMode/ReplacePicture.svelte
+ create mode 100644 play/src/front/Components/MapEditor/EditMode/UploadList.svelte
+ create mode 100644 play/src/front/Components/MapEditor/EditMode/replacePicture.ts
+ create mode 100644 play/src/front/Components/MapEditor/EditMode/tests/ReplacePicture.test.ts
+ create mode 100644 play/src/front/Components/MapEditor/EditMode/tests/UploadList.test.ts
+ create mode 100644 play/src/front/Phaser/Game/MapEditor/Commands/Entity/ReplaceCustomEntityPictureFrontCommand.ts
+
+diff --git a/libs/map-editor/src/ImageSize.ts b/libs/map-editor/src/ImageSize.ts
+new file mode 100644
+index 00000000..05cad7b5
+--- /dev/null
++++ b/libs/map-editor/src/ImageSize.ts
+@@ -0,0 +1,55 @@
++/**
++ * The pixel size of a PNG, JPEG or WebP picture, read from its first bytes: a replaced picture must have the size of
++ * the one it takes the place of, so that nothing on the map shifts or gets blocked. Undefined for anything else.
++ */
++export function imageSize(bytes: Uint8Array): { width: number; height: number; jpeg: boolean } | undefined {
++    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
++    const text = (offset: number, length: number) => String.fromCharCode(...bytes.subarray(offset, offset + length));
++    const size = (width: number, height: number, jpeg = false) =>
++        width > 0 && height > 0 ? { width, height, jpeg } : undefined;
++
++    if (bytes.length >= 24 && text(1, 3) === "PNG") {
++        return size(view.getUint32(16), view.getUint32(20));
++    }
++    if (bytes.length >= 30 && text(0, 4) === "RIFF" && text(8, 4) === "WEBP") {
++        const format = text(12, 4);
++        if (format === "VP8 ") {
++            return size(view.getUint16(26, true) & 0x3fff, view.getUint16(28, true) & 0x3fff);
++        }
++        if (format === "VP8L") {
++            const packed = view.getUint32(21, true);
++            return size((packed & 0x3fff) + 1, ((packed >>> 14) & 0x3fff) + 1);
++        }
++        if (format === "VP8X") {
++            return size(1 + (view.getUint32(24, true) & 0xffffff), 1 + ((view.getUint32(26, true) >>> 8) & 0xffffff));
++        }
++        return undefined;
++    }
++    if (bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8) {
++        // JPEG: walk its segments to the one that carries the frame's size
++        let offset = 2;
++        while (offset + 9 < bytes.length) {
++            if (bytes[offset] !== 0xff) return undefined;
++            const marker = bytes[offset + 1];
++            if (marker === 0xff) {
++                offset++;
++                continue;
++            }
++            // SOF0 to SOF15, without the three markers in that range that are not frames
++            if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) {
++                return size(view.getUint16(offset + 7), view.getUint16(offset + 5), true);
++            }
++            offset += 2 + view.getUint16(offset + 2);
++        }
++    }
++    return undefined;
++}
++
++/** Whether a new picture fits where the old one was. A photo may be stored turned a quarter and shown upright. */
++export function sameImageSize(before: Uint8Array, after: Uint8Array): boolean {
++    const a = imageSize(before);
++    const b = imageSize(after);
++    if (!a || !b) return false;
++    if (a.width === b.width && a.height === b.height) return true;
++    return (a.jpeg || b.jpeg) && a.width === b.height && a.height === b.width;
++}
+diff --git a/libs/map-editor/src/index.ts b/libs/map-editor/src/index.ts
+index a9d8107b..55506518 100644
+--- a/libs/map-editor/src/index.ts
++++ b/libs/map-editor/src/index.ts
+@@ -21,6 +21,7 @@ export * from "./Constants/CustomEntityCollectionConstants";
+ export * from "./FunctionalTypes/Result";
+ export * from "./WAMSettingsUtils";
+ export * from "./Constants/EntityUploadSupportedFormats";
++export * from "./ImageSize";
+ export * from "./Constants/FileUploadSupportedFormats";
+ export * from "./Permissions/EntityPermissions";
+ export * from "./Permissions/AreaPermissions";
+diff --git a/libs/map-editor/tests/ImageSize.test.ts b/libs/map-editor/tests/ImageSize.test.ts
+new file mode 100644
+index 00000000..08bb83ac
+--- /dev/null
++++ b/libs/map-editor/tests/ImageSize.test.ts
+@@ -0,0 +1,77 @@
++import { describe, expect, it } from "vitest";
++import { imageSize, sameImageSize } from "../src/ImageSize";
++
++function bytes(length: number, write: (view: DataView, all: Uint8Array) => void): Uint8Array {
++    const all = new Uint8Array(length);
++    write(new DataView(all.buffer), all);
++    return all;
++}
++const text = (all: Uint8Array, offset: number, value: string) =>
++    all.set(
++        [...value].map((char) => char.charCodeAt(0)),
++        offset
++    );
++
++const png = (width: number, height: number) =>
++    bytes(32, (view, all) => {
++        text(all, 1, "PNG");
++        view.setUint32(16, width);
++        view.setUint32(20, height);
++    });
++const jpeg = (width: number, height: number) =>
++    bytes(24, (view, all) => {
++        all.set([0xff, 0xd8, 0xff, 0xe0], 0);
++        view.setUint16(4, 4);
++        all.set([0xff, 0xc0], 8);
++        view.setUint16(10, 11);
++        view.setUint16(13, height);
++        view.setUint16(15, width);
++    });
++const webp = (format: string, write: (view: DataView) => void) =>
++    bytes(32, (view, all) => {
++        text(all, 0, "RIFF");
++        text(all, 8, "WEBP");
++        text(all, 12, format);
++        write(view);
++    });
++
++describe("imageSize", () => {
++    it("reads PNG, JPEG and the three kinds of WebP", () => {
++        expect(imageSize(png(64, 96))).toMatchObject({ width: 64, height: 96 });
++        expect(imageSize(jpeg(300, 200))).toMatchObject({ width: 300, height: 200 });
++        expect(
++            imageSize(
++                webp("VP8 ", (view) => {
++                    view.setUint16(26, 40, true);
++                    view.setUint16(28, 50, true);
++                })
++            )
++        ).toMatchObject({ width: 40, height: 50 });
++        expect(imageSize(webp("VP8L", (view) => view.setUint32(21, 39 | (49 << 14), true)))).toMatchObject({
++            width: 40,
++            height: 50,
++        });
++        expect(
++            imageSize(
++                webp("VP8X", (view) => {
++                    view.setUint8(24, 39);
++                    view.setUint8(27, 49);
++                })
++            )
++        ).toMatchObject({ width: 40, height: 50 });
++    });
++
++    it("has no size for anything else", () => {
++        expect(imageSize(new Uint8Array(0))).toBeUndefined();
++        expect(imageSize(new TextEncoder().encode("<svg width='64' height='64'></svg>"))).toBeUndefined();
++    });
++
++    it("takes a new picture only when it is as big as the old one", () => {
++        expect(sameImageSize(png(64, 64), png(64, 64))).toBe(true);
++        expect(sameImageSize(png(64, 64), png(64, 65))).toBe(false);
++        expect(sameImageSize(png(64, 96), png(96, 64))).toBe(false);
++        // A phone photo is stored on its side and shown upright
++        expect(sameImageSize(png(64, 96), jpeg(96, 64))).toBe(true);
++        expect(sameImageSize(png(64, 64), new Uint8Array(0))).toBe(false);
++    });
++});
+diff --git a/map-storage/src/MapStorageServer.ts b/map-storage/src/MapStorageServer.ts
+index 86e5c5f7..e036bc2b 100644
+--- a/map-storage/src/MapStorageServer.ts
++++ b/map-storage/src/MapStorageServer.ts
+@@ -27,6 +27,7 @@ import type {
+     PingMessage,
+     UpdateMapToNewestWithKeyMessage,
+     UploadCopiesAnswer,
++    ReplaceCustomEntityPictureMessage,
+     UploadCopiesWithKeyMessage,
+ } from "@workadventure/messages";
+ import type { Empty } from "@workadventure/messages/src/ts-proto-generated/google/protobuf/empty";
+@@ -36,7 +37,7 @@ import { DeleteCustomEntityMapStorageCommand } from "./Commands/Entity/DeleteCus
+ import { ModifyCustomEntityMapStorageCommand } from "./Commands/Entity/ModifyCustomEntityMapStorageCommand";
+ import { UploadEntityMapStorageCommand } from "./Commands/Entity/UploadEntityMapStorageCommand";
+ import { CustomEntityCollectionService } from "./Services/CustomEntityCollectionService";
+-import { countCopiesByRoom, hasCopyOutsideUserRights } from "./Services/CustomEntityCopies";
++import { countCopiesByRoom, hasCopyOutsideUserRights, listWorldMapKeys } from "./Services/CustomEntityCopies";
+ import { deleteUploadEverywhere } from "./Services/UploadDeletion";
+ import { uploadDeletionNotifier } from "./Services/UploadDeletionNotifier";
+ import { entitiesManager } from "./EntitiesManager";
+@@ -66,6 +67,7 @@ const COMMANDS_ACCESSIBLE_WITHOUT_CAN_EDIT = new Set<string>([
+     "uploadEntityMessage",
+     "modifyCustomEntityMessage",
+     "deleteCustomEntityMessage",
++    "replaceCustomEntityPictureMessage",
+ ]);
+ 
+ /**
+@@ -141,6 +143,32 @@ async function mayDeleteUpload(
+     return true;
+ }
+ 
++/**
++ * The other rooms of the world, as paths inside it, after keeping the new picture's command for the ones in memory, so
++ * that someone who joins right now still gets it.
++ */
++async function otherRoomsOfWorld(
++    mapKey: string,
++    universeWorldPath: string,
++    commandId: string,
++    replaceCustomEntityPictureMessage: ReplaceCustomEntityPictureMessage
++): Promise<string[]> {
++    const { mapKeys } = await listWorldMapKeys(mapKey, universeWorldPath);
++    for (const key of mapsManager.getLoadedMaps()) {
++        if (key === mapKey || !mapKeys.has(key)) continue;
++        mapsManager.addCommandToQueue(key, {
++            id: commandId,
++            editMapMessage: {
++                message: {
++                    $case: "replaceCustomEntityPictureMessage",
++                    replaceCustomEntityPictureMessage,
++                },
++            },
++        });
++    }
++    return [...mapKeys.entries()].filter(([key]) => key !== mapKey).map(([, pathInWorld]) => pathInWorld);
++}
++
+ const mapStorageServer: MapStorageServer = {
+     ping(call: ServerUnaryCall<PingMessage, Empty>, callback: sendUnaryData<PingMessage>): void {
+         callback(null, call.request);
+@@ -253,9 +281,11 @@ const mapStorageServer: MapStorageServer = {
+                 return;
+             }
+ 
++            // A new picture changes every room of the world too, so it takes its turn with whole deletes
+             const wholeUploadDelete =
+-                editMapCommandMessage.editMapMessage.message.$case === "deleteCustomEntityMessage" &&
+-                editMapCommandMessage.editMapMessage.message.deleteCustomEntityMessage.wholeUpload;
++                editMapCommandMessage.editMapMessage.message.$case === "replaceCustomEntityPictureMessage" ||
++                (editMapCommandMessage.editMapMessage.message.$case === "deleteCustomEntityMessage" &&
++                    editMapCommandMessage.editMapMessage.message.deleteCustomEntityMessage.wholeUpload);
+             const editionLocks = editionLocksFor(wholeUploadDelete, `${mapUrl.hostname}/${universeWorldPath}`);
+             await editionLocks.waitForLock(mapKey, async () => {
+                 const editMapCommandMessage = call.request.editMapCommandMessage;
+@@ -611,6 +641,36 @@ const mapStorageServer: MapStorageServer = {
+                         );
+                         break;
+                     }
++                    case "replaceCustomEntityPictureMessage": {
++                        const message = editMapMessage.replaceCustomEntityPictureMessage;
++                        const uploads = new CustomEntityCollectionService(mapUrl.hostname, universeWorldPath);
++                        const pictureIds = (await uploads.getUploadPictures(message.id)).map((picture) => picture.id);
++                        // It changes every placed copy, in every room: the same rule as deleting the upload.
++                        if (
++                            !(await mayDeleteUpload(
++                                { mapKey, universeWorldPath, uploads, id: message.id, pictureIds },
++                                { uuid: userUUID, tags: connectedUserTags, canEdit: userCanEdit }
++                            ))
++                        ) {
++                            throw new Error(
++                                `User ${userUUID} is not allowed to replace the object ${message.id} on map ${mapUrl}`
++                            );
++                        }
++                        await uploads.replacePicture(message.id, message.file, message.imagePath);
++                        // Everyone fetches the new picture by its name; the bytes are not sent around.
++                        message.file = new Uint8Array(0);
++                        const otherRooms = await otherRoomsOfWorld(mapKey, universeWorldPath, commandId, message);
++                        uploadDeletionNotifier
++                            .tell(
++                                otherRooms.map((room) => wamUrlInWorld(mapUrl, universeWorldPath, room)),
++                                editMapCommandMessage
++                            )
++                            .catch((err: unknown) => {
++                                console.error(`[${new Date().toISOString()}]`, err);
++                                Sentry.captureException(err);
++                            });
++                        break;
++                    }
+                     case "updateWAMSettingsMessage": {
+                         const message = editMapMessage.updateWAMSettingsMessage;
+                         const wam = gameMap.getWam();
+diff --git a/map-storage/src/Services/CustomEntityCollectionService.ts b/map-storage/src/Services/CustomEntityCollectionService.ts
+index f12b8857..3c85e6af 100644
+--- a/map-storage/src/Services/CustomEntityCollectionService.ts
++++ b/map-storage/src/Services/CustomEntityCollectionService.ts
+@@ -7,6 +7,7 @@ import {
+     EntityRawPrefab,
+     entityUploadSupportedFormatForMapStorage,
+     mapCustomEntityDirectionToDirection,
++    sameImageSize,
+ } from "@workadventure/map-editor";
+ import type {
+     DeleteCustomEntityMessage,
+@@ -151,6 +152,39 @@ export class CustomEntityCollectionService {
+         });
+     }
+ 
++    /**
++     * Puts a new picture of the same size in the place of one picture of an upload. It is saved under its own new name,
++     * so no cache keeps showing the old one; the old file goes once the collection no longer names it.
++     */
++    public async replacePicture(id: string, file: Uint8Array, imagePath: string): Promise<void> {
++        const picture = await this.getEntity(id);
++        if (!picture) {
++            throw new Error(`There is no object ${id}`);
++        }
++        const fileName = path.parse(imagePath).base;
++        if (fileName !== imagePath || (await this.isTaken("", imagePath))) {
++            throw new Error(`The file name ${imagePath} cannot be used`);
++        }
++        const before = await fileSystem.readFileAsBytes(this.getEntityToUploadVirtualPath(picture.imagePath));
++        if (!sameImageSize(before, file)) {
++            throw new Error("The new picture does not have the same size");
++        }
++        await fileSystem.writeByteArrayAsFile(this.getEntityToUploadVirtualPath(imagePath), file);
++        await this.updateCollection((customEntityCollection) => {
++            const entity = customEntityCollection.collection.find((each) => each.id === id);
++            if (!entity) {
++                throw new Error(`There is no object ${id}`);
++            }
++            entity.imagePath = imagePath;
++            return true;
++        });
++        try {
++            await fileSystem.deleteFiles(this.getEntityToUploadVirtualPath(picture.imagePath));
++        } catch (e) {
++            console.error(`[${new Date().toISOString()}] Could not remove the old file of ${id}`, e);
++        }
++    }
++
+     public async deleteEntity(deleteCustomEntityMessage: DeleteCustomEntityMessage) {
+         const { id } = deleteCustomEntityMessage;
+         let customEntityToDelete: EntityRawPrefab | undefined;
+diff --git a/map-storage/src/Services/tests/CustomEntityCollectionService.test.ts b/map-storage/src/Services/tests/CustomEntityCollectionService.test.ts
+index bc03c2f9..6b94b7b3 100644
+--- a/map-storage/src/Services/tests/CustomEntityCollectionService.test.ts
++++ b/map-storage/src/Services/tests/CustomEntityCollectionService.test.ts
+@@ -1,6 +1,8 @@
+ import { describe, expect, it, vi } from "vitest";
+ 
+ const files = new Map<string, string>();
++// The bytes of the pictures that were written, for the ones read back
++const pictures = new Map<string, Uint8Array>();
+ const tick = () =>
+     new Promise<void>((resolve) => {
+         setTimeout(resolve, 5);
+@@ -18,8 +20,10 @@ vi.mock("../../fileSystem", () => ({
+             await tick();
+             files.set(p, content);
+         },
+-        writeByteArrayAsFile: (p: string) => {
++        readFileAsBytes: (p: string) => Promise.resolve(pictures.get(p) ?? new Uint8Array()),
++        writeByteArrayAsFile: (p: string, content: Uint8Array) => {
+             files.set(p, "bytes");
++            pictures.set(p, content);
+             return Promise.resolve();
+         },
+         deleteFiles: (p: string) => {
+@@ -133,4 +137,43 @@ describe("CustomEntityCollectionService", () => {
+         files.set("host/universe/world/assets/entities/orphan.png", "bytes");
+         expect(await service.isTaken("new", "orphan.png")).toBe(true);
+     });
++
++    it("replaces a picture with one of the same size, under a new name, and drops the old file", async () => {
++        files.clear();
++        pictures.clear();
++        const png = (width: number, height: number) => {
++            const bytes = new Uint8Array(32);
++            bytes.set([0x89, 0x50, 0x4e, 0x47]);
++            new DataView(bytes.buffer).setUint32(16, width);
++            new DataView(bytes.buffer).setUint32(20, height);
++            return bytes;
++        };
++        const folder = "host/universe/world/assets/entities";
++        files.set(
++            COLLECTION_FILE,
++            JSON.stringify({
++                version: "1.0",
++                collectionName: "custom entities",
++                tags: [],
++                collection: [{ ...prefab("lamp"), depthOffset: 3 }, prefab("sign")],
++            })
++        );
++        files.set(`${folder}/lamp.png`, "bytes");
++        pictures.set(`${folder}/lamp.png`, png(64, 96));
++        const service = new CustomEntityCollectionService("host", "universe/world");
++
++        await expect(service.replacePicture("lamp", png(64, 64), "new.png")).rejects.toThrow("same size");
++        await expect(service.replacePicture("lamp", png(64, 96), "sign.png")).rejects.toThrow("cannot be used");
++        await expect(service.replacePicture("lamp", png(64, 96), "../new.png")).rejects.toThrow("cannot be used");
++        await expect(service.replacePicture("missing", png(64, 96), "new.png")).rejects.toThrow("no object");
++        expect(files.has(`${folder}/lamp.png`)).toBe(true);
++        expect(files.has(`${folder}/new.png`)).toBe(false);
++
++        await service.replacePicture("lamp", png(64, 96), "new.png");
++
++        expect(files.has(`${folder}/new.png`)).toBe(true);
++        expect(files.has(`${folder}/lamp.png`)).toBe(false);
++        // Everything else about the object stays
++        expect(collection()[0]).toEqual({ ...prefab("lamp"), depthOffset: 3, imagePath: "new.png" });
++    });
+ });
+diff --git a/map-storage/src/Upload/DiskFileSystem.ts b/map-storage/src/Upload/DiskFileSystem.ts
+index dfbb6a08..17bd6580 100644
+--- a/map-storage/src/Upload/DiskFileSystem.ts
++++ b/map-storage/src/Upload/DiskFileSystem.ts
+@@ -111,6 +111,10 @@ export class DiskFileSystem implements FileSystemInterface {
+         });
+     }
+ 
++    async readFileAsBytes(virtualPath: string): Promise<Uint8Array> {
++        return fs.readFile(this.getFullPath(virtualPath));
++    }
++
+     async readFileAsString(virtualPath: string): Promise<string> {
+         const fullPath = this.getFullPath(virtualPath);
+         try {
+diff --git a/map-storage/src/Upload/FileSystemInterface.ts b/map-storage/src/Upload/FileSystemInterface.ts
+index 1c132027..f84f806e 100644
+--- a/map-storage/src/Upload/FileSystemInterface.ts
++++ b/map-storage/src/Upload/FileSystemInterface.ts
+@@ -19,6 +19,8 @@ export interface FileSystemInterface {
+ 
+     readFileAsString(virtualPath: string): Promise<string>;
+ 
++    readFileAsBytes(virtualPath: string): Promise<Uint8Array>;
++
+     listFiles(virtualDirectory: string, extension?: string): Promise<string[]>;
+ 
+     writeStringAsFile(virtualPath: string, content: string): Promise<void>;
+diff --git a/map-storage/src/Upload/S3FileSystem.ts b/map-storage/src/Upload/S3FileSystem.ts
+index 3d2b9b23..72383091 100644
+--- a/map-storage/src/Upload/S3FileSystem.ts
++++ b/map-storage/src/Upload/S3FileSystem.ts
+@@ -277,6 +277,14 @@ export class S3FileSystem implements FileSystemInterface {
+             });
+     }
+ 
++    async readFileAsBytes(virtualPath: string): Promise<Uint8Array> {
++        const file = await this.s3.getObject({ Bucket: this.bucketName, Key: virtualPath });
++        if (!file.Body) {
++            throw new Error("Missing body");
++        }
++        return file.Body.transformToByteArray();
++    }
++
+     async readFileAsString(virtualPath: string): Promise<string> {
+         try {
+             const file = await this.s3.getObject({ Bucket: this.bucketName, Key: virtualPath });
+diff --git a/map-storage/src/tests/MapStorageServer.test.ts b/map-storage/src/tests/MapStorageServer.test.ts
+index de788589..adc363a6 100644
+--- a/map-storage/src/tests/MapStorageServer.test.ts
++++ b/map-storage/src/tests/MapStorageServer.test.ts
+@@ -11,18 +11,30 @@ vi.hoisted(() => {
+     process.env.AUTHENTICATION_TOKEN = "test";
+ });
+ 
+-const { executeCommand, executeEntityCommand, getOrLoadGameMap, deleteUploadEverywhere, tellBackServers } = vi.hoisted(
+-    () => ({
+-        executeCommand: vi.fn(),
+-        executeEntityCommand: vi.fn(),
+-        getOrLoadGameMap: vi.fn(),
+-        deleteUploadEverywhere: vi.fn(),
+-        tellBackServers: vi.fn(),
+-    })
+-);
++const {
++    executeCommand,
++    executeEntityCommand,
++    getOrLoadGameMap,
++    deleteUploadEverywhere,
++    tellBackServers,
++    replacePicture,
++} = vi.hoisted(() => ({
++    executeCommand: vi.fn(),
++    executeEntityCommand: vi.fn(),
++    getOrLoadGameMap: vi.fn(),
++    deleteUploadEverywhere: vi.fn(),
++    tellBackServers: vi.fn(),
++    replacePicture: vi.fn(),
++}));
+ 
+ vi.mock("../MapsManager", () => ({
+-    mapsManager: { executeCommand, getOrLoadGameMap, readGameMap: getOrLoadGameMap, addCommandToQueue: vi.fn() },
++    mapsManager: {
++        executeCommand,
++        getOrLoadGameMap,
++        readGameMap: getOrLoadGameMap,
++        addCommandToQueue: vi.fn(),
++        getLoadedMaps: () => [],
++    },
+ }));
+ // Deleting everywhere is tested on its own (UploadDeletion.test.ts): here only who may ask for it.
+ vi.mock("../Services/UploadDeletion", () => ({ deleteUploadEverywhere }));
+@@ -37,6 +49,7 @@ const { uploads } = vi.hoisted(() => ({
+ }));
+ vi.mock("../Services/CustomEntityCollectionService", () => ({
+     CustomEntityCollectionService: class {
++        replacePicture = replacePicture;
+         getEntity(id: string) {
+             return Promise.resolve(uploads.get(id));
+         }
+@@ -146,6 +159,7 @@ describe("MapStorageServer edit rights", () => {
+         vi.clearAllMocks();
+         uploads.clear();
+         getOrLoadGameMap.mockResolvedValue(makeGameMap());
++        tellBackServers.mockResolvedValue(undefined);
+     });
+ 
+     describe("deleteEntityMessage", () => {
+@@ -368,6 +382,31 @@ describe("MapStorageServer edit rights", () => {
+             expect(await send(rename("lamp"), editor)).toBe("modifyCustomEntityMessage");
+         });
+ 
++        const replace = (id: string): EditMessage => ({
++            $case: "replaceCustomEntityPictureMessage",
++            replaceCustomEntityPictureMessage: { id, file: new Uint8Array([1]), imagePath: "new.png" },
++        });
++
++        it("replaces a picture for whoever may delete it, and sends no bytes around", async () => {
++            uploads.set("lamp", { ownerId: "owner" });
++            expect(await send(replace("lamp"), player)).toBe("errorCommandMessage");
++            expect(replacePicture).not.toHaveBeenCalled();
++
++            const answer = await sendAndGetMessage(replace("lamp"), owner);
++            expect(replacePicture).toHaveBeenCalledWith("lamp", new Uint8Array([1]), "new.png");
++            expect(
++                answer?.$case === "replaceCustomEntityPictureMessage" &&
++                    answer.replaceCustomEntityPictureMessage.file.length
++            ).toBe(0);
++        });
++
++        it("leaves the picture of an upload with a copy where its uploader can't edit to the editors", async () => {
++            uploads.set("sign", { ownerId: "owner" });
++            expect(await send(replace("sign"), owner)).toBe("errorCommandMessage");
++            expect(replacePicture).not.toHaveBeenCalled();
++            expect(await send(replace("sign"), editor)).toBe("replaceCustomEntityPictureMessage");
++        });
++
+         it("lets the uploader delete their upload while every copy is at their desk", async () => {
+             uploads.set("lamp", { ownerId: "owner" });
+             expect(await send(remove("lamp"), player)).toBe("errorCommandMessage");
+diff --git a/messages/protos/messages.proto b/messages/protos/messages.proto
+index 2f0568eb..c04fa727 100644
+--- a/messages/protos/messages.proto
++++ b/messages/protos/messages.proto
+@@ -207,6 +207,7 @@ message EditMapMessage {
+     DeleteCustomEntityMessage deleteCustomEntityMessage = 11;
+     ModifiyWAMMetadataMessage modifiyWAMMetadataMessage = 12;
+     UploadFileMessage uploadFileMessage = 13;
++    ReplaceCustomEntityPictureMessage replaceCustomEntityPictureMessage = 14;
+   }
+ }
+ 
+@@ -350,6 +351,15 @@ message ModifyCustomEntityMessage {
+   optional int32 depthOffset = 5;
+ }
+ 
++// A new picture of the same size for one picture of an upload. Its name, blocking and every placed copy stay.
++message ReplaceCustomEntityPictureMessage {
++  string id = 1;
++  // Empty in what map-storage sends on.
++  bytes file = 2;
++  // The new picture's file name, unused so far: a new name, so nobody keeps seeing the old picture from a cache.
++  string imagePath = 3;
++}
++
+ message DeleteCustomEntityMessage {
+   string id = 1;
+   // Delete the whole upload this picture belongs to, with every placed copy of it in every room of the world (#1690).
+diff --git a/play/src/front/Components/MapEditor/EditMode/ObjectsPanel.svelte b/play/src/front/Components/MapEditor/EditMode/ObjectsPanel.svelte
+index 7c403fb1..42fb2f31 100644
+--- a/play/src/front/Components/MapEditor/EditMode/ObjectsPanel.svelte
++++ b/play/src/front/Components/MapEditor/EditMode/ObjectsPanel.svelte
+@@ -13,6 +13,7 @@
+         mapEditorDeleteCustomEntityEventStore,
+         mapEditorEntityModeStore,
+         mapEditorModifyCustomEntityEventStore,
++        mapEditorReplaceCustomEntityPictureEventStore,
+         mapEditorSelectedEntityPrefabStore,
+         mapEditorSelectedEntityStore,
+         mapEditorVisibilityStore,
+@@ -31,6 +32,9 @@
+     import ObjectTile from "./ObjectTile.svelte";
+     import UploadGuide from "./UploadGuide.svelte";
+     import UploadVariants from "./UploadVariants.svelte";
++    import UploadList from "./UploadList.svelte";
++    import ReplacePicture from "./ReplacePicture.svelte";
++    import { replaceMessage } from "./replacePicture";
+     import { hasCopyHereOutsideViewerRights, uploadOwnerView } from "./uploadOwner";
+     import { describePlacedIn } from "./uploadCopies";
+     import type { PlacedIn } from "./uploadCopies";
+@@ -72,6 +76,12 @@
+     // page's buttons.
+     let editingUpload: EntityPrefab | undefined;
+     let editingVariants = false;
++    // "Your uploads" is open, and the picture being replaced there
++    let managing = false;
++    let replacing: EntityPrefab | undefined;
++    // The last replaced picture, kept so it can be put back while the panel is open
++    let undo: { id: string; bytes: Uint8Array; fileName: string } | undefined;
++    let replaced = false;
+ 
+     $: view = $editObjectsViewStore;
+     $: variants = $variantsStore;
+@@ -135,6 +145,18 @@
+     }
+ 
+     $: sections = byTag(variants);
++    // Uploads this person may change. Their own show first; the rest stay under Uploads.
++    $: manageable = variants.filter(
++        (variant) => variant.defaultPrefab.type === CUSTOM && uploadOwnerView(variant.defaultPrefab, viewer).canManage
++    );
++    $: mine = manageable.filter((variant) => uploadOwnerView(variant.defaultPrefab, viewer).owner === "mine");
++    $: browsed = sections
++        .map((section) =>
++            section.tag === CUSTOM
++                ? { ...section, items: section.items.filter((variant) => !mine.includes(variant)) }
++                : section
++        )
++        .filter((section) => section.items.length > 0);
+     $: category = $selectCategoryStore;
+     // An object placed turned or in another colour is kept by that side's id; it shows once, as the object.
+     $: recent = [
+@@ -186,6 +208,27 @@
+         mapEditorSelectedEntityPrefabStore.set(undefined);
+     }
+ 
++    function picturesFor(prefab: EntityPrefab): EntityPrefab[] {
++        const variant = variants.find((each) => each.prefabs.some((picture) => picture.id === prefab.id));
++        return variant ? variant.prefabs : [prefab];
++    }
++
++    function pictureReplaced(id: string, before: { bytes: Uint8Array; fileName: string } | undefined) {
++        replacing = undefined;
++        editingUpload = undefined;
++        editPickedVariantStore.set(undefined);
++        mapEditorSelectedEntityPrefabStore.set(undefined);
++        undo = before ? { id, ...before } : undefined;
++        replaced = true;
++    }
++
++    function putBack() {
++        if (!undo) return;
++        mapEditorReplaceCustomEntityPictureEventStore.set(replaceMessage(undo.id, undo.bytes, undo.fileName));
++        undo = undefined;
++        replaced = false;
++    }
++
+     function saveUploadChanges(customEntity: EntityPrefab) {
+         // Name, category, blocking and depth belong to the whole object, so every picture gets them.
+         for (const id of picturesOf(customEntity.id)) {
+@@ -261,6 +304,15 @@
+     </div>
+ {:else if editingVariants && picked?.variant.defaultPrefab.type === CUSTOM}
+     <UploadVariants variantId={picked.variant.id} color={picked.color} on:done={() => (editingVariants = false)} />
++{:else if replacing}
++    {#key replacing.id}
++        <ReplacePicture
++            pictures={picturesFor(replacing)}
++            loadPlacedIn={() => (replacing ? loadPlacedIn(replacing.id) : Promise.resolve([]))}
++            on:done={() => (replacing = undefined)}
++            on:replaced={({ detail }) => pictureReplaced(detail.id, detail.before)}
++        />
++    {/key}
+ {:else if editingUpload}
+     <!-- The same page the upload was made on, with its saved values (#1637). -->
+     <UploadGuide
+@@ -270,6 +322,31 @@
+         on:done={() => (editingUpload = undefined)}
+         on:remove={({ detail: { id } }) => removeUpload(id)}
+         on:save={({ detail }) => saveUploadChanges(detail)}
++        on:replace={() => (replacing = editingUpload)}
++    />
++{:else if managing}
++    {#if replaced}
++        <div class="em-undo" role="status">
++            <span>{$LL.mapEditor.edit.uploads.replaced()}</span>
++            {#if undo}<button type="button" class="em-link" data-testid="replace-undo" on:click={putBack}
++                    >{$LL.mapEditor.edit.uploads.undo()}</button
++                >{/if}
++        </div>
++    {/if}
++    <UploadList
++        uploads={manageable}
++        {viewer}
++        {canUpload}
++        {loadPlacedIn}
++        on:back={() => {
++            managing = false;
++            replaced = false;
++        }}
++        on:open={({ detail }) => {
++            replaced = false;
++            editUpload(detail.defaultPrefab);
++        }}
++        on:add={() => editObjectsViewStore.set("upload")}
+     />
+ {:else}
+     <PanelHeader
+@@ -289,6 +366,14 @@
+             data-testid="objects-search"
+         />
+     </label>
++    {#if replaced}
++        <div class="em-undo" role="status">
++            <span>{$LL.mapEditor.edit.uploads.replaced()}</span>
++            {#if undo}<button type="button" class="em-link" on:click={putBack}
++                    >{$LL.mapEditor.edit.uploads.undo()}</button
++                >{/if}
++        </div>
++    {/if}
+     {#if !searching}
+         <div class="em-cat" data-testid="objects-category">
+             <USelect
+@@ -358,7 +443,24 @@
+                     {/each}
+                 </div>
+             {/if}
+-            {#each sections as section (section.tag)}
++            {#if manageable.length > 0}
++                <div class="em-sech">
++                    <span>{$LL.mapEditor.edit.uploads.title()}</span>
++                    <b>{mine.length}</b>
++                    <button
++                        type="button"
++                        class="em-manage"
++                        data-testid="manage-uploads"
++                        on:click={() => (managing = true)}>{$LL.mapEditor.edit.uploads.manage()}</button
++                    >
++                </div>
++                <div class="em-grid">
++                    {#each mine.slice(0, PREVIEW_COUNT) as variant (variant.id)}
++                        <ObjectTile {variant} active={picked?.variant.id === variant.id} onPick={pick} />
++                    {/each}
++                </div>
++            {/if}
++            {#each browsed as section (section.tag)}
+                 <div class="em-sech">
+                     <span>{label(section.tag)}</span>
+                     <b>{section.items.length}</b>
+@@ -494,6 +596,29 @@
+         color: rgba(244, 242, 250, 0.64);
+         cursor: pointer;
+     }
++    .em-manage {
++        margin: 0;
++        margin-inline-start: auto;
++        padding: 4px 14px;
++        border: 0;
++        border-radius: 999px;
++        background: rgba(255, 255, 255, 0.08);
++        font: inherit;
++        font-size: 13px;
++        font-weight: 600;
++        letter-spacing: 0;
++        text-transform: none;
++        color: #fff;
++        cursor: pointer;
++    }
++    .em-undo {
++        display: flex;
++        align-items: center;
++        justify-content: space-between;
++        flex: none;
++        font-size: 13px;
++        color: #86efac;
++    }
+     .em-grid {
+         display: grid;
+         grid-template-columns: repeat(auto-fill, minmax(68px, 1fr));
+diff --git a/play/src/front/Components/MapEditor/EditMode/ReplacePicture.svelte b/play/src/front/Components/MapEditor/EditMode/ReplacePicture.svelte
+new file mode 100644
+index 00000000..3293f094
+--- /dev/null
++++ b/play/src/front/Components/MapEditor/EditMode/ReplacePicture.svelte
+@@ -0,0 +1,359 @@
++<script lang="ts">
++    // "Replace the picture": the old one beside the new one, the same size so nothing on the map shifts, and every room
++    // that changes with it. The name, the places and the red squares stay.
++    import { createEventDispatcher, onDestroy } from "svelte";
++    import { ENTITY_UPLOAD_SUPPORTED_FORMATS_FRONT } from "@workadventure/map-editor";
++    import type { EntityPrefab } from "@workadventure/map-editor";
++    import { LL } from "../../../../i18n/i18n-svelte";
++    import { mapEditorReplaceCustomEntityPictureEventStore } from "../../../Stores/MapEditorStore";
++    import PanelHeader from "./PanelHeader.svelte";
++    import type { PlacedIn } from "./uploadCopies";
++    import { fileNameOf, replaceMessage } from "./replacePicture";
++    import { IconCheck, IconChevronRight } from "@wa-icons";
++
++    /** The upload's pictures: its first one, then any other sides and colours. */
++    export let pictures: EntityPrefab[];
++    export let loadPlacedIn: () => Promise<PlacedIn[]>;
++
++    const dispatch = createEventDispatcher<{
++        done: undefined;
++        replaced: { id: string; before: { bytes: Uint8Array; fileName: string } | undefined };
++    }>();
++    // Long enough for a slow upload; a refusal also shows as the editor's "not saved" warning
++    const WAIT_MS = 30_000;
++
++    let pickedId = pictures[0]?.id;
++    $: picture = pictures.find((each) => each.id === pickedId) ?? pictures[0];
++
++    let file: File | undefined;
++    let newUrl: string | undefined;
++    let size: { width: number; height: number } | undefined;
++    let current: { width: number; height: number } | undefined;
++    let error: string | undefined;
++    let sending: { id: string; from: string; before: { bytes: Uint8Array; fileName: string } | undefined } | undefined;
++    let timer: ReturnType<typeof setTimeout> | undefined;
++    let closed = false;
++
++    let placedIn: PlacedIn[] | undefined;
++    let notAllowed = false;
++    loadPlacedIn()
++        .then((rooms) => (placedIn = rooms))
++        .catch((e) => {
++            console.warn("Could not look up where an upload is placed", e);
++            notAllowed = true;
++        });
++    $: total = placedIn?.reduce((sum, room) => sum + room.count, 0) ?? 0;
++
++    $: fits = !!size && !!current && size.width === current.width && size.height === current.height;
++
++    function choose(id: string) {
++        pickedId = id;
++        current = undefined;
++        clear();
++    }
++
++    function clear() {
++        if (newUrl) URL.revokeObjectURL(newUrl);
++        file = undefined;
++        newUrl = undefined;
++        size = undefined;
++        error = undefined;
++    }
++
++    function sizeOf(event: Event): { width: number; height: number } {
++        const img = event.currentTarget as HTMLImageElement;
++        return { width: img.naturalWidth, height: img.naturalHeight };
++    }
++
++    function take(input: HTMLInputElement) {
++        const picked = input.files?.item(0);
++        input.value = "";
++        if (!picked) return;
++        clear();
++        if (!picked.type || !ENTITY_UPLOAD_SUPPORTED_FORMATS_FRONT.includes(picked.type)) {
++            error = $LL.mapEditor.entityEditor.uploadEntity.errorOnFileFormat();
++            return;
++        }
++        file = picked;
++        newUrl = URL.createObjectURL(picked);
++    }
++
++    /** The picture as it is now, kept so the change can be undone; nothing to undo with when it can't be read. */
++    async function keep(url: string): Promise<{ bytes: Uint8Array; fileName: string } | undefined> {
++        try {
++            const response = await fetch(url);
++            if (!response.ok) return undefined;
++            return { bytes: new Uint8Array(await response.arrayBuffer()), fileName: fileNameOf(url) };
++        } catch (e) {
++            console.warn("Could not keep the old picture", e);
++            return undefined;
++        }
++    }
++
++    async function replace() {
++        if (!file || !fits || !picture || sending) return;
++        const { id, imagePath } = picture;
++        const chosen = file;
++        // Held from the first tap, so a second one sends nothing
++        const attempt: NonNullable<typeof sending> = { id, from: imagePath, before: undefined };
++        sending = attempt;
++        const [before, bytes] = await Promise.all([keep(imagePath), chosen.arrayBuffer()]);
++        if (closed) return;
++        attempt.before = before;
++        timer = setTimeout(() => {
++            sending = undefined;
++            error = $LL.mapEditor.edit.uploads.failed();
++        }, WAIT_MS);
++        mapEditorReplaceCustomEntityPictureEventStore.set(replaceMessage(id, new Uint8Array(bytes), chosen.name));
++    }
++
++    // Done once the object shows its new address: map-storage has saved it
++    $: if (sending && pictures.some((each) => each.id === sending?.id && each.imagePath !== sending.from)) {
++        const { id, before } = sending;
++        sending = undefined;
++        clearTimeout(timer);
++        dispatch("replaced", { id, before });
++    }
++
++    onDestroy(() => {
++        closed = true;
++        clearTimeout(timer);
++        if (newUrl) URL.revokeObjectURL(newUrl);
++    });
++</script>
++
++<PanelHeader
++    title={$LL.mapEditor.edit.uploads.replace()}
++    subtitle={picture?.name}
++    onBack={() => dispatch("done")}
++    backLabel={$LL.mapEditor.edit.areas.back()}
++/>
++<div class="em-scroll">
++    {#if pictures.length > 1}
++        <div class="em-which">
++            {#each pictures as each (each.id)}
++                <button
++                    type="button"
++                    class="em-chip"
++                    class:on={each.id === picture?.id}
++                    aria-pressed={each.id === picture?.id}
++                    disabled={!!sending}
++                    on:click={() => choose(each.id)}
++                >
++                    <img src={each.imagePath} alt="{each.direction} {each.color}" draggable="false" />
++                </button>
++            {/each}
++        </div>
++    {/if}
++    <div class="em-pair">
++        <figure>
++            <span class="em-box">
++                <img src={picture?.imagePath} alt="" draggable="false" on:load={(event) => (current = sizeOf(event))} />
++            </span>
++            <figcaption>{$LL.mapEditor.edit.uploads.now()}</figcaption>
++        </figure>
++        <span class="em-arrow"><IconChevronRight font-size="16" /></span>
++        <figure>
++            <label class="em-box em-new" class:fits>
++                <input
++                    class="hidden"
++                    type="file"
++                    accept={ENTITY_UPLOAD_SUPPORTED_FORMATS_FRONT}
++                    data-testid="replace-file"
++                    disabled={!!sending || notAllowed}
++                    on:change={(event) => take(event.currentTarget)}
++                />
++                {#if newUrl}
++                    <img src={newUrl} alt="" draggable="false" on:load={(event) => (size = sizeOf(event))} />
++                {:else}
++                    <span class="em-choose">{$LL.mapEditor.edit.uploads.choose()}</span>
++                {/if}
++            </label>
++            <figcaption>{$LL.mapEditor.edit.uploads.new()}</figcaption>
++        </figure>
++    </div>
++    {#if error}<p class="em-err" role="alert">{error}</p>{/if}
++    {#if notAllowed}
++        <p class="em-err">{$LL.mapEditor.edit.uploads.notAllowed()}</p>
++    {:else if size && current}
++        {#if fits}
++            <p class="em-ok"><IconCheck font-size="14" />{$LL.mapEditor.edit.uploads.sameSize()}</p>
++        {:else}
++            <p class="em-err">{$LL.mapEditor.edit.uploads.otherSize(current)}</p>
++        {/if}
++    {/if}
++    {#if placedIn}
++        {#if total === 0}
++            <p class="em-m">{$LL.mapEditor.edit.uploads.notPlaced()}</p>
++        {:else}
++            <p class="em-m">{$LL.mapEditor.edit.uploads.changesIn({ count: total })}</p>
++            <ul class="em-rooms">
++                {#each placedIn as room, index (index)}
++                    <li data-testid="replace-room">
++                        <span>{room.thisRoom ? $LL.mapEditor.edit.upload.deleteThisRoom() : room.name}</span>
++                        <span>{room.count}</span>
++                    </li>
++                {/each}
++            </ul>
++        {/if}
++    {/if}
++    <p class="em-m em-dim">{$LL.mapEditor.edit.uploads.stays()}</p>
++</div>
++<div class="em-actions">
++    <button type="button" class="em-btn em-btn-q" on:click={() => dispatch("done")}
++        >{$LL.mapEditor.edit.uploads.keepOld()}</button
++    >
++    <button
++        type="button"
++        class="em-btn u-cta"
++        data-testid="replace-confirm"
++        disabled={!fits || !!sending || notAllowed || !placedIn}
++        on:click={() => replace().catch((e) => console.error(e))}
++        >{sending ? $LL.mapEditor.edit.uploads.replacing() : $LL.mapEditor.edit.uploads.confirm()}</button
++    >
++</div>
++
++<style>
++    .em-scroll {
++        flex: 1;
++        min-height: 0;
++        overflow-y: auto;
++        overflow-x: hidden;
++        scrollbar-width: thin;
++    }
++    .em-which {
++        display: flex;
++        flex-wrap: wrap;
++        gap: 6px;
++        margin-bottom: 10px;
++    }
++    .em-chip {
++        display: grid;
++        place-items: center;
++        width: 44px;
++        height: 44px;
++        margin: 0;
++        padding: 0;
++        border: 0;
++        border-radius: 10px;
++        background: rgba(255, 255, 255, 0.05);
++        cursor: pointer;
++    }
++    .em-chip.on {
++        box-shadow: inset 0 0 0 2px #a78bfa;
++    }
++    .em-chip img {
++        max-width: 80%;
++        max-height: 80%;
++        object-fit: contain;
++    }
++    .em-pair {
++        display: flex;
++        align-items: center;
++        gap: 10px;
++    }
++    figure {
++        flex: 1;
++        min-width: 0;
++        margin: 0;
++        text-align: center;
++    }
++    figcaption {
++        margin-top: 6px;
++        font-size: 12px;
++        color: rgba(244, 242, 250, 0.6);
++    }
++    .em-box {
++        display: grid;
++        place-items: center;
++        height: 150px;
++        border-radius: 14px;
++        background: rgba(255, 255, 255, 0.05);
++        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
++        overflow: hidden;
++    }
++    .em-box img {
++        max-width: 80%;
++        max-height: 80%;
++        object-fit: contain;
++        image-rendering: pixelated;
++    }
++    .em-new {
++        margin: 0;
++        cursor: pointer;
++    }
++    .em-new.fits {
++        box-shadow: inset 0 0 0 2px #a78bfa;
++    }
++    .em-choose {
++        font-size: 13px;
++        font-weight: 600;
++        color: #c4b5fd;
++    }
++    .em-arrow {
++        flex: none;
++        color: #a78bfa;
++    }
++    :global([dir="rtl"]) .em-arrow {
++        transform: scaleX(-1);
++    }
++    .em-ok,
++    .em-err,
++    .em-m {
++        display: flex;
++        align-items: center;
++        gap: 6px;
++        margin: 10px 0 0;
++        font-size: 13px;
++    }
++    .em-ok {
++        color: #86efac;
++    }
++    .em-err {
++        color: #fca5a5;
++    }
++    .em-dim {
++        font-size: 12px;
++        color: rgba(244, 242, 250, 0.6);
++    }
++    .em-rooms {
++        margin: 8px 0 0;
++        padding: 4px 12px;
++        border-radius: 12px;
++        background: rgba(0, 0, 0, 0.25);
++        list-style: none;
++    }
++    .em-rooms li {
++        display: flex;
++        justify-content: space-between;
++        padding: 6px 0;
++        font-size: 13px;
++    }
++    .em-actions {
++        display: flex;
++        gap: 8px;
++        flex: none;
++    }
++    .em-btn {
++        flex: 1;
++        display: inline-flex;
++        align-items: center;
++        justify-content: center;
++        height: 40px;
++        padding: 0 14px;
++        border: 0;
++        border-radius: 999px;
++        font: inherit;
++        font-size: 14px;
++        font-weight: 600;
++        color: #fff;
++        cursor: pointer;
++    }
++    .em-btn:disabled {
++        opacity: 0.5;
++        cursor: default;
++    }
++    .em-btn-q {
++        background: rgba(255, 255, 255, 0.08);
++    }
++</style>
+diff --git a/play/src/front/Components/MapEditor/EditMode/UploadGuide.svelte b/play/src/front/Components/MapEditor/EditMode/UploadGuide.svelte
+index 270cfae3..75ced01c 100644
+--- a/play/src/front/Components/MapEditor/EditMode/UploadGuide.svelte
++++ b/play/src/front/Components/MapEditor/EditMode/UploadGuide.svelte
+@@ -28,7 +28,12 @@
+     // opens a box listing every room and how many copies go.
+     export let loadPlacedIn: (() => Promise<PlacedIn[]>) | undefined = undefined;
+ 
+-    const dispatch = createEventDispatcher<{ done: undefined; save: EntityPrefab; remove: { id: string } }>();
++    const dispatch = createEventDispatcher<{
++        done: undefined;
++        save: EntityPrefab;
++        remove: { id: string };
++        replace: undefined;
++    }>();
+     const TILE = 32;
+ 
+     let file: File | undefined;
+@@ -522,7 +527,11 @@
+                 data-testid="tags"
+             />
+         </label>
++        <!-- The same rights as deleting: a new picture changes every placed copy -->
+         {#if editing && !deleteBlocked}
++            <button type="button" class="em-link" data-testid="replacePicture" on:click={() => dispatch("replace")}
++                >{$LL.mapEditor.edit.uploads.replace()}</button
++            >
+             <button type="button" class="em-delete" data-testid="removeEntity" disabled={checking} on:click={askDelete}
+                 >{$LL.mapEditor.edit.upload.delete()}</button
+             >
+diff --git a/play/src/front/Components/MapEditor/EditMode/UploadList.svelte b/play/src/front/Components/MapEditor/EditMode/UploadList.svelte
+new file mode 100644
+index 00000000..9ab6e87e
+--- /dev/null
++++ b/play/src/front/Components/MapEditor/EditMode/UploadList.svelte
+@@ -0,0 +1,217 @@
++<script lang="ts">
++    // "Your uploads": every upload this person may change, with where each one is placed, changed without placing it
++    // first. Map editors see everyone's, with who added each.
++    import { createEventDispatcher, onDestroy } from "svelte";
++    import { LL } from "../../../../i18n/i18n-svelte";
++    import type { EntityVariant } from "../../../Phaser/Game/MapEditor/Entities/EntityVariant";
++    import EntityImage from "../EntityEditor/EntityItem/EntityImage.svelte";
++    import PanelHeader from "./PanelHeader.svelte";
++    import type { PlacedIn } from "./uploadCopies";
++    import { uploadOwnerView } from "./uploadOwner";
++    import type { Viewer } from "./uploadOwner";
++    import { IconChevronRight, IconCloudUpload, IconSearch } from "@wa-icons";
++
++    export let uploads: EntityVariant[];
++    export let viewer: Viewer;
++    export let canUpload: boolean;
++    export let loadPlacedIn: (id: string) => Promise<PlacedIn[]>;
++
++    const dispatch = createEventDispatcher<{ back: undefined; open: EntityVariant; add: undefined }>();
++
++    let searchTerm = "";
++    $: term = searchTerm.trim().toLowerCase();
++    $: shown = uploads.filter((variant) => variant.defaultPrefab.name.toLowerCase().includes(term));
++
++    // Where each one is placed, asked one after another so a long list does not ask for everything at once. A room
++    // this person may not look into leaves its line empty.
++    let places: Record<string, { total: number; rooms: number } | undefined> = {};
++    const asked = new Set<string>();
++    let queue = Promise.resolve();
++    let closed = false;
++
++    $: for (const variant of uploads) ask(variant.id);
++
++    function ask(id: string) {
++        if (asked.has(id)) return;
++        asked.add(id);
++        queue = queue.then(async () => {
++            if (closed) return;
++            try {
++                const placed = await loadPlacedIn(id);
++                places = {
++                    ...places,
++                    [id]: { total: placed.reduce((sum, room) => sum + room.count, 0), rooms: placed.length },
++                };
++            } catch (e) {
++                console.warn("Could not look up where an upload is placed", e);
++            }
++        });
++    }
++
++    onDestroy(() => (closed = true));
++</script>
++
++<PanelHeader
++    title={$LL.mapEditor.edit.uploads.title()}
++    subtitle={$LL.mapEditor.edit.uploads.subtitle()}
++    onBack={() => dispatch("back")}
++    backLabel={$LL.mapEditor.edit.areas.back()}
++/>
++<label class="em-search">
++    <IconSearch font-size="16" />
++    <input
++        type="search"
++        bind:value={searchTerm}
++        placeholder={$LL.mapEditor.edit.uploads.search()}
++        data-testid="uploads-search"
++    />
++</label>
++<div class="em-list">
++    {#if shown.length === 0}
++        <p class="em-note">{$LL.mapEditor.edit.uploads.none()}</p>
++    {/if}
++    {#each shown as variant (variant.id)}
++        {@const prefab = variant.defaultPrefab}
++        {@const owner = uploadOwnerView(prefab, viewer)}
++        {@const placed = places[variant.id]}
++        <button type="button" class="em-item" data-testid="upload-row" on:click={() => dispatch("open", variant)}>
++            <span class="em-pic">
++                <!-- A replaced picture has a new address: the image starts over with it -->
++                {#key prefab.imagePath}
++                    <EntityImage classNames="em-item-img" imageSource={prefab.imagePath} imageAlt="" />
++                {/key}
++            </span>
++            <span class="em-text">
++                <span class="em-name">{prefab.name}</span>
++                <span class="em-sub">
++                    {#if placed}
++                        {placed.total === 0
++                            ? $LL.mapEditor.edit.uploads.notPlaced()
++                            : $LL.mapEditor.edit.uploads.places({ places: placed.total, rooms: placed.rooms })}
++                    {/if}
++                    {#if owner.owner === "someone" && owner.ownerName}{placed ? " · " : ""}{owner.ownerName}{/if}
++                </span>
++            </span>
++            <span class="em-chevron"><IconChevronRight font-size="16" /></span>
++        </button>
++    {/each}
++    {#if viewer.canEditMap}
++        <p class="em-note">{$LL.mapEditor.edit.uploads.editorsNote()}</p>
++    {/if}
++</div>
++{#if canUpload}
++    <button type="button" class="em-add" on:click={() => dispatch("add")}>
++        <IconCloudUpload font-size="16" />{$LL.mapEditor.edit.objects.addYourOwn()}
++    </button>
++{/if}
++
++<style>
++    .em-search {
++        display: flex;
++        align-items: center;
++        gap: 8px;
++        flex: none;
++        height: 40px;
++        padding: 0 14px;
++        border-radius: 999px;
++        background: rgba(0, 0, 0, 0.25);
++        box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.18);
++        color: rgba(244, 242, 250, 0.5);
++    }
++    .em-search input {
++        flex: 1;
++        min-width: 0;
++        border: 0;
++        background: transparent;
++        font: inherit;
++        font-size: 14px;
++        color: #fff;
++        outline: none;
++    }
++    .em-search input:focus {
++        box-shadow: none;
++    }
++    .em-search:focus-within {
++        box-shadow: inset 0 0 0 1px rgba(196, 181, 253, 0.7);
++    }
++    .em-list {
++        flex: 1;
++        min-height: 0;
++        overflow-y: auto;
++        scrollbar-width: thin;
++    }
++    .em-item {
++        display: flex;
++        align-items: center;
++        gap: 12px;
++        width: 100%;
++        margin: 0;
++        padding: 8px 0;
++        border: 0;
++        border-bottom: 1px solid rgba(255, 255, 255, 0.07);
++        background: transparent;
++        font: inherit;
++        color: #fff;
++        text-align: start;
++        cursor: pointer;
++    }
++    .em-pic {
++        display: grid;
++        place-items: center;
++        flex: none;
++        width: 48px;
++        height: 48px;
++        border-radius: 12px;
++        background: rgba(255, 255, 255, 0.05);
++        overflow: hidden;
++    }
++    .em-pic :global(.em-item-img) {
++        max-width: 80%;
++        max-height: 80%;
++        object-fit: contain;
++    }
++    .em-text {
++        display: flex;
++        flex: 1;
++        flex-direction: column;
++        min-width: 0;
++    }
++    .em-name {
++        overflow: hidden;
++        font-size: 14px;
++        text-overflow: ellipsis;
++        white-space: nowrap;
++    }
++    .em-sub,
++    .em-note {
++        font-size: 12px;
++        color: rgba(244, 242, 250, 0.6);
++    }
++    .em-note {
++        margin: 10px 0;
++    }
++    .em-chevron {
++        flex: none;
++        color: rgba(244, 242, 250, 0.5);
++    }
++    :global([dir="rtl"]) .em-chevron {
++        transform: scaleX(-1);
++    }
++    .em-add {
++        display: inline-flex;
++        align-items: center;
++        justify-content: center;
++        gap: 8px;
++        flex: none;
++        height: 40px;
++        padding: 0 16px;
++        border: 0;
++        border-radius: 999px;
++        background: rgba(255, 255, 255, 0.08);
++        font: inherit;
++        font-size: 14px;
++        font-weight: 600;
++        color: #fff;
++        cursor: pointer;
++    }
++</style>
+diff --git a/play/src/front/Components/MapEditor/EditMode/replacePicture.ts b/play/src/front/Components/MapEditor/EditMode/replacePicture.ts
+new file mode 100644
+index 00000000..efc60bff
+--- /dev/null
++++ b/play/src/front/Components/MapEditor/EditMode/replacePicture.ts
+@@ -0,0 +1,19 @@
++import { v4 as uuidv4 } from "uuid";
++import type { ReplaceCustomEntityPictureMessage } from "@workadventure/messages";
++
++/** A new picture for one picture of an upload, under a file name of its own so nothing cached stands in for it. */
++export function replaceMessage(id: string, file: Uint8Array, fileName: string): ReplaceCustomEntityPictureMessage {
++    return { id, file, imagePath: `${uuidv4()}-${fileName}` };
++}
++
++/** The file name a picture's address ends in, without the id put before it when it was saved. */
++export function fileNameOf(imageUrl: string): string {
++    const last = new URL(imageUrl, "http://localhost").pathname.split("/").pop() ?? "picture.png";
++    let name = last;
++    try {
++        name = decodeURIComponent(last);
++    } catch {
++        // Kept as it is written
++    }
++    return name.replace(/^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-)+/i, "");
++}
+diff --git a/play/src/front/Components/MapEditor/EditMode/tests/ReplacePicture.test.ts b/play/src/front/Components/MapEditor/EditMode/tests/ReplacePicture.test.ts
+new file mode 100644
+index 00000000..267ccf80
+--- /dev/null
++++ b/play/src/front/Components/MapEditor/EditMode/tests/ReplacePicture.test.ts
+@@ -0,0 +1,139 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { tick } from "svelte";
++import { get } from "svelte/store";
++import type { EntityPrefab } from "@workadventure/map-editor";
++
++vi.mock("../../../../../i18n/i18n-svelte", async () => {
++    const { readable } = await import("svelte/store");
++    // Every text is its own key, so the page renders without the real translations
++    const texts = (path: string): unknown =>
++        new Proxy(() => path, {
++            get: (_target, key) => texts(`${path}.${String(key)}`),
++        });
++    const LL = readable(texts("LL"));
++    return { LL, default: LL };
++});
++vi.mock("../../../../Stores/MapEditorStore", async () => {
++    const { writable } = await import("svelte/store");
++    return { mapEditorReplaceCustomEntityPictureEventStore: writable(undefined) };
++});
++
++import { mapEditorReplaceCustomEntityPictureEventStore } from "../../../../Stores/MapEditorStore";
++import ReplacePicture from "../ReplacePicture.svelte";
++import { fileNameOf, replaceMessage } from "../replacePicture";
++
++const picture = {
++    id: "lamp",
++    name: "Lamp",
++    imagePath: "https://maps.example.test/assets/entities/0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0-lamp.png",
++    direction: "Down",
++    color: "",
++} as unknown as EntityPrefab;
++
++const settle = async () => {
++    await new Promise((resolve) => {
++        setTimeout(resolve, 0);
++    });
++    await tick();
++};
++
++describe("Replace the picture", () => {
++    let target: HTMLElement;
++    let page: ReplacePicture | undefined;
++
++    beforeEach(() => {
++        target = document.createElement("div");
++        document.body.appendChild(target);
++        mapEditorReplaceCustomEntityPictureEventStore.set(undefined);
++        URL.createObjectURL = vi.fn(() => "blob:new");
++        URL.revokeObjectURL = vi.fn();
++        vi.stubGlobal(
++            "fetch",
++            vi.fn(() => Promise.resolve(new Response(new Uint8Array([7]))))
++        );
++    });
++
++    afterEach(() => {
++        page?.$destroy();
++        page = undefined;
++        target.remove();
++        vi.unstubAllGlobals();
++    });
++
++    function load(img: HTMLImageElement | null, width: number, height: number) {
++        if (!img) throw new Error("no picture");
++        Object.defineProperty(img, "naturalWidth", { value: width, configurable: true });
++        Object.defineProperty(img, "naturalHeight", { value: height, configurable: true });
++        img.dispatchEvent(new Event("load"));
++    }
++
++    async function open(width: number, height: number) {
++        page = new ReplacePicture({
++            target,
++            props: {
++                pictures: [picture],
++                loadPlacedIn: () =>
++                    Promise.resolve([
++                        { name: "Lobby", count: 1, thisRoom: true },
++                        { name: "Lounge", count: 2, thisRoom: false },
++                    ]),
++            },
++        });
++        await settle();
++        load(target.querySelector("figure .em-box img"), 64, 96);
++        const input = target.querySelector<HTMLInputElement>('[data-testid="replace-file"]');
++        if (!input) throw new Error("no file input");
++        const file = new File([new Uint8Array([1, 2])], "new lamp.png", { type: "image/png" });
++        // jsdom's File has no arrayBuffer
++        file.arrayBuffer = () => Promise.resolve(new Uint8Array([1, 2]).buffer);
++        Object.defineProperty(input, "files", { value: { item: () => file } });
++        input.dispatchEvent(new Event("change"));
++        await tick();
++        load(target.querySelector(".em-new img"), width, height);
++        await tick();
++    }
++
++    const confirm = () => {
++        const button = target.querySelector<HTMLButtonElement>('[data-testid="replace-confirm"]');
++        if (!button) throw new Error("no button");
++        return button;
++    };
++
++    it("lists every room that changes", async () => {
++        await open(64, 96);
++        expect(target.querySelectorAll('[data-testid="replace-room"]')).toHaveLength(2);
++    });
++
++    it("takes no picture of another size", async () => {
++        await open(64, 64);
++        expect(confirm().disabled).toBe(true);
++    });
++
++    it("sends the new picture once, and keeps the old one for Undo when the object changes", async () => {
++        await open(64, 96);
++        const replaced = vi.fn();
++        page?.$on("replaced", (event: CustomEvent) => replaced(event.detail));
++        confirm().click();
++        confirm().click();
++        await settle();
++
++        const sent = get(mapEditorReplaceCustomEntityPictureEventStore);
++        expect(sent?.id).toBe("lamp");
++        expect(sent?.imagePath.endsWith("-new lamp.png")).toBe(true);
++        expect(fetch).toHaveBeenCalledTimes(1);
++        expect(replaced).not.toHaveBeenCalled();
++
++        // map-storage answered: the object shows its new address
++        page?.$set({ pictures: [{ ...picture, imagePath: "https://maps.example.test/assets/entities/new.png" }] });
++        await settle();
++        expect(replaced).toHaveBeenCalledWith({
++            id: "lamp",
++            before: { bytes: new Uint8Array([7]), fileName: "lamp.png" },
++        });
++    });
++
++    it("names files without the ids put before them", () => {
++        expect(fileNameOf(picture.imagePath)).toBe("lamp.png");
++        expect(replaceMessage("lamp", new Uint8Array(), "lamp.png").imagePath).toMatch(/^[0-9a-f-]{36}-lamp\.png$/);
++    });
++});
+diff --git a/play/src/front/Components/MapEditor/EditMode/tests/UploadList.test.ts b/play/src/front/Components/MapEditor/EditMode/tests/UploadList.test.ts
+new file mode 100644
+index 00000000..e4e51c65
+--- /dev/null
++++ b/play/src/front/Components/MapEditor/EditMode/tests/UploadList.test.ts
+@@ -0,0 +1,72 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { tick } from "svelte";
++
++vi.mock("../../../../../i18n/i18n-svelte", async () => {
++    const { readable } = await import("svelte/store");
++    const texts = (path: string): unknown =>
++        new Proxy((params?: unknown) => (params ? `${path} ${JSON.stringify(params)}` : path), {
++            get: (_target, key) => texts(`${path}.${String(key)}`),
++        });
++    const LL = readable(texts("LL"));
++    return { LL, default: LL };
++});
++
++import UploadList from "../UploadList.svelte";
++import type { EntityVariant } from "../../../../Phaser/Game/MapEditor/Entities/EntityVariant";
++
++const variant = (id: string, name: string, ownerId: string, ownerName: string) =>
++    ({
++        id,
++        defaultPrefab: { id, name, ownerId, ownerName, imagePath: `https://maps.example.test/${id}.png` },
++    } as unknown as EntityVariant);
++
++describe("Your uploads", () => {
++    let target: HTMLElement;
++    let list: UploadList | undefined;
++
++    afterEach(() => {
++        list?.$destroy();
++        list = undefined;
++        target.remove();
++        vi.restoreAllMocks();
++    });
++
++    it("says where each upload is placed and who added someone else's, and searches by name", async () => {
++        target = document.createElement("div");
++        document.body.appendChild(target);
++        vi.spyOn(console, "warn").mockImplementation(() => {});
++        list = new UploadList({
++            target,
++            props: {
++                uploads: [variant("a", "Bookcase", "me", "Me"), variant("b", "Sign", "other", "Sara")],
++                viewer: { uuid: "me", canEditMap: true },
++                canUpload: true,
++                loadPlacedIn: (id: string) =>
++                    id === "a"
++                        ? Promise.resolve([
++                              { name: "Lobby", count: 1, thisRoom: true },
++                              { name: "Lounge", count: 2, thisRoom: false },
++                          ])
++                        : Promise.reject(new Error("not allowed")),
++            },
++        });
++        await new Promise((resolve) => {
++            setTimeout(resolve, 10);
++        });
++        await tick();
++
++        const rows = () => [...target.querySelectorAll('[data-testid="upload-row"]')].map((row) => row.textContent);
++        expect(rows()).toHaveLength(2);
++        expect(rows()[0]).toContain('uploads.places {"places":3,"rooms":2}');
++        expect(rows()[1]).toContain("Sara");
++        expect(rows()[1]).not.toContain("places");
++
++        const search = target.querySelector<HTMLInputElement>('[data-testid="uploads-search"]');
++        if (!search) throw new Error("no search");
++        search.value = "sig";
++        search.dispatchEvent(new Event("input"));
++        await tick();
++        expect(rows()).toHaveLength(1);
++        expect(rows()[0]).toContain("Sign");
++    });
++});
+diff --git a/play/src/front/Connection/RoomConnection.ts b/play/src/front/Connection/RoomConnection.ts
+index 89b4dd66..c83ef967 100644
+--- a/play/src/front/Connection/RoomConnection.ts
++++ b/play/src/front/Connection/RoomConnection.ts
+@@ -32,6 +32,7 @@ import type {
+     Member,
+     ModifiyWAMMetadataMessage,
+     ModifyCustomEntityMessage,
++    ReplaceCustomEntityPictureMessage,
+     MoveToPositionMessage as MoveToPositionMessageProto,
+     LocatePositionMessage as LocatePositionMessageProto,
+     FriendActionAnswer,
+@@ -1427,6 +1428,26 @@ export class RoomConnection implements RoomConnection {
+         });
+     }
+ 
++    public emitMapEditorReplaceCustomEntityPicture(
++        commandId: string,
++        replaceCustomEntityPictureMessage: ReplaceCustomEntityPictureMessage
++    ): void {
++        this.send({
++            message: {
++                $case: "editMapCommandMessage",
++                editMapCommandMessage: {
++                    id: commandId,
++                    editMapMessage: {
++                        message: {
++                            $case: "replaceCustomEntityPictureMessage",
++                            replaceCustomEntityPictureMessage,
++                        },
++                    },
++                },
++            },
++        });
++    }
++
+     public emitMapEditorDeleteCustomEntity(
+         commandId: string,
+         deleteCustomEntityMessage: DeleteCustomEntityMessage
+diff --git a/play/src/front/Phaser/ECS/Entity.ts b/play/src/front/Phaser/ECS/Entity.ts
+index 69a1ac7f..82877e4c 100644
+--- a/play/src/front/Phaser/ECS/Entity.ts
++++ b/play/src/front/Phaser/ECS/Entity.ts
+@@ -230,6 +230,12 @@ export class Entity extends Phaser.GameObjects.Image implements ActivatableInter
+         return this.entityData;
+     }
+ 
++    /** The object's picture was replaced by one of the same size. */
++    public setPicture(imagePath: string): void {
++        this.prefab = { ...this.prefab, imagePath };
++        this.setTexture(imagePath);
++    }
++
+     public getPrefab(): EntityPrefab {
+         return this.prefab;
+     }
+diff --git a/play/src/front/Phaser/Game/GameMap/EntitiesManager.ts b/play/src/front/Phaser/Game/GameMap/EntitiesManager.ts
+index 2e580685..49ebb7ee 100644
+--- a/play/src/front/Phaser/Game/GameMap/EntitiesManager.ts
++++ b/play/src/front/Phaser/Game/GameMap/EntitiesManager.ts
+@@ -206,6 +206,21 @@ export class EntitiesManager extends Phaser.Events.EventEmitter {
+         return removedEntitiesStatus.every(Boolean);
+     }
+ 
++    /** Every placed copy of an object shows its new picture, once it has loaded. */
++    public replacePicture(prefabId: string, imagePath: string): void {
++        const copies = [...this.getEntities().values()].filter((entity) => entity.getPrefab().id === prefabId);
++        if (copies.length === 0) return;
++        TexturesHelper.loadEntityImage(this.scene, imagePath, imagePath)
++            .then(() => {
++                for (const entity of copies) {
++                    // Deleted while the picture was on its way
++                    if (entity.scene) entity.setPicture(imagePath);
++                }
++                this.scene.markDirty();
++            })
++            .catch((e) => console.error(e));
++    }
++
+     public updateEntitiesDepth(modifiedEntityPrefabId: string, depthOffset: number) {
+         const entities = this.getEntities();
+         for (const entity of entities.values()) {
+diff --git a/play/src/front/Phaser/Game/MapEditor/Commands/Entity/ReplaceCustomEntityPictureFrontCommand.ts b/play/src/front/Phaser/Game/MapEditor/Commands/Entity/ReplaceCustomEntityPictureFrontCommand.ts
+new file mode 100644
+index 00000000..9c33ac64
+--- /dev/null
++++ b/play/src/front/Phaser/Game/MapEditor/Commands/Entity/ReplaceCustomEntityPictureFrontCommand.ts
+@@ -0,0 +1,37 @@
++import { Command } from "@workadventure/map-editor";
++import type { ReplaceCustomEntityPictureMessage } from "@workadventure/messages";
++import type { RoomConnection } from "../../../../../Connection/RoomConnection";
++import type { FrontCommand } from "../FrontCommand";
++import type { EntitiesManager } from "../../../GameMap/EntitiesManager";
++import type { EntitiesCollectionsManager } from "../../EntitiesCollectionsManager";
++
++/**
++ * An upload's picture was replaced: the object and every placed copy show the new one. Run when map-storage answers,
++ * never before: only then is the new picture there to be fetched.
++ */
++export class ReplaceCustomEntityPictureFrontCommand extends Command implements FrontCommand {
++    constructor(
++        private readonly message: ReplaceCustomEntityPictureMessage,
++        private readonly customEntityCollectionUrl: string,
++        private readonly entitiesManager: EntitiesManager,
++        private readonly entitiesCollectionManager: EntitiesCollectionsManager,
++        commandId?: string
++    ) {
++        super(commandId);
++    }
++
++    execute(): Promise<void> {
++        const url = new URL(this.message.imagePath, this.customEntityCollectionUrl).toString();
++        this.entitiesCollectionManager.replacePicture(this.message.id, url);
++        this.entitiesManager.replacePicture(this.message.id, url);
++        return Promise.resolve();
++    }
++
++    emitEvent(roomConnection: RoomConnection): void {
++        roomConnection.emitMapEditorReplaceCustomEntityPicture(this.commandId, this.message);
++    }
++
++    getUndoCommand(): Command & FrontCommand {
++        throw new Error("Not supported.");
++    }
++}
+diff --git a/play/src/front/Phaser/Game/MapEditor/EntitiesCollectionsManager.ts b/play/src/front/Phaser/Game/MapEditor/EntitiesCollectionsManager.ts
+index eeb274b9..36ff4aa0 100644
+--- a/play/src/front/Phaser/Game/MapEditor/EntitiesCollectionsManager.ts
++++ b/play/src/front/Phaser/Game/MapEditor/EntitiesCollectionsManager.ts
+@@ -195,6 +195,21 @@ export class EntitiesCollectionsManager {
+         });
+     }
+ 
++    /** A new picture for one picture of an upload: a new object, so everything that shows it redraws. */
++    public replacePicture(id: string, imagePath: string): void {
++        this.currentCollection.collection = this.currentCollection.collection.map((prefab) =>
++            prefab.id === id ? { ...prefab, imagePath } : prefab
++        );
++        this.entitiesPrefabsStore.update((currentEntitiesPrefabs) =>
++            currentEntitiesPrefabs.map((prefab) => (prefab.id === id ? { ...prefab, imagePath } : prefab))
++        );
++        this.entitiesPrefabsMapPromise = this.entitiesPrefabsMapPromise.then((prefabs) => {
++            const prefab = prefabs.get(id);
++            if (prefab) prefabs.set(id, { ...prefab, imagePath });
++            return prefabs;
++        });
++    }
++
+     public deleteCustomEntity(id: string): void {
+         this.entitiesPrefabsStore.update((currentEntitiesPrefabs) => {
+             return currentEntitiesPrefabs.filter((entityPrefab) => entityPrefab.id !== id);
+diff --git a/play/src/front/Phaser/Game/MapEditor/Tools/EntityEditorTool.ts b/play/src/front/Phaser/Game/MapEditor/Tools/EntityEditorTool.ts
+index 9ecf4ad5..5578c976 100644
+--- a/play/src/front/Phaser/Game/MapEditor/Tools/EntityEditorTool.ts
++++ b/play/src/front/Phaser/Game/MapEditor/Tools/EntityEditorTool.ts
+@@ -12,6 +12,7 @@ import {
+     mapEditorEntityModeStore,
+     mapEditorEntityUploadEventStore,
+     mapEditorModifyCustomEntityEventStore,
++    mapEditorReplaceCustomEntityPictureEventStore,
+     mapEditorSelectedEntityPrefabStore,
+     mapEditorSelectedEntityStore,
+     mapEditorVisibilityStore,
+@@ -24,6 +25,7 @@ import { DeleteEntityFrontCommand } from "../Commands/Entity/DeleteEntityFrontCo
+ import { ModifyCustomEntityFrontCommand } from "../Commands/Entity/ModifyCustomEntityFrontCommand";
+ import { UpdateEntityFrontCommand } from "../Commands/Entity/UpdateEntityFrontCommand";
+ import { UploadEntityFrontCommand } from "../Commands/Entity/UploadEntityFrontCommand";
++import { ReplaceCustomEntityPictureFrontCommand } from "../Commands/Entity/ReplaceCustomEntityPictureFrontCommand";
+ import type { MapEditorModeManager } from "../MapEditorModeManager";
+ import { AreaPreview } from "../../../Components/MapEditor/AreaPreview";
+ import type { Entity } from "../../../ECS/Entity";
+@@ -56,6 +58,7 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
+     protected mapEditorEntityUploadStoreUnsubscriber: Unsubscriber | undefined;
+     protected mapEditorModifyCustomEntityEventStoreUnsubscriber: Unsubscriber | undefined;
+     protected mapEditorDeleteCustomEntityEventStoreUnsubscriber: Unsubscriber | undefined;
++    protected mapEditorReplaceCustomEntityPictureEventStoreUnsubscriber: Unsubscriber | undefined;
+ 
+     constructor(mapEditorModeManager: MapEditorModeManager) {
+         super(mapEditorModeManager);
+@@ -73,6 +76,7 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
+         this.subscribeToEntityUpload();
+         this.subscribeToModifyCustomEntityEventStore();
+         this.subscribeToDeleteCustomEntityEventStore();
++        this.subscribeToReplaceCustomEntityPictureEventStore();
+ 
+         this.bindEventHandlers();
+         this.bindEntitiesManagerEventHandlers();
+@@ -218,6 +222,18 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
+                 );
+                 break;
+             }
++            case "replaceCustomEntityPictureMessage": {
++                await this.mapEditorModeManager.executeLocalCommand(
++                    new ReplaceCustomEntityPictureFrontCommand(
++                        editMapCommandMessage.editMapMessage.message.replaceCustomEntityPictureMessage,
++                        this.scene.getCustomEntityCollectionUrl(),
++                        this.entitiesManager,
++                        this.scene.getEntitiesCollectionsManager(),
++                        editMapCommandMessage.id
++                    )
++                );
++                break;
++            }
+             case "deleteCustomEntityMessage": {
+                 const deleteCustomEntityMessage =
+                     editMapCommandMessage.editMapMessage?.message.deleteCustomEntityMessage;
+@@ -327,6 +343,16 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
+         );
+     }
+ 
++    /** Sent only: the object changes when map-storage answers, since the new picture is not there before that. */
++    protected subscribeToReplaceCustomEntityPictureEventStore() {
++        this.mapEditorReplaceCustomEntityPictureEventStoreUnsubscriber =
++            mapEditorReplaceCustomEntityPictureEventStore.subscribe((message) => {
++                if (!message) return;
++                this.scene.connection?.emitMapEditorReplaceCustomEntityPicture(uuidv4(), message);
++                mapEditorReplaceCustomEntityPictureEventStore.set(undefined);
++            });
++    }
++
+     protected subscribeToDeleteCustomEntityEventStore() {
+         this.mapEditorDeleteCustomEntityEventStoreUnsubscriber = mapEditorDeleteCustomEntityEventStore.subscribe(
+             (deleteCustomEntityMessage) => {
+@@ -766,5 +792,6 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
+         this.mapEditorEntityUploadStoreUnsubscriber?.();
+         this.mapEditorModifyCustomEntityEventStoreUnsubscriber?.();
+         this.mapEditorDeleteCustomEntityEventStoreUnsubscriber?.();
++        this.mapEditorReplaceCustomEntityPictureEventStoreUnsubscriber?.();
+     }
+ }
+diff --git a/play/src/front/Stores/MapEditorStore.ts b/play/src/front/Stores/MapEditorStore.ts
+index 5f1e7e3b..a5c3d07a 100644
+--- a/play/src/front/Stores/MapEditorStore.ts
++++ b/play/src/front/Stores/MapEditorStore.ts
+@@ -3,6 +3,7 @@ import { writable, derived } from "svelte/store";
+ import type {
+     DeleteCustomEntityMessage,
+     ModifyCustomEntityMessage,
++    ReplaceCustomEntityPictureMessage,
+     UploadEntityMessage,
+ } from "@workadventure/messages";
+ import type { AreaPreview } from "../Phaser/Components/MapEditor/AreaPreview";
+@@ -65,6 +66,9 @@ export const mapEditorEntityModeStore = writable<MapEditorEntityToolMode>("ADD")
+ export const mapEditorEntityUploadEventStore = writable<UploadEntityMessage | undefined>(undefined);
+ export const mapEditorModifyCustomEntityEventStore = writable<ModifyCustomEntityMessage | undefined>(undefined);
+ export const mapEditorDeleteCustomEntityEventStore = writable<DeleteCustomEntityMessage | undefined>(undefined);
++export const mapEditorReplaceCustomEntityPictureEventStore = writable<ReplaceCustomEntityPictureMessage | undefined>(
++    undefined
++);
+ 
+ export const mapEditorEntityFileDroppedStore = writable<boolean>(false);
+ 
+diff --git a/play/src/i18n/ar-SA/mapEditor.ts b/play/src/i18n/ar-SA/mapEditor.ts
+index 2940a144..1721d539 100644
+--- a/play/src/i18n/ar-SA/mapEditor.ts
++++ b/play/src/i18n/ar-SA/mapEditor.ts
+@@ -415,6 +415,34 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
+         showMyLocation: "إظهار موقعي", // Show my location
+     },
+     edit: {
++        upload: {
++            deleteThisRoom: "هذه الغرفة",
++        },
++        uploads: {
++            title: "ملفاتك المرفوعة",
++            manage: "إدارة",
++            subtitle: "غيّرها دون وضعها على الخريطة",
++            search: "ابحث في المرفوعات",
++            none: "لا توجد نتائج",
++            places: "المواضع: {places} · الغرف: {rooms}",
++            notPlaced: "لم توضع بعد",
++            editorsNote: "يرى محررو الخريطة هنا مرفوعات الجميع، مع اسم من أضاف كلًا منها.",
++            replace: "استبدال الصورة",
++            now: "الحالية",
++            new: "الجديدة",
++            choose: "اختيار",
++            sameSize: "بالحجم نفسه، فتناسب كل المواضع",
++            otherSize: "اختر صورة بالحجم نفسه: {width} × {height}",
++            changesIn: "ستتغير في هذه المواضع ({count}):",
++            stays: "يبقى اسمها ومواضعها والمربعات الحمراء كما هي.",
++            keepOld: "إبقاء القديمة",
++            confirm: "استبدال",
++            replacing: "جارٍ الاستبدال…",
++            replaced: "تم استبدال الصورة.",
++            undo: "تراجع",
++            failed: "تعذّر استبدالها. حاول مرة أخرى.",
++            notAllowed: "توجد نسخة في مكان لا يمكنك تعديله، لذا يستطيع محررو الخريطة فقط استبدالها.",
++        },
+         bots: {
+             page: {
+                 voice: {
+diff --git a/play/src/i18n/en-US/mapEditor.ts b/play/src/i18n/en-US/mapEditor.ts
+index 0c39c6bd..5b0b1b39 100644
+--- a/play/src/i18n/en-US/mapEditor.ts
++++ b/play/src/i18n/en-US/mapEditor.ts
+@@ -579,6 +579,31 @@ const mapEditor: BaseTranslation = {
+             frontUnreadable: "The front picture could not be read, so nothing was added.",
+             uploadFailed: "The picture could not be added. Try again.",
+         },
++        uploads: {
++            title: "Your uploads",
++            manage: "Manage",
++            subtitle: "Change them without placing them",
++            search: "Search uploads",
++            none: "Nothing matches",
++            places: "{places:number} {{place|places}} in {rooms:number} {{room|rooms}}",
++            notPlaced: "Not placed yet",
++            editorsNote: "Map editors see everyone's uploads here, with who added each one.",
++            replace: "Replace the picture",
++            now: "Now",
++            new: "New",
++            choose: "Choose",
++            sameSize: "Same size, so it fits every place",
++            otherSize: "Pick a picture the same size: {width:number} × {height:number}",
++            changesIn: "It changes in {count:number} {{place|places}}:",
++            stays: "Its name, places and red squares stay as they are.",
++            keepOld: "Keep the old",
++            confirm: "Replace",
++            replacing: "Replacing…",
++            replaced: "Picture replaced.",
++            undo: "Undo",
++            failed: "Couldn't replace it. Try again.",
++            notAllowed: "A copy sits where you can't edit, so only map editors can replace it.",
++        },
+         upload: {
+             title: "Add your own",
+             subtitle: "Make it fit, then check it here",
+-- 
+2.43.0
+

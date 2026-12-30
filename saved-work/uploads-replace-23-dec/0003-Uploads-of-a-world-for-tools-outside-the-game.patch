@@ -1,0 +1,660 @@
+From 3f50a5a94ecd85eac9bc6f35b8bc36de63ee33df Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 23 Dec 2026 11:22:48 +0000
+Subject: [PATCH 3/3] Uploads of a world, for tools outside the game
+
+Map storage lists a world's uploads and renames, replaces or deletes one for a
+named person, by the same rules as the map editor, and tells the rooms.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JGxPLvcUK2LPXiFSLsxLFT
+---
+ map-storage/src/MapStorageServer.ts           |   4 +-
+ .../Services/CustomEntityCollectionService.ts |   5 +
+ map-storage/src/Services/WorldUploads.ts      | 108 +++++++++
+ .../src/Services/tests/WorldUploads.test.ts   | 118 ++++++++++
+ map-storage/src/Upload/UploadsController.ts   | 215 ++++++++++++++++++
+ map-storage/src/index.ts                      |   2 +
+ .../src/tests/UploadsController.test.ts       | 110 +++++++++
+ 7 files changed, 560 insertions(+), 2 deletions(-)
+ create mode 100644 map-storage/src/Services/WorldUploads.ts
+ create mode 100644 map-storage/src/Services/tests/WorldUploads.test.ts
+ create mode 100644 map-storage/src/Upload/UploadsController.ts
+ create mode 100644 map-storage/src/tests/UploadsController.test.ts
+
+diff --git a/map-storage/src/MapStorageServer.ts b/map-storage/src/MapStorageServer.ts
+index e036bc2b..d77b01d2 100644
+--- a/map-storage/src/MapStorageServer.ts
++++ b/map-storage/src/MapStorageServer.ts
+@@ -75,7 +75,7 @@ const COMMANDS_ACCESSIBLE_WITHOUT_CAN_EDIT = new Set<string>([
+  * Path format: /domain/universe/world/room/map.wam or /universe/world/room/map.wam
+  * @throws Error if path format is invalid
+  */
+-function extractUniverseWorldPath(pathname: string): string {
++export function extractUniverseWorldPath(pathname: string): string {
+     // Path format: /domain/universe/world/room/map.wam or /universe/world/room/map.wam
+     const pathParts = pathname.split("/").filter((p) => p);
+ 
+@@ -96,7 +96,7 @@ function extractUniverseWorldPath(pathname: string): string {
+ }
+ 
+ /** The address of a map of the world, from its path inside the world and the address of another map of it. */
+-function wamUrlInWorld(sameWorldMapUrl: URL, universeWorldPath: string, pathInWorld: string): string {
++export function wamUrlInWorld(sameWorldMapUrl: URL, universeWorldPath: string, pathInWorld: string): string {
+     const worldStart = sameWorldMapUrl.href.indexOf(`/${universeWorldPath}/`);
+     // A room's file name can hold spaces and other characters a web address writes differently: the address is built
+     // the way the web address parser writes it, so it matches the address the room is known by.
+diff --git a/map-storage/src/Services/CustomEntityCollectionService.ts b/map-storage/src/Services/CustomEntityCollectionService.ts
+index 3c85e6af..8c53df44 100644
+--- a/map-storage/src/Services/CustomEntityCollectionService.ts
++++ b/map-storage/src/Services/CustomEntityCollectionService.ts
+@@ -82,6 +82,11 @@ export class CustomEntityCollectionService {
+             .collection;
+     }
+ 
++    /** Every picture of every upload of the world, for the list of them. */
++    public listPictures(): Promise<EntityRawPrefab[]> {
++        return this.getEntities();
++    }
++
+     /** One upload's picture as saved, or undefined when there is none with this id. */
+     public async getEntity(id: string): Promise<EntityRawPrefab | undefined> {
+         return (await this.getEntities()).find((entity) => entity.id === id);
+diff --git a/map-storage/src/Services/WorldUploads.ts b/map-storage/src/Services/WorldUploads.ts
+new file mode 100644
+index 00000000..690541cf
+--- /dev/null
++++ b/map-storage/src/Services/WorldUploads.ts
+@@ -0,0 +1,108 @@
++import { canManageCustomEntity, EntityPermissions } from "@workadventure/map-editor";
++import type { EntityRawPrefab, GameMap } from "@workadventure/map-editor";
++import type { EditMapCommandMessage } from "@workadventure/messages";
++import { listWorldMapKeys } from "./CustomEntityCopies";
++import { CustomEntityCollectionService } from "./CustomEntityCollectionService";
++
++// What placed copies of an upload name as their collection
++const CUSTOM_ENTITY_COLLECTION_NAME = "custom entities";
++
++export type UploadsUser = { uuid: string; name: string; tags: string[]; canEdit: boolean };
++
++export type WorldUpload = {
++    /** The first picture's id; the other pictures are its sides and colours. */
++    id: string;
++    name: string;
++    tags: string[];
++    depthOffset: number;
++    collisionGrid?: number[][];
++    ownerId?: string;
++    ownerName?: string;
++    pictures: { id: string; imagePath: string; direction: string; color: string }[];
++    /**
++     * The maps holding copies, each as its path inside the world. Null for an uploader who may not look there: some
++     * copy is where they can't edit, so only a map editor may replace or delete it.
++     */
++    places: { pathInWorld: string; count: number }[] | null;
++};
++
++/**
++ * Every upload of a world this person may change, with where each is placed (#1628, #1690). Map editors get all of
++ * them; anyone else only their own. Each map of the world is read once, however many uploads there are.
++ */
++export async function listWorldUploads(
++    {
++        mapKey,
++        universeWorldPath,
++        hostname,
++        loadGameMap,
++    }: {
++        mapKey: string;
++        universeWorldPath: string;
++        hostname: string;
++        loadGameMap: (key: string) => Promise<GameMap>;
++    },
++    user: UploadsUser
++): Promise<WorldUpload[]> {
++    const collection = new CustomEntityCollectionService(hostname, universeWorldPath);
++    const pictures = await collection.listPictures();
++    const groups = new Map<string, EntityRawPrefab[]>();
++    for (const picture of pictures) {
++        const first = picture.variantOf ?? picture.id;
++        const group = groups.get(first) ?? [];
++        // The first picture leads: its name and owner are the upload's
++        if (picture.id === first) group.unshift(picture);
++        else group.push(picture);
++        groups.set(first, group);
++    }
++    const mine = [...groups.entries()].filter(([, group]) => canManageCustomEntity(group[0], user.uuid, user.canEdit));
++    if (mine.length === 0) return [];
++
++    const counts = new Map<string, Map<string, number>>();
++    const elsewhere = new Set<string>();
++    const uploadOf = new Map(mine.flatMap(([id, group]) => group.map((picture) => [picture.id, id] as const)));
++    const { mapKeys } = await listWorldMapKeys(mapKey, universeWorldPath);
++    for (const [key, pathInWorld] of mapKeys) {
++        // eslint-disable-next-line no-await-in-loop
++        const gameMap = await loadGameMap(key);
++        const areas = gameMap.getGameMapAreas();
++        const permissions = areas ? new EntityPermissions(areas, user.tags, false, user.uuid) : undefined;
++        for (const copy of Object.values(gameMap.getGameMapEntities()?.getEntities() ?? {})) {
++            if (copy.prefabRef.collectionName !== CUSTOM_ENTITY_COLLECTION_NAME) continue;
++            const id = uploadOf.get(copy.prefabRef.id);
++            if (!id) continue;
++            const rooms = counts.get(id) ?? new Map<string, number>();
++            rooms.set(pathInWorld, (rooms.get(pathInWorld) ?? 0) + 1);
++            counts.set(id, rooms);
++            if (!user.canEdit && !permissions?.canEdit({ x: copy.x, y: copy.y })) elsewhere.add(id);
++        }
++    }
++
++    return mine.map(([id, group]) => {
++        const [first] = group;
++        return {
++            id,
++            name: first.name,
++            tags: first.tags,
++            depthOffset: first.depthOffset ?? 0,
++            collisionGrid: first.collisionGrid,
++            ownerId: first.ownerId,
++            ownerName: first.ownerName,
++            pictures: group.map(({ id: pictureId, imagePath, direction, color }) => ({
++                id: pictureId,
++                imagePath,
++                direction,
++                color,
++            })),
++            places: elsewhere.has(id)
++                ? null
++                : [...(counts.get(id) ?? [])].map(([pathInWorld, count]) => ({ pathInWorld, count })),
++        };
++    });
++}
++
++/** The reason map-storage gave for not doing what was asked, or undefined when it did it. */
++export function refusalOf(answer: EditMapCommandMessage): string | undefined {
++    const message = answer.editMapMessage?.message;
++    return message?.$case === "errorCommandMessage" ? message.errorCommandMessage.reason : undefined;
++}
+diff --git a/map-storage/src/Services/tests/WorldUploads.test.ts b/map-storage/src/Services/tests/WorldUploads.test.ts
+new file mode 100644
+index 00000000..aad6e56e
+--- /dev/null
++++ b/map-storage/src/Services/tests/WorldUploads.test.ts
+@@ -0,0 +1,118 @@
++import { describe, expect, it, vi } from "vitest";
++import { GameMap } from "@workadventure/map-editor";
++import type { WAMFileFormat } from "@workadventure/map-editor";
++
++const { pictures } = vi.hoisted(() => ({ pictures: vi.fn() }));
++vi.mock("../CustomEntityCollectionService", () => ({
++    CustomEntityCollectionService: class {
++        listPictures = pictures;
++    },
++}));
++vi.mock("../../fileSystem", () => ({
++    fileSystem: { listFiles: () => Promise.resolve(["lobby/map.wam", "lounge/map.wam"]) },
++}));
++
++import { listWorldUploads } from "../WorldUploads";
++
++const prefab = (id: string, ownerId: string, variantOf?: string) => ({
++    id,
++    name: id,
++    tags: ["Furniture"],
++    imagePath: `${id}.png`,
++    direction: "Down",
++    color: "",
++    ownerId,
++    ownerName: ownerId,
++    ...(variantOf ? { variantOf } : {}),
++});
++
++const copy = (prefabId: string, x: number, collectionName = "custom entities") => ({
++    x,
++    y: 10,
++    prefabRef: { id: prefabId, collectionName },
++    properties: [],
++});
++
++// A desk owned by "omar" on the left of the lobby
++function room(entities: Record<string, unknown>): GameMap {
++    const wam = {
++        version: "1.0.0",
++        mapUrl: "./map.tmj",
++        areas: [
++            {
++                id: "desk",
++                name: "Desk",
++                x: 0,
++                y: 0,
++                width: 100,
++                height: 100,
++                visible: true,
++                properties: [
++                    {
++                        id: "p",
++                        type: "personalAreaPropertyData",
++                        accessClaimMode: "static",
++                        allowedTags: [],
++                        ownerId: "omar",
++                    },
++                ],
++            },
++        ],
++        entities,
++        entityCollections: [],
++    } as unknown as WAMFileFormat;
++    return new GameMap(
++        { layers: [], tilesets: [], width: 10, height: 10, tilewidth: 32, tileheight: 32 } as never,
++        wam
++    );
++}
++
++const maps: Record<string, GameMap> = {
++    "host/u/w/lobby/map.wam": room({
++        a: copy("shelf", 10),
++        b: copy("shelf-left", 20),
++        c: copy("gate", 500),
++        d: copy("shelf", 30, "Office"),
++    }),
++    "host/u/w/lounge/map.wam": room({ e: copy("shelf", 40) }),
++};
++
++const list = (uuid: string, canEdit: boolean) =>
++    listWorldUploads(
++        {
++            mapKey: "host/u/w/lobby/map.wam",
++            universeWorldPath: "u/w",
++            hostname: "host",
++            loadGameMap: (key) => Promise.resolve(maps[key]),
++        },
++        { uuid, name: uuid, tags: [], canEdit }
++    );
++
++describe("listWorldUploads", () => {
++    pictures.mockResolvedValue([
++        prefab("shelf-left", "omar", "shelf"),
++        prefab("shelf", "omar"),
++        prefab("gate", "omar"),
++        prefab("poster", "lina"),
++    ]);
++
++    it("shows a map editor every upload once, with the copies of all its pictures per room", async () => {
++        const uploads = await list("editor", true);
++        expect(uploads.map((upload) => upload.id)).toEqual(["shelf", "gate", "poster"]);
++        expect(uploads[0].pictures.map((picture) => picture.id)).toEqual(["shelf", "shelf-left"]);
++        expect(uploads[0].places).toEqual([
++            { pathInWorld: "lobby/map.wam", count: 2 },
++            { pathInWorld: "lounge/map.wam", count: 1 },
++        ]);
++        expect(uploads[2].places).toEqual([]);
++    });
++
++    it("shows anyone else only their own, and no places once a copy is where they can't edit", async () => {
++        const uploads = await list("omar", false);
++        expect(uploads.map((upload) => upload.id)).toEqual(["shelf", "gate"]);
++        // The lounge has the same desk, so every copy of the shelf is where omar may edit; the gate stands outside it
++        expect(uploads[0].places).toHaveLength(2);
++        expect(uploads[1].places).toBeNull();
++        expect(await list("someone", false)).toEqual([]);
++    });
++});
+diff --git a/map-storage/src/Upload/UploadsController.ts b/map-storage/src/Upload/UploadsController.ts
+new file mode 100644
+index 00000000..64b411b7
+--- /dev/null
++++ b/map-storage/src/Upload/UploadsController.ts
+@@ -0,0 +1,215 @@
++import { randomUUID } from "node:crypto";
++import type { ServerUnaryCall } from "@grpc/grpc-js";
++import * as Sentry from "@sentry/node";
++import type { Express, Request, Response } from "express";
++import multer from "multer";
++import { z } from "zod";
++import type { EditMapCommandMessage, EditMapCommandWithKeyMessage } from "@workadventure/messages";
++import { GRPC_MAX_MESSAGE_SIZE } from "../Enum/EnvironmentVariable";
++import { mapsManager } from "../MapsManager";
++import { extractUniverseWorldPath, mapStorageServer, wamUrlInWorld } from "../MapStorageServer";
++import { passportAuthenticator } from "../Services/Authentication";
++import { CustomEntityCollectionService } from "../Services/CustomEntityCollectionService";
++import { listWorldMapKeys } from "../Services/CustomEntityCopies";
++import { mapPathUsingDomainWithPrefix } from "../Services/PathMapper";
++import { uploadDeletionNotifier } from "../Services/UploadDeletionNotifier";
++import { listWorldUploads, refusalOf } from "../Services/WorldUploads";
++import type { UploadsUser } from "../Services/WorldUploads";
++
++const Caller = z.object({
++    // The address of any map of the world, as rooms are known by
++    mapUrl: z
++        .string()
++        .url()
++        .refine((url) => url.endsWith(".wam"), "Not a map address"),
++    user: z.object({
++        uuid: z.string().min(1),
++        name: z.string().default(""),
++        tags: z.array(z.string()).default([]),
++        canEdit: z.boolean(),
++    }),
++});
++
++const Change = Caller.extend({
++    change: z.discriminatedUnion("type", [
++        z.object({ type: z.literal("delete"), id: z.string().min(1) }),
++        z.object({
++            type: z.literal("modify"),
++            id: z.string().min(1),
++            name: z.string().trim().min(1).max(200),
++            tags: z.array(z.string().trim().min(1).max(100)).max(50),
++            depthOffset: z.number().int(),
++            collisionGrid: z
++                .array(z.array(z.number().int().min(0).max(1)).max(100))
++                .max(100)
++                .optional(),
++        }),
++        z.object({ type: z.literal("replace"), id: z.string().min(1), fileName: z.string().min(1).max(200) }),
++    ]),
++});
++
++type Change = z.infer<typeof Change>;
++
++const picture = multer({ storage: multer.memoryStorage(), limits: { fileSize: GRPC_MAX_MESSAGE_SIZE, files: 1 } });
++
++function worldOf(mapUrl: string) {
++    const url = new URL(mapUrl);
++    return {
++        url,
++        mapKey: mapPathUsingDomainWithPrefix(url.pathname, url.hostname),
++        universeWorldPath: extractUniverseWorldPath(url.pathname),
++    };
++}
++
++/** The edit, run as if this person had made it in a room, so it follows exactly the rules of the map editor. */
++function run(
++    mapUrl: string,
++    user: UploadsUser,
++    message: NonNullable<EditMapCommandMessage["editMapMessage"]>["message"]
++): Promise<EditMapCommandMessage> {
++    const request: EditMapCommandWithKeyMessage = {
++        mapKey: mapUrl,
++        editMapCommandMessage: { id: randomUUID(), editMapMessage: { message } },
++        connectedUserTags: user.tags,
++        userCanEdit: user.canEdit,
++        userUUID: user.uuid,
++        userName: user.name,
++    };
++    return new Promise((resolve, reject) => {
++        mapStorageServer.handleEditMapCommandWithKeyMessage(
++            { request } as ServerUnaryCall<EditMapCommandWithKeyMessage, EditMapCommandMessage>,
++            (error, answer) => (answer ? resolve(answer) : reject(new Error(`No answer: ${JSON.stringify(error)}`)))
++        );
++    });
++}
++
++/**
++ * Makes one change to an upload from outside the game. The people in the rooms are told as for a change made there:
++ * the editor tells the rooms it did not come from, so the one named here, and for a rename every room, is told too.
++ *
++ * @returns The reason it was refused, or undefined when it was done.
++ */
++export async function changeUpload({ mapUrl, user, change }: Change, file?: Uint8Array): Promise<string | undefined> {
++    const { url, mapKey, universeWorldPath } = worldOf(mapUrl);
++    let answers: EditMapCommandMessage[];
++
++    if (change.type === "delete") {
++        answers = [
++            await run(mapUrl, user, {
++                $case: "deleteCustomEntityMessage",
++                deleteCustomEntityMessage: { id: change.id, wholeUpload: true, pictureIds: [] },
++            }),
++        ];
++    } else if (change.type === "replace") {
++        if (!file) return "There is no picture";
++        answers = [
++            await run(mapUrl, user, {
++                $case: "replaceCustomEntityPictureMessage",
++                replaceCustomEntityPictureMessage: {
++                    id: change.id,
++                    file,
++                    imagePath: `${randomUUID()}-${change.fileName}`,
++                },
++            }),
++        ];
++    } else {
++        const uploads = new CustomEntityCollectionService(url.hostname, universeWorldPath);
++        const pictures = await uploads.getUploadPictures(change.id);
++        if (pictures.length === 0) return "There is no such upload";
++        answers = [];
++        // Name, category, blocking and depth belong to the whole upload, so every picture of it gets them
++        for (const { id } of pictures) {
++            answers.push(
++                // eslint-disable-next-line no-await-in-loop
++                await run(mapUrl, user, {
++                    $case: "modifyCustomEntityMessage",
++                    modifyCustomEntityMessage: {
++                        id,
++                        name: change.name,
++                        tags: change.tags,
++                        depthOffset: change.depthOffset,
++                        collisionGrid: change.collisionGrid,
++                    },
++                })
++            );
++        }
++    }
++
++    const refused = answers.map(refusalOf).find((reason) => reason !== undefined);
++    if (refused !== undefined) return refused;
++
++    const rooms = [mapUrl];
++    if (change.type === "modify") {
++        const { mapKeys } = await listWorldMapKeys(mapKey, universeWorldPath);
++        for (const [key, pathInWorld] of mapKeys) {
++            if (key !== mapKey) rooms.push(wamUrlInWorld(url, universeWorldPath, pathInWorld));
++        }
++    }
++    for (const answer of answers) {
++        uploadDeletionNotifier.tell(rooms, answer).catch((error: unknown) => {
++            console.error(`[${new Date().toISOString()}]`, error);
++            Sentry.captureException(error);
++        });
++    }
++    return undefined;
++}
++
++/**
++ * A world's uploads for tools outside the game, such as the admin site. The caller holds the map storage token and
++ * says who is asking; what that person may see and change is decided here, by the map editor's own rules.
++ */
++export class UploadsController {
++    constructor(app: Express) {
++        app.post("/uploads/list", passportAuthenticator, (req: Request, res: Response) => {
++            this.list(req, res).catch((error: unknown) => this.fail(error, res));
++        });
++        app.post("/uploads/change", passportAuthenticator, picture.single("file"), (req: Request, res: Response) => {
++            this.change(req, res).catch((error: unknown) => this.fail(error, res));
++        });
++    }
++
++    private async list(req: Request, res: Response): Promise<void> {
++        const asked = Caller.safeParse(req.body);
++        if (!asked.success) {
++            res.status(400).json({ error: "Invalid request" });
++            return;
++        }
++        const { url, mapKey, universeWorldPath } = worldOf(asked.data.mapUrl);
++        const uploads = await listWorldUploads(
++            {
++                mapKey,
++                universeWorldPath,
++                hostname: url.hostname,
++                loadGameMap: (key) => mapsManager.readGameMap(key),
++            },
++            asked.data.user
++        );
++        res.json({ uploads });
++    }
++
++    private async change(req: Request, res: Response): Promise<void> {
++        let body: unknown;
++        try {
++            body = JSON.parse((req.body as { request?: string }).request ?? "");
++        } catch {
++            body = undefined;
++        }
++        const asked = Change.safeParse(body);
++        if (!asked.success) {
++            res.status(400).json({ error: "Invalid request" });
++            return;
++        }
++        const refused = await changeUpload(asked.data, req.file ? new Uint8Array(req.file.buffer) : undefined);
++        if (refused !== undefined) {
++            res.status(refused.includes("is not allowed") ? 403 : 409).json({ error: refused });
++            return;
++        }
++        res.json({ done: true });
++    }
++
++    private fail(error: unknown, res: Response): void {
++        console.error(`[${new Date().toISOString()}]`, error);
++        Sentry.captureException(error);
++        res.status(500).json({ error: "Something went wrong" });
++    }
++}
+diff --git a/map-storage/src/index.ts b/map-storage/src/index.ts
+index 2f5738d7..ee491bf4 100644
+--- a/map-storage/src/index.ts
++++ b/map-storage/src/index.ts
+@@ -15,6 +15,7 @@ import { fileSystem } from "./fileSystem";
+ import { passportStrategies } from "./Services/Authentication";
+ import { mapPathUsingDomain } from "./Services/PathMapper";
+ import { ValidatorController } from "./Upload/ValidatorController";
++import { UploadsController } from "./Upload/UploadsController";
+ import {
+     SENTRY_DSN,
+     RELEASE_VERSION,
+@@ -132,6 +133,7 @@ app.get("/ping", (req, res) => {
+ const mapListService = new MapListService(fileSystem, new WebHookService(WEB_HOOK_URL));
+ new UploadController(app, fileSystem, mapListService);
+ new ValidatorController(app);
++new UploadsController(app);
+ new PingController(app);
+ 
+ // Uploaded documents and sounds (#1626) are read only with the map's access token
+diff --git a/map-storage/src/tests/UploadsController.test.ts b/map-storage/src/tests/UploadsController.test.ts
+new file mode 100644
+index 00000000..4a914f46
+--- /dev/null
++++ b/map-storage/src/tests/UploadsController.test.ts
+@@ -0,0 +1,110 @@
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import type { EditMapCommandMessage, EditMapCommandWithKeyMessage } from "@workadventure/messages";
++
++vi.hoisted(() => {
++    process.env.API_URL = "localhost:50051";
++    process.env.PUSHER_URL = "http://localhost";
++    process.env.MAP_STORAGE_API_TOKEN = "test";
++    process.env.AUTHENTICATION_TOKEN = "test";
++});
++
++type Handle = (
++    call: { request: EditMapCommandWithKeyMessage },
++    callback: (error: null, answer: EditMapCommandMessage | undefined) => void
++) => void;
++const { handle, tell } = vi.hoisted(() => ({
++    handle: vi.fn<Handle>(),
++    tell: vi.fn<(rooms: string[], command: EditMapCommandMessage) => Promise<void>>(),
++}));
++vi.mock("../MapStorageServer", () => ({
++    mapStorageServer: { handleEditMapCommandWithKeyMessage: handle },
++    extractUniverseWorldPath: () => "u/w",
++    wamUrlInWorld: (_url: URL, world: string, path: string) => `https://storage.test/host/${world}/${path}`,
++}));
++vi.mock("../MapsManager", () => ({ mapsManager: {} }));
++vi.mock("../Services/UploadDeletionNotifier", () => ({ uploadDeletionNotifier: { tell } }));
++vi.mock("../Services/CustomEntityCollectionService", () => ({
++    CustomEntityCollectionService: class {
++        getUploadPictures() {
++            return Promise.resolve([{ id: "shelf" }, { id: "shelf-left" }]);
++        }
++    },
++}));
++vi.mock("../Services/CustomEntityCopies", () => ({
++    listWorldMapKeys: () =>
++        Promise.resolve({
++            mapKeys: new Map([
++                ["host/u/w/lobby/map.wam", "lobby/map.wam"],
++                ["host/u/w/lounge/map.wam", "lounge/map.wam"],
++            ]),
++        }),
++}));
++vi.mock("../Services/PathMapper", () => ({
++    mapPathUsingDomainWithPrefix: (path: string) => path.slice(1),
++}));
++
++import { changeUpload } from "../Upload/UploadsController";
++
++const mapUrl = "https://storage.test/host/u/w/lobby/map.wam";
++const user = { uuid: "omar", name: "Omar", tags: [], canEdit: false };
++const sent = () => handle.mock.calls.map((call) => call[0].request);
++const sentMessage = (index: number) => sent()[index].editMapCommandMessage?.editMapMessage?.message;
++
++describe("changing an upload from outside the game", () => {
++    beforeEach(() => {
++        vi.clearAllMocks();
++        tell.mockResolvedValue(undefined);
++        handle.mockImplementation((call, callback) => callback(null, call.request.editMapCommandMessage));
++    });
++
++    it("asks the map editor as that person, and tells the room it named", async () => {
++        expect(await changeUpload({ mapUrl, user, change: { type: "delete", id: "shelf" } })).toBeUndefined();
++
++        expect(sent()[0]).toMatchObject({ mapKey: mapUrl, userUUID: "omar", userCanEdit: false, userName: "Omar" });
++        expect(sentMessage(0)).toMatchObject({
++            $case: "deleteCustomEntityMessage",
++            deleteCustomEntityMessage: { id: "shelf", wholeUpload: true },
++        });
++        expect(tell).toHaveBeenCalledWith([mapUrl], expect.anything());
++    });
++
++    it("renames every picture of the upload, in every room", async () => {
++        await changeUpload({
++            mapUrl,
++            user,
++            change: { type: "modify", id: "shelf", name: "Shelf", tags: ["Furniture"], depthOffset: 0 },
++        });
++
++        expect(sent()).toHaveLength(2);
++        expect(tell).toHaveBeenCalledTimes(2);
++        expect(tell.mock.calls[0][0]).toEqual([mapUrl, "https://storage.test/host/u/w/lounge/map.wam"]);
++    });
++
++    it("sends a new picture under a new name, and needs the picture", async () => {
++        const change = { type: "replace" as const, id: "shelf", fileName: "new.png" };
++        expect(await changeUpload({ mapUrl, user, change })).toBe("There is no picture");
++
++        await changeUpload({ mapUrl, user, change }, new Uint8Array([1]));
++        const message = sentMessage(0);
++        expect(
++            message?.$case === "replaceCustomEntityPictureMessage" &&
++                message.replaceCustomEntityPictureMessage.imagePath
++        ).toMatch(/^[0-9a-f-]{36}-new\.png$/);
++    });
++
++    it("gives back the editor's refusal and tells no room", async () => {
++        handle.mockImplementation((_call, callback) =>
++            callback(null, {
++                id: "x",
++                editMapMessage: {
++                    message: {
++                        $case: "errorCommandMessage",
++                        errorCommandMessage: { reason: "User omar is not allowed to delete the object shelf" },
++                    },
++                },
++            })
++        );
++        expect(await changeUpload({ mapUrl, user, change: { type: "delete", id: "shelf" } })).toContain("not allowed");
++        expect(tell).not.toHaveBeenCalled();
++    });
++});
+-- 
+2.43.0
+

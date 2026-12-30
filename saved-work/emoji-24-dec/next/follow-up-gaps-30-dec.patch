@@ -1,0 +1,353 @@
+From 8a38be55e762260371e0018f93533a1434a5bd0a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 30 Dec 2026 10:34:00 +0000
+Subject: [PATCH] Emojis: the small gaps left against the drawings
+
+- A guest or visitor is told the name of the universe they are in on an emoji's card; only a member gets a way into it.
+  Other universes are still named to their members only.
+- While an emoji is being added there is nothing to cancel or change.
+- A universe's emojis are asked for again when the panel opens after a first ask that failed.
+- The universe tab is its two-colour planet, the skin tone hand sits in the search box, and the card's arrow
+  brightens under the mouse.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JGxPLuc7wmMnJajgQ9v96X
+---
+ .../EmojiPicker/AddEmojiSheet.svelte          | 12 +++++--
+ .../Components/EmojiPicker/EmojiCard.svelte   |  4 +++
+ .../Components/EmojiPicker/EmojiPicker.svelte | 34 +++++++++++++++----
+ .../Components/EmojiPicker/customEmoji.ts     |  5 ++-
+ .../front/Components/EmojiPicker/emojiCard.ts | 10 ++++--
+ .../EmojiPicker/tests/AddEmojiSheet.test.ts   | 23 +++++++++++++
+ .../EmojiPicker/tests/customEmoji.test.ts     | 12 +++++++
+ .../EmojiPicker/tests/emojiCard.test.ts       | 23 +++++++++++--
+ 8 files changed, 108 insertions(+), 15 deletions(-)
+
+diff --git a/play/src/front/Components/EmojiPicker/AddEmojiSheet.svelte b/play/src/front/Components/EmojiPicker/AddEmojiSheet.svelte
+index 48cb14df..ee508caf 100644
+--- a/play/src/front/Components/EmojiPicker/AddEmojiSheet.svelte
++++ b/play/src/front/Components/EmojiPicker/AddEmojiSheet.svelte
+@@ -19,6 +19,10 @@
+     let name = "";
+     let problem = "";
+     let saving = false;
++    /** Sent and not yet answered: there is nothing to cancel any more. */
++    export function busy(): boolean {
++        return saving;
++    }
+     let gone = false;
+     let input: HTMLInputElement;
+     // What had no room for the picture that was refused: another picture may be of the other kind
+@@ -120,12 +124,13 @@
+             type="button"
+             class="picture-box"
+             aria-label={$LL.chat.emojiPicker.add.choosePicture()}
++            disabled={saving}
+             on:click={() => input.click()}
+         >
+             {#if preview}<img src={preview} alt="" />{:else}<IconPhoto font-size={28} />{/if}
+         </button>
+         <div class="picture-words">
+-            <button type="button" class="pill" on:click={() => input.click()}>
++            <button type="button" class="pill" disabled={saving} on:click={() => input.click()}>
+                 <IconPhoto font-size={16} />
+                 {picture ? $LL.chat.emojiPicker.add.changePicture() : $LL.chat.emojiPicker.add.choosePicture()}
+             </button>
+@@ -137,6 +142,7 @@
+             accept="image/png,image/jpeg,image/gif,image/webp"
+             tabindex="-1"
+             aria-hidden="true"
++            disabled={saving}
+             data-testid="addEmojiPicture"
+             on:change={choose}
+         />
+@@ -157,6 +163,7 @@
+                     autocapitalize="off"
+                     spellcheck="false"
+                     data-testid="addEmojiName"
++                    disabled={saving}
+                     on:input={onName}
+                 />
+             </span>
+@@ -179,7 +186,7 @@
+     {/if}
+ 
+     <div class="buttons">
+-        <button type="button" class="cancel" on:click|stopPropagation={onCancel}
++        <button type="button" class="cancel" disabled={saving} on:click|stopPropagation={onCancel}
+             >{$LL.chat.emojiPicker.add.cancel()}</button
+         >
+         <button
+@@ -379,6 +386,7 @@
+     .add .save {
+         background: linear-gradient(135deg, #8629fc, #4156f6);
+     }
++    .add .cancel:disabled,
+     .add .save:disabled {
+         opacity: 0.5;
+         cursor: default;
+diff --git a/play/src/front/Components/EmojiPicker/EmojiCard.svelte b/play/src/front/Components/EmojiPicker/EmojiCard.svelte
+index d0d0a810..6a979987 100644
+--- a/play/src/front/Components/EmojiPicker/EmojiCard.svelte
++++ b/play/src/front/Components/EmojiPicker/EmojiCard.svelte
+@@ -244,6 +244,10 @@
+         display: flex;
+         color: rgb(255 255 255 / 0.6);
+     }
++    button.universe:hover .go,
++    button.universe:focus-visible .go {
++        color: #fff;
++    }
+     :global([dir="rtl"]) .go {
+         transform: scaleX(-1);
+     }
+diff --git a/play/src/front/Components/EmojiPicker/EmojiPicker.svelte b/play/src/front/Components/EmojiPicker/EmojiPicker.svelte
+index dabd0517..cedf4431 100644
+--- a/play/src/front/Components/EmojiPicker/EmojiPicker.svelte
++++ b/play/src/front/Components/EmojiPicker/EmojiPicker.svelte
+@@ -22,7 +22,6 @@
+         IconHeart,
+         IconMoodSmile,
+         IconPlane,
+-        IconPlanet,
+         IconPlus,
+         IconSearch,
+     } from "@wa-icons";
+@@ -89,6 +88,7 @@
+     $: showsUniverse = !!universe && (own.length > 0 || universe.canAdd);
+     $: refreshFrequent(everything);
+     let adding = false;
++    let addSheet: AddEmojiSheet | undefined;
+ 
+     $: results = everything && query.trim() !== "" ? searchEmojis(everything, query) : undefined;
+     $: sections = sectionsFor(emojis, results, frequent, columns, $LL, own, showsUniverse ? universe : undefined);
+@@ -310,7 +310,7 @@
+     function onWindowKey(event: KeyboardEvent) {
+         if (event.key !== "Escape" || !isShown()) return;
+         if (adding) {
+-            adding = false;
++            if (!addSheet?.busy()) adding = false;
+             return;
+         }
+         if (toneOpen) {
+@@ -370,7 +370,12 @@
+     use:outsideClick={onOutside}
+ >
+     {#if adding && universe}
+-        <AddEmojiSheet universeName={universe.universeName} onAdded={added} onCancel={() => (adding = false)} />
++        <AddEmojiSheet
++            bind:this={addSheet}
++            universeName={universe.universeName}
++            onAdded={added}
++            onCancel={() => (adding = false)}
++        />
+     {:else}
+         <div class="ep-search-row">
+             <label class="ep-search">
+@@ -447,8 +452,21 @@
+                     aria-label={universe.universeName}
+                     title={universe.universeName}
+                     data-testid="emojiTab-universe"
+-                    on:click={() => showSection(1)}><IconPlanet font-size={20} /></button
++                    on:click={() => showSection(1)}
+                 >
++                    <!-- The universe's planet, in its own two colours: Tabler's ringed "planet" (MIT) -->
++                    <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
++                        <circle cx="12" cy="12" r="7" fill="#7c5cf6" />
++                        <path
++                            fill="none"
++                            stroke="#f5c542"
++                            stroke-width="2"
++                            stroke-linecap="round"
++                            stroke-linejoin="round"
++                            d="M18.816 13.58c2.292 2.138 3.546 4 3.092 4.9c-.745 1.46 -5.783 -.259 -11.255 -3.838c-5.47 -3.579 -9.304 -7.664 -8.56 -9.123c.464 -.91 2.926 -.444 5.803 .805"
++                        />
++                    </svg>
++                </button>
+             {/if}
+             {#each CATEGORIES as category, index (category.id)}
+                 <button
+@@ -596,6 +614,7 @@
+         height: 42px;
+         margin: 0;
+         padding: 0 12px;
++        padding-inline-end: 44px;
+         border-radius: 9999px;
+         background: rgba(255, 255, 255, 0.08);
+         border: 2px solid transparent;
+@@ -621,9 +640,10 @@
+         color: rgba(255, 255, 255, 0.55);
+     }
+     .ep .ep-tone-button {
+-        flex: none;
+-        width: 40px;
+-        height: 40px;
++        position: absolute;
++        inset-inline-end: 3px;
++        width: 36px;
++        height: 36px;
+         border-radius: 9999px;
+         font-size: 20px;
+         font-family: var(--emoji-font);
+diff --git a/play/src/front/Components/EmojiPicker/customEmoji.ts b/play/src/front/Components/EmojiPicker/customEmoji.ts
+index 02ccba9d..99239654 100644
+--- a/play/src/front/Components/EmojiPicker/customEmoji.ts
++++ b/play/src/front/Components/EmojiPicker/customEmoji.ts
+@@ -104,7 +104,10 @@ export function enterRoomForEmojis(url: string, from: EmojiServer): void {
+ }
+ 
+ export function refreshStaleUniverseEmojis(): void {
+-    if (Date.now() - askedAt > STALE_MS) refreshUniverseEmojis().catch((error) => console.warn(error));
++    // With no list at all (the first ask failed) it is asked for again at once
++    if (!get(universeEmojis) || Date.now() - askedAt > STALE_MS) {
++        refreshUniverseEmojis().catch((error) => console.warn(error));
++    }
+ }
+ 
+ /** For what must not act on an old list: settles once the list is current, or undefined when it already is. */
+diff --git a/play/src/front/Components/EmojiPicker/emojiCard.ts b/play/src/front/Components/EmojiPicker/emojiCard.ts
+index 14699826..e6b5cab2 100644
+--- a/play/src/front/Components/EmojiPicker/emojiCard.ts
++++ b/play/src/front/Components/EmojiPicker/emojiCard.ts
+@@ -46,8 +46,11 @@ function cardFor(anchor: HTMLElement, message: ChatMessageContent): Shown {
+             picture: anchor.src,
+             name: anchor.alt,
+             from: universeId ? (universeId === universe?.universeId ? "here" : "elsewhere") : undefined,
+-            // Named only to a member of that universe
+-            universe: universe?.memberOf?.find((member) => member.id === universeId),
++            // This universe is named to whoever is in it, another one only to its members
++            universe:
++                universeId && universeId === universe?.universeId
++                    ? { id: universeId, name: universe.universeName }
++                    : universe?.memberOf?.find((member) => member.id === universeId),
+         };
+     }
+     const char = anchor.textContent ?? "";
+@@ -73,7 +76,8 @@ async function show(anchor: HTMLElement, message: ChatMessageContent, hint: bool
+     });
+     open = { card, anchor, hint };
+     mark(anchor, true);
+-    if (hint || !universe) return;
++    // Only a member has a way into the universe: a guest and a visitor are just told its name
++    if (hint || !universe || !get(universeEmojis)?.memberOf?.some((member) => member.id === universe.id)) return;
+     // Orbit's side of the game is large and only needed for a card that names a universe
+     const orbit = await import("../../external-modules/admin-api/index");
+     if (open?.card !== card || !orbit.canOpenOrbit()) return;
+diff --git a/play/src/front/Components/EmojiPicker/tests/AddEmojiSheet.test.ts b/play/src/front/Components/EmojiPicker/tests/AddEmojiSheet.test.ts
+index 1380f87d..018ccb84 100644
+--- a/play/src/front/Components/EmojiPicker/tests/AddEmojiSheet.test.ts
++++ b/play/src/front/Components/EmojiPicker/tests/AddEmojiSheet.test.ts
+@@ -39,6 +39,7 @@ function opened(emojis: ReturnType<typeof emoji>[], limits = { maxStill: 50, max
+     picture.dispatchEvent(new Event("change"));
+     return {
+         sheet,
++        target,
+         said: () => target.querySelector('[role="alert"]')?.textContent ?? "",
+         save: () => target.querySelector<HTMLButtonElement>('[data-testid="addEmojiSave"]') as HTMLButtonElement,
+         submit: async () => {
+@@ -106,4 +107,26 @@ describe("the add emoji sheet", () => {
+         expect(save().disabled).toBe(true);
+         sheet.$destroy();
+     });
++
++    it("has nothing to cancel or change while the emoji is being added", async () => {
++        let refuse: (error: Error) => void = () => {};
++        vi.mocked(addUniverseEmoji).mockReturnValue(
++            new Promise((_resolve, reject) => {
++                refuse = reject;
++            })
++        );
++        const { sheet, target, submit } = opened([emoji(false)]);
++        const fields = () => [
++            ...target.querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, .cancel, .pill, .picture-box"),
++        ];
++        await submit();
++        expect(fields()).toHaveLength(5);
++        expect(fields().map((field) => field.disabled)).toEqual([true, true, true, true, true]);
++        expect(sheet.busy()).toBe(true);
++        refuse(new CustomEmojiError("name_taken"));
++        await submit();
++        expect(fields().map((field) => field.disabled)).toEqual([false, false, false, false, false]);
++        expect(sheet.busy()).toBe(false);
++        sheet.$destroy();
++    });
+ });
+diff --git a/play/src/front/Components/EmojiPicker/tests/customEmoji.test.ts b/play/src/front/Components/EmojiPicker/tests/customEmoji.test.ts
+index 85d4a7a7..28525076 100644
+--- a/play/src/front/Components/EmojiPicker/tests/customEmoji.test.ts
++++ b/play/src/front/Components/EmojiPicker/tests/customEmoji.test.ts
+@@ -6,6 +6,7 @@ import {
+     addUniverseEmoji,
+     customEmojiFor,
+     enterRoomForEmojis,
++    refreshStaleUniverseEmojis,
+     universeEmojis,
+     universeEmojisByName,
+ } from "../customEmoji";
+@@ -74,6 +75,17 @@ describe("a universe's own emojis", () => {
+         expect(get(universeEmojis)).toBeUndefined();
+     });
+ 
++    it("are asked for again at once where the first ask failed", async () => {
++        const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
++        fetched.mockImplementationOnce(() => Promise.resolve(new Response("", { status: 503 })));
++        enterRoomForEmojis("http://play.test/@/third/office/lobby", SERVER);
++        await vi.waitFor(() => expect(warned).toHaveBeenCalled());
++        expect(get(universeEmojis)).toBeUndefined();
++        refreshStaleUniverseEmojis();
++        await vi.waitFor(() => expect(get(universeEmojis)).toBeDefined());
++        warned.mockRestore();
++    });
++
+     it("say why one could not be added", async () => {
+         await expect(addUniverseEmoji("karak", new Blob(["x"]))).rejects.toMatchObject({ code: "name_taken" });
+     });
+diff --git a/play/src/front/Components/EmojiPicker/tests/emojiCard.test.ts b/play/src/front/Components/EmojiPicker/tests/emojiCard.test.ts
+index 8a7d1cd1..9a04844a 100644
+--- a/play/src/front/Components/EmojiPicker/tests/emojiCard.test.ts
++++ b/play/src/front/Components/EmojiPicker/tests/emojiCard.test.ts
+@@ -55,13 +55,14 @@ describe("tapping a universe's own emoji in a message", () => {
+         expect(card()?.textContent).toContain("Tea House");
+     });
+ 
+-    it("names no universe the person is not a member of, not even the one they are in", async () => {
++    it("names no other universe the person is not a member of", async () => {
+         universeEmojis.set(list([]));
+-        const { emoji } = words(content({ universeEmoji: true }));
++        const { emoji } = words(content({ emoticons: { party: { mxc: "mxc://a/b", universeId: "u2" } } }));
+         emoji.click();
+         await tick();
+         expect(card()?.textContent).toContain(":party:");
+         expect(card()?.textContent).not.toContain("BAWES");
++        expect(card()?.querySelector(".universe")).toBeNull();
+     });
+ 
+     it("closes on a second tap, on a tap elsewhere and on Escape", async () => {
+@@ -158,6 +159,24 @@ describe("an emoji in a message, as Discord has it", () => {
+         expect(card()?.querySelector("button")).toBeNull();
+     });
+ 
++    it("still names this universe to a guest, who is a member of none", async () => {
++        orbit.canOpenOrbit.mockReturnValue(false);
++        universeEmojis.set({ universeId: "u1", universeName: "BAWES", canAdd: false, emojis: [], memberOf: [] });
++        const { emoji } = words(content({ universeEmoji: true }));
++        emoji.click();
++        await vi.waitFor(() => expect(card()?.textContent).toContain("BAWES"));
++        expect(card()?.querySelector("button")).toBeNull();
++    });
++
++    it("gives a visitor who is not a member no way into the universe", async () => {
++        universeEmojis.set({ universeId: "u1", universeName: "BAWES", canAdd: false, emojis: [], memberOf: [] });
++        const { emoji } = words(content({ universeEmoji: true }));
++        emoji.click();
++        await vi.waitFor(() => expect(card()?.textContent).toContain("BAWES"));
++        await tick();
++        expect(card()?.querySelector("button")).toBeNull();
++    });
++
+     it("is large in a message of emojis alone", () => {
+         const picture = (name: string) => (name === "party" ? "blob:party" : undefined);
+         expect(onlyEmojis(":party: \u{1F600}&nbsp;\u2764\uFE0F<br>", picture)).toBe(true);
+-- 
+2.43.0
+

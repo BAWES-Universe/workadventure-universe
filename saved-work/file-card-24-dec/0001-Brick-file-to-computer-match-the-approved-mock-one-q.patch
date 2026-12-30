@@ -1,0 +1,1527 @@
+From 8d2bc414473a7c2dba7f8be1671f6688210eb69c Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Thu, 24 Dec 2026 05:45:56 +0000
+Subject: [PATCH] Brick file to computer: match the approved mock (one
+ question, then a sheet, settings button, month line)
+
+- The offer card asks with two buttons, Review and start / Stay in chat; every line is read on a sheet before anything starts.
+- The computer-off card has Computer settings, which opens the Brick page at its Computer part; once it is on it offers to ask again.
+- Under Who pays, the sheet shows the viewer's own month in words, with a link to Usage. It is read by the game and never written into the message.
+- A card's lines start at the start again (the game's button style centred them).
+An older game or bot server shows the card as before.
+
+Co-Authored-By: Claude Sonnet 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01JGxPLvcUK2LPXiFSLsxLFT
+---
+ bots/mcp/ApprovalCard.ts                      |  13 +
+ bots/mcp/ComputerFileCard.ts                  |   5 +-
+ bots/mcp/ToolApprovals.ts                     |   2 +
+ bots/tests/ComputerFileJob.test.ts            |  10 +
+ play/src/front/Chat/Bots/BotAsk.ts            |  24 +-
+ play/src/front/Chat/Bots/tests/BotAsk.test.ts |  13 +
+ .../Bricks/Computer/ComputerFileSheet.svelte  | 265 +++++++++++++
+ .../Chat/Bricks/Computer/ComputerGroup.svelte | 357 +++++++++---------
+ .../Chat/Bricks/Computer/brickComputerWish.ts |  28 ++
+ .../Chat/Bricks/Computer/cardComputer.ts      |  43 +++
+ .../front/Chat/Bricks/Templates/OpenBrick.ts  |   7 +
+ .../Chat/Components/Bots/BotAskCard.svelte    | 114 +++++-
+ .../Bots/tests/BotAskCard.computer.test.ts    | 208 ++++++++++
+ .../Chat/Components/Room/RoomTimeline.svelte  |   8 +
+ play/src/i18n/ar-SA/chat.ts                   |  17 +
+ play/src/i18n/en-US/chat.ts                   |  12 +
+ 16 files changed, 952 insertions(+), 174 deletions(-)
+ create mode 100644 play/src/front/Chat/Bricks/Computer/ComputerFileSheet.svelte
+ create mode 100644 play/src/front/Chat/Bricks/Computer/brickComputerWish.ts
+ create mode 100644 play/src/front/Chat/Bricks/Computer/cardComputer.ts
+ create mode 100644 play/src/front/Chat/Components/Bots/tests/BotAskCard.computer.test.ts
+
+diff --git a/bots/mcp/ApprovalCard.ts b/bots/mcp/ApprovalCard.ts
+index 08ea594f..dca31f05 100644
+--- a/bots/mcp/ApprovalCard.ts
++++ b/bots/mcp/ApprovalCard.ts
+@@ -22,8 +22,13 @@ export type AskDecision = 'approve' | 'approveAndRemember' | 'decline';
+ export interface AskLine {
+     label?: string;
+     text: string;
++    /** The line about who pays computer time: the game puts the viewer's own month under it, from its own reading. */
++    month?: boolean;
+ }
+ 
++/** A card about a file going to the Brick's computer, which the game draws as the approved mock does. */
++export type ComputerCardKind = 'file' | 'off';
++
+ /** How a card ended, as the game reads it. A card still waiting has none. */
+ export interface AskAnswer {
+     option?: AskDecision;
+@@ -48,6 +53,11 @@ export interface AskField {
+     notReviewed?: boolean;
+     /** Drawn open, not folded to its first lines. */
+     unfolded?: boolean;
++    /**
++     * A file going to the Brick's computer: the offer (the game shows "Review and start", then every line on a sheet) or the card that says the computer
++     * is off (the game adds "Computer settings"). A game that doesn't know the field draws the card with its own lines and options, as before.
++     */
++    computer?: { botId: string; kind: ComputerCardKind };
+     checkAt?: { label: string; url: string };
+     /**
+      * A ready-made App's action on the person's own Brick (game "Ask, Do, Ignore" for Bricks): the card links to what the Brick may do
+@@ -136,6 +146,7 @@ export interface CardWords {
+     buttons?: ButtonWords;
+     /** The card is drawn open, not folded to its first lines: its lines are what the person decides on (a file going to the computer). */
+     unfolded?: boolean;
++    computer?: ComputerCardKind;
+ }
+ 
+ /**
+@@ -245,6 +256,7 @@ export interface CardFacts {
+     app?: { botId: string; serverId: string; name: string };
+     /** Drawn open, not folded to its first lines. */
+     unfolded?: boolean;
++    computer?: { botId: string; kind: ComputerCardKind };
+ }
+ 
+ /** The `universe.ask` field for an action as it stands. `answer` is set once the card has ended. */
+@@ -262,6 +274,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
+         ...(everyTime ? { everyTime: true } : {}),
+         ...(facts.notReviewed ? { notReviewed: true } : {}),
+         ...(facts.unfolded ? { unfolded: true } : {}),
++        ...(facts.computer ? { computer: facts.computer } : {}),
+         ...(facts.checkAt ? { checkAt: facts.checkAt } : {}),
+         ...(facts.app ? { app: { botId: facts.app.botId, serverId: facts.app.serverId, name: clip(facts.app.name, 120) } } : {}),
+         // A number the game can count from, whatever Orbit sent: a card without a usable end would be dropped there
+diff --git a/bots/mcp/ComputerFileCard.ts b/bots/mcp/ComputerFileCard.ts
+index 7cfb7883..feaf01fc 100644
+--- a/bots/mcp/ComputerFileCard.ts
++++ b/bots/mcp/ComputerFileCard.ts
+@@ -168,6 +168,7 @@ export function fileCardWords(toolName: string, args: Record<string, unknown>):
+             ],
+             buttons: { approve: "It's on, ask me again", decline: 'Stay in chat' },
+             unfolded: true,
++            computer: 'off',
+         };
+     }
+     return {
+@@ -179,13 +180,15 @@ export function fileCardWords(toolName: string, args: Record<string, unknown>):
+             ...(shown.details ? [line('What it will do', quoted(shown.details))] : []),
+             line('May change things', shown.writes ? 'Yes. It may fill in, change or send things as the job says.' : 'No. The Brick is told to only look, and not to change or send anything.'),
+             line('Where', "Brick's computer, in a folder for this job only. Nothing is run from it."),
+-            line('Who pays', 'Your computer time, only while it works.'),
++            // The month itself is never written into the card (it would stay in the chat's history): the game reads it for the person looking
++            { ...line('Who pays', 'Your computer time, only while it works.'), month: true },
+             line('Kept', 'The copy is removed when the job ends. What the job makes is kept in its files.'),
+             line('Stop', 'Any time, from the bar above the chat. Time already used stays on the receipt.'),
+             line('', 'Only for this job. Next time, Brick asks again.'),
+         ],
+         buttons: { approve: 'Start on the computer', decline: 'Not now' },
+         unfolded: true,
++        computer: 'file',
+     };
+ }
+ 
+diff --git a/bots/mcp/ToolApprovals.ts b/bots/mcp/ToolApprovals.ts
+index 86ee501a..85455c12 100644
+--- a/bots/mcp/ToolApprovals.ts
++++ b/bots/mcp/ToolApprovals.ts
+@@ -389,6 +389,7 @@ export class ToolApprovals {
+                 waitMinutes: wait,
+                 ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : {}),
+                 ...(said.unfolded ? { unfolded: true } : {}),
++                ...(said.computer ? { computer: { botId, kind: said.computer } } : {}),
+                 ...appOf(entry, botId),
+             };
+             const card: Card = {
+@@ -616,6 +617,7 @@ export class ToolApprovals {
+             lines: withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
+             ...(said.buttons ? { buttons: said.buttons } : {}),
+             ...(said.unfolded ? { unfolded: true } : {}),
++            ...(said.computer ? { computer: { botId, kind: said.computer } } : {}),
+             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
+             notReviewed,
+             waitMinutes: wait,
+diff --git a/bots/tests/ComputerFileJob.test.ts b/bots/tests/ComputerFileJob.test.ts
+index d0e013ab..0cdf6b56 100644
+--- a/bots/tests/ComputerFileJob.test.ts
++++ b/bots/tests/ComputerFileJob.test.ts
+@@ -201,6 +201,15 @@ describe('the ask-first card', () => {
+         expect(fileJobArgsOf(args)).toMatchObject({ name: 'Bud get.zip', job: 'Re view' });
+     });
+ 
++    it('tells the game which card it is, and which line its month goes under, without a month in the card itself', () => {
++        const offer = fileCardWords(COMPUTER_FILE_JOB_TOOL, ARGS as never)!;
++        expect(offer.computer).toBe('file');
++        expect(offer.lines.filter((l) => l.month).map((l) => l.label)).toEqual(['Who pays']);
++        expect(offer.lines.map((l) => l.text).join(' ')).not.toMatch(/this month|left/i);
++        expect(fileCardWords(COMPUTER_FILE_OFF_TOOL, ARGS as never)!.computer).toBe('off');
++        expect(fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, bytes: -1 })!.computer).toBeUndefined();
++    });
++
+     it('does not call a plain file a zip', () => {
+         const words = fileCardWords(COMPUTER_FILE_JOB_TOOL, { ...ARGS, archive: false })!;
+         expect(words.lines[0].text).toContain('The whole file is copied.');
+@@ -641,6 +650,7 @@ describe('through the approval machinery', () => {
+         // the card is sent as drawn open (its lines are what the person decides on), and every line of it is one line
+         const ask = Object.values(sent[0].content).find((value) => value && typeof value === 'object' && (value as { kind?: string }).kind === 'approval') as { unfolded?: boolean; lines: Array<{ text: string }> };
+         expect(ask.unfolded).toBe(true);
++        expect((ask as { computer?: unknown }).computer).toEqual({ botId: 'b1', kind: 'file' });
+         for (const line of ask.lines) expect(line.text).not.toMatch(/[\n\r]/);
+         expect(start).not.toHaveBeenCalled();
+         // Asked every time: nothing is saved as "allow more", and the saved action holds exactly what the card showed
+diff --git a/play/src/front/Chat/Bots/BotAsk.ts b/play/src/front/Chat/Bots/BotAsk.ts
+index b70d0f8b..975c4f02 100644
+--- a/play/src/front/Chat/Bots/BotAsk.ts
++++ b/play/src/front/Chat/Bots/BotAsk.ts
+@@ -28,6 +28,8 @@ export interface BotAskOption {
+ export interface BotAskLine {
+     label?: string;
+     text: string;
++    /** The line about who pays computer time: the viewer's own month goes under it, from the game's own reading. */
++    month?: boolean;
+ }
+ 
+ /** One choice on a question card (#1661): a short name and, under it, one short line. */
+@@ -91,6 +93,11 @@ export interface BotAsk {
+      * link to what the Brick may do with it. Shown only on the viewer's own Brick, while the card waits.
+      */
+     app?: BotAskApp;
++    /**
++     * A file going to the Brick's computer: "file" is the offer (the card shows two buttons and its lines are read on a sheet before anything starts),
++     * "off" says the computer is off (with a way to its settings).
++     */
++    computer?: BotAskComputer;
+     /** When the card closes, on THIS device's clock. */
+     expiresAt: number;
+     /** How long a card waits, for "No answer in 10 min". */
+@@ -98,6 +105,11 @@ export interface BotAsk {
+     answer?: BotAskAnswer;
+ }
+ 
++export interface BotAskComputer {
++    botId: string;
++    kind: "file" | "off";
++}
++
+ export interface BotAskApp {
+     botId: string;
+     serverId: string;
+@@ -121,7 +133,8 @@ function parseLines(value: unknown): BotAskLine[] {
+         const text = clip((raw as Record<string, unknown>).text, TEXT_MAX);
+         if (!text) continue;
+         const label = clip((raw as Record<string, unknown>).label, LABEL_MAX);
+-        lines.push(label ? { label, text } : { text });
++        const month = (raw as Record<string, unknown>).month === true;
++        lines.push({ ...(label ? { label } : {}), text, ...(month ? { month } : {}) });
+     }
+     return lines;
+ }
+@@ -207,6 +220,14 @@ function parseApp(value: unknown): BotAskApp | undefined {
+     return botId && serverId && name && ID.test(botId) && ID.test(serverId) ? { botId, serverId, name } : undefined;
+ }
+ 
++function parseComputer(value: unknown): BotAskComputer | undefined {
++    if (!value || typeof value !== "object") return undefined;
++    const o = value as Record<string, unknown>;
++    const botId = clip(o.botId, 64);
++    const kind = o.kind === "file" || o.kind === "off" ? o.kind : undefined;
++    return botId && kind && ID.test(botId) ? { botId, kind } : undefined;
++}
++
+ /**
+  * The card a bot's notice carries, or undefined when it has none, is not from a bot or is not one we understand.
+  * `receivedAt` is when this device got the notice: the bot server's clock can differ from ours, so the card's expiry
+@@ -265,6 +286,7 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
+         unfolded: o.unfolded === true || undefined,
+         checkAt: parseCheckAt(o.checkAt),
+         app: isQuestion ? undefined : parseApp(o.app),
++        computer: isQuestion ? undefined : parseComputer(o.computer),
+         expiresAt: receivedAt + (o.expiresAt - o.now),
+         waitMinutes,
+         answer: parseAnswer(o.answer),
+diff --git a/play/src/front/Chat/Bots/tests/BotAsk.test.ts b/play/src/front/Chat/Bots/tests/BotAsk.test.ts
+index d8401630..2f3b769d 100644
+--- a/play/src/front/Chat/Bots/tests/BotAsk.test.ts
++++ b/play/src/front/Chat/Bots/tests/BotAsk.test.ts
+@@ -92,6 +92,19 @@ describe("readBotAsk", () => {
+         expect(readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, unfolded: "yes" }), 0)?.unfolded).toBeUndefined();
+     });
+ 
++    it("reads a file card for the computer and the line its month goes under, and drops anything else", () => {
++        const lines = [
++            { label: "Who pays", text: "Your computer time", month: true },
++            { text: "x", month: "yes" },
++        ];
++        const read = readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, lines, computer: { botId: "b1", kind: "file" } }), 0);
++        expect(read?.computer).toEqual({ botId: "b1", kind: "file" });
++        expect(read?.lines).toEqual([{ label: "Who pays", text: "Your computer time", month: true }, { text: "x" }]);
++        for (const computer of [undefined, "file", { botId: "b1", kind: "other" }, { botId: "../x", kind: "off" }]) {
++            expect(readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, computer }), 0)?.computer).toBeUndefined();
++        }
++    });
++
+     it("never offers allow more where the bot asks every time", () => {
+         const ask = readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, everyTime: true }), 0);
+         expect(ask?.everyTime).toBe(true);
+diff --git a/play/src/front/Chat/Bricks/Computer/ComputerFileSheet.svelte b/play/src/front/Chat/Bricks/Computer/ComputerFileSheet.svelte
+new file mode 100644
+index 00000000..8fa363ee
+--- /dev/null
++++ b/play/src/front/Chat/Bricks/Computer/ComputerFileSheet.svelte
+@@ -0,0 +1,265 @@
++<script lang="ts">
++    // The sheet behind "Review and start" on the card that offers a chat file to a Brick's computer (file reading, step 6, approved mock of 6 Dec):
++    // every line of the card, read before anything starts. The month under "Who pays" is read here, for the person looking, and is never part of the
++    // message. Opening the sheet starts nothing; only "Start on the computer" does.
++    import { onDestroy } from "svelte";
++    import { fly } from "svelte/transition";
++    import { closeModal } from "svelte-modals";
++    import type { Readable } from "svelte/store";
++    import LL from "../../../../i18n/i18n-svelte";
++    import type { BotAsk } from "../../Bots/BotAsk";
++    import { keepFocusInside } from "../keepFocusInside";
++    import { brickComputers, followBrickComputer } from "./BrickComputerStore";
++    import { monthWord } from "./BrickComputer";
++    import { IconX } from "@wa-icons";
++
++    export let isOpen: boolean;
++    export let ask: BotAsk;
++    export let botName: string;
++    /** Set when the card behind the sheet changed or went away: what is on the sheet is no longer what a tap would answer. */
++    export let gone: Readable<boolean>;
++    export let onStart: () => void;
++    export let onNotNow: () => void;
++    /** The Usage page, on the viewer's own Brick only. Without it no month is read or shown. */
++    export let onUsage: (() => void) | undefined = undefined;
++    /** Closes the sheet; svelte-modals by default. */
++    export let close: () => void = closeModal;
++
++    const brickId = ask.computer?.botId ?? "";
++    const stopFollowing = onUsage && brickId ? followBrickComputer(brickId) : undefined;
++    // A card past its wait takes no tap, so its sheet does not stay open either
++    let expired = false;
++    const timer = setTimeout(() => (expired = true), Math.max(0, ask.expiresAt - Date.now()));
++    onDestroy(() => {
++        clearTimeout(timer);
++        stopFollowing?.();
++    });
++
++    let closing = false;
++    function closeOnce() {
++        if (closing) return;
++        closing = true;
++        close();
++    }
++    // Only while this is the top modal: a close takes the top one away
++    $: if (isOpen && ($gone || expired)) closeOnce();
++
++    $: month = onUsage ? $brickComputers.get(brickId)?.month ?? null : null;
++    $: monthText = !month
++        ? ""
++        : {
++              plenty: $LL.chat.brick.computer.monthPlenty(),
++              half: $LL.chat.brick.computer.monthHalf(),
++              little: $LL.chat.brick.computer.monthLittle(),
++              none: $LL.chat.brick.computer.monthNone(),
++              unlimited: $LL.chat.brick.computer.monthUnlimited(),
++          }[monthWord(month)];
++
++    // The line with no label is the promise under the title ("Only for this job…"), as the mock draws it
++    $: promise = ask.lines.filter((line) => !line.label);
++    $: rows = ask.lines.filter((line) => line.label);
++
++    function start() {
++        if (closing || $gone || expired) return;
++        onStart();
++        closeOnce();
++    }
++    function notNow() {
++        if (closing) return;
++        onNotNow();
++        closeOnce();
++    }
++    function usage() {
++        closeOnce();
++        onUsage?.();
++    }
++</script>
++
++{#if isOpen}
++    <!-- svelte-ignore a11y-click-events-have-key-events a11y-no-static-element-interactions -->
++    <div class="cfs-scrim" on:click|self={closeOnce}>
++        <div
++            class="cfs u-surface"
++            role="dialog"
++            aria-modal="true"
++            aria-label={$LL.chat.brick.computer.fileCard.sheetTitle({ name: botName })}
++            data-testid="computerFileSheet"
++            use:keepFocusInside={closeOnce}
++            transition:fly={{ y: 16, duration: 200 }}
++        >
++            <button
++                type="button"
++                class="u-close absolute top-2 end-2"
++                aria-label={$LL.chat.brick.computer.fileCard.close()}
++                data-testid="computerFileSheetClose"
++                on:click={closeOnce}><IconX font-size="20" /></button
++            >
++            <h2 class="cfs-title">{$LL.chat.brick.computer.fileCard.sheetTitle({ name: botName })}</h2>
++            {#each promise as line, i (i)}
++                <p class="cfs-sub" dir="auto">{line.text}</p>
++            {/each}
++            <dl class="cfs-rows">
++                {#each rows as line, i (i)}
++                    <div class="cfs-row">
++                        <dt dir="auto">{line.label}</dt>
++                        <dd>
++                            <span dir="auto">{line.text}</span>
++                            {#if line.month && monthText}
++                                <span class="cfs-month" data-testid="computerFileSheetMonth">
++                                    {$LL.chat.brick.computer.fileCard.monthLine({ left: monthText })}
++                                    <span aria-hidden="true">·</span>
++                                    <button type="button" class="cfs-link" on:click={usage}
++                                        >{$LL.chat.brick.computer.usage()}</button
++                                    >
++                                </span>
++                            {/if}
++                        </dd>
++                    </div>
++                {/each}
++            </dl>
++            <div class="cfs-buttons">
++                <button type="button" class="cfs-pill main" data-testid="computerFileSheetStart" on:click={start}
++                    >{$LL.chat.brick.computer.fileCard.start()}</button
++                >
++                <button type="button" class="cfs-pill" data-testid="computerFileSheetNotNow" on:click={notNow}
++                    >{$LL.chat.brick.computer.fileCard.notNow()}</button
++                >
++            </div>
++        </div>
++    </div>
++{/if}
++
++<style>
++    .cfs-scrim {
++        position: fixed;
++        inset: 0;
++        z-index: 2001;
++        display: flex;
++        align-items: center;
++        justify-content: center;
++        padding: 16px;
++        background: rgba(0, 0, 0, 0.5);
++        pointer-events: auto;
++    }
++    .cfs {
++        position: relative;
++        display: flex;
++        flex-direction: column;
++        gap: 10px;
++        box-sizing: border-box;
++        width: 100%;
++        max-width: 460px;
++        max-height: 100%;
++        margin: 0;
++        padding: 20px;
++        border-radius: 20px;
++        color: #fff;
++        text-align: start;
++        overflow-wrap: anywhere;
++        font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
++    }
++    @media (max-width: 640px) {
++        .cfs-scrim {
++            align-items: flex-end;
++            padding: 0;
++        }
++        .cfs {
++            max-width: none;
++            padding-bottom: calc(20px + env(safe-area-inset-bottom));
++            border-radius: 20px 20px 0 0;
++        }
++    }
++    .cfs-title {
++        margin: 0;
++        font-family: inherit;
++        text-transform: none;
++        letter-spacing: normal;
++        padding-inline-end: 40px;
++        font-size: 1.25rem;
++        line-height: 1.15;
++        font-weight: 800;
++    }
++    .cfs-sub {
++        margin: -4px 0 0;
++        font-size: 13.5px;
++        line-height: 1.4;
++        color: rgba(244, 242, 250, 0.64);
++    }
++    /* The lines scroll; the title and the two buttons stay in sight */
++    .cfs-rows {
++        flex: 1;
++        min-height: 0;
++        margin: 0;
++        overflow-y: auto;
++    }
++    .cfs-row {
++        display: flex;
++        gap: 10px;
++        padding: 9px 0;
++        border-top: 1px solid rgba(255, 255, 255, 0.08);
++        font-size: 13.5px;
++        line-height: 1.4;
++    }
++    .cfs-row dt {
++        flex: none;
++        width: 84px;
++        margin: 0;
++        color: rgba(244, 242, 250, 0.64);
++        text-align: start;
++    }
++    .cfs-row dd {
++        display: flex;
++        flex: 1;
++        flex-direction: column;
++        gap: 2px;
++        min-width: 0;
++        margin: 0;
++    }
++    .cfs-month {
++        display: flex;
++        flex-wrap: wrap;
++        align-items: center;
++        gap: 4px;
++        font-size: 12.5px;
++        color: rgba(244, 242, 250, 0.64);
++    }
++    .cfs-link {
++        display: inline-flex;
++        min-height: 24px;
++        margin: 0;
++        padding: 0;
++        border: 0;
++        background: none;
++        font: inherit;
++        color: #c4b5fd;
++        text-decoration: underline;
++        cursor: pointer;
++    }
++    .cfs-buttons {
++        display: flex;
++        flex: none;
++        gap: 8px;
++    }
++    .cfs-pill {
++        display: flex;
++        flex: 1;
++        align-items: center;
++        justify-content: center;
++        min-height: 44px;
++        margin: 0;
++        padding: 6px 16px;
++        text-align: center;
++        border: 1px solid rgba(255, 255, 255, 0.12);
++        border-radius: 999px;
++        background: rgba(255, 255, 255, 0.06);
++        font: inherit;
++        font-size: 14px;
++        font-weight: 700;
++        color: #fff;
++        cursor: pointer;
++    }
++    .cfs-pill.main {
++        border: 0;
++        background: linear-gradient(90deg, #8629fc, #4156f6);
++    }
++</style>
+diff --git a/play/src/front/Chat/Bricks/Computer/ComputerGroup.svelte b/play/src/front/Chat/Bricks/Computer/ComputerGroup.svelte
+index 64362b4a..57933e9c 100644
+--- a/play/src/front/Chat/Bricks/Computer/ComputerGroup.svelte
++++ b/play/src/front/Chat/Bricks/Computer/ComputerGroup.svelte
+@@ -2,12 +2,13 @@
+     // A Brick's computer on its page (game #2000), laid out the way Voice is: off is a way in that says what it is for and has
+     // one button that says what it does; on is a card with what it is doing now, how much of the month is left, its files, and
+     // a quiet button to turn it off. No switch, no sizes, no provider or engine names. The styles are the Voice group's own.
+-    import { onDestroy } from "svelte";
++    import { onDestroy, tick } from "svelte";
+     import LL, { locale } from "../../../../i18n/i18n-svelte";
+     import PageGroup from "../../../external-modules/bots/components/page/PageGroup.svelte";
+     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
+     import { warningMessageStore } from "../../../Stores/ErrorStore";
+     import { shortDay } from "../Brick";
++    import { brickComputerWish, takeBrickComputerWish } from "./brickComputerWish";
+     import {
+         brickComputerAction,
+         brickComputers,
+@@ -101,6 +102,15 @@
+     $: follow(brickId);
+     onDestroy(() => stopFollowing?.());
+ 
++    // "Computer settings" on the card that says the computer is off opened this page: this part opens and comes into sight
++    let section: HTMLDivElement | undefined;
++    $: if (view && $brickComputerWish?.brickId === brick.id && takeBrickComputerWish(brick.id)) {
++        if (!open) onToggle("computer");
++        tick()
++            .then(() => section?.scrollIntoView({ block: "start" }))
++            .catch((error) => console.error(error));
++    }
++
+     function dismiss() {
+         if (busy || !notice) return;
+         busy = true;
+@@ -136,190 +146,199 @@
+ </script>
+ 
+ {#if view}
+-    <PageGroup id="computer" icon={IconDeviceDesktop} title={$LL.chat.brick.computer.title()} {brief} {open} {onToggle}>
+-        <div class="cg" data-testid="brickComputer">
+-            {#if !view.available}
+-                <p class="lead" data-testid="brickComputerNotOpen">{$LL.chat.brick.computer.notOpen()}</p>
+-            {:else if !view.on}
+-                <p class="lead">{$LL.chat.brick.computer.lead({ name })}</p>
+-                <div class="bp-cap">{$LL.chat.brick.computer.whatItsFor()}</div>
+-                <div class="vg-tap">
+-                    <span class="vg-ico"><IconClipboardText font-size="20" /></span>
+-                    <span class="bp-mtx"
+-                        ><span class="vg-t">{$LL.chat.brick.computer.forForms()}</span><span class="bp-cn"
+-                            >{$LL.chat.brick.computer.forFormsLine()}</span
+-                        ></span
+-                    >
+-                </div>
+-                <div class="vg-tap">
+-                    <span class="vg-ico"><IconTicket font-size="20" /></span>
+-                    <span class="bp-mtx"
+-                        ><span class="vg-t">{$LL.chat.brick.computer.forBookings()}</span><span class="bp-cn"
+-                            >{$LL.chat.brick.computer.forBookingsLine()}</span
+-                        ></span
+-                    >
+-                </div>
+-                <div class="vg-tap">
+-                    <span class="vg-ico"><IconWorld font-size="20" /></span>
+-                    <span class="bp-mtx"
+-                        ><span class="vg-t">{$LL.chat.brick.computer.forSites()}</span><span class="bp-cn"
+-                            >{$LL.chat.brick.computer.forSitesLine()}</span
+-                        ></span
+-                    >
+-                </div>
+-                <div class="vg-tap">
+-                    <span class="vg-ico"><IconFileSpreadsheet font-size="20" /></span>
+-                    <span class="bp-mtx"
+-                        ><span class="vg-t">{$LL.chat.brick.computer.forFiles()}</span><span class="bp-cn"
+-                            >{$LL.chat.brick.computer.forFilesLine()}</span
+-                        ></span
+-                    >
+-                </div>
+-                <div class="vg-tap">
+-                    <span class="vg-ico"><IconEye font-size="20" /></span>
+-                    <span class="bp-mtx"
+-                        ><span class="vg-t">{$LL.chat.brick.computer.forCharge()}</span><span class="bp-cn"
+-                            >{$LL.chat.brick.computer.forChargeLine()}</span
+-                        ></span
+-                    >
+-                </div>
+-                <div class="vg-tap" data-testid="brickComputerTrust">
+-                    <span class="vg-ico"><IconDeviceDesktop font-size="20" /></span>
+-                    <span class="bp-mtx"
+-                        ><span class="vg-t">{$LL.chat.brick.computer.trustTitle({ name })}</span><span class="bp-cn"
+-                            >{$LL.chat.brick.computer.trustLine({ name })}</span
+-                        ></span
+-                    >
+-                </div>
+-                <button
+-                    type="button"
+-                    class="vg-go"
+-                    disabled={busy}
+-                    data-testid="brickComputerGive"
+-                    on:click={() => act("give")}
+-                >
+-                    {busy ? $LL.chat.brick.computer.giving() : $LL.chat.brick.computer.give({ name })}
+-                </button>
+-                <p class="bp-note">
+-                    <IconSparkles font-size="14" /><span>{$LL.chat.brick.computer.giveNote()}</span>
+-                </p>
+-            {:else}
+-                <p class="lead">{$LL.chat.brick.computer.leadOn({ name })}</p>
+-                {#if notice}
+-                    <div class="bp-model" data-testid="brickComputerNotice">
+-                        <div class="bp-mtx">
+-                            <span class="bp-cn bp-ask">{noticeLine}</span>
+-                        </div>
+-                        <PageButton tall disabled={busy} testId="brickComputerNoticeDismiss" on:click={dismiss}
+-                            >{$LL.chat.brick.computer.noticeDismiss()}</PageButton
++    <div bind:this={section}>
++        <PageGroup
++            id="computer"
++            icon={IconDeviceDesktop}
++            title={$LL.chat.brick.computer.title()}
++            {brief}
++            {open}
++            {onToggle}
++        >
++            <div class="cg" data-testid="brickComputer">
++                {#if !view.available}
++                    <p class="lead" data-testid="brickComputerNotOpen">{$LL.chat.brick.computer.notOpen()}</p>
++                {:else if !view.on}
++                    <p class="lead">{$LL.chat.brick.computer.lead({ name })}</p>
++                    <div class="bp-cap">{$LL.chat.brick.computer.whatItsFor()}</div>
++                    <div class="vg-tap">
++                        <span class="vg-ico"><IconClipboardText font-size="20" /></span>
++                        <span class="bp-mtx"
++                            ><span class="vg-t">{$LL.chat.brick.computer.forForms()}</span><span class="bp-cn"
++                                >{$LL.chat.brick.computer.forFormsLine()}</span
++                            ></span
+                         >
+                     </div>
+-                {/if}
+-                <div class="bp-model" data-testid="brickComputerState">
+-                    <div class="bp-mtx">
+-                        <span class="bp-cap">{$LL.chat.brick.computer.machine({ name })}</span>
+-                        <span class="bp-mid"
+-                            >{job?.status === "waiting"
+-                                ? $LL.chat.brick.computer.waitingForYou()
+-                                : working
+-                                ? $LL.chat.brick.computer.working()
+-                                : $LL.chat.brick.computer.resting()}</span
++                    <div class="vg-tap">
++                        <span class="vg-ico"><IconTicket font-size="20" /></span>
++                        <span class="bp-mtx"
++                            ><span class="vg-t">{$LL.chat.brick.computer.forBookings()}</span><span class="bp-cn"
++                                >{$LL.chat.brick.computer.forBookingsLine()}</span
++                            ></span
++                        >
++                    </div>
++                    <div class="vg-tap">
++                        <span class="vg-ico"><IconWorld font-size="20" /></span>
++                        <span class="bp-mtx"
++                            ><span class="vg-t">{$LL.chat.brick.computer.forSites()}</span><span class="bp-cn"
++                                >{$LL.chat.brick.computer.forSitesLine()}</span
++                            ></span
++                        >
++                    </div>
++                    <div class="vg-tap">
++                        <span class="vg-ico"><IconFileSpreadsheet font-size="20" /></span>
++                        <span class="bp-mtx"
++                            ><span class="vg-t">{$LL.chat.brick.computer.forFiles()}</span><span class="bp-cn"
++                                >{$LL.chat.brick.computer.forFilesLine()}</span
++                            ></span
+                         >
+-                        <span class="bp-cn"
+-                            >{working
+-                                ? job?.title
+-                                    ? `${job.title} · ${stepLine}`
+-                                    : stepLine
+-                                : $LL.chat.brick.computer.restingLine()}</span
++                    </div>
++                    <div class="vg-tap">
++                        <span class="vg-ico"><IconEye font-size="20" /></span>
++                        <span class="bp-mtx"
++                            ><span class="vg-t">{$LL.chat.brick.computer.forCharge()}</span><span class="bp-cn"
++                                >{$LL.chat.brick.computer.forChargeLine()}</span
++                            ></span
+                         >
+                     </div>
+-                    {#if working}
+-                        <PageButton
+-                            tall
+-                            disabled={busy || stopping}
+-                            testId="brickComputerStop"
+-                            on:click={() => act("stop")}>{$LL.chat.brick.computer.stop()}</PageButton
++                    <div class="vg-tap" data-testid="brickComputerTrust">
++                        <span class="vg-ico"><IconDeviceDesktop font-size="20" /></span>
++                        <span class="bp-mtx"
++                            ><span class="vg-t">{$LL.chat.brick.computer.trustTitle({ name })}</span><span class="bp-cn"
++                                >{$LL.chat.brick.computer.trustLine({ name })}</span
++                            ></span
+                         >
+-                        {#if canWatch(view)}
+-                            <PageButton tall go testId="brickComputerWatch" on:click={() => openBrickScreen(brick)}
++                    </div>
++                    <button
++                        type="button"
++                        class="vg-go"
++                        disabled={busy}
++                        data-testid="brickComputerGive"
++                        on:click={() => act("give")}
++                    >
++                        {busy ? $LL.chat.brick.computer.giving() : $LL.chat.brick.computer.give({ name })}
++                    </button>
++                    <p class="bp-note">
++                        <IconSparkles font-size="14" /><span>{$LL.chat.brick.computer.giveNote()}</span>
++                    </p>
++                {:else}
++                    <p class="lead">{$LL.chat.brick.computer.leadOn({ name })}</p>
++                    {#if notice}
++                        <div class="bp-model" data-testid="brickComputerNotice">
++                            <div class="bp-mtx">
++                                <span class="bp-cn bp-ask">{noticeLine}</span>
++                            </div>
++                            <PageButton tall disabled={busy} testId="brickComputerNoticeDismiss" on:click={dismiss}
++                                >{$LL.chat.brick.computer.noticeDismiss()}</PageButton
++                            >
++                        </div>
++                    {/if}
++                    <div class="bp-model" data-testid="brickComputerState">
++                        <div class="bp-mtx">
++                            <span class="bp-cap">{$LL.chat.brick.computer.machine({ name })}</span>
++                            <span class="bp-mid"
+                                 >{job?.status === "waiting"
+-                                    ? $LL.chat.brick.computer.takeOver()
+-                                    : $LL.chat.brick.computer.watch()}</PageButton
++                                    ? $LL.chat.brick.computer.waitingForYou()
++                                    : working
++                                    ? $LL.chat.brick.computer.working()
++                                    : $LL.chat.brick.computer.resting()}</span
++                            >
++                            <span class="bp-cn"
++                                >{working
++                                    ? job?.title
++                                        ? `${job.title} · ${stepLine}`
++                                        : stepLine
++                                    : $LL.chat.brick.computer.restingLine()}</span
++                            >
++                        </div>
++                        {#if working}
++                            <PageButton
++                                tall
++                                disabled={busy || stopping}
++                                testId="brickComputerStop"
++                                on:click={() => act("stop")}>{$LL.chat.brick.computer.stop()}</PageButton
+                             >
++                            {#if canWatch(view)}
++                                <PageButton tall go testId="brickComputerWatch" on:click={() => openBrickScreen(brick)}
++                                    >{job?.status === "waiting"
++                                        ? $LL.chat.brick.computer.takeOver()
++                                        : $LL.chat.brick.computer.watch()}</PageButton
++                                >
++                            {/if}
+                         {/if}
++                    </div>
++                    {#if view && others.length > 0}
++                        <ComputerJobRows
++                            {brick}
++                            {view}
++                            jobs={others}
++                            onOpen={(each) => openComputerJobs(brick, each)}
++                            onCancel={(each) => askToEnd(brick, { cancel: each.id })}
++                        />
++                    {/if}
++
++                    {#if month}
++                        <div class="bp-cap gap">{$LL.chat.brick.computer.month()}</div>
++                        <div class="meter" role="img" aria-label={monthText}>
++                            <span style="width:{Math.round(month.leftFraction * 100)}%" />
++                        </div>
++                        <svelte:element
++                            this={onUsage ? "button" : "div"}
++                            class="vg-tap"
++                            type={onUsage ? "button" : undefined}
++                            role={onUsage ? "button" : undefined}
++                            data-testid="brickComputerMonth"
++                            on:click={onUsage}
++                        >
++                            <span class="bp-mtx"
++                                ><span class="vg-t">{monthText}</span><span class="bp-cn"
++                                    >{monthDay
++                                        ? $LL.chat.brick.computer.monthLine({ day: monthDay })
++                                        : $LL.chat.brick.computer.monthLineNoDay()}</span
++                                ></span
++                            >
++                            {#if onUsage}
++                                <span class="vg-chg">{$LL.chat.brick.computer.usage()}</span>
++                                <IconChevronRight font-size="18" />
++                            {/if}
++                        </svelte:element>
+                     {/if}
+-                </div>
+-                {#if view && others.length > 0}
+-                    <ComputerJobRows
+-                        {brick}
+-                        {view}
+-                        jobs={others}
+-                        onOpen={(each) => openComputerJobs(brick, each)}
+-                        onCancel={(each) => askToEnd(brick, { cancel: each.id })}
+-                    />
+-                {/if}
+ 
+-                {#if month}
+-                    <div class="bp-cap gap">{$LL.chat.brick.computer.month()}</div>
+-                    <div class="meter" role="img" aria-label={monthText}>
+-                        <span style="width:{Math.round(month.leftFraction * 100)}%" />
++                    <div class="vg-tap">
++                        <span class="vg-ico"><IconFolder font-size="20" /></span>
++                        <span class="bp-mtx"
++                            ><span class="vg-t">{$LL.chat.brick.computer.itsFiles()}</span><span class="bp-cn"
++                                >{filesLine}</span
++                            ></span
++                        >
+                     </div>
+-                    <svelte:element
+-                        this={onUsage ? "button" : "div"}
+-                        class="vg-tap"
+-                        type={onUsage ? "button" : undefined}
+-                        role={onUsage ? "button" : undefined}
+-                        data-testid="brickComputerMonth"
+-                        on:click={onUsage}
+-                    >
++                    <div class="vg-tap">
++                        <span class="vg-ico"><IconEye font-size="20" /></span>
+                         <span class="bp-mtx"
+-                            ><span class="vg-t">{monthText}</span><span class="bp-cn"
+-                                >{monthDay
+-                                    ? $LL.chat.brick.computer.monthLine({ day: monthDay })
+-                                    : $LL.chat.brick.computer.monthLineNoDay()}</span
++                            ><span class="vg-t">{$LL.chat.brick.computer.watchAndTakeOver()}</span><span class="bp-cn"
++                                >{$LL.chat.brick.computer.watchAndTakeOverLine()}</span
+                             ></span
+                         >
+-                        {#if onUsage}
+-                            <span class="vg-chg">{$LL.chat.brick.computer.usage()}</span>
+-                            <IconChevronRight font-size="18" />
+-                        {/if}
+-                    </svelte:element>
+-                {/if}
+-
+-                <div class="vg-tap">
+-                    <span class="vg-ico"><IconFolder font-size="20" /></span>
+-                    <span class="bp-mtx"
+-                        ><span class="vg-t">{$LL.chat.brick.computer.itsFiles()}</span><span class="bp-cn"
+-                            >{filesLine}</span
+-                        ></span
+-                    >
+-                </div>
+-                <div class="vg-tap">
+-                    <span class="vg-ico"><IconEye font-size="20" /></span>
+-                    <span class="bp-mtx"
+-                        ><span class="vg-t">{$LL.chat.brick.computer.watchAndTakeOver()}</span><span class="bp-cn"
+-                            >{$LL.chat.brick.computer.watchAndTakeOverLine()}</span
+-                        ></span
+-                    >
+-                </div>
++                    </div>
+ 
+-                <div class="vg-tap" data-testid="brickComputerTrust">
+-                    <span class="vg-ico"><IconDeviceDesktop font-size="20" /></span>
+-                    <span class="bp-mtx"
+-                        ><span class="vg-t">{$LL.chat.brick.computer.trustTitle({ name })}</span><span class="bp-cn"
+-                            >{$LL.chat.brick.computer.trustLine({ name })}</span
+-                        ></span
+-                    >
+-                </div>
+-                <div class="off">
+-                    <PageButton tall disabled={busy} testId="brickComputerOff" on:click={() => act("turn-off")}
+-                        >{$LL.chat.brick.computer.turnOff()}</PageButton
+-                    >
+-                    <span class="bp-cn">{$LL.chat.brick.computer.turnOffLine({ name })}</span>
+-                </div>
+-            {/if}
+-        </div>
+-    </PageGroup>
++                    <div class="vg-tap" data-testid="brickComputerTrust">
++                        <span class="vg-ico"><IconDeviceDesktop font-size="20" /></span>
++                        <span class="bp-mtx"
++                            ><span class="vg-t">{$LL.chat.brick.computer.trustTitle({ name })}</span><span class="bp-cn"
++                                >{$LL.chat.brick.computer.trustLine({ name })}</span
++                            ></span
++                        >
++                    </div>
++                    <div class="off">
++                        <PageButton tall disabled={busy} testId="brickComputerOff" on:click={() => act("turn-off")}
++                            >{$LL.chat.brick.computer.turnOff()}</PageButton
++                        >
++                        <span class="bp-cn">{$LL.chat.brick.computer.turnOffLine({ name })}</span>
++                    </div>
++                {/if}
++            </div>
++        </PageGroup>
++    </div>
+ {/if}
+ 
+ <style>
+diff --git a/play/src/front/Chat/Bricks/Computer/brickComputerWish.ts b/play/src/front/Chat/Bricks/Computer/brickComputerWish.ts
+new file mode 100644
+index 00000000..a7be3369
+--- /dev/null
++++ b/play/src/front/Chat/Bricks/Computer/brickComputerWish.ts
+@@ -0,0 +1,28 @@
++import { writable, type Readable } from "svelte/store";
++
++/**
++ * "Computer settings" on the card that says a Brick's computer is off (file reading, step 7): the Brick's page is opened, and its Computer part
++ * opens to it. Nothing is turned on or saved by opening it. Kept apart from OpenBrick so the Computer part reads it without the chat's stores.
++ */
++type ComputerWish = { brickId: string; at: number };
++const computerWish = writable<ComputerWish | undefined>(undefined);
++export const brickComputerWish: Readable<ComputerWish | undefined> = { subscribe: computerWish.subscribe };
++
++/** A wish the page did not take within this long is let go. */
++export const COMPUTER_WISH_LIFETIME_MS = 60_000;
++
++export function askBrickComputer(brickId: string): void {
++    computerWish.set({ brickId, at: Date.now() });
++}
++
++/** The Computer part calls this when it has opened for this Brick, once. False when the wish is for another Brick, already taken, or too old. */
++export function takeBrickComputerWish(brickId: string, now = Date.now()): boolean {
++    let current: ComputerWish | undefined;
++    computerWish.update((value) => {
++        current = value;
++        return value;
++    });
++    if (!current || current.brickId !== brickId) return false;
++    computerWish.set(undefined);
++    return now - current.at <= COMPUTER_WISH_LIFETIME_MS;
++}
+diff --git a/play/src/front/Chat/Bricks/Computer/cardComputer.ts b/play/src/front/Chat/Bricks/Computer/cardComputer.ts
+new file mode 100644
+index 00000000..de0205e6
+--- /dev/null
++++ b/play/src/front/Chat/Bricks/Computer/cardComputer.ts
+@@ -0,0 +1,43 @@
++import { openModal } from "svelte-modals";
++import type { Readable } from "svelte/store";
++import type { BotAsk } from "../../Bots/BotAsk";
++import { openUsagePage } from "../OpenUsage";
++import { openBrickComputer } from "../Templates/OpenBrick";
++import { brickComputers, followBrickComputer } from "./BrickComputerStore";
++import ComputerFileSheet from "./ComputerFileSheet.svelte";
++
++/**
++ * What a card about a file going to a Brick's computer can do in this game (file reading, steps 6 and 7). Handed to the card by the chat, so the
++ * card itself only draws and never reaches for the Brick's computer.
++ */
++export interface AskComputer {
++    /** Opens the sheet behind "Review and start". */
++    review: (sheet: {
++        ask: BotAsk;
++        botName: string;
++        gone: Readable<boolean>;
++        onStart: () => void;
++        onNotNow: () => void;
++    }) => void;
++    /** On the viewer's own Brick only: its Computer settings, and whether its computer is on, told while the answer is wanted. */
++    own?: { onSettings: () => void; watchOn: (heard: (on: boolean) => void) => () => void };
++}
++
++export function computerForCard(botId: string, own: boolean): AskComputer {
++    return {
++        review: (sheet) => openModal(ComputerFileSheet, { ...sheet, onUsage: own ? () => openUsagePage() : undefined }),
++        own: own
++            ? {
++                  onSettings: () => openBrickComputer(botId),
++                  watchOn: (heard) => {
++                      const unfollow = followBrickComputer(botId);
++                      const unsubscribe = brickComputers.subscribe((all) => heard(all.get(botId)?.on === true));
++                      return () => {
++                          unsubscribe();
++                          unfollow();
++                      };
++                  },
++              }
++            : undefined,
++    };
++}
+diff --git a/play/src/front/Chat/Bricks/Templates/OpenBrick.ts b/play/src/front/Chat/Bricks/Templates/OpenBrick.ts
+index ca0f9faf..37555826 100644
+--- a/play/src/front/Chat/Bricks/Templates/OpenBrick.ts
++++ b/play/src/front/Chat/Bricks/Templates/OpenBrick.ts
+@@ -2,6 +2,7 @@ import { writable } from "svelte/store";
+ import type { Readable } from "svelte/store";
+ import { leaveChat } from "../../ChatBack";
+ import { bricksPageOpenStore, navChat } from "../../Stores/ChatStore";
++import { askBrickComputer } from "../Computer/brickComputerWish";
+ import { askBrickMind, type BrickMindWish } from "../../../external-modules/bots/brickMindWish";
+ 
+ /**
+@@ -38,6 +39,12 @@ export function openBrickPage(brickId: string, options: { backToChat?: boolean }
+     requested.set(brickId);
+ }
+ 
++/** Opens the Brick's page on its Computer part (from the "computer is off" card's button). Nothing is turned on by opening it. */
++export function openBrickComputer(brickId: string): void {
++    askBrickComputer(brickId);
++    openBrickPage(brickId, { backToChat: true });
++}
++
+ /** Opens the Brick's page on its Mind part with this wish (from a key-refused card's button). Nothing is saved by opening it. */
+ export function openBrickMind(brickId: string, wish: BrickMindWish): void {
+     askBrickMind(brickId, wish);
+diff --git a/play/src/front/Chat/Components/Bots/BotAskCard.svelte b/play/src/front/Chat/Components/Bots/BotAskCard.svelte
+index 2dac5556..d3fea800 100644
+--- a/play/src/front/Chat/Components/Bots/BotAskCard.svelte
++++ b/play/src/front/Chat/Components/Bots/BotAskCard.svelte
+@@ -1,5 +1,7 @@
+ <script lang="ts">
+     import { onDestroy } from "svelte";
++    import { writable, type Writable } from "svelte/store";
++    import type { AskComputer } from "../../Bricks/Computer/cardComputer";
+     import {
+         endedAsk,
+         closesSoon,
+@@ -53,6 +55,11 @@
+      * own Brick; the quiet link under the buttons shows while the card waits.
+      */
+     export let onOpenApp: ((app: BotAskApp) => void) | undefined = undefined;
++    /**
++     * For a card about a file going to the Brick's computer: the sheet behind "Review and start" and, on the viewer's own Brick, its Computer
++     * settings. Without it the card is drawn with its own lines and options.
++     */
++    export let computer: AskComputer | undefined = undefined;
+ 
+     // A new card, or the same card after the bot server changed it, starts folded and ready for a tap
+     let showAll = false;
+@@ -65,9 +72,20 @@
+     // the card lets the person try again rather than staying shut.
+     const EDIT_WAIT_MS = 10_000;
+     let editTimer: ReturnType<typeof setTimeout> | undefined;
+-    onDestroy(() => clearTimeout(editTimer));
++    onDestroy(() => {
++        clearTimeout(editTimer);
++        closeSheet();
++        stopWatching?.();
++    });
++    // The sheet of the offer card, when open: told to close when the card behind it changes or goes
++    let sheetGone: Writable<boolean> | undefined;
++    function closeSheet() {
++        sheetGone?.set(true);
++        sheetGone = undefined;
++    }
+     $: if (ask !== seen) {
+         seen = ask;
++        closeSheet();
+         clearTimeout(editTimer);
+         // Folded unless the card says its lines are what the person decides on
+         showAll = ask.unfolded === true;
+@@ -80,6 +98,36 @@
+     $: answer = shown.answer;
+     $: open = !answer;
+     $: soon = open && closesSoon(shown, now);
++    // A file for the Brick's computer: the offer shows two buttons and is read on a sheet; the "off" card offers the computer's settings
++    $: fileOffer = open && shown.computer?.kind === "file" && computer !== undefined;
++    $: offCard = open && shown.computer?.kind === "off" && computer?.own !== undefined;
++    // The off card watches the computer, so that coming back with it on, the person can be asked again
++    let watched: string | undefined;
++    let stopWatching: (() => void) | undefined;
++    let computerIsOn = false;
++    function watch(botId: string | undefined) {
++        if (botId === watched) return;
++        stopWatching?.();
++        watched = botId;
++        computerIsOn = false;
++        stopWatching = botId ? computer?.own?.watchOn((on) => (computerIsOn = on)) : undefined;
++    }
++    $: watch(offCard ? shown.computer?.botId : undefined);
++
++    function review() {
++        if (sending) return;
++        closeSheet();
++        const gone = writable(false);
++        sheetGone = gone;
++        computer?.review({
++            ask: shown,
++            botName,
++            gone,
++            onStart: () => tap({ action: "decide", option: "approve" }),
++            onNotNow: () => tap({ action: "decide", option: "decline" }),
++        });
++    }
++
+     // The order a person reads them in: the action first, then allow more, then "don't"
+     const ORDER: BotAskDecision[] = ["approve", "approveAndRemember", "decline"];
+     $: options = [...shown.options].sort((a, b) => ORDER.indexOf(a.id) - ORDER.indexOf(b.id));
+@@ -210,7 +258,7 @@
+             {/if}
+         </div>
+ 
+-        {#if shown.lines.length > 0 && open}
++        {#if shown.lines.length > 0 && open && !fileOffer}
+             {#if expandable}
+                 <!-- The whole details box is the tap area: tap anywhere on it to show or hide the rest -->
+                 <button
+@@ -245,7 +293,57 @@
+         {/if}
+ 
+         {#if open}
+-            {#if question}
++            {#if fileOffer}
++                <div class="ask-options pair" role="group" aria-label={shown.title}>
++                    <button
++                        type="button"
++                        class="ask-option main"
++                        disabled={sending}
++                        data-testid="botAskReview"
++                        on:click={review}>{$LL.chat.brick.computer.fileCard.review()}</button
++                    >
++                    <button
++                        type="button"
++                        class="ask-option"
++                        disabled={sending}
++                        data-testid="botAskOption"
++                        data-option="decline"
++                        on:click={() => tap({ action: "decide", option: "decline" })}
++                        >{$LL.chat.brick.computer.fileCard.stay()}</button
++                    >
++                </div>
++            {:else if offCard}
++                <div class="ask-options pair" role="group" aria-label={shown.title}>
++                    {#if computerIsOn}
++                        <button
++                            type="button"
++                            class="ask-option main"
++                            disabled={sending}
++                            data-testid="botAskOption"
++                            data-option="approve"
++                            on:click={() => tap({ action: "decide", option: "approve" })}
++                            >{$LL.chat.brick.computer.fileCard.askAgain()}</button
++                        >
++                    {:else}
++                        <button
++                            type="button"
++                            class="ask-option main"
++                            data-testid="botAskComputerSettings"
++                            on:click={() => computer?.own?.onSettings()}
++                            >{$LL.chat.brick.computer.fileCard.settings()}</button
++                        >
++                    {/if}
++                    <button
++                        type="button"
++                        class="ask-option"
++                        disabled={sending}
++                        data-testid="botAskOption"
++                        data-option="decline"
++                        on:click={() => tap({ action: "decide", option: "decline" })}
++                        >{$LL.chat.brick.computer.fileCard.stay()}</button
++                    >
++                </div>
++            {:else if question}
+                 <div class="ask-options" role="group" aria-label={shown.title}>
+                     {#each question.choices as choice (choice.id)}
+                         {@const isTicked = ticked.includes(choice.id)}
+@@ -532,6 +630,8 @@
+     }
+     /* The details box as one button: at least 44 px tall, the whole box reacts to a tap */
+     .ask-lines-tap {
++        /* The game centres what is in a button: a card's lines start at the start */
++        align-items: stretch;
+         width: 100%;
+         min-height: 44px;
+         margin: 0;
+@@ -578,6 +678,14 @@
+         flex-direction: column;
+         gap: 6px;
+     }
++    /* The computer's two buttons sit side by side, as the mock draws them; long words wrap them */
++    .ask-options.pair {
++        flex-direction: row;
++        flex-wrap: wrap;
++    }
++    .ask-options.pair > .ask-option {
++        flex: 1 1 130px;
++    }
+     .ask-option {
+         display: flex;
+         flex-direction: column;
+diff --git a/play/src/front/Chat/Components/Bots/tests/BotAskCard.computer.test.ts b/play/src/front/Chat/Components/Bots/tests/BotAskCard.computer.test.ts
+new file mode 100644
+index 00000000..4494aa7d
+--- /dev/null
++++ b/play/src/front/Chat/Components/Bots/tests/BotAskCard.computer.test.ts
+@@ -0,0 +1,208 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { tick } from "svelte";
++import { get, writable } from "svelte/store";
++
++// The en-US words, filled in the way the app fills them.
++vi.mock("../../../../../i18n/i18n-svelte", async () => {
++    const { readable } = await import("svelte/store");
++    const en = (await import("../../../../../i18n/en-US/chat")).default as unknown as Record<string, unknown>;
++    const words = (tree: unknown): unknown =>
++        typeof tree === "string"
++            ? (values: Record<string, string | number> = {}) =>
++                  tree.replace(/\{(\w+)(?::\w+)?\}/g, (_, name: string) => String(values[name]))
++            : Object.fromEntries(
++                  Object.entries(tree as Record<string, unknown>).map(([key, value]) => [key, words(value)])
++              );
++    return { default: readable({ chat: words(en) }), locale: readable("en-US") };
++});
++
++vi.mock("svelte-modals", () => ({ openModal: vi.fn(), closeModal: vi.fn() }));
++
++// The sheet reads the person's month from the Brick's computer
++const computers = vi.hoisted(() => ({
++    follow: vi.fn(() => vi.fn()),
++    set: undefined as ((views: Map<string, unknown>) => void) | undefined,
++}));
++vi.mock("../../../Bricks/Computer/BrickComputerStore", async () => {
++    const { writable } = await import("svelte/store");
++    const brickComputers = writable(new Map<string, unknown>());
++    computers.set = brickComputers.set;
++    return { brickComputers, followBrickComputer: computers.follow };
++});
++
++import type { BotAsk } from "../../../Bots/BotAsk";
++import BotAskCard from "../BotAskCard.svelte";
++import type { AskComputer } from "../../../Bricks/Computer/cardComputer";
++import ComputerFileSheet from "../../../Bricks/Computer/ComputerFileSheet.svelte";
++
++const card = (kind: "file" | "off"): BotAsk => ({
++    id: "act_1",
++    revision: 1,
++    title: kind === "file" ? "Use budget.zip on the computer" : "Brick's computer is off",
++    everyTime: true,
++    unfolded: true,
++    lines: [
++        { label: "File", text: "budget.zip (2.4 MB)" },
++        { label: "Who pays", text: "Your computer time, only while it works.", month: kind === "file" || undefined },
++        { text: "Only for this job. Next time, Brick asks again." },
++    ],
++    options:
++        kind === "file"
++            ? [
++                  { id: "approve", label: "Start on the computer" },
++                  { id: "decline", label: "Not now" },
++              ]
++            : [
++                  { id: "approve", label: "It's on, ask me again" },
++                  { id: "decline", label: "Stay in chat" },
++              ],
++    computer: { botId: "b1", kind },
++    expiresAt: Date.now() + 600_000,
++    waitMinutes: 10,
++});
++
++describe("the card about a file going to a Brick's computer", () => {
++    let target: HTMLElement;
++    let shown: { $destroy: () => void; $set: (props: Record<string, unknown>) => void } | undefined;
++    const byId = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
++    const options = () =>
++        [...target.querySelectorAll<HTMLButtonElement>(".ask-options button")].map((button) =>
++            button.textContent?.trim()
++        );
++
++    // What the chat hands the card
++    let heardOn: (on: boolean) => void = () => undefined;
++    const review = vi.fn<AskComputer["review"]>();
++    const onSettings = vi.fn();
++    const stopWatching = vi.fn();
++    const computer: AskComputer = {
++        review,
++        own: {
++            onSettings,
++            watchOn: (heard) => {
++                heardOn = heard;
++                heard(false);
++                return stopWatching;
++            },
++        },
++    };
++
++    beforeEach(() => {
++        target = document.createElement("div");
++        document.body.appendChild(target);
++        review.mockClear();
++        onSettings.mockClear();
++        stopWatching.mockClear();
++        computers.set?.(new Map());
++    });
++    afterEach(() => {
++        shown?.$destroy();
++        shown = undefined;
++        document.body.innerHTML = "";
++    });
++
++    it("offers with two buttons and no lines, and starts nothing by opening the sheet", async () => {
++        const onTap = vi.fn(() => Promise.resolve(true));
++        shown = new BotAskCard({ target, props: { ask: card("file"), botName: "Brick", onTap, computer } });
++        expect(options()).toEqual(["Review and start", "Stay in chat"]);
++        expect(target.textContent).not.toContain("budget.zip (2.4 MB)");
++
++        byId("botAskReview")?.click();
++        expect(review).toHaveBeenCalledTimes(1);
++        expect(onTap).not.toHaveBeenCalled();
++
++        // The sheet's Start is the card's approve
++        review.mock.calls[0][0].onStart();
++        await tick();
++        expect(onTap).toHaveBeenCalledWith(expect.anything(), { action: "decide", option: "approve" });
++    });
++
++    it("declines from Stay in chat", () => {
++        const onTap = vi.fn(() => Promise.resolve(true));
++        shown = new BotAskCard({ target, props: { ask: card("file"), botName: "Brick", onTap, computer } });
++        target.querySelector<HTMLButtonElement>('[data-option="decline"]')?.click();
++        expect(onTap).toHaveBeenCalledWith(expect.anything(), { action: "decide", option: "decline" });
++    });
++
++    it("tells an open sheet to close when the card behind it changes", async () => {
++        shown = new BotAskCard({ target, props: { ask: card("file"), botName: "Brick", computer } });
++        byId("botAskReview")?.click();
++        const { gone } = review.mock.calls[0][0];
++        expect(get(gone)).toBe(false);
++        shown.$set({ ask: { ...card("file"), revision: 2, answer: { closed: true } } });
++        await tick();
++        expect(get(gone)).toBe(true);
++    });
++
++    it("sends the person to Computer settings while it is off, and asks again once it is on", async () => {
++        shown = new BotAskCard({ target, props: { ask: card("off"), botName: "Brick", computer } });
++        expect(options()).toEqual(["Computer settings", "Stay in chat"]);
++        byId("botAskComputerSettings")?.click();
++        expect(onSettings).toHaveBeenCalledTimes(1);
++
++        heardOn(true);
++        await tick();
++        expect(options()).toEqual(["It's on, ask me again", "Stay in chat"]);
++        shown.$destroy();
++        shown = undefined;
++        expect(stopWatching).toHaveBeenCalledTimes(1);
++    });
++
++    it("keeps the card's own lines and buttons where the game hands it nothing, or the Brick is not the viewer's", () => {
++        shown = new BotAskCard({ target, props: { ask: card("off"), botName: "Brick", computer: { review } } });
++        expect(options()).toEqual(["It's on, ask me again", "Stay in chat"]);
++        shown.$destroy();
++        shown = new BotAskCard({ target, props: { ask: card("file"), botName: "Brick" } });
++        expect(options()).toEqual(["Start on the computer", "Not now"]);
++        expect(target.textContent).toContain("budget.zip (2.4 MB)");
++    });
++
++    it("shows every line on the sheet, with the person's month under Who pays", async () => {
++        computers.set?.(
++            new Map([["b1", { month: { leftFraction: 0.8, unlimited: false, endsAt: "2027-01-01T00:00:00Z" } }]])
++        );
++        const onStart = vi.fn();
++        const onUsage = vi.fn();
++        const close = vi.fn();
++        shown = new ComputerFileSheet({
++            target,
++            props: {
++                isOpen: true,
++                ask: card("file"),
++                botName: "Brick",
++                gone: writable(false),
++                onStart,
++                onNotNow: vi.fn(),
++                onUsage,
++                close,
++            },
++        });
++        const text = byId("computerFileSheet")?.textContent ?? "";
++        expect(text).toContain("Open on Brick's computer?");
++        expect(text).toContain("Only for this job. Next time, Brick asks again.");
++        expect(text).toContain("budget.zip (2.4 MB)");
++        expect(byId("computerFileSheetMonth")?.textContent).toContain("This month: Over half left");
++
++        byId("computerFileSheetStart")?.click();
++        await tick();
++        expect(onStart).toHaveBeenCalledTimes(1);
++        expect(close).toHaveBeenCalledTimes(1);
++    });
++
++    it("shows no month line when the month is not known", () => {
++        shown = new ComputerFileSheet({
++            target,
++            props: {
++                isOpen: true,
++                ask: card("file"),
++                botName: "Brick",
++                gone: writable(false),
++                onStart: vi.fn(),
++                onNotNow: vi.fn(),
++                onUsage: vi.fn(),
++                close: vi.fn(),
++            },
++        });
++        expect(byId("computerFileSheetMonth")).toBeNull();
++    });
++});
+diff --git a/play/src/front/Chat/Components/Room/RoomTimeline.svelte b/play/src/front/Chat/Components/Room/RoomTimeline.svelte
+index 57e32e6e..cc2dd2ef 100644
+--- a/play/src/front/Chat/Components/Room/RoomTimeline.svelte
++++ b/play/src/front/Chat/Components/Room/RoomTimeline.svelte
+@@ -41,6 +41,7 @@
+     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
+     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
+     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
++    import { computerForCard, type AskComputer } from "../../Bricks/Computer/cardComputer";
+     import BotAskCard from "../Bots/BotAskCard.svelte";
+     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
+     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
+@@ -652,6 +653,11 @@
+         if (!ask.app || !own.has(ask.app.botId)) return undefined;
+         return (app) => openAppsPage({ brick: { botId: app.botId, serverId: app.serverId } });
+     }
++    // A card about a file going to the Brick's computer: its settings open only for the viewer's own Brick
++    function computerOf(ask: BotAsk, own: Set<string>): AskComputer | undefined {
++        const botId = ask.computer?.botId;
++        return botId ? computerForCard(botId, own.has(botId)) : undefined;
++    }
+     async function tapAsk(ask: BotAsk, tap: BotAskTap): Promise<boolean> {
+         if (!room.answerBotAsk) return false;
+         try {
+@@ -1813,6 +1819,7 @@
+                                     now={askNow}
+                                     onTap={tapAsk}
+                                     onOpenApp={appLinkOf(asked, ownBrickIds)}
++                                    computer={computerOf(asked, ownBrickIds)}
+                                 />
+                             {/if}
+                         {:else if (shownOffer?.id === entry.message.id || shownApp?.id === entry.message.id) && brickCard}
+@@ -1912,6 +1919,7 @@
+                         botName={shownAsk.message.sender?.username ?? $roomName}
+                         now={askNow}
+                         onOpenApp={appLinkOf(shownAsk.ask, ownBrickIds)}
++                        computer={computerOf(shownAsk.ask, ownBrickIds)}
+                         position={{ at: shownAskIndex + 1, total: waitingAsks.length }}
+                         queuedClosingSoon={queuedSoonIndex >= 0
+                             ? { at: queuedSoonIndex + 1, total: waitingAsks.length }
+diff --git a/play/src/i18n/ar-SA/chat.ts b/play/src/i18n/ar-SA/chat.ts
+index b97385fe..439b0dc3 100644
+--- a/play/src/i18n/ar-SA/chat.ts
++++ b/play/src/i18n/ar-SA/chat.ts
+@@ -796,6 +796,23 @@ const chat: DeepPartial<Translation["chat"]> = {
+             },
+         },
+         computer: {
++            fileCard: {
++                review: "راجِع ثم ابدأ",
++                stay: "ابقَ في الدردشة",
++                sheetTitle: "فتحه على حاسوب {name}؟",
++                start: "ابدأ على الحاسوب",
++                notNow: "ليس الآن",
++                close: "إغلاق",
++                monthLine: "هذا الشهر: {left}",
++                settings: "إعدادات الحاسوب",
++                askAgain: "أصبح يعمل، اسألني مجددًا",
++            },
++            monthPlenty: "بقي أكثر من النصف",
++            monthHalf: "بقي أقل من النصف",
++            monthLittle: "لم يبقَ الكثير",
++            monthNone: "استُهلك كله هذا الشهر",
++            monthUnlimited: "بلا حد حاليًا",
++            usage: "الاستخدام",
+             screenInControl: "أنت المتحكم · {name} ينتظر",
+             lastStepLine: "ادفع وأرسل، ثم أعد التحكم. {name} ينتظر حتى تنتهي.",
+             trustTitle: "{name} يستخدم هذا الحاسوب بالكامل",
+diff --git a/play/src/i18n/en-US/chat.ts b/play/src/i18n/en-US/chat.ts
+index 8f9dd309..efc88eab 100644
+--- a/play/src/i18n/en-US/chat.ts
++++ b/play/src/i18n/en-US/chat.ts
+@@ -1740,6 +1740,18 @@ const chat: BaseTranslation = {
+         // A Brick's computer (#2000): for the jobs no app can do. It says what it is for, what it is doing, how the month is
+         // counted, where its files are and how to watch. Never a price, a count or the name of a provider.
+         computer: {
++            // A chat file going to the computer (file reading, steps 6 and 7)
++            fileCard: {
++                review: "Review and start",
++                stay: "Stay in chat",
++                sheetTitle: "Open on {name}'s computer?",
++                start: "Start on the computer",
++                notNow: "Not now",
++                close: "Close",
++                monthLine: "This month: {left}",
++                settings: "Computer settings",
++                askAgain: "It's on, ask me again",
++            },
+             title: "Computer",
+             briefOff: "Off · Give {name} a computer",
+             briefResting: "On · resting until a job needs it",
+-- 
+2.43.0
+
