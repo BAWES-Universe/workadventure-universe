@@ -13,9 +13,9 @@ addresses only, Orbit's device routes and the bot server's. What Orbit does and 
 
 | Setting                          | Needed  | Meaning                                                                                           |
 | -------------------------------- | ------- | ------------------------------------------------------------------------------------------------- |
-| `ADMIN_API_URL`                  | yes     | Orbit's address                                                                                   |
+| `ADMIN_API_URL`                  | yes     | Orbit's address: `https`, or `http` only on this machine or its own network                       |
 | `BRICK_DEVICE_GATEWAY_TOKEN`     | yes     | The same value as in Orbit. It opens the device routes and nothing else                           |
-| `BOT_SERVER_URL`                 | to talk | The bot server's address, https unless on a private network. Each turn has its own ticket         |
+| `BOT_SERVER_URL`                 | to talk | The bot server's address, by the same rule as Orbit's. Each turn has its own ticket               |
 | `DEVICE_GATEWAY_TRUSTED_PROXIES` | no      | Proxies of ours in front (1 behind a reverse proxy), so limits count devices by their own address |
 | `DEVICE_GATEWAY_PORT`            | no      | 8840                                                                                              |
 | `DEVICE_GATEWAY_HOST`            | no      | 127.0.0.1 (the image sets 0.0.0.0)                                                                |
