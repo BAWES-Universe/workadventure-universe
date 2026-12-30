@@ -4,10 +4,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+import { readable as store } from "svelte/store";
 import type { BotRoomLink } from "../BotRoomLink";
 
 const answer = vi.fn<(path: string, options?: { fresh?: boolean }) => Promise<unknown>>();
-const visit = vi.fn();
+const goToPage = vi.fn();
+const walkToPartner = vi.fn();
 
 // The game reads its page configuration when its modules load
 vi.hoisted(() => {
@@ -44,12 +46,14 @@ vi.mock("../../../Stores/GameSceneStore", async () => {
         }),
     };
 });
-vi.mock("../visitBotRoom", () => ({
-    roomCardTarget: () => "room",
-    visitBotRoom: (...args: unknown[]) => visit(...args),
+// Where Visit goes is decided by the real resolver: only the two ways of going there are stood in for
+vi.mock("../../Components/Room/DirectChat/PartnerActions", () => ({
+    walkToPartner: (...args: unknown[]) => walkToPartner(...args),
 }));
+vi.mock("../../../Api/ScriptUtils", () => ({ scriptUtils: { goToPage: (url: string) => goToPage(url) } }));
 
 import BotRoomCard from "../BotRoomCard.svelte";
+import { DIRECT_PARTNER_CONTEXT } from "../../Components/Room/DirectChat/DirectPartnerStore";
 
 const link: BotRoomLink = {
     url: "https://play.test/@/bawes/hq/lounge",
@@ -72,8 +76,14 @@ describe("a Brick's room card", () => {
         });
         await tick();
     };
-    async function draw(props: { link: BotRoomLink } = { link }) {
-        card = new BotRoomCard({ target, props: { ...props, botName: "Sami" } });
+    /** `brickAt`: the room the Brick's avatar stands in, when it has one on a map. */
+    async function draw(props: { link: BotRoomLink } = { link }, brickAt?: string) {
+        const partner = brickAt ? { user: { playUri: brickAt }, actions: { walkTo: true, locate: true } } : undefined;
+        card = new BotRoomCard({
+            target,
+            props: { ...props, botName: "Sami" },
+            context: new Map([[DIRECT_PARTNER_CONTEXT, store(partner)]]),
+        });
         await settle();
     }
     const tap = async () => {
@@ -84,7 +94,8 @@ describe("a Brick's room card", () => {
     beforeEach(() => {
         target = document.body.appendChild(document.createElement("div"));
         answer.mockReset().mockResolvedValue(open);
-        visit.mockReset();
+        goToPage.mockReset();
+        walkToPartner.mockReset();
     });
 
     afterEach(() => {
@@ -128,14 +139,14 @@ describe("a Brick's room card", () => {
         await draw();
         await tap();
         expect(answer).toHaveBeenLastCalledWith("/@/bawes/hq/lounge", { fresh: true });
-        expect(visit).toHaveBeenCalledTimes(1);
+        expect(goToPage).toHaveBeenCalledWith(link.url);
     });
 
     it("stays where it is when the room closed to the reader since the card was drawn", async () => {
         await draw();
         answer.mockResolvedValue({ status: "unavailable" });
         await tap();
-        expect(visit).not.toHaveBeenCalled();
+        expect(goToPage).not.toHaveBeenCalled();
         expect(find("botRoomCardClosed")).not.toBeNull();
     });
 
@@ -144,7 +155,31 @@ describe("a Brick's room card", () => {
         answer.mockRejectedValue(new Error("offline"));
         const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
         await tap();
-        expect(visit).toHaveBeenCalledTimes(1);
+        expect(goToPage).toHaveBeenCalledWith(link.url);
         error.mockRestore();
+    });
+
+    it("goes into the card's room, not to the Brick, when the Brick stands in another one", async () => {
+        await draw({ link }, "https://play.test/@/bawes/hq/cafe");
+        await tap();
+        expect(walkToPartner).not.toHaveBeenCalled();
+        expect(goToPage).toHaveBeenCalledWith(link.url);
+    });
+
+    it("walks to the Brick when it stands in the card's room", async () => {
+        await draw({ link }, `${link.url}#start`);
+        await tap();
+        expect(walkToPartner).toHaveBeenCalledTimes(1);
+        expect(goToPage).not.toHaveBeenCalled();
+    });
+
+    it("says you are in this room, though the Brick stands in another one", async () => {
+        // The reader's own room, as the scene stub has it
+        await draw(
+            { link: { ...link, url: "https://play.test/@/bawes/hq/elsewhere" } },
+            "https://play.test/@/bawes/hq/cafe"
+        );
+        expect(find("botRoomCardHere")).not.toBeNull();
+        expect(find("botRoomCardVisit")).toBeNull();
     });
 });

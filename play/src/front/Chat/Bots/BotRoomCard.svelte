@@ -12,7 +12,7 @@
     import type { BotRoomLink } from "./BotRoomLink";
     import { peopleInRoom, type UsersByRoom } from "./roomPeople";
     import RoomPicture from "./RoomPicture.svelte";
-    import { roomCardTarget, visitBotRoom } from "./visitBotRoom";
+    import { partnerInRoom, roomCardTarget, visitBotRoom } from "./visitBotRoom";
     import { IconLock } from "@wa-icons";
 
     /** The room a bot's reply names, with where it is and a Visit button that takes you to the bot there. */
@@ -24,7 +24,8 @@
         : readable(undefined);
 
     $: currentRoomUrl = $gameSceneStore?.roomUrl;
-    $: here = roomCardTarget(link, $partner, currentRoomUrl) === "here";
+    $: inCardsRoom = partnerInRoom($partner, link.url);
+    $: here = roomCardTarget(link, inCardsRoom, currentRoomUrl) === "here";
 
     // Who is in the room now, as this game already knows it: the people of this world, bots left out. A room of another world, or an empty one,
     // says nothing rather than a number that may be wrong.
@@ -85,7 +86,7 @@
                 access = answer.status;
                 return;
             }
-            visitBotRoom(link, $partner, currentRoomUrl);
+            visitBotRoom(link, inCardsRoom, currentRoomUrl);
         } finally {
             // Only this tap set it: a second one returns at the first line while it is set
             // eslint-disable-next-line require-atomic-updates
