@@ -1,6 +1,6 @@
 <script lang="ts">
     import type { ArtifactChat } from "../ArtifactApi";
-    import { watchPreview, type Preview, type PreviewItem } from "../cardPreview";
+    import type { Preview, PreviewItem } from "../cardPreview";
     import { previewMotion } from "../previewMotion";
     import type { Format } from "./api";
 
@@ -17,10 +17,25 @@
     let shown: Preview = {};
     function watch(node: HTMLElement, initial: PreviewItem) {
         function start(value: PreviewItem) {
-            return watchPreview(node, value, chat, format === "brick_template", (answer) => {
-                shown = answer;
-                date = answer.createdAt;
-            });
+            // A chat can render ordinary links without initializing the artifact client.
+            // Keep the slot quiet until this specific card is mounted and ready to ask.
+            let disposed = false;
+            let stopWatching: (() => void) | undefined;
+            shown = {};
+            date = undefined;
+            void import("../cardPreview")
+                .then(({ watchPreview }) => {
+                    if (disposed) return;
+                    stopWatching = watchPreview(node, value, chat, format === "brick_template", (answer) => {
+                        shown = answer;
+                        date = answer.createdAt;
+                    });
+                })
+                .catch(() => undefined);
+            return () => {
+                disposed = true;
+                stopWatching?.();
+            };
         }
         let stop = start(initial);
         return {

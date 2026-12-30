@@ -1,7 +1,6 @@
 import type { CardPictures } from "../../common/ArtifactPictures";
 import { localUserStore } from "../Connection/LocalUserStore";
 import type { ArtifactChat } from "./ArtifactApi";
-import { versionPicture } from "./versionPicture";
 
 export interface PreviewItem {
     subjectId: string;
@@ -51,6 +50,7 @@ async function refresh(
         return media(item.pictures);
     }
     if (template) return;
+    const { versionPicture } = await import("./versionPicture");
     const answer = await versionPicture(subjectId, version, chat, false);
     if (!answer) return;
     return {
