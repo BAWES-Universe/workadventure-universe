@@ -18,7 +18,9 @@ const PLAY_AFTER = 200,
     HOVER = 250,
     SLIP = 12;
 let active: { card: Card; video: HTMLVideoElement } | undefined;
-let hold: { card: Card; id: number; x: number; y: number; start: Timer; look: Timer; peeking: boolean } | undefined;
+let hold:
+    | { card: Card; id: number; x: number; y: number; start: Timer; look: Timer; ready: boolean; peeking: boolean }
+    | undefined;
 let hover: Timer | undefined, settle: Timer | undefined;
 let scroller: EventTarget | null = null;
 let over: Card | undefined;
@@ -166,7 +168,12 @@ function down(event: PointerEvent) {
         x: event.clientX,
         y: event.clientY,
         peeking: false,
-        start: setTimeout(() => play(card), PLAY_AFTER),
+        ready: false,
+        start: setTimeout(() => {
+            if (hold?.card !== card) return;
+            hold.ready = true;
+            play(card);
+        }, PLAY_AFTER),
         look: setTimeout(() => {
             if (!hold) return;
             hold.peeking = true;
@@ -268,7 +275,17 @@ export function previewMotion(box: HTMLElement, options: Motion) {
     }
     return {
         update(next: Motion) {
-            if (next.key !== card.key || next.clip !== card.clip) remove();
+            if (next.key !== card.key) remove();
+            else if (next.clip !== card.clip) {
+                // A preview can arrive under a stationary finger. Keep both the timers and
+                // any pending click suppression, and wait for Svelte to mount the video.
+                if (active?.card === card) stop();
+                if (next.clip && hold?.card === card && hold.ready) {
+                    queueMicrotask(() => {
+                        if (hold?.card === card && hold.ready) play(card);
+                    });
+                }
+            }
             Object.assign(card, next);
         },
         destroy() {

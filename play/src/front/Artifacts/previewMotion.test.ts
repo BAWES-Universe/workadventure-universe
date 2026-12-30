@@ -43,7 +43,7 @@ function card(key = "a", chat = false, top = 300, clip = true) {
         click();
     };
     const down = () => pointer(host, "pointerdown");
-    return { host, box, video, open, down, up, click, play, pause };
+    return { host, box, video, open, down, up, click, play, pause, update: action.update };
 }
 
 describe("one silent preview across panels", () => {
@@ -78,6 +78,22 @@ describe("one silent preview across panels", () => {
         a.down();
         a.up();
         expect(a.open).toHaveBeenCalledTimes(1);
+    });
+    it.each([75, 350, 730])("keeps a long look when a pending clip arrives at %i ms", async (ms) => {
+        const a = card("game", false, 100, false);
+        a.down();
+        await advance(ms);
+        a.update({ key: "game", clip: "https://files.example/clip.mp4", chat: false, passive: false });
+        await advance(800 - ms);
+        expect(a.host.hasAttribute("data-looking")).toBe(true);
+        expect(a.play).toHaveBeenCalledOnce();
+        pointer(a.host, "pointerup");
+        a.update({ key: "game", chat: false, passive: false });
+        a.click();
+        expect(a.open).not.toHaveBeenCalled();
+        a.down();
+        a.up();
+        expect(a.open).toHaveBeenCalledOnce();
     });
     it("a still lifts and does not open after a look", async () => {
         const a = card("page", false, 100, false);
