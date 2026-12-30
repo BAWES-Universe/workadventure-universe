@@ -2904,7 +2904,7 @@ export class AdminApiService {
 
     /**
      * The one time a device turn's answer may be made into sound: the claim's name, or null when it may not be made. An answer
-     * that never came is asked once more under the same name; still none, the claim is taken back, so that Orbit counts nothing
+     * that never came, or says neither yes nor no, is asked once more under the same name; still none, the claim is taken back, so that Orbit counts nothing
      * for sound that is not made. The take-back is not waited for: the caption is waiting on this.
      */
     async claimDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<string | null> {
@@ -2913,8 +2913,11 @@ export class AdminApiService {
         for (let attempt = 1; attempt <= 2; attempt++) {
             try {
                 const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/speak'), { turnId, claim, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
-                if ((response.data as { speak?: unknown } | null)?.speak === true) return claim;
-                break;
+                const speak = (response.data as { speak?: unknown } | null)?.speak;
+                if (speak === true) return claim;
+                if (speak === false) break;
+                // Neither yes nor no (a proxy's page, an empty object): Orbit may hold the claim, as when nothing came back
+                unanswered = true;
             } catch {
                 unanswered = true;
             }
