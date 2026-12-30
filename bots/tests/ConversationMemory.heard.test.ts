@@ -171,6 +171,20 @@ describe('ConversationMemory: what a bot says in front of others', () => {
         expect(memory.getConversationContext(BOT, KHALID, { present: [SARA] })).not.toContain('Thursday');
     });
 
+    it("reads what was served for this person where they have limits of their own, and nobody else's chat does", () => {
+        memory.setHistoryWindow(BOT, 1);
+        say('The demo is on Thursday', 'person', DM);
+        say('one', 'bot', DM);
+        expect(memory.getConversationContext(BOT, KHALID)).not.toContain('Thursday');
+
+        memory.getMemory(BOT, KHALID)!.replyLimits = { messages: 5 } as never;
+
+        expect(memory.windowFor(BOT, KHALID)).toBe(5);
+        expect(memory.windowFor(BOT, KHALID + 1)).toBe(1);
+        expect(memory.windowFor(BOT)).toBe(1);
+        expect(memory.getConversationContext(BOT, KHALID)).toContain('Thursday');
+    });
+
     it('keeps what it learned in private about the person out of a shared reply', () => {
         say("My name is Kiko and I love karak tea. My birthday is March 3. I'm nervous", 'person', DM);
 

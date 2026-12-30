@@ -5,6 +5,7 @@
  */
 import { CHANGE_ARTIFACT_TOOL, CUT_OFF_STEP_NOTE, LIST_ARTIFACTS_TOOL, MAKE_ARTIFACT_TOOL, cutOffStepDone } from './ArtifactTools';
 import { MAKE_BRICK_TOOL } from './BrickTools';
+import { TEAM_READ_TOOL } from './TeamTools';
 import { MAKE_FILE_TOOL } from './MakeFileTool';
 import { REPORT_TOOL } from './ReportTools';
 import { FORGET_MEMORY_TOOL } from './MemoryTools';
@@ -130,6 +131,8 @@ const OWN_STEPS: Record<string, (args: Record<string, unknown>) => Omit<ToolStep
         const name = shown(args.name);
         return { doing: name ? `Making ${name}` : 'Making a Brick', done: name ? `Made ${name}` : 'Made a Brick', detail: asDetail(shown(args.line)), group: `make_brick:${name ?? ''}`, kind: 'write' };
     },
+    // Who is in a shared Brick. Asking to change it is no step: its card says it
+    [TEAM_READ_TOOL]: () => ({ doing: 'Looking at who is in it', done: 'Looked at who is in it', group: 'shared_brick_people', kind: 'read' }),
     // A note to the Universe team (mock "Brick reports inbox"): "Sent to the Universe team", with its title under it
     [REPORT_TOOL]: () => ({ doing: 'Sending to the Universe team', done: 'Sent to the Universe team', group: 'send_to_universe_team', kind: 'write' }),
     // Forgetting something about the person (game #2003): "Forgot", with their own words under it

@@ -68,6 +68,8 @@
             : access.briefOpenRules({ names: shown });
     }
     $: brief = brick ? access.brickBrief() : briefOf(data, failed, ruleNames);
+    // On a person's own key, which only runs it while lent: everyone who may use it is answered on that key, guests too
+    $: onOwnKey = bot.aiProviderRef?.startsWith("key-") === true;
 
     // Who can always use the bot, by name, so nobody reads "the owner" as being themselves
     // When the person who made the bot also owns the universe, they are named once (as the owner)
@@ -215,6 +217,9 @@
             <span class="bp-tx">
                 <span class="bp-t">{access.brickTitle()}</span>
                 <span class="bp-m">{access.brickLine({ name: bot.name || access.thisBot() })}</span>
+                {#if onOwnKey}
+                    <span class="bp-m" data-testid="brick-access-key">{access.brickKeyLine()}</span>
+                {/if}
             </span>
         </div>
     {:else if failed}
@@ -240,6 +245,9 @@
                         ? access.privateLine({ names: names(usingNames) })
                         : access.privateEmptyLine({ always: alwaysNames })}</span
                 >
+                {#if onOwnKey}
+                    <span class="bp-m" data-testid="bot-access-key">{access.keyLine()}</span>
+                {/if}
             </span>
             <PageButton
                 tall
