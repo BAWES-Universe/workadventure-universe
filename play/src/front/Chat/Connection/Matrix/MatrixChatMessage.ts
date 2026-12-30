@@ -55,6 +55,7 @@ import type {
 } from "../ChatConnection";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
+import { readPeople, type PersonProfile } from "../../Bricks/Meet";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
@@ -249,6 +250,8 @@ export class MatrixChatMessage implements ChatMessage {
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
     brickMade: MadeBrick[];
+    /** The profiles a Brick's answer carries ("Who is Lina?"). */
+    people: PersonProfile[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
     /** A note the Brick tried to send and could not confirm. */
@@ -309,6 +312,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.answeredNearby = cards.answeredNearby;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
+        this.people = cards.people;
         this.brickReports = cards.brickReports;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
@@ -659,6 +663,7 @@ export class MatrixChatMessage implements ChatMessage {
             answeredNearby: readAnsweredNearby(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
+            people: readPeople(sender, content),
             brickReports: readBrickReports(sender, content),
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
@@ -711,6 +716,7 @@ export class MatrixChatMessage implements ChatMessage {
             answeredNearby: this.answeredNearby,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
+            people: this.people,
             brickReports: this.brickReports,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,

@@ -88,7 +88,8 @@ const isAppAnswer = (name: string): boolean => isBatchTool(name) || linkToolHead
 export function readsData(name: string, servers: Map<string, ToolServerEntry>): boolean {
     const entry = servers.get(name);
     if (entry?.appAction) return !appActionMakesFiles(entry.appAction.slug);
-    return isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
+    // What people wrote on their profiles is read too: a picture link there is never sent as a file
+    return isPeopleTool(name) || isAppAnswer(name) || entry?.readyMade === true || LOOKS_UP.test(name);
 }
 
 /**
@@ -217,6 +218,8 @@ import {
 import { brickFollowUpRules } from './brickRules';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
+import { FIND_PERSON_TOOL, PROPOSE_MEET_TOOL, formatPeopleResult, isPeopleTool, peopleToolDefinitions, runFindPerson, runProposeMeet, tappedMeetWords } from './PeopleTools';
+import { ASK_TO_MEET_TOOL, askToMeetEntry, askToMeetVerdict } from '../mcp/PeopleCard';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
@@ -320,6 +323,9 @@ interface SharedUsage {
     held?: { providerId: string; tokensUsed: number; promptTokens: number; completionTokens: number; cacheReadTokens: number; cacheWriteTokens: number; latency: number; error: boolean };
 }
 
+/** The tools whose answers carry titles of the person's jobs and tasks, which may name someone a lookup told them about. */
+const titledTools = (): Set<string> => new Set([MY_TASKS_TOOL, CHANGE_TASK_TOOL, ...computerControlToolDefinitions().map((tool) => tool.function.name)]);
+
 /** How one answer of a turn differs from an ordinary one (#1993). */
 interface TurnOptions {
     /** Other people read this answer: nothing of the person's own from other chats is put in front of the model. */
@@ -331,6 +337,8 @@ interface TurnOptions {
     present?: readonly string[];
     /** This answer goes to its person alone: no tools, and none of its words in PostHog or Sentry. */
     onlyForThem?: boolean;
+    /** A direct message someone else has joined: nothing of the person's jobs or tasks, whose titles may name who was looked up. */
+    othersInChat?: boolean;
     /** Rules for this answer, added at the end of the prompt, after what a provider caches. */
     rules?: string[];
     usage?: SharedUsage;
@@ -1541,7 +1549,9 @@ export class AIService {
         // True only when this is what a person said to the bot: a greeting, an arrival or a goodbye is the bot's own prompt
         personSaid = false,
         // A greeting the bot makes on its own (see generateGreetingStream): free for the person
-        greeting = false
+        greeting = false,
+        /** A direct message someone else has joined (`TurnOptions.othersInChat`). */
+        othersInChat = false
     ): AsyncGenerator<AIStreamChunk> {
         const turn: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false };
         // Direct messages have no bot on the map: their first answer passes no client, and their second try (after a repeat) a null one
@@ -1563,7 +1573,7 @@ export class AIService {
         // an answer of its own: then, and only for what a person said, the reply is watched for the marker
         const watch = others && personSaid && !isRetry && !greeting && this.conversationMemory.leavesOut(botId, playerId, others) ? new MarkerWatch() : undefined;
         const usage: SharedUsage | undefined = watch ? { ledger: new UsageLedger(), hold: false } : undefined;
-        const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : undefined;
+        const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : othersInChat ? { othersInChat: true } : undefined;
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
             this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
@@ -2330,12 +2340,14 @@ export class AIService {
             // Carry-on words refuse a fresh start only when there is a job to carry on, read just now by `computerOnFor`
             const turnUser = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.userUuid : undefined;
             settleCarryOn(computerTurn, turnUser ? this.computerOnCache.get(`${botId}|${turnUser}`) : undefined);
+            // No job is named to them here, so "try again" has none to carry on (not the one an earlier turn named)
+            if (options?.othersInChat && botId && playerId !== undefined) delete this.conversationMemory?.getMemory(botId, playerId)?.computerRetry;
             if (!computerOn) {
                 computerTurn.destination = false;
                 computerTurn.offer = undefined;
             }
             // The owner, in their own Brick's direct messages (#2002): Orbit says whether this person may ask it to keep reminders
-            const taskSettings = !options?.onlyForThem && channel === 'dm' && botId && playerId !== undefined ? await this.taskSettingsOf(botId, playerId, botClient, adminApiService) : null;
+            const taskSettings = !options?.onlyForThem && !options?.othersInChat && channel === 'dm' && botId && playerId !== undefined ? await this.taskSettingsOf(botId, playerId, botClient, adminApiService) : null;
 
             // Anyone but the owner, in a Brick standing in a room: nothing of the owner's Apps goes into what the model is told (#2005)
             const forOthers = visit?.forOthers === true || (resolved as { forOthers?: boolean }).forOthers === true;
@@ -2372,9 +2384,9 @@ export class AIService {
                     computerOn && computerTurn.readOnly && !computerTurn.requestedArtifact ? READ_ONLY_NOTE : '',
                     computerTurn.offer ? 'They accepted your last offer for a new computer job. Call use_computer without try_again for that task only.' : '',
                     // What is on its computer right now, and what ended lately, read fresh with this message: it never claims a job that is not there (the Brick chat audit, 26 Nov)
-                    channel === 'dm' && !forOthers && !options?.onlyForThem && botId && playerId !== undefined ? this.computerJobsNoteFor(botId, playerId) : '',
+                    channel === 'dm' && !forOthers && !options?.onlyForThem && !options?.othersInChat && botId && playerId !== undefined ? this.computerJobsNoteFor(botId, playerId) : '',
                     // "Try again" carries on the job that failed as ours or that we ended, only when the person asks for it (piece 8)
-                    computerOn && !forOthers && !options?.onlyForThem && botId && playerId !== undefined ? await this.tryAgainNoteFor(botId, playerId, adminApiService) : '',
+                    computerOn && !forOthers && !options?.onlyForThem && !options?.othersInChat && botId && playerId !== undefined ? await this.tryAgainNoteFor(botId, playerId, adminApiService) : '',
                     instantListing ? instantToolsNote(instantListing) : '',
                     // The owner, in their own Brick's direct messages: it can set reminders when they ask (#2002)
                     taskSettings ? taskToolsNote(taskSettings, Date.now()) : '',
@@ -2390,6 +2402,10 @@ export class AIService {
                 // A voice bot with others in the bubble tells, by its own judgement, when this person is done talking with it (#1670)
                 endFollowUp: channel === 'world' && !!spaceName && playerId !== undefined && !!botClient?.mayEndFollowUp?.(spaceName, playerId),
             });
+            // Job titles went in front of the model: the reply is kept as a lookup's words are
+            if (channel === 'dm' && !forOthers && !options?.onlyForThem && !options?.othersInChat && botId && playerId !== undefined && this.readsJobTitles(botId, playerId)) {
+                yield { content: '', done: false, usedPeople: true };
+            }
 
             // Check if Qwen model (for /no_think directive)
             const isQwenModel = config.model.toLowerCase().includes('qwen');
@@ -2434,6 +2450,10 @@ export class AIService {
                     if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name) || isAnswerTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
+            }
+            if (options?.othersInChat) {
+                const titled = titledTools();
+                for (let at = tools.length - 1; at >= 0; at--) if (titled.has(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
             }
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
             const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
@@ -3052,6 +3072,10 @@ export class AIService {
                             // A review's notes were read into this turn (the person's own file material): the bridge checks right before the words go that nobody joined
                             if (channel === 'dm' && toolResults.some((tr) => tr.name === START_REVIEW_TOOL || tr.name === KEEP_NOTE_TOOL || tr.name === FINISH_REVIEW_TOOL || tr.name === READ_REVIEW_TOOL)) {
                                 yield { content: '', done: false, usedReviewNotes: true };
+                            }
+                            // What a people lookup said is the person's own (who they asked, who asked them): the words are checked the same way
+                            if (channel === 'dm' && toolResults.some((tr) => isPeopleTool(tr.name) || titledTools().has(tr.name))) {
+                                yield { content: '', done: false, usedPeople: true };
                             }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');
                             const sharedLineIds = sharedLineIdsOf(toolResults);
@@ -4718,6 +4742,8 @@ ${toolsOffClosing()}`;
         // Tools: make another Brick, and suggest one (game #1996). Only a person's own first Brick has them, in its owner's direct messages.
         if (channel === 'dm' && this.brickToolsOn(botId, botClient, adminApiService)) tools.push(...brickToolDefinitions());
 
+        // Tools: look someone up and ask to meet them (Brick network). Any Brick, for whoever signed in talks to it in its direct messages, never where others hear
+        if (channel === 'dm' && asking?.signedIn && this.peopleToolsOn(botId, botClient, adminApiService)) tools.push(...peopleToolDefinitions());
         // Tool: save how much the person wants it to say, when they tell it in chat. Any of a person's own Bricks, in its owner's direct messages.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(answerToolDefinition());
 
@@ -4758,7 +4784,7 @@ ${toolsOffClosing()}`;
                 // for the built-in tool, and an App's own tool called show_cards is a different tool that stays offered and callable beside it.
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || isPeopleTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -5170,6 +5196,13 @@ ${toolsOffClosing()}`;
         if (!known || known.read !== true) return '';
         if (known.on) return known.jobs ? computerJobsNote(known.jobs) : '';
         return known.available === true ? NO_COMPUTER_NOTE : '';
+    }
+
+    /** Whether this turn's notes name a job of theirs by its title. */
+    private readsJobTitles(botId: string, playerId: number): boolean {
+        const memory = this.conversationMemory?.getMemory(botId, playerId);
+        const known = memory?.userUuid && this.ownBricks.has(botId) ? this.computerOnCache.get(`${botId}|${memory.userUuid}`) : undefined;
+        return !!memory?.computerRetry || (!!known?.on && !!known.jobs && known.jobs.live.length + known.jobs.ended.length > 0);
     }
 
     /**
@@ -5707,6 +5740,49 @@ ${toolsOffClosing()}`;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
         return runBrickTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, notes: (memory.pendingBricks ??= []) });
+    }
+
+    /** Whether a direct message with this bot has the two people tools: a Brick (never a room bot), with cards to ask on and Orbit to ask. Who is asking is checked too: signed in, never a guest. */
+    private peopleToolsOn(botId?: string, botClient?: BotClient, adminApiService?: AdminApiService): boolean {
+        const admin = adminApiService ?? this.adminApiService;
+        return !botClient && !!botId && !!this.approvals && !!this.knownBricks?.has(botId) && !!admin?.isConfigured?.();
+    }
+
+    /**
+     * Runs universe_find_person or universe_ask_to_meet for the person in this direct message, always as that person: Orbit answers what they may see. The profile cards
+     * wait with the reply. The second one only shows the send card: the words go on their tap (server/index.ts).
+     */
+    private async runPeopleToolCall(name: string, args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
+        const userId = memory?.userUuid;
+        const room = memory?.dmRoomId;
+        const approvals = this.approvals;
+        if (!admin || !where.botId || !memory || !userId || !room || !approvals || userId.startsWith('temp-') || memory.isGuest === true) return { error: "That can't be done in this chat right now." };
+        const botId = where.botId;
+        const context = {
+            find: (query: string, uuid?: string) => admin.findPeople(botId, userId, query, uuid),
+            notes: (memory.pendingBricks ??= []),
+            met: (memory.metPeople ??= []),
+        };
+        if (name === FIND_PERSON_TOOL) return runFindPerson(args, context);
+        return runProposeMeet(args, {
+            ...context,
+            tapped: memory.meet,
+            propose: async (shown) => {
+                const entry = askToMeetEntry(botId);
+                const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory.playerName ? { name: memory.playerName } : {}) }, toolName: ASK_TO_MEET_TOOL, ...(entry.title ? { toolTitle: entry.title } : {}), entry, args: { ...shown }, decision: askToMeetVerdict() });
+                return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
+            },
+        });
+    }
+
+    /** Save on the send card: the next card, made as the person with no model, and what to say about it. */
+    async tappedMeetReply(botId: string, playerId: number, adminApiService?: AdminApiService): Promise<string> {
+        const result = this.peopleToolsOn(botId, undefined, adminApiService)
+            ? await this.runPeopleToolCall(PROPOSE_MEET_TOOL, {}, { botId, playerId, ...(adminApiService ? { adminApiService } : {}) })
+            : { say: "That can't be done in this chat right now." };
+        return tappedMeetWords(result);
     }
 
     /** Saves how much the person asked this Brick to say, and holds it for the next message's words to the model. */
@@ -6390,7 +6466,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isPeopleTool(toolCall.name) && (channel !== 'dm' || !this.peopleToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6735,6 +6811,15 @@ ${toolsOffClosing()}`;
                     case CHANGE_TASK_TOOL:
                     case KEEP_WORKDAYS_TOOL:
                         result = await this.runTaskToolCall(
+                            toolCall.name,
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { adminApiService, botId, playerId }
+                        );
+                        break;
+
+                    case FIND_PERSON_TOOL:
+                    case PROPOSE_MEET_TOOL:
+                        result = await this.runPeopleToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId }
@@ -8216,6 +8301,8 @@ ${toolsOffClosing()}`;
         if (isFileTool(r.name) && r.result && this.keepsFiles(botId)) {
             return formatFileResult(r.name, r.result);
         }
+        // What other people wrote on their profiles is fenced, as a web page is
+        if (isPeopleTool(r.name) && !fromToolServer && r.result && typeof r.result === 'object') return formatPeopleResult(r.name, r.result);
         // Only what an Instant App's own run answered: a tool server's tool that happens to have such a name is read as any other
         if (isInstantTool(r.name) && !fromToolServer && r.result && typeof r.result === 'object') {
             return formatInstantResult(r.name, r.result);

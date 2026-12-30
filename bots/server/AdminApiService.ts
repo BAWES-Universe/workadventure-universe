@@ -19,6 +19,7 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import type { AskToMeetAnswer, FoundPerson, PeopleFound } from '../ai/PeopleTools';
 import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
@@ -51,6 +52,12 @@ export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: str
 }
 
 let warnedInsecureAdminUrl = false;
+
+class InsecureOrbitAddress extends Error {
+    constructor() {
+        super('ADMIN_API_URL must be https, or http to a local or private host outside production');
+    }
+}
 
 /**
  * Whether an Orbit session may be sent to this Admin API URL. Production needs https. Outside production,
@@ -1040,6 +1047,27 @@ function rejectedRowsOf(data: unknown, faults: Array<Record<string, unknown>>): 
     return { named: [...ids], unnamed: Math.max(0, counted - ids.size) };
 }
 
+/** One person of Orbit's answer, read field by field: nothing else it might send is passed on. */
+function foundPersonOf(value: unknown): FoundPerson | null {
+    const row = (value ?? {}) as Record<string, unknown>;
+    if (typeof row.uuid !== 'string' || !row.uuid || typeof row.name !== 'string' || !row.name) return null;
+    const relationship = row.relationship;
+    if (relationship !== 'none' && relationship !== 'friends' && relationship !== 'request_sent' && relationship !== 'request_received') return null;
+    const records = (list: unknown): Array<Record<string, unknown>> => (Array.isArray(list) ? list.filter((one): one is Record<string, unknown> => !!one && typeof one === 'object') : []);
+    return {
+        uuid: row.uuid,
+        name: row.name,
+        look: records(row.look).flatMap((layer) => (typeof layer.id === 'string' && typeof layer.url === 'string' ? [{ id: layer.id, url: layer.url }] : [])),
+        sharedWorld: typeof row.sharedWorld === 'string' ? row.sharedWorld : null,
+        bio: typeof row.bio === 'string' && row.bio ? row.bio : null,
+        links: records(row.links).flatMap((link) => (typeof link.label === 'string' && typeof link.url === 'string' && /^https?:\/\//i.test(link.url) ? [{ label: link.label, url: link.url }] : [])),
+        places: Array.isArray(row.places) ? row.places.filter((place): place is string => typeof place === 'string') : [],
+        relationship,
+        canAsk: row.canAsk === true,
+        noteSent: row.noteSent === true,
+    };
+}
+
 /** How a reply through a person's own key went, and what it went out on: sent to Orbit's POST /api/bots/:id/ai-health */
 export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; status?: number }) & {
     providerId?: string;
@@ -1580,6 +1608,46 @@ export class AdminApiService {
         const brick = brickCardOf(response.data?.brick);
         if (!brick) throw new Error('Orbit answered without a Brick');
         return { made: response.data?.made === true, brick };
+    }
+
+    /**
+     * Looking people up and sending as a player is the game's own authority, so Orbit takes the credential its friend
+     * actions take (ADMIN_API_TOKEN), not the bot service token that other services hold too.
+     */
+    private asTheGame(): Record<string, string> {
+        // The admin token never goes where a session would not: https, or http to a local or private host outside production
+        let url: URL | null = null;
+        try {
+            url = new URL(this.adminApiUrl);
+        } catch {
+            url = null;
+        }
+        if (!url || !canSendSessionTo(url)) throw new InsecureOrbitAddress();
+        return { Authorization: `Bearer ${this.adminApiToken}` };
+    }
+
+    /** Who the person asking can find by this name, with only what each shows them (Orbit decides). Throws when Orbit cannot answer. */
+    async findPeople(viaBotId: string, userId: string, name: string, uuid?: string): Promise<PeopleFound> {
+        const response = await this.brickCall<{ people?: unknown; more?: unknown }>('get', `api/bots/${encodeURIComponent(viaBotId)}/people`, undefined, { userId, q: name, ...(uuid ? { uuid } : {}) }, undefined, this.asTheGame());
+        const people = Array.isArray(response.data?.people) ? response.data.people : [];
+        return { people: people.flatMap((row) => foundPersonOf(row) ?? []), more: response.data?.more === true };
+    }
+
+    /** Sends the person's friend request with their words. A refusal is an answer; anything else throws, and it may have been sent. */
+    async askToMeet(viaBotId: string, userId: string, targetUuid: string, reason: string): Promise<AskToMeetAnswer> {
+        try {
+            const response = await this.brickCall<{ relationship?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/people/ask`, { userId, targetUuid, reason }, undefined, undefined, this.asTheGame());
+            if (typeof response.data?.relationship !== 'string') throw new Error('Orbit answered without a relationship');
+            return { relationship: response.data.relationship };
+        } catch (error) {
+            // Nothing left this server, so it is a no rather than "it may have been sent"
+            if (error instanceof InsecureOrbitAddress) return { refused: 'insecure_address' };
+            const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+            const code = axios.isAxiosError(error) ? (error.response?.data as { error?: unknown } | undefined)?.error : undefined;
+            // A 408 is not a refusal: a gateway that gave up waiting may already have passed the request on
+            if (status !== undefined && status >= 400 && status < 500 && status !== 408 && typeof code === 'string') return { refused: code };
+            throw error;
+        }
     }
 
     /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */

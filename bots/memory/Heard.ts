@@ -43,6 +43,9 @@ export function viewFor(others: readonly string[] | undefined): MemoryView {
     return { present: others ?? [SOMEONE_UNKNOWN] };
 }
 
+/** The space name a direct message's lines are kept under. */
+export const DM_SPACE_NAME = 'matrix-dm';
+
 /** A direct message: nobody else is ever there. */
 export function heardInDm(): Heard {
     return { place: 'dm', with: [] };

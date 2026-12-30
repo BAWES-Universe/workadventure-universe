@@ -29,6 +29,8 @@ function friend(name: string, sessions: FriendSession[] = [], extra: Partial<Fri
         chatId: `@${name}:chat`,
         lastSeenAt: "",
         characterTextures: [],
+        hello: "",
+        helloFromMe: false,
         presence: {
             online: sessions.length > 0,
             locationHidden: false,

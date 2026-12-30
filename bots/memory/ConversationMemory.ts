@@ -37,10 +37,13 @@ const turns = new AsyncLocalStorage<MemoryTurn>();
 
 /** How many things they do not like are kept. */
 export const MAX_DISLIKES = 10;
-import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView } from './Heard';
+import { copyHeard, heardAlso, heardByBoth, mayUse, nothingSaid, type Heard, type MemoryView, DM_SPACE_NAME } from './Heard';
 
 /** Recent messages a reply reads until Orbit serves the bot's own number: the recommended "Messages it remembers". */
 const DEFAULT_HISTORY_WINDOW = 20;
+
+/** What a people lookup told them, words naming who, or a reply that read such a line: left out of what is read when someone else is in the chat. */
+export type PeopleMark = 'people';
 
 export interface ConversationMessage {
     message: string;
@@ -58,7 +61,7 @@ export interface ConversationMessage {
     /** Said out loud and transcribed, not typed: it does not show which language the person writes in. */
     spoken?: true;
     /** A reply of the bot made from a file review's notes (the person's own file material): a later reply that reads this line is made from them too, and is held back from a room someone joined. */
-    fromReview?: boolean;
+    fromReview?: boolean | PeopleMark;
     /** The chat event of something the bot posted on its own: a run tried again, also after a restart, keeps it once. */
     eventId?: string;
 }
@@ -231,6 +234,10 @@ export interface BotPlayerMemory {
      * continuation would be refused again). Set for the turn only. Runtime only.
      */
     newJobAsked?: { title: string };
+    /** This turn is the person's tap on "Ask to meet" or on Save on the send card. Set for the turn only. Runtime only. */
+    meet?: import('../ai/PeopleTools').MeetTap;
+    /** The people this chat was shown when they asked about someone, newest last. Runtime only. */
+    metPeople?: Array<{ uuid: string; name: string }>;
     /** The artifacts the person pointed at by replying to their card in the turn being answered (game #1781), from the
      * chat app. Their pasted links come from the history. Started fresh with each turn. Runtime only. */
     pointedArtifacts?: string[];
@@ -503,6 +510,11 @@ export class ConversationMemory {
         return this.getMemory(botId, playerId)?.conversationHistory.some((line) => line.fromReview === true) === true;
     }
 
+    /** The same for a people lookup: whether the history the next reply reads holds anything it said, or a later reply that could repeat it. */
+    holdsPeopleWords(botId: string, playerId: number): boolean {
+        return this.getMemory(botId, playerId)?.conversationHistory.some((line) => line.fromReview === 'people') === true;
+    }
+
     /**
      * Add a message to conversation history
      */
@@ -527,7 +539,7 @@ export class ConversationMemory {
         /** Who heard it when it was said, for a line kept a while after (its files were read first). Otherwise asked now. */
         arrived?: { heard: Heard | undefined },
         /** The line was made from a file review's notes, or (a line the system wrote about an approved file card) names the person's file: kept marked, so a later reply that reads it from the history is held to the same check. */
-        fromReview = false
+        fromReview: boolean | PeopleMark = false
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();
@@ -542,6 +554,10 @@ export class ConversationMemory {
         // Where it is said and who else is there (#1993): kept with the line, and with what is learned from it
         const heard = arrived ? copyHeard(arrived.heard) : this.heardIn(botId, playerId, spaceName, sender);
 
+        // A Brick's words said on the map with nobody else there were made from the whole history, a lookup's lines included: marked as they are
+        // (a direct message's replies are marked by `DmReplyService`, which knows what it read)
+        const readPeople = sender === 'bot' && !fromReview && spaceName !== DM_SPACE_NAME && !heard?.with?.length && this.holdsPeopleWords(botId, playerId);
+
         // Add message to history
         memory.conversationHistory.push({
             message: cleanedMessage,
@@ -549,7 +565,7 @@ export class ConversationMemory {
             timestamp: now,
             spaceName,
             ...(heard ? { heard } : {}),
-            ...(fromReview ? { fromReview: true } : {}),
+            ...(fromReview ? { fromReview } : readPeople ? { fromReview: 'people' as const } : {}),
         });
 
         // Trim history if too long: never below what this bot's replies read
@@ -1439,15 +1455,15 @@ export class ConversationMemory {
      * present, only what all of them were there for is: a line said in a direct message or alone with the bot, a fact
      * learned there and anything kept before places were kept is left out entirely, so the reply holds no secret to keep.
      */
-    getConversationContext(botId: string, playerId: number, view: MemoryView = 'all'): string {
-        return this.buildConversationContext(botId, playerId, view, false);
+    getConversationContext(botId: string, playerId: number, view: MemoryView = 'all', withoutPeople = false): string {
+        return this.buildConversationContext(botId, playerId, view, false, withoutPeople);
     }
 
     /**
      * `comparing` is for leavesOut only: it renders the mood line the same for every view (the bot's own feeling, nothing
      * about the person's mood, no extra sentence), so two views differ only by what was heard.
      */
-    private buildConversationContext(botId: string, playerId: number, view: MemoryView, comparing: boolean): string {
+    private buildConversationContext(botId: string, playerId: number, view: MemoryView, comparing: boolean, withoutPeople = false): string {
         const memory = this.getMemory(botId, playerId);
         if (!memory) {
             return '';
@@ -1604,7 +1620,8 @@ export class ConversationMemory {
 
         // Recent conversation (natural flow with timestamps for context)
         // "Messages it remembers" (Orbit #666), then what this reply may read of them: never further back than the bot reads alone
-        const recentHistory = memory.conversationHistory.slice(-this.windowFor(botId)).filter((msg) => mayUse(msg.heard, view));
+        // `withoutPeople`: someone else is in this chat, so nothing that came from a people lookup is read back
+        const recentHistory = memory.conversationHistory.slice(-this.windowFor(botId)).filter((msg) => mayUse(msg.heard, view) && !(withoutPeople && msg.fromReview === 'people'));
         if (recentHistory.length > 0) {
             context.push(`\nRecent conversation:`);
             recentHistory.forEach((msg, index) => {

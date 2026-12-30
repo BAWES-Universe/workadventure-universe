@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { MEET_OUTCOME_ELSEWHERE_LINE } from '../mcp/ToolApprovals';
 import { isOwnUpload, noteOwnUpload } from '../services/OurUploads';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
@@ -47,6 +48,7 @@ import { pictureSettlePolicy } from '../services/pictureSettlePolicy';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
 import type { AttachedFile, ComputerSpoke, EarlierWords, FilesAnswer } from '../server/ComputerReports';
 import type { CheckMessage } from '../server/BrickCheckRecords';
+import { meetTapOf } from '../ai/PeopleTools';
 
 /** On a check's message: which check and run it is, and the short name of each item it tells, in order. */
 export const CHECK_KEY = 'universe.check';
@@ -86,6 +88,12 @@ export const BRICK_IDEAS_KEY = 'universe.brick_ideas';
  * line for each, one tap from its chat.
  */
 export const BRICK_MADE_KEY = 'universe.brick_made';
+
+/** On a person's message: "Ask to meet" tapped under a profile, or new words saved on the send card (see ai/PeopleTools.ts `MeetTap`). */
+export const MEET_KEY = 'universe.meet';
+
+/** On a Brick's answer: the profiles of the people it was asked about, as each shows the person asking. */
+export const PEOPLE_KEY = 'universe.people';
 /**
  * A Brick's suggestion to make a Brick for a kind of job (game #1996), on its own message after the answer:
  * `{ topic, ask, name, line, instructions }`. The game shows it as a card with "Make it" and "Not now".
@@ -720,6 +728,11 @@ function ownEventToRedact(event: MatrixEvent, userId: string): boolean {
 
 /** What a Brick says instead of a file review's notes when someone else joined the chat while it wrote */
 export const SOMEONE_JOINED_REVIEW_LINE = "Someone else has joined this chat, so I won't read a file review out here. Ask me again when it's just us.";
+export const SOMEONE_JOINED_PEOPLE_LINE = "Someone else has joined this chat, so I won't talk about people here. Ask me again when it's just us.";
+
+/** What goes in place of a reply that is for its person alone, when someone else has joined; null for a reply anyone may read. */
+const privateReplyLine = (reply: { usedReviewNotes?: boolean; usedPeople?: boolean }): string | null =>
+    reply.usedReviewNotes ? SOMEONE_JOINED_REVIEW_LINE : reply.usedPeople ? SOMEONE_JOINED_PEOPLE_LINE : null;
 
 export class MatrixDmBridge implements MatrixEventHandler {
     private roomBots = new Map<string, string>();
@@ -1016,7 +1029,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private async handleTap(event: MatrixEvent, tap: ParsedTap, hooks?: EventHooks): Promise<void> {
         const botId = await this.botForRoom(event.room_id);
         if (!botId) return;
-        const members = this.roomMembers.get(event.room_id);
+        let members = this.roomMembers.get(event.room_id);
+        if (!members) {
+            // Not looked at since this server started: what the tap leads to is said only in a chat known to be theirs alone, so look now.
+            // A chat that can't be read is left unknown: the tap still counts
+            members = await this.readMembers(this.botUserId(botId), event.room_id).catch(() => undefined);
+            if (members) this.roomMembers.set(event.room_id, members);
+        }
         if (members && (members.size !== 2 || !members.has(event.sender))) return;
         const access = await this.access(botId, event.sender);
         if (!mayChat(access)) return;
@@ -1095,18 +1114,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 { matrixUserId: person.matrixUserId, uuid: person.uuid, name: person.name ?? null, isGuest: person.isGuest ?? false },
                 note,
                 [],
-                { roomId, note: true, ...(outcome.namesFile ? { namesFile: true } : {}) }
+                { roomId, onlyThem: () => this.stillTheirs(roomId, botUserId, person.matrixUserId!), note: true, ...(outcome.namesFile ? { namesFile: true } : {}), ...(outcome.theirsOnly ? { theirsOnly: true } : {}) }
             );
             if (reply?.text && !reply.failed) {
                 // The reply was written from a card title that names the person's file: asked again right before it goes (the check before it was written is not enough, someone may have joined while it was)
-                if (outcome.namesFile && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) return;
+                if ((outcome.namesFile || outcome.theirsOnly) && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) {
+                    // A request to meet may have gone out: they are told where to look, with nobody named
+                    if (outcome.theirsOnly) await this.say(botId, () => this.client.sendText(botUserId, roomId, MEET_OUTCOME_ELSEWHERE_LINE));
+                    return;
+                }
                 // A reply made from a file review's notes (the person's own file material) is checked right before it goes, as in an ordinary reply: someone who joined while the Brick
                 // wrote must not read it. One fixed line goes instead, and what was kept for the held-back words is not kept
                 let words = reply.text;
                 let keep = reply.keep;
-                if (reply.usedReviewNotes && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) {
-                    words = SOMEONE_JOINED_REVIEW_LINE;
-                    keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
+                const instead = privateReplyLine(reply);
+                if (instead && !this.stillTheirs(roomId, botUserId, person.matrixUserId)) {
+                    words = instead;
+                    keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(instead, eventId) : undefined;
                 }
                 const sent = await this.say(botId, () => this.client.sendText(botUserId, roomId, words));
                 if (!sent) return;
@@ -3090,6 +3114,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             paidBegun = true;
             const reply = await this.deps.reply(botId, person, text, attachments, {
                 roomId: event.room_id,
+                onlyThem: () => this.stillTheirs(event.room_id, botUserId, person.matrixUserId),
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
@@ -3104,6 +3129,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(connectedApp ? { note: true, connectedApp } : {}),
                 // "Start a new job" tapped on a card for a job Orbit would not carry on (finding 6): an ordinary new start of that job, never a continuation
                 ...(!catchUp && newJobOfferOf(content[COMPUTER_NEW_JOB_KEY]) ? { newJobAsked: newJobOfferOf(content[COMPUTER_NEW_JOB_KEY])! } : {}),
+                // "Ask to meet" or new words on the send card (Brick network): who is meant, also for a message that waited for a resting Brick
+                ...(meetTapOf(content[MEET_KEY]) ? { meet: meetTapOf(content[MEET_KEY])! } : {}),
                 onInterimMessage: async (interim, fromReview) => {
                     // A line said while a review's notes are in the reply is the person's own file material: it goes only while the room is still theirs alone (right before it is sent)
                     if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
@@ -3203,8 +3230,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // A reply made from a file review's notes (the person's own file material) is checked right before it goes: a third person who joined while the Brick
             // wrote must not read it. Their words are then one fixed line, and nothing the reply carried goes with them
-            if (reply.usedReviewNotes && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
-                reply.text = SOMEONE_JOINED_REVIEW_LINE;
+            const instead = privateReplyLine(reply);
+            if (instead && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) {
+                reply.text = instead;
                 reply.media = [];
                 reply.artifacts = undefined;
                 reply.roomLink = undefined;
@@ -3213,10 +3241,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The button to start a job afresh belongs to the answer that was held back: it goes with it
                 reply.newJob = undefined;
                 // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
-                reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
+                reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(instead, eventId) : undefined;
             }
             // A reply made from a review's notes is checked again right before each part that comes after its words (a card, a file): the first part to find someone else in the room stops the rest
-            const alone = (): boolean => !reply.usedReviewNotes || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+            const alone = (): boolean => !instead || this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
             let wordsEvent: string | undefined;
             // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too
@@ -3252,24 +3280,29 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed');
             const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
+            // The profiles the reply speaks of, only while the chat is still theirs alone: they are what each person shows THIS asker, not anyone else in the room
+            const people = reply.text ? reply.bricks?.flatMap((note) => (note.kind === 'people' ? note.people : [])) ?? [] : [];
+            const peopleField = people.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? { [PEOPLE_KEY]: { v: 1, people } } : {};
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
                     msgtype: 'm.text',
                     body: reply.text,
                     [ROOM_LINK_KEY]: reply.roomLink,
+                    ...peopleField,
                     ...cardsField,
                     ...reportField,
                 });
             } else if (reply.text && reply.ideas) {
                 // A Brick's fixed "what I can do": the game shows its ideas to tap with it (#1995)
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...cardsField, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_IDEAS_KEY]: true, ...peopleField,
+                    ...cardsField, ...reportField });
             } else if (reply.text && reply.bricks?.some((note) => note.kind === 'made')) {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
-            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD])) {
-                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...peopleField, ...cardsField, ...reportField });
+            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD] || PEOPLE_KEY in peopleField)) {
+                wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...peopleField, ...cardsField, ...reportField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
             }
@@ -3277,6 +3310,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
+            // Only people whose cards went out count as shown: the next "ask to meet" picks among them
+            if (wordsEvent && PEOPLE_KEY in peopleField) reply.peopleShown?.();
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
             // no item wants one
@@ -3833,6 +3868,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (typeof content[SEND_GROUP_KEY] === 'string') kept[SEND_GROUP_KEY] = sendGroupOf(content[SEND_GROUP_KEY]);
         const mark = sendMarkOf(content);
         if (mark) kept[SEND_TOTAL_KEY] = mark.total;
+        // Who they tapped "Ask to meet" for, and their own words, are still there when a resting Brick answers
+        const meet = meetTapOf(content[MEET_KEY]);
+        if (meet) kept[MEET_KEY] = { v: 1, ...meet };
         const info: Record<string, unknown> = {};
         if (typeof content.info?.mimetype === 'string') info.mimetype = content.info.mimetype;
         // What a voice note needs when it is answered later: that it is a note, and how long it is
