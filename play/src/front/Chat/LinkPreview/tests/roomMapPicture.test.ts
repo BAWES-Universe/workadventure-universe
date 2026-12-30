@@ -144,6 +144,21 @@ describe("reading a room's files", () => {
         expect(fetched).not.toHaveBeenCalled();
     });
 
+    it("gives back the tilesets it opened when another one does not load", async () => {
+        const close = vi.fn();
+        vi.stubGlobal("createImageBitmap", () => Promise.resolve({ close }));
+        const drawn = map([layer("start", cells({ 0: 1, 1: 101 }))]);
+        fetched.mockImplementation((url: string) =>
+            Promise.resolve(
+                url.endsWith("map.tmj")
+                    ? new Response(JSON.stringify(drawn))
+                    : new Response("", { status: url.endsWith("a.png") ? 404 : 200 })
+            )
+        );
+        expect(await roomMapPicture("https://maker.github.io/map.tmj", storageUrl)).toBeUndefined();
+        expect(close).toHaveBeenCalledTimes(1);
+    });
+
     it("goes on to the next room after one that can't be read", async () => {
         fetched.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(new Response("{}", { status: 404 }));
         const [first, second] = await Promise.all([

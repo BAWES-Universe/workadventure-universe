@@ -85,6 +85,17 @@ export function mayRead(url: string, storageUrl: URL | undefined): boolean {
 }
 
 async function drawRoom(mapUrl: string, storageUrl: URL | undefined): Promise<string> {
+    const opened: ImageBitmap[] = [];
+    try {
+        return await drawWith(opened, mapUrl, storageUrl);
+    } finally {
+        // Large tilesets are given back at once, drawn or not, rather than when the browser gets to it
+        for (const bitmap of opened) bitmap.close();
+    }
+}
+
+/** Draws the room, adding every picture it opens to `opened`. */
+async function drawWith(opened: ImageBitmap[], mapUrl: string, storageUrl: URL | undefined): Promise<string> {
     const read = async (url: string): Promise<Response> => {
         if (!mayRead(url, storageUrl)) throw new Error(`Not read for a picture: ${url}`);
         // A redirect could lead to any site
@@ -97,7 +108,6 @@ async function drawRoom(mapUrl: string, storageUrl: URL | undefined): Promise<st
         if (!response.ok) throw new Error(`${response.status} for ${url}`);
         return response;
     };
-    const opened: ImageBitmap[] = [];
     const image = async (url: string) => {
         const bitmap = await createImageBitmap(await (await read(url)).blob());
         opened.push(bitmap);
@@ -113,11 +123,14 @@ async function drawRoom(mapUrl: string, storageUrl: URL | undefined): Promise<st
 
     const { below, above } = tilesIn(map, crop);
     const sheets = new Map<string, ImageBitmap>();
-    await Promise.all(
+    // All of them waited for, so that none is opened after the others were given back
+    const loaded = await Promise.allSettled(
         [...new Set([...below, ...above].map((tile) => tile.tileset.image))].map(async (path) =>
             sheets.set(path, await image(new URL(path, tiledUrl).toString()))
         )
     );
+    const missing = loaded.find((sheet): sheet is PromiseRejectedResult => sheet.status === "rejected");
+    if (missing) throw missing.reason;
     const objects = wam ? await objectsIn(wam, crop, mapUrl, storageUrl, read, image) : [];
 
     // Drawn at the map's own size first: tiles scaled one by one show lines between them
@@ -128,8 +141,6 @@ async function drawRoom(mapUrl: string, storageUrl: URL | undefined): Promise<st
     for (const tile of below) drawTile(onScene, tile, sheets);
     for (const object of objects) onScene.drawImage(object.image, object.x, object.y);
     for (const tile of above) drawTile(onScene, tile, sheets);
-    // Large tilesets are given back at once rather than when the browser gets to it
-    for (const bitmap of opened) bitmap.close();
 
     const [picture, onPicture] = canvas(PICTURE.width, PICTURE.height);
     onPicture.imageSmoothingQuality = "high";
