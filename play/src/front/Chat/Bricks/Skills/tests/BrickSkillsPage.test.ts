@@ -23,6 +23,7 @@ import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../../i18n/i18n-svelte";
 import BrickSkillOfferCard from "../BrickSkillOfferCard.svelte";
 import BrickSkillsPage from "../BrickSkillsPage.svelte";
+import { brickSkills } from "../BrickSkillStore";
 
 const skill = {
     id: "s1",
@@ -248,7 +249,14 @@ describe("the Brick's offer to keep the steps", () => {
         const offer = { botId: "brick-1", title: "Check invoices", steps: "Add up the lines." };
         const card = new BrickSkillOfferCard({ target: holder, props: { offer, messageId: "$m1", deleted } });
         await settle();
-        game.changeBrickSkills.mockResolvedValue(list);
+        game.changeBrickSkills.mockResolvedValue({ skills: [{ ...skill, title: offer.title }], universe: [] });
+        game.brickSkill.mockResolvedValue({
+            ...skill,
+            title: offer.title,
+            status: "added",
+            reason: null,
+            files: [{ path: "SKILL.md", text: `\n# ${offer.title}\n\n${offer.steps}\n` }],
+        });
         holder.querySelector<HTMLButtonElement>(`[data-testid="skillOfferSave"]`)?.click();
         await settle();
         expect(game.changeBrickSkills).toHaveBeenCalledWith("brick-1", {
@@ -297,6 +305,40 @@ describe("the Brick's offer to keep the steps", () => {
         expect(other.find("skillOfferSaved")).toBeNull();
         expect(other.find("skillOfferSave")).not.toBeNull();
         other.done();
+    });
+
+    it("stops saying saved once the skill is replaced or removed", async () => {
+        // Orbit keeps one taught skill per title: saving again replaces it under a new id
+        let kept: { id: string; steps: string } | undefined;
+        game.brickSkills.mockResolvedValue({ skills: [], universe: [] });
+        game.changeBrickSkills.mockImplementation((_id, change) => {
+            kept = { id: kept ? "s3" : "s2", steps: String(change.steps) };
+            return Promise.resolve({ skills: [{ ...skill, id: kept.id }], universe: [] });
+        });
+        game.brickSkill.mockImplementation(() => Promise.resolve({ ...taught(kept?.steps ?? ""), id: kept?.id }));
+        const first = await offerCard();
+        const second = await offerCard();
+        second.find("skillOfferChange")?.click();
+        await tick();
+        const steps = second.find<HTMLTextAreaElement>("skillOfferSteps")!;
+        steps.value = "Only add up the lines.";
+        steps.dispatchEvent(new Event("input"));
+        await tick();
+
+        first.find("skillOfferSave")?.click();
+        await settle();
+        expect(first.find("skillOfferSaved")).not.toBeNull();
+        second.find("skillOfferSave")?.click();
+        await settle();
+        expect(second.find("skillOfferSaved")).not.toBeNull();
+        expect(first.find("skillOfferSaved")).toBeNull();
+        expect(first.find("skillOfferSave")).not.toBeNull();
+
+        brickSkills.update((all) => new Map(all).set("brick-1", { skills: [], universe: [] }));
+        await settle();
+        expect(second.find("skillOfferSaved")).toBeNull();
+        first.done();
+        second.done();
     });
 
     it("holds the offer still while it is being saved", async () => {

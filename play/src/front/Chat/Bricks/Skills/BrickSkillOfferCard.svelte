@@ -18,7 +18,6 @@
     const NO_KEY = "brickSkillNo";
 
     let busy = false;
-    let saved = false;
     let changing = false;
     let title = offer.title;
     let steps = offer.steps;
@@ -56,11 +55,11 @@
             ? stored.skills.find((skill) => skill.source === "taught" && skill.title === title.trim())
             : undefined;
     $: if (same && same.id !== asked) void readKept(same.id);
-    // Saved before: the card says so instead of offering it again. The same title with other steps is a new offer
-    $: already =
-        saved || (!!same && kept?.id === same.id && kept.file.endsWith(`\n# ${title.trim()}\n\n${steps.trim()}\n`));
+    // Kept now: the card says so instead of offering it again. Read from the skill as it stands, so one replaced or removed since
+    // is offered again, and the same title with other steps is a new offer
+    $: already = !!same && kept?.id === same.id && kept.file.endsWith(`\n# ${title.trim()}\n\n${steps.trim()}\n`);
     /** Until the saved steps are read, the card neither offers nor says saved */
-    $: unsure = !saved && !!same && kept?.id !== same.id;
+    $: unsure = !!same && kept?.id !== same.id;
     $: name = ($myBricksStore ?? []).find((brick) => brick.id === offer.botId)?.name ?? "Brick";
 
     let asked: string | undefined;
@@ -89,7 +88,6 @@
             warningMessageStore.addWarningMessage(problemWords($LL, why));
             return;
         }
-        saved = true;
         changing = false;
     }
 </script>
