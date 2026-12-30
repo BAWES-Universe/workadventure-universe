@@ -260,6 +260,21 @@ describe("the line under the answer and what was sent", () => {
         expect(text()).not.toContain("Closed · Working as intended ·");
     });
 
+    it.each([
+        ["not_working", "Closed · We’re not working on this now"],
+        ["no_longer", "Closed · No longer reported"],
+        ["built", "Built"],
+    ] as const)("has a line for %s", async (status, line) => {
+        game.status.mockResolvedValueOnce({
+            state: "live",
+            words: "",
+            receipt: { reference: "RC-1234ABCD", status, frequency: "recorded" },
+        });
+        part = new BrickReportSheet({ target, props: { isOpen: true, report, messageAt: NOW }, intro: false });
+        await settle();
+        expect(byId("privateReceipt")?.textContent).toContain(line);
+    });
+
     it("shows the note as kept, what is never sent, and the person's words as they would go, not sent yet", async () => {
         part = new BrickReportSheet({ target, props: { isOpen: true, report, messageAt: NOW }, intro: false });
         await settle();

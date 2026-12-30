@@ -11,6 +11,9 @@ vi.mock('axios', () => ({
     default: { get: vi.fn(), post: vi.fn(), request: vi.fn(), isAxiosError: (error: any) => !!error?.isAxiosError },
     isAxiosError: (error: any) => !!error?.isAxiosError,
 }));
+import { fixNoticeWords } from '../server/ReportDelivery';
+import { reasonsFor } from '../ai/ReportCodes';
+
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
@@ -191,6 +194,14 @@ describe('The send_to_universe_team tool', () => {
             expect(turn.steps[0]).toMatchObject({ operation: 'make_artifact', failure: 'failed', code: 'make_artifact_cut_off' });
             expect(await later('brick|dm|a')).toMatchObject({ operation: 'make_artifact', failure: 'failed', code: 'make_artifact_cut_off', retried: false });
             expect(await later('brick|dm|a', {}, true)).toMatchObject({ code: 'make_artifact_cut_off', retried: true });
+        });
+
+        it('a page whose save nobody confirmed has its own reason, however it failed', () => {
+            for (const [error, failure] of [['Universe did not confirm it', 'failed'], ['Universe did not answer in time', 'timed_out']] as const) {
+                const turn = failed('brick|dm|unsure', { error, unconfirmed: true });
+                expect(turn.steps[0]).toMatchObject({ operation: 'make_artifact', failure, code: 'make_artifact_unconfirmed', run: { unconfirmed: true } });
+                expect(reasonsFor('make_artifact', failure)).toContain('make_artifact_unconfirmed');
+            }
         });
 
         it('a cut-off write carries how the reply was used, now and a reply later; other steps carry none', async () => {
@@ -999,4 +1010,9 @@ describe('A reply made from a file review\'s notes', () => {
         await bridge.onEvent(message('Hi'));
         expect(JSON.stringify([...client.sendMessage.mock.calls, ...client.sendText.mock.calls])).toContain('Hello!');
     });
+});
+
+it('a fix by a setting names no version', () => {
+    expect(fixNoticeWords({ release: null, lang: 'en', title: { en: 'Opening a file', ar: 'فتح ملف' } })).toBe('A problem you reported is fixed.');
+    expect(fixNoticeWords({ release: null, idea: true })).toBe('Your suggestion is now available.\nأصبح اقتراحك متاحًا.');
 });

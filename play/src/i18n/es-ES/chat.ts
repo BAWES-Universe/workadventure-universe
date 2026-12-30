@@ -236,6 +236,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 working: "En curso",
                 fixed: "Marcado como arreglado",
                 not_a_problem: "Cerrado · Funciona como está previsto",
+                not_working: "Cerrado · Ahora no estamos trabajando en esto",
+                no_longer: "Cerrado · Ya no se informa",
+                built: "Creado",
             },
             frequency: {
                 recurring: "Reportado más de una vez",

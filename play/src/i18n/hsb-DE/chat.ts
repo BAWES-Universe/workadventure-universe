@@ -393,6 +393,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 working: "Wobdźěłuje so",
                 fixed: "Jako porjedźene markěrowane",
                 not_a_problem: "Začinjene · Funguje, kaž je myslene",
+                not_working: "Začinjene · Tuchwilu na tym njedźěłamy",
+                no_longer: "Začinjene · Hižo so njezdźěla",
+                built: "Natwarjene",
             },
             frequency: {
                 recurring: "Wjace hač jónu zdźělene",

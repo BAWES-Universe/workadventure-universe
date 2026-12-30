@@ -344,14 +344,17 @@ export function noteWhatRan(
         const status = appResult?.status ?? appResult?.statusCode;
         // The bot server marks a write it refused because the reply was cut off before the call was whole
         const cutOff = CAN_BE_CUT_OFF.has(operation) && !!result && typeof result === 'object' && (result as Record<string, unknown>).cutOff === true;
+        // A page write that may or may not have saved says so (ArtifactTools)
+        const unconfirmed = (operation === 'make_artifact' || operation === 'change_artifact') && !!result && typeof result === 'object' && (result as Record<string, unknown>).unconfirmed === true;
         const code = cutOff ? `${operation}_cut_off`
+            : unconfirmed ? `${operation}_unconfirmed`
             : status === 400 ? 'app_http_400'
             : status === 429 ? 'app_rate_limited'
             : computer?.started !== false ? undefined
             : computer.earlier === true && (computer.done === true || computer.ended === true) ? 'stale_job'
             : computer.unknown === true || computer.unconfirmed === true ? 'start_unknown'
             : computer.reason === 'expired' ? 'start_expired' : undefined;
-        const step: ReportStep = { name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: 'failed' as const } : { failure: failureOf(result) }), ...(cutOff && turn.cutReply ? { reply: turn.cutReply } : {}) };
+        const step: ReportStep = { name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: unconfirmed && failureOf(result) === 'timed_out' ? ('timed_out' as const) : ('failed' as const) } : { failure: failureOf(result) }), ...(cutOff && turn.cutReply ? { reply: turn.cutReply } : {}) };
         if (step.failure) {
             const answered = result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
             const run = runOf(turn, result, answered?.status ?? answered?.statusCode);
