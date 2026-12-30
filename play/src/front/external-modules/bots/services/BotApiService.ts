@@ -11,6 +11,7 @@ import {
 import { resolveCredentialUrl } from "../../admin-api/iframeAuth";
 import { freshOrbitAccessToken, type GameTokenHolder } from "../../admin-api/orbitAccessToken";
 import type { PushOverview, PushSettings } from "../../../Notification/Push/PushSettings";
+import type { NoteAction } from "../../../Chat/Bricks/Team/TeamNotes";
 import type { GuestChatLine } from "../../../Chat/Bricks/Brick";
 import { ChatPusherSchema, type ChatPusher, type PushActivityReport } from "../../../Notification/Push/PushChat";
 import { readBotUsage, type BotUsage, type UsageRange } from "../usageModel";
@@ -1554,6 +1555,13 @@ export class BotApiService {
     async listMyBricks(): Promise<unknown> {
         const response = await this.fetch("/api/bricks");
         return response.json();
+    }
+
+    async teamNotes(brickId: string, action?: NoteAction): Promise<unknown> {
+        return this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/team-notes`,
+            action ? { method: "POST", body: JSON.stringify(action) } : { cache: "no-store" }
+        );
     }
 
     /** Who is in a shared Brick (`{ brick, you, people, teams, needsSuccessor }`), for someone in it or asked to join. */

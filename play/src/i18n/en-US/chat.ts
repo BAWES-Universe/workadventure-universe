@@ -1158,6 +1158,19 @@ const chat: BaseTranslation = {
     brick: {
         // A Brick a team shares (step 1): sharing it, who is in it, and leaving
         team: {
+            knows: "What it knows",
+            onlyWords: "Only these words are shared",
+            suggestTeam: "Suggest this to the team?",
+            savesIt: "{names} saves it. The rest of this chat stays private.",
+            suggestIt: "Suggest it",
+            justMe: "Just for me",
+            suggests: "{name} suggests",
+            saveTeam: "Save for the team",
+            noThanks: "No thanks",
+            notesAll: "Team notes · everyone in the Brick sees these",
+            noteBy: "From {name} · {date}",
+            aboutYou: "About you · only you see this",
+            ownChat: "From your own chat",
             sharedTitle: "Shared with your team",
             repliesUse: "Your replies use",
             asUsual: "As usual",

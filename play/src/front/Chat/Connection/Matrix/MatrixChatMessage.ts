@@ -23,6 +23,7 @@ import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused"
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
 import { CARD_PICK_KEY } from "../../Bots/ReplyCards/replyCardsContext";
+import { readTeamCard, type TeamCard } from "../../Bricks/Team/TeamCard";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
 import {
@@ -264,6 +265,12 @@ export class MatrixChatMessage implements ChatMessage {
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
     readonly ask: Writable<BotAsk | undefined>;
+
+    get teamCard(): TeamCard | undefined {
+        const content = this.event.getOriginalContent();
+        if (!content?.["universe.team"] || this.getIsDeleted() || this.event.replacingEventId()) return;
+        return readTeamCard(this.event.getSender(), content);
+    }
     /** A bot's steps line (#1545): the bot server updates this one message while the bot works. */
     readonly steps: Writable<BotSteps | undefined>;
     /** The card of a change to how much a Brick says; the bot server edits it once it is taken back. */

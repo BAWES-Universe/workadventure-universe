@@ -5,6 +5,7 @@ import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
+import type { TeamCard } from "../Bricks/Team/TeamCard";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
@@ -305,6 +306,7 @@ export interface ChatMessage {
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;
+    readonly teamCard?: TeamCard;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
     /** Set when a bot's notice is the card of a change to how much it says: drawn as a slim card with Undo. */

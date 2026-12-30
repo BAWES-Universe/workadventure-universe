@@ -176,6 +176,50 @@ describe('a message in the team chat', () => {
         expect(w.reply).toHaveBeenCalledTimes(3);
     });
 
+    it('binds a team note proposal to the speaker and rechecks membership before showing it', async () => {
+        const w = world();
+        await w.open();
+        const card = { kind: 'note', botId: BOT, text: '  Only this.  ', askedBy: SARA };
+        w.reply.mockResolvedValueOnce({ text: 'Suggest this to the team?', card });
+        await w.say(OMAR, 'Social Brick, save this');
+        const shown = w.rooms.get(w.roster.roomId!)!.events.at(-1)!.content;
+        expect(shown['universe.team']).toEqual({ ...card, askedBy: OMAR });
+        expect(w.reply.mock.calls[0][1].roomId).toBe(w.roster.roomId);
+        w.reply.mockImplementationOnce(async () => {
+            w.roster.people = w.roster.people.filter((person) => person.chatId !== OMAR);
+            return { text: 'No longer allowed', card };
+        });
+        await w.say(OMAR, 'Social Brick, save this');
+        expect(w.botSaid()).toEqual(['Suggest this to the team?']);
+    });
+
+    it('shows a private note to the asker alone and refuses it after somebody joins', async () => {
+        const w = world();
+        await w.open();
+        const dm = await w.client.createRoom(BOT_USER);
+        const pair = `${BOT}|${OMAR}`;
+        const joined = { membership: 'join', sender: OMAR };
+        w.rooms.get(dm)!.members.set(OMAR, joined);
+        w.bridge['roomMembers'].set(dm, new Set([BOT_USER, OMAR]));
+        w.bridge['directRooms'].set(pair, dm);
+        w.bridge['personOfChatId'].set(pair, 'uuid-omar');
+        const card = { kind: 'note' as const, botId: BOT, text: '  Only these words.  ' };
+        expect(await w.bridge.showTeamCard(BOT, dm, 'uuid-omar', card)).toBe(true);
+        expect(w.rooms.get(dm)!.events[0].content['universe.team']).toEqual(card);
+        expect(await w.bridge.showTeamCard(BOT, dm, 'uuid-lina', card)).toBe(false);
+        w.rooms.get(dm)!.members.set(LINA, { membership: 'join', sender: LINA });
+        expect(await w.bridge.showTeamCard(BOT, dm, 'uuid-omar', card)).toBe(false);
+        expect(w.rooms.get(dm)!.events).toHaveLength(1);
+        expect(w.botSaid()).toEqual([]);
+    });
+
+    it('never puts a private suggestion into a team room', async () => {
+        const w = world();
+        await w.open();
+        expect(await w.bridge.showTeamCard(BOT, w.roster.roomId!, 'uuid-omar', { kind: 'note', botId: BOT, text: 'private' })).toBe(false);
+        expect(w.botSaid()).toEqual([]);
+    });
+
     it('takes a photo with a question as meant for it, and reads the photo', async () => {
         const w = world();
         await w.open();

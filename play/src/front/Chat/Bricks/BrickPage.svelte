@@ -16,7 +16,8 @@
     import BrickVisitCard from "./BrickVisitCard.svelte";
     import { brickUndoDays, changeMyBrick, deleteMyBrick, myTeamBricksStore } from "./MyBricksStore";
     import PeoplePage from "./Team/PeoplePage.svelte";
-    import { IconUsers } from "@wa-icons";
+    import { teamPanel } from "./Team/TeamView";
+    import { IconFileText, IconUsers } from "@wa-icons";
 
     /**
      * A Brick's own page (game #1996), opened by a tap on its row on the Bricks page: the bot page every bot has (mock
@@ -134,6 +135,16 @@
                             onToggle={() => (peopleOpen = true)}
                         />
                     </div>
+                    {#if peopleIn}
+                        <PageGroup
+                            id="teamNotes"
+                            icon={IconFileText}
+                            title={teamText.knows()}
+                            brief={teamText.notesAll()}
+                            link
+                            onToggle={() => teamPanel.set({ id: brick.id, page: "notes" })}
+                        />
+                    {/if}
                 </svelte:fragment>
             </BotDetailView>
         {:else if failed}

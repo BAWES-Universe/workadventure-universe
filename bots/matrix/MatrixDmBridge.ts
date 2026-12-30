@@ -41,6 +41,7 @@ import type { AnswersNote } from '../ai/AnswerTools';
 import { ANSWERS_FIELD, ANSWERS_UNDO_EVENT, ANSWERS_VERSION, answersTitle, parseAnswersCard, parseAnswersUndo, type AnswersCard, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { TeamRooms, type TeamOpen, type TeamRoomsOrbit } from './TeamRooms';
+import { TEAM_CARD_KEY, cardLine, type TeamCard } from '../ai/TeamNoteTools';
 import { TeamChat, namesIt, typedWords, type TeamAnswer, type TeamAsk } from './TeamChat';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
@@ -956,6 +957,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
     async hasTeamChat(botId: string, userUuid: string): Promise<boolean> {
         const roster = await this.deps.team?.orbit.teamRoom(botId);
         return !!roster?.roomId && roster.shared && roster.people.some((person) => person.uuid === userUuid);
+    }
+
+    /** A proposal in Just you must stay there. Verify the person, room and current membership before sending. */
+    async showTeamCard(botId: string, roomId: string, userUuid: string, card: TeamCard): Promise<boolean> {
+        if (card.botId !== botId || !this.roomIsOnlyBrickAnd(botId, roomId, userUuid)) return false;
+        const roster = await this.deps.team?.orbit.teamRoom(botId);
+        const person = roster?.people.find((one) => one.uuid === userUuid);
+        if (!roster?.shared || roster.roomId === roomId || !person?.chatId) return false;
+        if ((await this.isOnlyTheTwoOf(botId, person.chatId, roomId)) !== true || !this.roomIsOnlyBrickAnd(botId, roomId, userUuid)) return false;
+        const content = { msgtype: 'm.notice', body: cardLine(card, person.part), [TEAM_CARD_KEY]: card };
+        return !!(await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content)));
     }
 
     readTeamChat(botId: string, userUuid: string): ReturnType<TeamChat['read']> {

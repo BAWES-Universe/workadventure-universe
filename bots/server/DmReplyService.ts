@@ -330,6 +330,7 @@ export class DmReplyService extends BaseBehavior {
         const answer = await this.aiService.runTeamReply({
             botId,
             providerId: config.aiProviderRef,
+            roomId: ask.roomId,
             askerUuid: asker.uuid,
             system: `${instructionsFor(config)}\n\n${teamRoomRules(name, ask.team, asker.name)}`,
             user,
@@ -339,7 +340,7 @@ export class DmReplyService extends BaseBehavior {
         const words = parseEmotionsFromResponse(answer.text).cleanedResponse.trim();
         // Its own instructions repeated back are never sent to the team
         if (!words || this.responseProcessor?.leaksPrompt(words)) return { failed: true };
-        return { text: hideSecrets(words) };
+        return { text: hideSecrets(words), ...(answer.card ? { card: answer.card } : {}) };
     }
 
     /** Bricks whose settings must be read again before their next answer (#1996): one that was just deleted stops at once. */

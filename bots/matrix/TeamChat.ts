@@ -8,6 +8,7 @@
  * The Brick answers when it is spoken to (its name, a reply to it, the next thing someone says right after it answered them,
  * a file with a question) and keeps quiet while people talk among themselves. Alone in the chat, a person is always answered.
  */
+import { TEAM_CARD_KEY, type TeamCard } from '../ai/TeamNoteTools';
 import type { BotConfiguration } from '../server/AdminApiService';
 import type { ReplyLimitReached } from '../ai/types';
 import type { MatrixEvent, EventHooks } from './MatrixAppServiceRouter';
@@ -42,6 +43,7 @@ export interface TeamLine {
 
 export interface TeamAsk {
     botId: string;
+    roomId: string;
     config: BotConfiguration;
     asker: { uuid: string; name: string; matrixUserId: string };
     /** Everyone in the Brick, by name. */
@@ -53,7 +55,7 @@ export interface TeamAsk {
     replyingTo?: TeamLine;
 }
 
-export type TeamAnswer = { text: string } | { limit: ReplyLimitReached } | { resting: string } | { failed: true };
+export type TeamAnswer = { text: string; card?: TeamCard } | { limit: ReplyLimitReached } | { resting: string } | { failed: true };
 
 export interface TeamChatBridge {
     botUserId(botId: string): string;
@@ -238,6 +240,7 @@ export class TeamChat {
             const answer = await this.bridge.reply(botId, {
                 botId,
                 config,
+                roomId,
                 asker: { uuid: speaker.uuid, name: speaker.name, matrixUserId: event.sender },
                 team: state.roster.people.map((person) => person.name),
                 history: teamLines(before, state.roster.people, botUserId, name),
@@ -256,7 +259,14 @@ export class TeamChat {
                 const now = await this.rooms.check(botId, roomId);
                 if (!now) return;
                 if (now.blocked) sent = await this.say(botId, roomId, TEAM_HELD_LINE, {}, 'm.notice');
-                else sent = await this.say(botId, roomId, 'resting' in answer ? answer.resting : answer.text, { [TEAM_FOR_KEY]: event.sender });
+                else if (now.roster.people.some((person) => person.chatId === event.sender && person.uuid === speaker.uuid)) {
+                    const card = 'card' in answer && answer.card?.botId === botId ? answer.card : undefined;
+                    const shown = card?.kind === 'note' ? { ...card, askedBy: event.sender } : card;
+                    sent = await this.say(botId, roomId, 'resting' in answer ? answer.resting : answer.text, {
+                        [TEAM_FOR_KEY]: event.sender,
+                        ...(shown ? { [TEAM_CARD_KEY]: shown } : {}),
+                    });
+                }
             }
             if (sent) await hooks?.answered?.(sent);
         } finally {
