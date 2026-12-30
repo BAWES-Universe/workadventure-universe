@@ -1,13 +1,15 @@
 <script lang="ts">
     import { getContext, onMount } from "svelte";
-    import LL from "../../../../../i18n/i18n-svelte";
+    import LL, { locale } from "../../../../../i18n/i18n-svelte";
     import { saveMessageFiles } from "../MessageActions/availableActions";
-    import { badgeOfKind, formatFileSize, fileKindOf } from "../../../../FileViewer/fileKinds";
+    import { extensionOf, formatFileSize, chatFileOpensInViewer } from "../../../../FileViewer/fileKinds";
     import {
         openChatFileInNewTab,
         openChatFileInViewer,
         openFileViewerKeys,
     } from "../../../../FileViewer/openFileViewer";
+    import FilePreview from "../../../../FileViewer/FilePreview.svelte";
+    import { detailsOf, type Preview } from "../../../../FileViewer/preview/preview";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
     import { IconDownload } from "@wa-icons";
 
@@ -17,16 +19,19 @@
 
     const sender = getContext<MessageSenderInfo | undefined>(MESSAGE_SENDER_CONTEXT);
 
-    let size: number | undefined;
+    export let optedIn = false;
+    export let size: number | undefined = undefined;
+    export let thumbnail: string | undefined = undefined;
+    let preview: Preview | undefined;
+    let face: FilePreview | undefined;
 
-    $: kind = fileKindOf(name);
-    $: badge = kind ? badgeOfKind(kind, name) : { color: "#757575", label: "FILE", kindName: "File" };
+    $: type = detailsOf(name, preview, $locale);
+    $: badge = extensionOf(name).toUpperCase().slice(0, 6);
     $: isOpen = $openFileViewerKeys.has(`chat:${url}`);
-    $: sub = size === undefined ? badge.kindName : `${badge.kindName} · ${formatFileSize(size)}`;
-
+    $: sub = size === undefined ? type : `${type} · ${formatFileSize(size)}`;
     onMount(() => {
         // The size comes from the copy chat already holds in memory: nothing is downloaded again.
-        if (!url.startsWith("blob:")) return;
+        if (size !== undefined || !url.startsWith("blob:")) return;
         fetch(url)
             .then((response) => response.blob())
             .then((blob) => (size = blob.size))
@@ -36,6 +41,11 @@
     function open(event: MouseEvent) {
         if (event.button !== 0) return;
         event.preventDefault();
+        if (face?.loadLarge()) return;
+        if (!chatFileOpensInViewer(name)) {
+            save();
+            return;
+        }
         // Ctrl or Cmd click is the way to open it elsewhere: the browser's own viewer, in a new tab.
         if (event.ctrlKey || event.metaKey) {
             openChatFileInNewTab({ url, name });
@@ -49,25 +59,33 @@
     }
 </script>
 
-<div class="file-card flex items-center gap-1 p-2 rounded-lg bg-white/5" class:open={isOpen} data-testid="fileCard">
+<div class="file-card relative overflow-hidden rounded-xl bg-white/5" class:open={isOpen} data-testid="fileCard">
     <a
         href={url}
         target="_blank"
         rel="noopener noreferrer"
         download={name}
-        class="flex flex-1 min-w-0 items-center gap-3 text-inherit no-underline"
+        class="block text-inherit no-underline"
         aria-label={$LL.chat.fileViewer.openFile({ name })}
         on:click={open}
     >
-        <div
-            class="flex-shrink-0 w-10 h-10 rounded-lg flex items-center justify-center text-white text-[10px] font-bold tracking-wide"
-            style="background: {badge.color};"
-        >
-            {badge.label}
-        </div>
-        <div class="flex-1 min-w-0">
-            <div class="text-sm text-white/90 truncate">{name}</div>
-            <div class="text-[11px] text-white/45 mt-0.5">{sub}</div>
+        {#if !/\.html?$/i.test(name)}
+            <FilePreview
+                bind:this={face}
+                {optedIn}
+                href={url}
+                {name}
+                sizeBytes={size ?? null}
+                {thumbnail}
+                on:ready={(event) => (preview = event.detail)}
+            />
+        {/if}
+        <div class="min-w-0 py-2 ps-3 pe-12">
+            <div class="text-sm text-white/90 truncate" dir="auto">{name}</div>
+            <div class="text-[11px] text-white/70 truncate mt-0.5">
+                {sub}
+                {#if badge && !sub.startsWith(badge)}· {badge}{/if}
+            </div>
         </div>
     </a>
     <button
@@ -83,6 +101,11 @@
 </div>
 
 <style>
+    .file-card {
+        width: min(280px, 100%);
+        min-width: min(190px, 100%);
+    }
+
     /* The file that is open in the viewer: soft violet, as a picked card. */
     .file-card.open {
         outline: 2px solid #b9a6ff;
@@ -91,6 +114,9 @@
     }
 
     .download-button {
+        position: absolute;
+        inset-inline-end: 4px;
+        bottom: 5px;
         flex: none;
         width: 40px;
         height: 40px;

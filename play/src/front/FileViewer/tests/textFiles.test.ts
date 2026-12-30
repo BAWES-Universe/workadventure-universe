@@ -24,12 +24,14 @@ describe("picking the reader for a text file", () => {
         }
     });
 
-    it("opens code files as code, and leaves every other file as a download", () => {
+    it("opens code as code and PowerPoint as slides, leaving unsupported files as downloads", () => {
         for (const name of ["a.html", "a.js", "a.xml", "a.ts", "a.py"]) {
             expect(fileKindOf(name)).toBe("code");
             expect(chatFileOpensInViewer(name)).toBe(true);
         }
-        for (const name of ["a.zip", "a.pptx", "a.rb", "a.exe"]) {
+        expect(chatFileOpensInViewer("a.pptx")).toBe(true);
+        expect(fileKindOf("a.pptx")).toBe("slides");
+        for (const name of ["a.zip", "a.ppt", "a.pptm", "a.rb", "a.exe"]) {
             expect(chatFileOpensInViewer(name)).toBe(false);
         }
     });
