@@ -182,6 +182,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     deleteFailedFiles:
         "Impossible de supprimer {failed} fichier{{failed:|s}} sur {total}. {{failed:Il est|Ils sont}} toujours dans la discussion.",
     deleteRetry: "Réessayer",
+    messageNotSent: "Non envoyé.",
     emoji: {
         icon: "Emojis",
         search: "Chercher un emoji...",
@@ -500,11 +501,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     reconnect: "Se reconnecter",
     failedToJoinRoom: "Impossible de rejoindre la room",
     failedToLeaveRoom: "Impossible de quitter la room",
-    refreshChat: "Rafraichir le chat",
-    dismiss: "Ignorer",
-    whoops: "Oups ! une erreur est survenue",
     failedToOpenRoom: "Impossible d'ouvrir la room : {roomId}",
-    refreshChatError: "Impossible de rafraichir le chat",
     discord: {
         chatBand: {
             configure: "Configurer",
@@ -689,6 +686,24 @@ const chat: DeepPartial<Translation["chat"]> = {
         askingGuide: "Demande à {name}…",
         guideCant: "{name} ne peut pas venir pour l'instant",
         offerEnded: "Cette proposition est terminée",
+        // Being taken somewhere: the card at the top.
+        guide: {
+            coming: "{name} vient vers vous",
+            comingLine: "Ensuite, vous allez ensemble à {place}.",
+            taking: "{name} vous emmène à {place}",
+            walksAhead: "{name} passe devant. Suivez.",
+            waiting: "Vous vous êtes arrêté, alors {name} attend",
+            onTheWay: "En route vers {place}",
+            arrived: "Vous êtes à {place}",
+            staysHere: "{name} reste ici avec vous pour l'instant.",
+            wentBack: "{name} est reparti",
+            stillGet: "Vous pouvez toujours aller à {place}",
+            cannotFind: "{name} ne trouve pas de chemin vers {place}",
+            keepGoing: "Continuer",
+            walkMeThere: "M'y emmener",
+            placeGone: "{place} n'est plus là",
+            close: "Fermer",
+        },
         apps: {
             github: {
                 repoKeyTitle: "Clé pour {repo}",
@@ -943,9 +958,11 @@ const chat: DeepPartial<Translation["chat"]> = {
         badgePage: "PAGE",
         badgeMarkdown: "DOC",
         badgeSvg: "SVG",
-        cardLine: "Version {version} · Appuyez pour ouvrir",
-        linkCardLine: "Par {maker} · Appuyez pour ouvrir",
-        linkCardLineOpen: "Par {maker} · Ouvrir",
+        cardVersion: "{kind} · Version {version}",
+        cardBy: "{kind} · Par {maker}",
+        cardUpdated: "{kind} · Mis à jour {when}",
+        cardUpdatedNow: "{kind} · Mis à jour à l’instant",
+        cardOpen: "Ouvrir",
         cardAria: "Ouvrir {title}, version {version}",
         by: "Par {maker}",
         yours: "Vos artefacts",
@@ -1000,6 +1017,13 @@ const chat: DeepPartial<Translation["chat"]> = {
         codeCut: "Affichage de la première partie du fichier.",
         loadingVersions: "Chargement des versions…",
         frameTitle: "{title}, par {maker}",
+        leftTitle: "Cette page a essayé de vous envoyer vers un autre site",
+        leftNotPartOf:
+            "Il ne fait pas partie de la page de {owner}. N’y saisissez aucun mot de passe si vous ne connaissez pas ce site.",
+        leftNotPart:
+            "Il ne fait pas partie de cette page. N’y saisissez aucun mot de passe si vous ne connaissez pas ce site.",
+        leftBack: "Revenir à la page",
+        leftOpen: "Ouvrir la page d’accueil de {site}",
         payChecking: "Vérification de votre paiement…",
         payCheckingSub: "Interrogation directe du service de paiement.",
         payTakingLonger: "Cela prend plus de temps que d’habitude…",
@@ -1090,7 +1114,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         lineIn: "{bot} peut continuer le travail.",
         lineSent: "{bot} a été prévenu de continuer.",
         lineRetryInChat:
-            "Votre message à {bot} n'est pas encore parti. Touchez « Rafraichir le chat » dans vos discussions pour l'envoyer.",
+            "Votre message à {bot} n'est pas encore parti. Touchez « Réessayer » sous le message dans le chat pour l'envoyer.",
         lineNotSent: "Votre message à {bot} n'est pas parti. Touchez Continuer pour le renvoyer.",
         sending: "Envoi…",
         lineUnknown: "Impossible d'interroger GitHub pour l'instant. Vous pouvez quand même donner accès à Universe.",
@@ -1125,6 +1149,35 @@ const chat: DeepPartial<Translation["chat"]> = {
         saidOwnCopyNearby: "{bot}, mets les changements dans ma propre copie, s'il te plaît.",
         onlyYou: "Vous seul voyez cette carte. {bot} est à vous.",
         close: "Fermer",
+    },
+    emojiPicker: {
+        title: "Sélecteur d’emojis",
+        search: "Rechercher un emoji",
+        results: "Résultats",
+        noResults: "Aucun emoji trouvé",
+        frequentlyUsed: "Souvent utilisés",
+        skinTone: "Couleur de peau",
+        loading: "Chargement…",
+        loadError: "Impossible de charger les emojis",
+        retry: "Réessayer",
+        skinTones: {
+            default: "Par défaut",
+            light: "Claire",
+            mediumLight: "Moyennement claire",
+            medium: "Moyenne",
+            mediumDark: "Moyennement foncée",
+            dark: "Foncée",
+        },
+        groups: {
+            smileysPeople: "Visages et personnes",
+            animalsNature: "Animaux et nature",
+            foodDrink: "Nourriture et boissons",
+            travelPlaces: "Voyages et lieux",
+            activities: "Activités",
+            objects: "Objets",
+            symbols: "Symboles",
+            flags: "Drapeaux",
+        },
     },
 };
 

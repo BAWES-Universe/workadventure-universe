@@ -63,31 +63,31 @@
         ? undefined
         : trip.state === "coming"
         ? {
-              title: $LL.follow.guide.coming({ name: trip.name }),
-              line: $LL.follow.guide.comingLine({ place: trip.place }),
+              title: $LL.chat.brick.guide.coming({ name: trip.name }),
+              line: $LL.chat.brick.guide.comingLine({ place: trip.place }),
           }
         : trip.state === "going"
         ? {
-              title: $LL.follow.guide.taking({ name: trip.name, place: trip.place }),
-              line: $LL.follow.guide.walksAhead({ name: trip.name }),
+              title: $LL.chat.brick.guide.taking({ name: trip.name, place: trip.place }),
+              line: $LL.chat.brick.guide.walksAhead({ name: trip.name }),
           }
         : trip.state === "waiting"
         ? {
-              title: $LL.follow.guide.waiting({ name: trip.name }),
-              line: $LL.follow.guide.onTheWay({ place: trip.place }),
+              title: $LL.chat.brick.guide.waiting({ name: trip.name }),
+              line: $LL.chat.brick.guide.onTheWay({ place: trip.place }),
           }
         : trip.state === "arrived"
         ? {
-              title: $LL.follow.guide.arrived({ place: trip.place }),
-              line: $LL.follow.guide.staysHere({ name: trip.name }),
+              title: $LL.chat.brick.guide.arrived({ place: trip.place }),
+              line: $LL.chat.brick.guide.staysHere({ name: trip.name }),
           }
         : trip.reason === GuideTripReason.GUIDE_BLOCKED
-        ? { title: $LL.follow.guide.cannotFind({ name: trip.name, place: trip.place }), line: "" }
+        ? { title: $LL.chat.brick.guide.cannotFind({ name: trip.name, place: trip.place }), line: "" }
         : trip.reason === GuideTripReason.GUIDE_TARGET_GONE
-        ? { title: $LL.follow.guide.placeGone({ place: trip.place }), line: "" }
+        ? { title: $LL.chat.brick.guide.placeGone({ place: trip.place }), line: "" }
         : {
-              title: $LL.follow.guide.wentBack({ name: trip.name }),
-              line: $LL.follow.guide.stillGet({ place: trip.place }),
+              title: $LL.chat.brick.guide.wentBack({ name: trip.name }),
+              line: $LL.chat.brick.guide.stillGet({ place: trip.place }),
           };
     $: walkable =
         trip?.state === "left" &&
@@ -121,11 +121,11 @@
             </div>
             {#if trip.state === "waiting"}
                 <button type="button" class="u-cta guide-go" data-testid="guide-keep-going" on:click={keepGoing}
-                    >{$LL.follow.guide.keepGoing()}</button
+                    >{$LL.chat.brick.guide.keepGoing()}</button
                 >
             {:else if walkable}
                 <button type="button" class="u-cta guide-go" data-testid="guide-walk-me" on:click={walkMeThere}
-                    >{$LL.follow.guide.walkMeThere()}</button
+                    >{$LL.chat.brick.guide.walkMeThere()}</button
                 >
             {/if}
             <!-- While it is still coming the way to say no is the word. After that an X: on the way it ends the trip,
@@ -138,7 +138,7 @@
                 <button
                     type="button"
                     class="guide-x"
-                    aria-label={onTheWay ? $LL.follow.stop() : $LL.follow.guide.close()}
+                    aria-label={onTheWay ? $LL.follow.stop() : $LL.chat.brick.guide.close()}
                     data-testid={onTheWay ? "guide-stop" : "guide-close"}
                     on:click={onTheWay ? endGuide : closeGuide}><IconX font-size="20" /></button
                 >

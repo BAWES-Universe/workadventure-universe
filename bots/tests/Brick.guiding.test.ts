@@ -320,7 +320,7 @@ describe('the visit tools', () => {
         const result = await runVisitTool('end_visit', {}, context(bricks, { message: 'go home' }));
 
         expect(bricks.leave).toHaveBeenCalledWith('brick-moss', KHALID, undefined);
-        expect(result.message).toContain('bring me along again any time');
+        expect(result.message).toContain('Your visit is over');
         expect(mine().pendingVisit).toEqual({ did: 'left', brickId: 'brick-moss', place: 'Lantern Souk' });
     });
 

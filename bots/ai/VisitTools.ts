@@ -152,7 +152,7 @@ export async function runVisitTool(name: string, args: Record<string, unknown>, 
             );
         }
         if (!client && memory) memory.pendingVisit = { did: 'left', brickId: botId, place: answer.place };
-        return yes('You are leaving the map now. Reply with these words, in their language: "Okay, I\'m leaving the map. You can still message me, or bring me along again any time."');
+        return yes('Your visit is over and you are leaving the map now. Say so in one short line, in their language.');
     }
     // The two below are only for the owner, in their own chat with the Brick
     if (client || !memory?.userUuid) return no('That only works in your own chat with them.');

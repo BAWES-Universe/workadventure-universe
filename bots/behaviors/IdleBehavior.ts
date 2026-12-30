@@ -196,7 +196,7 @@ export class IdleBehavior extends BaseBehavior {
                 // Claim this slot — prevent onMemoryReady from also greeting this player.
                 this.leadingGreetedPlayers.add(playerId);
                 
-                this.generateAIGreetingWithLeadingContext(spaceName, playerId, botId, followerUuid).catch(error => {
+                this.heldTurn(playerId)(() => this.generateAIGreetingWithLeadingContext(spaceName, playerId, botId, followerUuid)).catch(error => {
                     // Release the slot so onMemoryReady can send a fallback greeting
                     this.leadingGreetedPlayers.delete(playerId);
                     console.error(`[IdleBehavior] Error generating leading completion greeting:`, error);
@@ -242,7 +242,7 @@ export class IdleBehavior extends BaseBehavior {
         const playerId = user.id;
         
         // Generate AI greeting — memory is now restored
-        this.generateAIGreeting(spaceName, playerId, botId).catch(error => {
+        this.heldTurn(playerId)(() => this.generateAIGreeting(spaceName, playerId, botId)).catch(error => {
             console.error(`[IdleBehavior] Error generating AI greeting:`, error);
         });
     }
@@ -265,6 +265,8 @@ export class IdleBehavior extends BaseBehavior {
             return;
         }
 
+        // Asked before anything is waited for: a typed line that follows would answer for this one
+        const spoken = this.bot.saidOutLoud?.(spaceName, senderId) === true;
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[IdleBehavior] onChatMessage: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
@@ -309,12 +311,15 @@ export class IdleBehavior extends BaseBehavior {
         const isLogged = this.userIdToIsLogged.get(senderId) ?? false;
         
         // Start conversation in memory if needed
-        if (this.conversationMemory) {
-            this.conversationMemory.startConversation(botId, senderId);
-            if (arrived) this.conversationMemory.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
-            else this.conversationMemory.addMessage(botId, senderId, historyMessage, 'person', spaceName);
+        // The memory this line's turn began with: a file of theirs may have been read past the connection's end
+        const memory = ConversationMemory.ofTurn(botId, senderId) ?? this.conversationMemory;
+        if (memory) {
+            memory.startConversation(botId, senderId);
+            if (arrived) memory.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
+            else memory.addMessage(botId, senderId, historyMessage, 'person', spaceName);
+            if (spoken) memory.markSpoken?.(botId, senderId);
             keepFiles();
-            this.conversationMemory.extractPersonalInfo(botId, senderId, originalUserMessage, arrived ? arrived.heard : spaceName);
+            memory.extractPersonalInfo(botId, senderId, originalUserMessage, arrived ? arrived.heard : spaceName);
         }
         
         // Start conversation in storage (if available and UUID is known)
@@ -391,7 +396,7 @@ export class IdleBehavior extends BaseBehavior {
         }
 
         // Get conversation context (includes memory, emotions, relationship history)
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
 
         // Generate streaming response
         let fullMessage = '';
@@ -536,12 +541,12 @@ export class IdleBehavior extends BaseBehavior {
 
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && processedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -607,7 +612,7 @@ export class IdleBehavior extends BaseBehavior {
 
                         // Store bot's message in memory
                         if (this.conversationMemory) {
-                            this.conversationMemory.addMessage(botId, playerId, processedMessage, 'bot', spaceName);
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, processedMessage, 'bot', spaceName);
                         }
                         // Store bot's message in conversation storage
                         if (this.conversationStorage) {
@@ -660,7 +665,7 @@ export class IdleBehavior extends BaseBehavior {
             return;
         }
 
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
         const destinationText = destinationType === 'person' ? 'this person' : 'the destination';
         
         let fullMessage = '';
@@ -748,12 +753,12 @@ export class IdleBehavior extends BaseBehavior {
 
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -777,7 +782,7 @@ export class IdleBehavior extends BaseBehavior {
                         if (this.bot) {
                             this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                             if (this.conversationMemory) {
-                                this.conversationMemory.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                                this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                             }
                             // Store bot's message in conversation storage
                             if (this.conversationStorage) {
@@ -827,7 +832,7 @@ export class IdleBehavior extends BaseBehavior {
         }
 
         // Get conversation context
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
 
         let fullMessage = '';
         let greetingResponseId = greetingReplyId(botId, playerId);
@@ -911,12 +916,12 @@ export class IdleBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -942,7 +947,7 @@ export class IdleBehavior extends BaseBehavior {
                             this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                             // Store bot's message in memory
                             if (this.conversationMemory) {
-                                this.conversationMemory.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                                this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                             }
                         }
                     } else {
@@ -1000,6 +1005,7 @@ export class IdleBehavior extends BaseBehavior {
 
         const botId = this.bot.getBotId();
         const followerUserId = followers[0].userId; // Use first follower for context
+        const theirTurn = this.heldTurn(followerUserId);
         
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[IdleBehavior] sendAreaArrivalMessage: spaceName=${spaceName}, followerUserId=${followerUserId}, areaName=${areaName}`);
@@ -1012,7 +1018,7 @@ export class IdleBehavior extends BaseBehavior {
         let emotionBlockStarted = false;
         
         try {
-            const context = this.conversationMemory?.getConversationContext(botId, followerUserId) || '';
+            const context = theirTurn(() => this.memoryFor(botId, followerUserId)?.getConversationContext(botId, followerUserId)) || '';
             const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to the ${areaName} area. Let them know you've arrived at the destination. You are staying with them for now, so don't say goodbye.`;
             
             // Start typing indicator
@@ -1104,17 +1110,17 @@ export class IdleBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerUserId, parsedResponse.emotions);
+                        theirTurn(() => this.memoryFor(botId, followerUserId)?.updateEmotionsFromAI(botId, followerUserId, parsedResponse.emotions));
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerUserId, {
+                        theirTurn(() => this.memoryFor(botId, followerUserId)?.updateEmotionsFromAI(botId, followerUserId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
                             context: 'neutral',
-                        });
+                        }));
                     }
                     
                     // Clean with ResponseProcessor if available
@@ -1135,7 +1141,7 @@ export class IdleBehavior extends BaseBehavior {
                         }
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                         if (this.conversationMemory) {
-                            this.conversationMemory.addMessage(botId, followerUserId, cleanedMessage.trim(), 'bot', spaceName);
+                            theirTurn(() => this.memoryFor(botId, followerUserId)?.addMessage(botId, followerUserId, cleanedMessage.trim(), 'bot', spaceName));
                         }
                     } else {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -1201,6 +1207,7 @@ export class IdleBehavior extends BaseBehavior {
 
         const botId = this.bot.getBotId();
         const followerUserId = followers[0].userId; // Use first follower for context
+        const theirTurn = this.heldTurn(followerUserId);
         
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[IdleBehavior] sendPersonArrivalMessage: spaceName=${spaceName}, followerUserId=${followerUserId}, personName=${personName}`);
@@ -1213,7 +1220,7 @@ export class IdleBehavior extends BaseBehavior {
         let emotionBlockStarted = false;
         
         try {
-            const context = this.conversationMemory?.getConversationContext(botId, followerUserId) || '';
+            const context = theirTurn(() => this.memoryFor(botId, followerUserId)?.getConversationContext(botId, followerUserId)) || '';
             const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to ${personName}. Let them know you've arrived at the destination. You are staying with them for now, so don't say goodbye.`;
             
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -1305,17 +1312,17 @@ export class IdleBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerUserId, parsedResponse.emotions);
+                        theirTurn(() => this.memoryFor(botId, followerUserId)?.updateEmotionsFromAI(botId, followerUserId, parsedResponse.emotions));
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, followerUserId, {
+                        theirTurn(() => this.memoryFor(botId, followerUserId)?.updateEmotionsFromAI(botId, followerUserId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
                             context: 'neutral',
-                        });
+                        }));
                     }
                     
                     // Clean with ResponseProcessor if available
@@ -1336,7 +1343,7 @@ export class IdleBehavior extends BaseBehavior {
                         }
                         this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                         if (this.conversationMemory) {
-                            this.conversationMemory.addMessage(botId, followerUserId, cleanedMessage.trim(), 'bot', spaceName);
+                            theirTurn(() => this.memoryFor(botId, followerUserId)?.addMessage(botId, followerUserId, cleanedMessage.trim(), 'bot', spaceName));
                         }
                     } else {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -1389,8 +1396,8 @@ export class IdleBehavior extends BaseBehavior {
         }
 
         // Get conversation context (includes memory, emotions, relationship history)
-        const context = this.conversationMemory?.getConversationContext(botId, playerId) || '';
-        const playerName = this.resolvePlayerName(botId, playerId, this.conversationMemory, spaceName);
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
+        const playerName = this.resolvePlayerName(botId, playerId, this.memoryFor(botId, playerId), spaceName);
 
         // Generate natural response using AI - not a greeting, just respond naturally
         let fullMessage = '';
@@ -1502,12 +1509,12 @@ export class IdleBehavior extends BaseBehavior {
                     
                     // Update emotions from AI analysis
                     if (parsedResponse.emotions && this.conversationMemory) {
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
                     } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[IdleBehavior] AI omitted emotion block, using neutral fallback`);
                         }
-                        this.conversationMemory.updateEmotionsFromAI(botId, playerId, {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
                             personSentiment: 0,
                             isInsult: false,
                             insultSeverity: 0,
@@ -1533,7 +1540,7 @@ export class IdleBehavior extends BaseBehavior {
                             this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
                             // Store bot's message in memory
                             if (this.conversationMemory) {
-                                this.conversationMemory.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                                this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
                             }
                         }
                     } else {

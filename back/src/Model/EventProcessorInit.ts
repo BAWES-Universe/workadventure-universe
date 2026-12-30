@@ -36,6 +36,9 @@ eventProcessor.registerPublicEventProcessor("spaceMessage", (event, senderId, us
             onlyFor: event.spaceMessage.onlyFor,
             // A Brick's "Go with" card (game #2406), passed on as it is: the pusher keeps it only from a bot
             guideOffer: event.spaceMessage.guideOffer,
+            // Which files the pusher saw the sender's receipts for. The receipts themselves are never passed on
+            uploadReceipts: [],
+            provenFileIds: event.spaceMessage.provenFileIds ?? [],
         },
     };
 });
