@@ -149,6 +149,28 @@ describe("a team copy's window", () => {
         expect(openItem).toHaveBeenCalledTimes(2);
     });
 
+    it("drops a load still on its way when a newer version is asked for", async () => {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        const third = { ...openedItem, version: { ...openedItem.version, number: 3, content: "Ship on Monday" } };
+        let answerFirst: (value: typeof openedItem) => void = () => {};
+        vi.mocked(openItem)
+            .mockReturnValueOnce(
+                new Promise((resolve) => {
+                    answerFirst = resolve;
+                })
+            )
+            .mockResolvedValueOnce(third);
+        const cowebsite = openCopy();
+        await settle();
+        cowebsite.newest.set(3);
+        await settle();
+        answerFirst(openedItem);
+        await settle();
+        expect(openItem).toHaveBeenCalledTimes(2);
+        expect(text()).toContain("Ship on Monday");
+        expect(text()).not.toContain("Ship on Sunday");
+    });
+
     it("gives someone outside the team neither the title nor the page", async () => {
         vi.mocked(fetchTeams).mockResolvedValue({ teams: [], left: [] });
         openCopy("");

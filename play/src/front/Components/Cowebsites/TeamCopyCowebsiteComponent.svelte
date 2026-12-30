@@ -134,10 +134,10 @@
         turn++;
         clearTimeout(timer);
     });
-    // Opened again after a newer version landed: what is on screen is the old one
+    // Opened again after a newer version landed: what is on screen, or still on its way, may be the old one
     onDestroy(
         actualCowebsite.newest.subscribe((newest) => {
-            if (opened && get(versionStore) === undefined && newest > opened.version.number) void load(undefined);
+            if (get(versionStore) === undefined && newest > (opened?.version.number ?? 0)) void load(undefined);
         })
     );
 </script>
