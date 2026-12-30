@@ -307,7 +307,7 @@ async function work(name: string, ref: string, request: Request, context: SheetR
     // The yes is to these values in these cells, not to whatever is asked for those cells later
     const offerKey =
         request.op === 'edit'
-            ? `${ref}:${hashOf(request.changes.map((change) => [(change.tab ?? '').toLowerCase(), change.cell.replace(/\$/g, '').toUpperCase(), change.type, change.value ?? '']).sort())}`
+            ? `${ref}:${hashOf(request.changes.map((change) => [(change.tab ?? '').toLowerCase(), change.cell.trim().toUpperCase().replace(/^\$?([A-Z]+)\$?(\d+)$/, '$1$2'), change.type, change.value ?? '']).sort())}`
             : '';
     if (request.op === 'edit' && request.valuesOnly) {
         const offered = offers.get(sheets.memory)?.get(offerKey);
