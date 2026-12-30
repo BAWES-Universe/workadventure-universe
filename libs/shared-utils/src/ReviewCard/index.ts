@@ -66,7 +66,7 @@ export interface ReviewCard {
     card: ReviewCardKind;
     review: string;
     /** The file being reviewed, as the person sent it. `archive`: the files are inside it. */
-    file: { name: string; bytes: number; archive: boolean };
+    file: { name: string; bytes: number; archive: boolean; eventId?: string };
     state: ReviewCardState;
     found: number;
     readHere: number;
@@ -215,7 +215,15 @@ export function parseReviewCard(value: unknown): ReviewCard | undefined {
         v: REVIEW_CARD_VERSION,
         card: field.card as ReviewCardKind,
         review,
-        file: { name, bytes, archive: file.archive === true },
+        file: {
+            name,
+            bytes,
+            archive: file.archive === true,
+            // A chat message's id, or nothing
+            ...(typeof file.eventId === "string" && /^\$[^\s]{1,254}$/.test(file.eventId)
+                ? { eventId: file.eventId }
+                : {}),
+        },
         state: field.state as ReviewCardState,
         found,
         readHere,

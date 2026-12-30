@@ -144,7 +144,7 @@ function problemsFrom(value: unknown, fileName: string): Array<{ text: string; p
     const pdf = /\.pdf$/i.test(fileName);
     const sheet = /\.(xlsx|xlsm|xls|ods)$/i.test(fileName);
     const place = (n: unknown, max: number): number | undefined => (typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= max ? n : undefined);
-    return value.slice(0, PROBLEMS_PER_FILE).flatMap((raw: unknown) => {
+    return value.flatMap((raw: unknown) => {
         const row = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : { text: raw };
         const text = word(row.text, PROBLEM_CHARS);
         if (!text) return [];
@@ -269,9 +269,11 @@ export async function runReviewTool(name: string, args: Record<string, unknown>,
             if (!review || !fileName) return { error: 'Say which review and which file.' };
             const cannot = args.cannot_read !== undefined ? (reasonOf(args.cannot_read) ?? 'other') : undefined;
             if (reviewStopped(call.botId, userId, review)) return { error: TAPPED_STOP, reviewed: false, name: fileName };
-            const problems = problemsFrom(args.problems, fileName);
-            // A plain number (no list) is still counted
-            const findings = typeof args.problems === 'number' && Number.isFinite(args.problems) ? Math.max(0, Math.min(99, Math.floor(args.problems))) : problems.length;
+            const listed = problemsFrom(args.problems, fileName);
+            const problems = listed.slice(0, PROBLEMS_PER_FILE);
+            // A plain number (no list) is still counted, and so is what is past the lines that are kept
+            const count = typeof args.problems === 'number' && Number.isFinite(args.problems) ? args.problems : listed.length;
+            const findings = Math.max(0, Math.min(99, Math.floor(count)));
             const note = word(args.note, NOTE_MAX);
             const answer = await context.admin.keepReviewItem(
                 call.botId,

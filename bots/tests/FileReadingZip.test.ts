@@ -163,7 +163,7 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
         expect(out.text).toContain('short and honest');
         const big = makeZip([{ name: 'big.txt', data: 'z'.repeat(6 * 1024 * 1024) }, { name: 'small.txt', data: 'tiny' }]);
         const outBig = await readDocument(archive(), big);
-        expect(outBig.text).toMatch(/\[1\] big\.txt — not read: over the 5 MiB limit for one file inside an archive/);
+        expect(outBig.text).toMatch(/\[1\] big\.txt — not read: it is 6 MB, over the 5 MB limit for one file inside a ZIP/);
         expect(outBig.text).toContain('tiny');
     }, 60_000);
 
@@ -190,8 +190,9 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
         expect(text).toMatch(/\[1\] a\.docx — extracted/);
         expect(text).toMatch(/\[2\] b\.docx — extracted/);
         // The member that takes the archive past its total is refused for that reason, and nothing after it is opened
-        expect(text).toMatch(/\[3\] c\.docx — not read: .*(more than is safe|unpacks to more)/);
-        expect(text).toMatch(/\[4\] after\.txt — not read: the limit for the whole archive was reached before this file/);
+        expect(text).toMatch(/\[3\] c\.docx — not read: it is \d+ KB, and reading it would go past the 50 MB limit for the whole ZIP/);
+        expect(text).toMatch(/\[4\] after\.txt — not read: it is 16 bytes; the 50 MB limit for the whole ZIP was reached before this file/);
+        expect(text).toContain('[4] after.txt (16 bytes; limit 50 MB for the whole ZIP)');
         expect(out.truncated).toBe(true);
     }, 60_000);
 

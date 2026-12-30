@@ -82,11 +82,26 @@ function room(live: unknown[], older: unknown[] = [], before: unknown[][] = []) 
     };
 }
 
-const reviewed = async (from: ReturnType<typeof room>) =>
-    (await MatrixChatRoom.prototype.reviewedFile.call(from as unknown as MatrixChatRoom, "a.zip", 9, "$card"))?.url;
+const reviewed = async (from: ReturnType<typeof room>, source?: string) =>
+    (await MatrixChatRoom.prototype.reviewedFile.call(from as unknown as MatrixChatRoom, "a.zip", 9, "$card", source))
+        ?.url;
 
 describe("the file a review card's links read", () => {
-    it("is the newest one that was there when the card came", async () => {
+    it("is the message the card names, also after the same name was sent again while it was reviewed", async () => {
+        const live = [file("$1", 10, "first"), file("$2", 15, "replacement"), card];
+        expect(await reviewed(room(live), "$1")).toBe("blob:first");
+    });
+
+    it("is never another file when the named message is gone", async () => {
+        const gone = { ...file("$1", 10, "first"), isRedacted: () => true };
+        expect(await reviewed(room([gone, file("$2", 15, "other"), card]), "$1")).toBeUndefined();
+    });
+
+    it("is not guessed between two files of the same name and size when the card names none", async () => {
+        expect(await reviewed(room([file("$1", 10, "first"), file("$2", 15, "second"), card]))).toBeUndefined();
+    });
+
+    it("is the one that was there when the card came", async () => {
         expect(await reviewed(room([file("$1", 10, "first"), card, file("$2", 30, "later")]))).toBe("blob:first");
     });
 
@@ -96,7 +111,7 @@ describe("the file a review card's links read", () => {
 
     it("is found in an earlier stretch linked to the card's", async () => {
         const linked = room([], [card], [[file("$2", 15, "nearer")], [file("$1", 10, "first")]]);
-        expect(await reviewed(linked)).toBe("blob:nearer");
+        expect(await reviewed(linked, "$2")).toBe("blob:nearer");
         expect(await reviewed(room([], [card], [[], [file("$1", 10, "first")]]))).toBe("blob:first");
     });
 

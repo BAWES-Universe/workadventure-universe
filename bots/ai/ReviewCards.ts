@@ -68,7 +68,21 @@ const safeName = (value: string): string => safe(leaf(value)) || '…';
  */
 const unlisted = (item: ReviewView['items'][number]): number => Math.max(0, item.findings - item.problems.filter((problem) => safe(problem.text)).length);
 
-export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { computer?: boolean; ask?: boolean } = {}): ReviewCard {
+/*
+ * Which message each file came in, by the Brick's short id for it, so the card's links open that very message's file and not a later
+ * one with the same name. Held in memory: after a restart the game goes by name and size, and opens nothing when two files share them.
+ */
+const SOURCES_KEPT = 2_000;
+const sources = new Map<string, string>();
+
+export function rememberReviewSource(botId: string, ref: string, eventId: string): void {
+    sources.set(`${botId}|${ref}`, eventId);
+    if (sources.size > SOURCES_KEPT) sources.delete(sources.keys().next().value!);
+}
+
+export const reviewSourceOf = (botId: string, ref: string): string | undefined => sources.get(`${botId}|${ref}`);
+
+export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { computer?: boolean; ask?: boolean; source?: string } = {}): ReviewCard {
     const notYet = review.notYet.map(safeName);
     const cantRead = review.cantRead.map((entry) => ({ name: safeName(entry.name), reason: entry.reason }));
     const problems: ReviewProblemLine[] = [];
@@ -102,7 +116,7 @@ export function reviewCardOf(review: ReviewView, card: ReviewCardKind, extra: { 
         v: REVIEW_CARD_VERSION,
         card,
         review: review.id,
-        file: { name: safeName(review.file.name), bytes: review.file.bytes, archive: ARCHIVE.test(review.file.name) },
+        file: { name: safeName(review.file.name), bytes: review.file.bytes, archive: ARCHIVE.test(review.file.name), ...(extra.source ? { eventId: extra.source } : {}) },
         state: review.status,
         found: review.found,
         readHere: review.readHere,
@@ -193,7 +207,10 @@ export class ReplyReviews {
     private reviews = new Map<string, Tracked>();
 
     /** `tappedStop`: whether the person tapped "Stop" on this review while the reply was going. */
-    constructor(private readonly tappedStop: (review: ReviewView) => boolean = () => false) {}
+    constructor(
+        private readonly tappedStop: (review: ReviewView) => boolean = () => false,
+        private readonly sourceOf: (review: ReviewView) => string | undefined = () => undefined,
+    ) {}
 
     /** A review tool answered: the cards to send or update now. */
     heard(news: ReviewNews): ReviewCardUpdate[] {
@@ -256,7 +273,7 @@ export class ReplyReviews {
     }
 
     private update(review: ReviewView, kind: ReviewCardKind, computer = false, ask = false): ReviewCardUpdate {
-        const card = reviewCardOf(review, kind, { computer, ask });
+        const card = reviewCardOf(review, kind, { computer, ask, source: this.sourceOf(review) });
         return { card, body: reviewCardBody(card) };
     }
 }

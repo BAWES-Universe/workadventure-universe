@@ -53,6 +53,7 @@ import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds 
 import { readBotSteps } from "../../Bots/BotSteps";
 import { readBotReview } from "../../Bots/BotReview";
 import { botIdFromChatId } from "../../Bots/BotChatStatus";
+import { brickAnswersChanged, readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
 import {
@@ -672,6 +673,8 @@ export class MatrixChatRoom
             }
             this.mediaGroups.discard(previousGroups);
             previousMessages.forEach((message) => message.destroy());
+            // A change to how much a Brick says may sit in the gap, where no live card told of it
+            brickAnswersChanged.update((count) => count + 1);
             // The new end holds only what the last sync brought: read on behind it, across the gap, for a full screen
             // or as much history as the person had loaded.
             const wanted = Math.max(depth, PREVIOUS_MESSAGES_PER_LOAD);
@@ -769,6 +772,9 @@ export class MatrixChatRoom
             get(this.members)
                 .find((member) => member.id === senderID)
                 ?.stoppedTyping();
+        // How much a Brick says was just changed in this chat: its page, if it is open, reads it again
+        // Also one that arrives late: an open page still shows what was there before it
+        if (readBotAnswers(senderID, event?.getContent())) brickAnswersChanged.update((count) => count + 1);
         if (senderID && get(botsChatIds).includes(senderID)) return;
         if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && !get(this.areNotificationsMuted)) {
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
@@ -782,6 +788,7 @@ export class MatrixChatRoom
                 Boolean(
                     readBotSteps(senderID, content) ||
                         readNoteTranscript(senderID, content) ||
+                        readBotAnswers(senderID, content) ||
                         (review && !review.alone) ||
                         (content[REVIEW_NOTES_FIELD] === true && botIdFromChatId(senderID))
                 );
@@ -885,6 +892,8 @@ export class MatrixChatRoom
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyReview(event.getSender(), newContent);
+                this.messages.get(event_id)?.modifyAnswers(event.getSender(), newContent);
+                if (readBotAnswers(event.getSender(), newContent)) brickAnswersChanged.update((count) => count + 1);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
                 // What a bot heard in a voice note: the notice that points at it is edited as the hearing goes
                 const notice = this.messages.get(event_id);
@@ -1081,11 +1090,16 @@ export class MatrixChatRoom
     }
 
     /**
-     * The newest file of this chat with that name AND size that was there when the card came, ready to open: what a review
-     * card's links read. A later file of the same name and size is another version. Undefined when it is not among the
-     * messages loaded here, or the card itself is not (then "was there when the card came" cannot be told).
+     * The file a review card's links read, ready to open: the message the card names. A card that names none is matched by
+     * name AND size among the files that were there when it came, and only when a single file matches. Undefined when it is
+     * not among the messages loaded here, or the card itself is not (then "was there when the card came" cannot be told).
      */
-    async reviewedFile(name: string, bytes: number, cardMessageId?: string): Promise<ReviewedFile | undefined> {
+    async reviewedFile(
+        name: string,
+        bytes: number,
+        cardMessageId?: string,
+        sourceEventId?: string
+    ): Promise<ReviewedFile | undefined> {
         // The stretch of the chat that holds the card: after a gap in syncing, an older card is not in the live one
         const holding = cardMessageId
             ? this.matrixRoom.getUnfilteredTimelineSet().getTimelineForEvent(cardMessageId)
@@ -1101,25 +1115,43 @@ export class MatrixChatRoom
         }
         const card = cardMessageId ? events.find((event) => event.getId() === cardMessageId) : undefined;
         if (cardMessageId && !card) return undefined;
-        const found = [...events].reverse().find((event) => {
+        const isFile = (event: MatrixEvent): boolean => {
             if (event.getType() !== "m.room.message" || event.isRedacted()) return false;
-            if (card && event.getTs() > card.getTs()) return false;
+            const content = event.getOriginalContent();
+            return Boolean(content.url || content.file);
+        };
+        const matches = (event: MatrixEvent): boolean => {
+            if (!isFile(event) || (card && event.getTs() > card.getTs())) return false;
             const content = event.getOriginalContent();
             const filename: unknown = content.filename ?? content.body;
-            return (
-                Boolean(content.url || content.file) &&
-                content.info?.size === bytes &&
-                typeof filename === "string" &&
-                reviewLine(filename) === name
+            return content.info?.size === bytes && typeof filename === "string" && reviewLine(filename) === name;
+        };
+        let found: MatrixEvent | undefined;
+        if (sourceEventId) {
+            // The card says which message it was: that one or none, never another of the same name
+            const source =
+                events.find((event) => event.getId() === sourceEventId) ?? this.matrixRoom.findEventById(sourceEventId);
+            found = source && isFile(source) ? source : undefined;
+        } else {
+            // With only the name and size to go by, two different files that share them cannot be told apart
+            const same = events.filter(matches);
+            const links = new Set(
+                same.map((event) =>
+                    JSON.stringify(event.getOriginalContent().url ?? event.getOriginalContent().file?.url)
+                )
             );
-        });
+            found = links.size === 1 ? same[same.length - 1] : undefined;
+        }
         if (!found) return undefined;
         const content = found.getOriginalContent();
         const url = await resolveMatrixMediaUrl(this.matrixRoom.client, content.url ?? content.file);
         if (!url) return undefined;
         const sender = found.getSender();
+        const filename: unknown = content.filename ?? content.body;
         return {
             url,
+            // Its whole name: the card's is cut to fit, and the viewer goes by the ending
+            ...(typeof filename === "string" ? { name: filename } : {}),
             sentByMe: sender === this.matrixRoom.client.getUserId(),
             senderName: sender ? this.matrixRoom.getMember(sender)?.name : undefined,
         };

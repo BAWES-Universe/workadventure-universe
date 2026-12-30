@@ -1,6 +1,7 @@
 /** What the review tools answered reaches the chat as cards: at once while the Brick works, and after its words once it is done. */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearReviewStops, markReviewStopped, reviewStopped, type ReviewCardUpdate, type ReviewNews } from '../ai/ReviewCards';
+import { clearReviewStops, markReviewStopped, rememberReviewSource, reviewStopped, type ReviewCardUpdate, type ReviewNews } from '../ai/ReviewCards';
+import { parseReviewCard } from '../../libs/shared-utils/src/ReviewCard';
 import type { ReviewView } from '../ai/FileReviewTypes';
 // Loaded up front, so the first test is not timed on loading it
 import '../server/DmReplyService';
@@ -78,6 +79,18 @@ describe('the review cards of a direct-message reply', () => {
         expect(shown).toEqual(['progress:running', 'words', 'progress:running', 'progress:finished']);
         expect(out.reviewDone.cards.map((update: ReviewCardUpdate) => update.card.card)).toEqual(['finished']);
         expect(out.reviewDone.notes).toEqual([expect.stringContaining('# pack.zip')]);
+    });
+
+    it('names on the card the message the reviewed file came in', async () => {
+        rememberReviewSource(BOT, 'f12', '$pack');
+        const { out } = await reply(async function* () {
+            yield news({ kind: 'end', review: finished });
+            yield { content: 'Done.', done: true };
+        });
+        const card = out.reviewDone.cards[0].card;
+        expect(card.file.eventId).toBe('$pack');
+        expect(parseReviewCard(JSON.parse(JSON.stringify(card)))?.file.eventId).toBe('$pack');
+        expect(parseReviewCard({ ...card, file: { ...card.file, eventId: 'not an id' } })?.file).not.toHaveProperty('eventId');
     });
 
     it('leaves no card working when the reply fails part-way', async () => {

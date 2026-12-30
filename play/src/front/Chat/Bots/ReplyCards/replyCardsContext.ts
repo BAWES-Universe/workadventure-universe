@@ -33,7 +33,12 @@ export interface ReplyCardsActions {
     /** Opens the message box's file picker, for a review's "Send" beside a file it could not read. */
     pickFiles?(): boolean | void;
     /** The file of this chat a review card is about, ready to open, or undefined when it is not loaded here. */
-    reviewedFile?(name: string, bytes: number, cardMessageId?: string): Promise<ReviewedFile | undefined>;
+    reviewedFile?(
+        name: string,
+        bytes: number,
+        cardMessageId?: string,
+        sourceEventId?: string
+    ): Promise<ReviewedFile | undefined>;
     /** A card's picture: a media reference on this chat's own server, held while it is shown. */
     holdPicture(reference: string): MatrixMediaHold;
 }

@@ -117,7 +117,7 @@
         notHere.set(undefined);
         try {
             const file = mayAct()
-                ? await actions?.reviewedFile?.(card.file.name, card.file.bytes, messageId)
+                ? await actions?.reviewedFile?.(card.file.name, card.file.bytes, messageId, card.file.eventId)
                 : undefined;
             if (!file) notHere.set("file");
             else if (!(await openReviewPlace(card, problem, file))) notHere.set("place");

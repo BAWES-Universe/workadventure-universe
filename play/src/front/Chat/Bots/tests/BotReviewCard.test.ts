@@ -346,6 +346,47 @@ describe("opening a problem's place", () => {
         );
     });
 
+    it("gives the viewer the whole name of a file in an archive, not the card's cut one", async () => {
+        const long = `${"very long name ".repeat(12)}.pdf`;
+        const zip = new JSZip();
+        zip.file(`pack/${long}`, "x");
+        const bytes = await zip.generateAsync({ type: "arraybuffer" });
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(() => Promise.resolve({ arrayBuffer: () => Promise.resolve(bytes) }))
+        );
+        vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:member", revokeObjectURL: () => {} }));
+        const cut = `${long.slice(0, 149)}…`;
+        const opened = await openReviewPlace(
+            base,
+            { file: cut, path: `pack/${long}`, text: "x" },
+            { url: "blob:long-pack" }
+        );
+        expect(opened).toBe(true);
+        expect(viewer.openChatFileInViewer).toHaveBeenLastCalledWith(
+            expect.objectContaining({ url: "blob:member", name: long })
+        );
+    });
+
+    it("opens the message the card names", async () => {
+        const reviewedFile = vi.fn(() => Promise.resolve(undefined));
+        const { actions } = actionsWith({ reviewedFile });
+        draw(
+            {
+                ...base,
+                card: "finished",
+                state: "finished",
+                file: { ...base.file, eventId: "$pack" },
+                problems: [{ file: "a.pdf", path: "a.pdf", text: "x", page: 1 }],
+            },
+            actions
+        );
+        row("x")?.click();
+        await vi.waitFor(() =>
+            expect(reviewedFile).toHaveBeenCalledWith(base.file.name, base.file.bytes, expect.anything(), "$pack")
+        );
+    });
+
     it("finds the file inside an archive by its path, or by a name only one file has", () => {
         const names = ["pack/a/report.pdf", "pack/b/report.pdf", "pack/c/plan.pdf"];
         expect(memberNamed(names, "pack/b/report.pdf")).toBe("pack/b/report.pdf");

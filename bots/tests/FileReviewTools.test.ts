@@ -144,6 +144,15 @@ describe('the review tools', () => {
         expect(sent.note).toHaveLength(4800);
     });
 
+    it('counts every problem listed for one file, also past the lines that are kept', async () => {
+        const { ctx, admin } = context();
+        const problems = Array.from({ length: 26 }, (_, at) => ({ text: `problem ${at + 1}` }));
+        await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.docx', problems: [...problems, { text: '  ' }] }, ctx);
+        const sent = (admin.keepReviewItem.mock.calls.at(-1) as unknown[])[3] as { findings: number; problems: unknown[] };
+        expect(sent.findings).toBe(26);
+        expect(sent.problems).toHaveLength(25);
+    });
+
     it('keep a note as a reviewed file, or an unreadable one, with the problems counted and bounded', async () => {
         const { ctx, admin } = context();
         await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.docx', note: ' No sign-off  date ', problems: 2.7 }, ctx);

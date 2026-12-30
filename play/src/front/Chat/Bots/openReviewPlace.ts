@@ -6,13 +6,15 @@ import { assertUnpackedWithin, MAX_UNPACKED_BYTES, zipUnpackedSize } from "../..
 /** A file of this chat the person already has: the blob: URL chat fetched it into. */
 export interface ReviewedFile {
     url: string;
+    /** The name it was sent with, whole. */
+    name?: string;
     senderName?: string;
     sentByMe?: boolean;
 }
 
 /** The files taken out of archives, kept so a second tap reads nothing twice. Few: each holds a whole file in memory. */
 const MEMBERS_KEPT = 8;
-const members = new Map<string, string>();
+const members = new Map<string, { url: string; name: string }>();
 
 const slashed = (path: string): string => path.replace(/\\/g, "/").replace(/^(\.?\/)+/, "");
 const leafOf = (path: string): string => slashed(path).split("/").pop() ?? "";
@@ -48,7 +50,7 @@ export function memberNamed(names: string[], path: string): string | undefined {
     return only(names, wanted, slashed) ?? only(names, leafOf(wanted), leafOf);
 }
 
-async function memberUrl(archiveUrl: string, path: string): Promise<string | undefined> {
+async function member(archiveUrl: string, path: string): Promise<{ url: string; name: string } | undefined> {
     const key = `${archiveUrl}\n${path}`;
     const kept = members.get(key);
     if (kept) return kept;
@@ -77,13 +79,14 @@ async function memberUrl(archiveUrl: string, path: string): Promise<string | und
     if (!entry) return undefined;
     // A download type: the bytes never get a page of their own at this origin
     const url = URL.createObjectURL(new Blob([await entry.async("arraybuffer")], { type: "application/octet-stream" }));
-    members.set(key, url);
+    const opened = { url, name: leafOf(name as string) };
+    members.set(key, opened);
     if (members.size > MEMBERS_KEPT) {
         const oldest = members.keys().next().value as string;
-        URL.revokeObjectURL(members.get(oldest) as string);
+        URL.revokeObjectURL(members.get(oldest)?.url as string);
         members.delete(oldest);
     }
-    return url;
+    return opened;
 }
 
 /**
@@ -95,11 +98,14 @@ export async function openReviewPlace(
     problem: ReviewProblemLine,
     file: ReviewedFile
 ): Promise<boolean> {
-    const url = card.file.archive ? await memberUrl(file.url, problem.path) : file.url;
-    if (!url) return false;
+    const opened = card.file.archive
+        ? await member(file.url, problem.path)
+        : { url: file.url, name: file.name ?? card.file.name };
+    if (!opened) return false;
     openChatFileInViewer({
-        url,
-        name: card.file.archive ? problem.file : card.file.name,
+        url: opened.url,
+        // The whole name, not the card's cut one: the viewer tells the kind of file by its ending
+        name: opened.name,
         senderName: file.senderName,
         sentByMe: file.sentByMe,
         ...(problem.page || problem.tab

@@ -3,17 +3,19 @@
     import type { ChatMessage } from "../../Connection/ChatConnection";
     import { selectedChatMessageToEdit } from "../../Stores/ChatStore";
     import LL from "../../../../i18n/i18n-svelte";
+    import { linksAfterEditing, linksForEditing } from "../../LinkPreview/ChatLinks";
     import MessageInput from "./MessageInput.svelte";
 
     export let message: ChatMessage;
     let messageInput: HTMLDivElement;
 
-    let inputValue = get(message.content).body;
+    const written = get(message.content).body;
+    let inputValue = linksForEditing(written);
     let editError = false;
 
     async function editMessage(newContent: string) {
         try {
-            await message.edit(newContent);
+            await message.edit(linksAfterEditing(newContent, written));
             selectedChatMessageToEdit.set(null);
         } catch (error) {
             console.error(error);
