@@ -245,7 +245,7 @@ function question(args: TeamChangeArgs): { title: string; approve: string } {
         if (args.myKey) return args.myKey.id ? { title: `Use your key ${args.myKey.name} with ${brick}?`, approve: 'Yes, use it' } : { title: `Stop using your own key with ${brick}?`, approve: 'Yes, stop' };
         if (args.add) return { title: `Invite ${args.add[0].name} to ${brick}?`, approve: 'Yes, invite' };
         if (args.everyone) return { title: `Share ${brick} with everyone in ${args.everyone.name}?`, approve: 'Yes, share it' };
-        if (args.parts) return { title: `Change ${args.parts[0].name}'s part in ${brick}?`, approve: 'Yes, change it' };
+        if (args.parts) return { title: `Change what ${args.parts[0].name} can do with ${brick}?`, approve: 'Yes, change it' };
         if (args.remove) return { title: `Remove ${args.remove[0].name} from ${brick}?`, approve: 'Yes, remove' };
         if (args.stop) return { title: `Stop sharing ${brick} with everyone in ${args.stop.name}?`, approve: 'Yes, stop' };
         if (args.leave?.ask) return { title: `Ask ${args.leave.handTo!.name} to take over ${brick}?`, approve: 'Yes, ask' };

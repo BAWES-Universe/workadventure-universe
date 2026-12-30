@@ -799,7 +799,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             takeOverYes: "أتولاه",
             takeOverComes: "تُزال منه Apps وتسجيلات دخوله، وينتقل إلى Universe AI.",
             changedSince: "تغيّر هذا منذ أن رأيته. هذا وضعه الآن.",
-            takenOff: "أُزيل هذا الشخص من Brick. لا يعيده إلا صاحبه.",
+            takenOff: "أُلغي وصول هذا الشخص إلى Brick. لا يعيده إلا صاحبه.",
             pickNext: "لا بد من أن يدير Brick شخص ما. من يديره بعدك؟",
             nobodyNext: "لا بد من أن يدير Brick شخص ما. أضف شخصًا ينضم أولًا، أو احذف Brick من صفحته.",
             hasComputer: "لهذا Brick حاسوب عليه تسجيلات دخولك وملفاتك، لذا لا يمكن تسليمه بعد.",
@@ -822,7 +822,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             howToAsk: "اذكر {name} أو رُدّ عليه لتسأله.",
             teamChatFailed: "تعذّر فتح دردشة الفريق. حاول مرة أخرى.",
             teamChatNotYet: "تُفتح دردشة الفريق عندما ينضم شخص آخر.",
-            noLonger: "لم تعد في {name}. تبقى هذه الدردشة لك للقراءة.",
+            noLonger: "لم يعد بإمكانك استخدام {name}. تبقى هذه الدردشة لك للقراءة.",
         },
         usage: {
             sharedBricks: "Bricks المشتركة",

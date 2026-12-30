@@ -1182,7 +1182,7 @@ const chat: BaseTranslation = {
             inviteRunNoName: "Run {brick}?",
             inviteUse: "Use {brick} with {name}?",
             inviteUseNoName: "Use {brick}?",
-            inIt: "In it: {names}.",
+            inIt: "Who can use it: {names}.",
             canRun: "You can change it and add people.",
             canUse: "You can chat with it.",
             chatPrivate: "Your own chat with it is private.",
@@ -1256,7 +1256,7 @@ const chat: BaseTranslation = {
             takeOverYes: "Take it over",
             takeOverComes: "Their Apps and sign-ins come off it, and it moves to Universe AI.",
             changedSince: "This changed since you looked. Here is how it is now.",
-            takenOff: "They were taken off this Brick. Only whoever holds it can add them back.",
+            takenOff: "Their access to this Brick was removed. Only whoever holds it can add them back.",
             pickNext: "Somebody always runs a Brick. Who runs it after you?",
             nobodyNext: "Somebody always runs a Brick. Add someone who joins first, or delete the Brick from its page.",
             hasComputer: "This Brick has a computer with your sign-ins and files on it, so it can't be handed on yet.",
@@ -1271,7 +1271,7 @@ const chat: BaseTranslation = {
             saveFailed: "Couldn't save that. Try again.",
             loadFailed: "Couldn't load this. Try again.",
             onlyYouSee: "Only you can see this chat",
-            // The team chat (step 2): everyone in the Brick reads it, and the two tabs switch between it and one's own
+            // The team chat (step 2): the whole team reads it, and the two tabs switch between it and one's own
             whichChat: "Which chat",
             justYou: "Just you",
             teamChat: "Team chat",
@@ -1280,7 +1280,7 @@ const chat: BaseTranslation = {
             howToAsk: "Say {name} or reply to it to ask.",
             teamChatFailed: "Couldn't open the team chat. Try again.",
             teamChatNotYet: "The team chat opens once someone else joins.",
-            noLonger: "You're no longer in {name}. This chat is still yours to read.",
+            noLonger: "You can no longer use {name}. This chat is still yours to read.",
         },
         // One Brick asking another for help (#2277): the job card in the chat, Needs you and Working now on the Bricks
         // page, and the record of what was said
