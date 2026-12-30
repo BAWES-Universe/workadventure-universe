@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import type { ExtensionModule, ExtensionModuleOptions } from "../../ExternalModule/ExtensionModule";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import { emailInviteWasOpened, forgetEmailInvite, pendingEmailInvite, type EmailInvite } from "../../Url/emailInvite";
 import { userIsConnected, adminDashboardActivatedStore, adminDashboardPendingStore } from "../../Stores/MenuStore";
 import { gameSceneIsLoadedStore } from "../../Stores/GameSceneStore";
 import { canvasSize } from "../../Stores/CoWebsiteStore";
@@ -33,9 +34,11 @@ import {
     type OrbitAuthWaitMessage,
 } from "./iframeAuth";
 import {
+    ORBIT_EMAIL_INVITATION_CAPABILITY,
     OrbitBridge,
     isOrbitBridgeAckMessage,
     isOrbitBridgeReadyMessage,
+    isOrbitEmailInvitationSettledMessage,
     isOrbitInvitePersonMessage,
     isOrbitMessagePersonMessage,
     isOrbitCheckLinksMessage,
@@ -78,6 +81,11 @@ interface OrbitResumeRequest {
     fullScreen: boolean;
 }
 let resumeRequest: OrbitResumeRequest | null = null;
+/**
+ * The email invitation Orbit was opened on. It stays on the device until Orbit says that it looked it up, however long
+ * that takes, so that a connection that drops meanwhile (which tears Orbit's frame down) opens it again.
+ */
+let handingOver: EmailInvite | null = null;
 /** The options a reopening was started for: both of the module's init timers reach it, only one may go on. */
 let resumeStartedFor: ExtensionModuleOptions | null = null;
 let stopWaitingToResume: (() => void) | null = null;
@@ -278,6 +286,12 @@ function handleAdminAuthMessage(event: MessageEvent<unknown>) {
     if (isOrbitBridgeReadyMessage(event.data)) {
         clearResumeReadyWait();
         bridge?.onReady();
+        // An Orbit that never says so: let go now, or the invitation would open again after every reconnect
+        if (!event.data.capabilities.includes(ORBIT_EMAIL_INVITATION_CAPABILITY)) invitationHandedOver();
+        return;
+    }
+    if (isOrbitEmailInvitationSettledMessage(event.data)) {
+        if (bridge && event.data.roomRevision === bridge.roomRevision) invitationHandedOver();
         return;
     }
     if (isOrbitBridgeAckMessage(event.data)) {
@@ -425,10 +439,17 @@ function messagePersonFromOrbit(chatId: string) {
 export type OrbitOpenSource = "button" | "quest" | "link" | "auto" | "resume";
 
 // Function to open the admin modal, optionally on a given Orbit page
-function openAdminModal(options: ExtensionModuleOptions, source: OrbitOpenSource, redirect?: string) {
+function openAdminModal(
+    options: ExtensionModuleOptions,
+    source: OrbitOpenSource,
+    redirect?: string,
+    fragment?: string
+) {
     // Opened by hand (or by the game for a page): whatever was waiting to reopen Orbit is no longer wanted.
     if (source !== "resume") forgetResume();
     if (adminModalOpen && redirect === undefined) return;
+    // Sent to another page: an invitation Orbit had not looked up yet waits for the next time
+    handingOver = null;
 
     const accessToken = getAccessTokenFromJwt(options.userAccessToken);
     if (!accessToken) {
@@ -449,7 +470,8 @@ function openAdminModal(options: ExtensionModuleOptions, source: OrbitOpenSource
             options.roomId,
             window.location.href,
             redirect,
-            source === "resume"
+            source === "resume",
+            fragment
         );
     } catch (error) {
         console.error("Refusing insecure Admin URL:", error);
@@ -501,10 +523,13 @@ export function canOpenOrbit(): boolean {
     );
 }
 
-/** Opens Orbit on one of its pages (an /admin path), switching to it if Orbit is already open. */
-export function openOrbitPage(path: string) {
+/**
+ * Opens Orbit on one of its pages (an /admin path), switching to it if Orbit is already open. `fragment` reaches the
+ * page after a #, for what must not be written to server logs.
+ */
+export function openOrbitPage(path: string, fragment?: string) {
     if (!extensionOptions) return;
-    openAdminModal(extensionOptions, "link", path);
+    openAdminModal(extensionOptions, "link", path, fragment);
 }
 
 /**
@@ -577,6 +602,7 @@ function closeAdminModal() {
  */
 function onOrbitClosed() {
     clearResumeReadyWait();
+    invitationHandedOver();
     bridge?.onClosed();
     dropHistoryEntry();
     const target = launcher;
@@ -744,9 +770,35 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
     // room join and reconnect, so opening here would bring Orbit back each time.
     adminDashboardActivatedStore.set(true);
     releaseOrbitButton();
-    if (options.reconnecting) {
+    if (options.reconnecting && !pendingEmailInvite()) {
         resumeOrbit(options).catch((error) => console.error("Could not reopen Orbit after the reconnect", error));
+    } else {
+        // Also after a reconnect: the connection can drop while the invitation waits for the room to show
+        openEmailInvitation(options).catch((error) => console.error("Could not open the email invitation", error));
     }
+}
+
+/** The player came in from an invitation email and is signed in: Orbit opens on it once the room is shown. */
+async function openEmailInvitation(options: ExtensionModuleOptions): Promise<void> {
+    const invite = pendingEmailInvite();
+    if (!invite) return;
+    await whenRoomIsShown();
+    if (extensionOptions !== options || !canOpenOrbit()) return;
+    // Both of the module's init timers reach this
+    if (handingOver?.token === invite.token && handingOver.at === invite.at) return;
+    if (emailInviteWasOpened(invite)) {
+        // In another tab, while this one waited: what is left is Orbit as it was before a reconnect
+        if (options.reconnecting) await resumeOrbit(options);
+        return;
+    }
+    openOrbitPage("/admin/invitations/email", `t=${invite.token}`);
+    if (adminModalOpen) handingOver = invite;
+}
+
+/** Orbit looked the invitation up, or the player closed it: the link in the email opens it again. */
+function invitationHandedOver() {
+    if (handingOver) forgetEmailInvite(handingOver);
+    handingOver = null;
 }
 
 const adminExtensionModule: ExtensionModule = {
@@ -801,6 +853,7 @@ const adminExtensionModule: ExtensionModule = {
         stopWaitingToResume = null;
         clearResumeReadyWait();
         cancelPendingTimers();
+        handingOver = null;
         if (unsubscribeUserConnected) {
             unsubscribeUserConnected();
             unsubscribeUserConnected = null;

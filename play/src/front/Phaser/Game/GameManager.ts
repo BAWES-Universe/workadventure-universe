@@ -3,6 +3,7 @@ import { get } from "svelte/store";
 import * as Sentry from "@sentry/svelte";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import { goToOptionalSignIn } from "../../Connection/OptionalSignIn";
 import type { Room } from "../../Connection/Room";
 import { showHelpCameraSettings } from "../../Stores/HelpSettingsStore";
 import {
@@ -82,6 +83,10 @@ export class GameManager {
             window.location.replace(result.toString());
             // window.location.replace is not immediate and Javascript keeps running after.
             // so we need to redirect to an empty Phaser scene, waiting for the redirection to take place
+            return EmptySceneName;
+        }
+        if (result.nextScene === "optionalSignIn") {
+            goToOptionalSignIn(result.signIn);
             return EmptySceneName;
         }
         if (result.nextScene === "errorScene") {

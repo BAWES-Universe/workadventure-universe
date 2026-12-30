@@ -14,6 +14,7 @@ import { startStoreFreezeWatchdog } from "./front/Utils/StoreFreezeWatchdog";
 import { browserWatchdogStorage } from "./front/Connection/ReconnectWatchdog";
 import { startInstallApp } from "./front/Install/InstallWiring";
 import { startTitleBar } from "./front/TitleBar/WindowControlsOverlay";
+import { captureEmailInvite } from "./front/Url/emailInvite";
 
 // Initialize E2E hooks
 declare global {
@@ -22,6 +23,9 @@ declare global {
     }
 }
 window.e2eHooks = e2eHooks;
+
+// Before error reporting starts or anything reads the address: an emailed invitation's token leaves it at once
+captureEmailInvite();
 
 if (isTouchScreen(window)) {
     // Keeps the app pinned to the screen and unzoomed on iPhones and iPads (the keyboard, a pinch on the interface).
