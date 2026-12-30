@@ -8,6 +8,7 @@ import Mustache from "mustache";
 import type { Application } from "express";
 import { errors as openIdErrors } from "openid-client";
 import Debug from "debug";
+import { reportFailure } from "@workadventure/shared-utils";
 import type { AuthTokenData } from "../services/JWTTokenManager";
 import { jwtTokenManager } from "../services/JWTTokenManager";
 import { openIDClient } from "../services/OpenIDClient";
@@ -289,6 +290,12 @@ export class AuthenticateController extends BaseHttpController {
                         return { authToken, accessToken: refreshed.access_token, checked };
                     } catch (refreshErr) {
                         console.warn("OIDC silent refresh failed, forcing re-login", refreshErr);
+                        if ((refreshErr as { error?: unknown }).error !== "invalid_grant")
+                            reportFailure(
+                                "play/pusher/controllers/AuthenticateController",
+                                "OIDC silent refresh failed, forcing re-login",
+                                refreshErr
+                            );
                         return null;
                     }
                 };
@@ -449,6 +456,11 @@ export class AuthenticateController extends BaseHttpController {
             } catch (err) {
                 //if no access on openid provider, return error
                 console.error("An error occurred while connecting to OpenID Provider => ", err);
+                reportFailure(
+                    "play/pusher/controllers/AuthenticateController",
+                    "An error occurred while connecting to OpenID Provider =>",
+                    err
+                );
                 res.status(500);
                 res.send("An error occurred while connecting to OpenID Provider");
                 return;

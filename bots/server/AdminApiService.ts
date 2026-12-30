@@ -4,7 +4,6 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
-import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
 import { reasonOf } from './redactAxiosErrors';
@@ -2866,99 +2865,7 @@ export class AdminApiService {
     private voiceHeaders(): { Authorization: string } {
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!this.isConfigured() || !botServiceToken) throw new Error('Orbit is not set up for voice');
-        // Plain http only on a network that is private (the names and ranges listed at canSendSessionTo), in production too
-        if (!canSendSessionTo(new URL(this.adminApiUrl.toString()), 'development')) throw new Error('Orbit is not set up for voice: use https for a public address');
         return { Authorization: `Bearer ${botServiceToken}` };
-    }
-
-    /**
-     * Uses the one-time ticket of a turn spoken on a linked device (POST /api/devices/turns/redeem): whose turn it is, for which
-     * Brick. Null when the ticket is no good; throws when Orbit can't be asked.
-     */
-    async redeemDeviceTurn(ticket: string, timeoutMs: number): Promise<RedeemedTurn | null> {
-        try {
-            const response: AxiosResponse<RedeemedTurn> = await axios.post(
-                resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/redeem'),
-                { ticket },
-                { headers: this.voiceHeaders(), timeout: timeoutMs }
-            );
-            return response.data;
-        } catch (error) {
-            if (axios.isAxiosError(error) && error.response?.status === 404) return null;
-            // The ticket is in the request: only the status is passed on
-            throw new Error(`Orbit could not take a device turn (${(axios.isAxiosError(error) && error.response?.status) || 'no answer'})`);
-        }
-    }
-
-    /** Whether a device turn may still be worked on (POST /api/devices/turns/live). Null when Orbit can't be asked. */
-    async deviceTurnLive(turnId: string, timeoutMs: number): Promise<boolean | null> {
-        try {
-            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/live'), { turnId }, { headers: this.voiceHeaders(), timeout: timeoutMs });
-            // Anything but Orbit's own yes or no (a proxy's page, say) is no answer, and it is asked again
-            const live = (response.data as { live?: unknown } | null)?.live;
-            return typeof live === 'boolean' ? live : null;
-        } catch {
-            return null;
-        }
-    }
-
-    /**
-     * The one time a device turn's answer may be made into sound: the claim's name, or null when it may not be made. An answer
-     * that never came, or says neither yes nor no, is asked once more under the same name; still none, the claim is taken back, so that Orbit counts nothing
-     * for sound that is not made. The take-back is not waited for: the caption is waiting on this.
-     */
-    async claimDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<string | null> {
-        const claim = randomUUID();
-        let unanswered = false;
-        for (let attempt = 1; attempt <= 2; attempt++) {
-            try {
-                const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/speak'), { turnId, claim, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
-                const speak = (response.data as { speak?: unknown } | null)?.speak;
-                if (speak === true) return claim;
-                if (speak === false) break;
-                // Neither yes nor no (a proxy's page, an empty object): Orbit may hold the claim, as when nothing came back
-                unanswered = true;
-            } catch {
-                unanswered = true;
-            }
-        }
-        if (unanswered) void this.recordDeviceSpeech(turnId, claim, 0, payer, timeoutMs).catch(() => console.warn('[AdminApiService] could not take a speech claim back yet'));
-        return null;
-    }
-
-    /** When a count Orbit did not take is sent again, all before Orbit counts an open claim itself. */
-    deviceSpeechLaterMs: number[] = [30_000, 2 * 60_000, 5 * 60_000];
-
-    /**
-     * What a device turn's sound took, into Orbit's books. Safe to send again: Orbit counts a turn once. Only Orbit's own yes
-     * ends the tries: three now, then a few later. A claim it is never told about it counts itself, as the longest the sound
-     * may have been.
-     */
-    async recordDeviceSpeech(turnId: string, claim: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<void> {
-        const body = { turnId, claim, seconds, payer };
-        for (let attempt = 1; ; attempt++) {
-            try {
-                await this.sendDeviceSpeech(body, timeoutMs);
-                return;
-            } catch (error) {
-                if (attempt < 3) continue;
-                this.sendDeviceSpeechLater(body, timeoutMs, 0);
-                throw new Error(`Orbit did not take a spoken answer's count (${(axios.isAxiosError(error) && error.response?.status) || 'no answer'})`);
-            }
-        }
-    }
-
-    private async sendDeviceSpeech(body: Record<string, unknown>, timeoutMs: number): Promise<void> {
-        const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/spoken'), body, { headers: this.voiceHeaders(), timeout: timeoutMs });
-        if ((response.data as { recorded?: unknown } | null)?.recorded !== true) throw new Error('not recorded');
-    }
-
-    private sendDeviceSpeechLater(body: Record<string, unknown>, timeoutMs: number, step: number): void {
-        const wait = this.deviceSpeechLaterMs[step];
-        if (wait === undefined) return;
-        setTimeout(() => {
-            this.sendDeviceSpeech(body, timeoutMs).catch(() => this.sendDeviceSpeechLater(body, timeoutMs, step + 1));
-        }, wait).unref?.();
     }
 
     /** What a voice bot speaks with now. Null when Orbit does not know the bot. */
@@ -3638,14 +3545,15 @@ export class AdminApiService {
             const status = axios.isAxiosError(error) ? error.response?.status : undefined;
             const data = axios.isAxiosError(error) ? error.response?.data : undefined;
             if (status && status < 500 && data && typeof data.error === 'string') {
-                throw new ArtifactCallError(data.error, status, typeof data.message === 'string' ? data.message : data.error);
+                // A request that timed out (408) may still have been kept, whatever its body says
+                throw new ArtifactCallError(data.error, status, typeof data.message === 'string' ? data.message : data.error, status === 408);
             }
             if (status === 503 && data?.error === 'storage_not_configured') {
                 throw new ArtifactCallError('storage_not_configured', 503, 'Artifact storage is not set up.');
             }
             // Only where it broke: the request holds the person's file
             Sentry.captureException(new Error(`Artifact call ${path} failed (${status ?? 'no answer'})`), { tags: { area: 'bot-artifacts' } });
-            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.', !status || status >= 500);
+            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.', !status || status === 408 || status >= 500);
         }
     }
 
@@ -3817,6 +3725,9 @@ export class AdminApiService {
         };
         latency?: number;
         error?: boolean;
+        /** Why a failed call failed, one fixed word, and the model it was asked of. */
+        errorReason?: string;
+        model?: string;
         timestamp?: string;
         /** Where the reply was given: direct messages or nearby chat (Orbit #491). */
         channel?: "dm" | "nearby" | "task";
@@ -3858,6 +3769,8 @@ export class AdminApiService {
                 ...(usage.price ?? {}),
                 latency: usage.latency ?? null,
                 error: usage.error || false,
+                // Given only when a call failed: the whole reply, or its last follow-up
+                ...(usage.errorReason ? { errorReason: usage.errorReason, ...(usage.model ? { model: usage.model } : {}) } : {}),
                 timestamp: usage.timestamp || new Date().toISOString(),
                 ...(usage.channel ? { channel: usage.channel } : {}),
                 ...(usage.runId ? { runId: usage.runId } : {}),

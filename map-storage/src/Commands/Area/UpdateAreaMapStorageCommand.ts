@@ -2,6 +2,7 @@ import type { AreaData, AtLeast, GameMap } from "@workadventure/map-editor";
 import { AreaDataProperty, UpdateAreaCommand } from "@workadventure/map-editor";
 import * as jsonpatch from "fast-json-patch";
 import pLimit from "p-limit";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import type { HookManager } from "../../Modules/HookManager";
 
 const limit = pLimit(10);
@@ -81,6 +82,11 @@ export class UpdateAreaMapStorageCommand extends UpdateAreaCommand {
             await Promise.all(promises);
         } catch (error) {
             console.error(`[${new Date().toISOString()}] Failed to execute all request on resourceUrl`, error);
+            reportFailure(
+                "map-storage/Commands/Area/UpdateAreaMapStorageCommand",
+                "Failed to execute all request on resourceUrl",
+                error
+            );
         }
 
         return await super.execute();

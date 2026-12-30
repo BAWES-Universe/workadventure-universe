@@ -51,6 +51,13 @@ export interface OpenedArtifact {
         version: number;
         openScope: string;
         changeScope: string;
+        /**
+         * Whether the page its link opens names the owner beside the Brick: null until its owner is offered the choice (no
+         * name shows), missing from an older Orbit.
+         */
+        nameOnLink?: boolean | null;
+        /** Told to its owner: the name the link would show, or null when none may be shown. Missing from an older Orbit. */
+        linkName?: string | null;
         /** The kind of chat it was made in; a copy has none. */
         chatKind: string | null;
         expiresAt: string | null;
@@ -201,10 +208,10 @@ export function restoreArtifactVersion(
 export type ArtifactOpenScope = "me" | "chat" | "link" | "public";
 export type ArtifactChangeScope = "owner" | "openers";
 
-/** The owner says who can open it and who can ask for changes; the answer is the artifact as it now is. */
+/** The owner says who can open it, who can ask for changes, or whether the link names them; the answer is the artifact as it now is. */
 export async function shareArtifact(
     id: string,
-    sharing: { openScope?: ArtifactOpenScope; changeScope?: ArtifactChangeScope },
+    sharing: { openScope?: ArtifactOpenScope; changeScope?: ArtifactChangeScope; nameOnLink?: boolean },
     chat: ArtifactChat | undefined
 ): Promise<OpenedArtifact["artifact"]> {
     return (

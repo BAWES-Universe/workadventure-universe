@@ -5,6 +5,7 @@ import type { RoomDescription, RoomsList } from "@workadventure/messages";
 import { z } from "zod";
 import axios from "axios";
 import Debug from "debug";
+import { reportFailure } from "@workadventure/shared-utils";
 import { apiClientRepository } from "../services/ApiClientRepository";
 import { socketManager } from "../services/SocketManager";
 import { adminToken } from "../middlewares/AdminToken";
@@ -552,6 +553,10 @@ export class AdminController extends BaseHttpController {
     private chatAccountFailed(res: Response, action: string, error: unknown): void {
         const message = error instanceof Error ? error.message : "Unknown failure";
         console.error(`A chat account request (${action}) failed:`, message);
+        // Not theirs is a normal refusal
+        if (!(error instanceof NotTheirChatAccount)) {
+            reportFailure("play/pusher/controllers/AdminController", "A chat account request failed", error);
+        }
         res.status(error instanceof NotTheirChatAccount ? 409 : 502).json({ error: message });
     }
 
@@ -696,6 +701,11 @@ export class AdminController extends BaseHttpController {
                 });
             } catch (err) {
                 console.error("dispatchExternalModuleEvent => error: " + err, { cause: err });
+                reportFailure(
+                    "play/pusher/controllers/AdminController",
+                    "dispatchExternalModuleEvent => error: …",
+                    err
+                );
                 res.status(500).send({ cause: err });
                 return;
             }

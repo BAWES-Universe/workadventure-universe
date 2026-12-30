@@ -20,6 +20,8 @@ export interface WorkerLinkOptions {
     onUp?(): void;
     /** The socket closed or never opened. Everything the worker held for this bot is gone. */
     onDown?(): void;
+    /** A connection that was up dropped, and this server did not close it itself. */
+    onLost?(): void;
 }
 
 const MIN_BACKOFF_MS = 1000;
@@ -83,6 +85,7 @@ export class WorkerLink implements VoiceLink {
             this.up = false;
             this.ws = null;
             if (wasUp) this.options.onDown?.();
+            if (wasUp && !this.closed) this.options.onLost?.();
             if (this.closed) return;
             this.retryTimer = setTimeout(() => this.start(), this.backoff);
             this.retryTimer.unref?.();

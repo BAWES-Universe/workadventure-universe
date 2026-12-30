@@ -82,7 +82,7 @@
         if (!barRef || !bubbleRef || !messageRef) return;
         const row = messageRef.getBoundingClientRect();
         const bubble = bubbleRef.getBoundingClientRect();
-        const room = mine ? bubble.left - row.left : row.right - bubble.right;
+        const room = isMyMessage ? bubble.left - row.left : row.right - bubble.right;
         // The width of the bar with neither Forward's arrow nor "More" in it, whichever of them are showing now, so the answer does not change with what is shown
         const arrow = barRef.querySelector<HTMLElement>('[data-testid="forwardMessageButton"]');
         const more = barRef.querySelector<HTMLElement>('[data-testid="messageMoreButton"]');
@@ -123,9 +123,6 @@
         isModified,
         reactions,
     } = message;
-
-    /** Drawn on the person's own side: what they sent, and what they said on their device. */
-    const mine = isMyMessage || message.fromDevice === true;
 
     // File cards say who sent the file.
     setContext<MessageSenderInfo>(MESSAGE_SENDER_CONTEXT, {
@@ -307,7 +304,7 @@
 <div
     id="message"
     tabindex="-1"
-    class={`${mine && "self-end flex-row-reverse relative"} ${
+    class={`${isMyMessage && "self-end flex-row-reverse relative"} ${
         messageFromSystem && "justify-center"
     } select-text block-user-action messageContainer items-center`}
     class:menu-open={menuOpen}
@@ -327,15 +324,12 @@
         style={replyDepth === 0 ? "max-width: calc( 100% - 50px );" : "padding-left: 0"}
         class="message-grid container-grid justify-start overflow-visible relative {replyDepth === 0
             ? 'max-w-[calc(100% - 100px)]'
-            : ''} {mine ? 'justify-end grid-container-inverted pe-4' : 'justify-start ps-3'}"
+            : ''} {isMyMessage ? 'justify-end grid-container-inverted pe-4' : 'justify-start ps-3'}"
     >
         {#if showLabel}
-            <div class="messageHeader" class:mine data-testid="messageLabel">
-                {#if !mine}
+            <div class="messageHeader" class:mine={isMyMessage} data-testid="messageLabel">
+                {#if !isMyMessage}
                     <span class="messageHeader-name">{sender?.username ?? ""}</span>
-                {/if}
-                {#if message.fromDevice}
-                    <span class="messageHeader-device" data-testid="fromDeviceMark">{$LL.chat.fromDevice()}</span>
                 {/if}
                 <time class="messageHeader-time" datetime={date?.toISOString()} title={fullDate}>{shownTime}</time>
                 {#if message.spoken}
@@ -352,7 +346,7 @@
             </div>
         {/if}
 
-        {#if (!mine || isQuotedMessage) && sender !== undefined && replyDepth === 0}
+        {#if (!isMyMessage || isQuotedMessage) && sender !== undefined && replyDepth === 0}
             <!-- Not "avatar": that design-system class paints a grey 40px square behind the round woka. -->
             <!-- Once per run: later messages keep its width so they line up. -->
             <div class="sender-avatar" class:run-continued={!runStart}>
@@ -383,9 +377,9 @@
             aria-busy={$sending}
             class:steps-line={isSteps}
             class="message rounded-md
-                    {$isDeleted && !mine && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
-                    {$isDeleted && mine && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
-                    {!mine &&
+                    {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
+                    {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
+                    {!isMyMessage &&
             !messageFromSystem &&
             !$isDeleted &&
             !isSteps &&
@@ -395,7 +389,7 @@
             replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
-                    {mine &&
+                    {isMyMessage &&
             !messageFromSystem &&
             !$isDeleted &&
             !artifactCard &&
@@ -430,7 +424,7 @@
                 <MessageEdition message={$selectedChatMessageToEdit} />
             {:else}
                 {#if replyDepth > 0}
-                    <div class="px-2 pt-1 text-xxs font-bold">{mine ? "You" : sender?.username}</div>
+                    <div class="px-2 pt-1 text-xxs font-bold">{isMyMessage ? "You" : sender?.username}</div>
                 {/if}
                 {#if quotedMessage && replyDepth === 0}
                     <QuotedMessage
@@ -472,7 +466,7 @@
                         {#if !repeatsACard}
                             <LinkPreview
                                 body={previewBody}
-                                {mine}
+                                mine={isMyMessage}
                                 alone={false}
                                 brick={message.brickDirect === true}
                                 senderUuid={sender?.uuid}
@@ -496,7 +490,7 @@
                         {/if}
                         <LinkPreview
                             body={previewBody}
-                            {mine}
+                            mine={isMyMessage}
                             alone={shownBody === ""}
                             bare={bareRoomCard}
                             brick={message.brickDirect === true}
@@ -596,7 +590,7 @@
                     </p>
                 {/if}
                 {#if $reactionsWithUsers.length > 0}
-                    <MessageReactions classes={mine ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
+                    <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
                 {#if $isModified && !isSteps && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
@@ -606,7 +600,12 @@
             {/if}
         </div>
         {#if actionable && !menuOpen}
-            <div bind:this={barRef} class="options {barPlacement}" class:mine data-testid="messageHoverBar">
+            <div
+                bind:this={barRef}
+                class="options {barPlacement}"
+                class:mine={isMyMessage}
+                data-testid="messageHoverBar"
+            >
                 <MessageOptions {message} {messageRef} {forwardInBar} bind:open={barOpen} />
             </div>
         {/if}
@@ -801,14 +800,6 @@
         overflow: hidden;
         text-overflow: ellipsis;
         min-width: 0;
-    }
-
-    .messageHeader-device {
-        font-size: 11px;
-        color: rgb(255 255 255 / 0.7);
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
     }
 
     /* A long name gives way: the time always shows. */

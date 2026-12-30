@@ -5,6 +5,7 @@ import { WAMVersionHash } from "@workadventure/map-editor/src/WAMVersionHash";
 import pLimit from "p-limit";
 import * as Sentry from "@sentry/node";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
+import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { FileNotFoundError } from "../Upload/FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "../Upload/FileSystemInterface";
 import { isWriteConflict } from "../Upload/WriteConflict";
@@ -397,7 +398,10 @@ export class MapListService {
                 .then(() => {
                     if (this.repairs.size) this.retryRepairsLater();
                 })
-                .catch((error) => console.error(error));
+                .catch((error) => {
+                    console.error(error);
+                    reportFailure("map-storage/Services/MapListService", "Could not retry map list repairs", error);
+                });
         }, MapListService.REPAIR_RETRY_MS);
         this.retryTimer.unref?.();
     }
@@ -631,7 +635,14 @@ export class MapListService {
                 if (this.draining) return;
                 this.queueRemovalRepairs(domain, keys)
                     .then(() => this.readCacheFile(domain))
-                    .catch((error) => console.error("Could not look at map list entries again", keys, error));
+                    .catch((error) => {
+                        console.error("Could not look at map list entries again", keys, error);
+                        reportFailure(
+                            "map-storage/Services/MapListService",
+                            "Could not look at map list entries again",
+                            error
+                        );
+                    });
             }, wait).unref?.();
         }
     }

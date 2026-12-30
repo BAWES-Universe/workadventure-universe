@@ -2,6 +2,7 @@ import { Status } from "@grpc/grpc-js/build/src/constants";
 import axios, { isAxiosError } from "axios";
 import { setupCache } from "axios-cache-interceptor";
 import { z } from "zod";
+import { reportFailure } from "@workadventure/shared-utils";
 import { ADMIN_API_URL } from "../../pusher/enums/EnvironmentVariable";
 import { GuardError } from "../types/GuardError";
 import type { AuthenticatorInterface } from "./AuthenticatorInterface";
@@ -91,6 +92,7 @@ const authenticator: AuthenticatorInterface = async (apiKey, room) => {
             throw new GuardError(Status.UNAUTHENTICATED, String(error.response.data));
         } else {
             console.error(error);
+            reportFailure("play/room-api/authentication/AdminAuthenticator", "in authenticator", error);
             throw new GuardError(Status.INTERNAL, "Internal error! Please contact us!");
         }
     }

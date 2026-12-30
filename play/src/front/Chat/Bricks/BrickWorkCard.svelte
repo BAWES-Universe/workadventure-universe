@@ -29,11 +29,19 @@
     $: open = !!job && isOpenBrickJob(job);
     $: helper = job ? ($myBricksStore ?? []).find((brick) => brick.id === job?.toId) : undefined;
     $: name = job ? helper?.name ?? job.toName : "";
-    // A time that has passed says nothing any more: they are back
-    $: usedUp =
-        job?.usedUp && !(job.usedUp.resumesAt && Date.parse(job.usedUp.resumesAt) <= Date.now())
-            ? job.usedUp
-            : undefined;
+    // A time that has passed says nothing any more: they are back. An ended job is not read again, so the card waits
+    // for that time itself
+    let back = false;
+    let backTimer: ReturnType<typeof setTimeout> | undefined;
+    function waitUntilBack(resumesAt: string | null | undefined) {
+        clearTimeout(backTimer);
+        const left = resumesAt ? Date.parse(resumesAt) - Date.now() : undefined;
+        back = left !== undefined && left <= 0;
+        if (left !== undefined && left > 0) backTimer = setTimeout(() => (back = true), left);
+    }
+    $: waitUntilBack(job?.usedUp?.resumesAt);
+    onDestroy(() => clearTimeout(backTimer));
+    $: usedUp = back ? undefined : job?.usedUp;
     $: usedUpText = usedUp
         ? [
               usedUp.resumesAt

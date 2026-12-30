@@ -1,5 +1,6 @@
 import type { FriendPresence, FriendSession, FriendsUpdateMessage } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
+import { reportFailure } from "@workadventure/shared-utils";
 import type { SocketData } from "../models/Websocket/SocketData";
 import type { FriendPlace } from "./FriendsService";
 import { FRIEND_PLACES_MAX_URIS } from "./FriendsService";
@@ -458,6 +459,11 @@ export class FriendsPresence<S extends FriendsSocket> {
                 this.pendingPushes.delete(userUuid);
                 this.push(userUuid).catch((e) => {
                     console.error("FriendsPresence => error while pushing a presence", e);
+                    reportFailure(
+                        "play/pusher/services/FriendsPresence",
+                        "FriendsPresence => error while pushing a presence",
+                        e
+                    );
                 });
             }, this.coalesceMs)
         );
@@ -493,6 +499,11 @@ export class FriendsPresence<S extends FriendsSocket> {
                 });
             } catch (e) {
                 console.warn("FriendsPresence => error while sending a presence", e);
+                reportFailure(
+                    "play/pusher/services/FriendsPresence",
+                    "FriendsPresence => error while sending a presence",
+                    e
+                );
             }
         }
     }
@@ -561,6 +572,7 @@ export class FriendsPresence<S extends FriendsSocket> {
             }
         } catch (e) {
             console.warn("FriendsPresence => could not look up room names", e);
+            reportFailure("play/pusher/services/FriendsPresence", "FriendsPresence => could not look up room names", e);
             // Keep any older names and do not ask again for a while.
             const expiresAt = this.now() + this.placesFailureTtlMs;
             for (const uri of chunk) {
