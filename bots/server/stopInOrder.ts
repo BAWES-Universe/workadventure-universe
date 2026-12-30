@@ -10,21 +10,24 @@ export interface ToStop {
     router?: { settle(graceMs: number): Promise<boolean> };
     bridge?: { stop(graceMs: number): Promise<boolean> };
     purges?: { stop(graceMs: number): unknown };
+    website?: { stop(graceMs: number): unknown };
     api?: Pick<BotAPI, 'stop'>;
     bots: Pick<BotManager, 'saveMemoryBeforeStopping' | 'shutdown'>;
 }
 
 /** Stops them in order. All of it together stays under the container's stop time (docker-compose.bots.yaml). */
-export async function stopInOrder({ router, bridge, purges, api, bots }: ToStop): Promise<void> {
+export async function stopInOrder({ router, bridge, purges, website, api, bots }: ToStop): Promise<void> {
     // Direct messages already taken in get their answer first; new ones go back to Synapse for the next bot server.
     // Waiting messages a drain took but hasn't started on go back in line (before the shared store closes), and the
     // ones being answered get the same time. Kept under the container's stop grace, so nothing is killed mid-way.
     // The Brick's chats being cleared wait in the same breath, never after it: no new Brick is started, and the one under way is asked for
-    // again by the next bot server if it does not finish. All three share the one grace, which stays under the container's stop time.
+    // again by the next bot server if it does not finish. All share the one grace, which stays under the container's stop time.
     const waited = await noLongerThan(DM_SHUTDOWN_GRACE_MS + 1000, 'direct messages', Promise.all([
         router ? router.settle(DM_SHUTDOWN_GRACE_MS) : true,
         bridge ? bridge.stop(DM_SHUTDOWN_GRACE_MS) : true,
         purges?.stop(DM_SHUTDOWN_GRACE_MS),
+        // A website reply cut off here is still closed and counted: what was written down before the model was called is sent by the next one
+        website?.stop(DM_SHUTDOWN_GRACE_MS),
         // What is waiting now goes in the same time, so only the last lines are left for shutdown() below
         bots.saveMemoryBeforeStopping(),
     ]));

@@ -42,6 +42,9 @@ export interface BrickPageWay extends BrickDeleteAsk {
     openApps?: (search: string) => void;
     /** Opens this Brick's own Apps screen: the apps it can use, and what it may do with each. Without it the row is not shown. */
     openBrickApps?: () => void;
+    /** Opens its Website screen and its Visitors' chats (item 73); without them the two rows are not shown. */
+    openWebsite?: () => void;
+    openVisitors?: () => void;
     /** Opens "Everything Brick did", the page of every run this Brick made by itself (game #2002). */
     openDid?: () => void;
 }
@@ -72,7 +75,7 @@ export interface BotData {
         minTimeBetweenConversations?: number; // For social bots
         showToolCalls?: boolean; // "Show app use": which app the bot used, in chat; on when missing, off only when its owner turned it off
         vision?: VisionPick | null; // Where its images go (the Vision row); nothing = the owner picked nothing
-        // How much it says: "match" follows how much you read, "short", "full" reasons and steps. Nothing (or "any", saved before) = as long as a chat message, as before the setting
+        // How much it says: "match" follows how much you read, "short", "full" reasons and steps. Nothing (or "any", saved before) counts as "match"
         answerLength?: "match" | "short" | "full" | "any";
         [key: string]: unknown;
     };

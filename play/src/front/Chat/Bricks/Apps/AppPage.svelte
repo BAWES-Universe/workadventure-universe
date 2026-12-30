@@ -305,6 +305,9 @@
               }`
             : of.source === "link"
             ? text.addedByYouCard()
+            : // Universe's key: there was never a sign-in of theirs
+            of.source === "universe"
+            ? text.nothingToConnect()
             : text.signedInAsYou();
         return [who, of.connectedAt ? text.since({ day: dayOf(of.connectedAt, $locale) }) : ""]
             .filter(Boolean)

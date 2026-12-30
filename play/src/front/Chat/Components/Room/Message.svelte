@@ -16,17 +16,15 @@
     import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
-    import FriendCard from "../../Bricks/Friends/FriendCard.svelte";
-    import { friendNote } from "../../Bricks/Friends/FriendNote";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
+    import BotReviewCard from "../../Bots/BotReviewCard.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
     import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
-    import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
-    import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
+    import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -77,7 +75,6 @@
      */
     let forwardInBar = true;
     const actions = availableActions(message);
-    const friend = replyDepth === 0 ? friendNote(message) : undefined;
     /** One bar button and the gap before it. */
     const BAR_BUTTON_WIDTH = 31;
 
@@ -176,6 +173,9 @@
     // A bot's steps line (#1545) is drawn without a bubble and takes no replies or reactions
     const steps = message.steps ?? readable(undefined);
     $: isSteps = $steps !== undefined && replyDepth === 0 && !isQuotedMessage;
+    // A long file review's card is drawn the same way: its own box, no bubble, no replies or reactions
+    const review = message.review ?? readable(undefined);
+    $: isReview = $review !== undefined && replyDepth === 0 && !isQuotedMessage;
     // The card of a change to how much a Brick says is its own surface: no bubble around it, no replies or reactions
     const answers = message.answers ?? readable(undefined);
     $: isAnswers = $answers !== undefined && replyDepth === 0 && !isQuotedMessage;
@@ -194,8 +194,8 @@
         !plain &&
         !unsent &&
         !isSteps &&
+        !isReview &&
         !isAnswers &&
-        !$friend &&
         replyDepth === 0 &&
         !isQuotedMessage &&
         !$isDeleted &&
@@ -274,26 +274,6 @@
             : value
     );
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
-
-    // A room link that is the whole message is its card, with no bubble behind it, as an artifact is. Under a quote or a
-    // "forwarded" line, and while its words are edited or did not go out, it stays in the bubble those need.
-    $: bareRoomCard =
-        hasLinkCard &&
-        shownBody === "" &&
-        !artifactCard &&
-        !cardsDrawn &&
-        roomLinkOfChat(previewedLinkOf(previewBody ?? "") ?? "") !== undefined &&
-        !message.roomLink &&
-        !message.voiceReply &&
-        !message.brickWork &&
-        !quotedMessage &&
-        !$content?.forwarded &&
-        !$isDeleted &&
-        !deleting &&
-        !deleteFailed &&
-        !notSent &&
-        !showNotSentLine &&
-        $selectedChatMessageToEdit?.id !== id;
 
     const reactionsWithUsers = derived(
         [reactions, ...Array.from(reactions.values()).map((reaction) => reaction.users)],
@@ -380,6 +360,7 @@
             class:sending={$sending}
             aria-busy={$sending}
             class:steps-line={isSteps}
+            class:review-card={isReview}
             class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
@@ -387,20 +368,13 @@
             !messageFromSystem &&
             !$isDeleted &&
             !isSteps &&
+            !isReview &&
             !isAnswers &&
-            !$friend &&
             !artifactCard &&
-            !bareRoomCard &&
             replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
-                    {isMyMessage &&
-            !messageFromSystem &&
-            !$isDeleted &&
-            !artifactCard &&
-            !bareRoomCard &&
-            replyDepth === 0 &&
-            !notSent
+                    {isMyMessage && !messageFromSystem && !$isDeleted && !artifactCard && replyDepth === 0 && !notSent
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
@@ -440,13 +414,13 @@
 
                 {#if isSteps}
                     <BotStepsLine {steps} />
+                {:else if isReview}
+                    <BotReviewCard {review} messageId={id} />
                 {:else if isAnswers}
                     <BotAnswersCard
                         {answers}
                         undo={message.undoAnswers && (() => message.undoAnswers?.() ?? Promise.resolve())}
                     />
-                {:else if $friend}
-                    <FriendCard note={$friend} sender={sender?.chatId} fallback={$content?.body ?? ""} />
                 {:else if !notSent}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
@@ -499,7 +473,6 @@
                             body={previewBody}
                             mine={isMyMessage}
                             alone={shownBody === ""}
-                            bare={bareRoomCard}
                             brick={message.brickDirect === true}
                             senderUuid={sender?.uuid}
                             cardedRoomUrl={message.roomLink?.url}
@@ -599,7 +572,7 @@
                 {#if $reactionsWithUsers.length > 0}
                     <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
-                {#if $isModified && !isSteps && !isAnswers}
+                {#if $isModified && !isSteps && !isReview && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
                         ({$LL.chat.messageEdited()})
                     </div>
@@ -825,6 +798,10 @@
         color: rgb(255 255 255 / 0.55);
     }
 
+    /* A review card brings its own box and width */
+    .message.review-card {
+        background: transparent;
+    }
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
         min-width: 0;

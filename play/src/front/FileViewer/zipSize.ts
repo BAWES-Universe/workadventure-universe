@@ -189,11 +189,16 @@ interface UnpackStream {
  * Unpacks every file inside a zip only to count the bytes that really come out, and stops the moment they pass
  * `limit`. The sizes in the zip's own list are written by whoever made the file, so a zip bomb can claim a few
  * bytes over gigabytes: this is the count that cannot be argued with. Nothing is kept. Throws when the zip holds
- * more than `limit`, or cannot be read.
+ * more than `limit`, or cannot be read. A caller that reads names its own way passes that way in, so two files that
+ * read as one name under it (only one is then kept) are refused too.
  */
-export async function assertUnpackedWithin(bytes: ArrayBuffer, limit: number): Promise<void> {
+export async function assertUnpackedWithin(
+    bytes: ArrayBuffer,
+    limit: number,
+    decodeFileName?: (name: unknown) => string
+): Promise<void> {
     const { default: JSZip } = await import("jszip");
-    const zip = await JSZip.loadAsync(bytes);
+    const zip = await JSZip.loadAsync(bytes, decodeFileName ? { decodeFileName } : undefined);
     if (!zipHeadersAgree(bytes)) throw new Error("The file cannot be read");
     // Every entry in the zip's list that holds data must have survived as a file here, or it is being hidden from the count.
     const listed = zipDataEntryCount(bytes);

@@ -225,8 +225,7 @@ export class MemoryStorage {
                     // Status and message only: the error also carries the request, and that is what the bot remembers
                     // (facts, recent messages). Error lines go to Sentry, private bots' too (#1166).
                     console.error(`[MemoryStorage] Failed to save memories for bot ${botId} after ${this.maxRetries} retries: ${describeSaveError(error)}`);
-                    // Don't throw - memory persistence shouldn't break bot functionality. A caller that owes a receipt is told
-                    return false;
+                    // Don't throw - memory persistence shouldn't break bot functionality
                 } else {
                     // Wait before retry (exponential backoff)
                     await new Promise(resolve => setTimeout(resolve, 1000 * retries));

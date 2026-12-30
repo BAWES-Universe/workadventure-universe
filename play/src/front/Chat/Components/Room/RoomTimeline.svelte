@@ -108,6 +108,7 @@
     } from "../../Bricks/BrickHello";
     import { connectFromCard } from "../../Bricks/Apps/ChatConnect";
     import { connectApp } from "../../Bricks/Apps/ConnectApp";
+    import { askListedKey } from "../../Bricks/Apps/ListedKey";
     import { openAppsPage } from "../../Bricks/Apps/OpenApps";
     import { signInInPopup } from "../../Bricks/Apps/Reconnect";
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
@@ -130,6 +131,7 @@
     } from "../../Bricks/GuestBrick";
     import { guestChatCarrying } from "../../Bricks/GuestBrickCarry";
     import { drawnGuestChats } from "../../Bricks/GuestBrickMessages";
+    import { retiredReviews } from "../../Bots/BotReview";
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
@@ -147,29 +149,14 @@
     } from "../../Bricks/ClosedBrickCards";
     import {
         loadMyBricksAfterPending,
-        reloadAfterTeamChange,
         myBricksByChatId,
         myBricksStore,
-        myTeamBricksStore,
-        sharedBricksByChatId,
-        formerBricksByChatId,
         withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
-    import { someoneElseIn } from "../../Bricks/Team/Team";
     import { openDirectChatRoom } from "../../Utils";
-    import BrickChatTabs from "../../Bricks/Team/BrickChatTabs.svelte";
-    import { teamPanel } from "../../Bricks/Team/TeamView";
-    import { teamPosts } from "../../Bricks/Team/TeamPosts";
-    import TeamPostCard from "../../Bricks/Team/TeamPostCard.svelte";
-    import { teamNotes } from "../../Bricks/Team/TeamNotes";
-    import { forThisChat } from "../../Bricks/Team/TeamCard";
-    import TeamNoteCard from "../../Bricks/Team/TeamNoteCard.svelte";
-    import TeamChatTitle from "../../Bricks/Team/TeamChatTitle.svelte";
-    import { openingTeamChat, openTeamChat, teamChatBricks } from "../../Bricks/Team/TeamChatStore";
-    import { openBrickChat } from "../../Bricks/BrickChat";
-    import { openBrickPage } from "../../Bricks/Templates/OpenBrick";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
+    import { composerWordsRequestStore } from "../../Stores/ComposerWordsRequestStore";
     import Message from "./Message.svelte";
     import { sentAt, withNotSent } from "./withNotSent";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
@@ -182,6 +169,7 @@
         stillPinnedToBottom,
     } from "./TimelinePin";
     import MessageInputBar from "./MessageInputBar.svelte";
+    import { composerWordsKey, keepWords } from "./KeptComposerWords";
     import DropPickedReply from "./DropPickedReply.svelte";
     import MessageSystem from "./MessageSystem.svelte";
     import CopiedPill from "./MessageActions/CopiedPill.svelte";
@@ -251,6 +239,15 @@
             room instanceof MatrixChatRoom
                 ? room.sendMessageConfirmed(words, pick)
                 : Promise.reject(new Error("no chat")),
+        pickFiles: () => messageInputBarRef?.openFilePicker(),
+        stopReview: (review, cardEventId) =>
+            room instanceof MatrixChatRoom
+                ? room.stopReview(review, cardEventId)
+                : Promise.reject(new Error("no chat")),
+        reviewedFile: (name, bytes, cardMessageId, sourceEventId) =>
+            room instanceof MatrixChatRoom
+                ? room.reviewedFile(name, bytes, cardMessageId, sourceEventId)
+                : Promise.resolve(undefined),
         holdPicture: (reference) =>
             room instanceof MatrixChatRoom
                 ? room.holdCardPicture(reference)
@@ -341,15 +338,24 @@
     let voiceWordsSubscription: { unsubscribe(): void } | undefined;
     $: {
         voiceWordsSubscription?.unsubscribe();
-        voiceWordsSubscription = proximityRoom?.voiceWordsForComposer.subscribe((words) =>
-            messageInputBarRef?.putText(words)
-        );
+        voiceWordsSubscription = proximityRoom?.voiceWordsForComposer.subscribe(wordsIntoBox);
     }
     onDestroy(() => voiceWordsSubscription?.unsubscribe());
     onDestroy(() => callBarInChatStore.set(false));
     function editVoiceDraft(turnId: string) {
         const words = proximityRoom?.editVoiceDraft(turnId);
-        if (words !== undefined) messageInputBarRef?.putText(words);
+        if (words !== undefined) wordsIntoBox(words);
+    }
+    // Into this chat's box, or kept for it while it has none: the words are already taken from where they were
+    function wordsIntoBox(words: string) {
+        if (messageInputBarRef) messageInputBarRef.putText(words).catch((error: unknown) => console.error(error));
+        else keepWords(composerWordsKey(room), words);
+    }
+    // Words asked for in this chat from outside it (an App to register with their Brick's help): into the box, unsent
+    $: if ($composerWordsRequestStore?.roomId === room.id && messageInputBarRef) {
+        const { words } = $composerWordsRequestStore;
+        composerWordsRequestStore.set(undefined);
+        messageInputBarRef.putText(words).catch((error: unknown) => console.error(error));
     }
     $: matrixRoom = room instanceof MatrixChatRoom ? room : undefined;
     // The Brick for guests (#1997): a chat this device keeps, drawn by the same timeline as every chat
@@ -446,6 +452,9 @@
         : messages;
     $: drawnStore = drawnGuestChats(allMessages, LL, () => gameManager.getPlayerName());
     $: drawnMessages = $drawnStore;
+    // The card that counted a long file review leaves the chat once its finished card is there
+    $: retiredStore = retiredReviews(drawnMessages);
+    $: retired = $retiredStore;
     $: timelineEntries = (
         shownSession
             ? (shownSession.entries as TimelineEntry<ChatMessage & { session?: ProximitySessionMarker }>[])
@@ -453,7 +462,13 @@
                   drawnMessages as (ChatMessage & { session?: ProximitySessionMarker })[],
                   $spaceJoinedAt
               )
-    ).filter((entry) => !entry.message.transcriptNotice && !entry.message.toolSignIn && !entry.message.githubAccess);
+    ).filter(
+        (entry) =>
+            !entry.message.transcriptNotice &&
+            !entry.message.toolSignIn &&
+            !entry.message.githubAccess &&
+            !retired.has(entry.message.id)
+    );
     function isNoticeEntry(entry: TimelineEntry<ChatMessage & { session?: ProximitySessionMarker }>): boolean {
         return (
             ((entry.role === "start" || entry.role === "resume") && entry.message.session !== undefined) ||
@@ -489,6 +504,10 @@
         drawnForStay = shownSession?.id;
         firstDrawDone = false;
         drawnFromId = undefined;
+    }
+    // A counting card that left was the oldest drawn: drawing starts at the one after it, not back at the top
+    $: if (drawnFromId !== undefined && retired.has(drawnFromId)) {
+        drawnFromId = drawnMessages[drawnMessages.findIndex((message) => message.id === drawnFromId) + 1]?.id;
     }
     $: entryIds = timelineEntries.map((entry) => entry.message.id);
     $: if (!firstDrawDone && entryIds.length > 0) {
@@ -701,50 +720,6 @@
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
     // while it is the newest message. All of it is the game's own words: nothing is sent until the person taps or writes.
     $: ownBrick = partner ? $myBricksByChatId.get(partner.id) : pendingRoom ? $pendingBrick : guestBrick;
-    // A shared Brick's own chat says that only the person can see it, unless somebody else was brought into it; one they
-    // are no longer in says that it is over
-    $: someoneElse = someoneElseIn($members, [myChatID, partner?.id]);
-    $: teamNote =
-        partner &&
-        !$someoneElse &&
-        ($sharedBricksByChatId.has(partner.id) || (ownBrick && $myTeamBricksStore.ownShared.has(ownBrick.id)))
-            ? $LL.chat.brick.team.onlyYouSee()
-            : undefined;
-    // A shared Brick's two chats (step 2): the person's own with it, and the team chat everyone in it reads
-    $: teamBrick = matrixRoom ? $teamChatBricks.get(matrixRoom.id) : undefined;
-    $: sharedChatBrickId =
-        partner &&
-        partnerBotId &&
-        ($sharedBricksByChatId.has(partner.id) || $myTeamBricksStore.ownShared.has(partnerBotId))
-            ? partnerBotId
-            : undefined;
-    function showOwnChat() {
-        if (teamBrick) openBrickChat(teamBrick.id).catch((error) => console.error(error));
-    }
-    $: teamId = teamBrick?.id ?? sharedChatBrickId;
-    // All the cards share one live view. Their content and revision come from Orbit, never a Matrix claim.
-    $: postingBrick = teamBrick?.id;
-    $: postsForTeam = postingBrick ? teamPosts(postingBrick) : undefined;
-    $: notesForTeam = teamId ? teamNotes(teamId) : undefined;
-    $: currentNotes = notesForTeam ?? readable(undefined);
-    let checkedMembers: number | undefined;
-    $: if (memberCount !== checkedMembers) {
-        if (checkedMembers !== undefined && teamBrick) notesForTeam?.refresh();
-        checkedMembers = memberCount;
-    }
-    $: if ($currentNotes?.removed && teamId) {
-        // A former member can read their own direct history. Close only the shared timeline.
-        if (teamBrick) leaveChat();
-        void reloadAfterTeamChange();
-    }
-    function openTeamNotes(id: string) {
-        teamPanel.set({ id, page: "notes" });
-        openBrickPage(id, { backToChat: true });
-    }
-    function showTeamChat() {
-        if (sharedChatBrickId) openTeamChat(sharedChatBrickId).catch((error) => console.error(error));
-    }
-    $: formerBrick = partner ? $formerBricksByChatId.get(partner.id) : undefined;
     $: brickAnswers = botState !== "resting" && botState !== "unready" && !botClosed;
     // A chat that is being brought along from the guest's time says its own words: the hello waits for them
     $: brickChatEmpty =
@@ -951,6 +926,7 @@
         const text = $LL.chat.brick.appCard;
         return connectFromCard(offer, brickId, {
             connectListedApp: (key) => botApiService.connectListedApp(key),
+            connectWithKey: askListedKey,
             signIn: (makeApp, alreadyConnected) => signInInPopup(makeApp, { alreadyConnected }),
             connectReadyMade: ({ key, name }) =>
                 connectApp({ kind: "readyMade", key, name, blurb: "", connectionId: null }),
@@ -1660,12 +1636,6 @@
                         <GuestBrickTitle brick={guestBrick} />
                     {:else if pendingRoom && $pendingBrick}
                         <PendingBrickTitle brick={$pendingBrick} />
-                    {:else if matrixRoom && teamBrick}
-                        <TeamChatTitle
-                            brick={teamBrick}
-                            {memberCount}
-                            onOpen={() => teamBrick && openBrickPage(teamBrick.id)}
-                        />
                     {:else if matrixRoom && $directPartner}
                         <DirectChatTitle
                             room={matrixRoom}
@@ -1673,7 +1643,6 @@
                             bot={partnerBotId !== undefined}
                             botState={shownBotState}
                             botDotState={botState}
-                            note={teamNote}
                             on:openProfile={() => openProfileRoomIdStore.set(room.id)}
                         />
                     {:else}
@@ -1747,19 +1716,6 @@
                             directPartner ? openProfileRoomIdStore.set(room.id) : openRoomDetailsIdStore.set(room.id)}
                     />
                 {/key}
-            {/if}
-            {#if teamBrick || sharedChatBrickId}
-                <BrickChatTabs
-                    team={teamBrick !== undefined}
-                    busy={$openingTeamChat !== undefined}
-                    onOwn={showOwnChat}
-                    onTeam={showTeamChat}
-                />
-            {/if}
-            {#if teamBrick && !showLoading && $messages.length === 0}
-                <p class="m-0 px-4 text-center text-xs text-white/60" data-testid="teamChatHow">
-                    {$LL.chat.brick.team.howToAsk({ name: teamBrick.name })}
-                </p>
             {/if}
             {#if callHere}
                 <!-- The call bar, at the top of this bot's chat (#2004); with another chat open it floats on screen -->
@@ -1923,7 +1879,7 @@
                             <MessageSystem message={entry.message} />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
-                                <BotReplyLimitCard replyLimit={entry.message.replyLimit} cardId={entry.message.id} />
+                                <BotReplyLimitCard replyLimit={entry.message.replyLimit} />
                             {/if}
                         {:else if askById.has(entry.message.id)}
                             <!-- A waiting card is pinned above the message box, so the chat never repeats it. Once it
@@ -1984,28 +1940,6 @@
                                     botChatId={entry.message.sender?.chatId}
                                     onContinue={() => continuePrivately(entry.message)}
                                 />
-                            {/if}
-                            {#if teamId && notesForTeam && entry.message.teamCard && forThisChat(entry.message.teamCard, teamId, !!teamBrick, myChatID)}
-                                {@const card = entry.message.teamCard}
-                                <div class="mx-3 mb-2">
-                                    {#if card.kind === "note"}
-                                        <TeamNoteCard
-                                            messageId={entry.message.id}
-                                            {card}
-                                            team={!!teamBrick}
-                                            notes={notesForTeam}
-                                        />
-                                    {:else if card.kind === "post" && postsForTeam && $currentNotes?.data}
-                                        <TeamPostCard posts={postsForTeam} postId={card.id} messages={$messages} />
-                                    {:else if card.kind === "open" && $currentNotes?.data}
-                                        <button
-                                            type="button"
-                                            class="bkt-pill"
-                                            on:click={() => openTeamNotes(card.botId)}
-                                            >{$LL.chat.brick.team.knows()}</button
-                                        >
-                                    {/if}
-                                </div>
                             {/if}
                             {#if entry.message.answeredNearby}
                                 <!-- The same answer, once, in the bot's direct messages (#1993) -->
@@ -2136,11 +2070,6 @@
                         onSend={(turnId) => proximityRoom?.sendVoiceDraft(turnId)}
                         onDiscard={(turnId) => proximityRoom?.discardVoiceDraft(turnId)}
                     />
-                {/if}
-                {#if formerBrick}
-                    <p class="m-0 px-4 py-2 text-center text-xs text-white/60" data-testid="brickNoLonger">
-                        {$LL.chat.brick.team.noLonger({ name: formerBrick.name })}
-                    </p>
                 {/if}
                 {#key room.id}
                     <MessageInputBar

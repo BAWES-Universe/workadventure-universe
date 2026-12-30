@@ -187,6 +187,8 @@ export interface AIStreamChunk {
     toolSignInDelivery?: import('../mcp/ToolSignInCard').ToolSignInDelivery;
     /** The turn read a file review's notes (start/finish/read): the reply is only sent where the person is still alone with the Brick. */
     usedReviewNotes?: boolean;
+    /** Orbit's record of a long review after a step of it, for the cards the person sees (see `ReviewCards`). */
+    reviewNews?: import('./ReviewCards').ReviewNews;
     /** A direct message's GitHub card for the Brick's owner (GitHub said no, permission card 7 Dec 2026): sent after the reply. */
     githubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
     /**
@@ -227,6 +229,8 @@ export interface AIStreamChunk {
         latency?: number;
         durationSeconds?: number; // For voice AI
         error?: boolean;
+        /** The call failed after the provider had answered, so what it billed is not known: never priced as free. */
+        costUnknown?: boolean;
         /** The call was stopped from outside (a stop or a correction) before it said what it used; its cost is estimated. */
         cancelled?: boolean;
         /** Why the provider refused, in fixed words only (refusalReason), read from the WHOLE error before the log line's 200-character cut. */
@@ -270,6 +274,8 @@ export interface AIResponse {
     usage?: AIUsageDetail;
     latency: number;
     error?: boolean;
+    /** A failed call the provider did answer: it may have been billed, so it is never priced as free. */
+    costUnknown?: boolean;
     truncated?: boolean; // true when the provider hit finish_reason='length' (max_tokens cap)
 }
 

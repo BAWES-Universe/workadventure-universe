@@ -108,7 +108,3 @@ export function zipSizeLimits(): ZipSizeLimits {
     return served;
 }
 
-/** The file reader's own switches (read when used, so a change needs no restart of anything but the setting). */
-export function zipReadingOn(): boolean {
-    return (process.env.BOT_ZIP_READING ?? 'on').trim().toLowerCase() !== 'off';
-}

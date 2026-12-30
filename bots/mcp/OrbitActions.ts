@@ -21,8 +21,6 @@ export interface RememberScope {
 }
 
 export interface SavedAction {
-    /** Sent by Orbit only for a current, private work card. */
-    work?: { toId: string; roomId: string; matrixUserId: string };
     id: string;
     botId: string;
     status: ActionStatus;
@@ -39,6 +37,10 @@ export interface SavedAction {
     rememberScope: RememberScope | null;
     /** The card also asked about changing a GitHub Actions workflow (its added line); older Orbits leave it out. */
     coversWorkflows?: boolean;
+    /** A paid App's call only: the task it was asked in. Older Orbits leave it out. */
+    taskKey?: string | null;
+    /** A paid App's call only: what its card said one use costs, in millionths of a dollar. */
+    priceMicros?: number | null;
     /** When the card closes if nobody answers, on Orbit's clock. */
     reviewExpiresAt: string;
     /** When the person's tap was saved, on Orbit's clock (kept with the action, so it is the same on every replay and after a restart). Older Orbits leave it out. */
@@ -46,7 +48,6 @@ export interface SavedAction {
 }
 
 export interface NewAction {
-    work?: { toId: string; roomId: string; claim: string };
     proposalKey: string;
     requesterKey: string;
     conversationKey: string;
@@ -59,6 +60,10 @@ export interface NewAction {
     rememberScope: RememberScope | null;
     /** The card shows the line about changing a GitHub Actions workflow: its tap is that OK too. Sent only when true. */
     coversWorkflows?: true;
+    /** A paid App's call only: the task it is asked in, kept with the action so a restart does not lose it. */
+    taskKey?: string;
+    /** A paid App's call only: what its card says one use costs, kept with the action so it is said and sent the same. */
+    priceMicros?: number;
     reviewMinutes?: number;
 }
 
@@ -96,7 +101,6 @@ export const DEFAULT_CARD_SETTINGS: CardSettings = {
 };
 
 const TIMEOUT_MS = 8_000;
-export { TIMEOUT_MS as ORBIT_ACTION_TIMEOUT_MS };
 const SETTINGS_FRESH_MS = 30_000;
 
 /** The two "allow more" times, each on its own: a missing or odd one keeps the last value (or stays missing). */

@@ -64,17 +64,7 @@ export function cardedAlready(cardedUrl: string | undefined, linkUrl: string): b
 
 /** Orbit's answer about a room link. */
 export type RoomCardAnswer =
-    | {
-          status: "open";
-          roomId: string;
-          room: string;
-          world: string;
-          universe: string;
-          /** A picture somebody made of the room's map. */
-          pictureUrl: string | undefined;
-          /** The file the room opens, to draw a picture from when there is none. */
-          mapUrl: string | undefined;
-      }
+    | { status: "open"; roomId: string; room: string; world: string; pictureUrl: string | undefined }
     /** No such room, or the reader may not enter it: Orbit does not say which. */
     | { status: "unavailable" }
     /** The same, for a guest. */
@@ -87,10 +77,10 @@ const nameOf = (value: unknown): string => {
     return typeof name === "string" ? name.trim().slice(0, NAME_MAX) : "";
 };
 
-function urlOf(value: unknown, protocols: string[]): string | undefined {
+function httpsUrl(value: unknown): string | undefined {
     if (typeof value !== "string") return undefined;
     try {
-        return protocols.includes(new URL(value).protocol) ? value : undefined;
+        return new URL(value).protocol === "https:" ? value : undefined;
     } catch {
         return undefined;
     }
@@ -98,14 +88,7 @@ function urlOf(value: unknown, protocols: string[]): string | undefined {
 
 /** Orbit's answer, or undefined when it is not one. */
 export function parseRoomCardAnswer(value: unknown): RoomCardAnswer | undefined {
-    const answer = value as {
-        status?: unknown;
-        room?: { id?: unknown };
-        world?: unknown;
-        universe?: unknown;
-        pictureUrl?: unknown;
-        mapUrl?: unknown;
-    } | null;
+    const answer = value as { status?: unknown; room?: { id?: unknown }; world?: unknown; pictureUrl?: unknown } | null;
     if (answer?.status === "unavailable" || answer?.status === "sign_in") return { status: answer.status };
     if (answer?.status !== "open") return undefined;
     const roomId = answer.room?.id;
@@ -116,10 +99,7 @@ export function parseRoomCardAnswer(value: unknown): RoomCardAnswer | undefined 
         roomId,
         room,
         world: nameOf(answer.world),
-        universe: nameOf(answer.universe),
-        pictureUrl: urlOf(answer.pictureUrl, ["https:"]),
-        // Read as the game itself reads it, so plain http works where the whole game runs on it
-        mapUrl: urlOf(answer.mapUrl, ["https:", "http:"]),
+        pictureUrl: httpsUrl(answer.pictureUrl),
     };
 }
 

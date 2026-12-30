@@ -25,12 +25,18 @@ import { s3UploadConcurrencyLimit } from "../Services/S3Client";
 import { FileNotFoundError } from "./FileNotFoundError";
 import { UnsafeUpdateError } from "./UnsafeUpdateError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
-import { isRecoveryCopy, RECOVERY_COPY } from "./RecoveryCopy";
+import { isHistoryCopy, isRecoveryCopy, RECOVERY_COPY } from "./RecoveryCopy";
+import { isInHistory, keepRoomHistory } from "./RoomHistory";
 
 /* eslint-disable no-await-in-loop */
 
 function statusOf(error: unknown): number | undefined {
     return error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
+}
+
+/** An ETag without the quotes the store returns it in. */
+function unquoted(etag: string | undefined): string | undefined {
+    return etag?.replace(/^"(.*)"$/, "$1");
 }
 
 const PROBE_RETRY_MS = 60_000;
@@ -40,6 +46,8 @@ export class S3FileSystem implements FileSystemInterface {
     // What the bucket does, as found by checkBucket. Until then assume it honours conditional writes.
     private ifMatch = true;
     private ifNoneMatch = true;
+    // Ceph stores (Hetzner's among them) compare If-Match with the ETag without its quotes, and refuse it with them.
+    private bareIfMatch = false;
     private missingIsForbidden = false;
     // Per folder: credentials can be limited to some of them, so access to one says nothing about another.
     private readonly refusalIsMissingUntil = new Map<string, number>();
@@ -78,6 +86,7 @@ export class S3FileSystem implements FileSystemInterface {
         let forbiddenIfMissing = false;
         let ifMatch = true;
         let ifNoneMatch = true;
+        let bareIfMatch = false;
         try {
             try {
                 await this.s3.send(new HeadObjectCommand(target));
@@ -133,12 +142,25 @@ export class S3FileSystem implements FileSystemInterface {
                 }
                 if (ifMatch) {
                     const current = await this.s3.send(new HeadObjectCommand(target));
-                    try {
-                        await put({ IfMatch: current.ETag });
-                    } catch (error) {
-                        if (!unsupported(error) && statusOf(error) !== 412) throw error;
-                        ifMatch = false;
-                        problems.push("refuses a current If-Match");
+                    const takes = async (etag: string | undefined) => {
+                        try {
+                            await put({ IfMatch: etag });
+                            return true;
+                        } catch (error) {
+                            if (!unsupported(error) && statusOf(error) !== 412) throw error;
+                            return false;
+                        }
+                    };
+                    if (!(await takes(current.ETag))) {
+                        const bare = unquoted(current.ETag);
+                        if (bare !== current.ETag && (await takes(bare))) {
+                            bareIfMatch = true;
+                            // The stale write has to be refused in the form that will be sent, too.
+                            if (await takes("00000000000000000000000000000000")) problems.push("ignores If-Match");
+                        } else {
+                            ifMatch = false;
+                            problems.push("refuses a current If-Match");
+                        }
                     }
                 }
             }
@@ -148,6 +170,7 @@ export class S3FileSystem implements FileSystemInterface {
             // Never back on while running: maps already open were read without an ETag and could not be saved again.
             this.ifMatch &&= ifMatch;
             this.ifNoneMatch = ifNoneMatch;
+            this.bareIfMatch = bareIfMatch;
             this.createsOnce = ifNoneMatch && !problems.includes("ignores If-None-Match");
             this.updatesOnce = ifMatch && !problems.includes("ignores If-Match");
             clearTimeout(this.nextCheck);
@@ -249,6 +272,7 @@ export class S3FileSystem implements FileSystemInterface {
         if (!path.endsWith("/")) {
             // The path might be a single file
             if (await this.isFile(path)) {
+                await keepRoomHistory(this, path);
                 await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucketName, Key: path }));
                 removed?.(path);
                 return;
@@ -262,24 +286,36 @@ export class S3FileSystem implements FileSystemInterface {
         }
 
         // Delete all files in the S3 bucket
+        await this.keepAndDelete(await this.listObjects(directory), removed);
+    }
+
+    private async listObjects(prefix: string): Promise<{ Key?: string }[]> {
+        const objects: { Key?: string }[] = [];
         let listObjectsResponse: ListObjectsV2CommandOutput;
         let continuationToken: string | undefined;
         do {
             const command: ListObjectsV2CommandInput = {
                 Bucket: this.bucketName,
                 MaxKeys: 1000,
-                Prefix: directory,
+                Prefix: prefix,
                 ContinuationToken: continuationToken,
             };
-
             listObjectsResponse = await this.s3.send(new ListObjectsV2Command(command));
-            const objects = listObjectsResponse.Contents;
-
-            if (objects && objects.length > 0) {
-                await this.deleteBatch(objects, removed);
-            }
+            objects.push(...(listObjectsResponse.Contents ?? []));
             continuationToken = listObjectsResponse.NextContinuationToken;
         } while (listObjectsResponse.IsTruncated);
+        return objects;
+    }
+
+    /** Copies every room about to be removed, before any of them is: one failure leaves them all in place. */
+    private async keepAndDelete(objects: { Key?: string }[], removed?: (key: string) => void): Promise<void> {
+        const doomed = objects.filter(({ Key }) => Key === undefined || !isInHistory(Key));
+        for (const { Key } of doomed) {
+            if (Key) await keepRoomHistory(this, Key);
+        }
+        for (let from = 0; from < doomed.length; from += 1000) {
+            await this.deleteBatch(doomed.slice(from, from + 1000), removed);
+        }
     }
 
     async isFile(path: string, inferred?: () => void): Promise<boolean> {
@@ -322,39 +358,21 @@ export class S3FileSystem implements FileSystemInterface {
 
         // Delete all files in the S3 bucket
         const brought = new Set(filesFromZip);
-        let listObjectsResponse: ListObjectsV2CommandOutput;
-        let continuationToken: string | undefined;
-        do {
-            const command: ListObjectsV2CommandInput = {
-                Bucket: this.bucketName,
-                MaxKeys: 1000,
-                Prefix: directory,
-                ContinuationToken: continuationToken,
-            };
-            listObjectsResponse = await this.s3.send(new ListObjectsV2Command(command));
-            const objects = listObjectsResponse.Contents;
-
-            if (objects && objects.length > 0) {
-                const filteredObjects = objects.filter((o) => {
-                    if (o.Key && RECOVERY_COPY.test(o.Key)) return false;
-                    // What the ZIP brings under the same name is written over, never removed first.
-                    if (o.Key && brought.has(o.Key.replace(directory, ""))) return false;
-                    if (o.Key?.includes(".wam")) {
-                        const wamKey = o.Key?.slice().replace(directory, "");
-                        const tmjKey = wamKey.slice().replace(".wam", ".tmj");
-                        // Keep the old WAM until its replacement is published under the edit lock.
-                        if (filesFromZip.includes(tmjKey) || filesFromZip.includes(wamKey)) {
-                            return false;
-                        }
-                    }
-                    return true;
-                });
-                if (filteredObjects.length > 0) {
-                    await this.deleteBatch(filteredObjects, removed);
+        const filteredObjects = (await this.listObjects(directory)).filter((o) => {
+            if (o.Key && RECOVERY_COPY.test(o.Key)) return false;
+            // What the ZIP brings under the same name is written over, never removed first.
+            if (o.Key && brought.has(o.Key.replace(directory, ""))) return false;
+            if (o.Key?.includes(".wam")) {
+                const wamKey = o.Key?.slice().replace(directory, "");
+                const tmjKey = wamKey.slice().replace(".wam", ".tmj");
+                // Keep the old WAM until its replacement is published under the edit lock.
+                if (filesFromZip.includes(tmjKey) || filesFromZip.includes(wamKey)) {
+                    return false;
                 }
             }
-            continuationToken = listObjectsResponse.NextContinuationToken;
-        } while (listObjectsResponse.IsTruncated);
+            return true;
+        });
+        await this.keepAndDelete(filteredObjects, removed);
     }
 
     async exist(virtualPath: string): Promise<boolean> {
@@ -583,13 +601,14 @@ export class S3FileSystem implements FileSystemInterface {
         if (condition && !condition.etag && !condition.absent) {
             throw new Error("Cannot update a map without its S3 ETag");
         }
+        await keepRoomHistory(this, virtualPath, content);
         const written = await s3UploadConcurrencyLimit(() =>
             this.s3.send(
                 new PutObjectCommand({
                     Bucket: this.bucketName,
                     Key: virtualPath,
                     Body: content,
-                    IfMatch: condition?.etag,
+                    IfMatch: this.bareIfMatch ? unquoted(condition?.etag) : condition?.etag,
                     // "Only if there is still none": another map-storage may have made it since it was looked for.
                     IfNoneMatch: version?.absent && this.ifNoneMatch ? "*" : undefined,
                     ContentType: mime.getType(virtualPath) ?? undefined,
@@ -714,22 +733,22 @@ export class S3FileSystem implements FileSystemInterface {
 
             if (objects) {
                 for (const file of objects) {
+                    if (!file.Key) {
+                        throw new Error("Failed to get file from S3");
+                    }
+                    // Skipped before it is fetched, so that no stream is left open. A directory, the map list's
+                    // cache, and earlier versions of rooms: a download is the folder as it is now.
+                    if (file.Key.endsWith("/")) continue;
+                    if (file.Key.includes(MapListService.CACHE_NAME)) continue;
+                    if (isHistoryCopy(file.Key)) continue;
                     const { Body } = await this.s3.send(
                         new GetObjectCommand({
                             Bucket: this.bucketName,
                             Key: file.Key,
                         })
                     );
-                    if (!file.Key || !Body) {
+                    if (!Body) {
                         throw new Error("Failed to get file from S3");
-                    }
-                    if (file.Key.endsWith("/")) {
-                        // a directory. Let's bypass this.
-                        continue;
-                    }
-                    if (file.Key.includes(MapListService.CACHE_NAME)) {
-                        // we do not want cache file to be downloaded
-                        continue;
                     }
                     archiver.append(Body as Readable, { name: file.Key.substring(virtualPath.length) });
                 }
