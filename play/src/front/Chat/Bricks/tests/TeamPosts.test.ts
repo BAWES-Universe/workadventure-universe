@@ -14,7 +14,7 @@ vi.hoisted(() => {
 });
 const api = vi.hoisted(() => ({ teamPosts: vi.fn() }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: api }));
-vi.mock("svelte", () => vi.importActual<typeof import("svelte")>("svelte/internal"));
+vi.mock("svelte", () => vi.importActual<Record<string, unknown>>("svelte/internal"));
 
 const post = {
     id: "p",
