@@ -9,7 +9,7 @@
  */
 
 import { withoutFileNotes } from '../services/ChatFiles';
-import { ConversationMemory, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type EmotionalWound, type PendingMedia, type PersonalInfo, type FeltChange } from './ConversationMemory';
+import { ConversationMemory, KEPT_WORK_MAX, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type EmotionalWound, type PendingMedia, type PersonalInfo, type FeltChange } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
 import type { HeldClaim, HeldSave, HeldSaves } from './HeldSaves';
@@ -567,6 +567,21 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /**
+     * Says whether a Forget reaches this person (all of them, or one thing) from now until `done` is called (game #2277): for words
+     * that are written down only after a wait, so a Forget in between is not undone by them.
+     */
+    watchForgets(botId: string, userUuid: string): { happened: () => boolean; done: () => void } {
+        const seen: Array<{ botId: string; everyone: boolean; userUuids: ReadonlySet<string>; items: ReadonlyMap<string, { keys: Set<string>; at: Map<string, number> }> }> = [];
+        this.forgetsDuringLoad.add(seen);
+        // A Forget names people as they are saved
+        const name = playerIdOf(userUuid);
+        return {
+            happened: () => seen.some((one) => one.botId === botId && (one.everyone || one.userUuids.has(name) || one.items.has(name))),
+            done: () => void this.forgetsDuringLoad.delete(seen),
+        };
+    }
+
+    /**
      * Drop forgotten people from everything held in memory: what is active, what was loaded for them to join later,
      * and any save still waiting. Orbit has already deleted them and skipped them in the save it just answered, so
      * after this the bot does not remember them and nothing saves them again. Someone who is still talking to the
@@ -1008,6 +1023,7 @@ export class PersistentMemory extends ConversationMemory {
             // Lines from every chat of this person (and the snapshot), so none is lost when they have several
             for (const source of [snapshot, ...others]) {
                 if (!source || source === base) continue;
+                PersistentMemory.keepAllWork(loadedMemory, source);
                 loadedMemory.conversationHistory = PersistentMemory.mergeHistories(
                     loadedMemory.conversationHistory,
                     source.conversationHistory ?? [],
@@ -1050,6 +1066,9 @@ export class PersistentMemory extends ConversationMemory {
                 console.log(`[PM-TRACE] before restore: liveLen=${livePM.length} liveUrls=[${livePM.map(p => p.url.substring(0, 60)).join(', ')}] snapLen=${snapPM.length} snapUrls=[${snapPM.map(p => p.url.substring(0, 60)).join(', ')}] histLen=${existingOrNew?.conversationHistory?.length ?? 0} existingUuid=${existingOrNew?.userUuid ?? 'none'}`);
             }
             if (existingOrNew) {
+                // Whichever side wins below, a request already handed over stays known
+                PersistentMemory.keepAllWork(loadedMemory, existingOrNew);
+                PersistentMemory.keepAllWork(existingOrNew, loadedMemory);
                 // Merge: keep current memory but restore loaded data (preserve any new messages)
                 // Only restore if existing memory is empty (just joined, no conversation yet)
                 const existingIsNew = existingOrNew.conversationHistory.length === 0;
@@ -1740,6 +1759,17 @@ export class PersistentMemory extends ConversationMemory {
         return (memory as any).conversationPurpose || 'unknown';
     }
 
+    /** Saves this person's memory now instead of after the usual wait. False when Orbit did not take it. */
+    async saveNow(botId: string, playerId: number): Promise<boolean> {
+        // While Orbit has not been read for this Brick a save only waits, so it is not saved yet
+        if (this.unread.has(botId)) await this.readAgain(botId);
+        if (this.unread.has(botId)) return false;
+        const memory = this.getMemory(botId, playerId);
+        if (!memory) return true;
+        this.pendingSaves.set(`${botId}_${playerId}`, memory);
+        return this.flushDebouncedSave(botId, playerId);
+    }
+
     /**
      * A check for a save about to be sent: false once a Forget of this person, or of everyone, has been applied since this
      * was called, so what the save holds is not written back.
@@ -1800,12 +1830,12 @@ export class PersistentMemory extends ConversationMemory {
     /**
      * Flush a debounced save
      */
-    private async flushDebouncedSave(botId: string, playerId: number): Promise<void> {
+    private async flushDebouncedSave(botId: string, playerId: number): Promise<boolean> {
         const key = `${botId}_${playerId}`;
         const memory = this.pendingSaves.get(key);
         
         if (!memory) {
-            return;
+            return true;
         }
 
         // Clear timer and pending save
@@ -1827,19 +1857,22 @@ export class PersistentMemory extends ConversationMemory {
                 console.warn(`[PersistentMemory] UUID not found for player ${playerId} when saving memory. Skipping save.`);
             }
             // Don't save without UUID - memory cannot be stored correctly
-            return;
+            return true;
         }
 
         // Save to storage (periodic save for conversation history)
         // What Orbit does not take waits, also while they are still here: they may leave without another word to save
         const unsent = () => this.waitToSend(botId, uuidInfo.userUuid);
         try {
-            if (!(await this.send(botId, uuidInfo.userUuid, memory, 'periodic'))) unsent();
+            const taken = await this.send(botId, uuidInfo.userUuid, memory, 'periodic');
+            if (!taken) unsent();
+            return taken;
         } catch (error) {
             unsent();
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.error('[PersistentMemory] Error flushing debounced save:', error);
             }
+            return false;
         }
     }
 
@@ -2046,7 +2079,7 @@ export class PersistentMemory extends ConversationMemory {
      * Send what still waits, and wait for every save on its way (for shutdown)
      */
     async flushAllPendingSaves(): Promise<void> {
-        const promises: Promise<void>[] = [...new Set([...this.waitingForRead.values()].map((waiting) => waiting.botId))].map(async (botId) => {
+        const promises: Promise<unknown>[] = [...new Set([...this.waitingForRead.values()].map((waiting) => waiting.botId))].map(async (botId) => {
             if (this.unread.has(botId)) await this.readAgain(botId);
             else this.startWaiting(botId);
         });
@@ -2385,9 +2418,13 @@ export class PersistentMemory extends ConversationMemory {
         const shared = more.totalMessages - news;
         const totalHeard = counted.totalMessages;
         memory.personalInfo = joinPersonalInfo(newer, older);
+        // Whichever copy stands, a request already written down stays known (game #2277)
+        PersistentMemory.keepAllWork(memory, saved);
+        const { keptWork } = memory.relationship;
         const events = [...saved.relationship.importantEvents, ...memory.relationship.importantEvents];
         memory.relationship = {
             ...saved.relationship,
+            ...(keptWork ? { keptWork } : {}),
             totalConversations: blank && shared === 0 ? counted.totalConversations + more.totalConversations : Math.max(counted.totalConversations, more.totalConversations),
             totalMessages: Math.max(totalHeard + news, more.totalMessages),
             firstMet: Math.min(memory.relationship.firstMet, saved.relationship.firstMet),
@@ -2518,6 +2555,14 @@ export class PersistentMemory extends ConversationMemory {
         return others;
     }
 
+    /** Adds to `into` the requests `from` remembers as handed over, so a merge never adds an outcome twice. */
+    private static keepAllWork(into: BotPlayerMemory, from: BotPlayerMemory): void {
+        const theirs = from.relationship.keptWork;
+        if (!theirs?.length) return;
+        const mine = into.relationship.keptWork ?? [];
+        into.relationship = { ...into.relationship, keptWork: [...new Set([...theirs, ...mine])].slice(-KEPT_WORK_MAX) };
+    }
+
     /** `longer` is `shorter` plus vision notes (an image sent with no words starts out empty). */
     private static withNote(longer: string, shorter: string): boolean {
         return longer.startsWith(shorter) && longer.slice(shorter.length).trimStart().startsWith('[Image description:');
@@ -2635,6 +2680,9 @@ export class PersistentMemory extends ConversationMemory {
             newJobAsked: undefined,
             dmRoomId: undefined,
             dmEventId: undefined,
+            workRequest: undefined,
+            workTurn: undefined,
+            pendingWork: undefined,
             dmEventTs: undefined,
             pointedArtifacts: undefined,
             artifactCalls: undefined,
