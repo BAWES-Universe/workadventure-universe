@@ -2,7 +2,6 @@ import * as Sentry from "@sentry/node";
 import Debug from "debug";
 import type { BackToPusherSpaceMessage } from "@workadventure/messages";
 import type { SpaceManagerClient } from "@workadventure/messages/src/ts-proto-generated/services";
-import { reportFailure } from "@workadventure/shared-utils";
 import { GRPC_MAX_MESSAGE_SIZE } from "../enums/EnvironmentVariable";
 import { apiClientRepository } from "../services/ApiClientRepository";
 import type { SpaceForSpaceConnectionInterface, SpaceInterface } from "./Space";
@@ -86,7 +85,6 @@ export class SpaceConnection implements SpaceConnectionInterface {
             return spaceStreamToBack;
         } catch (error) {
             console.error("Error while creating back connection", error);
-            reportFailure("play/pusher/models/SpaceConnection", "Error while creating back connection", error);
             return new Promise<BackSpaceConnection>((resolve) => {
                 setTimeout(() => {
                     resolve(this.createBackConnection(space, backId));

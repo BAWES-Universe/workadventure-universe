@@ -1,7 +1,6 @@
 import crypto from "crypto";
 import type { FriendsUpdateMessage, RingAnswer, RingReplyAnswer } from "@workadventure/messages";
 import { AvailabilityStatus } from "@workadventure/messages";
-import { reportFailure } from "@workadventure/shared-utils";
 import type { SocketData } from "../models/Websocket/SocketData";
 import { cleanRoomName } from "./FriendsPresence";
 import type { FriendPlace, OrbitFriendRelationship } from "./FriendsService";
@@ -421,7 +420,6 @@ export class FriendsRings<S extends RingsSocket> {
             this.deps.send(socket, message);
         } catch (e) {
             console.warn("FriendsRings => error while sending", e);
-            reportFailure("play/pusher/services/FriendsRings", "FriendsRings => error while sending", e);
         }
     }
 }

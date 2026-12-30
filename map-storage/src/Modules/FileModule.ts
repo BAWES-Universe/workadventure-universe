@@ -1,5 +1,4 @@
 import type { AreaDataProperty, EntityDataProperty } from "@workadventure/map-editor";
-import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { CustomFileService } from "../Services/CustomFileService";
 import type { HookManager } from "./HookManager";
 import type { MapStorageModuleInterface } from "./MapStorageModuleInterface";
@@ -53,7 +52,6 @@ export class FileModule implements MapStorageModuleInterface {
                 await fileService.deleteFile(oldProperty);
             } catch (error) {
                 console.error("Error deleting file", error);
-                reportFailure("map-storage/Modules/FileModule", "Error deleting file", error);
                 return oldProperty;
             }
 

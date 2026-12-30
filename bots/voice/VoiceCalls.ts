@@ -22,7 +22,6 @@
  * working, the reply stays in text, that person's button shows paused and one fixed line says so (once, until voice speaks for them
  * again). Nothing else changes: the chat, the bubble and everyone else's voice carry on.
  */
-import { reportVoiceFault } from './reportFault';
 import type { PrivateEventPusherToFront, SpaceUser } from '@workadventure/messages';
 import { SAY_ONLY_FOR } from './protocol';
 import type { FromWorker, LeaveReason, ListenInfo, ListenReason, ProviderPart, ToWorker, VoiceDraft, VoiceMode, VoiceSignal, VoiceStatus } from './protocol';
@@ -1178,7 +1177,6 @@ export class VoiceCalls {
                 this.rooms.delete(room.spaceName);
                 this.invitations.delete(room.spaceName);
                 this.log(`voice: LiveKit audio in ${room.spaceName} ended (${message.state})`);
-                if (message.state === 'failed') reportVoiceFault('room_audio_failed');
                 this.tellEveryone(room.spaceName, 'paused');
             }
         } else if (message.type === 'session.start') {
@@ -1329,8 +1327,6 @@ export class VoiceCalls {
     }
 
     private handleWorkerError(message: Extract<FromWorker, { type: 'error' }>): void {
-        if (message.code === 'internal') reportVoiceFault('worker_handler_failed');
-        else if (message.code === 'invalid_message') reportVoiceFault('worker_refused_message');
         if (message.participantId !== undefined && message.epoch !== undefined) {
             // The worker refused this connection (for example, no room for it): the bot stays text-only
             const call = this.currentCall(message.sessionId, message.participantId, message.epoch);

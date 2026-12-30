@@ -24,7 +24,8 @@ const kept = new Map<string, { at: number; answer: Promise<ArtifactVersionPictur
 export function versionPicture(
     id: string,
     version: number,
-    chat: ArtifactChat | undefined
+    chat: ArtifactChat | undefined,
+    retryOffline = true
 ): Promise<ArtifactVersionPicture | undefined> {
     // Another tab can sign in as someone else: what one account was answered is never shown to the next
     const identity = localUserStore.getAuthToken() ?? "";
@@ -36,6 +37,10 @@ export function versionPicture(
     const answer = ask().catch(async (error: unknown) => {
         // Refused or gone: kept. Not reached: once more shortly, and asked again the next time after that.
         if (refused(error)) return undefined;
+        if (!retryOffline) {
+            kept.delete(key);
+            throw error;
+        }
         await new Promise<void>((done) => {
             setTimeout(done, PICTURE_RETRY_MS);
         });
@@ -49,6 +54,14 @@ export function versionPicture(
             return undefined;
         });
     });
+    // Do not turn a pending or private picture into a five-minute shared result.
+    void answer.then(
+        (found) => {
+            const src = found?.pictures?.card ?? found?.picture;
+            if (found && (!src || src.startsWith("data:")) && kept.get(key)?.answer === answer) kept.delete(key);
+        },
+        () => undefined
+    );
     kept.delete(key);
     if (kept.size >= PICTURES_KEPT) kept.delete(kept.keys().next().value as string);
     kept.set(key, { at: Date.now(), answer });

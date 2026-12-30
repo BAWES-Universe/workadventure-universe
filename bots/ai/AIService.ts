@@ -143,7 +143,6 @@ import { answerRule, answerSettingOf } from './answerLength';
 import { ANSWER_LENGTH_TOOL, answerToolDefinition, isAnswerTool, runAnswerTool } from './AnswerTools';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
-import { usageFailureOf } from './usageFailure';
 import { KeyFailureRuns } from './keyFailureRuns';
 import { RefusalRuns, failReasonOf, isRefusal, modelNameOf, providerLabelOf, type KeyFailure } from './keyRefusal';
 import { providerErrorText } from './providers/ownKeyHttp';
@@ -196,7 +195,7 @@ import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
-import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, replyUse, reportToolDefinition, runReportTool } from './ReportTools';
+import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
 import {
     InstantOffers,
     endInstantTask,
@@ -318,7 +317,7 @@ interface SharedUsage {
     ledger: UsageLedger;
     /** Set once a second answer is known to follow: this answer's figures wait in `held` and are not recorded. */
     hold: boolean;
-    held?: { providerId: string; tokensUsed: number; promptTokens: number; completionTokens: number; cacheReadTokens: number; cacheWriteTokens: number; latency: number; error: boolean; failure?: import('./usageFailure').UsageFailure };
+    held?: { providerId: string; tokensUsed: number; promptTokens: number; completionTokens: number; cacheReadTokens: number; cacheWriteTokens: number; latency: number; error: boolean };
 }
 
 /** How one answer of a turn differs from an ordinary one (#1993). */
@@ -1453,7 +1452,6 @@ export class AIService {
                     completionTokens: response?.usage?.completionTokens ?? 0,
                     latency: response?.latency ?? Date.now() - sentAt.getTime(),
                     error: failed,
-                    ...(failed ? { failure: usageFailureOf(response?.failedCall, config.model) } : {}),
                 },
                 ledger.summary(),
                 { ...readFor.talker, greeting: false, imageRead: true }
@@ -1966,7 +1964,6 @@ export class AIService {
             ...(held.cacheReadTokens || held.cacheWriteTokens ? { cacheReadTokens: held.cacheReadTokens, cacheWriteTokens: held.cacheWriteTokens } : {}),
             latency: held.latency,
             error: held.error,
-            ...(held.failure ? { failure: held.failure } : {}),
         }, usage.ledger.summary(), this.usageTalker(botId, playerId, 'world', false)).catch(() => {});
     }
 
@@ -2071,8 +2068,6 @@ export class AIService {
         // flushed as final response if no tool calls.
         let preToolBuffer = '';
         let usageProviderId = providerId;
-        // The model the reply is asked of, named on a usage row that failed
-        let usageModel: string | undefined;
         // A reply through a person's own key tells Orbit how it went, so a key that keeps failing is marked Down
         let reportHealth = false;
         // A reply served to someone else (on a lend, or a guest in the Brick's room) must not touch the owner's run of refused replies
@@ -2115,7 +2110,6 @@ export class AIService {
             if (turn) turn.guard = (config.limits ?? BOT_LIMIT_DEFAULTS).guard;
             // Usage is recorded against the provider that really answered (Universe AI is its Default, a key is the key)
             usageProviderId = config.providerId;
-            usageModel = config.model;
             reportHealth = resolved.source === 'own-key';
             // Served to someone else on the lend of the universe it stood in, the model may be one the lend narrowed: the Brick's own run of refused
             // replies is the owner's, so such a reply names no model and leaves that run alone (it still counts for the key's health)
@@ -2655,8 +2649,6 @@ export class AIService {
                 // so the AI always knows about pending items at turn start.
 
                 firstCallStartTime = Date.now();
-                // How long until the model's first word or call, for a note about this reply
-                let firstWordMs: number | undefined;
 
                 for await (const chunk of this.meteredStream(
                     ledger,
@@ -2676,7 +2668,6 @@ export class AIService {
                         streamCompleted = false;
                         break;
                     }
-                    if (firstWordMs === undefined && (chunk.content || chunk.toolCalls?.length)) firstWordMs = Date.now() - startTime;
                     // Collect tool calls first (before yielding content)
                     // Tool calls may be streamed with partial arguments, so we need to accumulate them by ID
                     if (chunk.toolCalls && chunk.toolCalls.length > 0) {
@@ -2989,17 +2980,7 @@ export class AIService {
                         const reviewedApps = new Set<string>();
                         // Notes to the Universe team in this reply: the steps it ran (what they were and how they ended, never what they gave back),
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
-                        const reportMemory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-                        const reportTurn: ReportTurn = newReportTurn(
-                            channel === 'dm' ? reportMemory?.dmEventId : undefined,
-                            reportMemory?.userUuid ? `${botId}|${channel}|${reportMemory.userUuid}` : undefined,
-                            isRetry
-                        );
-                        reportTurn.startedAt = startTime;
-                        reportTurn.firstMs = firstWordMs;
-                        // The kind of model only, and only on the owner's own key: its name is not sent for a note
-                        const aiType = config.type;
-                        if (config.ownKey && (aiType === 'openai' || aiType === 'anthropic' || aiType === 'lmstudio')) reportTurn.ai = { type: aiType, custom: config.ownKey.addressTyped };
+                        const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
                         // What the model said, and its reasoning, in the call that asked for this round's tools
                         let roundContent = firstCallContent || '';
                         let roundReasoning = chunk.reasoning;
@@ -3047,11 +3028,6 @@ export class AIService {
                                     parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
                                 }
                             }
-                            reportTurn.model = config.model ?? undefined;
-                            const cutUse = followUpIterations === 1 ? chunk.metadata : lastFollowUpDoneChunk?.metadata;
-                            // Who set the limit is said only while the limit used is the one Orbit served
-                            const limitSetBy = config.maxTokens === config.limits?.replyTokens ? config.limits?.replyBy : undefined;
-                            reportTurn.cutReply = replyCutOff ? replyUse(cutUse?.completionTokens, config.maxTokens, cutUse?.reasoningTokens, limitSetBy) : undefined;
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
@@ -4102,16 +4078,9 @@ ${toolsOffClosing()}`;
                     cacheWriteTokens: cacheLedger.write + (before?.cacheWriteTokens ?? 0),
                     error: error || ourFault,
                 };
-                // How the last call ended is what the ledger keeps, and a row that failed says why. A counted reply says why too when
-                // its last call failed (finishing a cut-off answer, say), whatever the key's health is told. One a retry made up for,
-                // or one the person stopped, says nothing
-                const lastFailed = ledger.lastOutcome()?.failed ? ledger.lastOutcome() : null;
-                const failure = figures.error || (abortSignal?.aborted !== true && lastFailed)
-                    ? usageFailureOf(lastFailed, config.model)
-                    : undefined;
                 if (options?.usage?.hold && !replyThrew) {
                     // A second answer follows: it records both
-                    options.usage.held = { ...figures, ...(failure ? { failure } : {}) };
+                    options.usage.held = figures;
                 } else {
                     if (options?.usage) options.usage.held = undefined;
                     this.trackUsage(botId, usageProviderId, {
@@ -4121,7 +4090,6 @@ ${toolsOffClosing()}`;
                         ...(figures.cacheReadTokens || figures.cacheWriteTokens ? { cacheReadTokens: figures.cacheReadTokens, cacheWriteTokens: figures.cacheWriteTokens } : {}),
                         latency,
                         error: figures.error,
-                        ...(failure ? { failure } : {}),
                     }, ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(err => {
                         // Always log errors, even without debug mode
                         console.error('[AIService] Failed to track usage:', err);
@@ -4180,7 +4148,6 @@ ${toolsOffClosing()}`;
                 tokensUsed: 0,
                 latency,
                 error: true,
-                failure: usageFailureOf(ledger.lastOutcome()?.failed ? ledger.lastOutcome() : null, usageModel),
             }, usageRecorded ? null : ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(() => {});
 
             // Yield error chunk — content was already streamed word-by-word
@@ -4280,7 +4247,6 @@ ${toolsOffClosing()}`;
                 },
                 latency: metadata.latency,
                 error: metadata.error || false,
-                ...(metadata.failure ? metadata.failure : {}),
                 timestamp: new Date().toISOString(),
                 ...(talker ?? {}),
             });
@@ -4332,7 +4298,7 @@ ${toolsOffClosing()}`;
                     added = true;
                     ledger.add(priceMetadata(config, chunk.metadata, sentAt));
                     const meta = chunk.metadata;
-                    ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal, tooLong: meta.tooLong } : { failed: false });
+                    ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal } : { failed: false });
                 }
                 yield chunk;
             }
@@ -5629,7 +5595,6 @@ ${toolsOffClosing()}`;
                     ...(meta?.cacheReadTokens || meta?.cacheWriteTokens ? { cacheReadTokens: meta.cacheReadTokens ?? 0, cacheWriteTokens: meta.cacheWriteTokens ?? 0 } : {}),
                     latency: Date.now() - startedAt,
                     error: errored,
-                    ...(errored ? { failure: usageFailureOf({ status: meta?.errorStatus, errorText: failed ?? meta?.errorText, refusal: meta?.refusal, tooLong: meta?.tooLong }, config.model) } : {}),
                 },
                 ledger.summary(),
                 { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
@@ -5827,12 +5792,7 @@ ${toolsOffClosing()}`;
             ...(where.turn ? { turn: where.turn } : {}),
             // The line under the answer, with what was sent and the key to take it back
             notes: (memory.pendingBricks ??= []),
-            context: {
-                ownKey: where.source === 'own-key',
-                ...(release ? { gameVersion: release.slice(0, 40) } : {}),
-                // Only a plain model id: Orbit refuses anything else, and keeps it on an owner's own key only when Universe runs that model
-                ...(where.turn?.model && /^[A-Za-z0-9._:/@+-]{1,255}$/.test(where.turn.model) ? { model: where.turn.model } : {}),
-            },
+            context: { ownKey: where.source === 'own-key', ...(release ? { gameVersion: release.slice(0, 40) } : {}) },
         });
     }
 
@@ -7052,18 +7012,7 @@ ${toolsOffClosing()}`;
         // Each step this round ran (never a note itself), kept for a note later in this round or this reply
         const recorded = Promise.all(toolPromises.filter((_, index) => validToolCalls[index].name !== REPORT_TOOL))
             .then((results) => {
-                if (!reportTurn || !reportSources) return;
-                // What each call was asked with tells a retry from another job (kept hashed, never sent); arguments nobody can read tell nothing
-                const askedWith = new Map(validToolCalls.map((call) => [call.id, call.arguments]));
-                const argsOf = (id: string): unknown => {
-                    const raw: unknown = askedWith.get(id);
-                    try {
-                        return typeof raw === 'string' ? this.safeParseToolArgs(raw) : raw;
-                    } catch {
-                        return undefined;
-                    }
-                };
-                noteWhatRan(reportTurn, results.map((ran) => ({ ...ran, args: argsOf(ran.id), ...(ranOn.has(ran.id) ? { ranOn: ranOn.get(ran.id) } : {}) })), reportSources);
+                if (reportTurn && reportSources) noteWhatRan(reportTurn, results.map((ran) => (ranOn.has(ran.id) ? { ...ran, ranOn: ranOn.get(ran.id) } : ran)), reportSources);
             })
             .finally(othersRecorded);
 

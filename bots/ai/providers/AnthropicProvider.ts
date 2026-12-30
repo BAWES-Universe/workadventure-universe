@@ -670,7 +670,6 @@ export class AnthropicProvider implements AIProvider {
                         tokensUsed: 0,
                         latency: Date.now() - startTime,
                         error: true,
-                        failedCall: { status: statusFromError(error), ...tooLongOf(error?.message), errorText: providerErrorText(error), refusal: refusalReason(error?.message) },
                     };
                 } finally {
                     cleanups.forEach((cleanup) => cleanup());

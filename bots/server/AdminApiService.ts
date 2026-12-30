@@ -195,17 +195,7 @@ export interface BrickReportSend {
     retried: boolean;
     effect: 'stopped' | 'slowed' | 'idea';
     draftWords?: string;
-    context?: {
-        model?: string;
-        ownKey?: boolean;
-        gameVersion?: string;
-        /** Counts of a reply cut off at its length limit, and who set the limit. */
-        reply?: { used: number; limit?: number; thinking?: number; by?: 'universe' | 'key' | 'brick' };
-        /** On the owner's own key: the kind of model, never its name. */
-        ai?: { type: 'openai' | 'anthropic' | 'lmstudio'; custom: boolean };
-        /** Times, the failed call's status and the Brick's own tools that ran before. */
-        run?: { ms?: number; firstMs?: number; http?: number; before?: string[]; workedLater?: boolean; unconfirmed?: boolean };
-    };
+    context?: { model?: string; ownKey?: boolean; gameVersion?: string; tools?: string[] };
 }
 
 /** The note as Orbit kept it: what the chat shows under "What was sent". */
@@ -220,9 +210,7 @@ export class ArtifactCallError extends Error {
     constructor(
         public readonly code: string,
         public readonly status: number,
-        message: string,
-        /** The call went out and no answer settles it: a save may or may not have been kept. */
-        public readonly unconfirmed = false
+        message: string
     ) {
         super(message);
         this.name = 'ArtifactCallError';
@@ -1685,8 +1673,7 @@ export class AdminApiService {
     }
 
     async reportWork(body: object): Promise<import('./ReportDelivery').ReportWork> {
-        // `states=2`: this game can say a fix has no version (a setting). An older Orbit ignores it
-        const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body, { states: '2' });
+        const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body);
         const { action } = body as { action?: unknown };
         // An acknowledgement counts only when Orbit says so: a 200 from something in between (a page, say) must not clear the records
         if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
@@ -3545,37 +3532,49 @@ export class AdminApiService {
             const status = axios.isAxiosError(error) ? error.response?.status : undefined;
             const data = axios.isAxiosError(error) ? error.response?.data : undefined;
             if (status && status < 500 && data && typeof data.error === 'string') {
-                // A request that timed out (408) may still have been kept, whatever its body says
-                throw new ArtifactCallError(data.error, status, typeof data.message === 'string' ? data.message : data.error, status === 408);
+                throw new ArtifactCallError(data.error, status, typeof data.message === 'string' ? data.message : data.error);
             }
             if (status === 503 && data?.error === 'storage_not_configured') {
                 throw new ArtifactCallError('storage_not_configured', 503, 'Artifact storage is not set up.');
             }
             // Only where it broke: the request holds the person's file
             Sentry.captureException(new Error(`Artifact call ${path} failed (${status ?? 'no answer'})`), { tags: { area: 'bot-artifacts' } });
-            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.', !status || status === 408 || status >= 500);
+            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.');
         }
     }
 
     /** Make an artifact for the person who asked, in the chat they asked in. */
+    private async saveWithPreview<T>(path: string, body: { line?: string; play?: unknown[] }, timeout: number | undefined, media: ArtifactMediaUpload[]): Promise<T> {
+        try {
+            return await this.artifactCall<T>(path, body, timeout, media);
+        } catch (error) {
+            // Only an explicit pre-write schema refusal is safe to repeat against an older Orbit.
+            if (!isUnknownField(error) || (body.line === undefined && body.play === undefined)) throw error;
+            const legacy = { ...body };
+            delete legacy.line;
+            delete legacy.play;
+            return this.artifactCall<T>(path, legacy, timeout, media);
+        }
+    }
+
     makeArtifact(
         call: ArtifactCall,
-        artifact: { title: string; kind: ArtifactKind; content: string; summary?: string | null },
+        artifact: { title: string; kind: ArtifactKind; content: string; line?: string; play?: unknown[]; summary?: string | null },
         timeoutMs?: number,
         media: ArtifactMediaUpload[] = []
     ): Promise<{ artifact: ArtifactSummary; version: ArtifactVersionSummary; hidden: boolean }> {
-        return this.artifactCall('api/artifacts', { ...plainCall(call), ...artifact }, timeoutMs, media);
+        return this.saveWithPreview('api/artifacts', { ...plainCall(call), ...artifact }, timeoutMs, media);
     }
 
     /** Change one with small edits (or the whole new file). Every change is a new version. */
     changeArtifact(
         id: string,
         call: ArtifactReachCall,
-        change: { edits?: ArtifactEdit[]; content?: string; summary?: string | null; title?: string | null; baseVersion?: number | null; dropMedia?: string[] },
+        change: { edits?: ArtifactEdit[]; content?: string; line?: string; play?: unknown[]; summary?: string | null; title?: string | null; baseVersion?: number | null; dropMedia?: string[] },
         timeoutMs?: number,
         media: ArtifactMediaUpload[] = []
     ): Promise<{ artifact: ArtifactSummary; version: ArtifactVersionSummary; hidden: boolean }> {
-        return this.artifactCall(`api/artifacts/${encodeURIComponent(id)}/change`, { ...call, ...change }, timeoutMs, media);
+        return this.saveWithPreview(`api/artifacts/${encodeURIComponent(id)}/change`, { ...call, ...change }, timeoutMs, media);
     }
 
     /** Read one version of an artifact, with its text. */
@@ -3725,9 +3724,6 @@ export class AdminApiService {
         };
         latency?: number;
         error?: boolean;
-        /** Why a failed call failed, one fixed word, and the model it was asked of. */
-        errorReason?: string;
-        model?: string;
         timestamp?: string;
         /** Where the reply was given: direct messages or nearby chat (Orbit #491). */
         channel?: "dm" | "nearby" | "task";
@@ -3769,8 +3765,6 @@ export class AdminApiService {
                 ...(usage.price ?? {}),
                 latency: usage.latency ?? null,
                 error: usage.error || false,
-                // Given only when a call failed: the whole reply, or its last follow-up
-                ...(usage.errorReason ? { errorReason: usage.errorReason, ...(usage.model ? { model: usage.model } : {}) } : {}),
                 timestamp: usage.timestamp || new Date().toISOString(),
                 ...(usage.channel ? { channel: usage.channel } : {}),
                 ...(usage.runId ? { runId: usage.runId } : {}),

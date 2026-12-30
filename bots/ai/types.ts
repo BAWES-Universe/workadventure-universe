@@ -91,8 +91,6 @@ export interface BotLimits {
     zipFileBytes?: number;
     /** Orbit keeps files in bot chats: it served their limits, so it has the routes the file tools use. */
     files?: boolean;
-    /** Who set the longest reply, for a note about a reply it cut off; absent from an older Orbit. */
-    replyBy?: 'universe' | 'key' | 'brick';
 }
 
 /** The recommended limits, the same as Orbit's (lib/bot-limit-values.ts there). */
@@ -137,7 +135,6 @@ export function readBotLimits(raw: unknown): BotLimits {
         const value = given[key];
         if (typeof value === 'number' && Number.isFinite(value) && value > 0) out[key] = value;
     }
-    if (given.replyBy === 'universe' || given.replyBy === 'key' || given.replyBy === 'brick') out.replyBy = given.replyBy;
     // An Orbit that keeps files in bot chats serves their limits; an older one doesn't, and the file tools stay out
     if (typeof given.findResults === 'number') out.files = true;
     return out;
@@ -274,8 +271,6 @@ export interface AIResponse {
     latency: number;
     error?: boolean;
     truncated?: boolean; // true when the provider hit finish_reason='length' (max_tokens cap)
-    /** How a failed call ended, for the fixed word of its cause (usageFailure.ts). Its words stay on this server. */
-    failedCall?: import('./usageFailure').FailedCall;
 }
 
 /**
@@ -296,8 +291,6 @@ export interface AIUsageMetadata {
     durationSeconds?: number; // For voice AI
     cost?: number;
     error?: boolean;
-    /** Why a failed call failed and on which model (usageFailure.ts); sent with a failed row only. */
-    failure?: import('./usageFailure').UsageFailure;
 }
 
 /**

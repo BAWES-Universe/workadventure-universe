@@ -8,7 +8,6 @@ import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFi
 import type { EditMapCommandMessage } from "@workadventure/messages";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 import * as Sentry from "@sentry/node";
-import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { fileSystem } from "./fileSystem";
 import { MapListService } from "./Services/MapListService";
 import { WebHookService } from "./Services/WebHookService";
@@ -175,10 +174,9 @@ class MapsManager {
         WAMFileFormat.parse(map);
 
         if (wamFile != undefined) {
-            this.mapListService.updateWAMFileInCache(domain, mapKey.replace(domain, ""), wamFile).catch((e) => {
-                console.error(e);
-                reportFailure("map-storage/MapsManager", "in executeCommand", e);
-            });
+            this.mapListService
+                .updateWAMFileInCache(domain, mapKey.replace(domain, ""), wamFile)
+                .catch((e) => console.error(e));
         }
     }
 

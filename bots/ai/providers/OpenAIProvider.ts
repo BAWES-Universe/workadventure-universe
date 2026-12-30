@@ -741,7 +741,6 @@ export class OpenAIProvider implements AIProvider {
                     tokensUsed: 0,
                     latency,
                     error: true,
-                    failedCall: { status: statusFromError(error), ...tooLongOf(error?.message), errorText: providerErrorText(error), refusal: refusalReason(error?.message) },
                 };
             } finally {
                 clearTimeout(timeoutId);

@@ -7,7 +7,6 @@ import {
     SENTRY_ENVIRONMENT,
     SENTRY_TRACES_SAMPLE_RATE,
 } from "./src/Enum/EnvironmentVariable";
-import { keepAllowlisted, setFailureSender } from "./src/Service/ReportFailure";
 
 // Sentry integration
 if (SENTRY_DSN) {
@@ -25,8 +24,7 @@ if (SENTRY_DSN) {
             integrations: [Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })],
         };
 
-        Sentry.init({ ...sentryOptions, beforeSend: (event) => keepAllowlisted(cleanSentryRequest(event)) });
-        setFailureSender((error, context) => Sentry.captureException(error, context));
+        Sentry.init(sentryOptions);
         console.info("Sentry initialized");
     } catch (e) {
         console.error("Error while initializing Sentry", e);

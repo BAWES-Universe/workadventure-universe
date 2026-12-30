@@ -50,31 +50,14 @@ export interface BrickJob {
     answer: string | null;
     /** An approved App step that already ran, or may have: Stop does not undo it, and the card says so. */
     appStep: "ran" | "maybe" | undefined;
-    /** The replies the job has used from the person's allowance, and whether its last try ran on their own AI key. */
-    replies: number;
-    ownKey: boolean;
-    /** For a job stopped for want of replies, while there is still no room: what is used up. */
-    usedUp: BrickWorkUsedUp | undefined;
     createdAt: string;
     endedAt: string | null;
 }
 
-export interface BrickWorkUsedUp {
-    /** "tasks": only the share for goals and tasks, so they can still chat. "replies": all of them. */
-    limit: "tasks" | "replies";
-    /** When they are back; null when nothing says so (their number of replies is none). */
-    resumesAt: string | null;
-    /** Asking for more can help, and whether they already have. */
-    canAsk: boolean;
-    asked: boolean;
-}
-
 /** What the screens say about a job. */
-export type BrickWorkState = "working" | "needsYou" | "done" | "stopped" | "noAnswer" | "failed" | "notStarted";
+export type BrickWorkState = "working" | "needsYou" | "done" | "stopped" | "noAnswer" | "failed";
 
-type Standing = Pick<BrickJob, "status" | "reason"> & Partial<Pick<BrickJob, "replies" | "appStep">>;
-
-export function brickWorkState(job: Standing): BrickWorkState {
+export function brickWorkState(job: Pick<BrickJob, "status" | "reason">): BrickWorkState {
     switch (job.status) {
         case "queued":
         case "claimed":
@@ -86,9 +69,7 @@ export function brickWorkState(job: Standing): BrickWorkState {
         case "stopped":
             return "stopped";
         default:
-            if (job.reason === "no_answer" || job.reason === "dead_run") return "noAnswer";
-            // Out of replies before the helper made its first: nothing was done at all
-            return job.reason === "usage" && !job.replies && !job.appStep ? "notStarted" : "failed";
+            return job.reason === "no_answer" || job.reason === "dead_run" ? "noAnswer" : "failed";
     }
 }
 
@@ -142,18 +123,6 @@ export function brickWorkTitle(ask: string): string {
 const text = (value: unknown): string | undefined =>
     typeof value === "string" && value.trim() ? value.slice(0, TEXT_MAX) : undefined;
 
-function usedUpOf(value: unknown): BrickWorkUsedUp | undefined {
-    if (!value || typeof value !== "object") return undefined;
-    const { limit, resumesAt, canAsk, asked } = value as Record<string, unknown>;
-    if (limit !== "tasks" && limit !== "replies") return undefined;
-    return {
-        limit,
-        resumesAt: typeof resumesAt === "string" && !Number.isNaN(Date.parse(resumesAt)) ? resumesAt : null,
-        canAsk: canAsk === true,
-        asked: asked === true,
-    };
-}
-
 function appStepOf(effects: unknown): BrickJob["appStep"] {
     if (!Array.isArray(effects)) return undefined;
     if (effects.includes("done")) return "ran";
@@ -180,9 +149,6 @@ export function parseBrickJob(value: unknown): BrickJob | undefined {
         reason: typeof o.reason === "string" ? o.reason : null,
         answer: text(o.answer) ?? null,
         appStep: appStepOf(o.effects),
-        replies: typeof o.replies === "number" && o.replies > 0 ? Math.floor(o.replies) : 0,
-        ownKey: o.ownKey === true,
-        usedUp: usedUpOf(o.usedUp),
         createdAt: typeof o.createdAt === "string" ? o.createdAt : "",
         endedAt: typeof o.endedAt === "string" ? o.endedAt : null,
     };

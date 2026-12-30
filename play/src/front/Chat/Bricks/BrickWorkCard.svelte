@@ -1,19 +1,16 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
-    import LL, { locale } from "../../../i18n/i18n-svelte";
+    import LL from "../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
-    import { replyLimitTime } from "../Bots/BotReplyLimit";
     import BrickPicture from "./BrickPicture.svelte";
     import { brickWorkState, brickWorkTitle, isOpenBrickJob } from "./BrickWork";
-    import { askMoreForBrickJob, followBrickJob, stopBrickJob } from "./BrickWorkStore";
+    import { followBrickJob, stopBrickJob } from "./BrickWorkStore";
     import { brickWorkLine, brickWorkStateWord } from "./BrickWorkWords";
     import { myBricksStore } from "./MyBricksStore";
-    import { openBrickMind } from "./Templates/OpenBrick";
 
     /**
      * The job card (game #2277), under the reply of the Brick that asked: what was asked, who is helping and how far they
-     * are, what it has used, with Stop while there is something to stop. It is the same card after the job ends, without
-     * Stop. When the job stopped for want of replies, a second card says which ran out and what can be done.
+     * are, with Stop while there is something to stop. It is the same card after the job ends, without Stop.
      */
     export let workId: string;
 
@@ -22,44 +19,12 @@
     onDestroy(release);
 
     let stopping = false;
-    let asking = false;
 
     $: job = $store;
     $: state = job ? brickWorkState(job) : undefined;
     $: open = !!job && isOpenBrickJob(job);
     $: helper = job ? ($myBricksStore ?? []).find((brick) => brick.id === job?.toId) : undefined;
     $: name = job ? helper?.name ?? job.toName : "";
-    // A time that has passed says nothing any more: they are back. An ended job is not read again, so the card waits
-    // for that time itself
-    let back = false;
-    let backTimer: ReturnType<typeof setTimeout> | undefined;
-    function waitUntilBack(resumesAt: string | null | undefined) {
-        clearTimeout(backTimer);
-        const left = resumesAt ? Date.parse(resumesAt) - Date.now() : undefined;
-        back = left !== undefined && left <= 0;
-        if (left !== undefined && left > 0) backTimer = setTimeout(() => (back = true), left);
-    }
-    $: waitUntilBack(job?.usedUp?.resumesAt);
-    onDestroy(() => clearTimeout(backTimer));
-    $: usedUp = back ? undefined : job?.usedUp;
-    $: usedUpText = usedUp
-        ? [
-              usedUp.resumesAt
-                  ? $LL.chat.brick.work.usedUpBack({ time: replyLimitTime(usedUp.resumesAt, $locale) })
-                  : "",
-              usedUp.limit === "tasks" ? $LL.chat.brick.work.usedUpChat() : "",
-              $LL.chat.brick.work.usedUpAgain(),
-          ]
-              .filter(Boolean)
-              .join(" ")
-        : "";
-
-    async function askMore() {
-        asking = true;
-        const asked = await askMoreForBrickJob(workId);
-        asking = false;
-        if (!asked) warningMessageStore.addWarningMessage($LL.chat.brick.work.askMoreFailed());
-    }
 
     async function stop() {
         stopping = true;
@@ -91,16 +56,6 @@
             </span>
             <span class="bw-state {state}" data-testid="brickWorkState">{brickWorkStateWord(state, $LL)}</span>
         </div>
-        {#if job.replies > 0}
-            <p class="bw-used" data-testid="brickWorkUsed">
-                <span>{$LL.chat.brick.work.fromAllowance()}</span>
-                <b>{$LL.chat.brick.work.replyCount({ count: job.replies })}</b>
-            </p>
-        {:else if job.ownKey}
-            <p class="bw-used" data-testid="brickWorkUsed">
-                <span>{$LL.chat.brick.work.onOwnKey()}</span>
-            </p>
-        {/if}
         {#if job.appStep === "ran" && !open && state !== "done"}
             <p class="bw-note">{$LL.chat.brick.work.appStepRan()}</p>
         {:else if job.appStep === "maybe" && !open}
@@ -118,32 +73,6 @@
             >
         {/if}
     </div>
-    {#if usedUp}
-        <div class="bw bw-out" role="group" aria-labelledby="bw-out-{workId}" data-testid="brickWorkUsedUp">
-            <b class="bw-out-title" id="bw-out-{workId}">
-                {usedUp.limit === "tasks" ? $LL.chat.brick.work.usedUpTasks() : $LL.chat.brick.work.usedUpAll()}
-            </b>
-            <p class="bw-note" dir="auto">{usedUpText}</p>
-            {#if usedUp.canAsk}
-                <button
-                    type="button"
-                    class="bw-cta"
-                    data-testid="brickWorkAskMore"
-                    disabled={asking || usedUp.asked}
-                    on:click|stopPropagation={() => {
-                        askMore().catch((error) => console.error(error));
-                    }}>{usedUp.asked ? $LL.chat.brick.work.askedMore() : $LL.chat.brick.work.askMore()}</button
-                >
-            {/if}
-            <button
-                type="button"
-                class="bw-stop"
-                data-testid="brickWorkOwnAccount"
-                on:click|stopPropagation={() => openBrickMind(job?.toId ?? "", "own-account")}
-                >{$LL.chat.brick.work.ownAccount()}</button
-            >
-        </div>
-    {/if}
 {/if}
 
 <style>
@@ -238,52 +167,8 @@
     .bw-state.done {
         color: #86efac;
     }
-    .bw-state.needsYou,
-    .bw-state.notStarted {
+    .bw-state.needsYou {
         color: #fcd34d;
-    }
-    .bw-used {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        margin: 0;
-        padding-top: 8px;
-        border-top: 1px solid rgba(255, 255, 255, 0.14);
-        font-size: 12.5px;
-        line-height: 1.4;
-        color: rgba(255, 255, 255, 0.82);
-    }
-    .bw-used b {
-        flex: none;
-        color: #fff;
-    }
-    .bw-out {
-        gap: 8px;
-        box-shadow: inset 0 0 0 1.5px rgba(167, 139, 250, 0.45);
-    }
-    .bw-out-title {
-        font-size: 14px;
-        line-height: 1.35;
-    }
-    .bw-cta {
-        min-height: 44px;
-        margin: 4px 0 0;
-        border: 0;
-        border-radius: 999px;
-        background: linear-gradient(90deg, #7c2ae8, #4156f6);
-        font: inherit;
-        font-size: 14px;
-        font-weight: 700;
-        color: #fff;
-        cursor: pointer;
-    }
-    .bw-cta:disabled {
-        opacity: 0.6;
-        cursor: default;
-    }
-    .bw-cta:focus-visible {
-        outline: 3px solid #c4b5fd;
-        outline-offset: 2px;
     }
     .bw-note {
         margin: 0;

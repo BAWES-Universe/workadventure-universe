@@ -216,25 +216,3 @@ export async function stopBrickJob(id: string): Promise<boolean> {
     await Promise.all([loops.get(id)?.run(), loops.get("open")?.run()]);
     return stopped;
 }
-
-/**
- * "Ask for more" on a job that stopped for want of replies. When Orbit did not record the ask, the job is read again: there
- * may be room by now, and then there is nothing to ask for. False only when the ask did not go through and is still wanted.
- */
-export async function askMoreForBrickJob(id: string): Promise<boolean> {
-    const askedIn = era;
-    try {
-        await botApiService.askMoreForBrickWork(id);
-    } catch (error) {
-        console.warn("[BrickWork] Could not ask for more", (error as { status?: number })?.status ?? "");
-        unread.add(id);
-        await loops.get(id)?.run();
-        const reread = records.get(id);
-        const job = reread && get(reread);
-        return !!job && !job.usedUp;
-    }
-    const store = records.get(id);
-    const known = store && get(store);
-    if (askedIn === era && store && known?.usedUp) store.set({ ...known, usedUp: { ...known.usedUp, asked: true } });
-    return true;
-}

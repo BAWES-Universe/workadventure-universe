@@ -158,12 +158,6 @@ function randomPageLoadId(): string {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
-/** Where a report stands, as Orbit says it to the person who sent it: one line each in the report's sheet. */
-const REPORT_STATUSES = ["new", "working", "fixed", "not_a_problem", "not_working", "no_longer", "built"] as const;
-type ReportStatus = (typeof REPORT_STATUSES)[number];
-const isReportStatus = (status: unknown): status is ReportStatus =>
-    (REPORT_STATUSES as readonly unknown[]).includes(status);
-
 export class BotApiService {
     private accessToken: string | null = null;
     /** The game's token this service signs in with; renewed in place when its OIDC access token runs out. */
@@ -581,7 +575,7 @@ export class BotApiService {
 
         // Build headers
         const headers: Record<string, string> = {
-            "Content-Type": "application/json",
+            ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
             ...(options.headers as Record<string, string>),
         };
         if (sessionToken) {
@@ -830,7 +824,7 @@ export class BotApiService {
         receipt?: {
             symptom?: "stale_job" | "start_failed" | "start_unknown" | "start_expired";
             reference: string;
-            status: ReportStatus;
+            status: "new" | "working" | "fixed" | "not_a_problem";
             frequency: "recorded" | "recurring";
         };
     } | null> {
@@ -846,7 +840,7 @@ export class BotApiService {
             data.state === "live" &&
             typeof reference === "string" &&
             /^RC-[A-F0-9]{8}$/.test(reference) &&
-            isReportStatus(status) &&
+            (status === "new" || status === "working" || status === "fixed" || status === "not_a_problem") &&
             (frequency === "recorded" || frequency === "recurring")
         ) {
             const reason =
@@ -872,9 +866,7 @@ export class BotApiService {
         try {
             // The answer's body is read within the deadline too: headers that come with a body that never ends still fail in time
             return await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, async (signal) => {
-                // `states=2`: this game has a line for every state below. An older Orbit ignores it
-                const query = route === "status" ? "?states=2" : "";
-                const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}${query}`, {
+                const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}`, {
                     method: "POST",
                     // The language the game is shown in, so a later word about this report comes in it
                     headers: {
@@ -1648,11 +1640,6 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/work-cards/${encodeURIComponent(workId)}/stop`, { method: "POST" });
     }
 
-    /** "Ask for more" on a job that stopped for want of replies. Nothing is charged or given by asking. */
-    async askMoreForBrickWork(workId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/work-cards/${encodeURIComponent(workId)}/more`, { method: "POST" });
-    }
-
     /**
      * A Brick's computer as its owner sees it (game #2000): whether it is on, what it is doing, how much of the month is
      * left. Only reads; it never makes or wakes anything. `{ computer }`.
@@ -2324,6 +2311,11 @@ export class BotApiService {
     async getDrive(words?: string): Promise<unknown> {
         const query = words === undefined ? "" : `?${new URLSearchParams({ q: words }).toString()}`;
         return await this.brickWrite(`/api/bricks/drive${query}`, {});
+    }
+
+    /** A first page, when this Orbit has a converter. Full files from chat readers never take this route. */
+    async filePreview(body: FormData, signal: AbortSignal): Promise<Response> {
+        return this.fetch("/api/bricks/drive/preview", { method: "POST", body, signal, redirect: "error" });
     }
 
     /** What "Free up space" can clear. */

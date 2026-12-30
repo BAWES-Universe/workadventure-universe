@@ -13,7 +13,6 @@ import type {
     ModifyCustomEntityMessage,
     UploadEntityMessage,
 } from "@workadventure/messages";
-import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { fileSystem } from "../fileSystem";
 import { mapPathUsingDomainWithPrefix } from "./PathMapper";
 
@@ -190,11 +189,6 @@ export class CustomEntityCollectionService {
                 await fileSystem.deleteFiles(this.getEntityToUploadVirtualPath(picture.imagePath));
             } catch (e) {
                 console.error(`[${new Date().toISOString()}] Could not remove the file of ${picture.id}`, e);
-                reportFailure(
-                    "map-storage/Services/CustomEntityCollectionService",
-                    "Could not remove the file of …",
-                    e
-                );
             }
         }
     }

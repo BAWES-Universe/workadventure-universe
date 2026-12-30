@@ -1,7 +1,6 @@
 import type { GameMap } from "@workadventure/map-editor";
 import { DeleteAreaCommand } from "@workadventure/map-editor";
 import pLimit from "p-limit";
-import { reportFailure } from "@workadventure/shared-utils/src/ReportFailure";
 import { _axios } from "../../Services/axiosInstance";
 import type { HookManager } from "../../Modules/HookManager";
 
@@ -38,11 +37,6 @@ export class DeleteAreaMapStorageCommand extends DeleteAreaCommand {
             await Promise.all(promises);
         } catch (error) {
             console.error(`[${new Date().toISOString()}] Failed to execute all request on resourceUrl`, error);
-            reportFailure(
-                "map-storage/Commands/Area/DeleteAreaMapStorageCommand",
-                "Failed to execute all request on resourceUrl",
-                error
-            );
         }
     }
 }
