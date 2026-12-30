@@ -6,8 +6,6 @@
     import ArtifactCowebsiteComponent from "../Cowebsites/ArtifactCowebsiteComponent.svelte";
     import { ArtifactCoWebsite } from "../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import { YourArtifactsCoWebsite } from "../../WebRtc/CoWebsite/YourArtifactsCoWebsite";
-    import { TeamCopyCoWebsite } from "../../WebRtc/CoWebsite/TeamCopyCoWebsite";
-    import TeamCopyCowebsiteComponent from "../Cowebsites/TeamCopyCowebsiteComponent.svelte";
     import YourArtifactsCowebsiteComponent from "../Cowebsites/YourArtifactsCowebsiteComponent.svelte";
     import FileViewerCowebsiteComponent from "../Cowebsites/FileViewerCowebsiteComponent.svelte";
     import { SimpleCoWebsite } from "../../WebRtc/CoWebsite/SimpleCoWebsite";
@@ -411,8 +409,6 @@
                     />
                 {:else if coWebsite instanceof ArtifactCoWebsite}
                     <ArtifactCowebsiteComponent actualCowebsite={coWebsite} visible={coWebsite === activeCowebsite} />
-                {:else if coWebsite instanceof TeamCopyCoWebsite}
-                    <TeamCopyCowebsiteComponent actualCowebsite={coWebsite} visible={coWebsite === activeCowebsite} />
                 {:else if coWebsite instanceof YourArtifactsCoWebsite}
                     <YourArtifactsCowebsiteComponent visible={coWebsite === activeCowebsite} />
                 {:else if coWebsite instanceof SimpleCoWebsite}
@@ -554,12 +550,11 @@
         text-overflow: ellipsis;
     }
 
+    /* May say whose a page is: it goes onto more lines rather than being cut */
     .open-list-text small {
         font-size: 11px;
         opacity: 0.6;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
     }
 
     .open-list-x {

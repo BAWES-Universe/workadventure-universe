@@ -16,10 +16,12 @@ import { installEmailRedaction } from "./redactEmails";
 import { randomUUID } from 'crypto';
 import { BotManager } from './BotManager';
 import { BotAPI } from './BotAPI';
+import { deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
+import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
@@ -258,6 +260,9 @@ let stopBrickListening: (() => void) | undefined;
 /** How often Orbit is asked for the goals and tasks that fell due (#2002). Nothing depends on exactly when: Orbit is the scheduler. */
 const BRICK_DUE_EVERY_MS = 60 * 1000;
 let brickRunner: BrickRunner | undefined;
+// A request one Brick passed to another has someone waiting on it (game #2277): picked up, checked for Stop and answered within seconds
+const BRICK_WORK_EVERY_MS = 10 * 1000;
+let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
@@ -334,7 +339,6 @@ async function setupMatrix(): Promise<void> {
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
         appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
         undoAnswers: (botId, userUuid, from, to, change) => adminApiService.undoAnswerLength(botId, userUuid, from, to, change),
-        answersReceipt: (botId, userUuid, ref) => adminApiService.answerLengthReceipt(botId, userUuid, ref),
         readyApps: (botId, userUuid) => adminApiService.claimReadyAppAsks(botId, userUuid),
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
@@ -359,8 +363,18 @@ async function setupMatrix(): Promise<void> {
     // instead of being lost behind a marker (GPT's sixth answer, finding 9)
     matrixRouter = createMatrixAppServiceRouter(matrixConfig, matrixBridge, { inbox: createEventInbox(() => botRegistry.evidenceClient(), { expected: () => botRegistry.sharedStoreExpected() }) });
     preRouters.push(matrixRouter);
+    const saidReportNotices = saidNotices(() => botRegistry.evidenceClient());
     // Every half minute: the events whose server went away are taken up here, oldest first
-    matrixRecoverInterval = setInterval(() => void matrixRouter?.recover(), RECOVER_EVERY_MS);
+    matrixRecoverInterval = setInterval(() => {
+        void matrixRouter?.recover();
+        void deliverReports(
+            (body) => adminApiService.reportWork(body),
+            async (botId, address, text, key) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key)),
+            undefined,
+            undefined,
+            saidReportNotices
+        );
+    }, RECOVER_EVERY_MS);
     matrixRecoverInterval.unref?.();
     // The game shows a bot's state in its chat header and the People list. Same cached lookup the replies use.
     const bridge = matrixBridge;
@@ -443,6 +457,11 @@ async function setupMatrix(): Promise<void> {
         })
     );
     brickRunner.start(BRICK_DUE_EVERY_MS);
+    // One Brick asking another of its owner's (game #2277): the tools are offered in a chat only once the worker that runs them is up
+    const work = createBrickWorkService(ADMIN_API_URL, aiService, dmReplyService, bridge, approvals);
+    brickWork = work.runner;
+    brickWork.start(BRICK_WORK_EVERY_MS);
+    aiService.setWorkClient(work.client);
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.
     computerReports = new ComputerReports(
         { reports: () => adminApiService.computerReports(), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
@@ -492,6 +511,7 @@ async function shutdown(signal: string) {
         // No more tries at hearing Brick changes, even when the game loop never started
         stopBrickListening?.();
         brickRunner?.stop();
+        brickWork?.stop();
         computerReports?.stop();
         
         // Stop movement analysis

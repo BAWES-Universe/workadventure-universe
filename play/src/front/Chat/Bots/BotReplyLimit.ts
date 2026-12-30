@@ -18,8 +18,6 @@ export interface BotReplyLimit {
     who: ReplyLimitAsker;
     botId: string;
     botName: string;
-    /** They have no Universe AI replies at all, so no time is named. */
-    noTime?: true;
 }
 
 /** Which card a reached limit shows. */
@@ -32,7 +30,7 @@ const NAME_MAX = 120;
 /** A reply limit as the bot sends it, or undefined when any part of it is missing or not one we know. */
 export function parseBotReplyLimit(value: unknown, botId: string, botName: string): BotReplyLimit | undefined {
     if (!value || typeof value !== "object" || !botId) return undefined;
-    const { limit, resetsAt, who, noTime } = value as Partial<Record<keyof BotReplyLimit, unknown>>;
+    const { limit, resetsAt, who } = value as Partial<Record<keyof BotReplyLimit, unknown>>;
     if (!KINDS.includes(limit as ReplyLimitKind) || !ASKERS.includes(who as ReplyLimitAsker)) return undefined;
     if (typeof resetsAt !== "string" || Number.isNaN(Date.parse(resetsAt))) return undefined;
     return {
@@ -41,7 +39,6 @@ export function parseBotReplyLimit(value: unknown, botId: string, botName: strin
         who: who as ReplyLimitAsker,
         botId,
         botName: botName.trim().slice(0, NAME_MAX),
-        ...(noTime === true ? { noTime: true as const } : {}),
     };
 }
 

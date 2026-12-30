@@ -816,15 +816,51 @@ export class BotApiService {
     /** What became of a note (taken back on another device, words already sent), with its key alone. Null when Orbit could not say. */
     async brickReportStatus(
         id: string,
-        key: string
-    ): Promise<{ state: "live" | "taken_back" | "not_found"; words: string } | null> {
-        const data = await this.brickReportCall<{ state?: unknown; words?: unknown }>("status", { id, key });
+        key: string,
+        language?: string
+    ): Promise<{
+        state: "live" | "taken_back" | "not_found";
+        words: string;
+        receipt?: {
+            symptom?: "stale_job" | "start_failed" | "start_unknown" | "start_expired";
+            reference: string;
+            status: "new" | "working" | "fixed" | "not_a_problem";
+            frequency: "recorded" | "recurring";
+        };
+    } | null> {
+        const data = await this.brickReportCall<{
+            state?: unknown;
+            words?: unknown;
+            receipt?: { symptom?: unknown; reference?: unknown; status?: unknown; frequency?: unknown };
+        }>("status", { id, key }, language);
         if (data?.state !== "live" && data?.state !== "taken_back" && data?.state !== "not_found") return null;
-        return { state: data.state, words: typeof data.words === "string" ? data.words : "" };
+        const basic = { state: data.state, words: typeof data.words === "string" ? data.words : "" } as const;
+        const { reference, status, frequency, symptom } = data.receipt ?? {};
+        if (
+            data.state === "live" &&
+            typeof reference === "string" &&
+            /^RC-[A-F0-9]{8}$/.test(reference) &&
+            (status === "new" || status === "working" || status === "fixed" || status === "not_a_problem") &&
+            (frequency === "recorded" || frequency === "recurring")
+        ) {
+            const reason =
+                symptom === "stale_job" ||
+                symptom === "start_failed" ||
+                symptom === "start_unknown" ||
+                symptom === "start_expired"
+                    ? symptom
+                    : undefined;
+            return { ...basic, receipt: { reference, status, frequency, symptom: reason } };
+        }
+        return basic;
     }
 
     /** One call to Orbit's note routes, with the key alone (no sign-in, no cookies). Null when Orbit can't be asked or did not answer. */
-    private async brickReportCall<T>(route: "words" | "status", body: Record<string, string>): Promise<T | null> {
+    private async brickReportCall<T>(
+        route: "words" | "status",
+        body: Record<string, string>,
+        language?: string
+    ): Promise<T | null> {
         const adminUrl = this.adminUrl;
         if (!adminUrl) return null;
         try {
@@ -832,7 +868,11 @@ export class BotApiService {
             return await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, async (signal) => {
                 const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}`, {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    // The language the game is shown in, so a later word about this report comes in it
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...(language ? { "Accept-Language": language } : {}),
+                    },
                     credentials: "omit",
                     body: JSON.stringify(body),
                     signal,
@@ -893,13 +933,6 @@ export class BotApiService {
         } catch {
             return null;
         }
-    }
-
-    /** "Check now" on one of the player's own keys: asks its company for an answer. True when it works. */
-    async checkMyAiKey(keyId: string): Promise<boolean> {
-        const response = await this.fetch(`/api/me/ai-keys/${encodeURIComponent(keyId)}/check`, { method: "POST" });
-        const body = (await response.json()) as { status?: unknown };
-        return body.status === "working";
     }
 
     /**
@@ -1757,7 +1790,7 @@ export class BotApiService {
      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
      * can't be reached.
      */
-    async askForMoreUsage(category?: "apps" | "computer" | "replies"): Promise<unknown> {
+    async askForMoreUsage(category?: "apps" | "computer"): Promise<unknown> {
         const response = await this.fetch("/api/me/usage/ask-for-more", {
             method: "POST",
             ...(category
@@ -2212,18 +2245,11 @@ export class BotApiService {
     /**
      * The owner's own tap on a goal or task (game #2002): Pause, Resume, Mark done, Reopen, Snooze, Keep going or Run now. Answers `{ item }`
      * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run.
-     * `onKey` is "Go on" on what waits for the person's word: the account that was named, as the item sent it.
      */
-    async tapBrickItem(
-        brickId: string,
-        itemId: string,
-        action: string,
-        key?: string,
-        onKey?: string
-    ): Promise<unknown> {
+    async tapBrickItem(brickId: string, itemId: string, action: string, key?: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
             method: "PATCH",
-            body: JSON.stringify({ action, key, onKey }),
+            body: JSON.stringify(key === undefined ? { action } : { action, key }),
         });
     }
 
@@ -2308,20 +2334,13 @@ export class BotApiService {
     }
 
     /** The look before creating a Brick from a template (`{ template }`). Rejects with status 404 when it is not there. */
-    async getTemplatePreview(templateId: string, fromDiscover = false): Promise<unknown> {
-        // From Discover, Orbit credits the maker by their public name only
-        const from = fromDiscover ? "?from=discover" : "";
-        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}${from}`, {});
+    async getTemplatePreview(templateId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}`, {});
     }
 
     /** "Create Brick": the person's own new Brick from a template. Answers with its card and where it came from. */
-    async useTemplate(templateId: string, name?: string, fromDiscover = false, version?: number): Promise<unknown> {
-        const query = new URLSearchParams();
-        if (fromDiscover) query.set("from", "discover");
-        // The version they read: Orbit refuses ("changed") when the maker has shared a newer one since
-        if (version !== undefined) query.set("version", String(version));
-        const asked = query.toString() ? `?${query.toString()}` : "";
-        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}/use${asked}`, {
+    async useTemplate(templateId: string, name?: string): Promise<unknown> {
+        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}/use`, {
             method: "POST",
             body: JSON.stringify(name ? { name } : {}),
         });

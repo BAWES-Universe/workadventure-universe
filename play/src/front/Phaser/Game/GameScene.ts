@@ -64,6 +64,7 @@ import { Room } from "../../Connection/Room";
 import { rememberRoomLeft } from "../../Connection/MembersOnlyExit";
 import { CharacterTextureError } from "../../Exception/CharacterTextureError";
 import { localUserStore } from "../../Connection/LocalUserStore";
+import { ABSOLUTE_PUSHER_URL } from "../../Enum/ComputedConst";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
 import { getBotServerUrl } from "../../external-modules/bots/services/BotServerUrl";
 import { refreshThisDeviceOnce } from "../../Notification/Push/PushDevice";
@@ -150,6 +151,7 @@ import { openChat } from "../../Chat/openChat";
 import type { HasPlayerMovedInterface } from "../../Api/Events/HasPlayerMovedInterface";
 import { extensionModuleStore, gameSceneIsLoadedStore, gameSceneStore } from "../../Stores/GameSceneStore";
 import { reportJoinStep } from "../../Stores/LoaderStore";
+import { enterRoomForEmojis } from "../../Components/EmojiPicker/customEmoji";
 import { exploreStore } from "../../Stores/ExploreStore";
 import { friendsStore } from "../../Chat/Stores/FriendsStore";
 import { ringStore } from "../../Chat/Stores/RingStore";
@@ -2220,6 +2222,11 @@ export class GameScene extends DirtyScene {
                 // A new connection has not checked any chat ID yet.
                 this.chatIdProofSent = undefined;
                 exploreStore.load(this.connection);
+                // This universe's own emojis, so messages and reactions with them draw at once
+                enterRoomForEmojis(this.roomUrl, {
+                    address: ABSOLUTE_PUSHER_URL,
+                    token: () => localUserStore.getAuthToken(),
+                });
                 ensureRequestBlockSync();
                 friendsStore.attach(this.connection, localUserStore.isLogged());
                 ringStore.attach(this.connection);

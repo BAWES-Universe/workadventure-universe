@@ -19,6 +19,8 @@ import type { FetchMemberDataByUuidResponse } from "../services/AdminApi";
 import type { AdminSocketTokenData } from "../services/JWTTokenManager";
 import { jwtTokenManager, tokenInvalidException } from "../services/JWTTokenManager";
 import type { Socket, SocketUpgradeFailed } from "../services/SocketManager";
+import { customEmojiName } from "../../common/CustomEmoji";
+import { emojiService } from "../services/EmojiService";
 import { socketManager } from "../services/SocketManager";
 import { ADMIN_SOCKETS_TOKEN, DISABLE_ANONYMOUS, SOCKET_IDLE_TIMER } from "../enums/EnvironmentVariable";
 import type { AdminSocketData } from "../models/Websocket/AdminSocketData";
@@ -1194,7 +1196,6 @@ export class IoSocketController {
                             }
                             case "itemEventMessage":
                             case "variableMessage":
-                            case "emotePromptMessage":
                             case "followRequestMessage":
                             case "followConfirmationMessage":
                             case "followAbortMessage":
@@ -1208,6 +1209,29 @@ export class IoSocketController {
                             }
                             case "editMapCommandMessage": {
                                 socketManager.forwardMessageToBack(socket, message.message);
+                                break;
+                            }
+                            case "emotePromptMessage": {
+                                const { emote } = message.message.emotePromptMessage;
+                                if (!customEmojiName(emote)) {
+                                    socketManager.forwardMessageToBack(socket, message.message);
+                                    break;
+                                }
+                                // A universe's own emoji goes on only when the room's universe has it
+                                const forward = message.message;
+                                emojiService
+                                    .isUniverseEmoji(socket.getUserData().roomId, emote)
+                                    .then((known) => {
+                                        if (known && !socket.getUserData().disconnecting) {
+                                            socketManager.forwardMessageToBack(socket, forward);
+                                        }
+                                    })
+                                    .catch((error) => {
+                                        console.warn(
+                                            "Could not check an emote against the universe's emojis:",
+                                            error instanceof Error ? error.message : "unknown error"
+                                        );
+                                    });
                                 break;
                             }
                             // case "muteParticipantIdMessage": {

@@ -747,12 +747,14 @@ export class SocialBehavior extends BaseBehavior {
         this.botInitiatedPlayers.clear();
     }
 
-    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now(), spoken = false): Promise<void> {
+    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now()): Promise<void> {
         if (!this.bot) {
             console.warn(`[SocialBehavior] onChatMessage: bot is null`);
             return;
         }
 
+        // Asked before anything is waited for: a typed line that follows would answer for this one
+        const spoken = this.bot.saidOutLoud?.(spaceName, senderId) === true;
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[SocialBehavior] onChatMessage received: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
@@ -831,8 +833,9 @@ export class SocialBehavior extends BaseBehavior {
         // Store player's message in memory (original, without augmented file content)
         // The memory this line's turn began with: a file of theirs may have been read past the connection's end
         const memory = ConversationMemory.ofTurn(botId, senderId) ?? this.conversationMemory;
-        if (arrived || spoken) memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived, false, spoken);
+        if (arrived) memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
         else memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName);
+        if (spoken) memory?.markSpoken?.(botId, senderId);
         keepFiles();
 
         // Store player's message in conversation storage (original, without augmented file content)
@@ -854,7 +857,7 @@ export class SocialBehavior extends BaseBehavior {
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt, undefined, spoken
+            url, mediaType, mimeType, galleryUrls, heardAt
         );
     }
 

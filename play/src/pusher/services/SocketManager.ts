@@ -475,6 +475,19 @@ export class SocketManager implements ZoneEventListener {
     }
 
     /**
+     * The room the person is connected to that has this address (its query and anchor aside), as their socket named it,
+     * or undefined when they are in no such room.
+     */
+    public roomOf(userIdentifier: string, roomUrl: string): string | undefined {
+        const address = (url: string) => url.split(/[?#]/, 1)[0];
+        for (const socket of this.socketsByIdentifier.of(userIdentifier)) {
+            const { disconnecting, roomId } = socket.getUserData();
+            if (!disconnecting && address(roomId) === address(roomUrl)) return roomId;
+        }
+        return undefined;
+    }
+
+    /**
      * Whether an account (or guest) has a tab in the space with this name (the name the browser and the bots use,
      * without the world). The pusher uses it to vouch that a person is in the chat an artifact was made in.
      */

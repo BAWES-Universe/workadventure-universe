@@ -178,8 +178,6 @@ export interface ReplyLimitReached {
     resetsAt: string;
     /** Which button the card shows: Sign in (guest), Ask the maker (member) or Use my AI key (maker). */
     who: 'guest' | 'member' | 'maker';
-    /** They have no Universe AI replies at all: the card names no time. */
-    noTime?: true;
 }
 
 export interface AIStreamChunk {

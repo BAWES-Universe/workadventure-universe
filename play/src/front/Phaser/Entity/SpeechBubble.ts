@@ -1,9 +1,12 @@
+import { drawSaidEmojis } from "./SaidEmojis";
+
 export class SpeechBubble {
     private element: HTMLElement;
 
     constructor(text = "", maxWidth = 150) {
         this.element = document.createElement("div");
         this.element.textContent = text;
+        drawSaidEmojis(this.element);
         this.element.classList.add(
             "bg-white/80",
             "backdrop-blur-[1px]",

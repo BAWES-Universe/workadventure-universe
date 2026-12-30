@@ -38,7 +38,7 @@ export type ReplyLimitKind = (typeof REPLY_LIMIT_KINDS)[number];
 /** Who reached it, so the card shows the one button that fits them: Sign in, Ask the maker, or Use my AI key. */
 export const REPLY_ASKERS = ['guest', 'member', 'maker'] as const;
 export type ReplyAsker = (typeof REPLY_ASKERS)[number];
-export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker; noTime?: true };
+export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker };
 
 export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: string): string {
     const baseUrl = new URL(adminApiUrl.toString());
@@ -179,6 +179,7 @@ export interface ArtifactMediaUpload {
  * person asked to tell the team something: Orbit answers them cleaned (`wordsPreview`) and keeps none of them.
  */
 export interface BrickReportSend {
+    code?: string;
     botId: string;
     /** Who was in the chat (person:<id>, guest:<id>): Orbit keeps only a one-way hash, to count different people. */
     personKey?: string;
@@ -1586,28 +1587,14 @@ export class AdminApiService {
     onBrickSaved?: (botId: string) => void | Promise<void>;
 
     /** The owner told their Brick how much to say, in its chat: saved, answered with the setting as it was and as it is (POST /api/bots/:id/answer-length). */
-    async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }, ref?: string): Promise<{ before: AnswerSetting; after: AnswerSetting; change?: string }> {
-        const response = await this.brickCall<{ before?: unknown; after?: unknown; change?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, set, ...(ref ? { ref } : {}) });
+    async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }): Promise<{ before: AnswerSetting; after: AnswerSetting; change?: string }> {
+        const response = await this.brickCall<{ before?: unknown; after?: unknown; change?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, set });
         const before = parseAnswerSetting(response.data?.before);
         const after = parseAnswerSetting(response.data?.after);
         if (!before || !after) throw new Error('Orbit answered without the setting');
         await this.onBrickSaved?.(botId);
         const change = response.data?.change;
         return { before, after, ...(typeof change === 'string' && change ? { change } : {}) };
-    }
-
-    /** What the save named `ref` did, when its answer never came: null when it saved nothing. Throws when Orbit cannot say. */
-    async answerLengthReceipt(botId: string, userId: string, ref: string): Promise<{ length: AnswerLength; topic?: string; before: AnswerSetting; after: AnswerSetting; change?: string } | null> {
-        const response = await this.brickCall<{ receipt?: { length?: unknown; topic?: unknown; before?: unknown; after?: unknown; change?: unknown } | null }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, receiptOf: ref });
-        const receipt = response.data?.receipt;
-        if (receipt === null) return null;
-        const before = parseAnswerSetting(receipt?.before);
-        const after = parseAnswerSetting(receipt?.after);
-        const length = receipt?.length;
-        if (!before || !after || (length !== 'match' && length !== 'short' && length !== 'full')) throw new Error('Orbit answered without a receipt');
-        await this.onBrickSaved?.(botId);
-        const { topic, change } = receipt!;
-        return { length, ...(typeof topic === 'string' && topic ? { topic } : {}), before, after, ...(typeof change === 'string' && change ? { change } : {}) };
     }
 
     /** "Undo" on that change's card: `changed` when it was changed again since, and then left as it is. */
@@ -1678,6 +1665,21 @@ export class AdminApiService {
     async confirmBrickReports(botId: string, ids: string[]): Promise<number> {
         const response = await this.brickCall<{ confirmed?: unknown }>('post', 'api/bricks/reports/delivered', { botId, ids: ids.slice(0, 4) });
         return typeof response.data?.confirmed === 'number' ? response.data.confirmed : 0;
+    }
+
+    async lookupReportCase(tool: string, code: string, effect: string): Promise<Record<string, unknown> | null> {
+        const response = await this.brickCall<{ found: Record<string, unknown> | null }>('post', 'api/bricks/reports/work', { action: 'case', tool, code, effect });
+        return response.data.found;
+    }
+
+    async reportWork(body: object): Promise<import('./ReportDelivery').ReportWork> {
+        const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body);
+        const { action } = body as { action?: unknown };
+        // An acknowledgement counts only when Orbit says so: a 200 from something in between (a page, say) must not clear the records
+        if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
+            throw new Error('Orbit did not acknowledge');
+        }
+        return response.data;
     }
 
     /** May the suggestion for this topic be shown now? Orbit says yes once per person and topic, on every device (#1996). */
@@ -3005,12 +3007,12 @@ export class AdminApiService {
                 input,
                 { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 5000 }
             );
-            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string; noTime: boolean }>;
+            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string }>;
             if (body?.allowed !== false) return { allowed: true };
             const limit = REPLY_LIMIT_KINDS.find((kind) => kind === body.limit);
             const who = REPLY_ASKERS.find((asker) => asker === body.who);
             if (!limit || !who || typeof body.resetsAt !== 'string' || Number.isNaN(Date.parse(body.resetsAt))) return { allowed: true };
-            return { allowed: false, limit, resetsAt: body.resetsAt, who, ...(body.noTime === true ? { noTime: true as const } : {}) };
+            return { allowed: false, limit, resetsAt: body.resetsAt, who };
         } catch (error) {
             const msg = (axios.isAxiosError(error) && error.response?.status) || (error as Error)?.message || 'Unknown error';
             console.warn(`[AdminApiService] Reply limit check failed, letting the reply through: ${msg}`);
@@ -3717,18 +3719,18 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
-    }): Promise<void> {
+    }): Promise<boolean> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.warn('[AdminApiService] Admin API not configured, skipping AI usage tracking');
             }
-            return;
+            return true;
         }
 
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!botServiceToken) {
             console.warn('[AdminApiService] BOT_SERVICE_TOKEN not set, skipping AI usage tracking');
-            return;
+            return true;
         }
 
         try {
@@ -3778,6 +3780,12 @@ export class AdminApiService {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[AdminApiService] Usage tracking response:`, response.status, JSON.stringify(response.data, null, 2));
             }
+            // Only Orbit's own word counts: a gateway or a sign-in page can answer 200 for it
+            if (response?.data?.status !== 'tracked') {
+                console.warn('[AdminApiService] Orbit did not confirm the usage report');
+                return false;
+            }
+            return true;
         } catch (error: any) {
             // Fire-and-forget: don't throw, just log
             console.error('[AdminApiService] Error tracking AI usage:', error);
@@ -3787,6 +3795,8 @@ export class AdminApiService {
             } else if (error.message) {
                 console.error('[AdminApiService] Error message:', error.message);
             }
+            // Said to the caller: work one Brick does for another goes no further on a call Orbit has not counted
+            return false;
         }
     }
 

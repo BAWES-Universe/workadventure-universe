@@ -34,7 +34,7 @@ function refused(reason: string, summary: string, outcome: ReadOutcome): ReadOut
     return { type: 'document', text: `[Couldn't read this ${LABEL}: ${reason}]`, summary, outcome };
 }
 
-export type MemberKind = 'text' | 'word' | 'sheet' | 'slides' | 'pdf';
+type MemberKind = 'text' | 'word' | 'sheet' | 'slides' | 'pdf';
 
 /** The most files left out for size that the opening lines name; the contents list gives the rest. */
 const NAMED_OVER_SIZE = 20;
@@ -45,14 +45,14 @@ const IMAGE_EXT = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'h
 const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'weba']);
 const VIDEO_EXT = new Set(['mp4', 'm4v', 'webm', 'mov', 'mkv', 'avi', 'ogv']);
 
-export function extensionOf(path: string): string {
+function extensionOf(path: string): string {
     const base = path.slice(path.lastIndexOf('/') + 1);
     const dot = base.lastIndexOf('.');
     return dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
 }
 
 /** What a file inside is, by its name: how to read it, or why it can't be read here. */
-export function classify(info: Pick<ZipEntryInfo, 'path'>): { kind: MemberKind } | { skip: string } {
+function classify(info: ZipEntryInfo): { kind: MemberKind } | { skip: string } {
     const ext = extensionOf(info.path);
     if (TEXT_EXT.has(ext)) return { kind: 'text' };
     if (ext === 'docx' || ext === 'docm') return { kind: 'word' };
@@ -69,7 +69,7 @@ export function classify(info: Pick<ZipEntryInfo, 'path'>): { kind: MemberKind }
 }
 
 /** The text of a file that is plain text, or null when its bytes are not text. */
-export function decodeText(bytes: Buffer): string | null {
+function decodeText(bytes: Buffer): string | null {
     if (bytes.length === 0) return '';
     const probe = bytes.subarray(0, 8192);
     let encoding: 'utf-8' | 'utf-16le' | 'utf-16be' = 'utf-8';
@@ -110,7 +110,7 @@ interface Member {
     start?: number;
 }
 
-export const KIND_LABEL: Record<MemberKind, string> = { text: 'text', word: 'Word', sheet: 'spreadsheet', slides: 'PowerPoint', pdf: 'PDF' };
+const KIND_LABEL: Record<MemberKind, string> = { text: 'text', word: 'Word', sheet: 'spreadsheet', slides: 'PowerPoint', pdf: 'PDF' };
 
 /** Water-filling: every file gets what it needs when the share allows, and the big ones split what the small ones leave. */
 export function allocate(needs: number[], budget: number): number[] {

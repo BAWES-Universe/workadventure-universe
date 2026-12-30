@@ -1659,9 +1659,11 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
     /**
      * Handle chat messages from players
      */
-    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now(), spoken = false): Promise<void> {
+    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now()): Promise<void> {
         if (!this.bot) return;
 
+        // Asked before anything is waited for: a typed line that follows would answer for this one
+        const spoken = this.bot.saidOutLoud?.(spaceName, senderId) === true;
         const botId = this.bot.getBotId();
         const config = this.config as PatrolBehaviorConfig;
 
@@ -1721,8 +1723,9 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         }
         
         // Store player's message in memory (original, without augmented file content)
-        if (arrived || spoken) memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived, false, spoken);
+        if (arrived) memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
         else memory?.addMessage(botId, senderId, historyMessage, 'person', spaceName);
+        if (spoken) memory?.markSpoken?.(botId, senderId);
         keepFiles();
         
         // Store player's message in conversation storage (original, without augmented file content)
@@ -1743,7 +1746,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt, undefined, spoken
+            url, mediaType, mimeType, galleryUrls, heardAt
         );
     }
 

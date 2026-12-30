@@ -17,8 +17,7 @@
  *  - Presentations (.pptx): slide text, tables and speaker notes via
  *    yauzl (streaming unzip) + linkedom (XML); legacy binary .ppt is declined
  *  - ZIP archives: contents list and the text of the files inside that can be read
- *  - Saved emails (.eml, message/rfc822): the headers, the message and the text of its attachments
- *  Word, spreadsheets, presentations, ZIP archives, emails and PDFs are read in a process of
+ *  Word, spreadsheets, presentations, ZIP archives and PDFs are read in a process of
  *  their own through the parser pool (filereading/ParserPool), never on this thread.
  *  - text/html: extract clean markdown via Readability + Turndown
  *  - image/*: note URL, no content extraction
@@ -29,7 +28,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
-import { fileTypeOf, namesNoKind } from './filereading/fileType';
 import { isZipType, zipReadingOn, zipSizesForRead } from './filereading/limits';
 import type { ZipSizeLimits } from './filereading/types';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
@@ -42,26 +40,6 @@ const FILE_PARSER_TIMEOUT_MS = 10_000;
 const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const PPSX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.slideshow';
 const PPT_MIME = 'application/vnd.ms-powerpoint';
-/** How much of a file is asked for to tell its kind, when its server does not say. */
-const SNIFF_BYTES = 4096;
-
-/** The name a link gives its file: what the answer says it is saved as, else what the address says. */
-function fileNameOf(url: string, response: Response): string {
-    let parsed: URL | null = null;
-    try {
-        parsed = new URL(url);
-    } catch {
-        return '';
-    }
-    const disposition = response.headers.get('content-disposition') ?? parsed.searchParams.get('response-content-disposition') ?? '';
-    const named = disposition.match(/filename\*=[\w-]+''([^;]+)/i)?.[1] ?? disposition.match(/filename="?([^";]+)/i)?.[1];
-    const raw = named ?? parsed.pathname.slice(parsed.pathname.lastIndexOf('/') + 1);
-    try {
-        return decodeURIComponent(raw).trim();
-    } catch {
-        return raw.trim();
-    }
-}
 
 export interface ParsedFile {
     type: 'text' | 'image' | 'audio' | 'video' | 'document' | 'webpage' | 'unknown';
@@ -201,11 +179,6 @@ export class FileParser {
             return FileParser.readWithPool('archive', url, base, maxChars, options, zip);
         }
 
-        // A saved email: its message and the files attached to it, read like an archive's
-        if (mt === 'message/rfc822') {
-            return FileParser.readWithPool('email', url, base, maxChars, options);
-        }
-
         // Web pages (HTML) — extract with Readability + Turndown
         if (mt === 'text/html' || mt === 'application/xhtml+xml') {
             return FileParser.parseWebPage(url, base, maxChars, options.signal);
@@ -291,7 +264,7 @@ export class FileParser {
         if (kind === 'presentation') {
             return { ...base, type: 'document', text: `[Couldn't read this PowerPoint file: ${message}]`, summary: 'Failed to parse PowerPoint presentation', outcome: 'invalid' };
         }
-        const name = kind === 'pdf' ? 'PDF' : kind === 'word' ? 'Word document' : kind === 'spreadsheet' ? 'spreadsheet' : kind === 'archive' ? 'ZIP file' : kind === 'email' ? 'email' : 'PowerPoint presentation';
+        const name = kind === 'pdf' ? 'PDF' : kind === 'word' ? 'Word document' : kind === 'spreadsheet' ? 'spreadsheet' : kind === 'archive' ? 'ZIP file' : 'PowerPoint presentation';
         return { ...base, type: 'document', text: `[Failed to extract ${name} content: ${message}]`, summary: `Failed to parse ${name}`, outcome: 'invalid' };
     }
 
@@ -677,42 +650,27 @@ export class FileParser {
                 // validate the initial URL AND every redirect target, so a
                 // public attacker URL cannot 302 the request into an internal
                 // or private endpoint (localhost, 169.254.169.254, 10.x, ...).
-                const request = async (init: RequestInit): Promise<{ response: Response; url: string } | null> => {
-                    const MAX_REDIRECTS = 5;
-                    let currentUrl = url;
-                    for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
-                        await Promise.race([FileParser.validateUrl(currentUrl), abortRace]);
-                        const response = await fetch(currentUrl, { ...init, redirect: 'manual', signal: controller.signal });
-                        if (response.status >= 300 && response.status < 400) {
-                            const location = response.headers.get('location');
-                            if (!location) return null;
-                            currentUrl = new URL(location, currentUrl).href;
-                            continue; // validate next hop
+                const MAX_REDIRECTS = 5;
+                let currentUrl = url;
+                for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
+                    await Promise.race([FileParser.validateUrl(currentUrl), abortRace]);
+                    const response = await fetch(currentUrl, {
+                        method: 'HEAD',
+                        redirect: 'manual',
+                        signal: controller.signal,
+                    });
+                    if (response.status >= 300 && response.status < 400) {
+                        const location = response.headers.get('location');
+                        if (!location) {
+                            return null;
                         }
-                        return { response, url: currentUrl };
+                        currentUrl = new URL(location, currentUrl).href;
+                        continue; // validate next hop
                     }
-                    return null; // redirect chain exceeded MAX_REDIRECTS
-                };
-                const typeOf = (response: Response): string | null => response.headers.get('content-type')?.split(';')[0].trim() || null;
-
-                const head = await request({ method: 'HEAD' });
-                if (!head) return null;
-                // An error answer's type is the error page's, never the file's: a link signed for reading only refuses HEAD
-                // (an email attachment an App hands over is one), and its PDF was then read as XML text
-                const refused = head.response.status >= 400;
-                const headType = refused ? null : typeOf(head.response);
-                if (!namesNoKind(headType)) return headType;
-
-                // The server did not say: the first bytes are asked for, as the reader itself would (GET)
-                const get = await request({ method: 'GET', headers: { Range: `bytes=0-${SNIFF_BYTES - 1}` } });
-                if (!get) return headType;
-                if (!get.response.ok) {
-                    // The error page is not read: let it go so its connection is not held
-                    await get.response.body?.cancel().catch(() => undefined);
-                    return headType;
+                    const contentType = response.headers.get('content-type');
+                    return contentType ? contentType.split(';')[0].trim() : null;
                 }
-                const start = await FileParser.firstBytes(get.response, SNIFF_BYTES);
-                return fileTypeOf(start, typeOf(get.response), fileNameOf(get.url, get.response)) ?? headType;
+                return null; // redirect chain exceeded MAX_REDIRECTS
             } finally {
                 clearTimeout(timeoutId);
             }
@@ -720,25 +678,6 @@ export class FileParser {
             // Fail soft: caller falls back to its existing mime/octet-stream default
             return null;
         }
-    }
-
-    /** The first bytes of an answer; the rest is let go (a server may ignore Range and send the whole file). */
-    private static async firstBytes(response: Response, count: number): Promise<Uint8Array> {
-        const reader = response.body?.getReader();
-        if (!reader) return new Uint8Array(0);
-        const chunks: Uint8Array[] = [];
-        let total = 0;
-        try {
-            while (total < count) {
-                const { done, value } = await reader.read();
-                if (done) break;
-                chunks.push(value);
-                total += value.byteLength;
-            }
-        } finally {
-            await reader.cancel().catch(() => undefined);
-        }
-        return Buffer.concat(chunks).subarray(0, count);
     }
 
     /**

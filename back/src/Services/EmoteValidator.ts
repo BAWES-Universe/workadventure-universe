@@ -10,7 +10,12 @@ const EMOJI_ONLY_REGEXP = new RegExp(
     "u"
 );
 
-/** Only emoji sequences may be broadcast to players in the sender's zone. */
+// A universe's own emoji, by name between colons: the pusher has checked it against the universe's list, and each
+// screen draws only what its own list has. Never an address.
+const CUSTOM_EMOJI_REGEXP = /^:[a-z0-9_]{2,32}:$/;
+
+/** Only emoji sequences and a universe's own emoji names may be broadcast to players in the sender's zone. */
 export function isValidEmote(emote: string): boolean {
+    if (CUSTOM_EMOJI_REGEXP.test(emote)) return true;
     return emote.length > 0 && emote.length <= MAX_EMOTE_LENGTH && EMOJI_ONLY_REGEXP.test(emote);
 }

@@ -14,7 +14,6 @@
     } from "./BrickComputerStore";
     import { allJobs, jobControls, type BrickComputerView, type ComputerJob } from "./BrickComputer";
     import { jobTitle, refusalWords, rowLine } from "./ComputerJobWords";
-    import { screenShared } from "./JobOnScreen";
     import type { BrickRef } from "./BrickScreenStore";
     import { IconCheck, IconChevronLeft, IconMessageCircle, IconPauseFilled, IconPlayerPlayFilled } from "@wa-icons";
 
@@ -85,14 +84,13 @@
             on:click={onBack}><IconChevronLeft font-size="20" /></button
         >
         <div class="ja-hx">
-            <h2 class="ja-title">{jobTitle($LL, shown, $screenShared)}</h2>
-            {#if job}<p class="ja-sub">{rowLine($LL, view, job, $screenShared)}</p>{/if}
+            <h2 class="ja-title">{jobTitle($LL, shown)}</h2>
+            {#if job}<p class="ja-sub">{rowLine($LL, view, job)}</p>{/if}
         </div>
     </div>
     <div class="ja-list">
         {#if steps && steps.length > 0}
-            <!-- What a step says, and the person's notes to the job, can name it: no steps while the screen is shared -->
-            {#each $screenShared ? [] : steps as step (step.seq)}
+            {#each steps as step (step.seq)}
                 <div class="ja-st" class:you={step.kind === "note"}>
                     <span class="ja-dot" aria-hidden="true"
                         >{#if step.kind === "pause"}<IconPauseFilled

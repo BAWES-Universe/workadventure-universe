@@ -18,8 +18,6 @@
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
-    import { dismissStopped, stoppedJobsStore, stoppedLine } from "./StoppedJobs";
-    import { screenShared } from "./JobOnScreen";
     import {
         IconDeviceDesktop,
         IconFileSpreadsheet,
@@ -46,8 +44,6 @@
     $: others = view ? [...inLine(view), ...pausedJobs(view)] : [];
     $: active = holdsComputer(job) ? job : null;
     $: working = active !== null;
-    // Left out while the screen is shared
-    $: activeName = $screenShared ? "" : active?.title ?? "";
     $: brief = !view
         ? ""
         : !view.available
@@ -57,8 +53,8 @@
         : job?.status === "waiting"
         ? $LL.chat.brick.computer.briefWaiting()
         : active
-        ? activeName
-            ? $LL.chat.brick.computer.briefWorking({ job: activeName })
+        ? active.title
+            ? $LL.chat.brick.computer.briefWorking({ job: active.title })
             : $LL.chat.brick.computer.briefWorkingNoJob()
         : $LL.chat.brick.computer.briefResting();
     $: month = view?.month ?? null;
@@ -82,11 +78,8 @@
         ? ""
         : active.stepTotal
         ? $LL.chat.brick.computer.stepOf({ done: active.stepDone, total: active.stepTotal })
-        : $screenShared
-        ? $LL.chat.brickJob.working()
         : active.stepLabel ?? $LL.chat.brick.computer.gettingReady();
 
-    $: stopped = stoppedLine($LL, $locale, $stoppedJobsStore.get(brick.id), view, $screenShared);
     $: notice = noticeToTell(view);
     $: noticeLine = !notice
         ? ""
@@ -222,16 +215,6 @@
                         >
                     </div>
                 {/if}
-                {#if stopped?.kind === "stopped"}
-                    <div class="bp-model" role="status" data-testid="brickComputerStopped">
-                        <div class="bp-mtx">
-                            <span class="bp-cn bp-ask">{stopped.line}</span>
-                        </div>
-                        <PageButton tall testId="brickComputerStoppedDismiss" on:click={() => dismissStopped(brick.id)}
-                            >{$LL.chat.brickJob.dismiss()}</PageButton
-                        >
-                    </div>
-                {/if}
                 <div class="bp-model" data-testid="brickComputerState">
                     <div class="bp-mtx">
                         <span class="bp-cap">{$LL.chat.brick.computer.machine({ name })}</span>
@@ -243,11 +226,9 @@
                                 : $LL.chat.brick.computer.resting()}</span
                         >
                         <span class="bp-cn"
-                            >{stopped?.kind === "partly"
-                                ? stopped.line
-                                : working
-                                ? activeName
-                                    ? `${activeName} · ${stepLine}`
+                            >{working
+                                ? job?.title
+                                    ? `${job.title} · ${stepLine}`
                                     : stepLine
                                 : $LL.chat.brick.computer.restingLine()}</span
                         >

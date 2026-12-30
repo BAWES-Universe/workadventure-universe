@@ -1,25 +1,51 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
+    import LL from "../../../../i18n/i18n-svelte";
+    import EmojiCard from "../../../Components/EmojiPicker/EmojiCard.svelte";
     import type { ChatMessageReaction } from "../../Connection/ChatConnection";
     import Reaction from "./Reaction.svelte";
+    import { IconMoodSmile } from "@wa-icons";
+
     export let reactions: ChatMessageReaction[];
     export let classes = "";
+    /** Beside the chips, on the side away from the message's edge. */
+    export let mine = false;
+    /** Opens the reaction picker; undefined where this message takes no new reaction. */
+    export let onAddReaction: ((anchor: Element) => void) | undefined = undefined;
 
-    let bar: HTMLDivElement;
-    // Who reacted, shown above a chip held on a phone. It is drawn here, outside the scrolling row, which would clip it.
-    let who: { text: string; left: number } | undefined;
+    interface Who {
+        text: string;
+        name: string;
+        chip: HTMLElement;
+        picture?: string;
+        char?: string;
+    }
+
+    // Who reacted, shown over a chip that a mouse rests on or a finger holds. The card is on the page's body, outside
+    // the scrolling row, which would clip it.
+    let who: Who | undefined;
     let hideTimer: ReturnType<typeof setTimeout> | undefined;
 
-    function showWho(event: CustomEvent<{ text: string; chip: HTMLElement }>) {
-        const left = event.detail.chip.getBoundingClientRect().left - bar.getBoundingClientRect().left;
-        who = { text: event.detail.text, left: Math.max(0, left) };
+    function showWho(event: CustomEvent<Who & { whileHovered: boolean }>) {
+        const { whileHovered, ...asked } = event.detail;
+        who = asked;
+        mark(true);
         clearTimeout(hideTimer);
-        hideTimer = setTimeout(hideWho, 2500);
+        // Under a mouse it stays until the mouse leaves; after a finger it goes by itself
+        if (!whileHovered) hideTimer = setTimeout(hideWho, 2500);
     }
 
     function hideWho() {
         clearTimeout(hideTimer);
+        if (who) mark(false);
         who = undefined;
+    }
+
+    let bar: HTMLDivElement;
+
+    // The message's quick bar makes way for the card
+    function mark(shown: boolean) {
+        bar?.closest("#message")?.toggleAttribute("data-emoji-card", shown);
     }
 
     onDestroy(() => clearTimeout(hideTimer));
@@ -30,11 +56,35 @@
          the row scrolls it rather than starting a press-and-hold or a swipe on the message. -->
     <div class="reactions-row flex flex-row flex-nowrap gap-1" on:scroll={hideWho} on:pointerdown|stopPropagation>
         {#each reactions as reaction (reaction.key)}
-            <Reaction {reaction} on:showWho={showWho} />
+            <Reaction {reaction} on:showWho={showWho} on:hideWho={hideWho} />
         {/each}
     </div>
+    {#if onAddReaction}
+        <button
+            type="button"
+            class="add-chip"
+            class:mine
+            aria-label={$LL.chat.messageActions.addReaction()}
+            title={$LL.chat.messageActions.addReaction()}
+            data-testid="addReactionChip"
+            on:pointerdown|stopPropagation
+            on:click|stopPropagation={(event) => onAddReaction?.(event.currentTarget)}
+        >
+            <IconMoodSmile font-size={15} />
+        </button>
+    {/if}
     {#if who}
-        <span class="who" style="left: {who.left}px" role="status">{who.text}</span>
+        {#key who.chip}
+            <EmojiCard
+                anchor={who.chip}
+                picture={who.picture}
+                char={who.char}
+                name={who.name}
+                who={who.text}
+                hint
+                onClose={hideWho}
+            />
+        {/key}
     {/if}
 </div>
 
@@ -58,17 +108,41 @@
         }
     }
 
-    .who {
+    /* Outside the row, so that the chips never move under the mouse */
+    .add-chip {
         position: absolute;
-        bottom: calc(100% + 6px);
-        z-index: 10;
-        width: max-content;
-        max-width: 220px;
-        padding: 6px 10px;
-        border-radius: 8px;
-        font-size: 12px;
-        color: #fff;
-        background: #000;
-        white-space: normal;
+        top: 0;
+        inset-inline-start: calc(100% + 4px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 24px;
+        margin: 0;
+        padding: 0;
+        border-radius: 999px;
+        color: rgb(255 255 255 / 0.8);
+        background: #1f1c2f;
+        border: 1px solid rgb(255 255 255 / 0.14);
+        cursor: pointer;
+
+        &.mine {
+            inset-inline-start: auto;
+            inset-inline-end: calc(100% + 4px);
+        }
+    }
+
+    /* With a mouse it waits for the mouse to be on the message, or the keyboard to reach it */
+    @media (hover: hover) {
+        .add-chip {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        :global(#message:hover) .add-chip,
+        .add-chip:focus-visible {
+            opacity: 1;
+            pointer-events: auto;
+        }
     }
 </style>

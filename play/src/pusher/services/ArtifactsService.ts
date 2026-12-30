@@ -63,6 +63,9 @@ const ArtifactView = z.object({
     version: z.number(),
     openScope: z.string(),
     changeScope: z.string(),
+    // Whether the page its link opens names the owner beside the Brick: null until its owner is offered the choice, and
+    // missing from an Orbit that has no such choice
+    nameOnLink: z.boolean().nullable().optional(),
     chatKind: z.string().nullable(),
     expiresAt: z.string().nullable(),
     // What the owner published (game #2115), or none. `available` is told to its owner only: false when that version is gone.
@@ -181,6 +184,7 @@ export const CHANGE_SCOPES = ["owner", "openers"] as const;
 export interface ArtifactSharing {
     openScope?: (typeof OPEN_SCOPES)[number];
     changeScope?: (typeof CHANGE_SCOPES)[number];
+    nameOnLink?: boolean;
 }
 
 /** A row of a chat's list (game #1474): also when it last changed and whether it is the asking person's own. */
@@ -255,84 +259,6 @@ export class ArtifactsService {
 
     isEnabled(): boolean {
         return !!this.baseUrl && !!this.token;
-    }
-
-    /**
-     * One question to Orbit's team Library (common/Library.ts). Orbit answers a refusal with a code ("maker_only",
-     * "shelf_full"); the game keeps it, so the screen can say which, and nothing else of the answer.
-     */
-    async libraryRequest(
-        path: string,
-        body: object,
-        person: ArtifactPerson,
-        answer: z.ZodTypeAny,
-        /** The browser's time zone, the day a team publish counts on. */
-        timeZone?: string
-    ): Promise<unknown> {
-        if (!this.baseUrl || !this.token) throw new ArtifactsError("unavailable", 503);
-        try {
-            const response = await this.http.post(
-                `${this.baseUrl}/api/library/${path}`,
-                { ...body, person },
-                // Adding a copy moves files in storage, so it may take longer than a read
-                {
-                    headers: { Authorization: this.token, ...(timeZone ? { "X-Time-Zone": timeZone } : {}) },
-                    maxRedirects: 0,
-                    timeout: 30_000,
-                }
-            );
-            return answer.parse(response.data);
-        } catch (error) {
-            const response = isAxiosError(error) ? error.response : undefined;
-            const refusal = OrbitErrorBody.safeParse(response?.data);
-            const code = refusal.success && /^[a-z_]{1,64}$/.test(refusal.data.error) ? refusal.data.error : undefined;
-            // "busy" (503) is told as itself: trying again in a moment works
-            if (response && code && ((response.status >= 400 && response.status < 500) || code === "busy")) {
-                throw new ArtifactsError(code, response.status);
-            }
-            if (response && response.status >= 400 && response.status < 500) {
-                throw new ArtifactsError("refused", response.status);
-            }
-            throw new ArtifactsError("unavailable", 502);
-        }
-    }
-
-    /** The controller supplies a fixed route and schema. A failed request must never log its search or report text. */
-    async discoverRequest(
-        path: string,
-        body: object,
-        viewer: ArtifactViewer,
-        answer: z.ZodTypeAny,
-        privacy?: { dnt: boolean; gpc: boolean },
-        // The reasons for a refusal that the game may be told. Every other refusal stays indistinguishable.
-        reasons: readonly string[] = []
-    ): Promise<unknown> {
-        if (!this.baseUrl || !this.token) throw new ArtifactsError("unavailable", 503);
-        try {
-            const response = await this.http.post(
-                `${this.baseUrl}${path}`,
-                { ...body, viewer },
-                // Same timeout as DailyPublishingController. Do not follow a redirect with our credential.
-                {
-                    headers: {
-                        Authorization: this.token,
-                        ...(privacy?.dnt ? { DNT: "1" } : {}),
-                        ...(privacy?.gpc ? { "Sec-GPC": "1" } : {}),
-                    },
-                    maxRedirects: 0,
-                    timeout: 10_000,
-                }
-            );
-            return answer.parse(response.data);
-        } catch (error) {
-            const status = isAxiosError(error) ? error.response?.status : undefined;
-            if (isAxiosError(error) && status && status >= 400 && status < 500) {
-                const body = OrbitErrorBody.safeParse(error.response?.data);
-                const reason = body.success && reasons.includes(body.data.error) ? body.data.error : "refused";
-                throw new ArtifactsError(reason, status);
-            }
-            throw new ArtifactsError("unavailable", 502);
-        }
     }
 
     /** What the box opens on (the latest version unless one is asked for) and what this person may do with it. */

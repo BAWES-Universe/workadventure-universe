@@ -214,7 +214,7 @@ export interface BotPlayerMemory {
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */
-    answersOwed?: import('../ai/AnswerTools').AnswersOwed;
+    answersSaved?: (note: import('../ai/AnswerTools').AnswersNote) => Promise<string | undefined>;
     /**
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
@@ -506,6 +506,16 @@ export class ConversationMemory {
     /**
      * Add a message to conversation history
      */
+    /** The person's newest line was said out loud. */
+    markSpoken(botId: string, playerId: number): void {
+        const history = this.getMemory(botId, playerId)?.conversationHistory ?? [];
+        for (let i = history.length - 1; i >= 0; i--) {
+            if (history[i].sender !== 'person') continue;
+            history[i].spoken = true;
+            return;
+        }
+    }
+
     addMessage(
         botId: string,
         playerId: number,
@@ -517,9 +527,7 @@ export class ConversationMemory {
         /** Who heard it when it was said, for a line kept a while after (its files were read first). Otherwise asked now. */
         arrived?: { heard: Heard | undefined },
         /** The line was made from a file review's notes, or (a line the system wrote about an approved file card) names the person's file: kept marked, so a later reply that reads it from the history is held to the same check. */
-        fromReview = false,
-        /** The person said it out loud. Given with the line, so every copy of it has it. */
-        spoken = false
+        fromReview = false
     ): void {
         const memory = this.getOrCreateMemory(botId, playerId);
         const now = Date.now();
@@ -542,7 +550,6 @@ export class ConversationMemory {
             spaceName,
             ...(heard ? { heard } : {}),
             ...(fromReview ? { fromReview: true } : {}),
-            ...(spoken && sender === 'person' ? { spoken: true as const } : {}),
         });
 
         // Trim history if too long: never below what this bot's replies read

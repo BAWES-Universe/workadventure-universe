@@ -9,6 +9,7 @@
     import type { ArtifactChat } from "./ArtifactApi";
     import { artifactKindName } from "./artifactBadge";
     import type { ArtifactCard } from "./artifactCard";
+    import { artifactCredit, type ArtifactMakers } from "./artifactCredit";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
     import { openArtifactFromCard } from "./openArtifact";
@@ -101,17 +102,23 @@
     $: picture = pictured && current?.picture !== broken ? current?.picture : undefined;
     /* The picture's place is held from the start, so the chat doesn't jump when it arrives. */
     $: hasPicture = pictured && (current === undefined || picture !== undefined);
-    $: sub = line(kindName, fromLink ? linkMaker : undefined, updatedAt, shownCard.version, $LL);
+    $: sub = line(
+        kindName,
+        fromLink && linkMaker ? { maker: linkMaker, owner: shownCard.owner, yours: shownCard.yours } : undefined,
+        updatedAt,
+        shownCard.version,
+        $LL
+    );
 
     function line(
         kind: string,
-        maker: string | undefined,
+        linked: ArtifactMakers | undefined,
         updatedAt: string | undefined,
         version: number,
         texts: typeof $LL
     ): string {
         const words = texts.chat.artifacts;
-        if (maker) return words.cardBy({ kind, maker });
+        if (linked) return words.cardBy({ kind, by: artifactCredit(linked, words) });
         const when = updatedAt ? whenLabel(updatedAt) : "";
         if (!updatedAt || !when) return words.cardVersion({ kind, version });
         if (Date.now() - Date.parse(updatedAt) < 2 * 60_000) return words.cardUpdatedNow({ kind });
@@ -160,7 +167,7 @@
             <span class="name" dir="auto">{shownCard.title}</span>
             <span class="sub">
                 <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="15" /></span>
-                <span>{sub}</span>
+                <span class="line">{sub}</span>
             </span>
         </span>
         <span class="cta">{$LL.chat.artifacts.cardOpen()}</span>
@@ -264,6 +271,11 @@
         flex: none;
         display: grid;
         place-items: center;
+    }
+    /* A long name with no spaces breaks rather than running under Open. */
+    .line {
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
     .cta {
         flex: none;
