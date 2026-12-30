@@ -129,6 +129,8 @@ export interface ReportStep {
     ai?: AiKind;
     /** Which piece of work the call was, only to tell a retry from another job. */
     work?: Work;
+    /** Nobody knows whether this call did its work. */
+    unknown?: boolean;
 }
 
 /** A call's identity, as hashes of what it was asked with. Kept in this server's memory and never sent. */
@@ -160,9 +162,19 @@ function sameWork(one: ReportStep, other: ReportStep, oneRequest: boolean): bool
     return one.work.call === other.work.call || (oneRequest && !!one.work.thing && one.work.thing === other.work.thing);
 }
 
-/** Whether a step that did not work was done after all, later among these. */
+/**
+ * Whether a step that did not work was done after all, later among these. Never one whose outcome nobody knows: no call carries a receipt
+ * for another's, so a later success, even of the same title or the very same ask, is its own work and says nothing about that one.
+ */
 const workedAfter = (steps: ReportStep[], step: ReportStep, oneRequest = true): boolean =>
-    steps.slice(steps.indexOf(step) + 1).some((other) => other.failure === null && sameWork(step, other, oneRequest));
+    !step.unknown && steps.slice(steps.indexOf(step) + 1).some((other) => other.failure === null && sameWork(step, other, oneRequest));
+
+/** A call's own answer that says nobody can tell whether it did its work. */
+function outcomeUnknown(result: unknown): boolean {
+    if (!result || typeof result !== 'object') return false;
+    const r = result as Record<string, unknown>;
+    return r.unconfirmed === true || r.unknown === true || r.uncertain === true || r.outcome === 'uncertain';
+}
 
 /** Numbers and the Brick's own tool names only (`app` for any App). */
 export interface StepRun {
@@ -262,12 +274,13 @@ function keepFailure(turn: ReportTurn, step: ReportStep): void {
     // Nothing back can be a right answer (an empty list): it is not remembered as a failure
     if (step.failure && step.failure !== 'no_result') {
         const retried = turn.steps.slice(0, -1).some((other) => other.failure !== null && sameWork(other, step, true));
-        const others = kept.filter((one) => !sameWork(one.step, step, sameRequest(turn, one)));
+        // Trying the same work again replaces what is remembered of it, but never an outcome that is still unknown
+        const others = kept.filter((one) => (one.step.unknown && !step.unknown) || !sameWork(one.step, step, sameRequest(turn, one)));
         earlier.delete(turn.chat);
         earlier.set(turn.chat, [...others, { step, retried, at: Date.now(), replyRef: turn.replyRef }].slice(-EARLIER_STEPS));
         if (earlier.size > EARLIER_CHATS) earlier.delete(earlier.keys().next().value as string);
     } else if (!step.failure && !turn.again) {
-        const left = kept.filter((one) => !sameWork(one.step, step, sameRequest(turn, one)));
+        const left = kept.filter((one) => one.step.unknown || !sameWork(one.step, step, sameRequest(turn, one)));
         if (left.length) earlier.set(turn.chat, left);
         else earlier.delete(turn.chat);
     }
@@ -404,6 +417,7 @@ export function noteWhatRan(
         const step: ReportStep = { name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: unconfirmed && failureOf(result) === 'timed_out' ? ('timed_out' as const) : ('failed' as const) } : { failure: failureOf(result) }), ...(cutOff && turn.cutReply ? { reply: turn.cutReply } : {}) };
         const work = workOf(name, args);
         if (work) step.work = work;
+        if (step.failure && outcomeUnknown(result)) step.unknown = true;
         if (step.failure) {
             const answered = result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
             const run = runOf(turn, result, answered?.status ?? answered?.statusCode);

@@ -220,7 +220,7 @@ describe('The send_to_universe_team tool', () => {
             expect(replyUse(undefined, 1024, 10)).toBeUndefined();
         });
 
-        it('carries the times, the status, the steps before and the kind of model, and says when the step worked afterwards', async () => {
+        it('carries the times, the status, the steps before and the kind of model, and never says an unknown save worked afterwards', async () => {
             vi.spyOn(Date, 'now').mockReturnValue(100_000);
             const turn = newReportTurn('$first', 'brick|dm|run');
             turn.startedAt = 59_000;
@@ -234,7 +234,8 @@ describe('The send_to_universe_team tool', () => {
             noteWhatRan(turn, [{ name: 'make_artifact', args: menu, result: { success: true } }], sources);
             const after = context({ turn, context: { ownKey: true } });
             await runReportTool({ kind: 'problem', area: 'pages', effect: 'slowed' }, after);
-            expect(sentOf(after).context).toMatchObject({ run: { http: 503, workedLater: true } });
+            expect(sentOf(after).context).toMatchObject({ run: { http: 503, unconfirmed: true } });
+            expect((sentOf(after).context as { run: { workedLater?: boolean } }).run.workedLater).toBeUndefined();
         });
 
         it('says who set the reply limit only with the limit itself', () => {
@@ -276,6 +277,7 @@ describe('The send_to_universe_team tool', () => {
         const pageA = { title: 'Page A', kind: 'page', content: 'secret words of A' };
         const pageB = { title: 'Page B', kind: 'page', content: 'secret words of B' };
         const unsaved = { error: 'Universe did not confirm it', unconfirmed: true };
+        const refused = { error: 'Too large. Nothing was saved.' };
         const saved = { success: true };
         const report = async (turn: ReturnType<typeof newReportTurn>, over: Record<string, unknown> = {}) => {
             const ctx = context({ turn, context: { ownKey: false } });
@@ -295,9 +297,26 @@ describe('The send_to_universe_team tool', () => {
             }
         });
 
-        it('a retry of the same page records that it worked, and the open one is the one reported when another recovered', async () => {
+        it('a save nobody confirmed stays unknown: another page of the same title, or the very same ask, has no receipt for it', async () => {
+            for (const [chat, args] of [['brick|dm|title', { ...pageA, content: 'another page' }], ['brick|dm|same', pageA]] as const) {
+                const first = newReportTurn('$one', chat);
+                noteWhatRan(first, [{ name: 'make_artifact', args: pageA, result: unsaved }], sources);
+                noteWhatRan(first, [{ name: 'make_artifact', args, result: saved }], sources);
+                const now = await report(first);
+                expect(now).toMatchObject({ code: 'make_artifact_unconfirmed' });
+                expect(now.context?.run?.workedLater).toBeUndefined();
+                // A later reply's success, or a failure of the same ask that is then done, leaves it remembered
+                noteWhatRan(newReportTurn('$two', chat), [{ name: 'make_artifact', args, result: refused }], sources);
+                noteWhatRan(newReportTurn('$three', chat), [{ name: 'make_artifact', args, result: saved }], sources);
+                const after = await report(newReportTurn('$four', chat));
+                expect(after).toMatchObject({ code: 'make_artifact_unconfirmed' });
+                expect(after.context?.run?.workedLater).toBeUndefined();
+            }
+        });
+
+        it('a retry of a save that surely failed records that it worked, and the open one is the one reported when another recovered', async () => {
             const turn = newReportTurn('$retry', 'brick|dm|retry');
-            noteWhatRan(turn, [{ name: 'make_artifact', args: pageA, result: unsaved }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args: pageA, result: refused }], sources);
             noteWhatRan(turn, [{ name: 'make_artifact', args: { ...pageA, content: 'shorter' }, result: saved }], sources);
             expect((await report(turn)).context?.run?.workedLater).toBe(true);
             // A second page fails and is never saved: it is the open one, whatever recovered around it
