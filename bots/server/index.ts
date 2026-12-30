@@ -382,13 +382,19 @@ async function setupMatrix(): Promise<void> {
     directChat = (botId, chatId) => bridge.directChatFor(botId, chatId);
     // A Brick that was just deleted, or taken back with Undo, is read again before its next message (#1996)
     // On every bot server, not only this one
-    brickChanged = brickChangedEverywhere(botRegistry, (botId, ownerId) => {
+    const forgetEverywhere = brickChangedEverywhere(botRegistry, (botId, ownerId) => {
         // A copy standing on a map is not in the chats' cache: its skills are read again for it
         void botManager.refreshBrickSkills(botId, ownerId);
         // A skill waiting to be checked is looked at now, not at the next half minute
         void brickSkillChecks?.tick();
         return dmReplyService.forgetBrickOf(botId, ownerId);
     });
+    brickChanged = (botId, ownerId) => {
+        const held = forgetEverywhere(botId, ownerId);
+        // Only here, where the change arrived, so one server writes the new chat name and picture
+        void bridge.refreshProfile(botId, ownerId);
+        return held;
+    };
     // ...and one whose settings were saved from its chat, which only this server knows of
     adminApiService.onBrickSaved = (botId) => dmReplyService.brickSaved(botId, brickChanged);
     // A guest's chat is brought into the Brick they now have (#1997), and only into the one Brick everyone gets
@@ -430,7 +436,7 @@ async function setupMatrix(): Promise<void> {
                 return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true, skills: config.brick.skills };
             },
             skillFile: (body) => adminApiService.skillCall(body),
-            readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId)),
+            readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId), brickId),
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
             apps: new TaskApps({
                 discover: (brickId) => aiService.appToolsOf(brickId),
