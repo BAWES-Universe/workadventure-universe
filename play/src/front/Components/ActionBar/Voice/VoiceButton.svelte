@@ -10,6 +10,7 @@
         type VoiceBotView,
     } from "../../../Chat/Bots/VoiceBots";
     import { voiceBarMs, voiceButtonState, type VoiceBar } from "../../../Chat/Bots/VoiceMode";
+    import { voiceMicrophoneLive } from "../../../Chat/Bots/VoiceMicrophone";
     import VoiceMenu from "./VoiceMenu.svelte";
     import {
         IconAlignLeft,
@@ -69,7 +70,8 @@
 
     /** What the bot hears of you in the group, when there is anything to say and its voice is on: "" otherwise, as today. */
     $: listening = bot && bot.state === "on" ? bot.listening : "";
-    $: listenLimited = bot?.listeningReason === "limit";
+    $: listenLimited = bot?.listeningReason === "limit" || !$voiceMicrophoneLive;
+    $: missed = bot?.listeningReason === "not_addressed";
     /** The folded look: the ring while it listens, a waiting ring while a change is not confirmed, mic or mic-off on top. */
     $: ring =
         listening === "on" && !listenLimited ? "on" : listening === "pending" || listening === "stopping" ? "wait" : "";
@@ -81,7 +83,9 @@
             : "";
     $: groupLabel =
         listening === "on" && !listenLimited
-            ? $LL.say.voice.groupLabel.on({ bot: botName })
+            ? missed
+                ? $LL.say.voice.listen.rowLabel({ bot: botName, state: $LL.say.voice.listen.nameHint() })
+                : $LL.say.voice.groupLabel.on({ bot: botName })
             : listening === "pending"
             ? $LL.say.voice.groupLabel.pending({ bot: botName })
             : listening === "stopping" || listening === "checking"
@@ -98,13 +102,29 @@
     let held = false;
     let barHeight = 0;
     let buttonHeight = 0;
-    $: syncBar(bot?.bar, bot?.barSeq ?? 0, listening);
+    /** The bot whose "Listening to you" bar is waiting for our microphone to be on (we joined muted), if any. */
+    let listeningBarWaits: string | undefined;
+    $: syncBar(bot?.bar, bot?.barSeq ?? 0, listening, listenLimited, missed, bot?.spaceUserId);
 
-    function syncBar(bar: VoiceBar | undefined, seq: number, now: string) {
+    function syncBar(
+        latest: VoiceBar | undefined,
+        seq: number,
+        now: string,
+        limited: boolean,
+        miss: boolean,
+        botId: string | undefined
+    ) {
+        // "Listening to you" is not said while nothing of ours can be heard, and is kept for when it can
+        const bar = latest === "listening" && (limited || miss) ? undefined : latest;
+        if (now !== "on" || botId !== listeningBarWaits) listeningBarWaits = undefined;
         if (seq !== seenSeq) {
             seenSeq = seq;
+            if (latest === "listening" && now === "on" && limited) listeningBarWaits = botId;
             // A bar about listening is only for a bot whose voice is on
             showBar(now ? bar : undefined);
+        } else if (listeningBarWaits !== undefined && !limited && !miss) {
+            listeningBarWaits = undefined;
+            showBar("listening");
         } else if (barShown && (bar !== barShown || !now)) {
             showBar(undefined);
         }
@@ -176,7 +196,7 @@
     let announced = "";
     /** The listening state a bar's words were about: once listening changes without a new bar, the button's own name is said. */
     let announcedFor = "";
-    $: if (!listening) announced = "";
+    $: if (!listening || (listening === "on" && (listenLimited || missed))) announced = "";
     /** A tall bar (large text, Arabic) moves the column above it up instead of covering it. */
     $: barExtra = barShown ? Math.max(0, barHeight - buttonHeight) : 0;
 

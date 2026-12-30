@@ -44,13 +44,11 @@ export interface ReserveInput {
     seconds: number;
     adapters: string[];
     source?: 'universe-ai' | 'provider' | 'own-key';
-    /** A turn spoken on a linked device: that device's id, which its `clientTurnId` names. */
-    deviceId?: string;
 }
 
 export type Reservation =
     | { ok: true; turn: TurnView; replay: boolean; answer?: { transcript: string; answer?: string } }
-    | { ok: false; reason: 'reply-limit'; allowance: { allowed: false; limit: string; resetsAt: string; who: string; team?: boolean; ownKey?: boolean } }
+    | { ok: false; reason: 'reply-limit'; allowance: { allowed: false; limit: string; resetsAt: string; who: string } }
     | { ok: false; reason: 'note-minutes'; limit: 'person' | 'universe' | 'bot'; resetsAt: string }
     | { ok: false; reason: 'too-long'; longestSeconds: number }
     | { ok: false; reason: 'busy' | 'no-hearing' | 'expired' };

@@ -100,12 +100,6 @@
         OFFER_MAKE,
         brickAppCard,
         brickNewJobCard,
-        computerTimeCard,
-        reminderDay,
-        whenRenewed,
-        BRICK_COMPUTER_TIME_CARD,
-        COMPUTER_TIME_ASK,
-        COMPUTER_TIME_WAIT,
         brickHello,
         brickIdeaWords,
         brickIdeasCard,
@@ -144,7 +138,6 @@
     import {
         appCardKey,
         newJobCardKey,
-        computerTimeCardKey,
         closeBrickCard,
         closedBrickCards,
         ideasCardKey,
@@ -156,13 +149,9 @@
         loadMyBricksAfterPending,
         myBricksByChatId,
         myBricksStore,
-        myTeamBricksStore,
-        sharedBricksByChatId,
-        formerBricksByChatId,
         withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
-    import { someoneElseIn } from "../../Bricks/Team/Team";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
     import Message from "./Message.svelte";
@@ -342,8 +331,8 @@
     }
     onDestroy(() => voiceWordsSubscription?.unsubscribe());
     onDestroy(() => callBarInChatStore.set(false));
-    function editVoiceDraft(turnId: string) {
-        const words = proximityRoom?.editVoiceDraft(turnId);
+    function editVoiceDraft(turnId: string, botId: string) {
+        const words = proximityRoom?.editVoiceDraft(turnId, botId);
         if (words !== undefined) messageInputBarRef?.putText(words);
     }
     $: matrixRoom = room instanceof MatrixChatRoom ? room : undefined;
@@ -464,14 +453,7 @@
             return {
                 id: message.id,
                 date: message.date,
-                // Said on their device: a run of its own, so "From your device" heads nothing they typed
-                senderKey: isNotice
-                    ? undefined
-                    : message.fromDevice
-                    ? "device"
-                    : message.isMyMessage
-                    ? "me"
-                    : runSenderKey(message.sender),
+                senderKey: isNotice ? undefined : message.isMyMessage ? "me" : runSenderKey(message.sender),
                 isReply: message.quotedMessage !== undefined,
                 spoken: message.spoken === true,
             };
@@ -594,9 +576,7 @@
     $: roomPicture = room.pictureStore;
     $: botState = partnerBotId ? $botAvailability : undefined;
     $: botClosed = botChatClosed(botState);
-    $: lastBotMessage = partnerBotId
-        ? [...$messages].reverse().find((message) => !message.isMyMessage && !message.fromDevice)
-        : undefined;
+    $: lastBotMessage = partnerBotId ? [...$messages].reverse().find((message) => !message.isMyMessage) : undefined;
     $: lastBotNote = lastBotMessage?.botStatus;
     // One reply limit card per bot (#1159): the newest, and only until its time is up. The clock moves on when the next
     // card runs out, so it goes away then even when nothing new is said.
@@ -705,16 +685,6 @@
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
     // while it is the newest message. All of it is the game's own words: nothing is sent until the person taps or writes.
     $: ownBrick = partner ? $myBricksByChatId.get(partner.id) : pendingRoom ? $pendingBrick : guestBrick;
-    // A shared Brick's own chat says that only the person can see it, unless somebody else was brought into it; one they
-    // are no longer in says that it is over
-    $: someoneElse = someoneElseIn($members, [myChatID, partner?.id]);
-    $: teamNote =
-        partner &&
-        !$someoneElse &&
-        ($sharedBricksByChatId.has(partner.id) || (ownBrick && $myTeamBricksStore.ownShared.has(ownBrick.id)))
-            ? $LL.chat.brick.team.onlyYouSee()
-            : undefined;
-    $: formerBrick = partner ? $formerBricksByChatId.get(partner.id) : undefined;
     $: brickAnswers = botState !== "resting" && botState !== "unready" && !botClosed;
     // A chat that is being brought along from the guest's time says its own words: the hello waits for them
     $: brickChatEmpty =
@@ -774,8 +744,6 @@
             ? appCardKey(newestLive.id)
             : newestLive?.newJobOffer
             ? newJobCardKey(newestLive.id)
-            : newestLive?.computerTime && Date.parse(newestLive.computerTime.renewsAt) > timeNow
-            ? computerTimeCardKey(newestLive.id)
             : undefined;
     // A Brick's suggestion (#1996) is a card only while it is the newest message: once the person wrote on, tapped
     // or closed it, its question stays in the chat as the Brick's words.
@@ -784,18 +752,6 @@
     $: shownApp = newestLive?.appOffer && brickCardKey === appCardKey(newestLive.id) ? newestLive : undefined;
     // "Start a new job", after an answer that says Orbit would not carry a job on (finding 6): the same way again
     $: shownNewJob = newestLive?.newJobOffer && brickCardKey === newJobCardKey(newestLive.id) ? newestLive : undefined;
-    // This month's computer time is used up: the same way again
-    // The card goes the moment the time renews, also with the room left open and nothing new said
-    let timeNow = Date.now();
-    let stopRenewalWait: (() => void) | undefined;
-    $: waitForRenewal(newestLive?.computerTime?.renewsAt);
-    function waitForRenewal(renewsAt: string | undefined) {
-        stopRenewalWait?.();
-        stopRenewalWait = renewsAt ? whenRenewed(renewsAt, () => (timeNow = Date.now())) : undefined;
-    }
-    onDestroy(() => stopRenewalWait?.());
-    $: shownTime =
-        newestLive?.computerTime && brickCardKey === computerTimeCardKey(newestLive.id) ? newestLive : undefined;
     $: brickCard =
         brickCardKey === undefined || !brickAnswers || shownAsk || $closedBrickCards.has(brickCardKey)
             ? undefined
@@ -811,8 +767,6 @@
             ? brickAppCard(shownApp.appOffer, $LL)
             : shownNewJob?.newJobOffer
             ? brickNewJobCard(shownNewJob.newJobOffer, $LL)
-            : shownTime?.computerTime
-            ? computerTimeCard(shownTime.computerTime, $LL, $locale)
             : brickIdeasCard($LL);
     // The App being connected from the card: the card stays, and a second tap does nothing, until it ends
     let connectingApp = false;
@@ -836,27 +790,6 @@
                 console.error(error);
                 if (bricksReadFor === messageId) bricksReadFor = undefined;
             });
-    }
-    /** "Ask for more" sends the request to the Universe team first; either choice then goes as the person's own words. */
-    async function tapComputerTimeCard(choice: string | undefined): Promise<boolean> {
-        const offer = shownTime?.computerTime;
-        const tappedKey = brickCardKey;
-        if (!offer || !tappedKey || !matrixRoom) return false;
-        if (choice !== COMPUTER_TIME_ASK && choice !== COMPUTER_TIME_WAIT) return false;
-        // Renewed while the card was still up (a sleeping device runs no timer): nothing is asked or sent
-        if (Date.parse(offer.renewsAt) <= Date.now()) {
-            timeNow = Date.now();
-            return false;
-        }
-        if (choice === COMPUTER_TIME_ASK) await botApiService.askForMoreUsage("computer");
-        const words =
-            choice === COMPUTER_TIME_ASK
-                ? $LL.chat.brick.computerTime.ask()
-                : $LL.chat.brick.computerTime.wait({ date: reminderDay(offer.renewsAt, $locale) });
-        const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        await matrixRoom.sendComputerTimeChoice(words, { ...offer, choice, timeZone });
-        closeBrickCard(tappedKey);
-        return true;
     }
     async function tapBrickCard(card: BotAsk, tap: BotAskTap): Promise<boolean> {
         if (tap.action === "close") {
@@ -884,7 +817,6 @@
                 closeBrickCard(tappedKey);
                 return true;
             }
-            if (card.id === BRICK_COMPUTER_TIME_CARD) return await tapComputerTimeCard(tap.choices[0]);
             if (card.id === BRICK_OFFER_CARD) {
                 const offer = shownOffer?.brickOffer;
                 // The card that was tapped: a message that arrives meanwhile changes brickCardKey, not which card closes
@@ -1675,7 +1607,6 @@
                             bot={partnerBotId !== undefined}
                             botState={shownBotState}
                             botDotState={botState}
-                            note={teamNote}
                             on:openProfile={() => openProfileRoomIdStore.set(room.id)}
                         />
                     {:else}
@@ -1912,7 +1843,7 @@
                             <MessageSystem message={entry.message} />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
-                                <BotReplyLimitCard replyLimit={entry.message.replyLimit} cardId={entry.message.id} />
+                                <BotReplyLimitCard replyLimit={entry.message.replyLimit} />
                             {/if}
                         {:else if askById.has(entry.message.id)}
                             <!-- A waiting card is pinned above the message box, so the chat never repeats it. Once it
@@ -2100,14 +2031,9 @@
                     <VoiceDraftCard
                         draft={voiceDraftCard}
                         onEdit={editVoiceDraft}
-                        onSend={(turnId) => proximityRoom?.sendVoiceDraft(turnId)}
-                        onDiscard={(turnId) => proximityRoom?.discardVoiceDraft(turnId)}
+                        onSend={(turnId, botId) => proximityRoom?.sendVoiceDraft(turnId, botId)}
+                        onDiscard={(turnId, botId) => proximityRoom?.discardVoiceDraft(turnId, botId)}
                     />
-                {/if}
-                {#if formerBrick}
-                    <p class="m-0 px-4 py-2 text-center text-xs text-white/60" data-testid="brickNoLonger">
-                        {$LL.chat.brick.team.noLonger({ name: formerBrick.name })}
-                    </p>
                 {/if}
                 {#key room.id}
                     <MessageInputBar

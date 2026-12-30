@@ -23,7 +23,8 @@
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
-    import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
+    import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
+    import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -81,7 +82,7 @@
         if (!barRef || !bubbleRef || !messageRef) return;
         const row = messageRef.getBoundingClientRect();
         const bubble = bubbleRef.getBoundingClientRect();
-        const room = mine ? bubble.left - row.left : row.right - bubble.right;
+        const room = isMyMessage ? bubble.left - row.left : row.right - bubble.right;
         // The width of the bar with neither Forward's arrow nor "More" in it, whichever of them are showing now, so the answer does not change with what is shown
         const arrow = barRef.querySelector<HTMLElement>('[data-testid="forwardMessageButton"]');
         const more = barRef.querySelector<HTMLElement>('[data-testid="messageMoreButton"]');
@@ -122,9 +123,6 @@
         isModified,
         reactions,
     } = message;
-
-    /** Drawn on the person's own side: what they sent, and what they said on their device. */
-    const mine = isMyMessage || message.fromDevice === true;
 
     // File cards say who sent the file.
     setContext<MessageSenderInfo>(MESSAGE_SENDER_CONTEXT, {
@@ -273,6 +271,26 @@
     );
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
 
+    // A room link that is the whole message is its card, with no bubble behind it, as an artifact is. Under a quote or a
+    // "forwarded" line, and while its words are edited or did not go out, it stays in the bubble those need.
+    $: bareRoomCard =
+        hasLinkCard &&
+        shownBody === "" &&
+        !artifactCard &&
+        !cardsDrawn &&
+        roomLinkOfChat(previewedLinkOf(previewBody ?? "") ?? "") !== undefined &&
+        !message.roomLink &&
+        !message.voiceReply &&
+        !message.brickWork &&
+        !quotedMessage &&
+        !$content?.forwarded &&
+        !$isDeleted &&
+        !deleting &&
+        !deleteFailed &&
+        !notSent &&
+        !showNotSentLine &&
+        $selectedChatMessageToEdit?.id !== id;
+
     const reactionsWithUsers = derived(
         [reactions, ...Array.from(reactions.values()).map((reaction) => reaction.users)],
         ([$reactions, ...$users]) => {
@@ -286,7 +304,7 @@
 <div
     id="message"
     tabindex="-1"
-    class={`${mine && "self-end flex-row-reverse relative"} ${
+    class={`${isMyMessage && "self-end flex-row-reverse relative"} ${
         messageFromSystem && "justify-center"
     } select-text block-user-action messageContainer items-center`}
     class:menu-open={menuOpen}
@@ -306,15 +324,12 @@
         style={replyDepth === 0 ? "max-width: calc( 100% - 50px );" : "padding-left: 0"}
         class="message-grid container-grid justify-start overflow-visible relative {replyDepth === 0
             ? 'max-w-[calc(100% - 100px)]'
-            : ''} {mine ? 'justify-end grid-container-inverted pe-4' : 'justify-start ps-3'}"
+            : ''} {isMyMessage ? 'justify-end grid-container-inverted pe-4' : 'justify-start ps-3'}"
     >
         {#if showLabel}
-            <div class="messageHeader" class:mine data-testid="messageLabel">
-                {#if !mine}
+            <div class="messageHeader" class:mine={isMyMessage} data-testid="messageLabel">
+                {#if !isMyMessage}
                     <span class="messageHeader-name">{sender?.username ?? ""}</span>
-                {/if}
-                {#if message.fromDevice}
-                    <span class="messageHeader-device" data-testid="fromDeviceMark">{$LL.chat.fromDevice()}</span>
                 {/if}
                 <time class="messageHeader-time" datetime={date?.toISOString()} title={fullDate}>{shownTime}</time>
                 {#if message.spoken}
@@ -331,7 +346,7 @@
             </div>
         {/if}
 
-        {#if (!mine || isQuotedMessage) && sender !== undefined && replyDepth === 0}
+        {#if (!isMyMessage || isQuotedMessage) && sender !== undefined && replyDepth === 0}
             <!-- Not "avatar": that design-system class paints a grey 40px square behind the round woka. -->
             <!-- Once per run: later messages keep its width so they line up. -->
             <div class="sender-avatar" class:run-continued={!runStart}>
@@ -362,18 +377,25 @@
             aria-busy={$sending}
             class:steps-line={isSteps}
             class="message rounded-md
-                    {$isDeleted && !mine && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
-                    {$isDeleted && mine && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
-                    {!mine &&
+                    {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
+                    {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
+                    {!isMyMessage &&
             !messageFromSystem &&
             !$isDeleted &&
             !isSteps &&
             !isAnswers &&
             !artifactCard &&
+            !bareRoomCard &&
             replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
-                    {mine && !messageFromSystem && !$isDeleted && !artifactCard && replyDepth === 0 && !notSent
+                    {isMyMessage &&
+            !messageFromSystem &&
+            !$isDeleted &&
+            !artifactCard &&
+            !bareRoomCard &&
+            replyDepth === 0 &&
+            !notSent
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
@@ -402,7 +424,7 @@
                 <MessageEdition message={$selectedChatMessageToEdit} />
             {:else}
                 {#if replyDepth > 0}
-                    <div class="px-2 pt-1 text-xxs font-bold">{mine ? "You" : sender?.username}</div>
+                    <div class="px-2 pt-1 text-xxs font-bold">{isMyMessage ? "You" : sender?.username}</div>
                 {/if}
                 {#if quotedMessage && replyDepth === 0}
                     <QuotedMessage
@@ -444,7 +466,7 @@
                         {#if !repeatsACard}
                             <LinkPreview
                                 body={previewBody}
-                                {mine}
+                                mine={isMyMessage}
                                 alone={false}
                                 brick={message.brickDirect === true}
                                 senderUuid={sender?.uuid}
@@ -468,8 +490,9 @@
                         {/if}
                         <LinkPreview
                             body={previewBody}
-                            {mine}
+                            mine={isMyMessage}
                             alone={shownBody === ""}
+                            bare={bareRoomCard}
                             brick={message.brickDirect === true}
                             senderUuid={sender?.uuid}
                             cardedRoomUrl={message.roomLink?.url}
@@ -483,9 +506,6 @@
                     {/if}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="body" />
-                    {/if}
-                    {#if message.roomLink && !$isDeleted}
-                        <BotRoomCard link={message.roomLink} botName={sender?.username} />
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />
@@ -567,7 +587,7 @@
                     </p>
                 {/if}
                 {#if $reactionsWithUsers.length > 0}
-                    <MessageReactions classes={mine ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
+                    <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
                 {#if $isModified && !isSteps && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
@@ -576,8 +596,19 @@
                 {/if}
             {/if}
         </div>
+        <!-- A Brick's room card stands on its own under its words -->
+        {#if message.roomLink && !$isDeleted && !notSent && $selectedChatMessageToEdit?.id !== id}
+            <div class="room-card-holder">
+                <BotRoomCard link={message.roomLink} botName={sender?.username} />
+            </div>
+        {/if}
         {#if actionable && !menuOpen}
-            <div bind:this={barRef} class="options {barPlacement}" class:mine data-testid="messageHoverBar">
+            <div
+                bind:this={barRef}
+                class="options {barPlacement}"
+                class:mine={isMyMessage}
+                data-testid="messageHoverBar"
+            >
                 <MessageOptions {message} {messageRef} {forwardInBar} bind:open={barOpen} />
             </div>
         {/if}
@@ -730,7 +761,7 @@
      */
     .container-grid:not(.grid-container-inverted) {
         grid-template-columns: auto auto 1fr;
-        grid-template-areas: "avatar label label" "avatar message ." ". response .";
+        grid-template-areas: "avatar label label" "avatar message ." ". card card" ". response .";
     }
 
     /* Outside the bubble. The name is a little smaller than the text but heavier, so it reads as a label. */
@@ -774,14 +805,6 @@
         min-width: 0;
     }
 
-    .messageHeader-device {
-        font-size: 11px;
-        color: rgb(255 255 255 / 0.7);
-        min-width: 0;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-
     /* A long name gives way: the time always shows. */
     .messageHeader-time {
         font-size: 11px;
@@ -800,6 +823,15 @@
 
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
+        min-width: 0;
+    }
+
+    /*
+     * Under the bubble, from its left edge. Spanning the spare column too keeps the card from widening the bubble's: a
+     * short message keeps a short bubble.
+     */
+    .room-card-holder {
+        grid-area: card;
         min-width: 0;
     }
 

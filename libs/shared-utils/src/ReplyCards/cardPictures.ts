@@ -1,18 +1,18 @@
 import { MAX_PICTURES_PER_REPLY } from "./limits";
 import { onlyAddsPictures } from "./pictureUpdate";
 import { parseReplyBlocks, type ParsedReply } from "./parseReplyBlocks";
-import { picturesOf } from "./validateCard";
+import { pictureSlots, picturesOf } from "./validateCard";
 import type { ReplyBlocks, ReplyPicture } from "./types";
 
 /**
- * The event a Brick sends after a reply with cards to give its shortlist items their pictures. It is NOT a message: it has no body, no words and
+ * The event a Brick sends after a reply with cards to give its shortlist items and compare columns their pictures. It is NOT a message: it has no body, no words and
  * no card, only references to pictures, and it points at the reply it belongs to (`m.relates_to`, a reference). A client that does not know
  * the event type does not show it (an unknown event type is not a message), so it keeps the reply as it was: the words and the tiles.
  */
 export const CARD_PICTURES_EVENT = "app.universe.card_pictures";
 export const CARD_PICTURES_VERSION = 1;
 
-/** One picture for one item: `segment` is the index in the reply's `universe.blocks.segments`, `item` the index in that shortlist. */
+/** One picture for one entry: `segment` is the index in the reply's `universe.blocks.segments`, `item` the index of the shortlist item or compare column. */
 export interface CardPictureEntry {
     segment: number;
     item: number;
@@ -34,15 +34,16 @@ export function buildCardPictures(wordsEventId: string, pictures: CardPictureEnt
     };
 }
 
-/** What the bot server found: the pictures that `after` has on shortlist items and `before` did not, as entries. */
+/** What the bot server found: the pictures that `after` has on shortlist items and compare columns and `before` did not, as entries. */
 export function picturesBetween(before: ReplyBlocks, after: ReplyBlocks): CardPictureEntry[] {
     const entries: CardPictureEntry[] = [];
     after.segments.forEach((segment, index) => {
         const card = segment.card;
         const was = before.segments[index]?.card;
-        if (!card || card.kind !== "shortlist" || !was || was.kind !== "shortlist") return;
-        card.items.forEach((item, position) => {
-            if (item.picture && !was.items[position]?.picture) {
+        if (!card || !was || card.kind !== was.kind) return;
+        const earlier = pictureSlots(was);
+        pictureSlots(card)?.forEach((item, position) => {
+            if (item.picture && !earlier?.[position]?.picture) {
                 entries.push({
                     segment: index,
                     item: position,
@@ -68,7 +69,7 @@ const isIndex = (value: unknown): value is number => typeof value === "number" &
  * it, which reply it points at, which chat it is in).
  *
  * `body` and `blocks` are those of the reply's own message, exactly as that message carried them: the update cannot change a word, because it has
- * none, and nothing is read from it but picture references for shortlist items. The result is read again with the one parser, and must have exactly one
+ * none, and nothing is read from it but picture references for shortlist items and compare columns. The result is read again with the one parser, and must have exactly one
  * more picture for each entry (so an entry for an item that already has a picture, two for one item, a reference that does not pass, or a reply that would
  * go past its picture cap is refused) and be the reply with only those pictures added.
  */
@@ -87,11 +88,13 @@ export function applyCardPictures(body: unknown, blocks: unknown, update: unknow
     for (const entry of entries) {
         if (!isRecord(entry) || !hasOnly(entry, ["segment", "item", "picture"])) return undefined;
         if (!isIndex(entry.segment) || !isIndex(entry.item) || !isRecord(entry.picture)) return undefined;
-        const card = next.segments[entry.segment]?.card;
-        if (!card || card.kind !== "shortlist") return undefined;
+        const card = next.segments[entry.segment]?.card as
+            | { kind?: unknown; items?: unknown; columns?: unknown }
+            | undefined;
+        if (!card || (card.kind !== "shortlist" && card.kind !== "compare")) return undefined;
         // The blocks are the message's own raw content: a card the parser dropped (no list of items, an item that is not an object) can sit at
         // that place, and is turned away here instead of throwing
-        const items: unknown = (card as { items?: unknown }).items;
+        const items: unknown = card.kind === "shortlist" ? card.items : card.columns;
         if (!Array.isArray(items)) return undefined;
         const item: unknown = items[entry.item];
         if (!isRecord(item)) return undefined;

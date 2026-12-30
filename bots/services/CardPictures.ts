@@ -1,7 +1,7 @@
 /**
  * Where a card's pictures come from, and the only way one gets in.
  *
- * The model never gives a picture. For a shortlist item the server opens the item's own `Open` page and takes the page's
+ * The model never gives a picture. For a shortlist item or a compare column the server opens its own page and takes the page's
  * main photo ONLY when there is evidence that it is that item's photo:
  *   - the page says it is a product page (`og:type` product, `product:` tags, or a schema.org Product),
  *   - the page's own title is about the item (the item's words are in it),

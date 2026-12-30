@@ -20,10 +20,6 @@ The instructions above say who you are and how you sound. Keep that voice in eve
 /** Added to a turn's instructions (a channel the person cannot type into) when the newest message is a line the system wrote about something the person did on a card. */
 export const SYSTEM_NOTE_TURN = '\n\nTHIS TURN: the newest message is a line from the system about something the person did on a card. It is not words they typed.';
 
-/** Added to a turn's instructions when the person spoke it into their linked device: the answer is heard first, from its first sentences. */
-export const SPOKEN_TURN =
-    '\n\nTHIS TURN: they spoke to you through their linked device, so what you read is a transcript of their voice and may have small mistakes. Your answer is read aloud to them. Start with the answer itself in one or two short sentences, in the language they spoke, with no formatting, links or lists in those sentences. Anything longer can follow after them and they read it in their chat with you. Something said aloud is never an OK for a thing that needs one.';
-
 /** How a Brick works: the same for every Brick, with or without a room. */
 export const BRICK_WORK_RULES = `\n\n**HOW YOU WORK (you are this person's own Brick):**
 
@@ -95,6 +91,7 @@ export const brickFollowUpRules = (inRoom: boolean): string =>
 /** How a Brick uses cards in a reply. Added to its prompt only where the tool is offered (a Brick's direct message), so a Brick is told nothing about a tool it was not given. */
 export const CARDS_RULE = `\n\n**CARDS IN A REPLY:**
 - When you offer a short list to choose from (two to eight things, usually about three well-chosen ones, each with a shop link and a reason tied to what the person asked, such as products), you may answer with the universe_show_cards tool: your own words and a shortlist card, in order. One thing is not a list: say it in words. Never for small talk, a single answer, or when your words alone are clear.
+- The same tool has other cards, for when they read better than words: compare (they ask you to compare things: the same facts for each, and which one you would pick and why), steps (they ask where one of their goals stands and it has steps: read my_tasks and give its id), facts (a booking or an order you read or they told you, never a guess) and colours (they ask for colours).
 - Your words around the card must be complete without it: the card repeats nothing you need to say. Call universe_show_cards alone, as your last step, and write nothing after it.
 - Never give a picture or a picture address: the server adds the right picture itself, or none.
 `;

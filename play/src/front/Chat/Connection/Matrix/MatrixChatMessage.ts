@@ -25,15 +25,12 @@ import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubA
 import { CARD_PICK_KEY } from "../../Bots/ReplyCards/replyCardsContext";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
-import { FROM_DEVICE_KEY, readFromDevice } from "../../Bots/FromDevice";
 import {
     readAppOffer,
     readBrickIdeas,
     readBrickMade,
     readBrickOffer,
     readNewJobOffer,
-    readComputerTimeOut,
-    type ComputerTimeOut,
     readGuestChat,
     type AppOffer,
     type BrickOffer,
@@ -248,7 +245,6 @@ export class MatrixChatMessage implements ChatMessage {
     /** Set for a message that carries the cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards: string | undefined;
     answeredNearby: boolean;
-    readonly fromDevice: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
@@ -264,8 +260,6 @@ export class MatrixChatMessage implements ChatMessage {
     appOffer: AppOffer | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
     newJobOffer: { title: string; ask?: true; running?: string } | undefined;
-    /** This month's computer time is used up: the card offers to ask for more, or to wait and be reminded. */
-    computerTime: ComputerTimeOut | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
@@ -321,7 +315,6 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
-        this.computerTime = cards.computerTime;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
@@ -331,9 +324,6 @@ export class MatrixChatMessage implements ChatMessage {
         this.date = event.getDate();
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
-        this.fromDevice = this.isDirect && this.holdsDeviceWords();
-        // A reply would quote the person's own words under the Brick's name
-        if (this.fromDevice) this.canReply.set(false);
         this.content = this.initMessageContent();
         this.isQuotedMessage = isQuotedMessage;
         this.isDeleted = writable(this.getIsDeleted());
@@ -362,31 +352,14 @@ export class MatrixChatMessage implements ChatMessage {
                 ?.hasSufficientPowerLevelFor("redact", myPowerLevel) ?? false;
 
         // In a group, a moderator can delete others' messages. In a DM, whoever started it is admin in Matrix
-        // (older DMs), and that must not let them delete what the other person sent. What the person said on their
-        // device was sent by the Brick, and is theirs to delete.
+        // (older DMs), and that must not let them delete what the other person sent.
         this.canDelete = writable(
-            this.isMyMessage ||
-                (this.fromDevice && hasSufficientPowerLevel) ||
-                (!this.isDirect && hasSufficientPowerLevel && myPowerLevel > senderPowerLevel)
+            this.isMyMessage || (!this.isDirect && hasSufficientPowerLevel && myPowerLevel > senderPowerLevel)
         );
 
         event.on(MatrixEventEvent.Decrypted, this.onDecrypted);
 
         this.initReactions();
-    }
-
-    private holdsDeviceWords(): boolean {
-        const sender = this.event.getSender();
-        if (readFromDevice(sender, this.event.getOriginalContent())) return true;
-        // Deleted, its content is gone, mark and all: only the reason this app gave when deleting it still says so.
-        // Who deleted it does not: another chat app may let a person delete any message of a bot's
-        const deletion = this.event.getUnsigned().redacted_because;
-        return (
-            this.event.isRedacted() &&
-            botIdFromChatId(sender) !== undefined &&
-            deletion?.sender === this.room.client.getUserId() &&
-            deletion?.content?.reason === FROM_DEVICE_KEY
-        );
     }
 
     /** When it was sent or arrived, on this device's clock. */
@@ -692,7 +665,6 @@ export class MatrixChatMessage implements ChatMessage {
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
             newJobOffer: readNewJobOffer(sender, content),
-            computerTime: readComputerTimeOut(sender, content),
             guestChat: readGuestChat(sender, content),
         };
     }
@@ -745,7 +717,6 @@ export class MatrixChatMessage implements ChatMessage {
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,
             newJobOffer: this.newJobOffer,
-            computerTime: this.computerTime,
             guestChat: this.guestChat,
         };
     }
@@ -827,7 +798,6 @@ export class MatrixChatMessage implements ChatMessage {
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||
-            this.computerTime ||
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||
@@ -1082,10 +1052,7 @@ export class MatrixChatMessage implements ChatMessage {
         await Promise.all(
             ids.map(async (id) => {
                 try {
-                    // Said on a device: the deletion keeps that, for the line left in its place
-                    await (this.fromDevice
-                        ? this.room.client.redactEvent(this.room.roomId, id, undefined, { reason: FROM_DEVICE_KEY })
-                        : this.room.client.redactEvent(this.room.roomId, id));
+                    await this.room.client.redactEvent(this.room.roomId, id);
                     done++;
                     setDeleteState(this.id, { kind: "deleting", done, total });
                 } catch (error) {

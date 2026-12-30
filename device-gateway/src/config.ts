@@ -1,5 +1,4 @@
-// Settings come from the environment. The gateway knows Orbit's address, its own token and the bot server's address, and
-// nothing else.
+// Settings come from the environment. The gateway knows Orbit's address and its own token, and nothing else.
 import { BlockList, isIP } from "node:net";
 import type { GatewayOptions } from "./server.ts";
 
@@ -42,7 +41,6 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): GatewayOpt
         host: env.DEVICE_GATEWAY_HOST || "127.0.0.1",
         orbitUrl: (env.ADMIN_API_URL ?? "").trim().replace(/\/+$/, ""),
         token: (env.BRICK_DEVICE_GATEWAY_TOKEN ?? "").trim(),
-        botUrl: (env.BOT_SERVER_URL ?? "").trim().replace(/\/+$/, "") || undefined,
         trustedProxies: int(env.DEVICE_GATEWAY_TRUSTED_PROXIES, 0),
     };
 }
@@ -53,11 +51,6 @@ export function startupProblem(options: GatewayOptions): string | null {
     if (!/^https?:\/\/[^/]+/.test(options.orbitUrl) || !URL.canParse(options.orbitUrl))
         return "ADMIN_API_URL (Orbit's address) is not set.";
     if (plainToPublic(options.orbitUrl)) return "ADMIN_API_URL is plain http to a public address. Use https.";
-    if (options.botUrl && (!/^https?:\/\/[^/]+/.test(options.botUrl) || !URL.canParse(options.botUrl)))
-        return "BOT_SERVER_URL is not an address.";
-    // A turn's ticket and its recording go there
-    if (options.botUrl && plainToPublic(options.botUrl))
-        return "BOT_SERVER_URL is plain http to a public address. Use https.";
     return null;
 }
 

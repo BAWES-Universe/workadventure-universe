@@ -16,17 +16,9 @@ import {
 } from "./Brick";
 import { brickPicture } from "./BrickLookPicture";
 import { newBricksLimitOf } from "./NewBrick";
-import { NO_TEAM, parseTeamLists, type FormerBrick, type SharedBrickCard, type TeamLists } from "./Team/Team";
 import { parseUsedTemplate, type UsedTemplate } from "./Templates/Template";
 
 export { brickPicture };
-
-/**
- * The Bricks a team shares (step 1), from the same list: those others share with the person, the invitations waiting for
- * them, the ones they were in, and how many people are in their own.
- */
-const team = writable<TeamLists>(NO_TEAM);
-export const myTeamBricksStore: Readable<TeamLists> = { subscribe: team.subscribe };
 
 /**
  * The signed-in person's own Bricks (game #1995), as Orbit lists them: the one everyone gets, then the ones they made.
@@ -90,8 +82,6 @@ async function load(asked: number, read = 1): Promise<boolean> {
     // Orbit could not be asked for the Brick everyone gets: the read failed. What was known stays, and the page says
     // the read failed, with Try again, rather than show the Bricks as freshly read.
     if (ownFailed) {
-        // The shared Bricks come with the list alone, so a list that was read says how they are now
-        if (list !== undefined) team.set(parseTeamLists(list));
         if (known === undefined) {
             // A list that came with Bricks still shows them, with the failed line and Try again. An empty or unread
             // one does not: it could say "You have no Brick" to someone whose Brick could not be made just now.
@@ -106,7 +96,6 @@ async function load(asked: number, read = 1): Promise<boolean> {
     }
     if (list !== undefined) {
         bricks.set(parseBrickCards(list));
-        team.set(parseTeamLists(list));
         deleted.set(parseDeletedBricks(list));
         undoDays.set(parseUndoDays(list));
         listFailed.set(false);
@@ -264,10 +253,12 @@ export async function makeMyBrick(
  */
 export async function makeMyBrickFromTemplate(
     templateId: string,
-    name?: string
+    name?: string,
+    fromDiscover = false,
+    version?: number
 ): Promise<{ brick: BrickCard; used: UsedTemplate } | undefined> {
     const asked = generation;
-    const used = parseUsedTemplate(await botApiService.useTemplate(templateId, name));
+    const used = parseUsedTemplate(await botApiService.useTemplate(templateId, name, fromDiscover, version));
     const made = parseBrickCard(used?.brick);
     if (!used || !made || asked !== generation) return undefined;
     changed();
@@ -343,7 +334,6 @@ export function forgetMyBricks(): void {
     bricks.set(undefined);
     listFailed.set(false);
     deleted.set([]);
-    team.set(NO_TEAM);
     undoDays.set(undefined);
     settled.set(false);
 }
@@ -358,43 +348,6 @@ const myChatIdNow = writable<string | null>(null);
 export function refreshMyChatId(): void {
     myChatIdNow.set(localUserStore.getChatId());
 }
-
-/**
- * After a change to who is in a Brick (joining, leaving, adding): the lists are read again. A list read that began before
- * the change is not put back over it.
- */
-export async function reloadAfterTeamChange(): Promise<void> {
-    changed();
-    await loadMyBricksAfterPending();
-}
-
-/** A Brick shared with the person, as the card their chat draws it from. */
-export function sharedAsCard(shared: SharedBrickCard): BrickCard {
-    const { id, name, description, characterTextureId, enabled, hello, createdAt } = shared;
-    return { id, name, description, characterTextureId, enabled, isDefault: false, hello, createdAt };
-}
-
-/** The Bricks shared with the person by chat address: their chats are drawn as that Brick, like the person's own. */
-export const sharedBricksByChatId: Readable<Map<string, BrickCard>> = derived([team, myChatIdNow], ([$team]) => {
-    const byChatId = new Map<string, BrickCard>();
-    const myChatId = localUserStore.getChatId();
-    for (const shared of $team.shared) {
-        const chatId = brickChatId(shared.id, myChatId);
-        if (chatId) byChatId.set(chatId, sharedAsCard(shared));
-    }
-    return byChatId;
-});
-
-/** The Bricks the person was in, by chat address: their old chats keep their name and picture, and say they are over. */
-export const formerBricksByChatId: Readable<Map<string, FormerBrick>> = derived([team, myChatIdNow], ([$team]) => {
-    const byChatId = new Map<string, FormerBrick>();
-    const myChatId = localUserStore.getChatId();
-    for (const former of $team.former) {
-        const chatId = brickChatId(former.id, myChatId);
-        if (chatId) byChatId.set(chatId, former);
-    }
-    return byChatId;
-});
 
 /** The chat addresses of the Bricks that wait under Deleted: their chats are out of Chats until Undo. */
 export const myDeletedBrickChatIds: Readable<ReadonlySet<string>> = derived([deleted, myChatIdNow], ([$deleted]) => {
@@ -418,19 +371,12 @@ export const myBricksByChatId: Readable<Map<string, BrickCard>> = derived([brick
     return byChatId;
 });
 
-/** The person's own Bricks and those shared with them, by chat address: each has a row in Chats before it has a chat. */
-export const myAndSharedBricksByChatId: Readable<Map<string, BrickCard>> = derived(
-    [myBricksByChatId, sharedBricksByChatId],
-    ([$own, $shared]) => ($shared.size === 0 ? $own : new Map([...$own, ...$shared]))
-);
-
 /**
- * Names by chat address with the person's own Bricks, and those shared with them, laid over: what Orbit calls a Brick now
- * wins over the name from the map, which a Brick standing there keeps until its room reads it again, so a rename shows
- * the same everywhere.
+ * Names by chat address with the person's own Bricks laid over: what Orbit calls a Brick now wins over the name from the
+ * map, which a Brick standing there keeps until its room reads it again, so a rename shows the same everywhere.
  */
 export function withMyBrickNames(names: Readable<Map<string, string>>): Readable<Map<string, string>> {
-    return derived([names, myAndSharedBricksByChatId], ([$names, $byChatId]) => {
+    return derived([names, myBricksByChatId], ([$names, $byChatId]) => {
         if ($byChatId.size === 0) return $names;
         const all = new Map($names);
         for (const [chatId, brick] of $byChatId) all.set(chatId, brick.name);
@@ -443,16 +389,12 @@ export function withMyBrickNames(names: Readable<Map<string, string>>): Readable
  * person's own Bricks added: a Brick stands in no room, so nothing else says what it looks like or is called now.
  */
 export function withMyBricks(people: Readable<Map<string, ChatPerson>> | undefined): Readable<Map<string, ChatPerson>> {
-    const known = people ?? readable(new Map<string, ChatPerson>());
-    return derived(
-        [known, myBricksByChatId, sharedBricksByChatId, formerBricksByChatId],
-        ([$people, $own, $shared, $former]) => {
-            if ($own.size === 0 && $shared.size === 0 && $former.size === 0) return $people;
-            const all = new Map($people);
-            for (const [chatId, brick] of [...$former, ...$shared, ...$own]) {
-                all.set(chatId, { name: brick.name, picture: brickPicture(brick.characterTextureId) });
-            }
-            return all;
+    return derived([people ?? readable(new Map<string, ChatPerson>()), myBricksByChatId], ([$people, $byChatId]) => {
+        if ($byChatId.size === 0) return $people;
+        const all = new Map($people);
+        for (const [chatId, brick] of $byChatId) {
+            all.set(chatId, { name: brick.name, picture: brickPicture(brick.characterTextureId) });
         }
-    );
+        return all;
+    });
 }

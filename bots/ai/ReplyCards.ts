@@ -3,7 +3,8 @@
  *
  * The model writes its reply as ordered pieces: its own words and cards (a shortlist, say). The server checks every card
  * with the one shared parser, writes the body and the `universe.blocks` field from the same pieces (so they cannot
- * disagree), and the reply goes out at once as ONE event, with a letter tile for each item. The model never gives a picture:
+ * disagree), and the reply goes out at once as ONE event, with a letter tile for each shortlist item and compare column. A steps card is not
+ * the model's words at all: it names a goal, and the server reads that goal's steps from Orbit. The model never gives a picture:
  * once the words are sent, the server looks for each item's own picture in the background and sends what it found as ONE event of its
  * own that points at the words and carries no word (`addPictures`, agreed rules D5). The words never wait for a picture. The tool ends the turn like a
  * question card does: its words are the whole reply, so there is no second model call.
@@ -20,13 +21,16 @@ import {
     buildReplyBlocks,
     CARD_PICTURES_VERSION,
     applyCardPictures,
+    pictureSlots,
     validateCard,
     CardRejected,
     type CardPictureEntry,
     type ReplyBlocks,
     type ReplyCard,
     type ReplyPiece,
+    type StepsCard,
 } from '../../libs/shared-utils/src/ReplyCards';
+import type { BrickItemView } from '../server/AdminApiService';
 import { CardPictureFinder, linkKey, type PictureMiss, type PictureResult } from '../services/CardPictures';
 import { decoderReady, logDecoderModeOnce, type Thumbnail } from '../services/ImageThumbnail';
 
@@ -41,7 +45,7 @@ export function isShowCardsTool(name: string): boolean {
 }
 
 /** The kinds the game can draw today. A kind is offered here only once the game draws it. */
-export const OFFERED_CARD_KINDS: readonly string[] = ['shortlist'];
+export const OFFERED_CARD_KINDS: readonly string[] = ['shortlist', 'compare', 'steps', 'facts', 'colours'];
 
 /** A picture found for an item of a card, waiting to be stored in the chat. `segment` and `item` say where it goes. */
 export interface CardPicture {
@@ -61,6 +65,19 @@ function withoutTrailingPunctuation(address: string): string {
     let end = address.length;
     while (end > 0 && '.,;:!?'.includes(address[end - 1])) end--;
     return address.slice(0, end);
+}
+
+/** Keeps the addresses a card was allowed to look up, newest last, up to the same cap. */
+export function rememberCardLinks(into: Set<string>, keys: (string | undefined)[]): void {
+    for (const key of keys) {
+        if (!key) continue;
+        into.delete(key);
+        into.add(key);
+    }
+    for (const oldest of into) {
+        if (into.size <= SEEN_LINKS_MAX) return;
+        into.delete(oldest);
+    }
 }
 
 /** Adds the web addresses in `text` (what a tool answered) to `into`, by `linkKey`. One pass, no backtracking. */
@@ -155,9 +172,14 @@ export function showCardsDefinition(): { type: 'function'; function: { name: str
         function: {
             name: SHOW_CARDS_TOOL,
             description:
-                `Answer with your words and a card in this chat. Use it only for a short list to choose from: ${MIN_SHORTLIST_ITEMS} to ${MAX_ITEMS_PER_CARD} real things, each with its own page. For an open question offer about three well-chosen options, each with a reason tied to what the person asked: ${MAX_ITEMS_PER_CARD} is a ceiling, not a target. ` +
+                'Answer with your words and a card in this chat, only when a card is clearly easier to read than words. The kinds: ' +
+                `"shortlist": ${MIN_SHORTLIST_ITEMS} to ${MAX_ITEMS_PER_CARD} real things to choose from, each with its own page (for an open question offer about three well-chosen ones, each with a reason tied to what the person asked: ${MAX_ITEMS_PER_CARD} is a ceiling, not a target). ` +
+                `"compare": 2 or 3 of those things side by side, the same facts for each, and which one you would pick and why. ` +
+                '"steps": where one of their goals stands; give only the goal\'s id from my_tasks, its steps are read for you. ' +
+                '"facts": a booking, an order or one thing, as labels and values you read this turn or were told, never from memory or a guess. ' +
+                '"colours": named colours with their codes. ' +
                 'Give the pieces in the order they are read: your own words as {"text": ...} and the card as {"card": ...}. ' +
-                'The card repeats nothing you need to say: your words must be complete without it. ' +
+                'A card has only the fields of its kind. The card repeats nothing you need to say: your words must be complete without it. ' +
                 'Never use it for small talk or for one plain answer. Call it alone, as your last step: it is your whole reply, so write nothing after it.',
             parameters: {
                 type: 'object',
@@ -175,11 +197,53 @@ export function showCardsDefinition(): { type: 'function'; function: { name: str
                                     type: 'object',
                                     properties: {
                                         kind: { type: 'string', enum: [...OFFERED_CARD_KINDS] },
-                                        title: { type: 'string', description: 'One line above the list, e.g. "3 desk lamps".' },
-                                        items: { type: 'array', minItems: MIN_SHORTLIST_ITEMS, maxItems: MAX_ITEMS_PER_CARD, items: item },
-                                        compare: { type: 'boolean', description: 'True to offer a button under the list that asks you to compare these items.' },
+                                        title: { type: 'string', description: 'shortlist, compare, facts, colours: one line above the card, e.g. "3 desk lamps".' },
+                                        items: { type: 'array', minItems: MIN_SHORTLIST_ITEMS, maxItems: MAX_ITEMS_PER_CARD, items: item, description: 'shortlist only.' },
+                                        compare: { type: 'boolean', description: 'shortlist only: true to offer a button under the list that asks you to compare these items.' },
+                                        columns: {
+                                            type: 'array',
+                                            minItems: 2,
+                                            maxItems: MAX_ITEMS_PER_CARD,
+                                            description: 'compare only: the things compared, in order.',
+                                            items: { type: 'object', properties: { title: item.properties.title, source: item.properties.source, link: item.properties.link }, required: ['title'], additionalProperties: false },
+                                        },
+                                        rows: {
+                                            type: 'array',
+                                            minItems: 1,
+                                            maxItems: MAX_ITEMS_PER_CARD,
+                                            description: 'compare only: one row per fact ("Size", "Rating"), with one short value for each column.',
+                                            items: {
+                                                type: 'object',
+                                                properties: { label: { type: 'string' }, values: { type: 'array', items: { type: 'string' }, description: 'One for each column, in the columns\' order.' } },
+                                                required: ['label', 'values'],
+                                                additionalProperties: false,
+                                            },
+                                        },
+                                        best: {
+                                            type: 'object',
+                                            description: 'compare only: the one you would pick. Leave out when none is better.',
+                                            properties: { column: { type: 'integer', description: 'Its place in columns, counted from 0.' }, reason: { type: 'string', description: 'Why, in words, in one line.' } },
+                                            required: ['column', 'reason'],
+                                            additionalProperties: false,
+                                        },
+                                        goal: { type: 'string', description: 'steps only: the goal\'s id from my_tasks.' },
+                                        facts: {
+                                            type: 'array',
+                                            minItems: 1,
+                                            maxItems: MAX_ITEMS_PER_CARD,
+                                            description: 'facts only.',
+                                            items: { type: 'object', properties: { label: { type: 'string' }, value: { type: 'string' } }, required: ['label', 'value'], additionalProperties: false },
+                                        },
+                                        link: { type: 'string', description: 'facts only: the page of this booking or thing, starting with https://. Leave out when you have none.' },
+                                        colours: {
+                                            type: 'array',
+                                            minItems: 1,
+                                            maxItems: MAX_ITEMS_PER_CARD,
+                                            description: 'colours only.',
+                                            items: { type: 'object', properties: { name: { type: 'string' }, hex: { type: 'string', description: '#RRGGBB' } }, required: ['name', 'hex'], additionalProperties: false },
+                                        },
                                     },
-                                    required: ['kind', 'items'],
+                                    required: ['kind'],
                                     additionalProperties: false,
                                 },
                             },
@@ -202,8 +266,42 @@ function hasPictureKey(value: unknown, depth = 0): boolean {
     return Object.entries(value).some(([key, inner]) => key === 'picture' || hasPictureKey(inner, depth + 1));
 }
 
+/** The goal of a steps card: its id as the model gave it, or why the card cannot be made. */
+export type StepsOfGoal = (goal: string) => StepsCard | Failure;
+
+const NO_STEPS_CARD: Failure = { ok: false, error: 'That goal has no card. Say where it stands in words instead.', reason: 'card_dropped:no_goal' };
+
+/** The ids a reply's steps cards name, so the goals are only read when a card needs them. */
+export function goalIdsAsked(args: Record<string, unknown>): string[] {
+    if (!Array.isArray(args.pieces)) return [];
+    return args.pieces.slice(0, MAX_CARDS_PER_REPLY * 2 + 1).flatMap((entry) => {
+        const card = (entry as { card?: { kind?: unknown; goal?: unknown } } | null)?.card;
+        return card?.kind === 'steps' && typeof card.goal === 'string' ? [card.goal] : [];
+    });
+}
+
+/**
+ * The steps card of one kept goal, read from Orbit's own record: its words as the title, its steps as they are. A step being worked on is the
+ * next one; when none is, the first still to do is. A goal with more steps, or a longer step, than a card holds gets no card: nothing is cut.
+ */
+export function stepsCardOf(items: readonly BrickItemView[], goal: string): StepsCard | Failure {
+    const item = items.find((entry) => entry.id === goal && entry.kind === 'goal' && entry.state !== 'deleted');
+    const steps = item?.steps ?? [];
+    if (!item || steps.length === 0) return NO_STEPS_CARD;
+    const next = steps.some((step) => step.state === 'doing') ? -1 : steps.findIndex((step) => step.state === 'todo');
+    try {
+        return validateCard({
+            kind: 'steps',
+            title: item.words,
+            steps: steps.map((step, index) => ({ label: step.text, state: step.state === 'done' ? 'done' : step.state === 'doing' || index === next ? 'next' : 'todo' })),
+        }) as StepsCard;
+    } catch (error) {
+        return { ok: false, error: 'That goal is too long for a card. Say where it stands in words instead.', reason: `card_dropped:${error instanceof CardRejected ? error.reason : 'bad_card'}` };
+    }
+}
+
 /** The pieces the model gave, or why they are not usable (said to the model, so it answers in words instead). */
-export function readPieces(args: Record<string, unknown>): { ok: true; pieces: ReplyPiece[] } | Failure {
+export function readPieces(args: Record<string, unknown>, stepsOf?: StepsOfGoal): { ok: true; pieces: ReplyPiece[] } | Failure {
     const raw = args.pieces;
     if (!Array.isArray(raw) || raw.length === 0 || raw.length > MAX_CARDS_PER_REPLY * 2 + 1) {
         return { ok: false, error: 'Give your reply as a list of pieces: words and cards, in order.' };
@@ -222,6 +320,16 @@ export function readPieces(args: Record<string, unknown>): { ok: true; pieces: R
             }
             if (hasPictureKey(card)) {
                 return { ok: false, error: 'Never give a picture: the right one is added for you, or none.' };
+            }
+            // Steps are never the model's own: it names the goal and nothing else, and the card is read from the goal
+            if (card.kind === 'steps') {
+                if (typeof card.goal !== 'string' || Object.keys(card).some((key) => key !== 'kind' && key !== 'goal')) {
+                    return { ok: false, error: 'A steps card is {"kind": "steps", "goal": "<its id from my_tasks>"} and nothing else.' };
+                }
+                const read = stepsOf?.(card.goal) ?? NO_STEPS_CARD;
+                if ('ok' in read) return read;
+                pieces.push({ card: read });
+                continue;
             }
             // The shared validator reads the card before anything is written from it (`items: null` and the like are refused here, in a sentence)
             try {
@@ -250,10 +358,10 @@ export interface ShowCardsOutcome {
  * Checks and builds the reply. Never throws, and never waits for a picture: it only says which items to look up later. A reply that
  * cannot be built is not sent as cards: the model is told, in one plain sentence, and answers in words.
  */
-export async function runShowCards(args: Record<string, unknown>, seen?: ReadonlySet<string>): Promise<ShowCardsOutcome> {
+export async function runShowCards(args: Record<string, unknown>, seen?: ReadonlySet<string>, stepsOf?: StepsOfGoal): Promise<ShowCardsOutcome> {
     const started = Date.now();
     const empty = { cards: 0, items: 0, pictures: 0, misses: {} as Record<string, number>, ms: 0 };
-    const pieces = readPieces(args);
+    const pieces = readPieces(args, stepsOf);
     if (!pieces.ok) {
         const failure = pieces as Failure;
         return {
@@ -283,22 +391,21 @@ export async function runShowCards(args: Record<string, unknown>, seen?: Readonl
     let withoutLink = 0;
     // Items whose link the Brick was not shown this turn by its own web lookup: they stay links to open, and nothing is opened for them
     let notSeen = 0;
-    // Every item of the reply, whether or not a picture is looked for it (the lookup list stops at the most pictures a reply may carry)
+    // Every item and column of the reply, whether or not a picture is looked for it (the lookup list stops at the most pictures a reply may carry)
     let itemCount = 0;
     blocks.segments.forEach((segment, index) => {
-        if (segment.card?.kind === 'shortlist') {
-            segment.card.items.forEach((entry, item) => {
-                itemCount++;
-                if (!entry.link) withoutLink++;
-                else if (wanted.length < MAX_PICTURES_PER_REPLY) {
-                    // A picture is looked for only at an address the Brick's own search or page reading brought this turn: a model-chosen address (made up, or from a
-                    // person's mail or message) could be one made for somebody, and opening it would be an action by the Brick, not the person
-                    const key = linkKey(entry.link);
-                    if (key && seen?.has(key)) wanted.push({ segment: index, item, title: entry.title, link: entry.link, seen: shown });
-                    else notSeen++;
-                }
-            });
-        }
+        const slots = segment.card ? pictureSlots(segment.card) : undefined;
+        slots?.forEach((entry, item) => {
+            itemCount++;
+            if (!entry.link) withoutLink++;
+            else if (wanted.length < MAX_PICTURES_PER_REPLY) {
+                // A picture is looked for only at an address the Brick's own search or page reading brought: a model-chosen address (made up, or from a
+                // person's mail or message) could be one made for somebody, and opening it would be an action by the Brick, not the person
+                const key = linkKey(entry.link);
+                if (key && seen?.has(key)) wanted.push({ segment: index, item, title: entry.title, link: entry.link, seen: shown });
+                else notSeen++;
+            }
+        });
     });
     return {
         result: { success: true, sharedLine: body },
@@ -552,7 +659,7 @@ export async function addPictures(
         const pictures: CardPictureEntry[] = [];
         for (const entry of stored) {
             const card = sent.blocks.segments[entry.segment]?.card;
-            const item = card && card.kind === 'shortlist' ? card.items[entry.item] : undefined;
+            const item = card ? pictureSlots(card)?.[entry.item] : undefined;
             if (item && !item.picture) pictures.push({ segment: entry.segment, item: entry.item, picture: { source: 'page', media: entry.mxc } });
         }
         // Read back with the game's own rule: the pictures must be exactly pictures added to items of the reply that went out, or nothing is sent

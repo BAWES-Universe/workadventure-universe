@@ -2,7 +2,7 @@
     import { createEventDispatcher } from "svelte";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import Woka from "../../Woka/Woka.svelte";
-    import { requestedMicrophoneState } from "../../../Stores/MediaStore";
+    import { voiceMicrophoneLive } from "../../../Chat/Bots/VoiceMicrophone";
     import {
         resumeBotSound,
         voiceChoiceStore,
@@ -76,7 +76,7 @@
             : "";
 
     // The top line: where the bot's voice stands when something needs saying, otherwise who is here.
-    $: micOff = choiceSpeaksToBot($voiceChoiceStore) && !$requestedMicrophoneState;
+    $: micOff = choiceSpeaksToBot($voiceChoiceStore) && !$voiceMicrophoneLive;
     $: status =
         bot.state === "paused"
             ? allowance.kind === "used_up" && allowanceTime
@@ -102,13 +102,15 @@
     /** What the bot hears of you in the group, when its voice is on: "" alone, or in a mode without the microphone. */
     $: listening = bot.state === "on" ? bot.listening : "";
     $: limited = bot.listeningReason === "limit";
-    $: listeningOn = listening === "on" && !limited;
+    $: listeningOn = listening === "on" && !limited && !micOff;
     $: showNow = !!listening || soundBlocked;
     $: nowStatus = micOff
         ? $LL.say.voice.statusMicOff()
         : listening === "on"
         ? limited
             ? $LL.say.voice.listen.onLimit()
+            : bot.listeningReason === "not_addressed"
+            ? $LL.say.voice.listen.nameHint()
             : $LL.say.voice.listen.on()
         : listening === "pending"
         ? $LL.say.voice.listen.turningOn()

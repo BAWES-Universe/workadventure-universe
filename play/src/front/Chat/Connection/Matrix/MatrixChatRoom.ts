@@ -46,14 +46,11 @@ import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds 
 import { readBotSteps } from "../../Bots/BotSteps";
 import { brickAnswersChanged, readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
-import { readFromDevice } from "../../Bots/FromDevice";
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
 import {
     APP_CONNECTED_EVENT,
     BRICK_MAKE_KEY,
     COMPUTER_NEW_JOB_KEY,
-    COMPUTER_TIME_CHOICE_KEY,
-    type ComputerTimeOut,
     STARTER_KEY,
     type BrickOffer,
 } from "../../Bricks/Brick";
@@ -774,13 +771,11 @@ export class MatrixChatRoom
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
             // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.)
             const content = event?.getContent();
-            // What the person said on their own device is not told back to them either
             if (
                 !content ||
                 (!readBotSteps(senderID, content) &&
                     !readBotAnswers(senderID, content) &&
-                    !readNoteTranscript(senderID, content) &&
-                    !readFromDevice(senderID, content))
+                    !readNoteTranscript(senderID, content))
             ) {
                 this.notifyNewMessage(message);
                 message.notified = true;
@@ -1105,19 +1100,6 @@ export class MatrixChatRoom
             msgtype: MsgType.Text,
             formatted_body: message,
             [COMPUTER_NEW_JOB_KEY]: { title: job.title },
-        } as RoomMessageEventContent);
-    }
-
-    /** A tap on the used-up computer time card: the button's words as the person's own message, carrying what they chose. */
-    async sendComputerTimeChoice(
-        message: string,
-        choice: ComputerTimeOut & { choice: "ask" | "wait"; timeZone: string }
-    ): Promise<void> {
-        await this.sendOrDrop({
-            body: message,
-            msgtype: MsgType.Text,
-            formatted_body: message,
-            [COMPUTER_TIME_CHOICE_KEY]: choice,
         } as RoomMessageEventContent);
     }
 

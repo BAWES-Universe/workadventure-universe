@@ -90,6 +90,8 @@ export interface VoiceLimits {
 export interface BotVoice {
     enabled: boolean;
     universeAllows: boolean;
+    /** The company that checks who a line said in a group is for. Null while no check is set up, and from an older Orbit. */
+    checkCompany: string | null;
     parts: { recognition: "universe-ai" | "owner"; speech: "universe-ai" | "owner" };
     /**
      * The server's own providers the live version names (Orbit #840). A bot can stay on one that is no longer Universe AI's
@@ -264,6 +266,7 @@ export function readBotVoice(data: unknown): BotVoice | null {
     return {
         enabled: data.enabled,
         universeAllows: data.universeAllows,
+        checkCompany: (isRecord(data.sideTalk) ? text(data.sideTalk.company) : undefined) ?? null,
         parts: {
             recognition: parts.recognition === "owner" ? "owner" : "universe-ai",
             speech: parts.speech === "owner" ? "owner" : "universe-ai",

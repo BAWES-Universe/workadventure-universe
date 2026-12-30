@@ -21,17 +21,17 @@ import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
-import type { BotLimits, ReplyLimitReached } from '../ai/types';
+import type { ReplyLimitReached } from '../ai/types';
 import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
 import type { ParsedFile } from '../services/FileParser';
 import { cutWithNote } from './BrickAppAnswer';
 import { withoutNoteIds, type ChatUpload } from '../services/ChatFiles';
 import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
-import type { BotConfiguration } from './AdminApiService';
+import type { BotConfiguration, PlaceView } from './AdminApiService';
+import { roomPictures } from '../services/RoomPictures';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
-import { REMINDER_NOT_SET_TEXT, askedSaid, renewedSaid, reminderAt, reminderWords, waitSaid, type ComputerTimeChoice, type ComputerTimeOut } from '../ai/ComputerTimeCard';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
@@ -172,8 +172,6 @@ export interface DmReplyHooks {
      * is an ORDINARY new one (its own key, no continuation), so "try again" is not offered to the model in this turn.
      */
     newJobAsked?: { title: string };
-    /** The person tapped "Ask for more" or "Wait until" on the used-up computer time card: fixed words, no model. */
-    computerTime?: ComputerTimeChoice;
 }
 
 export interface DmReply {
@@ -218,8 +216,6 @@ export interface DmReply {
      * the job of this title. Nothing was started; the tap is an ordinary new start.
      */
     newJob?: { title: string; running?: string; ask?: boolean };
-    /** A job waits for the person's month: the card that goes out after the text. */
-    computerTime?: ComputerTimeOut;
     /**
      * For a reply with a suggestion: asks Orbit, right before its card is sent, whether it may be shown now. The topic
      * as Orbit keeps it, or null to leave the card out. Asks once however often it is called.
@@ -252,6 +248,10 @@ export interface DmRoomLink {
     room: string;
     world: string;
     universe: string;
+    /** The room's picture, already copied to our chat server (`mxc://`). Without one the card shows a plain tile. */
+    picture?: string;
+    /** They will go there later: the card does not count who is there now. */
+    later?: boolean;
 }
 
 /** How a resting bot words "not now", so it still sounds like itself. */
@@ -427,7 +427,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.computerTime) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
@@ -438,7 +438,7 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.computerTime } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
             texts: string[];
             pointed: string[];
             note: boolean;
@@ -712,30 +712,6 @@ export class DmReplyService extends BaseBehavior {
                 return { text: BRICK_NOT_MADE_TEXT, media: [], keep: keepAs(BRICK_NOT_MADE_TEXT) };
             }
         }
-        // A tap on the used-up computer time card: the reminder is set (or the ask is acknowledged: the game sent it to Orbit before this message) with fixed words,
-        // so no model is asked and nothing is counted
-        // A wait tapped (or read) after that morning has gone has nothing to be reminded of: it is told the time is back
-        const late = hooks.computerTime?.choice === 'wait' && Date.parse(reminderAt(hooks.computerTime.renewsAt, hooks.computerTime.timeZone ?? 'UTC')) <= Date.now();
-        if (config.brick && hooks.computerTime && attachments.length === 0) {
-            const choice = hooks.computerTime;
-            memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
-            let said = false;
-            const keepAs = (words: string) => () => {
-                if (said) return;
-                said = true;
-                memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
-            };
-            const answer = (words: string): DmReply => ({ text: words, media: [], keep: keepAs(words) });
-            if (choice.choice === 'ask') return answer(askedSaid(choice));
-            if (late) return answer(renewedSaid(choice));
-            const timeZone = choice.timeZone ?? 'UTC';
-            const set = await this.adminApiService
-                ?.setBrickItem(botId, { userId: person.uuid, kind: 'reminder', words: reminderWords(choice), cadence: { type: 'once', at: reminderAt(choice.renewsAt, timeZone) }, timeZone })
-                .catch(() => undefined);
-            if (set?.ok) return answer(waitSaid(choice));
-            // The tapped card closed with the tap: it comes back under the words that ask them to tap again
-            return { ...answer(REMINDER_NOT_SET_TEXT), computerTime: { title: hideSecrets(choice.title), renewsAt: choice.renewsAt, resumes: choice.resumes } };
-        }
         // A direct message takes the media its tools made with its answer, so anything still here is from a turn that
         // failed, or was queued in a bubble: it is dropped, never sent with an answer it doesn't belong to. After the
         // uuid is set, because that restores the person's saved memory, queued media included.
@@ -751,17 +727,10 @@ export class DmReplyService extends BaseBehavior {
         }
         let images: string[] = [];
         const read = new Map<string, ParsedFile | null>();
-        // The limits a teammate's files are read and kept on: known here even in a first chat, which is remembered only below
-        let theirLimits: BotLimits | undefined;
         const [primary, ...gallery] = attachments;
-        // Asked too where a chat is full and no limits of theirs are known (restored after a restart): before this line can cut it
-        const chatNow = memory.getMemory(botId, playerId);
-        if (primary || (chatNow && !chatNow.replyLimits && chatNow.conversationHistory.length >= (memory.windowFor?.(botId) ?? Infinity))) {
-            theirLimits = await this.aiService?.readyReplyLimits?.(botId, playerId, config.aiProviderRef, 'dm', person.uuid);
-        }
         if (primary) {
             const galleryUrls = gallery.map((a) => a.url);
-            augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read, theirLimits?.readChars ?? this.aiService?.readCharsFor(botId, playerId));
+            augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read);
             images = await this.collectImageUrls(primary.url, primary.mediaType, primary.mimeType, galleryUrls);
         }
         // The files go on the bot's list (#1508), and the history keeps a note for each in place of "[sent a file]"
@@ -780,7 +749,6 @@ export class DmReplyService extends BaseBehavior {
                   text,
                   uploads,
                   read,
-                  limits: theirLimits,
                   // A direct message is always a signed-in person, in the Matrix room the message came from
                   call: hooks.roomId
                       ? { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm', ref: hooks.roomId } }
@@ -839,9 +807,9 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.answersSaved = hooks.answersSaved;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
-            delete turnMemory.pendingComputerTime;
             // Cards of a turn that failed are never sent with a later reply
             delete turnMemory.pendingCards;
+            delete turnMemory.pendingRoom;
             // What the web lookups of an earlier turn showed is not this turn's
             delete turnMemory.linksSeen;
             delete turnMemory.newJobAskedLine;
@@ -1105,6 +1073,8 @@ export class DmReplyService extends BaseBehavior {
         // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
+        const pendingRoom = playerMemory?.pendingRoom;
+        if (playerMemory) delete playerMemory.pendingRoom;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
@@ -1113,8 +1083,6 @@ export class DmReplyService extends BaseBehavior {
         const newJob = pendingJob ? { ...pendingJob, title: hideSecrets(pendingJob.title), ...(pendingJob.running ? { running: hideSecrets(pendingJob.running) } : {}) } : undefined;
         let askedLine: ConversationMessage | undefined;
         if (playerMemory) delete playerMemory.pendingNewJob;
-        const computerTime = playerMemory?.pendingComputerTime;
-        if (playerMemory) delete playerMemory.pendingComputerTime;
         // A Brick it made with no words around it (the model said nothing else): the fixed line, so the person still gets
         // its chat one tap away instead of a "couldn't answer" note
         const madeOne = bricks.find((note) => note.kind === 'made');
@@ -1145,10 +1113,12 @@ export class DmReplyService extends BaseBehavior {
         const releaseOffer = this.offerRelease(bricks, botId, person.uuid);
         const releaseApp = this.appRelease(bricks, botId, person.uuid);
         const reportsDelivered = this.reportReceipts(bricks, botId);
-        // Someone already standing in the bot's room gets no card asking them to come visit it
-        const roomLink = this.isInBotRoom(botId, person.uuid)
-            ? undefined
-            : await this.roomLinkFor(config.roomUrl, replyText, askedForRoom, `${botId}:${person.matrixUserId}`);
+        // A room the Brick chose to show wins; else its own. Someone already standing in the bot's room gets no card asking them to come visit it
+        const ownRoomLink =
+            pendingRoom || this.isInBotRoom(botId, person.uuid)
+                ? undefined
+                : await this.roomLinkFor(config.roomUrl, replyText, askedForRoom, `${botId}:${person.matrixUserId}`);
+        const roomLink = pendingRoom && replyText.trim() ? this.placeLink(pendingRoom) : ownRoomLink && (await this.withRoomPicture(ownRoomLink, botId, person));
         // Each file the tools made goes on this person's list once it reached them, with the tool that made it
         const mediaSent = (item: PendingMedia) => {
             const admin = this.adminApiService;
@@ -1157,7 +1127,7 @@ export class DmReplyService extends BaseBehavior {
             const where = {
                 call: { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm' as const, ref: hooks.roomId } },
                 personRef: person.uuid,
-                maxTextChars: this.aiService?.botLimitsFor(botId, playerId).fileTextChars ?? 0,
+                maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
             };
             const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
             void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
@@ -1191,7 +1161,6 @@ export class DmReplyService extends BaseBehavior {
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
-            ...(computerTime && replyText.trim() ? { computerTime: { ...computerTime, title: hideSecrets(computerTime.title) } } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),
             ...(releaseOffer ? { releaseOffer } : {}),
@@ -1315,6 +1284,25 @@ export class DmReplyService extends BaseBehavior {
         this.roomCards.delete(chat);
         this.roomCards.set(chat, Date.now());
         if (this.roomCards.size > MAX_TRACKED_PEOPLE) this.roomCards.delete(this.roomCards.keys().next().value!);
+        return link;
+    }
+
+    /** The card of a room the Brick chose to show (Orbit answered it for this person, so they may enter it). */
+    private placeLink(place: PlaceView & { later?: boolean }): DmRoomLink {
+        const picture = place.pictureUrl ? roomPictures.ready(place.pictureUrl) : undefined;
+        return { url: place.roomUrl, room: place.room, world: place.world, universe: place.universe, ...(picture ? { picture } : {}), ...(place.later ? { later: true } : {}) };
+    }
+
+    /**
+     * The bot's own room card with its picture, only for a person who may enter the room (Orbit says). The words never wait for a copy:
+     * one not made yet is made now for the next card.
+     */
+    private async withRoomPicture(link: DmRoomLink, botId: string, person: { uuid: string; isGuest: boolean }): Promise<DmRoomLink> {
+        const [place] = (await this.adminApiService?.findPlaces?.(botId, person.uuid, { roomUrl: link.url, signedIn: !person.isGuest })) ?? [];
+        if (!place?.pictureUrl) return link;
+        const picture = roomPictures.ready(place.pictureUrl);
+        if (picture) return { ...link, picture };
+        void roomPictures.warm(botId, place.pictureUrl);
         return link;
     }
 
