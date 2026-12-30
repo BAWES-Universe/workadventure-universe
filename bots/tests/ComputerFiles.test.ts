@@ -140,6 +140,17 @@ describe('a file goes into a job that is running', () => {
         expect(sent()).toHaveLength(2);
     });
 
+    it.each([
+        ['one of them attached', { attached: attached('f3') }],
+        ['none attached', {}],
+    ])('the same words naming two files, said again, give the second and then nothing more (%s)', async (_how, extra) => {
+        const { say, sent } = running(extra as Partial<ComputerControlContext>);
+        expect(await say({ message: 'Use both', files: ['f3', 'f9'] })).toMatchObject({ file_given: 'f3', files_not_given: ['f9'] });
+        expect(await say({ message: 'Use both', files: ['f3', 'f9'] })).toMatchObject({ file_given: 'f9' });
+        await say({ message: 'Use both', files: ['f3', 'f9'] });
+        expect(sent()).toEqual([[{ ref: 'f3' }], [{ ref: 'f9' }]]);
+    });
+
     it('a note that went with a file is told again from its record, when the jobs cannot be read', async () => {
         const { say, context, sent } = running({ attached: attached('f3') });
         const first = await say({ message: 'Use this' });

@@ -139,6 +139,8 @@ export interface ControlState {
      * again (a reply written again, a request whose answer was lost) is done once. The person's next message clears them, so a second identical note is a second note.
      */
     commands: Map<string, string>;
+    /** By job: the files a message of this turn has given it, so the same words naming several files go on to the next one. The person's next message clears them. */
+    had: Map<string, Set<string>>;
     /** This turn's message narrowed an answerable Stop (see `Narrowed`). Cleared by the next message. */
     narrowed?: Narrowed;
     /** The live jobs the last "which one do you mean?" named, in the order it named them (kept across messages): the answer picks one of them by its number, never by a guessed id. */
@@ -154,7 +156,7 @@ function commitShown(state: ControlState, ids: string[], seq: number): void {
 }
 
 export function newControlState(): ControlState {
-    return { asks: new Map(), calls: new Map(), chain: Promise.resolve(), turn: 0, said: '', resolved: new Map(), commands: new Map() };
+    return { asks: new Map(), calls: new Map(), chain: Promise.resolve(), turn: 0, said: '', resolved: new Map(), commands: new Map(), had: new Map() };
 }
 
 /** Words that end an answer being a plain yes: a no, a keep, a wait, a "but" (English and Arabic, as the people of the chat write). */
@@ -381,6 +383,7 @@ export function startControlTurn(state: ControlState | undefined, message?: stri
     state.resolved.clear();
     // A new message is a new set of controls: an identical one (the same note again, say) is a second control with an id of its own, and is done again
     state.commands.clear();
+    state.had.clear();
 }
 
 export interface ComputerControlContext {
@@ -575,19 +578,19 @@ function pickedJob(args: Record<string, unknown>, words: string, jobs: ComputerC
 /** One message for one job, with the file that goes with it (never just the one the model named): the same again in a turn sends nothing, and the same words with a further file are a further message. */
 const noteKey = (jobId: string, message: string, file: string | undefined): string => `note|${jobId}|${JSON.stringify(message)}|${file ?? ''}`;
 
-/** The same for a message that may carry one of the files on theirs: which one goes is known only once Orbit has given them ids. */
+/** The same for a message to a job, which may carry a file: which one goes is known only once Orbit has given theirs ids, and by what the job has had. */
 async function recordedNote(args: Record<string, unknown>, context: ComputerControlContext): Promise<string | null> {
     const job = context.state.resolved.get(resolvedKeyOf(TELL_JOB_TOOL, clean(args.job, JOB_WORDS_MAX), args));
     const message = cleanMessage(args.message);
     if (!job || !message) return null;
-    const file = filesInOrder(await attachedIds(context.attached), fileRefs(args.files), context.attached?.given)[0];
+    const file = filesInOrder(await attachedIds(context.attached), fileRefs(args.files), context.attached?.given, context.state.had.get(job.id))[0];
     // With no further file to give, the message is the one already sent, whatever went with it
     const key = file ? noteKey(job.id, message, file) : [...context.state.calls.keys()].find((one) => one.startsWith(noteKey(job.id, message, undefined)));
     return key && context.state.calls.has(key) ? key : null;
 }
 
 /** The key this turn already holds for the control being asked (the job it first went to, and the control it sent), when it was sent. */
-function recordedControl(name: string, args: Record<string, unknown>, state: ControlState, attached: boolean): string | null {
+function recordedControl(name: string, args: Record<string, unknown>, state: ControlState): string | null {
     if (name === STOP_COMPUTER_TOOL) return [...state.calls.keys()].find((one) => one.startsWith('stop|')) ?? null;
     const job = state.resolved.get(resolvedKeyOf(name, clean(args.job, JOB_WORDS_MAX), args));
     if (!job) return null;
@@ -596,11 +599,6 @@ function recordedControl(name: string, args: Record<string, unknown>, state: Con
     else if (name === RESUME_JOB_TOOL) key = `resume|${job.id}`;
     else if (name === JOB_FIRST_TOOL) key = `first|${job.id}|${args.pause_running === true}`;
     else if (name === CANCEL_JOB_TOOL) key = `cancel|${job.id}`;
-    else if (name === TELL_JOB_TOOL) {
-        // With files on their message, which one goes is known only once Orbit has given them ids: decided there (`TELL_JOB_TOOL` below)
-        const message = attached ? null : cleanMessage(args.message);
-        key = message ? noteKey(job.id, message, fileRefs(args.files)[0]) : null;
-    }
     return key && state.calls.has(key) ? key : null;
 }
 
@@ -613,8 +611,9 @@ async function control(name: string, args: Record<string, unknown>, context: Com
         door({ ...ask, commandId: commandIdOf(context.state, context.inbound?.eventId, ask.action, ask.jobId ?? '', extra) });
     // A control this turn already sent (a reply written again) says what it did from the record of it, BEFORE the list is read: a list that cannot be read now must not make an accepted
     // cancel read as "nothing changed"
-    let recorded = recordedControl(name, args, context.state, !!context.attached?.count);
-    if (name === TELL_JOB_TOOL && context.attached?.count) {
+    let recorded = recordedControl(name, args, context.state);
+    // A message is decided apart (`recordedNote`): it depends on which file would go with it
+    if (name === TELL_JOB_TOOL) {
         recorded = await recordedNote(args, context);
         // Waiting for the file's id takes a while: a call overtaken by a newer message of theirs says and sends nothing
         if (context.state.turn !== turn) return STALE_CALL;
@@ -755,7 +754,7 @@ async function control(name: string, args: Record<string, unknown>, context: Com
             // Waiting for an id (and for the check below) takes a while: a call overtaken by a newer message of theirs sends nothing
             if (context.state.turn !== turn) return STALE_CALL;
             if ((context.attached?.count ?? 0) > sentNow.length) return { done: false, note: FILE_NOT_ARRIVED_NOTE };
-            const wanted = filesInOrder(sentNow, fileRefs(args.files), context.attached?.given);
+            const wanted = filesInOrder(sentNow, fileRefs(args.files), context.attached?.given, context.state.had.get(job.id));
             const file = wanted[0];
             // The same message again with no further file to give (a reply written again after its file went) is the one already sent
             const sent = file ? noteKey(job.id, message, file) : [...context.state.calls.keys()].find((one) => one.startsWith(noteKey(job.id, message, undefined)));
@@ -771,6 +770,7 @@ async function control(name: string, args: Record<string, unknown>, context: Com
                 const answer = await acting({ action: 'note', jobId: job.id, text: message, ...(file ? { files: [{ ref: file }] } : {}) }, file ? `\u0000${file}\u0000${message}` : message);
                 if (!answer.ok) return refused(reasonOf(answer), job, view);
                 if (file && sentNow.includes(file)) (context.attached!.given ??= new Set()).add(file);
+                if (file) context.state.had.set(job.id, (context.state.had.get(job.id) ?? new Set()).add(file));
                 // A note can be accepted during a hand-back transition. Only confirmed control
                 // warrants asking the person to give the screen back.
                 const current = answer.view ? jobsOf(answer.view).find((row) => row.id === job.id) : job;

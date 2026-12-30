@@ -15,12 +15,14 @@ export interface MessageFiles {
 
 /**
  * The files one call may give the computer, the one to give first. What they attached goes before an older file the model names (it is what the message is about); among several attached, one the model
- * names is picked. One already given this turn is not given again, so naming another file reaches it.
+ * names is picked. One already given this turn is not given again, so naming another file reaches it: of the attached ones any that was given (`given`), and of all of them, named or attached, those this
+ * job has had (`had`). A file named for one job after it went to another still goes to it.
  */
-export function filesInOrder(attached: readonly string[], named: readonly string[], given?: ReadonlySet<string>): string[] {
-    const fresh = attached.filter((ref) => !given?.has(ref));
-    const picked = named.find((ref) => fresh.includes(ref));
-    return [...new Set([...(picked ? [picked] : []), ...fresh, ...named])];
+export function filesInOrder(attached: readonly string[], named: readonly string[], given?: ReadonlySet<string>, had?: ReadonlySet<string>): string[] {
+    const fresh = attached.filter((ref) => !given?.has(ref) && !had?.has(ref));
+    const wanted = named.filter((ref) => !had?.has(ref));
+    const picked = wanted.find((ref) => fresh.includes(ref));
+    return [...new Set([...(picked ? [picked] : []), ...fresh, ...wanted])];
 }
 
 /** How long a start waits for Orbit to give a just-sent file its id. */
