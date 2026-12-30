@@ -453,7 +453,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byYouWith: "Wot tebje z {maker}",
         showMyName: "Moje mjeno pokazać",
         showMyNameHelp: "Ludźo z wotkazom widźa „{line}“",
-        showMyNameOff: "Twoje mjeno widźa jenož ludźo w Universe",
+        showMyNameOff: "Twoje mjeno widźa jenož ludźo w tutym chaće",
         yours: "Twoje artefakty",
         yoursLine: "{count} wot wšěch Brickow a chatow",
         opening: "Wočinja so…",

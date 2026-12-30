@@ -304,7 +304,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byYouWith: "Por ti con {maker}",
         showMyName: "Mostrar mi nombre",
         showMyNameHelp: "Quien tenga el enlace ve «{line}»",
-        showMyNameOff: "Solo ven tu nombre quienes están dentro de Universe",
+        showMyNameOff: "Solo ven tu nombre quienes están en este chat",
         yours: "Tus artefactos",
         yoursLine: "{count} de todos los Bricks y chats",
         opening: "Abriendo…",

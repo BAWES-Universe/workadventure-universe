@@ -285,7 +285,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byYouWith: "作者：你（与 {maker}）",
         showMyName: "显示我的名字",
         showMyNameHelp: "有链接的人会看到“{line}”",
-        showMyNameOff: "只有 Universe 里的人能看到你的名字",
+        showMyNameOff: "只有此聊天中的人能看到你的名字",
         yours: "你的工件",
         yoursLine: "来自所有 Brick 和聊天，共 {count} 个",
         opening: "正在打开…",

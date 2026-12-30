@@ -770,7 +770,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byYouWith: "만든 이: 나 ({maker}와(과) 함께)",
         showMyName: "내 이름 표시",
         showMyNameHelp: "링크가 있는 사람에게 “{line}”(으)로 보입니다",
-        showMyNameOff: "내 이름은 Universe 안의 사람에게만 보입니다",
+        showMyNameOff: "내 이름은 이 채팅의 사람에게만 보입니다",
         yours: "내 아티팩트",
         yoursLine: "모든 Brick과 채팅에서 {count}개",
         opening: "여는 중…",

@@ -131,7 +131,7 @@ describe("whose page it is, in the artifact window (game #1816)", () => {
         await settle();
         expect(api.shareArtifact).toHaveBeenCalledWith("d1", { nameOnLink: false }, undefined);
         expect(choice()?.getAttribute("aria-checked")).toBe("false");
-        expect(words(choice())).toBe("Show my nameOnly people inside Universe see your name");
+        expect(words(choice())).toBe("Show my nameOnly people in this chat see your name");
 
         api.shareArtifact.mockResolvedValue(artifact({ nameOnLink: true }));
         choice()?.click();

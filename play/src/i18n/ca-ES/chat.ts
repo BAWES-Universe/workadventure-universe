@@ -304,7 +304,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byYouWith: "Fet per tu amb {maker}",
         showMyName: "Mostra el meu nom",
         showMyNameHelp: "Qui tingui l’enllaç veu «{line}»",
-        showMyNameOff: "Només veu el teu nom qui és dins d’Universe",
+        showMyNameOff: "Només veu el teu nom qui és en aquest xat",
         yours: "Els teus artefactes",
         yoursLine: "{count} de tots els Bricks i xats",
         opening: "S'està obrint…",

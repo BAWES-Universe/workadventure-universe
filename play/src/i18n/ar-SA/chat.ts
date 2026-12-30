@@ -1403,7 +1403,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byYouWith: "منك مع {maker}",
         showMyName: "إظهار اسمي",
         showMyNameHelp: "يرى من لديه الرابط «{line}»",
-        showMyNameOff: "لا يرى اسمك إلا من هم داخل Universe",
+        showMyNameOff: "لا يرى اسمك إلا من هم في هذه المحادثة",
         yours: "أعمالك",
         yoursLine: "{count} من كل Bricks والمحادثات",
         opening: "جارٍ الفتح…",

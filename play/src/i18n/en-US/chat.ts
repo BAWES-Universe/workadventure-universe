@@ -2913,7 +2913,7 @@ const chat: BaseTranslation = {
         byYouWith: "By you with {maker}",
         showMyName: "Show my name",
         showMyNameHelp: "People with the link see “{line}”",
-        showMyNameOff: "Only people inside Universe see your name",
+        showMyNameOff: "Only people in this chat see your name",
         yours: "Your artifacts",
         yoursLine: "{count} from every Brick and chat",
         opening: "Opening…",
