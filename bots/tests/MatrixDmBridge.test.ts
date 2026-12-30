@@ -2165,6 +2165,19 @@ describe('MatrixDmBridge', () => {
                 expect(attachments.map((one) => one.name)).toEqual(['f1.png', 'f2.png', 'f3.png', 'f4.png', 'f5.png', 'f6.png', 'f7.png', 'f8.png', 'f9.png', 'f10.png']);
             });
 
+            it('honours a lower send count on replay and tells the Brick what was left out', async () => {
+                const { applyFileLimits, BOT_FILE_DEFAULTS } = await import('../services/FileLimits');
+                applyFileLimits({ ...BOT_FILE_DEFAULTS, filesPerSend: 2 });
+                try {
+                    await manyFiles(3);
+                    const [, , text, attachments] = deps.reply.mock.calls[0];
+                    expect(text).toContain('1 file sent with these was not included.');
+                    expect(attachments.map((one: { name: string }) => one.name)).toEqual(['f1.png', 'f3.png']);
+                } finally {
+                    applyFileLimits(BOT_FILE_DEFAULTS);
+                }
+            });
+
             it('with more than ten files, the first nine and the last are kept and the Brick is told how many were left out', async () => {
                 await manyFiles(13);
                 expect(deps.reply).toHaveBeenCalledTimes(1);

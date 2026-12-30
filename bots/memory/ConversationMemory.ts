@@ -11,6 +11,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { HIDDEN, hideSecrets, withoutKeySplitters } from '../server/hideSecretsInChat';
 import { STAND_CLOSE, STAND_OPEN, hiddenBetweenDifferences, hiddenWhere, maybeHidden, readEitherWithoutStandIns, withoutToolMarkers } from '../server/hiddenReadings';
+import { botFileLimits, MiB } from '../services/FileLimits';
 import { withoutFileNotes } from '../services/ChatFiles';
 import { birthdayDateIn, birthdayIsToday, DISLIKE_LABEL, dislikeLabel, nameIn, plainThing, stateIn, tastesIn, visionNoteOf } from './PersonalInfoRules';
 
@@ -127,13 +128,12 @@ export interface RelationshipContext {
     }>;
 }
 
-/**
- * Pending media item — an uploaded file that couldn't be delivered
- * because the user left the space. Retried on reconnect.
- */
 /** The most a file sent in a direct message may be: it is downloaded and uploaded to Matrix whole. */
-export const MAX_OUTGOING_MEDIA_BYTES = 50 * 1024 * 1024;
+export function outgoingMediaBytes(): number {
+    return botFileLimits().brickSendMb * MiB;
+}
 
+/** An uploaded file that couldn't be delivered because the user left the space. Retried on reconnect. */
 export interface PendingMedia {
     url: string;
     /** The original URL from the tool result, before CDN upload. Used for dedup —

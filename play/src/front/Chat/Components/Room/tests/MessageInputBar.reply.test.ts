@@ -95,6 +95,7 @@ function nearbyChat(one: ChatMessage, sendMessage: (...line: unknown[]) => void 
         sessions: { value: writable([]) },
         currentSessionId: { value: undefined },
         spaceGeneration: { value: 1 },
+        participants: { value: writable([]) },
         isJoiningSpace: { value: false },
         startTyping: { value: () => Promise.resolve() },
         stopTyping: { value: () => Promise.resolve() },
