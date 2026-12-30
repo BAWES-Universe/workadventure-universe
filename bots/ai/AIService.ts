@@ -215,7 +215,7 @@ import {
     stableJson,
 } from './InstantTools';
 import { brickFollowUpRules } from './brickRules';
-import { brickAbilitiesNote } from './BrickYou';
+import { brickAbilitiesNote, roomAppsNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, type TaskSettings } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
@@ -2471,7 +2471,14 @@ export class AIService {
                       canOffer: !!brickApps?.apps && this.appToolsOn(botId, botClient, adminApiService),
                   })
                 : '';
-            const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
+            // A Brick that lives in a room, or a room's bot, is told how Apps are added to it (a person's own Brick is told above)
+            const roomApps = channel === 'dm' && !botClient && botId && !this.ownBricks.has(botId) && !forOthers && !options?.onlyForThem && (adminApiService ?? this.adminApiService)?.isConfigured?.()
+                ? roomAppsNote(!!talker.userId && talker.isGuest !== true && (await this.toolGate.canManage?.(botId, talker.userId)) === true)
+                : '';
+            // In a direct message, that no earlier card is waiting any more: told last, after what the provider caches
+            const dm = channel === 'dm' && !botClient && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+            const closedCards = dm?.dmRoomId && dm.userUuid ? this.approvals?.closedNote?.(botId!, dm.dmRoomId, dm.userUuid) ?? '' : '';
+            const systemPrompt = [basePrompt, brickAbilities, roomApps, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? []), closedCards].filter(Boolean).join('\n\n');
             if (turn) turn.artifactTools = tools.some((tool) => writesArtifact(tool?.function?.name ?? ''));
             if (turn) turn.fileTools = tools.some((tool) => tool?.function?.name === MAKE_FILE_TOOL);
 

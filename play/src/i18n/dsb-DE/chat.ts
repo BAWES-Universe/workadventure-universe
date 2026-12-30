@@ -322,6 +322,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 addBrickTitle: "Brick k {app} pśidaś",
                 addBrickSub: "Wubjeŕ Brick, kótaryž smějo {app} wužywaś.",
                 addBrickNone: "Wšykne twóje Bricki {app} južo wužywaju.",
+                roomBrickApps: "Brick w rumje dostanjo swóje Apps na swójskem boku.",
                 removeBrick: "{brick} wót wužywanja {app} wótwóstajiś",
                 brickCard: "{brick} z {app}",
                 oneByOne: "Kuždu akciju jadnotliwje nastajiś",

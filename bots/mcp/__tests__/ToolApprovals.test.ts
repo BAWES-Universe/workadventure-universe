@@ -132,7 +132,7 @@ interface Setup {
     find: ReturnType<typeof vi.fn>;
 }
 
-function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
+function setup(options: { runResult?: unknown; followUp?: () => Promise<boolean>; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
     const orbit = new FakeOrbit();
     const sent: Setup['sent'] = [];
     const said: string[] = [];
@@ -157,7 +157,10 @@ function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: Tool
         },
         gate: { decide } as never,
         tools: { find, run },
-        followUp: async (outcome) => void outcomes.push(outcome),
+        followUp: async (outcome) => {
+            outcomes.push(outcome);
+            return options.followUp?.();
+        },
         now: () => 1_000,
     });
     return { approvals, orbit, sent, said, outcomes, run, decide, find };
@@ -173,6 +176,41 @@ let s: Setup;
 beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     s = setup();
+});
+
+describe("an App's line on a direct chat's card", () => {
+    const answer = [{ type: 'text', text: 'Your next meeting is at 3 PM.' }];
+    const failed = { error: 'Tool error: no such team', outcome: 'failed' };
+    const fails = async () => false;
+    const throws = async () => {
+        throw new Error('provider down');
+    };
+
+    it.each([
+        ['the Brick said it', answer, async () => true, undefined],
+        ['the Brick could not say it', answer, fails, 'Your next meeting is at 3 PM.'],
+        ['saying it threw', answer, throws, 'Your next meeting is at 3 PM.'],
+        ['a failure the Brick could not explain', failed, fails, "It didn't work. No such team"],
+        ['a line for the bot about what the service answered', { error: 'The service did not do it (it answered 404). Say so in one plain line.', outcome: 'failed' }, fails, "It didn't work."],
+        ['a line for the bot about a key', { error: 'The service did not accept the key, so it may have stopped working. This was not done. Tell the person to open Apps and tap Replace key.', outcome: 'failed' }, fails, "It didn't work."],
+        ["a shared job's line", { error: "That didn't work just now.", outcome: 'failed' }, fails, "It didn't work."],
+        ['Orbit\'s GitHub line about access', { error: 'Tool error: GitHub said no to writing files (403: Resource not accessible by integration). Universe is not let into acme/site yet. Nothing was changed. Tell them in one short line that you can\'t reach site yet.', outcome: 'failed' }, fails, "It didn't work."],
+        ['a GitHub refusal that comes with the access card', { error: 'Tool error: GitHub said no to writing files (404: Not Found).', outcome: 'failed', githubAccess: { repo: 'acme/site', account: 'acme', case: 'not_let_in' } }, fails, "It didn't work."],
+        ['Orbit\'s line about a saved key that stopped working', { error: 'Tool error: GitHub no longer takes the key the person saved for site, so Universe forgot it. Nothing was changed. Tell them in one short line.', outcome: 'failed' }, fails, "It didn't work."],
+        ['Orbit\'s line for an action that is off', { error: 'Tool error: Send email is off for Scout in Gmail. Nothing in this request was done. Tell the person, and offer what you may still do; do not ask for it again.', outcome: 'failed' }, fails, "It didn't work."],
+        ['Orbit\'s line that only the Brick can act on', { error: 'Tool error: The person\'s OK for this change ran out before it could be made, so nothing was changed on GitHub. Ask for it again: the person gets a new card.', outcome: 'failed' }, fails, "It didn't work."],
+        ['a line for the Brick that says so past the cut', { error: `Tool error: Universe is not let into acme/${'very-long-name-'.repeat(25)} yet. Tell them in one short line.`, outcome: 'failed' }, fails, "It didn't work."],
+        ["Orbit's line when GitHub says no and Universe is let in", { error: 'Tool error: GitHub said no to writing files (404: Not Found). Universe is let into this repository and the person may change it, so what was asked may not exist (a file, a branch or a number), or a rule on the repository (like a protected branch) refused it. Say so plainly, and check the name with the person.', outcome: 'failed' }, fails, "It didn't work."],
+        ["Orbit's line when it could not find out why", { error: 'Tool error: GitHub said no to writing files (403: Forbidden). Universe could not find out why just now. Tell the person plainly; if it is about access, Apps › GitHub › Where it works shows where Universe is let in.', outcome: 'failed' }, fails, "It didn't work."],
+        ['an ordinary reason from GitHub', { error: 'Tool error: GitHub said no to adding a label (422: Validation Failed).', outcome: 'failed' }, fails, "It didn't work. GitHub said no to adding a label (422: Validation Failed)."],
+        ['data, which is never a line', [{ type: 'text', text: '{"a":1}' }], fails, undefined],
+    ])('is there only when nobody else says it: %s', async (_what, runResult, followUp, shown) => {
+        s = setup({ runResult, followUp });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe(shown);
+    });
 });
 
 describe('a card that also asks about changing a GitHub workflow (consensus 9 Dec 2026)', () => {
@@ -257,8 +295,7 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         await settle();
         const last = field(held.sent.at(-1)!.content);
         // The last words the chat took show the result, not the question with its buttons again
-        expect(JSON.stringify(last)).toContain('Created WEB-12');
-        expect(last.answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+        expect(last.answer).toEqual({ option: 'approve' });
         // A card that has been settled is never edited (the same call asked again is a new card)
         const ofFirst = () => held.sent.filter((m) => field(m.content).id === 'act_1').length;
         const edits = ofFirst();
@@ -287,7 +324,7 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         finish([{ type: 'text', text: 'Created WEB-12' }]);
         await settle();
         await settle();
-        expect(field(held.sent.at(-1)!.content).answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+        expect(field(held.sent.at(-1)!.content).answer).toEqual({ option: 'approve' });
     });
 
     it('stops a tap on a card that did not ask about a workflow when the check now finds the change touches one, and runs nothing', async () => {
@@ -373,7 +410,7 @@ describe('showing the card', () => {
 });
 
 describe('Create (approve)', () => {
-    it('runs the saved call once, tells Orbit it succeeded, and puts what came back on the card', async () => {
+    it('runs the saved call once, tells Orbit it succeeded, and tells the bot what came back, never the card', async () => {
         await s.approvals.propose(input());
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
@@ -383,7 +420,8 @@ describe('Create (approve)', () => {
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'succeeded' }]);
         const edit = s.sent.at(-1)!.content;
         expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
-        expect(field(edit).answer).toEqual({ option: 'approve', result: 'Created WEB-12' });
+        expect(field(edit).answer).toEqual({ option: 'approve' });
+        expect(JSON.stringify(edit)).not.toContain('Created WEB-12');
         expect(s.outcomes).toEqual([expect.objectContaining({ state: 'done', title: 'Create issue', result: 'Created WEB-12', person: SARA })]);
     });
 
@@ -488,8 +526,49 @@ describe('Create (approve)', () => {
         await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
         await settle();
         expect(s.orbit.finished).toEqual([{ id: 'act_1', outcome: 'failed' }]);
-        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('Tool error: no such team');
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe("It didn't work.");
+        expect(JSON.stringify(s.sent.at(-1)!.content)).not.toContain('no such team');
         expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: 'Tool error: no such team' });
+    });
+
+    it("keeps the connector's own line for a call that did not run", async () => {
+        s = setup({ runResult: { error: 'Sign-in expired. Nothing ran', outcome: 'failed' } });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe('Sign-in expired. Nothing ran');
+    });
+
+    it.each([
+        ["an App's error", { error: 'Tool error: 2 of 5 sent', outcome: 'failed' }, undefined],
+        ['a call that was never sent', { error: "Couldn't reach it. Nothing ran", outcome: 'not_sent' }, true],
+        ['an expired sign-in', { error: 'Sign-in expired. Nothing ran', outcome: 'failed' }, true],
+    ])('tells the follow-up whether nothing ran, after %s', async (_what, runResult, notSent) => {
+        s = setup({ runResult });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.outcomes[0].state).toBe('failed');
+        expect(s.outcomes[0].notSent).toBe(notSent);
+    });
+
+    it('keeps an error written for the model off the card, and still tells the bot', async () => {
+        const raw = 'Tool error: {"code":"not_found","hint":"call list_teams first"}';
+        s = setup({ runResult: { error: raw, outcome: 'failed' } });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        // Its data can mean part of it ran, so the card does not say nothing was done
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe("It didn't work.");
+        expect(s.outcomes[0]).toMatchObject({ state: 'failed', result: raw });
+    });
+
+    it('says nothing was done under a kept-off error only when the call was proven not sent', async () => {
+        s = setup({ runResult: { error: '{"code":"offline"}', outcome: 'not_sent' } });
+        await s.approvals.propose(input());
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(field(s.sent.at(-1)!.content).answer?.result).toBe("It didn't work, so nothing was done.");
     });
 
     it('runs an approved call that nobody started when the person taps again after a lost answer, once', async () => {
@@ -902,6 +981,77 @@ describe('typing something else', () => {
     });
 });
 
+describe('what the bot is told about cards no longer waiting', () => {
+    const note = (person = SARA.uuid, room = ROOM) => s.approvals.closedNote('b1', room, person);
+    /** A message from the person, as the direct chat takes it in: a new request first, then the close. */
+    const writes = async (approvals: ToolApprovals, person = SARA) => {
+        approvals.newRequest('b1', ROOM, person);
+        await approvals.onPersonMessage('b1', ROOM, person);
+    };
+
+    it('says none is waiting once their message closed them, in that chat and for that person only', async () => {
+        await s.approvals.propose(input());
+        expect(note()).toBe('');
+        await writes(s.approvals);
+        expect(note()).toContain('no card you showed them in this chat before their last message is waiting');
+        expect(note()).toContain("a goal's or task's step is not covered");
+        expect(note('uuid-other')).toBe('');
+        expect(note(SARA.uuid, '!other:matrix.test')).toBe('');
+    });
+
+    it.each([
+        ['closed it', { action: 'close' }],
+        ['said no', { action: 'decide', option: 'decline' }],
+        ['typed something else', null],
+    ])('says none is waiting, and never to call one done, after they %s', async (_what, how) => {
+        await s.approvals.propose(input());
+        if (how) await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, how));
+        await writes(s.approvals);
+        expect(s.run).not.toHaveBeenCalled();
+        expect(note()).toContain('is waiting for an answer');
+        expect(note()).toContain('Never say one of them was done unless this chat says how it ended.');
+    });
+
+    it('says so after a restart, for a card this server no longer holds', async () => {
+        await s.approvals.propose(input());
+        const fresh = setup();
+        fresh.orbit.actions = s.orbit.actions;
+        await writes(fresh.approvals);
+        expect(fresh.orbit.actions.get('act_1')!.status).toBe('closed');
+        expect(fresh.approvals.closedNote('b1', ROOM, SARA.uuid)).toContain('is waiting for an answer');
+    });
+
+    it('says nothing when the close failed', async () => {
+        await s.approvals.propose(input());
+        await writes(s.approvals);
+        s.orbit.down = true;
+        await writes(s.approvals);
+        expect(note()).toBe('');
+    });
+
+    it('says nothing for a message answered late, which closes nothing', async () => {
+        await writes(s.approvals);
+        s.approvals.newRequest('b1', ROOM, SARA);
+        expect(note()).toBe('');
+    });
+
+    it("says nothing when an earlier message's slow close ends after a newer message", async () => {
+        let release!: () => void;
+        const real = s.orbit.supersede.bind(s.orbit);
+        s.orbit.supersede = (async (...args: Parameters<typeof real>) => {
+            await new Promise<void>((resolve) => (release = resolve));
+            return real(...args);
+        }) as typeof real;
+        s.approvals.newRequest('b1', ROOM, SARA);
+        const closing = s.approvals.onPersonMessage('b1', ROOM, SARA);
+        await settle();
+        s.approvals.newRequest('b1', ROOM, SARA);
+        release();
+        await closing;
+        expect(note()).toBe('');
+    });
+});
+
 describe('whose tap counts', () => {
     it("ignores a tap from someone who did not ask, or in another chat", async () => {
         await s.approvals.propose(input());
@@ -929,7 +1079,7 @@ describe('whose tap counts', () => {
         await settle();
         expect(fresh.run).toHaveBeenCalledTimes(1);
         expect(fresh.sent[0].content['m.relates_to']).toBeUndefined();
-        expect(field(fresh.sent[0].content).answer?.result).toBe('Created WEB-12');
+        expect(field(fresh.sent[0].content).answer).toEqual({ option: 'approve' });
     });
 
     it("ignores a tap on someone else's saved action after a restart", async () => {

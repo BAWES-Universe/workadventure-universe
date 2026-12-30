@@ -228,7 +228,16 @@ const approvals = new ToolApprovals({
         marked: (actionId) => botRegistry.taskCardUnshown(actionId),
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
-    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
+    // A card in a bubble names the Brick only for its owner, who can always ask it directly and reach its Apps there. For anyone else
+    // that can't be asked without Orbit noting a direct message they never wrote (a Brick that stands in a room keeps who did)
+    ownChat: async (botId, personUuid) => {
+        if (!matrixBridge) return undefined;
+        const config = await dmReplies?.getBotConfig(botId).catch(() => null);
+        const brick = config?.brick;
+        if (!config?.name || config.enabled === false || !brick || brick.deleted) return undefined;
+        return brick.ownerUuid === personUuid || brick.ownerId === personUuid ? config.name : undefined;
+    },
+    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(false),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);

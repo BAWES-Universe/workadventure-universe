@@ -2596,6 +2596,7 @@ const chat: BaseTranslation = {
                 addBrickTitle: "Add a Brick to {app:string}",
                 addBrickSub: "Pick a Brick that may use {app:string}.",
                 addBrickNone: "Every one of your Bricks already uses {app:string}.",
+                roomBrickApps: "A Brick in a room gets its Apps on its own page.",
                 removeBrick: "Stop {brick:string} using {app:string}",
                 brickCard: "{brick:string} with {app:string}",
                 oneByOne: "Set each action one by one",
