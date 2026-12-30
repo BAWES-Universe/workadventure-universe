@@ -58,12 +58,16 @@ describe("how much a Brick says, on the Personality group", () => {
     });
 
     it.each([undefined, "any" as const])(
-        "has none picked on a Brick that never had the setting, or had any length (%s)",
+        'shows "Match me" on a Brick that never had the setting, or had any length (%s)',
         async (saved) => {
             const page = open(bot(saved));
             await tick();
-            expect(page.picked()).toEqual([]);
-            expect(page.target.querySelector("[data-testid=bot-answer-example]")).toBeNull();
+            expect(page.picked()).toEqual(["match"]);
+            expect(page.target.querySelector("[data-testid=bot-answer-example]")?.textContent).toContain(
+                'Example with "Match me"'
+            );
+            page.choice("match").click();
+            expect(page.onChange).not.toHaveBeenCalled();
         }
     );
 
