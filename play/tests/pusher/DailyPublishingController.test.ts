@@ -11,7 +11,9 @@ vi.mock("@sentry/node", () => ({ captureException: vi.fn() }));
 vi.mock("../../src/pusher/services/JWTTokenManager", () => ({
     jwtTokenManager: {
         verifyJWTToken: (token: string) =>
-            token === "member" ? { identifier: "sara", accessToken: "signed-in" } : { identifier: "visitor" },
+            token === "member" || token === "busy"
+                ? { identifier: token === "busy" ? "busy" : "sara", accessToken: "signed-in" }
+                : { identifier: "visitor" },
     },
 }));
 vi.mock("../../src/pusher/enums/EnvironmentVariable", () => ({
@@ -153,5 +155,20 @@ describe("Daily publishing game routes", () => {
         const result = await request("me", local);
         expect(result.status).toBe(502);
         expect(await result.json()).toEqual({ error: "unavailable" });
+    });
+
+    it("stops one person after 120 calls a minute, over all five routes, and nobody else", async () => {
+        post.mockResolvedValue({ data: { pins: [] } });
+        const calls = [];
+        for (let n = 0; n < 120; n++) calls.push(request("profile", { userId: "sara" }, "busy"));
+        expect((await Promise.all(calls)).map((response) => response.status)).not.toContain(429);
+        post.mockClear();
+        const refused = await Promise.all(
+            ["me", "team", "note", "pin", "profile"].map((action) => request(action, {}, "busy"))
+        );
+        expect(refused.map((response) => response.status)).toEqual([429, 429, 429, 429, 429]);
+        expect(await refused[0].json()).toEqual({ error: "too_many_requests" });
+        expect(post).not.toHaveBeenCalled();
+        expect((await request("profile", { userId: "sara" })).status).toBe(200);
     });
 });
