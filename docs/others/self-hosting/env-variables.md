@@ -16,6 +16,7 @@ Environment variables for the Play service (frontend and pusher).
 | `ADMIN_URL` | No | The URL to the admin. This should be a publicly accessible URL. |
 | `ADMIN_BO_URL` | No | The URL to the admin dashboard. Will be used to redirect the user to the admin dashboard. You can put it a URL that will automatically connect the user. |
 | `ADMIN_API_TOKEN` | No | Authentication token for the admin API |
+| `CHAT_LINK_PROOF_SECRET` | No | Shared secret (at least 32 characters, the same value as in the admin) used to sign each checked chat ID sent to the admin. Shorter or unset: nothing is signed. |
 | `AUTOLOGIN_URL` | No | The URL to be used to automatically log someone given a token. |
 | `ADMIN_SOCKETS_TOKEN` | No | Authentication token to connect to 'play' admin websocket endpoint. This endpoint is typically used to list users connected to a given room. |
 | `CPU_OVERHEAT_THRESHOLD` | No | CPU usage threshold (in %) that triggers performance warnings. Defaults to 80 |

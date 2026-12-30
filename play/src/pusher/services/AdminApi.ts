@@ -31,10 +31,12 @@ import { JsonWebTokenError } from "jsonwebtoken";
 import {
     ADMIN_API_RETRY_DELAY,
     ADMIN_API_TOKEN,
+    CHAT_LINK_PROOF_SECRET,
     ADMIN_API_URL,
     OPID_PROFILE_SCREEN_PROVIDER,
 } from "../enums/EnvironmentVariable";
 import { IceServer as IceServerSchema } from "./IceServer";
+import { chatLinkProofHeaders } from "./ChatLinkProof";
 import type { AdminInterface } from "./AdminInterface";
 import type { AuthTokenData } from "./JWTTokenManager";
 import { jwtTokenManager } from "./JWTTokenManager";
@@ -1356,7 +1358,11 @@ class AdminApi implements AdminInterface {
                 roomUrl,
             },
             {
-                headers: { Authorization: `${ADMIN_API_TOKEN}` },
+                // Signed with a fresh time on every call, so a retry is never an old proof. Without the shared secret nothing is added.
+                headers: {
+                    Authorization: `${ADMIN_API_TOKEN}`,
+                    ...chatLinkProofHeaders(CHAT_LINK_PROOF_SECRET, userIdentifier, chatId),
+                },
             }
         );
     }

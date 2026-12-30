@@ -14,6 +14,8 @@ vi.mock("../../src/pusher/enums/EnvironmentVariable", () => ({
     ALLOWED_CORS_ORIGIN: "*",
     FRONT_ENVIRONMENT_VARIABLES: {},
     GOOGLE_DRIVE_PICKER_CLIENT_ID: undefined,
+    CHAT_LINK_PROOF_SECRET: undefined,
+    ADMIN_API_URL: undefined,
 }));
 vi.mock("../../src/pusher/services/AdminService", () => ({
     adminService: { getCapabilities: () => Promise.resolve({}) },

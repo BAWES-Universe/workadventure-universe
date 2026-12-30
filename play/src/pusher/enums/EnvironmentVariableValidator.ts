@@ -27,6 +27,12 @@ export const EnvironmentVariables = z.object({
         "The URL to the admin dashboard. Will be used to redirect the user to the admin dashboard. You can put it a URL that will automatically connect the user."
     ),
     ADMIN_API_TOKEN: z.string().optional().describe("Authentication token for the admin API"),
+    CHAT_LINK_PROOF_SECRET: z
+        .string()
+        .optional()
+        .describe(
+            "Shared secret (at least 32 characters, the same value as in the admin) used to sign each checked chat ID sent to the admin. Shorter or unset: nothing is signed."
+        ),
     AUTOLOGIN_URL: AbsoluteOrRelativeUrl.optional().describe(
         "The URL to be used to automatically log someone given a token."
     ),
