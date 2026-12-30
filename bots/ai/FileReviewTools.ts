@@ -18,6 +18,8 @@ export const isReviewTool = (name: string): boolean => REVIEW_TOOL_NAMES.include
 
 /** The most files one review holds (Orbit's bound as well): a longer archive is reviewed in parts. */
 export const REVIEW_MAX_FILES = 200;
+/** The most problems one file is counted as having (the first PROBLEMS_PER_FILE are kept as lines). */
+const FINDINGS_MAX = 99;
 const SHORT_ID = /^f[1-9][0-9]{0,9}$/;
 
 /** What the Brick is told, with the rest of what it does with files. */
@@ -74,7 +76,8 @@ export function reviewToolDefinitions(): Array<{ type: 'function'; function: { n
                         note: { type: 'string', description: 'What you found in it, short and plain. No passwords, keys or ID numbers.' },
                         problems: {
                             type: 'array',
-                            maxItems: PROBLEMS_PER_FILE,
+                            // More than the lines that are kept, so that every problem is counted
+                            maxItems: FINDINGS_MAX,
                             description: 'Every problem found in it (empty if none).',
                             items: {
                                 type: 'object',
@@ -273,7 +276,7 @@ export async function runReviewTool(name: string, args: Record<string, unknown>,
             const problems = listed.slice(0, PROBLEMS_PER_FILE);
             // A plain number (no list) is still counted, and so is what is past the lines that are kept
             const count = typeof args.problems === 'number' && Number.isFinite(args.problems) ? args.problems : listed.length;
-            const findings = Math.max(0, Math.min(99, Math.floor(count)));
+            const findings = Math.max(0, Math.min(FINDINGS_MAX, Math.floor(count)));
             const note = word(args.note, NOTE_MAX);
             const answer = await context.admin.keepReviewItem(
                 call.botId,

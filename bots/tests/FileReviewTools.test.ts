@@ -147,6 +147,9 @@ describe('the review tools', () => {
     it('counts every problem listed for one file, also past the lines that are kept', async () => {
         const { ctx, admin } = context();
         const problems = Array.from({ length: 26 }, (_, at) => ({ text: `problem ${at + 1}` }));
+        // The call the Brick is allowed to make holds all of them
+        const schema = reviewToolDefinitions().find((tool) => tool.function.name === KEEP_NOTE_TOOL)!.function.parameters as { properties: { problems: { maxItems: number } } };
+        expect(schema.properties.problems.maxItems).toBeGreaterThanOrEqual(problems.length);
         await runReviewTool(KEEP_NOTE_TOOL, { review: 'rev-1', name: 'a.docx', problems: [...problems, { text: '  ' }] }, ctx);
         const sent = (admin.keepReviewItem.mock.calls.at(-1) as unknown[])[3] as { findings: number; problems: unknown[] };
         expect(sent.findings).toBe(26);
