@@ -464,7 +464,7 @@ describe('change cells in a copy', () => {
 
     it('takes a "$" only before the column or the row, and refuses the lot for one anywhere else', async () => {
         const book = workbook([{ name: 'S', rows: [['a', 'b']] }]);
-        for (const cell of ['A1$2', 'A$$12', 'A12$', '$$A1']) {
+        for (const cell of ['A1$2', 'A$$12', 'A12$', '$$A1', 'ß1', 'ı1']) {
             const result = await run(book, edit([{ cell: 'B1', value: 'y' }, { cell, type: 'clear' }]));
             expect(result, cell).toMatchObject({ status: 'declined', problems: [{ reason: 'bad_cell', cell }] });
         }
