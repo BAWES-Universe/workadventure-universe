@@ -3,6 +3,13 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { captureEmailInvite, forgetEmailInvite, pendingEmailInvite, takeEmailInviteSignIn } from "../emailInvite";
 
 const TOKEN = "q3Jr8vK1nB7yTzWm4cHs9dLp2aXe6fGu0oIiYyRrTt_";
+/** The link this tab would open. */
+const waiting = () => pendingEmailInvite()?.token;
+/** This tab opened it. */
+const opened = () => {
+    const invite = pendingEmailInvite();
+    if (invite) forgetEmailInvite(invite);
+};
 
 describe("the link in an invitation email", () => {
     beforeEach(() => {
@@ -16,19 +23,19 @@ describe("the link in an invitation email", () => {
         captureEmailInvite();
         expect(window.location.hash).toBe("#start");
         expect(window.location.search).toBe("?a=1");
-        expect(pendingEmailInvite()).toBe(TOKEN);
+        expect(waiting()).toBe(TOKEN);
     });
 
     it("leaves an address without one alone, and keeps nothing from a broken one", () => {
         window.history.replaceState(null, "", "/#start");
         captureEmailInvite();
         expect(window.location.hash).toBe("#start");
-        expect(pendingEmailInvite()).toBeNull();
+        expect(waiting()).toBeUndefined();
 
         window.history.replaceState(null, "", "/#emailInvite=<script>");
         captureEmailInvite();
         expect(window.location.hash).toBe("");
-        expect(pendingEmailInvite()).toBeNull();
+        expect(waiting()).toBeUndefined();
     });
 
     it("sends to sign in once for each press of the link", () => {
@@ -36,7 +43,7 @@ describe("the link in an invitation email", () => {
         captureEmailInvite();
         expect(takeEmailInviteSignIn()).toBe(true);
         expect(takeEmailInviteSignIn()).toBe(false);
-        expect(pendingEmailInvite()).toBe(TOKEN);
+        expect(waiting()).toBe(TOKEN);
 
         window.history.replaceState(null, "", `/#emailInvite=${TOKEN}`);
         captureEmailInvite();
@@ -46,12 +53,13 @@ describe("the link in an invitation email", () => {
     it("forgets it once opened, or after a day", () => {
         window.history.replaceState(null, "", `/#emailInvite=${TOKEN}`);
         captureEmailInvite();
-        forgetEmailInvite(TOKEN);
-        expect(pendingEmailInvite()).toBeNull();
+        opened();
+        expect(waiting()).toBeUndefined();
 
+        localStorage.clear();
         window.history.replaceState(null, "", `/#emailInvite=${TOKEN}`);
         captureEmailInvite(Date.now() - 25 * 60 * 60 * 1000);
-        expect(pendingEmailInvite()).toBeNull();
+        expect(waiting()).toBeUndefined();
     });
 
     describe("in two tabs", () => {
@@ -72,33 +80,68 @@ describe("the link in an invitation email", () => {
         it("opens each invitation in its own tab, and one that was opened does not take the newer one away", () => {
             press(TOKEN);
             inAnotherTab(() => press(OTHER));
-            expect(pendingEmailInvite()).toBe(TOKEN);
+            expect(waiting()).toBe(TOKEN);
             expect(takeEmailInviteSignIn()).toBe(true);
-            forgetEmailInvite(TOKEN);
+            opened();
             // Still there for the tab it waits in, and for one that signing up ends in; not asked to sign in yet
-            expect(pendingEmailInvite()).toBe(OTHER);
+            expect(waiting()).toBe(OTHER);
             expect(takeEmailInviteSignIn()).toBe(true);
         });
 
         it("goes on in a new tab when signing up ends there", () => {
             press(TOKEN);
             inAnotherTab(() => {
-                expect(pendingEmailInvite()).toBe(TOKEN);
+                expect(waiting()).toBe(TOKEN);
                 expect(takeEmailInviteSignIn()).toBe(true);
-                forgetEmailInvite(TOKEN);
-                expect(pendingEmailInvite()).toBeNull();
+                opened();
+                expect(waiting()).toBeUndefined();
             });
             // The tab it was pressed in does not open it once more, unless the link is pressed again
-            expect(pendingEmailInvite()).toBeNull();
+            expect(waiting()).toBeUndefined();
             press(TOKEN);
-            expect(pendingEmailInvite()).toBe(TOKEN);
+            expect(waiting()).toBe(TOKEN);
+        });
+
+        it("does not open one again after another tab opened it and then others", () => {
+            press(TOKEN);
+            inAnotherTab(() => {
+                expect(waiting()).toBe(TOKEN);
+                opened();
+                press(OTHER);
+                expect(waiting()).toBe(OTHER);
+                opened();
+            });
+            expect(waiting()).toBeUndefined();
+        });
+
+        it("opens a link pressed again only in the tab it was pressed in", () => {
+            press(TOKEN);
+            inAnotherTab(() => {
+                opened();
+                press(TOKEN);
+                opened();
+            });
+            expect(waiting()).toBeUndefined();
+        });
+
+        it("still opens a link that was pressed again while the press before was opened in another tab", () => {
+            press(TOKEN);
+            const before = pendingEmailInvite();
+            expect(before).not.toBeNull();
+            inAnotherTab(() => {
+                window.history.replaceState(null, "", `/#emailInvite=${TOKEN}`);
+                captureEmailInvite(Date.now() + 1000);
+            });
+            if (before) forgetEmailInvite(before);
+            // This tab goes on with the newer press, as does the one it was pressed in
+            expect(pendingEmailInvite()?.at).toBeGreaterThan(before?.at ?? Infinity);
         });
 
         it("keeps the one a tab went on with, when a link is pressed in another tab while it signs in", () => {
             inAnotherTab(() => press(TOKEN));
-            expect(pendingEmailInvite()).toBe(TOKEN);
+            expect(waiting()).toBe(TOKEN);
             inAnotherTab(() => press(OTHER));
-            expect(pendingEmailInvite()).toBe(TOKEN);
+            expect(waiting()).toBe(TOKEN);
         });
     });
 });

@@ -636,6 +636,36 @@ describe("Opening Orbit on one of its pages", () => {
             expect(openedOn()).toEqual([`#t=${TOKEN}`, `#t=${TOKEN}`]);
         });
 
+        it.each([
+            ["a first join", false],
+            ["a reconnect, where Orbit comes back as it was", true],
+        ])(
+            "does not open one that another tab opened while this one waited for the room, on %s",
+            async (_when, again) => {
+                const mine = stored.get("emailInvite") ?? "";
+                const index = await freshIndex();
+                if (again) {
+                    stored.clear();
+                    index.default.init({}, makeOptions());
+                    await vi.advanceTimersByTimeAsync(3000);
+                    index.openOrbitPage("/admin/settings");
+                    index.default.destroy();
+                    stored.set("emailInvite", mine);
+                    mocks.modalIframeSet.mockClear();
+                }
+                mocks.gameLoaded.set(false);
+                index.default.init({}, { ...(makeOptions() as object), reconnecting: again });
+                await vi.advanceTimersByTimeAsync(3000);
+                stored.delete("emailInvite");
+                stored.set("emailInviteOpened", `[${mine}]`);
+                mocks.gameLoaded.set(true);
+                await vi.advanceTimersByTimeAsync(3000);
+                expect(openedOn()).toEqual([]);
+                const sources = mocks.modalIframeSet.mock.calls.filter(([event]) => event !== null);
+                expect(sources).toHaveLength(again ? 1 : 0);
+            }
+        );
+
         it("leaves one opened in another tab while this one waited for the room", async () => {
             const newer = "n".repeat(43);
             mocks.gameLoaded.set(false);

@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
 import type { ExtensionModule, ExtensionModuleOptions } from "../../ExternalModule/ExtensionModule";
 import { localUserStore } from "../../Connection/LocalUserStore";
-import { forgetEmailInvite, pendingEmailInvite } from "../../Url/emailInvite";
+import { emailInviteWasOpened, forgetEmailInvite, pendingEmailInvite, type EmailInvite } from "../../Url/emailInvite";
 import { userIsConnected, adminDashboardActivatedStore, adminDashboardPendingStore } from "../../Stores/MenuStore";
 import { gameSceneIsLoadedStore } from "../../Stores/GameSceneStore";
 import { canvasSize } from "../../Stores/CoWebsiteStore";
@@ -85,7 +85,7 @@ let resumeRequest: OrbitResumeRequest | null = null;
  * The email invitation Orbit was opened on. It stays on the device until Orbit says that it looked it up, however long
  * that takes, so that a connection that drops meanwhile (which tears Orbit's frame down) opens it again.
  */
-let handingOver: string | null = null;
+let handingOver: EmailInvite | null = null;
 /** The options a reopening was started for: both of the module's init timers reach it, only one may go on. */
 let resumeStartedFor: ExtensionModuleOptions | null = null;
 let stopWaitingToResume: (() => void) | null = null;
@@ -780,13 +780,19 @@ function initializeAdminIntegration(options: ExtensionModuleOptions) {
 
 /** The player came in from an invitation email and is signed in: Orbit opens on it once the room is shown. */
 async function openEmailInvitation(options: ExtensionModuleOptions): Promise<void> {
-    const token = pendingEmailInvite();
-    if (!token) return;
+    const invite = pendingEmailInvite();
+    if (!invite) return;
     await whenRoomIsShown();
+    if (extensionOptions !== options || !canOpenOrbit()) return;
     // Both of the module's init timers reach this
-    if (extensionOptions !== options || !canOpenOrbit() || handingOver === token) return;
-    openOrbitPage("/admin/invitations/email", `t=${token}`);
-    if (adminModalOpen) handingOver = token;
+    if (handingOver?.token === invite.token && handingOver.at === invite.at) return;
+    if (emailInviteWasOpened(invite)) {
+        // In another tab, while this one waited: what is left is Orbit as it was before a reconnect
+        if (options.reconnecting) await resumeOrbit(options);
+        return;
+    }
+    openOrbitPage("/admin/invitations/email", `t=${invite.token}`);
+    if (adminModalOpen) handingOver = invite;
 }
 
 /** Orbit looked the invitation up, or the player closed it: the link in the email opens it again. */
