@@ -143,6 +143,17 @@ describe("a spoken turn", () => {
         expect(written.join("\n")).not.toContain("noon");
     });
 
+    it("stays connected when a newer board says the answer played whole", async () => {
+        const who = await linked();
+        await spoken(who);
+        finished();
+        await answered(who);
+        who.send({ t: "turn_done", turn: TURN, whole: 1 });
+        await until(() => bot.told.includes("done"));
+        who.send({ t: "turn_ask", turn: TURN });
+        expect((await who.next("turn_no")).reason).toBe("unknown");
+    });
+
     it("goes on where it stopped when the link drops half way", async () => {
         const first = await linked();
         first.send(turnMessage());
@@ -501,6 +512,10 @@ describe("a spoken turn", () => {
         const read = (message: unknown) => readDeviceMessage(JSON.stringify(message));
         expect(read(turnMessage())).not.toBeNull();
         expect(read({ t: "turn_end", turn: TURN })).not.toBeNull();
+        expect(read({ t: "turn_done", turn: TURN, whole: 1 })).not.toBeNull();
+        for (const whole of [0, 2, true, "1", null]) expect(read({ t: "turn_done", turn: TURN, whole })).toBeNull();
+        expect(read({ t: "turn_done", turn: TURN, more: 1 })).toBeNull();
+        expect(read({ t: "turn_stop", turn: TURN, whole: 1 })).toBeNull();
         for (const bad of [
             turnMessage({ turn: "dev:short" }),
             turnMessage({ bytes: "10" }),
