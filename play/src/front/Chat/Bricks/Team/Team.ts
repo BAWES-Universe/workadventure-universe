@@ -1,3 +1,5 @@
+import { derived } from "svelte/store";
+import type { Readable } from "svelte/store";
 import { NAME_MAX } from "../../../external-modules/bots/roomBricksModel";
 
 /**
@@ -289,4 +291,18 @@ export function joinNames(names: readonly string[], locale: string | undefined):
 export function refusalCode(error: unknown): string | undefined {
     const code = (error as { code?: unknown } | null | undefined)?.code;
     return typeof code === "string" ? code : undefined;
+}
+
+/**
+ * Whether anybody besides the person and their Brick is in a chat, or invited to it: the line that says only they can see
+ * it is left out then.
+ */
+export function someoneElseIn(
+    members: readonly { id: string; membership: Readable<string> }[],
+    known: readonly (string | null | undefined)[]
+): Readable<boolean> {
+    return derived(
+        members.filter((member) => !known.includes(member.id)).map((member) => member.membership),
+        (memberships: string[]) => memberships.some((one) => one === "join" || one === "invite")
+    );
 }

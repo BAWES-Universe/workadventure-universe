@@ -163,7 +163,10 @@ const line = (label: string, text: string): AskLine => ({ label, text });
  * in code), so a quote in the words is plainly a quote and never the end of the card's quotation, and the person can read back exactly the characters that are sent.
  * What goes to the computer is the same words without the added backslashes (`BRIEF_MAX` at most, so the card shows ALL of what is sent: a longer job text is never accepted).
  */
-export const quoted = (text: string): string => `"${asOneLine(text).replace(/\\/g, '\\\\').replace(LOOK_ALIKE_QUOTES, (mark) => '\\' + mark)}"`;
+export const quoted = (text: string): string => quotedAsWritten(asOneLine(text));
+
+/** The same for a text that is saved with its lines and spaces (a Brick's instructions): the card shows every one of them. */
+export const quotedAsWritten = (text: string): string => `"${text.replace(/\\/g, '\\\\').replace(LOOK_ALIKE_QUOTES, (mark) => '\\' + mark)}"`;
 
 /** The card words of the two tools (null for any other tool). The first card is the approved mock's review sheet, as one card with one tap. */
 export function fileCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {

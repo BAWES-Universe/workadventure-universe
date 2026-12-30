@@ -58,6 +58,7 @@ import type { ChatPerson } from "../../Stores/ChatPeopleStore";
 import {
     brickPicture,
     brickUndoDays,
+    myTeamBricksStore,
     deleteMyBrick,
     forgetMyBricks,
     loadMyBricks,
@@ -190,6 +191,16 @@ describe("a person's own Bricks", () => {
         await loadMyBricks();
         expect(get(myBricksStore)).toHaveLength(2);
         warn.mockRestore();
+    });
+
+    it("show the shared Bricks of a list that was read, though the Brick everyone gets could not be asked for", async () => {
+        await loadMyBricks();
+        expect(get(myTeamBricksStore).shared).toEqual([]);
+        api.ensureMyBrick.mockRejectedValueOnce(new Error("offline"));
+        api.listMyBricks.mockResolvedValueOnce({ bricks: [card()], shared: [{ id: "s", name: "Social Brick" }] });
+        await loadMyBricks();
+        expect(get(myTeamBricksStore).shared.map((brick) => brick.id)).toEqual(["s"]);
+        expect(get(myBricksListFailed)).toBe(true);
     });
 
     it("show a list that came with Bricks on the first read, with the failed line, when the Brick everyone gets could not be asked for", async () => {

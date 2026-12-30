@@ -23,6 +23,8 @@
     let people = false;
     let looks = false;
     let settings: SharedSettings | undefined;
+    /** What Orbit last answered: a field that differs from it is the person's own typing, not saved yet. */
+    let kept: SharedSettings | undefined;
     let failed = false;
     let saving = false;
     let saved = false;
@@ -35,6 +37,7 @@
         failed = false;
         try {
             settings = parseSharedSettings(await botApiService.getSharedBrick(brick.id));
+            kept = settings && { ...settings };
             if (!settings) failed = true;
         } catch (error) {
             console.warn("Could not read a shared Brick", error);
@@ -47,8 +50,10 @@
         saving = true;
         saved = false;
         saveFailed = false;
+        const sent = settings && { ...settings };
         try {
-            settings = parseSharedSettings(await botApiService.changeSharedBrick(brick.id, change)) ?? settings;
+            const answer = parseSharedSettings(await botApiService.changeSharedBrick(brick.id, change));
+            if (answer) take(answer, sent, change);
             saved = true;
             await reloadAfterTeamChange();
             return true;
@@ -63,13 +68,32 @@
         }
     }
 
+    /** Shows what Orbit answered, leaving alone what was typed and not sent, or typed while the save was on its way. */
+    function take(answer: SharedSettings, sent: SharedSettings | undefined, change: Partial<SharedSettings>) {
+        const next = { ...answer };
+        for (const field of ["name", "description", "chatInstructions"] as const) {
+            if (!settings) break;
+            const typedSince = settings[field] !== sent?.[field];
+            const unsent = change[field] === undefined && settings[field] !== kept?.[field];
+            if (typedSince || unsent) next[field] = settings[field];
+        }
+        settings = next;
+        kept = { ...answer };
+    }
+
     function saveWords() {
         if (!settings || !settings.name.trim()) return;
-        save({
-            name: settings.name.trim(),
-            description: settings.description,
-            chatInstructions: settings.chatInstructions,
-        }).catch((error) => console.error(error));
+        // Only what was changed here: an unchanged box never writes over what a teammate saved since it was read
+        const change: Partial<Pick<SharedSettings, "name" | "description" | "chatInstructions">> = {};
+        if (settings.name.trim() !== kept?.name) change.name = settings.name.trim();
+        if (settings.description !== kept?.description) change.description = settings.description;
+        if (settings.chatInstructions !== kept?.chatInstructions) change.chatInstructions = settings.chatInstructions;
+        if (Object.keys(change).length === 0) {
+            saveFailed = false;
+            saved = true;
+            return;
+        }
+        save(change).catch((error) => console.error(error));
     }
 
     onMount(() => {

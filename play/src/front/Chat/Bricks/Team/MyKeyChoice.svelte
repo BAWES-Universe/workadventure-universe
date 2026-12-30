@@ -35,13 +35,12 @@
 {#if myKey.gone}
     <p class="bkt-note" data-testid="brickMyKeyGone">{t.keyGone()}</p>
 {/if}
-<div role="radiogroup" aria-labelledby="brickMyKeyCap" data-testid="brickMyKey">
+<div role="group" aria-labelledby="brickMyKeyCap" data-testid="brickMyKey">
     {#each rows as row (row.id)}
         {@const checked = !myKey.gone && myKey.chosen === row.id}
         <button
             type="button"
-            role="radio"
-            aria-checked={checked}
+            aria-pressed={checked}
             class="mk"
             class:on={checked}
             disabled={busy}

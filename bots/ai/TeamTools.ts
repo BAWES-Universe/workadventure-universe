@@ -7,7 +7,7 @@
  * among the people this person could pick on the People page, and Orbit checks the person again on every step.
  */
 import type { AdminApiService } from '../server/AdminApiService';
-import { BRIEF_MAX, quoted } from '../mcp/ComputerFileCard';
+import { BRIEF_MAX, quotedAsWritten } from '../mcp/ComputerFileCard';
 import { PEOPLE_MAX, TEAM_CHANGE_TOOL, TEAM_LOOKS, teamArgsOf, type TeamChangeArgs, type TeamLook, type TeamPart, instructionsSeen } from '../mcp/TeamCard';
 
 export const TEAM_READ_TOOL = 'shared_brick_people';
@@ -198,6 +198,8 @@ function like<T extends { name: string }>(name: string, among: readonly T[]): T[
 }
 
 class Say extends Error {}
+/** Nobody who can be added fits the name. Any other doubt (two who fit, too many to tell) is asked about, never passed over. */
+class NobodyNew extends Say {}
 const say = (words: string): never => {
     throw new Say(words);
 };
@@ -245,7 +247,7 @@ async function addable(context: TeamToolContext, brickId: string | null, name: s
     if (more) say(`Many people are called "${name}". Ask for their full name.`);
     if (matches.length === 1) return matches[0];
     if (matches.length > 1) return say(`More than one person is called "${name}": ${matches.map(whichOne).join(', ')}. Ask which one they mean.`);
-    return say(`Nobody called "${name}" can be added. Only their friends and people in their universes can, and someone new has to be added as a friend first.`);
+    throw new NobodyNew(`Nobody called "${name}" can be added. Only their friends and people in their universes can, and someone new has to be added as a friend first.`);
 }
 
 const asked = (value: unknown): { name: string; part: TeamPart; which: string }[] =>
@@ -299,7 +301,7 @@ async function shownFor(args: Raw, context: TeamToolContext): Promise<TeamChange
     if (str(args.name) && str(args.name) !== brick.name) settings.name = { to: str(args.name), was: brick.name };
     if (typeof args.line === 'string' && str(args.line) !== brick.description) settings.line = { to: str(args.line), was: brick.description };
     if (str(args.instructions) && str(args.instructions) !== brick.chatInstructions) {
-        if (quoted(brick.chatInstructions).length > BRIEF_MAX) say(`${brick.name}'s instructions are too long to show on a card, so they are changed on its own page, not from the chat. Tell them that.`);
+        if (quotedAsWritten(brick.chatInstructions).length > BRIEF_MAX) say(`${brick.name}'s instructions are too long to show on a card, so they are changed on its own page, not from the chat. Tell them that.`);
         settings.instructions = { to: str(args.instructions), was: brick.chatInstructions, seen: instructionsSeen(brick.chatInstructions) };
     }
     const look = TEAM_LOOKS.find((one) => one === str(args.look));
@@ -346,7 +348,7 @@ async function shownFor(args: Raw, context: TeamToolContext): Promise<TeamChange
             add.push({ uuid: person.uuid, name: person.name, part: one.part, as: whoIs(person) });
         } catch (error) {
             // Nobody new of that name: a first name of someone already in it means them
-            if (!(error instanceof Say) || meant(one.name, others).length === 0) throw error;
+            if (!(error instanceof NobodyNew) || meant(one.name, others).length === 0) throw error;
             changes.push(one);
         }
     }

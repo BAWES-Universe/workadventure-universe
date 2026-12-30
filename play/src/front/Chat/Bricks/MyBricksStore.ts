@@ -90,13 +90,14 @@ async function load(asked: number, read = 1): Promise<boolean> {
     // Orbit could not be asked for the Brick everyone gets: the read failed. What was known stays, and the page says
     // the read failed, with Try again, rather than show the Bricks as freshly read.
     if (ownFailed) {
+        // The shared Bricks come with the list alone, so a list that was read says how they are now
+        if (list !== undefined) team.set(parseTeamLists(list));
         if (known === undefined) {
             // A list that came with Bricks still shows them, with the failed line and Try again. An empty or unread
             // one does not: it could say "You have no Brick" to someone whose Brick could not be made just now.
             const listed = list === undefined ? [] : parseBrickCards(list);
             if (listed.length === 0) throw new Error("Could not read the Brick everyone gets");
             bricks.set(listed);
-            team.set(parseTeamLists(list));
             deleted.set(parseDeletedBricks(list));
             undoDays.set(parseUndoDays(list));
         }

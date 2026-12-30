@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { AskLine, CardWords } from './ApprovalCard';
-import { plain, written, quoted, BRIEF_MAX, CARD_LINE_MAX } from './ComputerFileCard';
+import { plain, written, quoted, quotedAsWritten, BRIEF_MAX, CARD_LINE_MAX } from './ComputerFileCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { GateDecision } from './ToolGate';
 
@@ -218,12 +218,16 @@ export function teamArgsOf(value: unknown): TeamChangeArgs | null {
     if (!args.newBrick && !args.add && !args.parts && !args.remove && !args.everyone && !args.stop && !args.leave && !args.takeOver && !args.stay && !args.settings && !args.myKey) return null;
     // The card holds the words with their quotes marked: a longer text than that would be saved and not all shown
     const shown = [args.newBrick?.instructions, args.settings?.instructions?.to, args.settings?.instructions?.was].filter((text): text is string => !!text);
-    if (shown.some((text) => quoted(text).length > 2000)) return null;
-    if (lines(args).length > ROWS_MAX) return null;
+    if (shown.some((text) => quotedAsWritten(text).length > ROW_MAX)) return null;
+    const rows = lines(args);
+    // A row the game would cut hides someone or something the tap still does: asked about in parts instead
+    if (rows.length > ROWS_MAX || rows.some((row) => row.text.length > ROW_MAX)) return null;
     return args;
 }
 
 const line = (label: string, text: string): AskLine => ({ label, text });
+/** A row headed by a name: one longer than the game draws as a heading goes into the row's words, whole. */
+const headed = (label: string, text: string): AskLine => (label.length > LABEL_MAX ? line('', `${label}: ${text}`) : line(label, text));
 const names = (list: Named[]) => list.map((one) => one.name).join(', ');
 const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
 const COUNT = ['', 'one', 'two', 'three', 'four', 'five', 'six'];
@@ -262,7 +266,7 @@ function lines(args: TeamChangeArgs): AskLine[] {
         const who = (one: { name: string; as?: string }) => (one.as ? `${one.name} (${one.as})` : one.name);
         const runs = (args.add ?? []).filter((one) => one.part === 'runs');
         const uses = (args.add ?? []).filter((one) => one.part === 'uses');
-        out.push(line('Name', args.brick), line('Job', args.newBrick.line), line('Instructions', quoted(args.newBrick.instructions)));
+        out.push(line('Name', args.brick), line('Job', args.newBrick.line), line('Instructions', quotedAsWritten(args.newBrick.instructions)));
         out.push(line('Runs it', ['You', ...runs.map(who)].join(', ')));
         const also = args.everyone ? [`Everyone in ${args.everyone.name}`] : [];
         if (uses.length > 0 || also.length > 0) out.push(line('Uses it', [...uses.map(who), ...also].join(', ')));
@@ -270,20 +274,20 @@ function lines(args: TeamChangeArgs): AskLine[] {
         const s = args.settings;
         if (s?.name) out.push(line('Name', `${s.name.to}, was ${s.name.was}`));
         if (s?.line) out.push(line('One line', s.line.to ? `${quoted(s.line.to)}${s.line.was ? `, was ${quoted(s.line.was)}` : ''}` : 'Removed'));
-        if (s?.instructions?.was) out.push(line('Instructions now', quoted(s.instructions.was)));
-        if (s?.instructions) out.push(line('New instructions', quoted(s.instructions.to)));
+        if (s?.instructions?.was) out.push(line('Instructions now', quotedAsWritten(s.instructions.was)));
+        if (s?.instructions) out.push(line('New instructions', quotedAsWritten(s.instructions.to)));
         if (s?.look) out.push(line('Look', `${capital(s.look.to)}${s.look.was ? `, was ${s.look.was}` : ''}`));
-        for (const one of args.add ?? []) out.push(line(one.name, `${one.part === 'runs' ? 'Invited to run it' : 'Invited to use it'}${one.as ? ` (${one.as})` : ''}`));
-        for (const one of args.parts ?? []) out.push(line(one.name, one.part === 'runs' ? 'Runs it, used it before' : 'Uses it, ran it before'));
-        if (args.everyone) out.push(line(`Everyone in ${args.everyone.name}`, 'Can join and use it'));
-        for (const one of args.remove ?? []) out.push(line(one.name, 'Removed now. Their own chat stays theirs to read'));
-        if (args.stop) out.push(line(`Everyone in ${args.stop.name}`, 'No longer shared. Those who came in this way lose it now'));
+        for (const one of args.add ?? []) out.push(headed(one.name, `${one.part === 'runs' ? 'Invited to run it' : 'Invited to use it'}${one.as ? ` (${one.as})` : ''}`));
+        for (const one of args.parts ?? []) out.push(headed(one.name, one.part === 'runs' ? 'Runs it, used it before' : 'Uses it, ran it before'));
+        if (args.everyone) out.push(headed(`Everyone in ${args.everyone.name}`, 'Can join and use it'));
+        for (const one of args.remove ?? []) out.push(headed(one.name, 'Removed now. Their own chat stays theirs to read'));
+        if (args.stop) out.push(headed(`Everyone in ${args.stop.name}`, 'No longer shared. Those who came in this way lose it now'));
         if (args.leave) {
             const next = args.leave.handTo;
             if (!args.leave.holder) out.push(line('You', 'Leave it. Your own chat stays yours to read'));
             else {
-                if (args.leave.ask) out.push(line(next!.name, 'Is asked to take it over. You stay until they say yes'), line('You then', 'Leave it'));
-                else out.push(line('You', 'Leave it'), line(next!.name, 'Runs it after you'));
+                if (args.leave.ask) out.push(headed(next!.name, 'Is asked to take it over. You stay until they say yes'), line('You then', 'Leave it'));
+                else out.push(line('You', 'Leave it'), headed(next!.name, 'Runs it after you'));
                 out.push(
                     line('Your things', 'Your Apps, sign-ins and key come off it, and it moves to Universe AI'),
                     line('Also ends', "Your reminders and goals on it are deleted. It leaves any map it's on and comes off Discover")
@@ -291,7 +295,7 @@ function lines(args: TeamChangeArgs): AskLine[] {
             }
         }
         if (args.takeOver) out.push(line('You', args.takeOver.take ? `Run it from now. ${args.takeOver.from} leaves it, and it moves to Universe AI` : `${args.takeOver.from} keeps it`));
-        if (args.stay) out.push(line(args.stay.name, 'Is no longer asked to take it over'));
+        if (args.stay) out.push(headed(args.stay.name, 'Is no longer asked to take it over'));
         if (args.myKey) {
             out.push(line('Your replies use', args.myKey.id ? `Your key ${args.myKey.name}. Only your chats with ${args.brick}. If the key stops working, its own setting decides what happens` : 'As usual, not your own key'));
         }
@@ -302,6 +306,9 @@ function lines(args: TeamChangeArgs): AskLine[] {
 
 /** The most rows the game draws: a change with more than this is asked about in parts, so no row is ever left out. */
 export const ROWS_MAX = 20;
+/** The longest heading and row the game draws (`play/src/front/Chat/Bots/BotAsk.ts`). */
+const LABEL_MAX = 80;
+const ROW_MAX = 2000;
 
 /** The words of the card (null for any other tool). */
 export function teamCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {
