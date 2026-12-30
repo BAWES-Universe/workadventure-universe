@@ -2,8 +2,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 
-vi.mock("../../../Enum/EnvironmentVariable", () => ({ PUBLIC_MAP_STORAGE_PREFIX: undefined }));
-
 import { forgetRoomMapPictures, mayRead, pictureCrop, roomMapPicture, tilesIn } from "../roomMapPicture";
 
 const layer = (name: string, data: number[] | string, more: object = {}) => ({
@@ -96,6 +94,7 @@ describe("the tiles a picture draws", () => {
 
 describe("reading a room's files", () => {
     const fetched = vi.fn();
+    const storageUrl = new URL("https://storage.example");
     beforeEach(() => {
         forgetRoomMapPictures();
         fetched.mockReset();
@@ -110,9 +109,9 @@ describe("reading a room's files", () => {
     });
 
     it("reads only this site, the room storage and GitHub Pages", () => {
-        const storage = "https://storage.example";
+        const storage = new URL("https://storage.example/map-storage");
         expect(mayRead(`${window.location.origin}/collections/a.json`, storage)).toBe(true);
-        expect(mayRead(`${storage}/a.wam`, storage)).toBe(true);
+        expect(mayRead("https://storage.example/a.wam", storage)).toBe(true);
         expect(mayRead("https://maker.github.io/map.tmj", undefined)).toBe(true);
         expect(mayRead("https://maker.example/map.tmj", storage)).toBe(false);
         expect(mayRead("https://evilgithub.io/map.tmj", storage)).toBe(false);
@@ -128,22 +127,28 @@ describe("reading a room's files", () => {
             entityCollections: [],
         };
         fetched.mockResolvedValue(new Response(JSON.stringify(saved)));
-        expect(await roomMapPicture("https://storage.example/u/w/r.wam")).toBeUndefined();
+        expect(await roomMapPicture("https://storage.example/u/w/r.wam", storageUrl)).toBeUndefined();
         expect(fetched).toHaveBeenCalledTimes(1);
         expect(fetched.mock.calls[0]).toMatchObject([
             "https://storage.example/u/w/r.wam",
             { redirect: "error", credentials: "omit" },
         ]);
         // Kept for a while: a card scrolled past again does not ask again
-        await roomMapPicture("https://storage.example/u/w/r.wam");
+        await roomMapPicture("https://storage.example/u/w/r.wam", storageUrl);
         expect(fetched).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not take a room file for the game's own because of its name", async () => {
+        expect(await roomMapPicture("https://maker.example/u/w/r.wam", storageUrl)).toBeUndefined();
+        expect(await roomMapPicture("https://maker.example/u/w/other.wam", undefined)).toBeUndefined();
+        expect(fetched).not.toHaveBeenCalled();
     });
 
     it("goes on to the next room after one that can't be read", async () => {
         fetched.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(new Response("{}", { status: 404 }));
         const [first, second] = await Promise.all([
-            roomMapPicture("https://storage.example/u/w/a.wam"),
-            roomMapPicture("https://storage.example/u/w/b.wam"),
+            roomMapPicture("https://storage.example/u/w/a.wam", storageUrl),
+            roomMapPicture("https://storage.example/u/w/b.wam", storageUrl),
         ]);
         expect([first, second]).toEqual([undefined, undefined]);
         expect(fetched).toHaveBeenCalledTimes(2);

@@ -60,8 +60,9 @@ vi.mock("../../../Phaser/Game/GameManager", () => ({
 }));
 vi.mock("../../../Stores/GameSceneStore", async () => {
     const { writable } = await import("svelte/store");
-    const scene = writable({ roomUrl: "http://localhost:3000/@/u/w/lobby" });
-    game.roomUrl = (roomUrl) => scene.set({ roomUrl });
+    const room = { mapStorageUrl: new URL("https://storage.example") };
+    const scene = writable({ roomUrl: "http://localhost:3000/@/u/w/lobby", room });
+    game.roomUrl = (roomUrl) => scene.set({ roomUrl, room });
     return { gameSceneStore: scene, gameSceneIsLoadedStore: writable(true) };
 });
 vi.mock("../../../Stores/LoaderStore", async () => {
@@ -182,7 +183,7 @@ describe("a room link in chat", () => {
         orbit.getRoomCard.mockResolvedValue({ ...open, mapUrl });
         maps.roomMapPicture.mockResolvedValue("data:image/jpeg;base64,AAAA");
         await show();
-        expect(maps.roomMapPicture).toHaveBeenCalledWith(mapUrl);
+        expect(maps.roomMapPicture).toHaveBeenCalledWith(mapUrl, new URL("https://storage.example"));
         expect(find("roomCardPicture")?.getAttribute("src")).toBe("data:image/jpeg;base64,AAAA");
         expect(find("roomCardDoor")).toBeNull();
     });

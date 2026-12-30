@@ -12,7 +12,6 @@ import {
 import { entitiesFileMigration } from "@workadventure/map-editor/src/Migrations/EntitiesFileMigration";
 import { wamFileMigration } from "@workadventure/map-editor/src/Migrations/WamFileMigration";
 import type { ITiledMap, ITiledMapLayer, ITiledMapTileset } from "@workadventure/tiled-map-type-guard";
-import { PUBLIC_MAP_STORAGE_PREFIX } from "../../Enum/EnvironmentVariable";
 import { customEntityCollectionUrl } from "../../Phaser/Game/MapEditor/customEntityCollectionUrl";
 
 /** Twice the size the card shows it at on a phone, its largest. */
@@ -43,12 +42,15 @@ const pictures = new Map<string, { at: number; failed: boolean; picture: Promise
 /** One map at a time: a chat full of room links must not slow the game down. */
 let queue: Promise<unknown> = Promise.resolve();
 
-/** The picture for the room file or map at this address, or undefined when it can't be drawn. Never rejects. */
-export function roomMapPicture(mapUrl: string): Promise<string | undefined> {
+/**
+ * The picture for the room file or map at this address, or undefined when it can't be drawn. Never rejects.
+ * `storageUrl` is where this game keeps its rooms, as the room it is in knows it.
+ */
+export function roomMapPicture(mapUrl: string, storageUrl: URL | undefined): Promise<string | undefined> {
     const kept = pictures.get(mapUrl);
     if (kept && Date.now() - kept.at < (kept.failed ? FAILURE_KEPT_MS : PICTURE_KEPT_MS)) return kept.picture;
 
-    const drawn = queue.then(() => drawRoom(mapUrl));
+    const drawn = queue.then(() => drawRoom(mapUrl, storageUrl));
     const entry = {
         at: Date.now(),
         failed: false,
@@ -74,21 +76,17 @@ export function forgetRoomMapPictures(): void {
 /**
  * Whether a file may be read for a picture nobody asked for. A map can live on any site its maker chose, and reading
  * it there would tell that site who has the chat open. So only from where the game already reads: this site, the
- * storage Orbit keeps rooms in, and GitHub Pages, where most maps are and whose sites are plain files.
+ * storage this game keeps its rooms in, and GitHub Pages, where most maps are and whose sites are plain files.
  */
-export function mayRead(url: string, storageOrigin: string | undefined): boolean {
+export function mayRead(url: string, storageUrl: URL | undefined): boolean {
     const { origin, protocol, hostname } = new URL(url);
-    if (origin === window.location.origin || origin === storageOrigin) return true;
+    if (origin === window.location.origin || origin === storageUrl?.origin) return true;
     return protocol === "https:" && hostname.endsWith(".github.io");
 }
 
-async function drawRoom(mapUrl: string): Promise<string> {
-    // Orbit writes the address of a room's saved file itself, always in its own storage
-    const saved = new URL(mapUrl).pathname.endsWith(".wam");
-    const storageOrigin = saved ? new URL(mapUrl).origin : undefined;
-
+async function drawRoom(mapUrl: string, storageUrl: URL | undefined): Promise<string> {
     const read = async (url: string): Promise<Response> => {
-        if (!mayRead(url, storageOrigin)) throw new Error(`Not read for a picture: ${url}`);
+        if (!mayRead(url, storageUrl)) throw new Error(`Not read for a picture: ${url}`);
         // A redirect could lead to any site
         const response = await fetch(url, {
             credentials: "omit",
@@ -106,6 +104,7 @@ async function drawRoom(mapUrl: string): Promise<string> {
         return bitmap;
     };
 
+    const saved = new URL(mapUrl).pathname.endsWith(".wam");
     const wam = saved ? WAMFileFormat.parse(wamFileMigration.migrate(await (await read(mapUrl)).json())) : undefined;
     const tiledUrl = wam ? new URL(wam.mapUrl, mapUrl).toString() : mapUrl;
     const map = (await (await read(tiledUrl)).json()) as ITiledMap;
@@ -119,7 +118,7 @@ async function drawRoom(mapUrl: string): Promise<string> {
             sheets.set(path, await image(new URL(path, tiledUrl).toString()))
         )
     );
-    const objects = wam ? await objectsIn(wam, crop, mapUrl, read, image) : [];
+    const objects = wam ? await objectsIn(wam, crop, mapUrl, storageUrl, read, image) : [];
 
     // Drawn at the map's own size first: tiles scaled one by one show lines between them
     const [scene, onScene] = canvas(crop.width, crop.height);
@@ -285,6 +284,7 @@ async function objectsIn(
     wam: Wam,
     crop: Box,
     wamUrl: string,
+    storageUrl: URL | undefined,
     read: (url: string) => Promise<Response>,
     image: (url: string) => Promise<ImageBitmap>
 ): Promise<{ image: ImageBitmap; x: number; y: number }[]> {
@@ -298,9 +298,10 @@ async function objectsIn(
     if (placed.length === 0) return [];
 
     const urls = wam.entityCollections.map((collection) => collection.url);
-    const { origin } = new URL(wamUrl);
-    const storage = PUBLIC_MAP_STORAGE_PREFIX ? new URL(PUBLIC_MAP_STORAGE_PREFIX, origin).toString() : origin;
-    urls.push(customEntityCollectionUrl(wamUrl, storage));
+    // Only a room in this game's storage has uploaded objects there
+    if (storageUrl && new URL(wamUrl).origin === storageUrl.origin) {
+        urls.push(customEntityCollectionUrl(wamUrl, storageUrl.toString()));
+    }
     const kinds = new Map<string, { image: string; depthOffset: number }>();
     const lists = await Promise.allSettled(
         urls.map(async (url) => {

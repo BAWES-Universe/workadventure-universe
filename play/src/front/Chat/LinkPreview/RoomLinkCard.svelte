@@ -131,7 +131,7 @@
     $: picture = made ?? (drawn && drawn.from === mapUrl ? drawn.picture : undefined);
 
     function draw(from: string) {
-        roomMapPicture(from)
+        roomMapPicture(from, get(gameSceneStore)?.room?.mapStorageUrl)
             .then((found) => {
                 if (found && from === mapUrl) drawn = { from, picture: found };
             })
