@@ -485,7 +485,9 @@ export interface InstantListing {
 }
 
 /** Who an Instant call is for: a person's own chat message, or the Brick working for its owner on its own. */
-export type InstantWho = { requesterKey: string; forOwner?: undefined } | { forOwner: true; requesterKey?: undefined };
+export type InstantWho =
+    /** `team`: asked in a shared Brick's team chat, where whoever asked pays. */
+    { requesterKey: string; forOwner?: undefined; team?: boolean } | { forOwner: true; requesterKey?: undefined; team?: undefined };
 
 /**
  * What Orbit said to one Instant run (`POST /api/instant/run`, always HTTP 200 or 202). `refused` and `failed` carry a fixed reason and
@@ -2274,8 +2276,8 @@ export class AdminApiService {
     }
 
     /** The Instant tools this Brick may be offered now (Orbit decides: Apps its owner switched on for it, only while Instant can really run). Null when Orbit cannot say. */
-    async instantTools(botId: string): Promise<InstantListing | null> {
-        const answer = await this.instantCall('get', 'api/instant/tools', undefined, { botId }, INSTANT_LIST_TIMEOUT_MS);
+    async instantTools(botId: string, team?: string): Promise<InstantListing | null> {
+        const answer = await this.instantCall('get', 'api/instant/tools', undefined, { botId, ...(team ? { team } : {}) }, INSTANT_LIST_TIMEOUT_MS);
         if (answer.status !== 200) return null;
         const list = Array.isArray(answer.data.tools) ? answer.data.tools : [];
         const tools: InstantToolInfo[] = [];
@@ -2324,6 +2326,7 @@ export class AdminApiService {
                 // The task this run is part of: Orbit's rules about one task count all of its runs
                 ...(ask.taskKey ? { taskKey: ask.taskKey } : {}),
                 ...(ask.forOwner ? { forOwner: true } : { requesterKey: ask.requesterKey }),
+                ...(ask.team ? { team: true } : {}),
             },
             undefined,
             INSTANT_RUN_TIMEOUT_MS
@@ -2361,8 +2364,14 @@ export class AdminApiService {
      * Opens the receipt of a task for the person who asked, for Activity on the Usage page (Orbit `POST /api/bots/:id/task-receipts`). Once for each
      * Brick and task: opening it again finds it. Null when Orbit cannot say or says no: a receipt is never in the way of a reply.
      */
-    async openTaskReceipt(botId: string, userId: string, task: { taskKey: string; title: string; category: 'apps' | 'computer' }): Promise<TaskReceiptOpened | null> {
-        const answer = await this.instantCall('post', `api/bots/${encodeURIComponent(botId)}/task-receipts`, { userId, action: 'open', taskKey: task.taskKey, title: task.title, category: task.category }, undefined, INSTANT_LIST_TIMEOUT_MS);
+    async openTaskReceipt(botId: string, userId: string, task: { taskKey: string; title: string; category: 'apps' | 'computer'; team?: boolean }): Promise<TaskReceiptOpened | null> {
+        const answer = await this.instantCall(
+            'post',
+            `api/bots/${encodeURIComponent(botId)}/task-receipts`,
+            { userId, action: 'open', taskKey: task.taskKey, title: task.title, category: task.category, ...(task.team ? { team: true } : {}) },
+            undefined,
+            INSTANT_LIST_TIMEOUT_MS
+        );
         if (answer.status !== 200 && answer.status !== 201) return null;
         const paid = answer.data.paidBy as { label?: unknown } | undefined;
         const generation = wholeGeneration(answer.data.generation);

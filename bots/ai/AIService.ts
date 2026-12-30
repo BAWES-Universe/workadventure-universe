@@ -180,6 +180,7 @@ import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
+import { TeamToolbox, type TeamMade } from './TeamReplyTools';
 import { noteOwnUpload } from '../services/OurUploads';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
@@ -5780,7 +5781,7 @@ ${toolsOffClosing()}`;
 
     /**
      * One answer in a shared Brick's team chat (matrix/TeamChat.ts). Everything it reads is handed in: nothing of anyone's memory,
-     * Apps, computer or tasks is touched, and reading a web page is its only tool. It is served and counted as the person who asked:
+     * own Apps, computer or tasks is touched. It reads web pages, and has the team chat's tools (TeamReplyTools.ts). It is served and counted as the person who asked:
      * their replies are checked first, their key or allowance pays, and every model call is a usage row of theirs.
      */
     /**
@@ -5801,11 +5802,16 @@ ${toolsOffClosing()}`;
         botId: string;
         providerId: string;
         askerUuid: string;
+        /** Who asked and the team chat's room: what the tools there act for. Left out, the Brick only reads web pages. */
+        askerName?: string;
+        roomId?: string;
+        /** Artifacts the asker pointed at themselves (a pasted link, a card they replied to). */
+        pointed?: string[];
         system: string;
         user: string;
         images?: string[];
         signal?: AbortSignal;
-    }): Promise<{ text: string } | { limit: ReplyLimitReached } | { resting: string } | { failed: true }> {
+    }): Promise<{ text: string; made?: TeamMade } | { limit: ReplyLimitReached } | { resting: string } | { failed: true }> {
         const talker: UsageTalker = { channel: 'dm', userId: opts.askerUuid, isGuest: false };
         let resolved: ResolvedProvider;
         try {
@@ -5842,10 +5848,19 @@ ${toolsOffClosing()}`;
                 images = undefined;
             }
         }
-        const tools = [TEAM_WEB_PAGE_TOOL];
+        const box = await this.teamToolbox(opts, config.limits ?? BOT_LIMIT_DEFAULTS);
+        const tools = [TEAM_WEB_PAGE_TOOL, ...(box?.definitions() ?? [])];
+        const system = box ? `${opts.system}\n\n${box.note()}` : opts.system;
+        // What was made goes out even when the model then fails or says nothing: it is saved, or paid for
+        const ended = (text: string): { text: string; made?: TeamMade } | { failed: true } => {
+            const made = box && (box.made.files.length || box.made.artifacts.length) ? box.made : undefined;
+            if (made) return { text: text || 'Here it is.', made };
+            return text ? { text } : { failed: true };
+        };
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
         const rounds: ReplySteps = { steps: room.steps };
-        const ROUNDS = 4;
+        const ROUNDS = 6;
+        try {
         for (let round = 1; round <= ROUNDS; round++) {
             const ledger = new UsageLedger();
             const startedAt = Date.now();
@@ -5855,7 +5870,7 @@ ${toolsOffClosing()}`;
             const calls = new Map<string, { id: string; name: string; arguments: string }>();
             let failed = false;
             try {
-                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, user, config, round < ROUNDS ? tools : undefined, opts.signal, images, rounds.steps.length > 0 ? rounds : undefined)) {
+                for await (const chunk of this.meteredStream(ledger, config.providerId, system, user, config, round < ROUNDS ? tools : undefined, opts.signal, images, rounds.steps.length > 0 ? rounds : undefined)) {
                     if (chunk.content) content += chunk.content;
                     for (const call of chunk.toolCalls ?? []) {
                         if (call.began) continue;
@@ -5889,18 +5904,51 @@ ${toolsOffClosing()}`;
                 ledger.summary(),
                 talker
             );
-            if (errored) return { failed: true };
-            const pending = Array.from(calls.values()).filter((call) => call.name === READ_WEB_PAGE_TOOL);
-            if (pending.length === 0) return content.trim() ? { text: content.trim() } : { failed: true };
+            if (errored) return ended('');
+            const pending = Array.from(calls.values()).filter((call) => call.name === READ_WEB_PAGE_TOOL || box?.has(call.name));
+            if (pending.length === 0) return ended(content.trim());
             const results: { id: string; name: string; text: string }[] = [];
             for (const call of pending) {
                 const args = this.safeParseToolArgs(call.arguments || '{}');
+                if (box && call.name !== READ_WEB_PAGE_TOOL) {
+                    results.push({ id: call.id, name: call.name, text: await box.run(call.name, args) });
+                    continue;
+                }
                 const page = await readWebPageForTool(this.toolArgString(args.url), (config.limits ?? BOT_LIMIT_DEFAULTS).readChars, opts.botId).catch(() => ({ error: 'That page could not be read.' }));
                 results.push({ id: call.id, name: call.name, text: JSON.stringify(page) });
             }
             room.add(stepOf(round, content, pending, results, reasoning));
         }
-        return { failed: true };
+        return ended('');
+        } finally {
+            await box?.end();
+        }
+    }
+
+    /** What this reply may use in the team chat, or null when it cannot be told who and where (then it only reads web pages). */
+    private async teamToolbox(
+        opts: { botId: string; askerUuid: string; askerName?: string; roomId?: string; pointed?: string[] },
+        limits: BotLimits
+    ): Promise<TeamToolbox | null> {
+        const admin = this.adminApiService;
+        const { botId, askerUuid, roomId } = opts;
+        if (!roomId || !admin?.isConfigured?.()) return null;
+        return new TeamToolbox({
+            admin,
+            botId,
+            asker: { uuid: askerUuid, name: opts.askerName ?? 'the person asking' },
+            roomId,
+            instant: await this.instantOffers.teamListingFor(admin, botId, askerUuid),
+            artifacts: artifactsEnabled(),
+            artifactSaveMs: limits.artifactSaveSeconds * 1000,
+            artifactMediaBytes: limits.artifactMediaBytes,
+            pointed: opts.pointed ?? [],
+            upload: async (file) => {
+                const location = (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null;
+                if (location) noteOwnUpload(location, botId, askerUuid);
+                return location;
+            },
+        });
     }
 
     /**

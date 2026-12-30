@@ -5,6 +5,8 @@ import { TEAM_FOR_KEY, TEAM_HELD_LINE, TEAM_SHARED_KEY, namesIt, spokenTo, teamL
 import { LEFT_BRICK_REASON, teamRosterOf, type TeamRoster } from '../matrix/TeamRooms';
 import { teamCardWords, teamEntry, teamShareWords, TEAM_SHARE_TOOL, isBuiltInTeamAction } from '../mcp/TeamCard';
 import { AIService } from '../ai/AIService';
+import { FileParser } from '../services/FileParser';
+import { ourFetch } from '../services/OurAddresses';
 import { runTeamChatTool, TEAM_CHAT_READ_TOOL, TEAM_CHAT_SHARE_TOOL } from '../ai/TeamChatTools';
 
 const config = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as', hsToken: 'hs' };
@@ -50,6 +52,7 @@ function world() {
         sendText: vi.fn(async (bot: string, roomId: string, body: string) => put(roomId, bot, { msgtype: 'm.text', body }).event_id),
         setTyping: vi.fn(async () => undefined),
         downloadMedia: vi.fn(async () => ({ data: Buffer.from('picture'), contentType: 'image/png' })),
+        uploadMedia: vi.fn(async () => 'mxc://matrix.test/made'),
     };
     const orbit = {
         teamRoom: vi.fn(async (botId: string): Promise<TeamRoster | null> => (botId === BOT ? structuredClone(roster) : null)),
@@ -516,5 +519,31 @@ describe('who a message is for', () => {
     it('reads only a roster that is whole', () => {
         expect(teamRosterOf({ botId: BOT })).toBeNull();
         expect(teamRosterOf({ botId: BOT, name: 'B', shared: true, roomId: null, people: [{ uuid: 'u', name: 'N', chatId: '', part: 'x' }] })?.people).toEqual([{ uuid: 'u', name: 'N', chatId: null, part: 'uses', holder: false }]);
+    });
+});
+
+describe('what an answer makes, in the team chat', () => {
+    const CARD = { id: '11111111-2222-4333-8444-555555555555', version: 1, title: 'Autumn plan', kind: 'page', maker: 'Social Brick' };
+
+    it('sends the page card and the file after the words, each marked as answering whoever asked', async () => {
+        const w = world();
+        await w.open();
+        vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined);
+        vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.from('# Plan'), contentType: 'text/markdown' } as never);
+        w.reply.mockResolvedValueOnce({ text: 'Done, both are here.', made: { artifacts: [CARD], files: [{ url: 'https://files.test/plan.md', name: 'Plan.md', mimeType: 'text/markdown' }] } });
+        await w.say(OMAR, 'Social Brick, make the autumn plan as a page and a file');
+        const sent = w.rooms.get(w.roster.roomId!)!.events.filter((event) => event.sender === BOT_USER).map((event) => event.content);
+        expect(sent.map((content) => content.body)).toEqual(['Done, both are here.', 'Autumn plan · Page · Version 1', 'Plan.md']);
+        expect(sent[1]['universe.artifact']).toEqual(CARD);
+        expect(sent[2]).toMatchObject({ msgtype: 'm.file', url: 'mxc://matrix.test/made', filename: 'Plan.md' });
+        expect(sent.every((content) => content[TEAM_FOR_KEY] === OMAR)).toBe(true);
+    });
+
+    it('tells the answer which room it is and which page the asker pointed at', async () => {
+        const w = world();
+        await w.open();
+        const card = w.put(w.roster.roomId!, BOT_USER, { msgtype: 'm.text', body: 'Autumn plan · Page · Version 1', 'universe.artifact': CARD });
+        await w.say(LINA, 'make the title bigger, like https://orbit.test/a/99999999-2222-4333-8444-555555555555', { 'm.relates_to': { 'm.in_reply_to': { event_id: card.event_id } } });
+        expect(w.reply.mock.calls[0][1]).toMatchObject({ roomId: w.roster.roomId, pointed: ['99999999-2222-4333-8444-555555555555', CARD.id] });
     });
 });
