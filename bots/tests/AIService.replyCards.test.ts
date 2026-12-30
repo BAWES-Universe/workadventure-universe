@@ -92,7 +92,7 @@ describe('the addresses the Brick was shown this turn (the only ones a picture i
         const results = await service['executeToolCalls'](
             [{ id: 'c1', name: 'universe_show_cards', arguments: JSON.stringify(args) }],
             undefined, undefined, new Map(), undefined, undefined, 'b1', 7, undefined, undefined,
-            false, undefined, undefined, undefined, false, false, false, undefined, 'dm'
+            false, undefined, undefined, undefined, false, false, false, 'dm'
         );
         expect(results[0].result.success).toBe(true);
         expect(memory.pendingCards?.wanted.map((entry) => entry.link)).toEqual(['https://lumo-store.example/fold']);
@@ -107,7 +107,7 @@ describe('the addresses the Brick was shown this turn (the only ones a picture i
         const results = await service['executeToolCalls'](
             [{ id: 'c1', name: 'universe_show_cards', arguments: JSON.stringify(args) }],
             undefined, undefined, new Map(), undefined, undefined, 'b1', 7, undefined, undefined,
-            false, undefined, undefined, undefined, false, false, false, undefined, 'dm'
+            false, undefined, undefined, undefined, false, false, false, 'dm'
         );
         expect(results[0].result.success).toBe(true);
         expect(memory.pendingCards?.wanted).toEqual([]);
@@ -141,7 +141,6 @@ describe('a call to universe_show_cards', () => {
             false,
             false,
             false,
-            undefined,
             channel
         );
 
@@ -151,7 +150,7 @@ describe('a call to universe_show_cards', () => {
             [{ id: 'c1', name: 'universe_show_cards', arguments: JSON.stringify(args) }],
             undefined, undefined, new Map(), undefined, undefined, 'b1', 7, undefined, undefined,
             true, // the reply was cut off
-            undefined, undefined, undefined, false, false, false, undefined, 'dm'
+            undefined, undefined, undefined, false, false, false, 'dm'
         );
         expect(results[0].result.success).toBe(false);
         expect(JSON.stringify(results[0].result)).toMatch(/cut off/i);
@@ -441,7 +440,6 @@ describe('when a tool server has a tool of the name show_cards', () => {
             false,
             false,
             false,
-            undefined,
             'dm'
         ).then(() => memory.pendingCards);
 

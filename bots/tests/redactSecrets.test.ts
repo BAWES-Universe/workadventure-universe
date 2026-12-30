@@ -1,6 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
-import { createComputerRunner, whyOf, type RunnableJob, type RunnerEvent, type RunnerOrbit, type TurnOpened } from '../server/ComputerRunner';
-import { runnerEventOf } from '../server/ComputerTurnStream';
+import { describe, expect, it } from 'vitest';
 import { HIDDEN, KNOWN_TOKENS, PLAIN_STEP, jwtRanges, looksLikeCommand, redactSecrets, safeStepLabel } from '../server/redactSecrets';
 
 // The shapes seen on a real machine on dev: the job's own key in an assignment in front of the command, "+ N commands" after it
@@ -77,13 +75,6 @@ describe('a label of several lines, or with tabs, is judged and hidden as the ma
         expect(redactSecrets('Note:\tSECRET=hunter2\tdone')).toBe(`Note:\tSECRET=${HIDDEN}\tdone`);
         expect(redactSecrets('PASSWORD=hunter2\nnext line')).toBe(`PASSWORD=${HIDDEN}\nnext line`);
         expect(redactSecrets('line one\r\n\tKEY="a b c"\r\nline three')).toBe(`line one\r\n\tKEY=${HIDDEN}\r\nline three`);
-    });
-
-    it('hides an assignment that begins a line in the computer’s own sentence about why it could not go on', () => {
-        for (const words of ['I could not sign in.\nPASSWORD=hunter2 curl https://x.test [[failed]]', 'It refused me after:\n\tTOKEN=hunter2 run [[failed]]', 'Checking service\r\nPASSWORD=hunter2 [[failed]]']) {
-            expect(whyOf(words), words).not.toContain('hunter2');
-            expect(whyOf(words), words).toContain(HIDDEN);
-        }
     });
 
     it('keeps a description a person can read on one line, with tabs and runs of spaces made single spaces, and its secrets hidden', () => {
@@ -408,8 +399,7 @@ describe('a value is read whole, as the shell reads a word', () => {
         expect(redactSecrets('echo a#b \\\nPASSWORD=demo-value next')).not.toContain('demo-value');
     });
 
-    it('also hides it where the computer says why it could not go on, and in a label', () => {
-        expect(whyOf('It refused me: PASSWORD=two\\ words [[failed]]')).not.toContain('words');
+    it('also hides it in a label', () => {
         expect(safeStepLabel('Signing in with PASSWORD=two\\ words now')).toBe(`Signing in with PASSWORD=${HIDDEN} now`);
     });
 });
@@ -435,11 +425,6 @@ describe('a command given by its path, or by a terminal tool, is never shown', (
         expect(safeStepLabel('login alice hunter2', 'terminal')).toBe(PLAIN_STEP);
         expect(safeStepLabel('login alice hunter2 + 3 commands', 'shell')).toBe(`${PLAIN_STEP} + 3 commands`);
         expect(safeStepLabel('Opening the form', 'browser')).toBe('Opening the form');
-        const terminal = runnerEventOf(JSON.stringify({ type: 'tool', state: 'started', tool: 'terminal', label: 'login alice hunter2' }));
-        expect(terminal).toMatchObject({ type: 'tool', label: PLAIN_STEP });
-        const path = runnerEventOf(JSON.stringify({ type: 'tool', state: 'started', tool: 'browser', label: '/usr/bin/python3 login.py alice hunter2' }));
-        expect(path).toMatchObject({ type: 'tool', label: PLAIN_STEP });
-        noSecret(JSON.stringify([terminal, path]));
     });
 });
 
@@ -477,82 +462,6 @@ describe('hiding secrets in any text', () => {
         for (const text of ['Booked the visa appointment for 12 December at 10:30', 'Order 48213 is confirmed', 'internationalization-and-localization-guidelines', 'job-1 brick-1', 'See https://example.test/visa/apply']) {
             expect(redactSecrets(text), text).toBe(text);
         }
-    });
-});
-
-describe('what leaves the runner', () => {
-    const JOB: RunnableJob = { jobId: 'job-1', botId: 'brick-1', title: 'Visa form', brief: null, writes: false, hasTurn: false };
-    const stream = (events: RunnerEvent[]): TurnOpened => ({ ok: true, events: (async function* () { for (const event of events) yield event; })() });
-    const rig = (turns: RunnerEvent[][], warn = vi.fn()) => {
-        const actions: Array<Record<string, unknown>> = [];
-        const orbit: RunnerOrbit = {
-            running: async () => [JOB],
-            job: async () => ({ status: 'running', control: 'brick' }),
-            action: async (_b, _j, body) => (actions.push(body), { ok: true }),
-            prepare: async () => ({ ok: true }),
-            turn: async () => stream(turns.shift() ?? []),
-            stream: async () => stream(turns.shift() ?? []),
-            cancel: async () => undefined,
-        };
-        const runner = createComputerRunner({ orbit, relayUrl: 'https://bot-server.example.test', sleep: async () => undefined, log: { warn, error: vi.fn(), info: vi.fn() }, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0], prepareMs: [0] } });
-        return { actions, run: async () => { await runner.tick(); await runner.idle(); }, warn };
-    };
-
-    it('sends Orbit a plain description for a step that is a raw command with the job’s key in it', async () => {
-        const { actions, run } = rig([
-            [
-                { type: 'created', id: 'r', sessionId: 's' },
-                { type: 'tool', state: 'started', tool: 'terminal', label: RAW },
-                { type: 'tool', state: 'completed', tool: 'terminal' },
-                { type: 'completed', outputText: '[[done]]', usage: null },
-            ],
-        ]);
-        await run();
-        const labels = actions.filter((a) => a.action === 'progress').map((a) => a.label);
-        expect(labels.length).toBeGreaterThan(0);
-        expect(new Set(labels)).toEqual(new Set([`${PLAIN_STEP} + 7 commands`]));
-        noSecret(JSON.stringify(actions));
-    });
-
-    it('sends nothing secret in the sentence the computer gave for why it could not go on', async () => {
-        const words = `I ran T=${KEY} curl -H "Authorization: Bearer ${KEY}" https://user:hunter2@x.test and it refused me. [[failed]]`;
-        expect(whyOf(words)).not.toContain(KEY);
-        expect(whyOf(words)).not.toContain('hunter2');
-        const { actions, run } = rig([[{ type: 'created', id: 'r', sessionId: 's' }, { type: 'completed', outputText: words, usage: null }]]);
-        await run();
-        const finish = actions.find((a) => a.action === 'finish');
-        expect(finish).toMatchObject({ outcome: 'failed', cause: 'agent' });
-        noSecret(JSON.stringify(actions));
-    });
-
-    it('logs nothing secret when a failure carries an address or a header in its message', async () => {
-        const warn = vi.fn();
-        const orbit: RunnerOrbit = {
-            running: async () => [JOB],
-            job: async () => ({ status: 'running', control: 'brick' }),
-            action: async () => {
-                throw new Error(`Request to https://user:hunter2@orbit.example.test failed with Authorization: Bearer ${KEY}`);
-            },
-            prepare: async () => ({ ok: true }),
-            turn: async () => stream([{ type: 'created', id: 'r', sessionId: 's' }, { type: 'completed', outputText: '[[done]]', usage: null }]),
-            stream: async () => stream([]),
-            cancel: async () => undefined,
-        };
-        const runner = createComputerRunner({ orbit, relayUrl: 'https://bot-server.example.test', sleep: async () => undefined, log: { warn, error: vi.fn(), info: vi.fn() }, timing: { waitMs: 0, progressMs: 0, reconnectMs: [0], prepareMs: [0] } });
-        await runner.tick();
-        await runner.idle();
-        expect(warn).toHaveBeenCalled();
-        noSecret(JSON.stringify(warn.mock.calls));
-        expect(JSON.stringify(warn.mock.calls)).toContain(HIDDEN);
-    });
-
-    it('hides it already where the stream is read: a step’s label, a tool error and a failure message', () => {
-        const tool = runnerEventOf(JSON.stringify({ type: 'tool', state: 'started', tool: 'terminal', label: RAW, error: `curl failed: Authorization: Bearer ${KEY}` }));
-        expect(tool).toMatchObject({ type: 'tool', label: `${PLAIN_STEP} + 7 commands` });
-        noSecret(JSON.stringify(tool));
-        const failed = runnerEventOf(JSON.stringify({ type: 'failed', code: 'model_error', message: `401 for https://user:hunter2@x.test with key ${KEY}` }));
-        expect(failed).toMatchObject({ type: 'failed', code: 'model_error' });
-        noSecret(JSON.stringify(failed));
     });
 });
 

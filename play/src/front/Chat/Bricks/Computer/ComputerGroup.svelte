@@ -15,6 +15,7 @@
         followBrickComputer,
     } from "./BrickComputerStore";
     import { canWatch, fileSize, holdsComputer, inLine, monthWord, noticeToTell, pausedJobs } from "./BrickComputer";
+    import { stepWords } from "./ComputerJobWords";
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
@@ -78,7 +79,7 @@
         ? ""
         : active.stepTotal
         ? $LL.chat.brick.computer.stepOf({ done: active.stepDone, total: active.stepTotal })
-        : active.stepLabel ?? $LL.chat.brick.computer.gettingReady();
+        : stepWords($LL, active.stepLabel) ?? $LL.chat.brick.computer.gettingReady();
 
     $: notice = noticeToTell(view);
     $: noticeLine = !notice

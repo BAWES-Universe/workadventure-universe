@@ -28,13 +28,37 @@ export function waitingWhat(texts: TranslationFunctions, waitingFor: WaitingFor 
     }
 }
 
+/**
+ * The words a job's step carries. The Brick names its step in the person's language; where it gives none, the bot server sends one of a
+ * few fixed English phrases (bots/ai/hands/BrickHands.ts STEP_WORDS), which are said here in the page's language.
+ */
+export function stepWords(texts: TranslationFunctions, label: string | null): string | null {
+    const words = texts.chat.brick.computer;
+    switch (label) {
+        case "Running a command":
+            return words.stepRun();
+        case "Writing a file":
+            return words.stepWriteFile();
+        case "Measuring the song":
+            return words.stepMeasureSong();
+        case "Making the page":
+            return words.stepMakePage();
+        case "Fixing the page":
+            return words.stepRepairPage();
+        case "Using the browser":
+            return words.stepBrowser();
+        default:
+            return label;
+    }
+}
+
 /** Where a working job is: its step and "step 2 of 5" when Orbit knows them, "getting it ready" until it does. */
 export function stepLine(texts: TranslationFunctions, job: ComputerJob): string {
     const words = texts.chat.brick.computer;
     // A job started with a chat file says so between what it is doing and where it is ("Open Budget 2019.doc · with 1 file · step 2 of 4"), so the person sees at a glance what the computer has of theirs
     const withFiles = job.files && job.files.length > 0 ? words.withFiles({ count: job.files.length }) : null;
     const of = job.stepTotal ? words.stepOf({ done: job.stepDone, total: job.stepTotal }) : null;
-    const label = job.stepLabel ?? (of === null ? words.gettingReady() : null);
+    const label = stepWords(texts, job.stepLabel) ?? (of === null ? words.gettingReady() : null);
     return [label, withFiles, of].filter((part): part is string => part !== null && part !== "").join(" · ");
 }
 

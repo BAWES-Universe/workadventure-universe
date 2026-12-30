@@ -93,6 +93,9 @@ export class AIProviderRegistry {
         }
 
         if (!provider.supportsStreaming()) {
+            // A kept conversation has calls and results in it, which one message of text cannot carry
+            if (steps?.conversation) throw new Error(`Provider ${providerId} cannot carry a conversation`);
+
             // Fallback to non-streaming, which takes one message: the reply's steps go in it as text
             const response = await provider.generate(systemPrompt, withStepsAsText(userMessage, steps), config, tools, signal, images);
             // Metadata (tokens/truncated/error) is attached ONLY to the done chunk —

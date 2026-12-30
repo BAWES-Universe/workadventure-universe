@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { ComputerReports, FILE_TRIES, computerReportOf, missedText, moneyText, reportText, receiptOf, workedLine, type AttachedFile, type ComputerReport, type ComputerReportsApi, type ComputerSpeaker, type ComputerSpoke, type FilesAnswer, type UndeliverableWhy } from '../server/ComputerReports';
+import { ComputerReports, FILE_TRIES, computerReportOf, missedText, moneyText, reportText, reportWords, receiptOf, workedLine, type AttachedFile, type ComputerReport, type ComputerReportsApi, type ComputerSpeaker, type ComputerSpoke, type FilesAnswer, type UndeliverableWhy } from '../server/ComputerReports';
 import axios from 'axios';
 import { AdminApiService } from '../server/AdminApiService';
 
@@ -31,6 +31,7 @@ const base: ComputerReport = {
     through: null,
     pausedWhy: null,
     heldScreen: false,
+    notStarted: false,
 };
 const report = (over: Partial<ComputerReport>): ComputerReport => ({ ...base, ...over });
 
@@ -749,7 +750,7 @@ describe('the late follow-up: an App step the provider confirmed after all', () 
         expect(got.map((one) => [one.jobId, one.kind])).toEqual([['job-1', 'late']]);
         // Asking with accepts=late is what lets Orbit offer it: an older game never asks and never meets the kind
         expect(calls[0].slice(0, 2)).toEqual(['get', 'api/computer/jobs/reports']);
-        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line' });
+        expect(calls[0][3]).toEqual({ accepts: 'late,paused,carried_on,can_carry_on,back_in_line,month_low,moved' });
         expect(await admin.keepComputerReportTold(got[0])).toBe(true);
         expect(calls[1]).toEqual(['post', 'api/computer/jobs/reports', { jobId: 'job-1', kind: 'late', seq: 1, outcome: 'delivered', through: T1 }]);
         expect(await admin.keepComputerReportUndeliverable(got[0], 'origin_gone')).toBe(true);
@@ -1114,7 +1115,7 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
 
     it('says the decided words: no number, no price, and nothing lost', () => {
         const paused = computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance' }) as ComputerReport;
-        expect(reportText(paused)).toBe("I paused “Visa form”: this month's computer time is used up. Nothing is lost. Tap Ask for more in [Usage](#usage) and it carries on by itself.");
+        expect(reportText(paused)).toBe("This month's computer time is used up, so I paused “Visa form”. What's done is saved.");
         const limit = computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'rule' }) as ComputerReport;
         expect(reportText(limit)).toBe('I paused “Visa form”: it reached the spending limit you set. Nothing is lost. Raise the limit or say resume.');
         const on = computerReportOf({ ...raw, kind: 'carried_on' }) as ComputerReport;
@@ -1130,6 +1131,8 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
         expect(reportText(computerReportOf({ ...raw, kind: 'can_carry_on' }) as ComputerReport)).toBe('“Visa form” can carry on now. Want me to?');
         // GPT's sixth answer, finding 5: the pause is over but the job is queued, not running. Told by the pause's number, no price and no reason why more arrived
         expect(computerReportOf({ ...raw, kind: 'back_in_line' })).toMatchObject({ kind: 'back_in_line', seq: 1, pausedWhy: null, heldScreen: false });
+        expect(reportText(computerReportOf({ ...raw, kind: 'month_low' })!)).toContain("most of this month's computer time is used");
+        expect(computerReportOf({ ...raw, kind: 'month_low', seq: undefined })).toBeNull();
         expect(computerReportOf({ ...raw, kind: 'back_in_line', seq: undefined })).toBeNull();
         expect(reportText(computerReportOf({ ...raw, kind: 'back_in_line' }) as ComputerReport)).toBe('“Visa form” is back in line. It carries on by itself when its turn comes.');
     });
@@ -1145,7 +1148,46 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
         expect(computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance', heldScreen: 'yes' })?.heldScreen).toBe(false);
         expect(computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance' })?.heldScreen).toBe(false);
         expect(computerReportOf({ ...raw, kind: 'carried_on', heldScreen: true })?.heldScreen).toBe(false);
-        expect(reportText(computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance', heldScreen: false }) as ComputerReport)).toMatch(/^I paused “Visa form”/);
+        expect(reportText(computerReportOf({ ...raw, kind: 'paused', pausedWhy: 'allowance', heldScreen: false }) as ComputerReport)).toMatch(/so I paused “Visa form”/);
     });
 });
 
+
+describe('the name of a fixed sentence about the computer', () => {
+    it('goes with the warning, a pause and carrying on, and with nothing made from what happened', () => {
+        expect(reportWords(report({ kind: 'month_low', seq: 1 }))).toEqual({ words: 'monthLow' });
+        expect(reportWords(report({ kind: 'paused', pausedWhy: 'allowance' }))).toEqual({ words: 'pausedMonth', name: 'Visa form' });
+        expect(reportWords(report({ kind: 'paused', pausedWhy: 'allowance', heldScreen: true }))).toEqual({ words: 'pausedMonthScreen', name: 'Visa form' });
+        expect(reportWords(report({ kind: 'paused', pausedWhy: 'rule' }))).toEqual({ words: 'pausedRule', name: 'Visa form' });
+        expect(reportWords(report({ kind: 'carried_on', seq: 1 }))).toEqual({ words: 'carriedOn', name: 'Visa form' });
+        expect(reportWords(report({ kind: 'back_in_line', seq: 1 }))).toEqual({ words: 'backInLine', name: 'Visa form' });
+        expect(reportWords(report({ kind: 'can_carry_on', seq: 1 }))).toEqual({ words: 'canCarryOn', name: 'Visa form' });
+        expect(reportWords(report({}))).toBeUndefined();
+    });
+});
+
+describe('a job an agent was working when the Brick began to do its work itself', () => {
+    it('says where it stands, in the person’s language only when nothing on record is added', () => {
+        const moved = report({ kind: 'moved' });
+        expect(reportText(moved)).toBe('“Visa form” wasn’t finished when I was updated, so I stopped it. Anything it made is still on my computer. Say carry on and I’ll pick it up.');
+        expect(reportWords(moved)).toEqual({ words: 'moved', name: 'Visa form' });
+        // One still in line made nothing, and is not said to have been stopped part way
+        const waiting = computerReportOf({ key: 'k', jobId: 'j', botId: 'b', matrixUserId: '@a:x', title: 'Visa form', kind: 'moved', notStarted: true }) as ComputerReport;
+        expect(reportText(waiting)).toMatch(/hadn’t started when I was updated, so I took it off the list\./);
+        expect(reportText(waiting)).not.toContain('Anything it made');
+        expect(reportWords(waiting)).toMatchObject({ words: 'movedNotStarted' });
+        const paid = report({ kind: 'moved', effects: [{ kind: 'pay', state: 'unknown', where: 'shop.example' }] });
+        expect(reportText(paid)).toContain('went through, so check it before you rely on it.');
+        // The fixed sentence alone would drop what is on record
+        expect(reportWords(paid)).toBeUndefined();
+    });
+
+    it('is kept in the Brick’s memory of the chat once it is said, so “carry on” is understood', async () => {
+        const remember = vi.fn(async () => undefined);
+        const made = round([report({ kind: 'moved' })]);
+        made.speaker.remember = remember;
+        await made.runner.tick();
+        expect(made.said).toHaveLength(1);
+        expect(remember).toHaveBeenCalledWith(base.botId, base.matrixUserId, reportText(report({ kind: 'moved' })));
+    });
+});

@@ -463,7 +463,7 @@ describe('a Brick with several ready-made Apps', () => {
         const sources = { apps: new Map([[BATCH, { connectionId: 'c1' }]]), offered: new Set([BATCH]) };
         const ask = (args: unknown) =>
             service['executeToolCalls']([{ id: 'c1', name: BATCH, arguments: JSON.stringify(args) }], undefined, undefined, servers as never, 'uuid-khalid', undefined, 'b1', 7,
-                undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm', undefined, turn, sources);
+                undefined, undefined, false, undefined, undefined, undefined, false, false, false, 'dm', undefined, turn, sources);
         await ask(batchArgs('GMAIL_FETCH_EMAILS', 'GOOGLECALENDAR_FIND_EVENT'));
         await ask(batchArgs('GMAIL_FETCH_EMAILS'));
         expect(turn.steps.map((step) => ({ apps: step.apps, connection: step.appConnectionId }))).toEqual([
@@ -481,7 +481,7 @@ describe('a Brick with several ready-made Apps', () => {
         const turn = newReportTurn('$event-2');
         const sources = { apps: new Map([[BATCH, { connectionId: gmailId }]]), offered: new Set([BATCH]) };
         await service['executeToolCalls']([{ id: 'c1', name: BATCH, arguments: JSON.stringify(batchArgs('GMAIL_FETCH_EMAILS', 'GOOGLECALENDAR_DELETE_EVENT')) }], undefined, undefined, servers as never, 'uuid-khalid', undefined, 'b1', 7,
-            undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm', undefined, turn, sources);
+            undefined, undefined, false, undefined, undefined, undefined, false, false, false, 'dm', undefined, turn, sources);
         expect(sentTo()).toEqual([['g1', ['GMAIL_FETCH_EMAILS']]]);
         expect(propose).toHaveBeenCalledTimes(1);
         expect(turn.steps.map((step) => ({ apps: step.apps, connection: step.appConnectionId }))).toEqual([{ apps: undefined, connection: gmailId }]);
@@ -809,7 +809,7 @@ describe("a tool server's own tool that has the name of ours for how much to say
         service['adminApiService'] = { isConfigured: () => true } as never;
         const ours = vi.spyOn(service as never as { runAnswerToolCall: () => Promise<unknown> }, 'runAnswerToolCall').mockResolvedValue({ ok: true });
         const run = (servers: Map<string, ToolServerEntry>) =>
-            service['executeToolCalls']([{ id: 'c1', name: 'set_how_much_to_say', arguments: '{"length":"full"}' }], undefined, undefined, servers as never, 'uuid-khalid', undefined, 'b1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm');
+            service['executeToolCalls']([{ id: 'c1', name: 'set_how_much_to_say', arguments: '{"length":"full"}' }], undefined, undefined, servers as never, 'uuid-khalid', undefined, 'b1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, 'dm');
         await run(SERVERS);
         expect(ours).toHaveBeenCalledTimes(1);
         await run(new Map([...SERVERS, ['set_how_much_to_say', { ...GMAIL, title: 'Set how much to say' }]]));

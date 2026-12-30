@@ -1,3 +1,5 @@
+import { dateLocale } from "../../Utils/dateLocale";
+
 /**
  * A bot's usage, as Orbit tells the people who manage it (Orbit #491, mock v4 approved 20 Oct 2026): replies a day in
  * direct messages and nearby chat, who chatted by name with how much and when, guests as one count, what it ran on, and
@@ -183,15 +185,18 @@ export function whenLabel(
         if (days <= 0) {
             return {
                 kind: "today",
-                text: new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(date),
+                text: new Intl.DateTimeFormat(dateLocale(locale), { hour: "numeric", minute: "2-digit" }).format(date),
             };
         }
         if (days === 1) return { kind: "yesterday", text: "" };
         if (days < 7)
-            return { kind: "other", text: new Intl.DateTimeFormat(locale, { weekday: "short" }).format(date) };
+            return {
+                kind: "other",
+                text: new Intl.DateTimeFormat(dateLocale(locale), { weekday: "short" }).format(date),
+            };
         return {
             kind: "other",
-            text: new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }).format(date),
+            text: new Intl.DateTimeFormat(dateLocale(locale), { day: "numeric", month: "short" }).format(date),
         };
     } catch {
         return { kind: "other", text: date.toLocaleDateString() };

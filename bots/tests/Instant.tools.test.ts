@@ -998,7 +998,7 @@ describe('in a Brick’s owner chat (AIService)', () => {
     it('puts the tools in the owner’s direct messages only, and no "Didn’t work" tool at all', async () => {
         const { ai } = service();
         const names = async (channel: 'dm' | 'world', instant: InstantListing | null = listing()) =>
-            (await ai.buildTools(BRICK, undefined, undefined, channel, undefined, undefined, false, instant)).tools.map((t) => t.function.name).filter((n) => n.startsWith('instant_'));
+            (await ai.buildTools(BRICK, undefined, undefined, channel, undefined, undefined, instant)).tools.map((t) => t.function.name).filter((n) => n.startsWith('instant_'));
         expect(await names('dm')).toEqual(['instant_app_exa_search']);
         expect(await names('world')).toEqual([]);
         expect(await names('dm', null)).toEqual([]);
@@ -1647,7 +1647,7 @@ describe('in a Brick’s owner chat (AIService)', () => {
         });
         const { ai, orbit } = service();
         ai.noteBrick(BRICK, { isDefault: false });
-        const built = (await ai.buildTools(BRICK, undefined, {}, 'dm', undefined, undefined, false, listing())) as unknown as { tools: Array<{ function: { name: string; description: string } }>; toolServerMap: Map<string, unknown> };
+        const built = (await ai.buildTools(BRICK, undefined, {}, 'dm', undefined, undefined, listing())) as unknown as { tools: Array<{ function: { name: string; description: string } }>; toolServerMap: Map<string, unknown> };
         const named = built.tools.filter((tool) => tool.function.name === 'instant_app_exa_search');
         expect(named).toHaveLength(1);
         expect(named[0].function.description).not.toBe('Something else');

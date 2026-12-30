@@ -14,7 +14,7 @@ import { fetchFor, providerErrorText, statusFromError } from './ownKeyHttp';
 import { refusalReason } from '../replyProblem';
 import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
-import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
+import { messagesAfterSystem, tooLongOf, type ReplySteps } from '../replySteps';
 import { refusesStreamOptions, statedContext, statedOutputCeiling } from './OpenAIProvider';
 import { inlineImages } from './inlineImages';
 
@@ -192,9 +192,8 @@ export class LMStudioProvider implements AIProvider {
                 model: config.model,
                 messages: [
                     { role: 'system', content: systemPrompt },
-                    { role: 'user', content: userContent },
-                    // The reply's steps so far
-                    ...stepMessages(steps),
+                    // The person's message and the reply's steps so far
+                    ...messagesAfterSystem(userContent, steps),
                 ],
                 stream: true,
                 stream_options: {

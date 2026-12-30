@@ -24,6 +24,7 @@
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
+    import { dateLocale } from "../../../Utils/dateLocale";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -138,7 +139,7 @@
     $: showLabel = runStart && replyDepth === 0 && !isQuotedMessage && !messageFromSystem;
     $: shownTime = date ? chatTime(date, $locale) : "";
     $: fullDate =
-        date?.toLocaleString($locale, {
+        date?.toLocaleString(dateLocale($locale), {
             weekday: "long",
             day: "numeric",
             month: "long",

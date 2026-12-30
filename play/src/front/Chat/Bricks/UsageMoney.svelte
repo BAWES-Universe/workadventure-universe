@@ -3,6 +3,7 @@
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageNote from "../../external-modules/bots/components/page/PageNote.svelte";
     import PageRow from "../../external-modules/bots/components/page/PageRow.svelte";
+    import { apart } from "../../Utils/dateLocale";
     import {
         availableLabel,
         availableText,
@@ -33,8 +34,8 @@
     $: id = category === "apps" ? "Apps" : "Computer";
     $: usedUp = moneyUsedUp(money);
     $: oneOff = money.kind === "oneoff";
-    $: available = availableLabel(money.availableMicros, $locale, text.lessThanCent());
-    $: total = availableText(money.totalMicros, $locale);
+    $: available = apart(availableLabel(money.availableMicros, $locale, text.lessThanCent()), $locale);
+    $: total = apart(availableText(money.totalMicros, $locale), $locale);
     $: title =
         usedUp && oneOff
             ? text.startingCreditUsedUp({ total })
@@ -54,7 +55,7 @@
             ? ""
             : money.inProgressMicros < CENT_MICROS
             ? text.inProgressTiny()
-            : text.inProgress({ amount: availableText(money.inProgressMicros, $locale) }),
+            : text.inProgress({ amount: apart(availableText(money.inProgressMicros, $locale), $locale) }),
     ]
         .filter(Boolean)
         .join(" · ");

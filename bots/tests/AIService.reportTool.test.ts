@@ -61,7 +61,6 @@ describe("the note to the Universe team in a Brick's replies", () => {
             false,
             true,
             false,
-            undefined,
             channel
         );
         // Not a Brick, or not its direct message: nothing is sent, whatever the model asks for
@@ -94,7 +93,7 @@ describe("the note to the Universe team in a Brick's replies", () => {
             const admin = { isConfigured: () => true, sendBrickReport, appsOfferableFor };
             await service["executeToolCalls"](
                 [{ id: "1", name: REPORT_TOOL, arguments: JSON.stringify({ kind: "problem", area: "apps", effect: "stopped", app: "linear" }) }],
-                undefined, admin as never, new Map(), undefined, undefined, "b1", 7, undefined, null, false, "own-key", undefined, undefined, false, true, false, undefined, "dm"
+                undefined, admin as never, new Map(), undefined, undefined, "b1", 7, undefined, null, false, "own-key", undefined, undefined, false, true, false, "dm"
             );
             return { appsOfferableFor, sendBrickReport };
         };
@@ -113,7 +112,7 @@ describe("the note to the Universe team in a Brick's replies", () => {
         await strangerService["executeToolCalls"](
             [{ id: "1", name: REPORT_TOOL, arguments: JSON.stringify({ kind: "problem", area: "apps", effect: "stopped", app: "linear" }) }],
             undefined, { isConfigured: () => true, sendBrickReport: strangerSend, appsOfferableFor: strangerApps } as never,
-            new Map(), undefined, undefined, "b1", 7, undefined, null, false, "own-key", undefined, undefined, false, true, false, undefined, "dm"
+            new Map(), undefined, undefined, "b1", 7, undefined, null, false, "own-key", undefined, undefined, false, true, false, "dm"
         );
         expect(strangerApps).not.toHaveBeenCalled();
         expect(strangerSend).toHaveBeenCalled();
@@ -157,7 +156,6 @@ describe("the note to the Universe team in a Brick's replies", () => {
             false,
             true,
             false,
-            undefined,
             "dm",
             undefined,
             turn,

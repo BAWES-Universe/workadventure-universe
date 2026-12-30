@@ -26,14 +26,14 @@ const forgetCall = { id: 'm2', name: 'forget_memory', arguments: JSON.stringify(
 describe('the memory tools are run only in a direct message', () => {
     it('runs them in the direct message', async () => {
         const { ai } = setup();
-        const [result] = await ai['executeToolCalls']([remember], undefined, undefined, undefined, 'uuid-7', 'matrix-dm', 'bot1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm');
+        const [result] = await ai['executeToolCalls']([remember], undefined, undefined, undefined, 'uuid-7', 'matrix-dm', 'bot1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, 'dm');
         expect((result.result as { things?: unknown[] }).things?.length).toBeGreaterThan(0);
     });
 
     it('does not run them in a turn said anywhere else, even with no body in the room (a shared voice turn), whatever the model asks for', async () => {
         const { ai, forget } = setup();
         for (const channel of [undefined, 'world'] as const) {
-            const results = await ai['executeToolCalls']([remember, forgetCall], undefined, undefined, undefined, 'uuid-7', 'some-space', 'bot1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, channel);
+            const results = await ai['executeToolCalls']([remember, forgetCall], undefined, undefined, undefined, 'uuid-7', 'some-space', 'bot1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, channel);
             for (const { result } of results) expect((result as { things?: unknown }).things).toBeUndefined();
         }
         expect(forget).not.toHaveBeenCalled();

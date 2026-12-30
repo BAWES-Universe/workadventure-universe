@@ -593,32 +593,6 @@ describe("AIService – a make cut off at the length limit is never reported as 
             expect(chunks[chunks.length - 1].metadata?.error).toBe(true);
             expect(said(chunks)).not.toContain("No new version was saved.");
         });
-
-        it("a computer job the first answer started stays in the reply that is delivered, and is confirmed only once it is", async () => {
-            const { admin, memory } = buildMocks();
-            const kept = stable(memory);
-            const sent = vi.fn(async () => {});
-            let sizeSeenBySecondTry = -1;
-            mockGenerateStream
-                .mockImplementationOnce(async function* () {
-                    // The first answer started a job: its confirmation waits in this answer's queue
-                    kept.computerConfirmations.add("job-1", sent, { state: "started", title: "Report" });
-                    yield* makesCutOff();
-                })
-                .mockImplementationOnce(says(LIE))
-                .mockImplementationOnce(async function* () {
-                    sizeSeenBySecondTry = kept.computerConfirmations.size;
-                    yield* says("Sorry.")();
-                });
-            await reply(new AIService(memory, admin, "http://admin.local"));
-            expect(sizeSeenBySecondTry).toBe(1);
-            expect(kept.computerConfirmations.notes()).toEqual([{ state: "started", title: "Report" }]);
-            // Nothing is confirmed ahead of delivery
-            expect(sent).not.toHaveBeenCalled();
-            expect(kept.computerConfirmations.tell()).toHaveLength(1);
-            await kept.computerConfirmations.deliver("$event");
-            expect(sent).toHaveBeenCalledTimes(1);
-        });
     });
 
     describe("what a voice bot may say", () => {

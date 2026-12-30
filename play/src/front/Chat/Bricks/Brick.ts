@@ -2,6 +2,7 @@ import type { BotData, BotUser } from "../../external-modules/bots/types";
 import { botIdFromChatId } from "../Bots/BotChatStatus";
 import { NAME_MAX } from "../../external-modules/bots/roomBricksModel";
 import type { WokaData, WokaTexture } from "../../Components/Woka/WokaTypes";
+import { dateLocale } from "../../Utils/dateLocale";
 
 /**
  * A person's own Brick (game #1995): a bot that lives in its owner's chats instead of a room on the map. Everyone who is
@@ -137,11 +138,21 @@ export function parseUndoDays(value: unknown): number | undefined {
  * Empty for a date that cannot be read.
  */
 export function shortDay(date: string | number | Date, locale?: string): string {
+    return dayOfMonth(date, locale, "short");
+}
+
+/** The same day with its month in full ("1 January"), for a day a person is waiting for. */
+export function longDay(date: string | number | Date, locale?: string): string {
+    return dayOfMonth(date, locale, "long");
+}
+
+function dayOfMonth(date: string | number | Date, locale: string | undefined, month: "short" | "long"): string {
     const day = new Date(date);
     if (Number.isNaN(day.getTime())) return "";
-    return day.toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, {
+    const written = locale?.toLowerCase().startsWith("en") ? "en-GB" : dateLocale(locale);
+    return day.toLocaleDateString(written, {
         day: "numeric",
-        month: "short",
+        month,
     });
 }
 
@@ -425,34 +436,6 @@ export function readBrickOffer(
         instructions: typeof instructions === "string" ? instructions.trim().slice(0, INSTRUCTIONS_MAX) : "",
     };
     return read.topic && read.ask && read.name ? read : undefined;
-}
-
-/**
- * On a Brick's own message after an answer: Orbit would not carry a computer job on, so the person is offered a new one (GPT's sixth answer, finding 6). The chat shows one
- * button, "Start a new job"; why it cannot carry on is already in the answer's own words.
- */
-export const COMPUTER_NEW_JOB_OFFER_KEY = "universe.computer_new_job_offer";
-/** On the person's message that a tap on "Start a new job" sends: the job's title, so the Brick starts that job and nothing else. */
-export const COMPUTER_NEW_JOB_KEY = "universe.computer_new_job";
-
-const JOB_TITLE_MAX = 200;
-
-/**
- * The job a "Start a new job" card names; undefined for anyone else's message or one without a title. `ask` marks the card that asks BEFORE a paid start ("Start “…” as a new job?",
- * the Brick had a job on record and did not start the new one), and `running` is the job that is still going, as the card says when the new one would start.
- */
-export function readNewJobOffer(
-    sender: string | null | undefined,
-    content: Record<string, unknown>
-): { title: string; ask?: true; running?: string } | undefined {
-    const offer = content[COMPUTER_NEW_JOB_OFFER_KEY];
-    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
-    if (!offer || typeof offer !== "object") return undefined;
-    const fields = offer as Record<string, unknown>;
-    const title = text(fields.title, JOB_TITLE_MAX);
-    if (!title) return undefined;
-    const running = fields.ask === true ? text(fields.running, JOB_TITLE_MAX) : undefined;
-    return { title, ...(fields.ask === true ? { ask: true as const } : {}), ...(running ? { running } : {}) };
 }
 
 /** A Brick's offer to connect an App (game #2001), on its own message after an answer: "Connect your calendar?". */

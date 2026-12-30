@@ -17,6 +17,7 @@
     } from "./BrickComputerStore";
     import { canWatch, holdsComputer, jobsStopEnds, personHasScreen, sentenceStart } from "./BrickComputer";
     import { checkStopped, stopTroubleWords } from "./EndComputerJobs";
+    import { stepWords } from "./ComputerJobWords";
     import { askToEnd } from "./OpenComputerJobs";
     import type { BrickRef } from "./BrickScreenStore";
     import BrickScreenView from "./BrickScreenView.svelte";
@@ -389,8 +390,8 @@
                 <div class="bs-now" data-testid="brickScreenNow">
                     <span class="bs-spin"><IconLoader2 font-size="22" /></span>
                     <span class="bs-tx"
-                        ><span class="bs-h">{job?.stepLabel ?? job?.title}</span><span class="bs-l"
-                            >{$LL.chat.brick.computer.screenWatchLine({ name: brick.name })}</span
+                        ><span class="bs-h">{stepWords($LL, job?.stepLabel ?? null) ?? job?.title}</span><span
+                            class="bs-l">{$LL.chat.brick.computer.screenWatchLine({ name: brick.name })}</span
                         ></span
                     >
                 </div>

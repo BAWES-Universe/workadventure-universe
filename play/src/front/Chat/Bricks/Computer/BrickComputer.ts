@@ -63,7 +63,8 @@ export interface BrickComputerView {
     /** Jobs in line behind it, or waiting for the person's own month. */
     queued: ComputerJob[];
     /** The share of the month left (0 to 1), never a count or a price; null when no allowance is set up. */
-    month: { leftFraction: number; unlimited: boolean; endsAt: string } | null;
+    /** `out`: too little is left to start or carry on a job (an older Orbit says nothing of it). */
+    month: { leftFraction: number; unlimited: boolean; endsAt: string; out?: boolean } | null;
     files: { bytes: number; savedAt: string | null };
     restoredFrom: string | null;
     /**
@@ -158,6 +159,7 @@ export function parseBrickComputer(value: unknown): BrickComputerView | undefine
                       leftFraction: Math.max(0, Math.min(1, month.leftFraction)),
                       unlimited: month.unlimited === true,
                       endsAt: month.endsAt,
+                      ...(month.out === true ? { out: true } : {}),
                   }
                 : null,
         files: {
