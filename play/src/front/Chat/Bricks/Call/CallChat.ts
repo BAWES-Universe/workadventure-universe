@@ -186,9 +186,7 @@ export function carryCall(deps: CallChatDeps): () => void {
         const steps = latest
             // An old line whose last edit was lost must not hold a later call open
             .flatMap((message) =>
-                message.steps && (message.recent || inCall(message))
-                    ? [stoppedIfStale(message.steps, now).steps]
-                    : []
+                message.steps && (message.recent || inCall(message)) ? [stoppedIfStale(message.steps, now).steps] : []
             )
             .reverse()
             .find((line) => line.state === "working");
