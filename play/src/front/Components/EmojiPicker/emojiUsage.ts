@@ -60,11 +60,6 @@ function keepUses(counts: Record<string, number>): boolean {
     return saved;
 }
 
-/** How often each emoji was picked on this device. */
-export function useCounts(): Record<string, number> {
-    return uses();
-}
-
 /** Counts a pick, by the emoji without a skin tone. */
 export function recordUse(char: string): void {
     const counts = uses();

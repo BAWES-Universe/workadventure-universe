@@ -198,6 +198,9 @@ const ENDED_WORDS: Record<string, string> = {
     unanswered: 'stopped after waiting too long for them',
     allowance: "stopped when this month's computer time ran out",
     rule: 'stopped by a spending limit they set',
+    not_agreed: 'stopped because that goal or task no longer has their yes to use the computer',
+    goal_stopped: 'stopped because the goal or task it was for was paused, changed or ended',
+    goals_time: "stopped when goals and tasks used their share of this month's computer time",
 };
 
 function liveLine(job: LiveJobNow, now: number): string {

@@ -5,7 +5,6 @@
     import type { ArtifactChat, ChatArtifact } from "../../../../Artifacts/ArtifactApi";
     import { artifactBadge, artifactKindName } from "../../../../Artifacts/artifactBadge";
     import { artifactKindOf } from "../../../../Artifacts/artifactCard";
-    import { artifactCredit } from "../../../../Artifacts/artifactCredit";
     import { publishLineOf } from "../../../../Artifacts/publishState";
     import { openArtifactFromCard } from "../../../../Artifacts/openArtifact";
     import { sentLabel } from "./SharedItems";
@@ -42,13 +41,7 @@
             ? $LL.chat.artifacts.tagPublished()
             : $LL.chat.artifacts.openChat();
     $: details = showMaker
-        ? [
-              artifactCredit(
-                  { maker: artifact.makerName, owner: artifact.owner?.name, yours: artifact.yours },
-                  $LL.chat.artifacts
-              ),
-              publishText,
-          ].join(" · ")
+        ? [$LL.chat.artifacts.by({ maker: artifact.makerName }), publishText].join(" · ")
         : [
               artifactKindName(kind, $LL),
               $LL.chat.artifacts.versionRow({ version: artifact.version }),
@@ -63,15 +56,7 @@
 
     function open() {
         openArtifactFromCard(
-            {
-                id: artifact.id,
-                version: artifact.version,
-                title: artifact.title,
-                kind,
-                maker: artifact.makerName,
-                owner: artifact.owner?.name ?? undefined,
-                yours: artifact.yours,
-            },
+            { id: artifact.id, version: artifact.version, title: artifact.title, kind, maker: artifact.makerName },
             chat
         );
     }
@@ -93,7 +78,7 @@
     </span>
     <span class="flex min-w-0 flex-1 flex-col">
         <span class="truncate text-sm text-white/90">{artifact.title}</span>
-        <span class="text-[11px] text-white/45 [overflow-wrap:anywhere]" data-testid="chatArtifactLine"
+        <span class="truncate text-[11px] text-white/45" data-testid="chatArtifactLine"
             >{details}{#if publishKind === "publishedChanges"}&nbsp;·&nbsp;<span
                     class="dot"
                     aria-hidden="true"

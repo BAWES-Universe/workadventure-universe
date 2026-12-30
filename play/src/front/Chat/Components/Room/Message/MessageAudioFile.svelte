@@ -1,7 +1,6 @@
 <script lang="ts">
     import { afterUpdate, getContext, hasContext, onDestroy } from "svelte";
     import type { Readable } from "svelte/store";
-    import EmojiWords from "../../../../Components/EmojiPicker/EmojiWords.svelte";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
     import { formatDuration } from "../../../../Components/Broadcast/voiceRecorder";
@@ -345,7 +344,7 @@
     {/if}
 </div>
 {#if caption}
-    <div class="px-3 pb-2 text-sm text-white/90"><EmojiWords content={$content} words={unwrapLinks(caption)} /></div>
+    <div class="px-3 pb-2 text-sm text-white/90">{unwrapLinks(caption)}</div>
 {/if}
 
 <style>

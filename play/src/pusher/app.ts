@@ -35,7 +35,6 @@ import { LocalScriptController } from "./controllers/LocalScriptController";
 import { BanController } from "./controllers/BanController";
 import { LinkPreviewController } from "./controllers/LinkPreviewController";
 import { ArtifactController } from "./controllers/ArtifactController";
-import { EmojiController } from "./controllers/EmojiController";
 
 class App {
     private readonly app: Application;
@@ -117,7 +116,6 @@ class App {
         new MatrixRoomAreaController(this.app);
         new LinkPreviewController(this.app);
         new ArtifactController(this.app);
-        new EmojiController(this.app);
 
         const staticOptions = {
             extensions: [

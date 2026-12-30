@@ -18,10 +18,10 @@ import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionPar
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
-import { KEPT_WORK_MAX, type ConversationMessage, type PendingMedia } from '../memory/ConversationMemory';
+import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
-import type { ReplyLimitReached } from '../ai/types';
+import type { BotLimits, ReplyLimitReached } from '../ai/types';
 import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
 import type { ParsedFile } from '../services/FileParser';
@@ -31,10 +31,10 @@ import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
 import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
+import { REMINDER_NOT_SET_TEXT, askedSaid, renewedSaid, reminderAt, reminderWords, waitSaid, type ComputerTimeChoice, type ComputerTimeOut } from '../ai/ComputerTimeCard';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
-import { workSentText } from './BrickWorkMessages';
 import type { AnswersNote } from '../ai/AnswerTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
@@ -159,8 +159,6 @@ export interface DmReplyHooks {
     pointedArtifactIds?: string[];
     /** A line from the system about something the person did (a card they tapped), not words they typed: nothing is learned about them from it. */
     note?: boolean;
-    /** Set by this service: several messages that waited are answered as one, so none of them alone can be a request to another Brick (game #2277). */
-    joined?: boolean;
     /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
     namesFile?: boolean;
     /** The App the person just connected from a Brick's card (game #2001): the reply's steps line starts with "Connected {name}". */
@@ -174,6 +172,8 @@ export interface DmReplyHooks {
      * is an ORDINARY new one (its own key, no continuation), so "try again" is not offered to the model in this turn.
      */
     newJobAsked?: { title: string };
+    /** The person tapped "Ask for more" or "Wait until" on the used-up computer time card: fixed words, no model. */
+    computerTime?: ComputerTimeChoice;
 }
 
 export interface DmReply {
@@ -203,8 +203,6 @@ export interface DmReply {
     cards?: ReplyCardsToSend;
     /** The person reached a reply limit (#1159): no AI was called, and the game shows the fixed card instead. */
     replyLimit?: ReplyLimitReached;
-    /** The request to another of their Bricks this reply made (game #2277): the message carries it, so the game draws the job card. */
-    work?: string;
     /** The text is a Brick's fixed "what I can do" (#1995): the game shows its ideas to tap with it. */
     ideas?: boolean;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
@@ -220,6 +218,8 @@ export interface DmReply {
      * the job of this title. Nothing was started; the tap is an ordinary new start.
      */
     newJob?: { title: string; running?: string; ask?: boolean };
+    /** A job waits for the person's month: the card that goes out after the text. */
+    computerTime?: ComputerTimeOut;
     /**
      * For a reply with a suggestion: asks Orbit, right before its card is sent, whether it may be shown now. The topic
      * as Orbit keeps it, or null to leave the card out. Asks once however often it is called.
@@ -262,32 +262,6 @@ const RESTING_PROMPT =
 
 /** Chats whose last files are remembered for telling a message tried again from a new one. */
 const MAX_LAST_FILES = 500;
-
-/**
- * The owner's own words in the one message being answered and the text of the files sent with it (game #2277). Nothing for a
- * guest, for a line the system wrote or a card that was tapped, or for several messages answered as one. Words somebody else
- * wrote (a forwarded message) are never part of the request.
- */
-function workRequestOf(
-    text: string,
-    attachments: DmAttachment[],
-    read: Map<string, ParsedFile | null>,
-    person: DmPerson,
-    hooks: DmReplyHooks
-): { instruction: string; files: { id: string; name: string; text: string }[] } | undefined {
-    if (person.isGuest || !hooks.roomId || !hooks.eventId) return undefined;
-    if (hooks.note || hooks.joined || hooks.namesFile || hooks.starter || hooks.makeOffered || hooks.connectedApp || hooks.newJobAsked) return undefined;
-    // A voice note's words are the owner's own: the mark in front of them is ours
-    const instruction = withoutForwardedMaterial(text).replace(/^\[Voice note\] /, '').trim();
-    if (!instruction) return undefined;
-    const files = attachments.flatMap((file, index) => {
-        const parsed = read.get(file.url);
-        if (!parsed?.text || (parsed.type !== 'text' && parsed.type !== 'document')) return [];
-        const note = parsed.truncated ? '\n[Only the start of this file is here.]' : '';
-        return [{ id: `file-${index + 1}`, name: file.name || `file-${index + 1}`, text: `${parsed.text}${note}` }];
-    });
-    return { instruction, files };
-}
 
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
@@ -453,7 +427,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.computerTime) {
             waiting.texts.push(text);
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
@@ -464,7 +438,7 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked || !!hooks.computerTime } as {
             texts: string[];
             pointed: string[];
             note: boolean;
@@ -476,8 +450,7 @@ export class DmReplyService extends BaseBehavior {
             .then(() => {
                 if (this.waiting.get(key) === batch) this.waiting.delete(key);
                 const pointedArtifactIds = [...new Set(batch.pointed)];
-                const asked = { ...hooks, ...(pointedArtifactIds.length ? { pointedArtifactIds } : {}), ...(batch.texts.length > 1 ? { joined: true } : {}) };
-                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, asked);
+                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...hooks, pointedArtifactIds } : hooks);
             });
         batch.answer = next.catch(() => null);
         // Words that come after a file wait behind the file, never in a batch from before it
@@ -739,6 +712,30 @@ export class DmReplyService extends BaseBehavior {
                 return { text: BRICK_NOT_MADE_TEXT, media: [], keep: keepAs(BRICK_NOT_MADE_TEXT) };
             }
         }
+        // A tap on the used-up computer time card: the reminder is set (or the ask is acknowledged: the game sent it to Orbit before this message) with fixed words,
+        // so no model is asked and nothing is counted
+        // A wait tapped (or read) after that morning has gone has nothing to be reminded of: it is told the time is back
+        const late = hooks.computerTime?.choice === 'wait' && Date.parse(reminderAt(hooks.computerTime.renewsAt, hooks.computerTime.timeZone ?? 'UTC')) <= Date.now();
+        if (config.brick && hooks.computerTime && attachments.length === 0) {
+            const choice = hooks.computerTime;
+            memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
+            let said = false;
+            const keepAs = (words: string) => () => {
+                if (said) return;
+                said = true;
+                memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
+            };
+            const answer = (words: string): DmReply => ({ text: words, media: [], keep: keepAs(words) });
+            if (choice.choice === 'ask') return answer(askedSaid(choice));
+            if (late) return answer(renewedSaid(choice));
+            const timeZone = choice.timeZone ?? 'UTC';
+            const set = await this.adminApiService
+                ?.setBrickItem(botId, { userId: person.uuid, kind: 'reminder', words: reminderWords(choice), cadence: { type: 'once', at: reminderAt(choice.renewsAt, timeZone) }, timeZone })
+                .catch(() => undefined);
+            if (set?.ok) return answer(waitSaid(choice));
+            // The tapped card closed with the tap: it comes back under the words that ask them to tap again
+            return { ...answer(REMINDER_NOT_SET_TEXT), computerTime: { title: hideSecrets(choice.title), renewsAt: choice.renewsAt, resumes: choice.resumes } };
+        }
         // A direct message takes the media its tools made with its answer, so anything still here is from a turn that
         // failed, or was queued in a bubble: it is dropped, never sent with an answer it doesn't belong to. After the
         // uuid is set, because that restores the person's saved memory, queued media included.
@@ -754,10 +751,17 @@ export class DmReplyService extends BaseBehavior {
         }
         let images: string[] = [];
         const read = new Map<string, ParsedFile | null>();
+        // The limits a teammate's files are read and kept on: known here even in a first chat, which is remembered only below
+        let theirLimits: BotLimits | undefined;
         const [primary, ...gallery] = attachments;
+        // Asked too where a chat is full and no limits of theirs are known (restored after a restart): before this line can cut it
+        const chatNow = memory.getMemory(botId, playerId);
+        if (primary || (chatNow && !chatNow.replyLimits && chatNow.conversationHistory.length >= (memory.windowFor?.(botId) ?? Infinity))) {
+            theirLimits = await this.aiService?.readyReplyLimits?.(botId, playerId, config.aiProviderRef, 'dm', person.uuid);
+        }
         if (primary) {
             const galleryUrls = gallery.map((a) => a.url);
-            augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read);
+            augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read, theirLimits?.readChars ?? this.aiService?.readCharsFor(botId, playerId));
             images = await this.collectImageUrls(primary.url, primary.mediaType, primary.mimeType, galleryUrls);
         }
         // The files go on the bot's list (#1508), and the history keeps a note for each in place of "[sent a file]"
@@ -776,6 +780,7 @@ export class DmReplyService extends BaseBehavior {
                   text,
                   uploads,
                   read,
+                  limits: theirLimits,
                   // A direct message is always a signed-in person, in the Matrix room the message came from
                   call: hooks.roomId
                       ? { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm', ref: hooks.roomId } }
@@ -827,10 +832,6 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
-            // What a request to another Brick may be made from: this message alone. Whatever the last reply made is not this one's
-            turnMemory.workRequest = workRequestOf(text, attachments, read, person, hooks);
-            delete turnMemory.workTurn;
-            delete turnMemory.pendingWork;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
@@ -838,6 +839,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.answersSaved = hooks.answersSaved;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
+            delete turnMemory.pendingComputerTime;
             // Cards of a turn that failed are never sent with a later reply
             delete turnMemory.pendingCards;
             // What the web lookups of an earlier turn showed is not this turn's
@@ -961,13 +963,13 @@ export class DmReplyService extends BaseBehavior {
             await stopSteps();
             // The reply failed before the card could go with it: it is shown at a later reply
             toolSignInDelivery?.(false);
-            return this.savedAnyway(memory, botId, playerId, text) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+            return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
             toolSignInDelivery?.(false);
-            return this.savedAnyway(memory, botId, playerId, text) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+            return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
 
         let replyText = '';
@@ -1104,8 +1106,6 @@ export class DmReplyService extends BaseBehavior {
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
-        const work = playerMemory?.pendingWork;
-        if (playerMemory) delete playerMemory.pendingWork;
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
         // take it from the one value, so what the person sees, what a yes starts and what a tap starts are the same words (CodeRabbit on c28ac7de)
@@ -1113,6 +1113,8 @@ export class DmReplyService extends BaseBehavior {
         const newJob = pendingJob ? { ...pendingJob, title: hideSecrets(pendingJob.title), ...(pendingJob.running ? { running: hideSecrets(pendingJob.running) } : {}) } : undefined;
         let askedLine: ConversationMessage | undefined;
         if (playerMemory) delete playerMemory.pendingNewJob;
+        const computerTime = playerMemory?.pendingComputerTime;
+        if (playerMemory) delete playerMemory.pendingComputerTime;
         // A Brick it made with no words around it (the model said nothing else): the fixed line, so the person still gets
         // its chat one tap away instead of a "couldn't answer" note
         const madeOne = bricks.find((note) => note.kind === 'made');
@@ -1122,8 +1124,6 @@ export class DmReplyService extends BaseBehavior {
         // A note sent to the Universe team with no words around it: the fixed line, so the chat still shows what was sent and Take it back under it
         const reports = bricks.filter((note): note is ReportSentNote => note.kind === 'report');
         if (!replyText.trim() && reports.length > 0) replyText = reportSentText(reports);
-        // A request to another Brick with no words around it: the fixed line, so the chat shows the job card and not a failure
-        if (!replyText.trim() && work) replyText = workSentText(text);
         // A send nobody could confirm, with no words around it: the warning is the words (so it is not shown twice under them)
         if (!replyText.trim() && bricks.some((note) => note.kind === 'report_unconfirmed')) {
             replyText = REPORT_UNCONFIRMED_TEXT;
@@ -1157,7 +1157,7 @@ export class DmReplyService extends BaseBehavior {
             const where = {
                 call: { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm' as const, ref: hooks.roomId } },
                 personRef: person.uuid,
-                maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
+                maxTextChars: this.aiService?.botLimitsFor(botId, playerId).fileTextChars ?? 0,
             };
             const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
             void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
@@ -1188,10 +1188,10 @@ export class DmReplyService extends BaseBehavior {
             ...(replyText.trim() ? {} : silent),
             ...(roomLink ? { roomLink } : {}),
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
-            ...(work ? { work } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
+            ...(computerTime && replyText.trim() ? { computerTime: { ...computerTime, title: hideSecrets(computerTime.title) } } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),
             ...(releaseOffer ? { releaseOffer } : {}),
@@ -1201,57 +1201,6 @@ export class DmReplyService extends BaseBehavior {
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
         };
-    }
-
-    /** Whether a Forget reaches this person's memory with this Brick from now until `done` is called. */
-    watchForgets(botId: string, userId: string): { happened: () => boolean; done: () => void } {
-        const memory = this.conversationMemory as unknown as { watchForgets?: (b: string, u: string) => { happened: () => boolean; done: () => void } };
-        return memory?.watchForgets?.(botId, userId) ?? { happened: () => false, done: () => undefined };
-    }
-
-    /**
-     * What a Brick said by itself about a request it passed to another Brick (game #2277): kept like any answer of this chat, once for
-     * each request, and not at all when the person was forgotten while it was on its way. It waits its turn behind a reply being written,
-     * which reads the last line to know what the person just answered. Saved before this returns, so the request's receipt can follow.
-     */
-    async keepSaid(botId: string, matrixUserId: string, userId: string, words: string, line: { work: string; unless: () => boolean }): Promise<void> {
-        const key = `${botId}|${matrixUserId}`;
-        // What is typed from now on answers this too, so it is never batched into an answer that was in line before it
-        this.waiting.delete(key);
-        const written = (this.queues.get(key) ?? Promise.resolve()).catch(() => undefined).then(() => this.writeSaid(botId, matrixUserId, userId, words, line));
-        this.queues.set(key, written);
-        void written.finally(() => {
-            if (this.queues.get(key) === written) this.queues.delete(key);
-        }).catch(() => undefined);
-        const playerId = await written;
-        if (playerId === null) return;
-        const memory = this.conversationMemory as unknown as { saveNow?: (b: string, p: number) => Promise<boolean> };
-        if ((await memory.saveNow?.(botId, playerId)) === false) throw new Error('The outcome could not be saved to memory');
-    }
-
-    /** The player whose memory holds the outcome now (also when it already did), or null when none must. */
-    private async writeSaid(botId: string, matrixUserId: string, userId: string, words: string, line: { work: string; unless: () => boolean }): Promise<number | null> {
-        const memory = this.conversationMemory;
-        if (!memory) return null;
-        const playerId = this.playerIdFor(matrixUserId);
-        await this.ensureMemoriesLoaded(botId);
-        const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
-        withUuid.setUserUuid?.(botId, playerId, userId, true);
-        // Asked after the last wait: nothing below gives a Forget a turn
-        if (line.unless()) return null;
-        const before = memory.getMemory(botId, playerId)?.relationship;
-        if (before?.keptWork?.includes(line.work)) return playerId;
-        const lastMet = before?.lastMet;
-        memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
-        const relationship = memory.getMemory(botId, playerId)?.relationship;
-        if (relationship) {
-            // Nobody met: a result that arrives by itself must not make a quiet chat look recent
-            if (lastMet !== undefined) relationship.lastMet = lastMet;
-            relationship.keptWork = [...(relationship.keptWork ?? []), line.work].slice(-KEPT_WORK_MAX);
-        }
-        // A first message creates the memory after the uuid was set, so it is named again
-        if (memory.getMemory(botId, playerId)?.userUuid !== userId) withUuid.setUserUuid?.(botId, playerId, userId, true);
-        return playerId;
     }
 
     /** Why the reply that just failed did, when it ran on the person's own key; nothing otherwise (read once). */
@@ -1265,23 +1214,19 @@ export class DmReplyService extends BaseBehavior {
      * second time if the first try is lost. Without it Orbit withdraws them after 15 minutes; the chat reading a note proves it as well.
      */
     /**
-     * A reply that failed after something was already done: how much it says was saved (the card with Undo), or a request was
-     * passed to another Brick (its job card). The person is told that, never "couldn't answer" over what they cannot see.
-     * Nothing when neither happened.
+     * A reply that failed after how much it says was already saved: the person is told it was saved, and gets the card with
+     * Undo, never "couldn't answer" over a change they cannot see. Nothing when no change was made.
      */
-    private savedAnyway(memory: NonNullable<DmReplyService['conversationMemory']>, botId: string, playerId: number, asked: string): DmReply | undefined {
+    private savedAnyway(memory: NonNullable<DmReplyService['conversationMemory']>, botId: string, playerId: number): DmReply | undefined {
         const held = memory.getMemory(botId, playerId);
         const bricks = held?.pendingBricks?.filter((note) => note.kind === 'answers') ?? [];
-        const work = held?.pendingWork;
-        if (!held || (bricks.length === 0 && !work)) return undefined;
+        if (!held || bricks.length === 0) return undefined;
         // Only these go with this reply: a report note or a receipt is left as it was
         held.pendingBricks = held.pendingBricks?.filter((note) => note.kind !== 'answers');
-        delete held.pendingWork;
-        const words = [bricks.length > 0 ? ANSWERS_SAVED_UNFINISHED_TEXT : '', work ? workSentText(asked) : ''].filter(Boolean).join('\n\n');
         const keep = (eventId?: string) => {
-            if (eventId) memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
+            if (eventId) memory.addMessage(botId, playerId, ANSWERS_SAVED_UNFINISHED_TEXT, 'bot', DM_SPACE_NAME);
         };
-        return { text: words, media: [], ...(bricks.length > 0 ? { bricks } : {}), ...(work ? { work } : {}), keep };
+        return { text: ANSWERS_SAVED_UNFINISHED_TEXT, media: [], bricks, keep };
     }
 
     private reportReceipts(bricks: BrickNote[], botId: string): (() => Promise<void>) | undefined {

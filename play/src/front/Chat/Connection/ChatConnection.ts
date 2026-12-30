@@ -4,12 +4,11 @@ import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
-import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
+import type { AppOffer, BrickOffer, ComputerTimeOut, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
-import type { EmojiOrigin } from "../../../common/CustomEmoji";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
@@ -22,7 +21,6 @@ import type { RoomConnection } from "../../Connection/RoomConnection";
 import type { PictureStore } from "../../Stores/PictureStore";
 import type { HeldRole } from "../Roles/WorldRoles";
 import type { ChatPusher } from "../../Notification/Push/PushChat";
-import type { MessageEmoticon } from "./Matrix/MatrixEmoticons";
 
 export type memberTypingInformation = { id: string; name: string | null; pictureStore: PictureStore };
 /**
@@ -267,6 +265,8 @@ export interface ChatMessage {
     wordsOutsideCards?: string;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
+    /** What the person said to the Brick on a linked device: drawn as theirs, "From your device", and theirs to delete. */
+    fromDevice?: boolean;
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */
@@ -304,6 +304,8 @@ export interface ChatMessage {
      * card above the message box with one button, "Start a new job". Nothing was started.
      */
     newJobOffer?: { title: string; ask?: true; running?: string };
+    /** Set on a Brick's message when this month's computer time is used up: while it is the newest message it is a card above the message box. */
+    computerTime?: ComputerTimeOut;
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;
@@ -346,12 +348,7 @@ export interface SharedFileInfo {
 
 export interface ChatMessageReaction {
     key: string;
-    /** `emoji`: which one of a universe's own emojis this person reacted with, when the key names one. */
-    users: MapStore<string, ChatUser & { emoji?: EmojiOrigin }>;
-    /** Nearby: a name in the key means the emoji of the universe the person is in. */
-    universeEmoji?: boolean;
-    /** Holds a copy of a picture that came with a reaction, while it is shown. */
-    holdPicture?: (mxc: string) => { url: Promise<string | undefined>; release: () => void };
+    users: MapStore<string, ChatUser>;
     react: () => void;
     reacted: Readable<boolean>;
 }
@@ -367,10 +364,6 @@ export type ChatMessageType =
     | "video"
     | "gallery";
 export type ChatMessageContent = {
-    /** ":name:" in the words is the universe's emoji of that name (nearby chat, where all are in one universe). */
-    universeEmoji?: boolean;
-    /** The custom emojis a Matrix message carries, by name. */
-    emoticons?: Record<string, MessageEmoticon>;
     /**
      * The body can contain HTML. It will be run against DOMPurify before being outputted to the user.
      */
@@ -395,13 +388,7 @@ export type ChatMessageContent = {
      * Set on a message its sender forwarded from another chat: drawn with a "Forwarded" label, the forwarded words in a
      * darker block and the sender's own note under it. For such a message `body` holds no words (the note is here).
      */
-    forwarded?: {
-        note: string;
-        words: string;
-        /** `url`: the picture from the copy the forward carries, once fetched. */
-        wordsEmojis?: Record<string, EmojiOrigin & { url?: string }>;
-        noteEmojis?: Record<string, EmojiOrigin & { url?: string }>;
-    };
+    forwarded?: { note: string; words: string };
     /**
      * The plain words of a text that is shown from its HTML form (a reply, whose `body` is the HTML): what Forward sends on, so
      * the plain copy another app shows holds no tags.

@@ -16,12 +16,16 @@ export interface BotReplyLimit {
     /** When the bot answers them again (ISO time) */
     resetsAt: string;
     who: ReplyLimitAsker;
+    /** Someone in a Brick a team shares, out of their own allowance: no key of the holder's is lent for them. */
+    team?: boolean;
+    /** They have a Brick that answers them on an AI key of their own, so the card says those still answer. */
+    ownKey?: boolean;
     botId: string;
     botName: string;
 }
 
 /** Which card a reached limit shows. */
-export type ReplyLimitCardKind = "member" | "maker" | "guest" | "bot";
+export type ReplyLimitCardKind = "member" | "team" | "maker" | "guest" | "bot";
 
 const KINDS: ReplyLimitKind[] = ["universe-ai", "guest", "guests", "bot"];
 const ASKERS: ReplyLimitAsker[] = ["guest", "member", "maker"];
@@ -30,13 +34,15 @@ const NAME_MAX = 120;
 /** A reply limit as the bot sends it, or undefined when any part of it is missing or not one we know. */
 export function parseBotReplyLimit(value: unknown, botId: string, botName: string): BotReplyLimit | undefined {
     if (!value || typeof value !== "object" || !botId) return undefined;
-    const { limit, resetsAt, who } = value as Partial<Record<keyof BotReplyLimit, unknown>>;
+    const { limit, resetsAt, who, team, ownKey } = value as Partial<Record<keyof BotReplyLimit, unknown>>;
     if (!KINDS.includes(limit as ReplyLimitKind) || !ASKERS.includes(who as ReplyLimitAsker)) return undefined;
     if (typeof resetsAt !== "string" || Number.isNaN(Date.parse(resetsAt))) return undefined;
     return {
         limit: limit as ReplyLimitKind,
         resetsAt,
         who: who as ReplyLimitAsker,
+        ...(team === true ? { team: true } : {}),
+        ...(ownKey === true ? { ownKey: true } : {}),
         botId,
         botName: botName.trim().slice(0, NAME_MAX),
     };
@@ -55,12 +61,14 @@ export function readBotReplyLimit(
 
 /**
  * The card for a reached limit. The bot's own limit has no way out but waiting. Otherwise a guest can sign in, the bot's
- * maker can run it on their AI key, and anyone else can ask the maker to.
+ * maker can run it on their AI key, and anyone else can ask the maker to. In a Brick a team shares, a teammate who is out
+ * of their own allowance asks for more instead.
  */
-export function replyLimitCardKind(limit: Pick<BotReplyLimit, "limit" | "who">): ReplyLimitCardKind {
+export function replyLimitCardKind(limit: Pick<BotReplyLimit, "limit" | "who" | "team">): ReplyLimitCardKind {
     if (limit.limit === "bot") return "bot";
     if (limit.who === "guest" || limit.limit === "guest" || limit.limit === "guests") return "guest";
-    return limit.who === "maker" ? "maker" : "member";
+    if (limit.who === "maker") return "maker";
+    return limit.team ? "team" : "member";
 }
 
 /** When the bot answers again, in the viewer's own clock: the time today, with the day when it is not today. */

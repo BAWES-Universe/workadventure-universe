@@ -16,12 +16,10 @@ import { installEmailRedaction } from "./redactEmails";
 import { randomUUID } from 'crypto';
 import { BotManager } from './BotManager';
 import { BotAPI } from './BotAPI';
-import { deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
-import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
@@ -51,6 +49,8 @@ import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
 import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
+import { isBuiltInTeamAction, teamEntry, teamVerdict } from '../mcp/TeamCard';
+import { runTeamChange } from '../ai/TeamTools';
 import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
@@ -65,6 +65,9 @@ import { FileReadingWatch } from '../services/filereading/FileReadingWatch';
 import { ParserPool } from '../services/filereading/ParserPool';
 import { VoiceLoadWatch, readWorkerLoad, voiceLoadSettings, workerStatsUrl } from '../voice/VoiceLoad';
 import { voiceWorkerSettings } from '../voice/settings';
+import type { DeviceTurns } from '../devices/DeviceTurns';
+import { buildDeviceTurns } from '../devices/DeviceTurnsWiring';
+import { createDeviceTurnRoutes } from '../devices/deviceRoutes';
 import { sharedNoteHearing, type NoteHearingService } from '../voice/NoteHearingWiring';
 import { captureServerEvent } from '../ai/PostHogClient';
 
@@ -202,10 +205,10 @@ const approvals = new ToolApprovals({
     cards: cardSurface,
     nearby: nearbyAsks,
     questions,
-    // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
+    // The two cards of a chat file going to the Brick's computer, and the card of a change to a shared Brick, are asked and run here, never through a tool server: the gate always says "ask" for them
+    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : isBuiltInTeamAction(call.toolName, call.serverId) ? teamVerdict() : aiService.gate.decide(call)) },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : isBuiltInTeamAction(toolName, serverId) ? teamEntry(botId) : aiService.findToolEntry(botId, toolName, serverId)),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
             // The tap on "Start on the computer": the job starts from the arguments the card was saved with
             if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
@@ -218,6 +221,8 @@ const approvals = new ToolApprovals({
                     return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
                 });
             }
+            // The tap on a change to a shared Brick: Orbit does it, and checks the person who tapped on every step
+            if (isBuiltInTeamAction(toolName, entry.serverId)) return runTeamChange(adminApiService, botId, playerUuid, args);
             const config = botManager.getBot(botId)?.getFullConfig() ?? (await dmReplies?.getBotConfig(botId).catch(() => null));
             return aiService.runApprovedTool(botId, entry, toolName, args, playerUuid, config?.toolTimeoutSeconds, use);
         },
@@ -255,14 +260,12 @@ let computerSweepInterval: NodeJS.Timeout | undefined;
 let computerRunner: ComputerRunner | undefined;
 /** Clears the chat rooms of Bricks Orbit purged for good (register R29). */
 let chatPurges: ChatPurgeSweeper | undefined;
+let deviceTurns: DeviceTurns | undefined;
 /** Ends the retries of listening for Brick changes from other bot servers, at shutdown. */
 let stopBrickListening: (() => void) | undefined;
 /** How often Orbit is asked for the goals and tasks that fell due (#2002). Nothing depends on exactly when: Orbit is the scheduler. */
 const BRICK_DUE_EVERY_MS = 60 * 1000;
 let brickRunner: BrickRunner | undefined;
-// A request one Brick passed to another has someone waiting on it (game #2277): picked up, checked for Stop and answered within seconds
-const BRICK_WORK_EVERY_MS = 10 * 1000;
-let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
@@ -336,6 +339,7 @@ async function setupMatrix(): Promise<void> {
         approvals,
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
+        noteSaid: (botId, userUuid, at) => adminApiService.instructionsTold(botId, userUuid, at),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
         appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
         undoAnswers: (botId, userUuid, from, to, change) => adminApiService.undoAnswerLength(botId, userUuid, from, to, change),
@@ -363,18 +367,17 @@ async function setupMatrix(): Promise<void> {
     // instead of being lost behind a marker (GPT's sixth answer, finding 9)
     matrixRouter = createMatrixAppServiceRouter(matrixConfig, matrixBridge, { inbox: createEventInbox(() => botRegistry.evidenceClient(), { expected: () => botRegistry.sharedStoreExpected() }) });
     preRouters.push(matrixRouter);
-    const saidReportNotices = saidNotices(() => botRegistry.evidenceClient());
-    // Every half minute: the events whose server went away are taken up here, oldest first
-    matrixRecoverInterval = setInterval(() => {
-        void matrixRouter?.recover();
-        void deliverReports(
-            (body) => adminApiService.reportWork(body),
-            async (botId, address, text, key) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key)),
-            undefined,
-            undefined,
-            saidReportNotices
+    // What is said on a linked device (the device gateway hands it over with a one-time ticket): heard and answered like a
+    // direct message. Where notes can't be heard there is nothing to hand it to, and the device is told it failed
+    if (noteHearing) {
+        preRouters.push(
+            createDeviceTurnRoutes(
+                (deviceTurns = buildDeviceTurns({ admin: adminApiService, ai: aiService, notes: noteHearing.spoken, replies: dmReplyService, chat: matrixBridge }))
+            )
         );
-    }, RECOVER_EVERY_MS);
+    }
+    // Every half minute: the events whose server went away are taken up here, oldest first
+    matrixRecoverInterval = setInterval(() => void matrixRouter?.recover(), RECOVER_EVERY_MS);
     matrixRecoverInterval.unref?.();
     // The game shows a bot's state in its chat header and the People list. Same cached lookup the replies use.
     const bridge = matrixBridge;
@@ -443,6 +446,11 @@ async function setupMatrix(): Promise<void> {
                 return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
             },
             readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId), brickId),
+            // Only for a goal or task its owner said may use their computer
+            computer: {
+                start: (run, ask) => adminApiService.startCheckComputerJob(run.brickId, run.userId, { ...ask, runId: run.runId }),
+                look: (run, jobId) => adminApiService.lookCheckComputerJob(run.brickId, jobId, run.runId),
+            },
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
             apps: new TaskApps({
                 discover: (brickId) => aiService.appToolsOf(brickId),
@@ -457,11 +465,6 @@ async function setupMatrix(): Promise<void> {
         })
     );
     brickRunner.start(BRICK_DUE_EVERY_MS);
-    // One Brick asking another of its owner's (game #2277): the tools are offered in a chat only once the worker that runs them is up
-    const work = createBrickWorkService(ADMIN_API_URL, aiService, dmReplyService, bridge, approvals);
-    brickWork = work.runner;
-    brickWork.start(BRICK_WORK_EVERY_MS);
-    aiService.setWorkClient(work.client);
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.
     computerReports = new ComputerReports(
         { reports: () => adminApiService.computerReports(), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
@@ -511,7 +514,6 @@ async function shutdown(signal: string) {
         // No more tries at hearing Brick changes, even when the game loop never started
         stopBrickListening?.();
         brickRunner?.stop();
-        brickWork?.stop();
         computerReports?.stop();
         
         // Stop movement analysis
@@ -521,7 +523,7 @@ async function shutdown(signal: string) {
         fileReadingWatch?.stop();
         
         // Then what takes time: direct messages, the API server, the Bricks and their memory
-        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, api: botAPI, bots: botManager });
+        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, devices: deviceTurns, api: botAPI, bots: botManager });
         
         process.exit(0);
     } catch (error) {

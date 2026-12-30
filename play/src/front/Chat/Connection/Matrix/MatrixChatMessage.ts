@@ -25,12 +25,15 @@ import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubA
 import { CARD_PICK_KEY } from "../../Bots/ReplyCards/replyCardsContext";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
+import { FROM_DEVICE_KEY, readFromDevice } from "../../Bots/FromDevice";
 import {
     readAppOffer,
     readBrickIdeas,
     readBrickMade,
     readBrickOffer,
     readNewJobOffer,
+    readComputerTimeOut,
+    type ComputerTimeOut,
     readGuestChat,
     type AppOffer,
     type BrickOffer,
@@ -55,17 +58,8 @@ import type {
 } from "../ChatConnection";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
-import { sharedEmoji } from "../../../../common/CustomEmoji";
-import {
-    emoticonContent,
-    emoticonsAsNames,
-    reactionEmojiContent,
-    readEmoticons,
-    universeEmojisIn,
-} from "./MatrixEmoticons";
-import type { MessageEmoticon } from "./MatrixEmoticons";
 import { chatUserFactory } from "./MatrixChatUser";
-import { MatrixChatMessageReaction, reactionEmojiOf } from "./MatrixChatMessageReaction";
+import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
 import { holdMatrixMedia } from "./MatrixMedia";
@@ -78,8 +72,6 @@ interface MyReaction {
     eventId: string | undefined;
     clicks: number;
     sync: Promise<void> | undefined;
-    /** The last click was on the chip: it adds the emoji that chip shows, not one of the same name from here. */
-    fromChip: boolean;
 }
 
 /** Clicks closer together than this count as one burst: only where the burst ends is sent. */
@@ -181,7 +173,6 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
                 !loading && ready.length === 0 && items.every((item) => item.content.mediaGone) ? true : undefined,
             // The send was a forward: its label and note are drawn over the gallery as over any forwarded message.
             forwarded: first.forwarded,
-            emoticons: first.emoticons,
         };
     }
     // A file that could not be fetched, beside files that could: it stays in the gallery as a line that says so
@@ -200,7 +191,6 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
         itemTypes: ready.map((item) => galleryItemType(item.type)),
         unavailable: unavailable.length > 0 ? unavailable : undefined,
         forwarded: first.forwarded,
-        emoticons: first.emoticons,
     };
 }
 
@@ -258,6 +248,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** Set for a message that carries the cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards: string | undefined;
     answeredNearby: boolean;
+    readonly fromDevice: boolean;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
@@ -273,6 +264,8 @@ export class MatrixChatMessage implements ChatMessage {
     appOffer: AppOffer | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
     newJobOffer: { title: string; ask?: true; running?: string } | undefined;
+    /** This month's computer time is used up: the card offers to ask for more, or to wait and be reminded. */
+    computerTime: ComputerTimeOut | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
@@ -328,6 +321,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickOffer = cards.brickOffer;
         this.appOffer = cards.appOffer;
         this.newJobOffer = cards.newJobOffer;
+        this.computerTime = cards.computerTime;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
@@ -337,6 +331,9 @@ export class MatrixChatMessage implements ChatMessage {
         this.date = event.getDate();
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
+        this.fromDevice = this.isDirect && this.holdsDeviceWords();
+        // A reply would quote the person's own words under the Brick's name
+        if (this.fromDevice) this.canReply.set(false);
         this.content = this.initMessageContent();
         this.isQuotedMessage = isQuotedMessage;
         this.isDeleted = writable(this.getIsDeleted());
@@ -365,14 +362,31 @@ export class MatrixChatMessage implements ChatMessage {
                 ?.hasSufficientPowerLevelFor("redact", myPowerLevel) ?? false;
 
         // In a group, a moderator can delete others' messages. In a DM, whoever started it is admin in Matrix
-        // (older DMs), and that must not let them delete what the other person sent.
+        // (older DMs), and that must not let them delete what the other person sent. What the person said on their
+        // device was sent by the Brick, and is theirs to delete.
         this.canDelete = writable(
-            this.isMyMessage || (!this.isDirect && hasSufficientPowerLevel && myPowerLevel > senderPowerLevel)
+            this.isMyMessage ||
+                (this.fromDevice && hasSufficientPowerLevel) ||
+                (!this.isDirect && hasSufficientPowerLevel && myPowerLevel > senderPowerLevel)
         );
 
         event.on(MatrixEventEvent.Decrypted, this.onDecrypted);
 
         this.initReactions();
+    }
+
+    private holdsDeviceWords(): boolean {
+        const sender = this.event.getSender();
+        if (readFromDevice(sender, this.event.getOriginalContent())) return true;
+        // Deleted, its content is gone, mark and all: only the reason this app gave when deleting it still says so.
+        // Who deleted it does not: another chat app may let a person delete any message of a bot's
+        const deletion = this.event.getUnsigned().redacted_because;
+        return (
+            this.event.isRedacted() &&
+            botIdFromChatId(sender) !== undefined &&
+            deletion?.sender === this.room.client.getUserId() &&
+            deletion?.content?.reason === FROM_DEVICE_KEY
+        );
     }
 
     /** When it was sent or arrived, on this device's clock. */
@@ -395,11 +409,9 @@ export class MatrixChatMessage implements ChatMessage {
         return writable(this.getMessageContent(), (set, update) => {
             this.isShown = true;
             this.loadMediaUrl();
-            this.loadEmoticons(update);
             return () => {
                 this.isShown = false;
                 this.releaseMedia();
-                this.releaseEmoticons();
                 // Its URL may be released from now on: shown again, the message waits for a fresh one.
                 update((content) =>
                     content.url === undefined && !content.mediaFailed
@@ -680,6 +692,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
             newJobOffer: readNewJobOffer(sender, content),
+            computerTime: readComputerTimeOut(sender, content),
             guestChat: readGuestChat(sender, content),
         };
     }
@@ -704,8 +717,6 @@ export class MatrixChatMessage implements ChatMessage {
         Object.assign(this, cards);
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
-        // Which emojis the message carries is only known now
-        if (this.isShown) this.loadEmoticons((change) => this.content.update(change));
         if (changed) this.onCardsChanged?.();
         if (this.groupTag === undefined && this.groupMembers === undefined) {
             this.groupTag = readMediaGroup(this.event.getOriginalContent());
@@ -734,6 +745,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickOffer: this.brickOffer,
             appOffer: this.appOffer,
             newJobOffer: this.newJobOffer,
+            computerTime: this.computerTime,
             guestChat: this.guestChat,
         };
     }
@@ -770,85 +782,13 @@ export class MatrixChatMessage implements ChatMessage {
             });
     }
 
-    private emoticonHolds: MatrixMediaHold[] = [];
-    /** The custom emojis of the words shown now. */
-    private emoticons: Record<string, MessageEmoticon> | undefined;
-
-    /** The forward shown now, whose words and note may carry pictures of their own. */
-    private shownForward: ChatMessageContent["forwarded"];
-
-    /** Fetches the pictures of the custom emojis the message carries, while it is shown. */
-    private loadEmoticons(update: (change: (content: ChatMessageContent) => ChatMessageContent) => void) {
-        this.releaseEmoticons();
-        this.loadForwardEmojis("wordsEmojis", update);
-        this.loadForwardEmojis("noteEmojis", update);
-        for (const [name, emoticon] of Object.entries(this.emoticons ?? {})) {
-            const hold = holdMatrixMedia(this.room.client, emoticon.mxc, "image/webp");
-            this.emoticonHolds.push(hold);
-            hold.url
-                .then((url) => {
-                    if (!url || !this.emoticonHolds.includes(hold)) return;
-                    update((content) => {
-                        const known = content.emoticons?.[name];
-                        return known
-                            ? { ...content, emoticons: { ...content.emoticons, [name]: { ...known, url } } }
-                            : content;
-                    });
-                })
-                .catch((error) => console.warn(error));
-        }
-    }
-
-    private loadForwardEmojis(
-        part: "wordsEmojis" | "noteEmojis",
-        update: (change: (content: ChatMessageContent) => ChatMessageContent) => void
-    ) {
-        for (const [name, origin] of Object.entries(this.shownForward?.[part] ?? {})) {
-            if (!origin.mxc) continue;
-            const hold = holdMatrixMedia(this.room.client, origin.mxc, "image/webp");
-            this.emoticonHolds.push(hold);
-            hold.url
-                .then((url) => {
-                    if (!url || !this.emoticonHolds.includes(hold)) return;
-                    update((content) => {
-                        const known = content.forwarded?.[part]?.[name];
-                        return content.forwarded && known
-                            ? {
-                                  ...content,
-                                  forwarded: {
-                                      ...content.forwarded,
-                                      [part]: { ...content.forwarded[part], [name]: { ...known, url } },
-                                  },
-                              }
-                            : content;
-                    });
-                })
-                .catch((error) => console.warn(error));
-        }
-    }
-
-    private releaseEmoticons() {
-        const holds = this.emoticonHolds;
-        this.emoticonHolds = [];
-        holds.forEach((hold) => hold.release());
-    }
-
-    /** From the newest words: an edit's own emojis, never the ones of the words it replaced. */
-    private readOwnEmoticons() {
-        if (this.event.isDecryptionFailure() || this.event.isRedacted()) return undefined;
-        return readEmoticons(this.newestEdit().content ?? this.event.getOriginalContent());
-    }
-
     private releaseMedia() {
         this.mediaHold?.release();
         this.mediaHold = undefined;
     }
 
     private getMessageContent(): ChatMessageContent {
-        const read = this.readMessageContent();
-        this.emoticons = this.readOwnEmoticons();
-        this.shownForward = undefined;
-        const content = this.emoticons ? { ...read, emoticons: this.emoticons } : read;
+        const content = this.readMessageContent();
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
         const original = this.event.getOriginalContent();
@@ -870,7 +810,6 @@ export class MatrixChatMessage implements ChatMessage {
         }
         // The forwarded words and the sender's note are drawn from `forwarded`: the body holds none (a file keeps its name,
         // so no caption shows under it as well)
-        this.shownForward = forwarded;
         return { ...content, body: this.type === "text" ? "" : content.filename ?? "", forwarded };
     }
 
@@ -888,6 +827,7 @@ export class MatrixChatMessage implements ChatMessage {
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||
+            this.computerTime ||
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||
@@ -933,7 +873,7 @@ export class MatrixChatMessage implements ChatMessage {
                 // A picture's text is plain: the reply fallback comes off its body, and its HTML form is not shown.
                 body:
                     this.type === "text"
-                        ? emoticonsAsNames(content.formatted_body.replace(/^(<mx-reply>).*(<\/mx-reply>)/, ""))
+                        ? content.formatted_body.replace(/^(<mx-reply>).*(<\/mx-reply>)/, "")
                         : this.withoutQuote(content.body) ?? "",
                 // What Forward sends on: the words without the quoted lines and without HTML
                 plainBody: this.type === "text" ? this.withoutQuote(content.body) : undefined,
@@ -1021,12 +961,12 @@ export class MatrixChatMessage implements ChatMessage {
                 // Everyone who reacted with this emoji, not only the last one: else my own reaction can look missing.
                 const reaction = this.reactions.get(reactionKey);
                 if (reaction) {
-                    reaction.addUser(event.getSender(), event.getId(), reactionEmojiOf(event));
+                    reaction.addUser(event.getSender(), event.getId());
                     return;
                 }
                 this.reactions.set(
                     reactionKey,
-                    new MatrixChatMessageReaction(this.room, event, () => this.toggleReaction(reactionKey, true))
+                    new MatrixChatMessageReaction(this.room, event, () => this.toggleReaction(reactionKey))
                 );
             });
         });
@@ -1142,7 +1082,10 @@ export class MatrixChatMessage implements ChatMessage {
         await Promise.all(
             ids.map(async (id) => {
                 try {
-                    await this.room.client.redactEvent(this.room.roomId, id);
+                    // Said on a device: the deletion keeps that, for the line left in its place
+                    await (this.fromDevice
+                        ? this.room.client.redactEvent(this.room.roomId, id, undefined, { reason: FROM_DEVICE_KEY })
+                        : this.room.client.redactEvent(this.room.roomId, id));
                     done++;
                     setDeleteState(this.id, { kind: "deleting", done, total });
                 } catch (error) {
@@ -1193,12 +1136,10 @@ export class MatrixChatMessage implements ChatMessage {
 
     async edit(newContent: string): Promise<void> {
         try {
-            const emojis = universeEmojisIn(newContent);
-            const extra = emojis.length > 0 ? await emoticonContent(this.room.client, newContent, emojis) : undefined;
             await this.room.client.sendEvent(this.room.roomId, EventType.RoomMessage, {
                 msgtype: MsgType.Text,
                 "m.relates_to": { rel_type: RelationType.Replace, event_id: this.id },
-                "m.new_content": { msgtype: MsgType.Text, body: newContent, ...extra },
+                "m.new_content": { msgtype: MsgType.Text, body: newContent },
                 body: newContent,
             });
         } catch (error) {
@@ -1298,10 +1239,7 @@ export class MatrixChatMessage implements ChatMessage {
         if (ask) this.ask.set(ask);
     }
 
-    /** `edit` is the content of a live edit, which may carry custom emojis of its own. */
-    public modifyContent(newContent: string, edit?: Record<string, unknown>) {
-        this.emoticons = edit ? readEmoticons(edit) : undefined;
-        this.shownForward = undefined;
+    public modifyContent(newContent: string) {
         this.content.set({
             body: newContent,
             // A live edit of a reply: Forward sends on its own words, as it does after a reload
@@ -1310,9 +1248,7 @@ export class MatrixChatMessage implements ChatMessage {
             urls: undefined,
             filename: undefined,
             fileNames: undefined,
-            ...(this.emoticons ? { emoticons: this.emoticons } : {}),
         });
-        if (this.isShown) this.loadEmoticons((change) => this.content.update(change));
         this.isModified.set(true);
     }
 
@@ -1320,17 +1256,9 @@ export class MatrixChatMessage implements ChatMessage {
      * The words of a file message are edited: its file stays as it is (an edit of a gallery's file must not make it, and with it every
      * other file of the gallery, load again).
      */
-    public modifyWords(newContent: string, edit?: Record<string, unknown>) {
-        this.emoticons = edit ? readEmoticons(edit) : undefined;
+    public modifyWords(newContent: string) {
         // A forwarded label is not kept: the edited event has none, as when the chat is opened again
-        this.shownForward = undefined;
-        this.content.update((content) => ({
-            ...content,
-            body: newContent,
-            forwarded: undefined,
-            emoticons: this.emoticons,
-        }));
-        if (this.isShown) this.loadEmoticons((change) => this.content.update(change));
+        this.content.update((content) => ({ ...content, body: newContent, forwarded: undefined }));
         this.isModified.set(true);
     }
 
@@ -1359,22 +1287,15 @@ export class MatrixChatMessage implements ChatMessage {
      * last click asked for, so quick clicks end where the last one says and nothing is sent twice: the server refuses
      * a second identical reaction, and a refused event holds back everything sent after it in the room.
      */
-    toggleReaction(key: string, fromChip = false): Promise<void> {
+    toggleReaction(key: string): Promise<void> {
         const current = this.myReactions.get(key);
         if (current?.sync) {
-            current.fromChip = fromChip;
             current.want = !current.want;
             current.clicks++;
             return current.sync;
         }
         const eventId = this.myReactionEventId(key, current?.eventId);
-        const mine: MyReaction = {
-            want: eventId === undefined,
-            eventId,
-            clicks: 0,
-            sync: undefined,
-            fromChip,
-        };
+        const mine: MyReaction = { want: eventId === undefined, eventId, clicks: 0, sync: undefined };
         this.myReactions.set(key, mine);
         mine.sync = this.syncMyReaction(key, mine).finally(() => (mine.sync = undefined));
         return mine.sync;
@@ -1401,17 +1322,9 @@ export class MatrixChatMessage implements ChatMessage {
             for (;;) {
                 if (mine.want !== (mine.eventId !== undefined)) {
                     if (mine.eventId === undefined) {
-                        const chip = mine.fromChip ? this.reactions.get(key) : undefined;
-                        const meant = chip
-                            ? sharedEmoji(Array.from(get(chip.users).values(), (user) => user.emoji))
-                            : undefined;
-                        const extra = reactionEmojiContent(this.room.client, key, meant);
-                        // eslint-disable-next-line no-await-in-loop
-                        const emoji = extra instanceof Promise ? await extra : extra;
                         // eslint-disable-next-line no-await-in-loop
                         const { event_id } = await this.room.client.sendEvent(this.room.roomId, EventType.Reaction, {
                             "m.relates_to": { key, rel_type: RelationType.Annotation, event_id: this.id },
-                            ...emoji,
                         });
                         // eslint-disable-next-line require-atomic-updates
                         mine.eventId = event_id;

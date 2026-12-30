@@ -1,7 +1,6 @@
 <script lang="ts">
     import type { ChatMessage } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
-    import EmojiText from "../../../../Components/EmojiPicker/EmojiText.svelte";
     import { summarizeForReply } from "./messageActions";
     import { IconFile, IconX } from "@wa-icons";
 
@@ -40,7 +39,7 @@
     {/if}
     <div class="text">
         <span class="who">{$LL.chat.messageActions.replyingTo({ name })}</span>
-        <span class="what"><bdi><EmojiText words={description} content={$content} /></bdi></span>
+        <span class="what"><bdi>{description}</bdi></span>
     </div>
     <button
         class="close"

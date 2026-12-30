@@ -3,7 +3,6 @@
     import LL, { locale } from "../../../../../i18n/i18n-svelte";
     import type { ChatMessage } from "../../../Connection/ChatConnection";
     import { badgeOfKind, fileKindOf } from "../../../../FileViewer/fileKinds";
-    import EmojiText from "../../../../Components/EmojiPicker/EmojiText.svelte";
     import { sentLabel } from "./SharedItems";
     import { sharedSender } from "./sharedSender";
     import { pinnedText } from "./PinnedSummaryText";
@@ -45,7 +44,7 @@
         <span class="h-9 w-[3px] shrink-0 rounded-full bg-white/40" aria-hidden="true" />
     {/if}
     <span class="flex min-w-0 flex-1 flex-col">
-        <span class="truncate text-sm text-white/90"><EmojiText words={text} content={$content} /></span>
+        <span class="truncate text-sm text-white/90">{text}</span>
         {#if by}
             <span class="truncate text-[11px] font-normal text-white/45">{by}</span>
         {/if}

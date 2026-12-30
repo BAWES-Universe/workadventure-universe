@@ -1,7 +1,6 @@
 <script lang="ts">
     import type { ChatMessage } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
-    import EmojiText from "../../../../Components/EmojiPicker/EmojiText.svelte";
     import { summarizeForReply } from "./messageActions";
     import { IconFile } from "@wa-icons";
 
@@ -57,7 +56,7 @@
     {/if}
     <span class="text">
         <span class="who">{name}</span>
-        <span class="what"><bdi><EmojiText words={description} content={$content} /></bdi></span>
+        <span class="what"><bdi>{description}</bdi></span>
     </span>
 </div>
 

@@ -679,8 +679,6 @@ export class ProximityChatRoom implements ChatRoom {
 
         // Create content message
         const newChatMessageContent = {
-            // All here are in one universe: its emojis are drawn by name
-            universeEmoji: true,
             body: message,
             url: url,
             urls: galleryUrls,
@@ -957,8 +955,6 @@ export class ProximityChatRoom implements ChatRoom {
 
         // Create content message
         const newChatMessageContent = {
-            // All here are in one universe: its emojis are drawn by name
-            universeEmoji: true,
             body: message,
             url: url ?? undefined,
             urls: galleryUrls ?? undefined,
@@ -1761,8 +1757,6 @@ export class ProximityChatRoom implements ChatRoom {
     addExternalMessage(type: "local" | "bubble", message: string, authorName?: string): void {
         // Create content message
         const newChatMessageContent = {
-            // All here are in one universe: its emojis are drawn by name
-            universeEmoji: true,
             body: message,
             url: undefined,
             urls: undefined,
