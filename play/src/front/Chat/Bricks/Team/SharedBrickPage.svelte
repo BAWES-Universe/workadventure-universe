@@ -9,7 +9,8 @@
     import { reloadAfterTeamChange } from "../MyBricksStore";
     import PeoplePage from "./PeoplePage.svelte";
     import { parseSharedSettings, type SharedBrickCard, type SharedSettings } from "./Team";
-    import { IconUsers } from "@wa-icons";
+    import { teamPanel } from "./TeamView";
+    import { IconFileText, IconUsers } from "@wa-icons";
     import "./team.css";
 
     /**
@@ -161,6 +162,14 @@
                     onToggle={() => (people = true)}
                 />
             </div>
+            <PageGroup
+                id="teamNotes"
+                icon={IconFileText}
+                title={t.knows()}
+                brief={t.notesAll()}
+                link
+                onToggle={() => teamPanel.set({ id: brick.id, page: "notes" })}
+            />
             {#if runs}
                 {#if failed}
                     <p class="bkt-note bkt-bad">{t.loadFailed()}</p>

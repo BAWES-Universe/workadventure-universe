@@ -147,6 +147,7 @@
     } from "../../Bricks/ClosedBrickCards";
     import {
         loadMyBricksAfterPending,
+        reloadAfterTeamChange,
         myBricksByChatId,
         myBricksStore,
         myTeamBricksStore,
@@ -158,6 +159,12 @@
     import { someoneElseIn } from "../../Bricks/Team/Team";
     import { openDirectChatRoom } from "../../Utils";
     import BrickChatTabs from "../../Bricks/Team/BrickChatTabs.svelte";
+    import { teamPanel } from "../../Bricks/Team/TeamView";
+    import { teamPosts } from "../../Bricks/Team/TeamPosts";
+    import TeamPostCard from "../../Bricks/Team/TeamPostCard.svelte";
+    import { teamNotes } from "../../Bricks/Team/TeamNotes";
+    import { forThisChat } from "../../Bricks/Team/TeamCard";
+    import TeamNoteCard from "../../Bricks/Team/TeamNoteCard.svelte";
     import TeamChatTitle from "../../Bricks/Team/TeamChatTitle.svelte";
     import { openingTeamChat, openTeamChat, teamChatBricks } from "../../Bricks/Team/TeamChatStore";
     import { openBrickChat } from "../../Bricks/BrickChat";
@@ -713,6 +720,26 @@
             : undefined;
     function showOwnChat() {
         if (teamBrick) openBrickChat(teamBrick.id).catch((error) => console.error(error));
+    }
+    $: teamId = teamBrick?.id ?? sharedChatBrickId;
+    // All the cards share one live view. Their content and revision come from Orbit, never a Matrix claim.
+    $: postingBrick = teamBrick?.id;
+    $: postsForTeam = postingBrick ? teamPosts(postingBrick) : undefined;
+    $: notesForTeam = teamId ? teamNotes(teamId) : undefined;
+    $: currentNotes = notesForTeam ?? readable(undefined);
+    let checkedMembers: number | undefined;
+    $: if (memberCount !== checkedMembers) {
+        if (checkedMembers !== undefined && teamBrick) notesForTeam?.refresh();
+        checkedMembers = memberCount;
+    }
+    $: if ($currentNotes?.removed && teamId) {
+        // A former member can read their own direct history. Close only the shared timeline.
+        if (teamBrick) leaveChat();
+        void reloadAfterTeamChange();
+    }
+    function openTeamNotes(id: string) {
+        teamPanel.set({ id, page: "notes" });
+        openBrickPage(id, { backToChat: true });
     }
     function showTeamChat() {
         if (sharedChatBrickId) openTeamChat(sharedChatBrickId).catch((error) => console.error(error));
@@ -1957,6 +1984,28 @@
                                     botChatId={entry.message.sender?.chatId}
                                     onContinue={() => continuePrivately(entry.message)}
                                 />
+                            {/if}
+                            {#if teamId && notesForTeam && entry.message.teamCard && forThisChat(entry.message.teamCard, teamId, !!teamBrick, myChatID)}
+                                {@const card = entry.message.teamCard}
+                                <div class="mx-3 mb-2">
+                                    {#if card.kind === "note"}
+                                        <TeamNoteCard
+                                            messageId={entry.message.id}
+                                            {card}
+                                            team={!!teamBrick}
+                                            notes={notesForTeam}
+                                        />
+                                    {:else if card.kind === "post" && postsForTeam && $currentNotes?.data}
+                                        <TeamPostCard posts={postsForTeam} postId={card.id} messages={$messages} />
+                                    {:else if card.kind === "open" && $currentNotes?.data}
+                                        <button
+                                            type="button"
+                                            class="bkt-pill"
+                                            on:click={() => openTeamNotes(card.botId)}
+                                            >{$LL.chat.brick.team.knows()}</button
+                                        >
+                                    {/if}
+                                </div>
                             {/if}
                             {#if entry.message.answeredNearby}
                                 <!-- The same answer, once, in the bot's direct messages (#1993) -->

@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { onMount } from "svelte";
+    import { onDestroy, onMount } from "svelte";
     import { openModal } from "svelte-modals";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import PanelHeader from "../../Components/MapEditor/EditMode/PanelHeader.svelte";
@@ -30,6 +30,8 @@
     } from "./MyBricksStore";
     import NewBrickDialog from "./NewBrickDialog.svelte";
     import InviteCard from "./Team/InviteCard.svelte";
+    import { teamPanel } from "./Team/TeamView";
+    import TeamNotesPage from "./Team/TeamNotesPage.svelte";
     import SharedBrickPage from "./Team/SharedBrickPage.svelte";
     import { openTeamChat } from "./Team/TeamChatStore";
     import { refusalCode, type BrickInvite, type SharedBrickCard } from "./Team/Team";
@@ -294,6 +296,17 @@
     }
 
     // Read again each time the page opens: a Brick made or switched on another device shows.
+    $: activeTeamBrick = sharedOf ?? (pageOf && team.ownShared.has(pageOf.id) ? pageOf : undefined);
+    function closePart() {
+        teamPanel.set(undefined);
+    }
+    function noAccess() {
+        closePart();
+        sharedOfId = undefined;
+        pageOfId = undefined;
+        void reloadAfterTeamChange();
+    }
+    onDestroy(closePart);
     onMount(load);
 </script>
 
@@ -306,6 +319,15 @@
         receiptRequest={usageReceiptRequest}
         looks={brickLooks}
     />
+{:else if activeTeamBrick && $teamPanel?.id === activeTeamBrick.id && $teamPanel.page === "notes"}
+    {#key activeTeamBrick.id}
+        <TeamNotesPage
+            brickId={activeTeamBrick.id}
+            name={activeTeamBrick.name}
+            onBack={closePart}
+            onRemoved={noAccess}
+        />
+    {/key}
 {:else if pageOf}
     <BrickPage
         brick={pageOf}

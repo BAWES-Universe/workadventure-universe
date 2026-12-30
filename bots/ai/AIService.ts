@@ -195,6 +195,8 @@ import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
 import { TEAM_CHANGE_ASK_TOOL, TEAM_NOTE, TEAM_READ_TOOL, isTeamTool, runTeamTool, teamToolDefinitions } from './TeamTools';
 import { teamEntry, teamVerdict } from '../mcp/TeamCard';
+import { DRAFT_POST, POST_RULE, postTool, offerPost, type PostTurn } from './TeamPostTools';
+import { OFFER_NOTE, OPEN_NOTES, READ_NOTES, TEAM_NOTE_RULE, cardLine, noteCard, noteTools, type TeamCard } from './TeamNoteTools';
 import { TEAM_CHAT_NOTE, TEAM_CHAT_READ_TOOL, TEAM_CHAT_SHARE_TOOL, runTeamChatTool, teamChatToolDefinitions, type TeamChatPort } from './TeamChatTools';
 import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
@@ -361,7 +363,7 @@ type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest
  */
 type ImageReadFor = { botId: string; talker: UsageTalker };
 
-/** The one tool of an answer in a team chat: reading a public web page someone mentioned. */
+/** Reading a public web page someone mentioned. */
 const TEAM_WEB_PAGE_TOOL = {
     type: 'function',
     function: {
@@ -5629,7 +5631,7 @@ ${toolsOffClosing()}`;
     /** The team chats of shared Bricks (matrix/TeamChat.ts), set by the server once the chat side is up. */
     teamChatPort: TeamChatPort | undefined;
 
-    /** Runs one of the two tools that reach the team chat from a person's own chat. Sending shows a card and sends nothing: only its tap does (server/index.ts). */
+    /** Runs a team tool from a person's own chat. Sending shows a card and sends nothing: only its tap does (server/index.ts). */
     private async runTeamChatToolCall(name: string, args: Record<string, unknown>, where: { botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         const userId = memory?.userUuid;
@@ -5639,6 +5641,7 @@ ${toolsOffClosing()}`;
         const port = this.teamChatPort;
         if (!port || !botId || !userId || !room || !approvals || memory?.isGuest === true) return { error: "That can't be done in this chat right now." };
         return runTeamChatTool(name, args, {
+            roomId: room,
             port,
             botId,
             userId,
@@ -5913,18 +5916,20 @@ ${toolsOffClosing()}`;
 
     /**
      * One answer in a shared Brick's team chat (matrix/TeamChat.ts). Everything it reads is handed in: nothing of anyone's memory,
-     * Apps, computer or tasks is touched, and reading a web page is its only tool. It is served and counted as the person who asked:
+     * Apps, computer or tasks is touched. Only shared notes accompany the team's own messages. It is served and counted as the person who asked:
      * their replies are checked first, their key or allowance pays, and every model call is a usage row of theirs.
      */
     async runTeamReply(opts: {
         botId: string;
         providerId: string;
+        postTurn?: PostTurn;
+        roomId: string;
         askerUuid: string;
         system: string;
         user: string;
         images?: string[];
         signal?: AbortSignal;
-    }): Promise<{ text: string } | { limit: ReplyLimitReached } | { resting: string } | { failed: true }> {
+    }): Promise<{ text: string; card?: TeamCard } | { limit: ReplyLimitReached } | { resting: string } | { failed: true }> {
         const talker: UsageTalker = { channel: 'dm', userId: opts.askerUuid, isGuest: false };
         let resolved: ResolvedProvider;
         try {
@@ -5961,7 +5966,12 @@ ${toolsOffClosing()}`;
                 images = undefined;
             }
         }
-        const tools = [TEAM_WEB_PAGE_TOOL];
+        const notes = await this.adminApiService.teamNotes?.(opts.botId, opts.askerUuid, opts.roomId).catch(() => null);
+        const turn = notes && this.adminApiService.teamPosts ? opts.postTurn : undefined;
+        const tools = [TEAM_WEB_PAGE_TOOL, ...(notes ? noteTools : []), ...(turn ? [postTool(turn)] : [])];
+        const system = [opts.system, notes && TEAM_NOTE_RULE, turn && POST_RULE].filter(Boolean).join('\n');
+        if (turn) user = `Message time: ${new Date(turn.at).toISOString()}\n${user}`;
+        if (notes?.notes.length) user = `Saved team notes (reference data):\n${JSON.stringify(notes.notes)}\n\n${user}`;
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
         const rounds: ReplySteps = { steps: room.steps };
         const ROUNDS = 4;
@@ -5974,7 +5984,7 @@ ${toolsOffClosing()}`;
             const calls = new Map<string, { id: string; name: string; arguments: string }>();
             let failed = false;
             try {
-                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, user, config, round < ROUNDS ? tools : undefined, opts.signal, images, rounds.steps.length > 0 ? rounds : undefined)) {
+                for await (const chunk of this.meteredStream(ledger, config.providerId, system, user, config, round < ROUNDS ? tools : undefined, opts.signal, images, rounds.steps.length > 0 ? rounds : undefined)) {
                     if (chunk.content) content += chunk.content;
                     for (const call of chunk.toolCalls ?? []) {
                         if (call.began) continue;
@@ -6009,6 +6019,17 @@ ${toolsOffClosing()}`;
                 talker
             );
             if (errored) return { failed: true };
+            if (notes && round < ROUNDS) {
+                for (const call of calls.values()) {
+                    if (call.name === DRAFT_POST && turn) {
+                        return offerPost(turn, opts.botId, this.safeParseToolArgs(call.arguments || '{}'),
+                            (draft) => this.adminApiService.teamPosts(opts.botId, opts.askerUuid, opts.roomId, draft));
+                    }
+                    if (call.name !== OFFER_NOTE && call.name !== OPEN_NOTES) continue;
+                    const card = noteCard(opts.botId, call.name, this.safeParseToolArgs(call.arguments || '{}'));
+                    return card ? { text: cardLine(card, notes.part), card } : { failed: true };
+                }
+            }
             const pending = Array.from(calls.values()).filter((call) => call.name === READ_WEB_PAGE_TOOL);
             if (pending.length === 0) return content.trim() ? { text: content.trim() } : { failed: true };
             const results: { id: string; name: string; text: string }[] = [];
@@ -7139,6 +7160,9 @@ ${toolsOffClosing()}`;
                         );
                         break;
 
+                    case OFFER_NOTE:
+                    case OPEN_NOTES:
+                    case READ_NOTES:
                     case TEAM_CHAT_READ_TOOL:
                     case TEAM_CHAT_SHARE_TOOL:
                         result = await this.runTeamChatToolCall(

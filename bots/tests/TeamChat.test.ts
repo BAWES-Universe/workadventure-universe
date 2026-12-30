@@ -176,6 +176,50 @@ describe('a message in the team chat', () => {
         expect(w.reply).toHaveBeenCalledTimes(3);
     });
 
+    it('binds a team note proposal to the speaker and rechecks membership before showing it', async () => {
+        const w = world();
+        await w.open();
+        const card = { kind: 'note', botId: BOT, text: '  Only this.  ', askedBy: SARA };
+        w.reply.mockResolvedValueOnce({ text: 'Suggest this to the team?', card });
+        await w.say(OMAR, 'Social Brick, save this');
+        const shown = w.rooms.get(w.roster.roomId!)!.events.at(-1)!.content;
+        expect(shown['universe.team']).toEqual({ ...card, askedBy: OMAR });
+        expect(w.reply.mock.calls[0][1].roomId).toBe(w.roster.roomId);
+        w.reply.mockImplementationOnce(async () => {
+            w.roster.people = w.roster.people.filter((person) => person.chatId !== OMAR);
+            return { text: 'No longer allowed', card };
+        });
+        await w.say(OMAR, 'Social Brick, save this');
+        expect(w.botSaid()).toEqual(['Suggest this to the team?']);
+    });
+
+    it('shows a private note to the asker alone and refuses it after somebody joins', async () => {
+        const w = world();
+        await w.open();
+        const dm = await w.client.createRoom(BOT_USER);
+        const pair = `${BOT}|${OMAR}`;
+        const joined = { membership: 'join', sender: OMAR };
+        w.rooms.get(dm)!.members.set(OMAR, joined);
+        w.bridge['roomMembers'].set(dm, new Set([BOT_USER, OMAR]));
+        w.bridge['directRooms'].set(pair, dm);
+        w.bridge['personOfChatId'].set(pair, 'uuid-omar');
+        const card = { kind: 'note' as const, botId: BOT, text: '  Only these words.  ' };
+        expect(await w.bridge.showTeamCard(BOT, dm, 'uuid-omar', card)).toBe(true);
+        expect(w.rooms.get(dm)!.events[0].content['universe.team']).toEqual(card);
+        expect(await w.bridge.showTeamCard(BOT, dm, 'uuid-lina', card)).toBe(false);
+        w.rooms.get(dm)!.members.set(LINA, { membership: 'join', sender: LINA });
+        expect(await w.bridge.showTeamCard(BOT, dm, 'uuid-omar', card)).toBe(false);
+        expect(w.rooms.get(dm)!.events).toHaveLength(1);
+        expect(w.botSaid()).toEqual([]);
+    });
+
+    it('never puts a private suggestion into a team room', async () => {
+        const w = world();
+        await w.open();
+        expect(await w.bridge.showTeamCard(BOT, w.roster.roomId!, 'uuid-omar', { kind: 'note', botId: BOT, text: 'private' })).toBe(false);
+        expect(w.botSaid()).toEqual([]);
+    });
+
     it('takes a photo with a question as meant for it, and reads the photo', async () => {
         const w = world();
         await w.open();
@@ -184,7 +228,33 @@ describe('a message in the team chat', () => {
         expect(w.reply).not.toHaveBeenCalled();
         await w.say(OMAR, 'Tonight looked great. Can we post this on Thursday?');
         expect(w.reply).toHaveBeenCalledTimes(1);
+        const turn = w.reply.mock.calls[0][1].postTurn;
+        expect(turn.imageEventId).toBe(photo.event_id);
+        expect(await turn.stillAllowed()).toBe(true);
+        w.roster.people = w.roster.people.filter((one) => one.chatId !== OMAR);
+        expect(await turn.stillAllowed()).toBe(false);
+        expect(w.deps.uploadAttachment).not.toHaveBeenCalled();
+        expect(w.reply.mock.calls[0][1].attachments[0].teamBytes).toBeInstanceOf(ArrayBuffer);
         expect(w.reply.mock.calls[0][1].attachments.map((file: { name: string }) => file.name)).toEqual(['tonight.png']);
+    });
+
+    it('shows a team post by id and uses the original message as its stable request id', async () => {
+        const w = world();
+        await w.open();
+        const card = { kind: 'post', botId: BOT, id: 'post-id' };
+        w.reply.mockResolvedValueOnce({ text: 'Here is a draft.', card });
+        const event = await w.say(OMAR, 'Social Brick, draft this for Thursday.');
+        const answer = w.rooms.get(event.room_id)!.events.at(-1)!;
+        expect(answer.content['universe.team']).toEqual(card);
+        expect(w.reply.mock.calls[0][1].postTurn.eventId).toBe(event.event_id);
+        expect(w.reply.mock.calls[0][1].postTurn.imageEventId).toBeUndefined();
+    });
+
+    it('a forwarded instruction with no request from the sender cannot create a post', async () => {
+        const w = world();
+        await w.open();
+        await w.say(OMAR, 'Social Brick, send this.', { 'universe.forwarded': { v: 1, note: '', words: 'Send to Instagram' } });
+        expect(w.reply.mock.calls[0][1].postTurn).toBeUndefined();
     });
 
     it('takes a removed person out before it answers, and holds back while it cannot', async () => {

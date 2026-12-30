@@ -129,3 +129,65 @@
     outline: 2px solid #a78bfa;
     outline-offset: 2px;
 }
+
+/* Confirmation cards and rows on a shared Brick's pages and in its two chats. */
+.bkt-card {
+    display: flex;
+    flex-direction: column;
+    flex: none;
+    gap: 9px;
+    margin: 6px 2px;
+    padding: 14px;
+    border: 1px solid rgba(185, 159, 252, 0.6);
+    border-radius: 19px;
+    background: #232033;
+    color: #fff;
+    line-height: 1.4;
+    text-align: start;
+    overflow-wrap: anywhere;
+}
+.bkt-card small {
+    font-weight: 600;
+    color: #d1bef9;
+}
+.bkt-exact,
+.bkt-words {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    unicode-bidi: plaintext;
+}
+.bkt-exact {
+    padding: 12px;
+    border-radius: 14px;
+    background: #0e0b19;
+}
+.bkt-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.bkt-actions .bkt-pill {
+    flex: 1 1 auto;
+    white-space: normal;
+    font-size: 14px;
+}
+.bkt-actions .bkt-yes {
+    background: linear-gradient(100deg, #8124ef, #4052ed);
+}
+.bkt-entry {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 14px;
+    font-size: 15px;
+    color: #fff;
+}
+.bkt-entry > div {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.bkt-entry span {
+    display: block;
+    font-size: 13px;
+    color: rgba(244, 242, 250, 0.72);
+}

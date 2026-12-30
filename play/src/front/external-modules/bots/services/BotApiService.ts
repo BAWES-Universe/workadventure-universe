@@ -11,6 +11,8 @@ import {
 import { resolveCredentialUrl } from "../../admin-api/iframeAuth";
 import { freshOrbitAccessToken, type GameTokenHolder } from "../../admin-api/orbitAccessToken";
 import type { PushOverview, PushSettings } from "../../../Notification/Push/PushSettings";
+import type { PostAction } from "../../../Chat/Bricks/Team/TeamPosts";
+import type { NoteAction } from "../../../Chat/Bricks/Team/TeamNotes";
 import type { GuestChatLine } from "../../../Chat/Bricks/Brick";
 import { ChatPusherSchema, type ChatPusher, type PushActivityReport } from "../../../Notification/Push/PushChat";
 import { readBotUsage, type BotUsage, type UsageRange } from "../usageModel";
@@ -1560,6 +1562,20 @@ export class BotApiService {
     async friendBricks(page: "connections" | "asks", action?: object): Promise<unknown> {
         const path = page === "asks" ? "/api/brick-friends/asks" : "/api/brick-friends";
         return this.brickWrite(path, action ? { method: "POST", body: JSON.stringify(action) } : { cache: "no-store" });
+    async teamPosts(brickId: string, action?: PostAction): Promise<unknown> {
+        return this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/team-posts`,
+            action ? { method: "POST", body: JSON.stringify(action) } : { cache: "no-store" }
+        );
+    }
+
+    async teamNotes(brickId: string, action?: NoteAction): Promise<unknown> {
+        return this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/team-notes`,
+            action ? { method: "POST", body: JSON.stringify(action) } : { cache: "no-store" }
+        );
+    }
+
     /** Who is in a shared Brick (`{ brick, you, people, teams, needsSuccessor }`), for someone in it or asked to join. */
     async getBrickPeople(brickId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {});

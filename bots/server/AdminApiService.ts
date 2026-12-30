@@ -4,6 +4,8 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import type { TeamDraft, TeamPosts } from '../ai/TeamPostTools';
+import { notesOf } from '../ai/TeamNoteTools';
 import { teamRosterOf, type TeamRoster } from '../matrix/TeamRooms';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
@@ -1617,6 +1619,16 @@ export class AdminApiService {
         // New settings or a new holder: no copy read before the tap answers the next message
         if (change.settings || change.leave || change.takeOver) await this.onBrickSaved?.(typeof change.brickId === 'string' ? change.brickId : viaBotId);
         return answer;
+    }
+
+    async teamPosts(botId: string, userUuid: string, roomId: string, draft?: TeamDraft): Promise<TeamPosts> {
+        return (await this.brickCall<TeamPosts>(draft ? 'post' : 'get', `api/bots/${encodeURIComponent(botId)}/team-posts`, draft, { userUuid, roomId })).data;
+    }
+
+    async teamNotes(botId: string, userUuid: string, roomId?: string) {
+        const params = { userUuid, ...(roomId ? { roomId } : {}) };
+        const result = await this.brickCall<unknown>('get', `api/bots/${encodeURIComponent(botId)}/team-notes`, undefined, params);
+        return notesOf(botId, result.data);
     }
 
     /** A shared Brick's team chat and who may be in it now; null for no such Brick. Throws when Orbit cannot say. */
