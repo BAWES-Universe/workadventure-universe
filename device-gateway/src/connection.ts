@@ -400,14 +400,32 @@ export class Connection {
         return this.notTaken(deviceCode);
     }
 
-    /** Orbit did not take the press. It may have taken it before, and the answer was lost. */
+    /**
+     * Orbit did not take the press. It may have taken it before and the answer was lost, or the owner picked again while
+     * it was on its way: then the link being made is still open.
+     */
     private async notTaken(deviceCode: string): Promise<void> {
-        const state = await this.ask("state", { deviceCode });
-        if (state.kind !== "ok") return this.busy();
-        if (state.data.state !== "linked") return this.ended();
+        const answer = await this.ask("state", { deviceCode });
+        if (answer.kind !== "ok") return this.busy();
+        const { state } = answer.data;
+        if (state === "show_code" || state === "confirm") return this.askAgain(deviceCode, answer.data);
+        if (state !== "linked") return this.ended();
         this.stopPairing();
         this.send({ t: "pairing_state", state: "linked" });
         await this.challenge();
+    }
+
+    /** The press counted for nothing: the device is shown where the link stands now, and it is watched on. */
+    private askAgain(deviceCode: string, data: Record<string, unknown>): void {
+        let pairing = this.pairing;
+        if (!pairing) {
+            pairing = { deviceCode, interval: 5 };
+            this.watch(pairing, 600 * this.host.timings.secondMs);
+        }
+        // Also the question it has already had: it is waiting on the press it made
+        pairing.shownApproval = undefined;
+        if (data.state === "confirm") return this.showConfirm(pairing, data);
+        this.send({ t: "pairing_state", state: "show_code" });
     }
 
     private async signIn(message: Extract<DeviceMessage, { t: "signin" }>): Promise<void> {

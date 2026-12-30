@@ -143,6 +143,7 @@ export class FakeOrbit {
                 ];
             case "confirm":
                 if (this.pairing !== "confirm") return refused;
+                if (body.answer === "link" && body.approval !== this.approval) return refused;
                 if (body.answer === "refuse") {
                     this.pairing = "ended";
                     return [200, { linked: false }];
