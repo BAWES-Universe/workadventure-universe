@@ -154,6 +154,7 @@
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
+    import { composerWordsRequestStore } from "../../Stores/ComposerWordsRequestStore";
     import Message from "./Message.svelte";
     import { sentAt, withNotSent } from "./withNotSent";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
@@ -166,6 +167,7 @@
         stillPinnedToBottom,
     } from "./TimelinePin";
     import MessageInputBar from "./MessageInputBar.svelte";
+    import { composerWordsKey, keepWords } from "./KeptComposerWords";
     import DropPickedReply from "./DropPickedReply.svelte";
     import MessageSystem from "./MessageSystem.svelte";
     import CopiedPill from "./MessageActions/CopiedPill.svelte";
@@ -325,15 +327,24 @@
     let voiceWordsSubscription: { unsubscribe(): void } | undefined;
     $: {
         voiceWordsSubscription?.unsubscribe();
-        voiceWordsSubscription = proximityRoom?.voiceWordsForComposer.subscribe((words) =>
-            messageInputBarRef?.putText(words)
-        );
+        voiceWordsSubscription = proximityRoom?.voiceWordsForComposer.subscribe(wordsIntoBox);
     }
     onDestroy(() => voiceWordsSubscription?.unsubscribe());
     onDestroy(() => callBarInChatStore.set(false));
     function editVoiceDraft(turnId: string) {
         const words = proximityRoom?.editVoiceDraft(turnId);
-        if (words !== undefined) messageInputBarRef?.putText(words);
+        if (words !== undefined) wordsIntoBox(words);
+    }
+    // Into this chat's box, or kept for it while it has none: the words are already taken from where they were
+    function wordsIntoBox(words: string) {
+        if (messageInputBarRef) messageInputBarRef.putText(words).catch((error: unknown) => console.error(error));
+        else keepWords(composerWordsKey(room), words);
+    }
+    // Words asked for in this chat from outside it (an App to register with their Brick's help): into the box, unsent
+    $: if ($composerWordsRequestStore?.roomId === room.id && messageInputBarRef) {
+        const { words } = $composerWordsRequestStore;
+        composerWordsRequestStore.set(undefined);
+        messageInputBarRef.putText(words).catch((error: unknown) => console.error(error));
     }
     $: matrixRoom = room instanceof MatrixChatRoom ? room : undefined;
     // The Brick for guests (#1997): a chat this device keeps, drawn by the same timeline as every chat

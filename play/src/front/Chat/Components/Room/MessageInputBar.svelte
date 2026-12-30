@@ -12,6 +12,8 @@
         boxId: string;
         holdsWords: () => boolean;
         restoreReply: (messageId: string) => Promise<void>;
+        // Puts in the words kept for the chat, once the box is ready for them
+        takeKeptWords: () => Promise<void>;
     }[] = [];
 
     // Per chat, two counts that say whether a reply waited for (a lookup, an upload) is still wanted: `touches` goes up
@@ -92,6 +94,7 @@
     import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
     import { withoutBlankEdges } from "./BlankEdges";
     import { withWordsAdded } from "./ComposerWords";
+    import { composerWordsKey, keepWords, takeKeptWords } from "./KeptComposerWords";
     import { canHover } from "./FocusAfterSend";
     import MessageInput from "./MessageInput.svelte";
     import ReplyPreview from "./MessageActions/ReplyPreview.svelte";
@@ -286,6 +289,7 @@
         boxId,
         holdsWords: () => !keyHeld && !isEmptyMessage(message),
         restoreReply,
+        takeKeptWords: () => draftSettled.then(() => void addKeptWords()),
     };
     openBoxes.push(thisBox);
     // Words in any box of this chat (two are open while the layout slides): the reply showing is then for them
@@ -299,6 +303,7 @@
     const keepsDraft = room.id !== GUEST_BRICK_ID && !(room instanceof PendingBrickChatRoom);
     // The stay the composer opened in: text left when that stay ends is kept there as unsent, never sent on.
     const mountSessionId = room instanceof ProximityChatRoom ? room.currentSessionId : undefined;
+    const mountWordsKey = composerWordsKey(room);
     // Back with the same people within a few minutes: what you'd typed before walking away goes back in here.
     const proximitySessions: Readable<ProximitySession<ChatMessage>[]> =
         room instanceof ProximityChatRoom ? room.sessions : readable([]);
@@ -871,6 +876,12 @@
         checkUploads(textOnly).catch((error) => console.error(error));
     }
 
+    let settleDraft: () => void = () => undefined;
+    /** Done once the saved draft has been put in the box (or there was none to read). */
+    const draftSettled = new Promise<void>((resolve) => {
+        settleDraft = resolve;
+    });
+
     onMount(async () => {
         warmEmojiPicker();
         // A request made before this box existed: the subscription ran before the input did.
@@ -878,7 +889,8 @@
         checkedTextOnly = textOnly;
         // Taken before anything is waited for: the field takes typing from the start
         const typedBeforeRead = message;
-        await checkUploads(textOnly);
+        // On its own: a slow answer about uploads never holds back the saved draft or words waiting for it
+        checkUploads(textOnly).catch((error) => console.error(error));
         // The reply a draft names is over if something was sent since it was written: before this read, or during it
         const sentBeforeRead = sentSinceSaved.has(draftRoomId);
         const sendsBeforeRead = sends.get(draftRoomId);
@@ -896,6 +908,7 @@
             // It stays unread, so leaving writes nothing over it that this box does not hold. The box works without it
             console.warn("Could not read the saved draft:", error);
         }
+        let replyToRestore: string | undefined;
         if (draft) {
             // A draft saved as a lone <br> counts as empty: the hint shows again.
             // A key is never kept as a draft: one saved by an earlier version is written over at once, not when the chat closes
@@ -907,7 +920,7 @@
             }
             const replyIsOver = sentBeforeRead || sends.get(draftRoomId) !== sendsBeforeRead;
             if (draft.replyingToMessageId && !destroyed && !replyIsOver && !replyPickedHere) {
-                await restoreReply(draft.replyingToMessageId);
+                replyToRestore = draft.replyingToMessageId;
             }
         }
         // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
@@ -918,6 +931,10 @@
             // eslint-disable-next-line require-atomic-updates
             if (kept) message = kept;
         }
+        // The words are in the box: what waits to go after them goes now, without waiting for the reply to be looked up
+        addKeptWords();
+        settleDraft();
+        if (replyToRestore !== undefined) await restoreReply(replyToRestore);
         draftLoaded = true;
     });
 
@@ -973,7 +990,13 @@
         // A reply still unshown is over once something was sent without it, also from the other box of this chat
         const stillHeld = get(selectedChatMessageToReply) !== null || sends.get(draftRoomId) === heldAtSends;
         // A key held in the box is never kept as a draft, on screen or on this device (game #2044)
-        const draftText = keyHeld ? "" : message;
+        let draftText = keyHeld ? "" : message;
+        // Words still waiting for a stay that has ended stay with that stay, with the rest of what the box held
+        const stayEnded =
+            room instanceof ProximityChatRoom &&
+            mountSessionId !== undefined &&
+            room.currentSessionId !== mountSessionId;
+        if (stayEnded) draftText = takeKeptWords(mountWordsKey).reduce(withWordsAdded, draftText);
         // A reply picked again for files left to send goes with them, and they go with this box, unless a line stays
         goesWithFiles =
             !chatHoldsWords() && keptFilesReply?.pick === picks && files.some(({ id }) => keptFilesReply?.ids.has(id));
@@ -990,11 +1013,7 @@
             savedBy: boxId,
         });
         if (!untouched) sentSinceSaved.delete(draftRoomId);
-        if (
-            room instanceof ProximityChatRoom &&
-            mountSessionId !== undefined &&
-            room.currentSessionId !== mountSessionId
-        ) {
+        if (stayEnded && room instanceof ProximityChatRoom && mountSessionId !== undefined) {
             // The stay ended while the composer was open: what it still holds belongs to that stay.
             room.keepUnsentDraft(mountSessionId, draftText);
         } else if (untouched) {
@@ -1027,6 +1046,8 @@
         if (staying && savedReply && get(selectedChatMessageToReply) === null) {
             staying.restoreReply(savedReply).catch((error) => console.error(error));
         }
+        // Words waiting for this box go to the one that stays; with none, they wait for the chat's next box
+        if (staying) staying.takeKeptWords().catch((error) => console.error(error));
     });
 
     // The picker is built once and then shown and hidden. Built again on each open, a new picker could find its
@@ -1164,12 +1185,25 @@
 
     /** What is in the box now and not sent: the screen of a Brick's chat being made hands it to the real chat. */
     export function currentText(): string {
+        addKeptWords();
         return keyHeld ? "" : message;
+    }
+
+    /** Puts the words kept for this chat after what the box holds. False when there were none, or the box is gone. */
+    function addKeptWords(): boolean {
+        if (destroyed) return false;
+        const words = takeKeptWords(composerWordsKey(room));
+        if (words.length === 0) return false;
+        message = words.reduce(withWordsAdded, message);
+        return true;
     }
 
     /** Words the person chose to edit (a voice bot's draft, #1664): into the box, after anything already typed, ready to change and send. */
     export async function putText(words: string) {
-        message = withWordsAdded(message, words);
+        // Kept until the saved draft is in the box: the words go after it, and neither is lost, also when the chat is left first
+        keepWords(composerWordsKey(room), words);
+        await draftSettled;
+        if (!addKeptWords()) return;
         await tick();
         focusMessageInputAtEnd();
     }

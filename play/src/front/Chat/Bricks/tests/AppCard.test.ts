@@ -75,6 +75,30 @@ describe("the card", () => {
         expect(card.expiresAt).toBeGreaterThan(Date.now() + 100 * 365 * 24 * 3600 * 1000);
     });
 
+    it("says where an App's own sign-in goes before the tap, and warns when that is not secure", () => {
+        const own = (secure: boolean) =>
+            readAppOffer(
+                BRICK,
+                content({ ...raw, name: "Attio", ownSignIn: { host: "mcp.attio.com", secure } })
+            ) as AppOffer;
+        expect(brickAppCard(own(true), LL()).question?.choices[0].line).toBe(
+            "No Universe fee. Attio may charge you. Connects to mcp.attio.com"
+        );
+        expect(brickAppCard(own(false), LL()).question?.choices[0].line).toBe(
+            "⚠ This address isn't secure. No Universe fee. Attio may charge you. Connects to mcp.attio.com"
+        );
+        // A long address is shown whole: a cut one could read as another
+        const long = `${"a".repeat(63)}.${"b".repeat(63)}.${"c".repeat(63)}.example.com:8443`;
+        expect(readAppOffer(BRICK, content({ ...raw, ownSignIn: { host: long, secure: true } }))?.ownSignIn?.host).toBe(
+            long
+        );
+        // Not said to be secure is not secure; no address is no line about one
+        expect(readAppOffer(BRICK, content({ ...raw, ownSignIn: { host: "mcp.attio.com" } }))?.ownSignIn?.secure).toBe(
+            false
+        );
+        expect(readAppOffer(BRICK, content({ ...raw, ownSignIn: { secure: true } }))?.ownSignIn).toBeUndefined();
+    });
+
     it("asks 'Connect Notion?' for one they asked for by name, with two choices", () => {
         const card = brickAppCard(
             offer({ app: "notion", name: "Notion", ask: "", asked: true, other: raw.other }),
