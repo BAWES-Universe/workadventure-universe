@@ -239,6 +239,35 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
         expect(sent()[0]).toMatchObject({ message: "was this for me?", spoken: { botId: BOT_ID, turnId: "1-1" } });
     });
 
+    const chooseThenFourMore = () => {
+        fake.space.usersStore.set(new Map([[nora.spaceUserId, nora]]));
+        const review = hears("review", "send me");
+        review.botVoiceDraft.reason = "uncertain";
+        emit(review);
+        room.sendVoiceDraft("1-1", BOT_ID);
+        for (const turn of ["1-2", "1-3", "1-4", "1-5"]) emit(hears("retracted", "", turn));
+    };
+    /** What this person's game told the bot about the draft they chose. */
+    const discarded = () =>
+        fake.space.emitPrivateMessage.mock.calls.filter(([event]) => event.voiceModeChoice?.discardVoiceTurn === "1-1");
+
+    it("posts a chosen draft once when the yes comes after four later stretches", () => {
+        chooseThenFourMore();
+        expect(discarded()).toHaveLength(0);
+        emit(hears("confirmed", ""));
+        emit(hears("confirmed", ""));
+        expect(sent()).toHaveLength(1);
+        expect(sent()[0]).toMatchObject({ message: "send me", spoken: { botId: BOT_ID, turnId: "1-1" } });
+    });
+
+    it("posts nothing when they discard it after four later stretches", () => {
+        chooseThenFourMore();
+        room.discardVoiceDraft("1-1", BOT_ID);
+        expect(discarded()).toHaveLength(1);
+        emit(hears("confirmed", ""));
+        expect(sent()).toEqual([]);
+    });
+
     it("revokes a pending Send on Discard and ignores a later confirmation", () => {
         fake.space.usersStore.set(new Map([[nora.spaceUserId, nora]]));
         const review = hears("review", "check this");

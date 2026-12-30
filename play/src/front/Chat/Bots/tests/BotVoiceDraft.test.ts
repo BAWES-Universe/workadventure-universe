@@ -91,6 +91,24 @@ describe("words filling in while someone talks", () => {
     });
 });
 
+describe("a draft they chose to send", () => {
+    it("stays until the bot answers, however many stretches come after it", () => {
+        const chosen: BotVoiceDraft = { ...draft("chosen", "sending", "send me"), botSpaceUserId: "room_9" };
+        let drafts: BotVoiceDraft[] = [chosen];
+        for (let i = 0; i < MAX_VOICE_DRAFTS + 2; i++)
+            drafts = applyDraftEvent(drafts, { ...ids, kind: "retracted", turnId: `t${i}` }).drafts;
+        expect(drafts[0]).toBe(chosen);
+        expect(drafts).toHaveLength(MAX_VOICE_DRAFTS + 1);
+        const change = applyDraftEvent(drafts, {
+            ...ids,
+            kind: "confirmed",
+            turnId: "chosen",
+            botSpaceUserId: "room_9",
+        });
+        expect(change.send).toMatchObject({ turnId: "chosen", text: "send me" });
+    });
+});
+
 describe("words that did not come through", () => {
     it("are only offered back: no line is sent for them", () => {
         const change = applyDraftEvent([draft("1", "live", "one two")], lost("1", "one two three"));
