@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { get } from "svelte/store";
     import { onMount } from "svelte";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
@@ -21,6 +22,7 @@
         type GoalItem,
         type GoalTap,
     } from "./BrickGoals";
+    import { lastGoalTap, startedGoals, tappingGoals, tapGoal } from "./GoalTaps";
     import {
         IconBell,
         IconCalendarRepeat,
@@ -52,11 +54,11 @@
     const list = brickGoalsList(botId);
     const { items, state } = list;
     let allDone = false;
-    // The rows a tap is in flight for, so a second tap on the same row does nothing more
-    let busy = new Set<string>();
-    // The rows Run now just started: the row itself does not change, so its button says so for a moment
-    let started = new Set<string>();
-    const STARTED_FOR_MS = 4000;
+    // A tap made through another list (Goals and tasks, open beside this page) changes these rows too
+    const tapBefore = get(lastGoalTap);
+    $: if ($lastGoalTap && $lastGoalTap !== tapBefore && $lastGoalTap.through !== list) {
+        list.refresh().catch((error) => console.error(error));
+    }
 
     $: parts = groupGoalItems($items);
     $: shownDone = allDone ? parts.done : parts.done.slice(0, FIRST_DONE);
@@ -67,23 +69,12 @@
     });
 
     function tap(item: GoalItem, action: GoalTap) {
-        if (busy.has(item.id)) return;
-        busy = new Set([...busy, item.id]);
-        list.tap(item.id, action)
+        tapGoal(list, item.id, action)
             .then((result) => {
-                const problem = sayTapProblem(result, $LL);
+                const problem = result === undefined ? null : sayTapProblem(result, $LL);
                 if (problem !== null) warningMessageStore.addWarningMessage(problem);
-                if (result === "started") {
-                    started = new Set([...started, item.id]);
-                    setTimeout(() => {
-                        started = new Set([...started].filter((id) => id !== item.id));
-                    }, STARTED_FOR_MS);
-                }
             })
-            .catch((error) => console.error(error))
-            .finally(() => {
-                busy = new Set([...busy].filter((id) => id !== item.id));
-            });
+            .catch((error) => console.error(error));
     }
 
     function openChat() {
@@ -183,12 +174,12 @@
                                 <span class="bkg-cn asked" role="status" dir="auto">{sayAsked(item, name, $LL)}</span>
                                 <div class="row">
                                     <PageButton
-                                        disabled={busy.has(item.id)}
+                                        disabled={$tappingGoals.has(item.id)}
                                         testId="goalClose"
                                         on:click={() => tap(item, "done")}>{$LL.chat.brick.goals.askClose()}</PageButton
                                     >
                                     <PageButton
-                                        disabled={busy.has(item.id)}
+                                        disabled={$tappingGoals.has(item.id)}
                                         testId="goalKeep"
                                         on:click={() => tap(item, "keep")}
                                         >{$LL.chat.brick.goals.keepGoing()}</PageButton
@@ -204,15 +195,15 @@
                                     >{$LL.chat.brick.goals.change()}</PageButton
                                 >
                                 <PageButton
-                                    disabled={busy.has(item.id) || started.has(item.id)}
+                                    disabled={$tappingGoals.has(item.id) || $startedGoals.has(item.id)}
                                     testId="goalRun"
                                     on:click={() => tap(item, "run")}
-                                    >{started.has(item.id)
+                                    >{$startedGoals.has(item.id)
                                         ? $LL.chat.brick.goals.runStarted()
                                         : $LL.chat.brick.goals.runNow()}</PageButton
                                 >
                                 <PageButton
-                                    disabled={busy.has(item.id)}
+                                    disabled={$tappingGoals.has(item.id)}
                                     testId={item.state === "paused" ? "goalResume" : "goalPause"}
                                     on:click={() => tap(item, item.state === "paused" ? "resume" : "pause")}
                                     >{item.state === "paused"
@@ -220,7 +211,7 @@
                                         : $LL.chat.brick.goals.pause()}</PageButton
                                 >
                                 <PageButton
-                                    disabled={busy.has(item.id)}
+                                    disabled={$tappingGoals.has(item.id)}
                                     testId="goalDone"
                                     on:click={() => tap(item, "done")}>{$LL.chat.brick.goals.markDone()}</PageButton
                                 >
@@ -253,28 +244,28 @@
                                     >
                                 {/if}
                                 <PageButton
-                                    disabled={busy.has(item.id) || started.has(item.id)}
+                                    disabled={$tappingGoals.has(item.id) || $startedGoals.has(item.id)}
                                     testId="goalRun"
                                     on:click={() => tap(item, "run")}
-                                    >{started.has(item.id)
+                                    >{$startedGoals.has(item.id)
                                         ? $LL.chat.brick.goals.runStarted()
                                         : $LL.chat.brick.goals.runNow()}</PageButton
                                 >
                                 {#if item.state === "paused"}
                                     <PageButton
-                                        disabled={busy.has(item.id)}
+                                        disabled={$tappingGoals.has(item.id)}
                                         testId="goalResume"
                                         on:click={() => tap(item, "resume")}>{$LL.chat.brick.goals.resume()}</PageButton
                                     >
                                 {:else if item.kind === "reminder" && item.cadence.type === "once"}
                                     <PageButton
-                                        disabled={busy.has(item.id)}
+                                        disabled={$tappingGoals.has(item.id)}
                                         testId="goalSnooze"
                                         on:click={() => tap(item, "snooze")}>{$LL.chat.brick.goals.snooze()}</PageButton
                                     >
                                 {:else}
                                     <PageButton
-                                        disabled={busy.has(item.id)}
+                                        disabled={$tappingGoals.has(item.id)}
                                         testId="goalPause"
                                         on:click={() => tap(item, "pause")}>{$LL.chat.brick.goals.pause()}</PageButton
                                     >
@@ -298,7 +289,7 @@
                             ></span
                         >
                         <PageButton
-                            disabled={busy.has(item.id)}
+                            disabled={$tappingGoals.has(item.id)}
                             testId="goalReopen"
                             on:click={() => tap(item, "reopen")}>{$LL.chat.brick.goals.reopen()}</PageButton
                         >

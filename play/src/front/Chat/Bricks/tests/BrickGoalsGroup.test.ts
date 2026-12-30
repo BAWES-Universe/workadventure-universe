@@ -21,6 +21,7 @@ vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarning
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import BrickGoalsGroup from "../BrickGoalsGroup.svelte";
+import { startedGoals, tappingGoals } from "../GoalTaps";
 
 const BOT = "0b7c1d2e-1111-4222-8333-944455556666";
 const daily = { type: "daily", time: "08:00", days: [0, 1, 2, 3, 4, 5, 6] };
@@ -84,6 +85,9 @@ describe("Goals and tasks group on a Brick's page (#2002)", () => {
     });
     beforeEach(() => {
         vi.clearAllMocks();
+        // Taps are kept outside any view: what one test left on its way, or just started, is not the next one's
+        tappingGoals.set(new Set());
+        startedGoals.set(new Set());
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         game.getBrickItems.mockResolvedValue({ items: [] });
         game.tapBrickItem.mockResolvedValue({});

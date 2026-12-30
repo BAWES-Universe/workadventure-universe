@@ -587,6 +587,8 @@ export interface BrickGoalsList {
     items: Readable<GoalItem[]>;
     state: Readable<GoalsState>;
     load(): Promise<void>;
+    /** Reads again behind what shows: a read that fails leaves the list as it is. */
+    refresh(): Promise<void>;
     /** Forgets what shows and drops any read still on its way: the list belongs to somebody else now. */
     reset(): void;
     /** Sends a tap. The list is read again afterwards, whatever Orbit said: it is the one that knows. */
@@ -689,6 +691,9 @@ function goalsList(
             // A list that shows stays while it is read again (the page opened from its row); one that never came says it is coming
             if (get(state) !== "ready") state.set("loading");
             await read();
+        },
+        async refresh() {
+            await read(true);
         },
         async tap(itemId, action) {
             const item = get(items).find((one) => one.id === itemId);

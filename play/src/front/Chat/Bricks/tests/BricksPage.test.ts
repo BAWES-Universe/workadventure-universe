@@ -31,6 +31,7 @@ const game = vi.hoisted(() => ({
     tellBrickChanged: vi.fn<(brickId: string) => Promise<void>>(),
     getMyUsage: vi.fn<() => Promise<unknown>>(),
     getAllBrickItems: vi.fn<() => Promise<unknown>>(),
+    getBrickItems: vi.fn<() => Promise<unknown>>(),
     tapBrickItem: vi.fn<(brickId: string, itemId: string, action: string) => Promise<unknown>>(),
     getMyApps: vi.fn<() => Promise<unknown>>(),
     getMyAppUniverses: vi.fn<() => Promise<unknown>>(),
@@ -102,7 +103,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         getMyVoiceKeys: game.getMyVoiceKeys,
         getBotPermissions: game.getBotPermissions,
         isInitialized: () => true,
-        getBrickItems: () => Promise.resolve({ items: [] }),
+        getBrickItems: game.getBrickItems,
         getAllBrickItems: game.getAllBrickItems,
         onIdentityChange: () => () => undefined,
         tapBrickItem: game.tapBrickItem,
@@ -313,6 +314,7 @@ describe("the Bricks page (#1995)", () => {
         game.getMyApps.mockResolvedValue({ apps: [], bricks: [] });
         game.getAllBrickItems.mockResolvedValue({ items: [] });
         game.tapBrickItem.mockResolvedValue({});
+        game.getBrickItems.mockResolvedValue({ items: [] });
         game.getMyAppUniverses.mockResolvedValue({ universes: [] });
         game.getMyUsage.mockResolvedValue({
             chat: { left: 1, words: "plenty", fullAgainAt: null },
@@ -2080,6 +2082,66 @@ describe("the Bricks page (#1995)", () => {
             await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
             expect(byId("goalsPage")).not.toBeNull();
             expect(byId("brickPage")).toBeNull();
+        });
+
+        it("keeps a check in step between Goals and tasks and its Brick's page beside it", async () => {
+            const check = { ...goal, id: "s7", kind: "watch", words: "the side door", steps: [] };
+            let stored: Record<string, unknown> = check;
+            game.getAllBrickItems.mockImplementation(() => Promise.resolve({ items: [stored] }));
+            game.getBrickItems.mockImplementation(() => Promise.resolve({ items: [stored] }));
+            let answer: (value: unknown) => void = () => undefined;
+            game.tapBrickItem.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
+            await openWide();
+            await tap(byId("bricksGoalsRow")?.querySelector<HTMLElement>("button"));
+            await tap(byId("goalsPageRow"));
+            await tap(byId("goalDetailBrick"));
+            expect(byId("goalsPage")).not.toBeNull();
+            expect(byId("goalRun")).not.toBeNull();
+
+            // Run now on the Brick's page: the same check's on the left waits with it, and sends nothing of its own
+            await tap(byId("goalRun"));
+            expect(byId("goalsPageRun")?.hasAttribute("disabled")).toBe(true);
+            await tap(byId("goalsPageRun"));
+            expect(game.tapBrickItem).toHaveBeenCalledTimes(1);
+            answer({});
+            await settle();
+
+            // Pause on the left: the Brick's page on the right offers Resume
+            stored = { ...check, state: "paused" };
+            await tap(byId("goalsPagePause"));
+            expect(byId("goalResume")).not.toBeNull();
+            expect(byId("goalPause")).toBeNull();
+        });
+
+        it("leaves the next Brick's page open when the delete of the one before lands late", async () => {
+            game.listMyBricks.mockResolvedValue({ bricks: [card(), made()], deleted: [], undoDays: 7 });
+            let answer: (value: unknown) => void = () => undefined;
+            game.deleteMyBrick.mockReturnValueOnce(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
+            await openWide();
+            await tap(byIds("bricksRow")[1]);
+            await tap(byId("brickDelete"));
+            await tap(byId("brickDeleteConfirm"));
+            expect(game.deleteMyBrick).toHaveBeenCalledWith(MADE);
+
+            await tap(byIds("bricksRow")[0]);
+            answer({
+                brick: made({
+                    enabled: false,
+                    deletedAt: "2026-11-11T18:00:00.000Z",
+                    goneAt: "2026-11-18T18:00:00.000Z",
+                }),
+            });
+            await settle();
+            expect(byId("brickPage")).not.toBeNull();
+            expect(byIds("bricksRow")[0].getAttribute("aria-current")).toBe("true");
         });
 
         it.each([

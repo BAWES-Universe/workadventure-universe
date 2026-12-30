@@ -9,6 +9,7 @@
         isHeld,
         isPausedWithGoal,
         keepsHours,
+        myGoalsList,
         nextCheckAt,
         sayAsked,
         sayDone,
@@ -20,7 +21,7 @@
         type GoalTap,
     } from "./BrickGoals";
     import BrickPicture from "./BrickPicture.svelte";
-    import { startedGoals, tappingGoals, tapMyGoal } from "./MyGoalTaps";
+    import { startedGoals, tappingGoals, tapGoal } from "./GoalTaps";
     import { IconCircle, IconCircleCheck, IconClock } from "@wa-icons";
 
     /**
@@ -58,7 +59,7 @@
             : null;
 
     function tap(action: GoalTap) {
-        tapMyGoal(item.id, action)
+        tapGoal(myGoalsList, item.id, action)
             .then((result) => {
                 const problem = result === undefined ? null : sayTapProblem(result, $LL);
                 if (problem !== null) warningMessageStore.addWarningMessage(problem);

@@ -324,7 +324,8 @@
      * as the chat is out of Chats until Undo. Any other chat stays.
      */
     function onBrickDeleted(brickId: string) {
-        pageOfId = undefined;
+        // Only its own page: beside the list another Brick's may stand there by the time the delete lands
+        if (pageOfId === brickId) pageOfId = undefined;
         const open = get(selectedRoomStore);
         const chatId = brickChatId(brickId, localUserStore.getChatId());
         const members = (open as Partial<{ members: Readable<{ id: string }[]> }> | undefined)?.members;
