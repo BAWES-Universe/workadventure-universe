@@ -45,7 +45,7 @@
     let reviewing: Entry | undefined;
     let busy = false;
     let page: HTMLElement;
-    let shareButton: HTMLButtonElement;
+    let actions: HTMLDivElement;
     let menuButton: HTMLButtonElement;
     let error: "failed" | "unavailable" | "reviewAgain" | ReturnType<typeof refusal> | undefined;
     $: w = savedWords($locale);
@@ -244,12 +244,11 @@
                 </div>
             </div>
             {#if current.intro}<p class="bio" dir="auto">{current.intro}</p>{/if}
-            <div class="actions">
+            <div class="actions" bind:this={actions}>
                 <button
                     type="button"
                     class="pill primary"
                     data-testid="collectionShare"
-                    bind:this={shareButton}
                     on:click={() => {
                         error = undefined;
                         sharing = true;
@@ -322,7 +321,7 @@
             {owner}
             {busy}
             error={error && w[error]}
-            anchor={shareButton}
+            anchor={actions}
             publish={() => change({ action: "publish", id })}
             close={() => {
                 sharing = false;

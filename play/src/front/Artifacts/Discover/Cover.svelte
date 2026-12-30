@@ -23,6 +23,9 @@
                 <i class:lit={index === tone + 2} />
             {/each}
         </span>
+    {:else if compact}
+        <!-- A page's cover is its title, which a small tile has no room for: a few lines of writing stand for it -->
+        <span class="lines"><i /><i /><i /></span>
     {/if}
     {#if !compact}<bdi>{title}</bdi>{/if}
 </span>
@@ -91,6 +94,24 @@
         overflow: hidden;
         text-overflow: ellipsis;
         font: bold clamp(12px, 9cqi, 24px) / 1.25 monospace;
+    }
+    .lines {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 4px;
+        width: 62%;
+    }
+    .lines i {
+        width: 100%;
+        aspect-ratio: auto;
+        height: 4px;
+    }
+    .lines i:nth-child(2) {
+        width: 82%;
+    }
+    .lines i:nth-child(3) {
+        width: 64%;
     }
     .pixels {
         display: grid;
