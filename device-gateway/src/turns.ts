@@ -43,6 +43,8 @@ export const DEFAULT_TURN_LIMITS: TurnLimits = { maxHeldBytes: 64 * 1024 * 1024,
 const WINDOW_MS = 10 * 60_000;
 /** Tries at a server before the turn is given up. */
 const TRIES = 3;
+/** Stops kept for one device whose turns were not held. */
+const MAX_STOPPED = 32;
 /** Orbit takes a recording a little over its longest, as the length is only measured later. */
 const SLACK_SECONDS = 5;
 const CAPTION_MAX = 200;
@@ -104,8 +106,8 @@ type Ticket = { ticket: string; longestSeconds: number } | { reason: string };
 export class Turns {
     private readonly byDevice = new Map<string, Turn>();
     private readonly starts = new Map<string, { since: number; count: number }>();
-    /** The turn a device last stopped that was not held yet: its start may still be waiting on Orbit. */
-    private readonly stopped = new Map<string, string>();
+    /** The turns a device stopped that were not held: the start of any of them may still be waiting on Orbit. */
+    private readonly stopped = new Map<string, Set<string>>();
     /** Hand overs and stops on their way to the bot server, so a shutdown waits for them. */
     private readonly submitting = new Set<Promise<number>>();
     private readonly stopping = new Set<Promise<void>>();
@@ -149,7 +151,7 @@ export class Turns {
 
         const asked = await this.ticket(port, message);
         // Stopped while Orbit was answering, or before this was looked at: nothing is held and nothing is said
-        if (this.closed || !port.open() || this.stopped.get(port.publicKey()) === name) return;
+        if (this.closed || !port.open() || this.stopped.get(port.publicKey())?.has(name)) return;
         if ("reason" in asked) return this.no(port, name, asked.reason);
         if (message.bytes > maxBytesFor(Math.min(message.seconds, asked.longestSeconds + SLACK_SECONDS)))
             return this.no(port, name, "too-long");
@@ -236,7 +238,11 @@ export class Turns {
     halt(port: DevicePort, name: string): void {
         const turn = this.find(port, name);
         if (!turn) {
-            this.stopped.set(port.publicKey(), name);
+            let names = this.stopped.get(port.publicKey());
+            if (!names) this.stopped.set(port.publicKey(), (names = new Set()));
+            names.add(name);
+            // Far more than a board can have waiting: the oldest goes
+            if (names.size > MAX_STOPPED) names.delete(names.values().next().value!);
             return;
         }
         this.counts.add("turn_stopped");
@@ -380,11 +386,11 @@ export class Turns {
         return new Promise((resolve) => setTimeout(resolve, this.timings.retryMs).unref?.());
     }
 
-    /** Whether Orbit still lets this turn be told to the board. Can't ask is no. */
-    private async live(turn: Turn, port: DevicePort): Promise<boolean> {
+    /** Whether Orbit still lets this turn be told to the board. Null when it could not be asked: nothing is sent then. */
+    private async live(turn: Turn, port: DevicePort): Promise<boolean | null> {
         for (let attempt = 1; attempt <= TRIES; attempt++) {
             const token = port.token();
-            if (!token || !port.open()) return false;
+            if (!token || !port.open()) return null;
             const answer = await this.orbit.call("turn-live", { token, turn: turn.name });
             if (answer.kind === "ok") {
                 if (answer.data.live === true) return true;
@@ -393,8 +399,21 @@ export class Turns {
             }
             if (answer.kind === "refused") {
                 port.tokenRefused();
-                return false;
+                return null;
             }
+            await this.pause();
+        }
+        return null;
+    }
+
+    /**
+     * For what would be lost if it were not sent now: asks until Orbit answers, while this look at the turn goes on. The
+     * board leaving, a stop or the turn's own life ends it. False is also a look that is over.
+     */
+    private async confirmed(turn: Turn, port: DevicePort, current: () => boolean): Promise<boolean> {
+        while (current()) {
+            const live = await this.live(turn, port);
+            if (live !== null) return live;
             await this.pause();
         }
         return false;
@@ -435,7 +454,7 @@ export class Turns {
                     await this.pause();
                     continue;
                 }
-                const live = await this.live(turn, port);
+                const live = await this.confirmed(turn, port, current);
                 // The board came back while Orbit was asked: the look that started then says how it stands
                 if (!current()) return;
                 if (live) this.no(port, turn.name, "failed");
@@ -446,7 +465,7 @@ export class Turns {
             after = view.rev;
             if (view.state === "done") return this.answer(turn, port, view, current);
             if (view.state === "failed") {
-                const live = await this.live(turn, port);
+                const live = await this.confirmed(turn, port, current);
                 if (!current()) return;
                 if (live) {
                     const reason = view.reason && REASONS.has(view.reason) ? view.reason : "failed";
@@ -466,7 +485,7 @@ export class Turns {
 
     private async answer(turn: Turn, port: DevicePort, view: BotView, current: () => boolean): Promise<void> {
         const answer = view.answer ?? {};
-        if (!(await this.live(turn, port)) || !current()) return;
+        if (!(await this.confirmed(turn, port, current)) || !current()) return;
         turn.state = "answered";
         this.counts.add("turn_answered");
         port.send({
@@ -480,7 +499,7 @@ export class Turns {
         if (!view.sound) return;
         const sound = await this.bot!.sound(turn.ticket, view.sound.bytes);
         if (!sound || createHash("sha256").update(sound).digest("hex") !== view.sound.sha256) return;
-        if (!current() || !(await this.live(turn, port)) || !current()) return;
+        if (!current() || !(await this.confirmed(turn, port, current)) || !current()) return;
         port.send({ t: "sound", turn: turn.name, bytes: sound.byteLength, sha256: view.sound.sha256, format: "mp3" });
         for (let at = 0; at < sound.byteLength; at += MAX_FRAME_BYTES) {
             // Between frames a stop or a drop is heard

@@ -425,15 +425,21 @@ export class DeviceTurns {
             answer = { text: keyInChatReply(detectLanguage(words)) };
         } else {
             this.set(turn, { state: 'thinking' });
-            answer = await this.ports.talk({
-                botId,
-                providerId,
-                instructions: `${instructionsFor(config)}${SPOKEN_TURN}${TALK_ONLY}`,
-                words,
-                userId: held.person.uuid,
-                signal: turn.stop.signal,
-                stillOn,
-            });
+            answer = await this.ports
+                .talk({
+                    botId,
+                    providerId,
+                    instructions: `${instructionsFor(config)}${SPOKEN_TURN}${TALK_ONLY}`,
+                    words,
+                    userId: held.person.uuid,
+                    signal: turn.stop.signal,
+                    stillOn,
+                })
+                // The talk call throws only before the model is asked: nothing is bought, so the stage is given back below
+                .catch((error: unknown): TalkAnswer => {
+                    this.log(`could not ask for a spoken answer (${error instanceof Error ? error.name : 'unknown'})`);
+                    return { failed: true, unasked: true };
+                });
         }
 
         if ('replyLimit' in answer) {

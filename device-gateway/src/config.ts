@@ -1,5 +1,6 @@
 // Settings come from the environment. The gateway knows Orbit's address, its own token and the bot server's address, and
 // nothing else.
+import { safeToSendTo } from "./address.ts";
 import type { GatewayOptions } from "./server.ts";
 
 const int = (value: string | undefined, fallback: number): number => {
@@ -23,6 +24,9 @@ export function startupProblem(options: GatewayOptions): string | null {
     if (!options.token) return "BRICK_DEVICE_GATEWAY_TOKEN is not set.";
     if (!/^https?:\/\/[^/]+/.test(options.orbitUrl)) return "ADMIN_API_URL (Orbit's address) is not set.";
     if (options.botUrl && !/^https?:\/\/[^/]+/.test(options.botUrl)) return "BOT_SERVER_URL is not an address.";
+    // A turn's ticket and its recording go there
+    if (options.botUrl && !safeToSendTo(options.botUrl))
+        return "BOT_SERVER_URL must be https unless the bot server is on a private network.";
     return null;
 }
 

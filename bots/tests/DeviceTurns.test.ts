@@ -368,6 +368,15 @@ describe('a turn spoken on a linked device', () => {
         expect(await run(h)).toMatchObject({ state: 'done' });
     });
 
+    it('gives the answer stage back when asking for the answer throws, so the turn can be sent again', async () => {
+        const h = harness();
+        h.talk.mockRejectedValueOnce(new Error('no key to be had'));
+        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
+        expect(h.notes.answerFailed).toHaveBeenCalledExactlyOnceWith('note-1', 1);
+        expect(h.notes.answered).not.toHaveBeenCalled();
+        expect(await run(h)).toMatchObject({ state: 'done' });
+    });
+
     it('keeps a paid answer when one ask goes unanswered', async () => {
         const h = harness({ limits: { askAgainMs: [1, 1] } });
         h.talk.mockImplementation(async () => {
@@ -563,7 +572,11 @@ describe('where the gateway hands over a spoken turn', () => {
     it('gives up on a recording that does not arrive, and holds only what the ticket allows of one that does', async () => {
         const slow = Object.assign(new PassThrough(), { headers: {} });
         slow.write(Buffer.from('Ogg'));
+        const before = ['data', 'end', 'aborted'].map((event) => slow.listenerCount(event));
         await expect(readUpTo(slow as never, 100, 20)).rejects.toThrow('too slow');
+        // The request is still open, and nothing left on it holds the buffer
+        expect(['data', 'end', 'aborted'].map((event) => slow.listenerCount(event))).toEqual(before);
+        expect(() => slow.emit('error', new Error('later'))).not.toThrow();
         const pieces = Object.assign(new PassThrough(), { headers: {} });
         const read = readUpTo(pieces as never, 8);
         for (const byte of 'OggSOggS') pieces.write(byte);

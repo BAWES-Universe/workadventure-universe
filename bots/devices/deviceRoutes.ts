@@ -32,22 +32,31 @@ export function readUpTo(req: Request, max: number, withinMs = READ_MS): Promise
         }
         const held = Buffer.alloc(max);
         let size = 0;
+        let settled = false;
         const data = (chunk: Buffer) => {
             if (size + chunk.byteLength > max) return finish(() => resolve(null));
             size += chunk.copy(held, size);
         };
+        const end = () => finish(() => resolve(held.subarray(0, size)));
+        const broke = (error: Error) => finish(() => reject(error));
+        const aborted = () => finish(() => reject(new Error('aborted')));
         const finish = (settle: () => void) => {
+            if (settled) return;
+            settled = true;
             clearTimeout(timer);
-            req.off('data', data);
+            // Each listener holds the whole buffer, so a request left open past its time must keep none of them
+            req.off('data', data).off('end', end).off('error', broke).off('aborted', aborted);
+            // An error may still come, and one that nobody listens for ends the process
+            req.on('error', () => undefined);
             req.resume();
             settle();
         };
         const timer = setTimeout(() => finish(() => reject(new Error('too slow'))), withinMs);
         timer.unref?.();
         req.on('data', data);
-        req.on('end', () => finish(() => resolve(held.subarray(0, size))));
-        req.on('error', (error) => finish(() => reject(error)));
-        req.on('aborted', () => finish(() => reject(new Error('aborted'))));
+        req.on('end', end);
+        req.on('error', broke);
+        req.on('aborted', aborted);
     });
 }
 
