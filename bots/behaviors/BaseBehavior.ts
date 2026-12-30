@@ -2559,7 +2559,7 @@ export abstract class BaseBehavior {
             ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
             mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac', flac: 'audio/flac', m4a: 'audio/mp4',
             mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo', mkv: 'video/x-matroska',
-            txt: 'text/plain', md: 'text/markdown', html: 'text/html', htm: 'text/html',
+            txt: 'text/plain', md: 'text/markdown', html: 'text/html', htm: 'text/html', eml: 'message/rfc822',
             zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed',
         };
         return mimeMap[ext];
