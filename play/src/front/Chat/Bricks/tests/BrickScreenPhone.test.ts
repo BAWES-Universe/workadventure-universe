@@ -54,7 +54,7 @@ import BrickScreen from "../Computer/BrickScreen.svelte";
 import BrickScreenView from "../Computer/BrickScreenView.svelte";
 import { loadBrickComputer } from "../Computer/BrickComputerStore";
 import { KEY_ESCAPE } from "../Computer/screenKeys";
-import { HOLD_MS } from "../Computer/screenTouch";
+import { HOLD_MS, SCROLL_LEFT, SCROLL_RIGHT } from "../Computer/screenTouch";
 
 const BRICK = "5a1e0c9d-1111-4222-8333-123412341234";
 
@@ -74,8 +74,16 @@ let piece: { $destroy: () => void } | undefined;
 
 const find = (testId: string) => target.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
 
-function pointer(element: HTMLElement, type: string, id: number, x: number, y: number, pointerType = "touch") {
-    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons: 1 });
+function pointer(
+    element: HTMLElement,
+    type: string,
+    id: number,
+    x: number,
+    y: number,
+    pointerType = "touch",
+    buttons = 1
+) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, buttons });
     Object.defineProperties(event, { pointerId: { value: id }, pointerType: { value: pointerType } });
     element.dispatchEvent(event);
 }
@@ -130,12 +138,15 @@ beforeEach(() => {
     );
     target = document.createElement("div");
     document.body.appendChild(target);
+    // The drawn screen has a size, as in a browser: what is inside it can be told from what is beside it
+    vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 390, height: 244 } as DOMRect);
 });
 
 afterEach(() => {
     piece?.$destroy();
     piece = undefined;
     target.remove();
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
 
@@ -181,6 +192,47 @@ describe("watching from a phone never touches the computer", () => {
         await settle();
         expect(find("brickScreenTouch")).not.toBeNull();
         expect(find("brickScreenTapMark")).toBeNull();
+    });
+
+    it("presses nothing from beside the picture, lets go of a held mouse button, and keeps the wheel's direction", async () => {
+        piece = new BrickScreenView({
+            target,
+            props: { brickId: BRICK, title: "t", inControl: true, active: true, handheld: true },
+        });
+        await settle();
+        const layer = find("brickScreenTouch") as HTMLElement;
+        const sent = () => viewer.mouse.mock.calls.splice(0);
+
+        // Below the picture (it is 244 high): a tap and a mouse press are not the computer's, also when dragged onto it
+        pointer(layer, "pointerdown", 1, 40, 300);
+        pointer(layer, "pointerup", 1, 40, 300);
+        pointer(layer, "pointerdown", 2, 40, 300, "mouse", 1);
+        pointer(layer, "pointermove", 2, 40, 100, "mouse", 1);
+        pointer(layer, "pointerup", 2, 40, 100, "mouse", 0);
+        expect(sent()).toEqual([]);
+
+        // A drag that began on the picture stops at its edge; a button the system takes away is let go, once
+        pointer(layer, "pointerdown", 2, 40, 100, "mouse", 1);
+        pointer(layer, "pointermove", 2, 40, 300, "mouse", 1);
+        pointer(layer, "pointercancel", 2, 40, 300, "mouse", 0);
+        pointer(layer, "lostpointercapture", 2, 40, 300, "mouse", 0);
+        expect(sent()).toEqual([
+            [40, 100, 1],
+            [40, 243, 1],
+            [40, 243, 0],
+        ]);
+        pointer(layer, "pointerdown", 2, 40, 100, "mouse", 1);
+        pointer(layer, "lostpointercapture", 2, 40, 100, "mouse", 1);
+        expect(sent()).toEqual([
+            [40, 100, 1],
+            [40, 100, 0],
+        ]);
+
+        const roll = (deltaX: number, deltaY: number) =>
+            layer.dispatchEvent(new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaX, deltaY }));
+        roll(-50, 0);
+        roll(50, 0);
+        expect(sent().map(([, , buttons]) => buttons)).toEqual([SCROLL_LEFT, 0, SCROLL_RIGHT, 0]);
     });
 
     it("adds nothing for a mouse: the screen stays as it was", async () => {

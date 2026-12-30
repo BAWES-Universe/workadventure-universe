@@ -13,7 +13,16 @@
     import { KEEP_OUT_OF_RECORDINGS } from "../../../Administration/AnalyticsPrivacy";
     import { loadNoVnc } from "./novnc";
     import { createScreenSession, documentVisibility, type ScreenSession } from "./BrickScreenSession";
-    import { createScreenTouch, BUTTON_LEFT, BUTTON_RIGHT, SCROLL_DOWN, SCROLL_UP, type Point } from "./screenTouch";
+    import {
+        createScreenTouch,
+        BUTTON_LEFT,
+        BUTTON_RIGHT,
+        SCROLL_DOWN,
+        SCROLL_LEFT,
+        SCROLL_RIGHT,
+        SCROLL_UP,
+        type Point,
+    } from "./screenTouch";
     import {
         DOUBLE_TAP_ZOOM,
         FIT,
@@ -73,6 +82,7 @@
         if (now === wasInControl) return;
         wasInControl = now;
         touch.reset();
+        mouse = undefined;
         if (!now) {
             closeKeyboard();
             mark = undefined;
@@ -85,7 +95,18 @@
         return target?.querySelector("canvas") ?? null;
     }
 
-    /** A point of the touch layer as a point of the drawn screen. */
+    /** Whether a point of the touch layer is on the drawn screen, not on the bars beside it. */
+    function onPicture(point: Point): boolean {
+        const picture = canvas();
+        if (!picture || !layer) return false;
+        const at = layer.getBoundingClientRect();
+        const box = picture.getBoundingClientRect();
+        const x = at.left + point.x - box.left;
+        const y = at.top + point.y - box.top;
+        return x >= 0 && y >= 0 && x < box.width && y < box.height;
+    }
+
+    /** A point of the touch layer as a point of the drawn screen, one beside it moved to its edge (a drag may leave it). */
     function onScreen(point: Point): { x: number; y: number; width: number; height: number } | undefined {
         const picture = canvas();
         if (!picture || !layer) return undefined;
@@ -106,6 +127,7 @@
 
     const touch = createScreenTouch({
         inControl: () => inControl,
+        onPicture,
         send,
         pan: (dx, dy) => (view = panBy(view, dx, dy, screen, space)),
         pinch: (factor, at, by) => (view = zoomAt(view, view.zoom * factor, at, screen, space, by)),
@@ -134,34 +156,58 @@
     const mouseButtons = (event: PointerEvent): number =>
         (event.buttons & 1 ? BUTTON_LEFT : 0) | (event.buttons & 2 ? BUTTON_RIGHT : 0) | (event.buttons & 4 ? 2 : 0);
 
+    /** The plugged-in mouse while a button is down: where it was, and whether the press began on the picture. */
+    let mouse: { point: Point; onPicture: boolean } | undefined;
+
+    /** A press that began beside the picture does nothing until every button is up; one that began on it may leave it. */
+    function mouseAt(event: PointerEvent, pressing: boolean) {
+        const point = pointOf(event);
+        const buttons = mouseButtons(event);
+        if (pressing || (buttons && !mouse)) mouse = { point, onPicture: pressing && onPicture(point) };
+        if (mouse) mouse.point = point;
+        if (inControl && (mouse ? mouse.onPicture : onPicture(point))) send(point, buttons);
+        if (!buttons) mouse = undefined;
+    }
+
+    /** The system took the mouse away: a button it holds on the computer is let go. */
+    function dropMouse(event: PointerEvent) {
+        if (event.pointerType !== "mouse" || !mouse) return;
+        if (mouse.onPicture) send(mouse.point, 0);
+        mouse = undefined;
+    }
+
     function down(event: PointerEvent) {
         // The text box keeps the keyboard open while the person taps the screen
         event.preventDefault();
         layer?.setPointerCapture?.(event.pointerId);
         if (event.pointerType === "mouse") {
-            if (inControl) send(pointOf(event), mouseButtons(event));
+            mouseAt(event, true);
             return;
         }
         touch.down(event.pointerId, pointOf(event));
     }
     function move(event: PointerEvent) {
         if (event.pointerType === "mouse") {
-            if (inControl) send(pointOf(event), mouseButtons(event));
+            mouseAt(event, false);
             return;
         }
         touch.move(event.pointerId, pointOf(event));
     }
     function up(event: PointerEvent) {
         if (event.pointerType === "mouse") {
-            if (inControl) send(pointOf(event), mouseButtons(event));
+            mouseAt(event, false);
             return;
         }
         touch.up(event.pointerId, pointOf(event));
     }
     function wheel(event: WheelEvent) {
         if (!inControl) return;
-        send(pointOf(event), event.deltaY < 0 ? SCROLL_UP : SCROLL_DOWN);
-        send(pointOf(event), 0);
+        const step = (button: number) => {
+            send(pointOf(event), button);
+            send(pointOf(event), 0);
+        };
+        if (event.deltaY) step(event.deltaY < 0 ? SCROLL_UP : SCROLL_DOWN);
+        if (event.deltaX) step(event.deltaX < 0 ? SCROLL_LEFT : SCROLL_RIGHT);
     }
 
     // ---------- The phone's keyboard ----------
@@ -311,7 +357,11 @@
                     on:pointerdown={down}
                     on:pointermove={move}
                     on:pointerup={up}
-                    on:pointercancel={(event) => touch.cancel(event.pointerId)}
+                    on:pointercancel={(event) => {
+                        dropMouse(event);
+                        touch.cancel(event.pointerId);
+                    }}
+                    on:lostpointercapture={dropMouse}
                     on:wheel|preventDefault={wheel}
                     on:contextmenu|preventDefault
                 />

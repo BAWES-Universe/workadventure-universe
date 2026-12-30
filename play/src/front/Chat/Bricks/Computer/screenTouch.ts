@@ -25,6 +25,8 @@ export const SCROLL_RIGHT = 64;
 export interface ScreenTouchDeps {
     /** Whether the keyboard and mouse are the person's right now. Read at the moment of every send, never remembered. */
     inControl(): boolean;
+    /** Whether the point is on the computer's picture, not beside it: nothing is pressed from outside. */
+    onPicture?(point: Point): boolean;
     /** Sends the mouse to the computer: where it is, and which buttons are down. */
     send(point: Point, buttons: number): void;
     /** Moves the person's own view. */
@@ -90,6 +92,7 @@ export function createScreenTouch(deps: ScreenTouchDeps): ScreenTouch {
     let scrollY = 0;
     let lastTap: { at: number; point: Point } | undefined;
 
+    const onPicture = (point: Point) => deps.onPicture?.(point) ?? true;
     const send = (point: Point, buttons: number) => {
         if (deps.inControl()) deps.send(point, buttons);
     };
@@ -131,6 +134,7 @@ export function createScreenTouch(deps: ScreenTouchDeps): ScreenTouch {
 
     function tap(point: Point) {
         if (deps.inControl()) {
+            if (!onPicture(point)) return;
             // Sent at once: a second tap right after is the computer's own double click
             send(point, BUTTON_LEFT);
             send(point, 0);
@@ -162,7 +166,7 @@ export function createScreenTouch(deps: ScreenTouchDeps): ScreenTouch {
                 scrollX = 0;
                 scrollY = 0;
                 stopHold();
-                if (deps.inControl())
+                if (deps.inControl() && onPicture(point))
                     holdTimer = setTimer(() => {
                         holdTimer = undefined;
                         if (phase === "pressed" && deps.inControl()) phase = "held";
