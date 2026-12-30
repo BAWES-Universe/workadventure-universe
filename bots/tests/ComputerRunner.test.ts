@@ -271,6 +271,33 @@ describe('a job that runs', () => {
         expect(progress.slice(terminal + 1).some((a) => a.background === false && a.stepDone === 1 && a.label === 'Checking the render')).toBe(true);
     });
 
+    it('says a terminal step again when its first report did not get through, until Orbit has confirmed it (game #2170)', async () => {
+        const events: RunnerEvent[] = [
+            { type: 'created', id: 'r', sessionId: 's' },
+            { type: 'tool', state: 'started', tool: 'terminal', label: 'npm install' },
+            // the first report is lost; another long command starts before anything completes
+            { type: 'tool', state: 'started', tool: 'terminal', label: 'npm run build' },
+            { type: 'tool', state: 'completed', tool: 'terminal' },
+            { type: 'completed', outputText: '[[done]]', usage: null },
+        ];
+        const { orbit, seen } = fakeOrbit([events]);
+        const action = orbit.action;
+        let lost = 1;
+        orbit.action = async (botId, jobId, body) => {
+            if (body.action === 'progress' && lost > 0) {
+                lost--;
+                seen.actions.push(body);
+                throw new Error('Orbit could not be reached');
+            }
+            return action(botId, jobId, body);
+        };
+        await runJob(orbit);
+        const told = seen.actions.filter((a) => a.action === 'progress' && a.background === true);
+        // The lost report, then the next terminal step's start sent it again before that step ended (still no step done)
+        expect(told.length).toBeGreaterThanOrEqual(2);
+        expect(told[1].stepDone).toBe(0);
+    });
+
     it('sends no `background` before any step has been named, so Orbit keeps it unsaid', async () => {
         const events: RunnerEvent[] = [
             { type: 'created', id: 'r', sessionId: 's' },
