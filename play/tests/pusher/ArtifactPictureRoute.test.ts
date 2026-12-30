@@ -86,7 +86,7 @@ describe("asking the game's server for a page's picture", () => {
 
     it("is never kept by the browser or anything between", async () => {
         const answer = await ask("alice", { chat: BUBBLE });
-        expect(answer.headers.get("cache-control")).toBe("no-store");
+        expect(answer.headers.get("cache-control")).toBe("private, no-store");
         expect(await answer.json()).toEqual({ createdAt: "2026-12-27T00:00:00.000Z", picture: null });
     });
 });
