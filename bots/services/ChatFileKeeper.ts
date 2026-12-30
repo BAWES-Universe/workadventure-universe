@@ -190,6 +190,7 @@ export class ChatFileKeeper {
                     try {
                         const parsed = await this.parse(job.upload.url, readAgain.mimeType, job.maxTextChars, {
                             owner: flightKey,
+                            botId: job.call.botId,
                             priority: 'background',
                             signal: controller.signal,
                         });

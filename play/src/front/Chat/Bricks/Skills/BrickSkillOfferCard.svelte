@@ -4,7 +4,8 @@
     import LL from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { myBricksStore } from "../MyBricksStore";
-    import type { SkillOffer } from "./BrickSkill";
+    import { botApiService } from "../../../external-modules/bots/services/BotApiService";
+    import { readSkillDetail, type SkillOffer } from "./BrickSkill";
     import { brickSkills, changeSkills, loadSkills } from "./BrickSkillStore";
     import { problemWords } from "./SkillWords";
 
@@ -50,13 +51,33 @@
     });
 
     $: stored = $brickSkills.get(offer.botId);
-    // Saved before: the card says so instead of offering it again
+    $: same =
+        stored && stored !== "failed"
+            ? stored.skills.find((skill) => skill.source === "taught" && skill.title === title.trim())
+            : undefined;
+    $: if (same && same.id !== asked) void readKept(same.id);
+    // Saved before: the card says so instead of offering it again. The same title with other steps is a new offer
     $: already =
-        saved ||
-        (!!stored &&
-            stored !== "failed" &&
-            stored.skills.some((skill) => skill.source === "taught" && skill.title === title.trim()));
+        saved || (!!same && kept?.id === same.id && kept.file.endsWith(`\n# ${title.trim()}\n\n${steps.trim()}\n`));
+    /** Until the saved steps are read, the card neither offers nor says saved */
+    $: unsure = !saved && !!same && kept?.id !== same.id;
     $: name = ($myBricksStore ?? []).find((brick) => brick.id === offer.botId)?.name ?? "Brick";
+
+    let asked: string | undefined;
+    let kept: { id: string; file: string } | undefined;
+
+    async function readKept(id: string) {
+        asked = id;
+        let file = "";
+        try {
+            const detail = readSkillDetail(await botApiService.brickSkill(offer.botId, id));
+            file = detail?.files.find((one) => one.path === "SKILL.md")?.text ?? "";
+        } catch (error) {
+            // Offered again: saving it takes the old one's place
+            console.warn("Could not read a saved skill", error);
+        }
+        if (asked === id) kept = { id, file };
+    }
 
     async function save() {
         if (busy || !title.trim() || !steps.trim()) return;
@@ -79,6 +100,7 @@
             <input
                 class="bso-field"
                 bind:value={title}
+                disabled={busy}
                 maxlength="80"
                 aria-label={$LL.chat.brick.skills.nameField()}
                 data-testid="skillOfferTitle"
@@ -86,6 +108,7 @@
             <textarea
                 class="bso-field"
                 bind:value={steps}
+                disabled={busy}
                 rows="5"
                 maxlength="4000"
                 aria-label={$LL.chat.brick.skills.stepsField()}
@@ -99,7 +122,7 @@
             <p class="bso-saved" role="status" data-testid="skillOfferSaved">
                 {$LL.chat.brick.skills.savedTo({ name })}
             </p>
-        {:else}
+        {:else if !unsure}
             <div class="bso-acts">
                 <button
                     type="button"
@@ -112,11 +135,12 @@
                     <button
                         type="button"
                         class="bso-btn"
+                        disabled={busy}
                         data-testid="skillOfferChange"
                         on:click={() => (changing = true)}>{$LL.chat.brick.skills.change()}</button
                     >
                 {/if}
-                <button type="button" class="bso-btn" data-testid="skillOfferNo" on:click={no}
+                <button type="button" class="bso-btn" disabled={busy} data-testid="skillOfferNo" on:click={no}
                     >{$LL.chat.brick.skills.no()}</button
                 >
             </div>
@@ -191,7 +215,8 @@
         border: 0;
         background: linear-gradient(135deg, #8629fc, #4156f6);
     }
-    .bso-go:disabled {
+    .bso-go:disabled,
+    .bso-btn:disabled {
         opacity: 0.5;
         cursor: default;
     }
