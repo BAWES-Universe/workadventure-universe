@@ -28,11 +28,16 @@ export function compareRooms(before: Rooms, after: Rooms): string[] {
             problems.push(`${key}: the room's file is gone`);
         } else if (now === null) {
             problems.push(`${key}: cannot be read`);
-        } else if (old) {
+        } else if (old === null) {
+            problems.push(`${key}: the first snapshot could not read it, so nothing can be compared`);
+        } else {
             const areas = old.areas.filter((id) => !now.areas.includes(id)).length;
             const entities = old.entities.filter((id) => !now.entities.includes(id)).length;
             if (areas || entities) problems.push(`${key}: lost ${areas} area(s) and ${entities} object(s)`);
         }
+    }
+    for (const [key, now] of Object.entries(after)) {
+        if (now === null && !(key in before)) problems.push(`${key}: cannot be read`);
     }
     return problems;
 }

@@ -12,7 +12,7 @@ import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
 import { RECOVERY_COPY } from "./RecoveryCopy";
-import { keepRoomHistory } from "./RoomHistory";
+import { HISTORY_FOLDER, isInHistory, keepRoomHistory } from "./RoomHistory";
 
 const TEMPORARY_NAME = /^\.wam-create-[0-9a-f-]{36}\.tmp$/;
 
@@ -24,15 +24,37 @@ export class DiskFileSystem implements FileSystemInterface {
 
     async deleteFiles(path: string, removed?: (key?: string) => void): Promise<void> {
         const fullPath = this.getFullPath(path);
+        if (isInHistory(path)) {
+            // Only a single copy is ever removed, never a folder of them.
+            if (RECOVERY_COPY.test(path)) await fs.rm(fullPath, { force: true });
+            return;
+        }
         if (await fs.pathExists(fullPath)) {
-            if (path === "/" || path === "" || path === "./") {
+            if ((await fs.stat(fullPath)).isFile()) {
+                await keepRoomHistory(this, path);
+                await fs.rm(fullPath, { force: true });
+            } else if (path === "/" || path === "" || path === "./") {
                 // Special case: if root dir, empty the directory but don't try to remove it (we might not have the right to do so)
-                await fs.emptyDir(fullPath);
+                await this.keepRoomsWithin(path, await this.getAllFilesWithin(fullPath, fullPath));
+                const history = HISTORY_FOLDER.replace("/", "");
+                for (const entry of await fs.promises.readdir(fullPath)) {
+                    // eslint-disable-next-line no-await-in-loop
+                    if (entry !== history) await fs.rm(`${fullPath}/${entry}`, { recursive: true, force: true });
+                }
             } else {
-                if ((await fs.stat(fullPath)).isFile()) await keepRoomHistory(this, path);
+                await this.keepRoomsWithin(path, await this.getAllFilesWithin(fullPath, fullPath));
                 await fs.rm(fullPath, { recursive: true, force: true });
             }
             removed?.();
+        }
+    }
+
+    /** Copies every room about to be removed, before any of them is: one failure leaves them all in place. */
+    private async keepRoomsWithin(directory: string, files: string[]): Promise<void> {
+        for (const file of files) {
+            const key = path.posix.join(directory, file).replace(/^\/+/, "");
+            // eslint-disable-next-line no-await-in-loop
+            if (!isInHistory(key)) await keepRoomHistory(this, key);
         }
     }
 
@@ -45,7 +67,7 @@ export class DiskFileSystem implements FileSystemInterface {
         if (await fs.pathExists(fullPath)) {
             const files = await this.getAllFilesWithin(fullPath, fullPath);
             const brought = new Set(filesFromZip);
-            const promises: Promise<void>[] = [];
+            const doomed: string[] = [];
             for (const file of files) {
                 // What the ZIP brings under the same name is written over, never removed first.
                 if (RECOVERY_COPY.test(file) || brought.has(file)) continue;
@@ -56,20 +78,20 @@ export class DiskFileSystem implements FileSystemInterface {
                         continue;
                     }
                 }
-                // eslint-disable-next-line no-await-in-loop
-                await keepRoomHistory(this, path.posix.join(directory, file).replace(/^\/+/, ""));
-                promises.push(
-                    fs.promises.unlink(path.resolve(fullPath, file)).then(
-                        () => {
-                            removed?.(path.posix.join(directory, file).replace(/^\/+/, ""));
-                        },
-                        (error: NodeJS.ErrnoException) => {
-                            // Gone already is what was wanted.
-                            if (error.code !== "ENOENT") throw error;
-                        }
-                    )
-                );
+                doomed.push(file);
             }
+            await this.keepRoomsWithin(directory, doomed);
+            const promises = doomed.map((file) =>
+                fs.promises.unlink(path.resolve(fullPath, file)).then(
+                    () => {
+                        removed?.(path.posix.join(directory, file).replace(/^\/+/, ""));
+                    },
+                    (error: NodeJS.ErrnoException) => {
+                        // Gone already is what was wanted.
+                        if (error.code !== "ENOENT") throw error;
+                    }
+                )
+            );
             // Keep the directory lock until every unlink has finished, even on a partial failure.
             const results = await Promise.allSettled(promises);
             for (const result of results) if (result.status === "rejected") throw result.reason;

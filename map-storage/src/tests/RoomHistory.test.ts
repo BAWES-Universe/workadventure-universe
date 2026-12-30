@@ -1,10 +1,22 @@
 import * as os from "node:os";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+    DeleteObjectCommand,
+    DeleteObjectsCommand,
+    GetObjectCommand,
+    HeadObjectCommand,
+    ListObjectsV2Command,
+    NoSuchKey,
+    PutObjectCommand,
+    type S3,
+} from "@aws-sdk/client-s3";
 import * as fs from "fs-extra";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { compareRooms, readRooms } from "../Scripts/roomCounts";
 import { DiskFileSystem } from "../Upload/DiskFileSystem";
 import { isHistoryCopy, isRecoveryCopy } from "../Upload/RecoveryCopy";
+import { S3FileSystem } from "../Upload/S3FileSystem";
 
 const KEY = "world/office/map.wam";
 const room = (...areas: string[]) => JSON.stringify({ areas: areas.map((id) => ({ id })), entities: {} });
@@ -107,5 +119,161 @@ describe("Room history", () => {
         await files.writeStringAsFile(KEY, room("new"));
         expect(compareRooms(before, await readRooms(files))).toEqual([`${KEY}: lost 2 area(s) and 0 object(s)`]);
         expect(compareRooms(before, {})).toEqual([`${KEY}: the room's file is gone`]);
+    });
+
+    it.each(["world/office", "world", ""])("copies every room before a folder is deleted (%s)", async (folder) => {
+        await files.writeStringAsFileIfAbsent("world/office/annex/map.wam", room("annex"));
+        await files.deleteFiles(folder);
+        expect(await files.listFiles("", ".wam")).toEqual([]);
+        expect((await copies()).sort()).toEqual([room("annex"), room("lobby", "desk")]);
+        expect((await files.listFiles("__history/")).filter(isHistoryCopy)).toHaveLength(2);
+        // Deleting everything again, the history included by name, takes no copy away.
+        await files.deleteFiles("");
+        await files.deleteFiles("__history");
+        expect((await files.listFiles("__history/")).filter(isHistoryCopy)).toHaveLength(2);
+    });
+
+    it("leaves every room in place when one of them cannot be copied", async () => {
+        await files.writeStringAsFileIfAbsent("world/office/b.wam", room("b"));
+        const write = files.writeStringAsFileIfAbsent.bind(files);
+        vi.spyOn(files, "writeStringAsFileIfAbsent")
+            .mockImplementationOnce(write)
+            .mockRejectedValue(new Error("SlowDown"));
+        await expect(files.deleteFiles("world/office")).rejects.toThrow("SlowDown");
+        await expect(files.deleteFilesExceptWAM("world/office", [])).rejects.toThrow("SlowDown");
+        expect(await files.listFiles("", ".wam")).toHaveLength(2);
+    });
+
+    it("starts no removal it does not wait for", async () => {
+        await files.writeStringAsFileIfAbsent("world/office/b.wam", room("b"));
+        const write = files.writeStringAsFileIfAbsent.bind(files);
+        vi.spyOn(files, "writeStringAsFileIfAbsent")
+            .mockImplementationOnce(write)
+            .mockRejectedValue(new Error("SlowDown"));
+        const removed = vi.fn();
+        await expect(files.deleteFilesExceptWAM("world/office", [], removed)).rejects.toThrow("SlowDown");
+        await delay(20);
+        expect(removed).not.toHaveBeenCalled();
+    });
+
+    it("keeps every version saved within one millisecond", async () => {
+        await files.writeStringAsFile(KEY, room("lobby"));
+        await files.writeStringAsFile(KEY, room());
+        expect((await copies()).sort()).toEqual([room("lobby", "desk"), room("lobby")].sort());
+    });
+
+    it("never counts a taken name as a copy", async () => {
+        vi.spyOn(files, "writeStringAsFileIfAbsent").mockResolvedValue(false);
+        await expect(files.writeStringAsFile(KEY, room())).rejects.toThrow("free name");
+        expect(await files.readFileAsString(KEY)).toBe(room("lobby", "desk"));
+    });
+
+    it("keeps apart two rooms whose long names are cut to the same one", async () => {
+        const [first, second] = ["1", "2"].map((end) => `world/office/${"a".repeat(220)}${end}.wam`);
+        await files.writeStringAsFileIfAbsent(first, room("first"));
+        await files.writeStringAsFileIfAbsent(second, room("second"));
+        await files.writeStringAsFile(first, room());
+        for (let i = 0; i < 12; i++) {
+            later(1000);
+            // eslint-disable-next-line no-await-in-loop
+            await files.writeStringAsFile(second, room(`b${i}`));
+        }
+        later(31 * 24 * 60 * 60 * 1000);
+        await files.writeStringAsFile(second, room("new"));
+        // The other room's pruning leaves the first one's only copy.
+        expect(await copies()).toContain(room("first"));
+    });
+
+    it("fails the release check for an unreadable room, old or new", () => {
+        const fine = { areas: [], entities: [] };
+        expect(compareRooms({}, { "a.wam": null })).toEqual(["a.wam: cannot be read"]);
+        expect(compareRooms({ "a.wam": null }, { "a.wam": fine })).toEqual([
+            "a.wam: the first snapshot could not read it, so nothing can be compared",
+        ]);
+    });
+
+    describe("on an S3 store", () => {
+        const store = (names: string[], refuseCopy: number) => {
+            const objects = new Map(names.map((name) => [name, room(name)]));
+            const reads: string[] = [];
+            let copied = 0;
+            const missing = () =>
+                Promise.reject(new NoSuchKey({ message: "none", $metadata: { httpStatusCode: 404 } }));
+            const send = (command: unknown) => {
+                if (command instanceof ListObjectsV2Command) {
+                    // Two keys to a page.
+                    const found = [...objects.keys()]
+                        .filter((name) => name.startsWith(command.input.Prefix ?? ""))
+                        .sort()
+                        .filter((name) => name > (command.input.ContinuationToken ?? ""));
+                    const page = found.slice(0, 2);
+                    return Promise.resolve({
+                        Contents: page.map((Key) => ({ Key })),
+                        IsTruncated: found.length > 2,
+                        NextContinuationToken: page.at(-1),
+                    });
+                }
+                if (command instanceof HeadObjectCommand) {
+                    return objects.has(command.input.Key ?? "") ? Promise.resolve({}) : missing();
+                }
+                if (command instanceof GetObjectCommand) {
+                    reads.push(command.input.Key ?? "");
+                    return Promise.resolve({ Body: "{}" });
+                }
+                if (command instanceof PutObjectCommand) {
+                    const Key = command.input.Key ?? "";
+                    if (Key.startsWith("__history/") && ++copied === refuseCopy) {
+                        return Promise.reject(new Error("SlowDown"));
+                    }
+                    objects.set(Key, command.input.Body as string);
+                    return Promise.resolve({ ETag: "1" });
+                }
+                if (command instanceof DeleteObjectsCommand) {
+                    for (const { Key } of command.input.Delete?.Objects ?? []) objects.delete(Key ?? "");
+                    return Promise.resolve({});
+                }
+                if (command instanceof DeleteObjectCommand) objects.delete(command.input.Key ?? "");
+                return Promise.resolve({});
+            };
+            const getObject = ({ Key }: { Key: string }) => {
+                const content = objects.get(Key);
+                if (content === undefined) return missing();
+                return Promise.resolve({ Body: { transformToString: () => Promise.resolve(content) } });
+            };
+            const s3 = new S3FileSystem({ send, getObject } as unknown as S3, "bucket");
+            // The bucket check is its own test's business.
+            vi.spyOn(s3, "assertCanCreate").mockResolvedValue(undefined);
+            const rooms = () => [...objects.keys()].filter((name) => name.endsWith(".wam"));
+            const history = () => [...objects.keys()].filter(isHistoryCopy);
+            return { s3, rooms, history, reads };
+        };
+        const names = ["w/a.wam", "w/b.png", "w/c/d.wam", "w/e.png", "w/f.wam"];
+
+        it("copies every room on every page before a folder is deleted", async () => {
+            const { s3, rooms, history } = store(names, 0);
+            await s3.deleteFiles("w");
+            expect(rooms()).toEqual([]);
+            expect(history()).toHaveLength(3);
+            await s3.deleteFiles("__history");
+            expect(history()).toHaveLength(3);
+        });
+
+        it.each(["delete", "replace"])("removes nothing when the second copy fails (%s)", async (how) => {
+            const { s3, rooms } = store(names, 2);
+            const removed = vi.fn();
+            const done = how === "delete" ? s3.deleteFiles("w", removed) : s3.deleteFilesExceptWAM("w", [], removed);
+            await expect(done).rejects.toThrow("SlowDown");
+            expect(rooms()).toHaveLength(3);
+            expect(removed).not.toHaveBeenCalled();
+        });
+
+        it("fetches no history copy for a download", async () => {
+            const { s3, reads } = store(names, 0);
+            await s3.deleteFiles("w/a.wam");
+            reads.length = 0;
+            await s3.archiveDirectory({ append: vi.fn() } as never, "");
+            expect(reads.filter(isHistoryCopy)).toEqual([]);
+            expect(reads).toContain("w/f.wam");
+        });
     });
 });

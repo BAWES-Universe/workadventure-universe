@@ -1,3 +1,4 @@
+import { createHash, randomBytes } from "node:crypto";
 import path from "node:path";
 import * as Sentry from "@sentry/node";
 import { FileNotFoundError } from "./FileNotFoundError";
@@ -6,11 +7,16 @@ import { isHistoryCopy } from "./RecoveryCopy";
 
 /*
  * A room's file is the only place its areas and objects are. Before it is overwritten or removed, what it holds is
- * copied to __history/<folder>/<room>.wam.history-<UTC time>.bak. To restore a room, copy one of these back over the
+ * copied to __history/<folder>/<room>.wam.history-<UTC time>-<room hash>-<random>.bak. To restore a room, copy one of these back over the
  * .wam. The folder is apart from the rooms, so deleting or replacing a room's folder leaves its history in place.
  */
 
 export const HISTORY_FOLDER = "__history/";
+
+/** Whether a path is the history folder or something in it. Folder deletions leave it alone. */
+export function isInHistory(key: string): boolean {
+    return `${path.posix.normalize(`/${key}`)}/`.startsWith(`/${HISTORY_FOLDER}`);
+}
 
 /** Ordinary edits keep one copy in this time. A save that removes an area or an object always keeps one. */
 const COPY_EVERY_MS = 10 * 60 * 1000;
@@ -53,6 +59,14 @@ function reportEmptied(key: string, before: string, after: string): void {
     Sentry.captureMessage(message, { level: "warning", extra: { key, areas: old.areas.length } });
 }
 
+/** Tells rooms apart where a long name had to be cut. */
+function roomHash(key: string): string {
+    return createHash("sha256")
+        .update(path.posix.normalize(`/${key}`))
+        .digest("hex")
+        .slice(0, 8);
+}
+
 /** Disks refuse a file name over 255 bytes. */
 function copyStem(key: string): string {
     let name = "";
@@ -72,8 +86,9 @@ function folderOf(key: string): string {
 async function removeOldCopies(fileSystem: FileSystemInterface, key: string, now: number): Promise<void> {
     const folder = HISTORY_FOLDER + folderOf(key);
     const stem = copyStem(key);
+    const hash = `-${roomHash(key)}-`;
     const copies = (await fileSystem.listFiles(folder))
-        .filter((name) => name.startsWith(stem) && isHistoryCopy(name))
+        .filter((name) => name.startsWith(stem) && name.includes(hash) && isHistoryCopy(name))
         // The names hold the time, so the newest sort last.
         .sort();
     const oldest = new Date(now - KEEP_FOR_MS).toISOString().replace(/[-:.]/g, "");
@@ -81,6 +96,18 @@ async function removeOldCopies(fileSystem: FileSystemInterface, key: string, now
         // eslint-disable-next-line no-await-in-loop
         if (name.slice(stem.length) < oldest) await fileSystem.deleteFiles(folder + name);
     }
+}
+
+/** A name already taken holds something else: never counted as a copy of this. */
+async function writeCopy(fileSystem: FileSystemInterface, key: string, content: string, now: number): Promise<void> {
+    const stamp = new Date(now).toISOString().replace(/[-:.]/g, "");
+    const start = `${HISTORY_FOLDER}${folderOf(key)}${copyStem(key)}${stamp}-${roomHash(key)}-`;
+    for (let attempt = 0; attempt < 3; attempt++) {
+        // eslint-disable-next-line no-await-in-loop
+        if (await fileSystem.writeStringAsFileIfAbsent(`${start}${randomBytes(3).toString("hex")}.bak`, content))
+            return;
+    }
+    throw new Error(`Could not find a free name for a history copy of ${key}`);
 }
 
 /**
@@ -104,10 +131,8 @@ export async function keepRoomHistory(fileSystem: FileSystemInterface, key: stri
     const now = Date.now();
     if (!destructive && now - (kept.get(key) ?? 0) < COPY_EVERY_MS) return;
 
-    const stamp = new Date(now).toISOString().replace(/[-:.]/g, "");
-    const copy = `${HISTORY_FOLDER}${folderOf(key)}${copyStem(key)}${stamp}.bak`;
     try {
-        await fileSystem.writeStringAsFileIfAbsent(copy, current);
+        await writeCopy(fileSystem, key, current, now);
     } catch (error) {
         if (destructive) throw error;
         console.error(`[${new Date().toISOString()}] Could not keep a history copy of ${key}`, error);

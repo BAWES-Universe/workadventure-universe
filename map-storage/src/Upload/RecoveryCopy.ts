@@ -3,11 +3,12 @@ import path from "node:path";
 
 // The names MapsManager gives the copies it keeps beside a room's file. A copy can be the only one of an edit: it is
 // never served or changed on request, and replacing a folder from a ZIP leaves it in place.
-export const RECOVERY_COPY = /\.wam\.(?:(?:replaced|unsaved)-[0-9a-f]{12,64}|history-\d{8}T\d{9}Z)\.bak$/i;
+export const RECOVERY_COPY =
+    /\.wam\.(?:(?:replaced|unsaved)-[0-9a-f]{12,64}|history-\d{8}T\d{9}Z-[0-9a-f]{8}-[0-9a-f]{6})\.bak$/i;
 
 /** The copies RoomHistory keeps of earlier versions. */
 export function isHistoryCopy(key: string): boolean {
-    return /\.wam\.history-\d{8}T\d{9}Z\.bak$/i.test(key);
+    return /\.wam\.history-\d{8}T\d{9}Z-[0-9a-f]{8}-[0-9a-f]{6}\.bak$/i.test(key);
 }
 
 /** Whether a key or path names a copy. The disk store also resolves "x.bak/" and "x.bak/." to "x.bak". */
