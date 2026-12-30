@@ -19,6 +19,7 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import type { BrickSkillText } from '../ai/BrickSkills';
 import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
@@ -379,7 +380,8 @@ export interface BotConfiguration {
     // `deleted` (#1996): its owner deleted it and Undo can still give it back. It answers nobody and keeps its chat.
     // `visiting` (#2005): it walks beside this person (their game uuid) in the room `roomUrl`, and goes when they do.
     // `home` (#2005): it lives in the room `roomUrl`, put there by this person (their game uuid), and stays at its spot.
-    brick?: { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany };
+    // `skills`: the skills turned on for it, by name and what each is for; words it is told, never a permission.
+    brick?: { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany; skills?: BrickSkillText[] };
     userId?: string; // User who created the bot
     behaviorType: 'idle' | 'patrol' | 'social';
     behaviorConfig: Record<string, any>;
@@ -433,14 +435,23 @@ function companyOf(value: unknown): BrickCompany | undefined {
 }
 
 /** Whose Brick a configuration from Orbit is (#1995), or null for a room bot and for anything that isn't shaped like one. */
-function brickOf(data: unknown): { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany } | null {
+/** The skills of a configuration, each only when it is whole. */
+function skillsIn(value: unknown): BrickSkillText[] {
+    return (Array.isArray(value) ? value : []).filter((one): one is BrickSkillText => {
+        const skill = one as Partial<BrickSkillText> | null;
+        return !!skill && typeof skill.name === 'string' && typeof skill.title === 'string' && typeof skill.description === 'string';
+    });
+}
+
+function brickOf(data: unknown): { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany; skills?: BrickSkillText[] } | null {
     const brick = (data as { brick?: unknown } | null)?.brick;
     if (!brick || typeof brick !== 'object') return null;
-    const { ownerId, ownerUuid, isDefault, deleted, visiting, home } = brick as { ownerId?: unknown; ownerUuid?: unknown; isDefault?: unknown; deleted?: unknown; visiting?: unknown; home?: unknown };
+    const { ownerId, ownerUuid, isDefault, deleted, visiting, home, skills } = brick as { ownerId?: unknown; ownerUuid?: unknown; isDefault?: unknown; deleted?: unknown; visiting?: unknown; home?: unknown; skills?: unknown };
+    const has = skillsIn(skills);
     if (typeof ownerId !== 'string' || !ownerId) return null;
     const company = companyOf(visiting);
     const lives = companyOf(home);
-    return { ownerId, ...(typeof ownerUuid === 'string' && ownerUuid ? { ownerUuid } : {}), isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}) };
+    return { ownerId, ...(typeof ownerUuid === 'string' && ownerUuid ? { ownerUuid } : {}), isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}), ...(has.length ? { skills: has } : {}) };
 }
 
 /** One Instant App tool as Orbit offers it to a Brick right now (Orbit `GET /api/instant/tools`). The schema goes to the model as it is. */
@@ -1580,6 +1591,11 @@ export class AdminApiService {
         const brick = brickCardOf(response.data?.brick);
         if (!brick) throw new Error('Orbit answered without a Brick');
         return { made: response.data?.made === true, brick };
+    }
+
+    /** Skills: the one to check next, what the check found, and a skill's files for the Brick to read (Orbit `POST /api/bricks/skills`). */
+    async skillCall<T>(body: Record<string, unknown>): Promise<T> {
+        return (await this.brickCall<T>('post', 'api/bricks/skills', body)).data;
     }
 
     /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */

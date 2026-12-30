@@ -140,7 +140,7 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
             await openGroup();
             expect(game.getMyMemory).toHaveBeenCalledWith(BOT);
             expect(byId("bot-page-group-memory")?.textContent).toContain("Memory");
-            expect(byId("bot-page-group-memory")?.textContent).toContain("5 things about you");
+            expect(byId("bot-page-group-memory")?.textContent).toContain("What Brick knows about you. 5 things");
             expect(text()).toContain(
                 "What Brick remembers about you, from your chats with it. Only you see this list."
             );
@@ -164,7 +164,7 @@ describe("Memory and Files on a Brick's page (#2003)", () => {
             await settle();
             expect(game.forgetMyMemory).toHaveBeenCalledWith(BOT, { itemId: "k2" });
             expect(rowsText("memoryRow").join(" ")).not.toContain("jazz");
-            expect(byId("bot-page-group-memory")?.textContent).toContain("4 things about you");
+            expect(byId("bot-page-group-memory")?.textContent).toContain("What Brick knows about you. 4 things");
         });
 
         it("says so, and keeps the thing, when Orbit refuses", async () => {

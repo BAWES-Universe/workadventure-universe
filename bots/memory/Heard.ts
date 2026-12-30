@@ -12,6 +12,9 @@
  * The server decides with this, not a model: a reply other people read is built without the private things, so there is
  * nothing in it to keep secret.
  */
+/** The name a bot's direct chat has where a nearby chat has its room's. */
+export const DM_SPACE_NAME = 'matrix-dm';
+
 export interface Heard {
     /**
      * A direct message, or the nearby chat of a bubble or meeting room. 'open' is for a note of the bot's own that says
