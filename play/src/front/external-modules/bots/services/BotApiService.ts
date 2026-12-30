@@ -2212,11 +2212,18 @@ export class BotApiService {
     /**
      * The owner's own tap on a goal or task (game #2002): Pause, Resume, Mark done, Reopen, Snooze, Keep going or Run now. Answers `{ item }`
      * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run.
+     * `onKey` is "Go on" on what waits for the person's word: the account that was named, as the item sent it.
      */
-    async tapBrickItem(brickId: string, itemId: string, action: string, key?: string): Promise<unknown> {
+    async tapBrickItem(
+        brickId: string,
+        itemId: string,
+        action: string,
+        key?: string,
+        onKey?: string
+    ): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
             method: "PATCH",
-            body: JSON.stringify(key === undefined ? { action } : { action, key }),
+            body: JSON.stringify({ action, key, onKey }),
         });
     }
 
