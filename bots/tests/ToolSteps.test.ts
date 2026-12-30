@@ -497,7 +497,7 @@ describe('a step opens to the file it made (#1545 follow-up)', () => {
         steps.finish([
             { id: 'a', ok: true, files: ['https://cdn.test/one.mp3'] },
             { id: 'b', ok: true, files: ['https://cdn.test/two.mp3', 'https://cdn.test/three.mp3'] },
-            { id: 'c', ok: false, files: ['name:plan.md'] },
+            { id: 'c', ok: false, files: ['https://cdn.test/plan.md'] },
         ]);
         return steps;
     };
@@ -513,8 +513,24 @@ describe('a step opens to the file it made (#1545 follow-up)', () => {
 
     it('links nothing for a call that failed or a file no step made', () => {
         const steps = made();
-        expect(steps.link(['name:plan.md'], '$plan')).toBe(false);
+        expect(steps.link(['https://cdn.test/plan.md'], '$plan')).toBe(false);
         expect(steps.link(['https://cdn.test/other.png'], '$other')).toBe(false);
+    });
+
+    it('gives each of two calls for the same artifact its own card', () => {
+        const steps = new ReplySteps(0);
+        steps.start([
+            { id: 'a', doing: 'x', done: 'x', group: 'g' },
+            { id: 'b', doing: 'x', done: 'x', group: 'g' },
+        ]);
+        steps.finish([
+            { id: 'a', ok: true, files: ['artifact:one'] },
+            { id: 'b', ok: true, files: ['artifact:one'] },
+        ]);
+        expect(steps.link(['artifact:one'], '$made')).toBe(true);
+        expect(steps.link(['artifact:one'], '$changed')).toBe(true);
+        expect(steps.link(['artifact:one'], '$again')).toBe(false);
+        expect(steps.field().steps.map((step) => step.open)).toEqual(['$made', '$changed']);
     });
 
     it('takes a name and a Gmail conversation from the result only when the step had no detail of its own', () => {

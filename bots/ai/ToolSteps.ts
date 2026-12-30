@@ -66,7 +66,7 @@ export interface ToolStepResult {
     done?: string;
     /** In a direct message: a name the call is about (a mail's subject, a sheet's or page's name), when the step had none. */
     detail?: string;
-    /** In a direct message: what the files this call handed over are known by (a link, `name:<file>`, `artifact:<id>`). Never shown. */
+    /** In a direct message: what the files this call handed over are known by (a link, `artifact:<id>`). Never shown. */
     files?: string[];
     /** In a direct message: the Gmail conversation the call wrote a draft or a mail in. The game builds the link. */
     gmail?: string;
@@ -347,8 +347,9 @@ export class ReplySteps {
      * True when a step changed, so the line is sent again.
      */
     link(keys: string[], eventId: string): boolean {
-        const step = this.steps.find((s) => s.files?.some((key) => keys.includes(key)));
-        if (!step || step.open) return false;
+        // The first step still waiting: the same file or artifact can have been handed over by more than one call
+        const step = this.steps.find((s) => !s.open && s.files?.some((key) => keys.includes(key)));
+        if (!step) return false;
         step.open = eventId;
         return true;
     }

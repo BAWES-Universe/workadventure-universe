@@ -492,6 +492,8 @@ export class AIService {
     private orbitKeepsFiles = false;
     /** Which tool made each file the bot was given back, by link (#1508). */
     private madeMedia = new Map<string, MadeWith>();
+    /** Where each made file went, by the call's own result: two files can share a name. Kept off the result, so no address reaches the model. */
+    private madeFileUrls = new WeakMap<object, string>();
     private providerRegistry: AIProviderRegistry;
     private mapDataService?: MapDataService;
     /** The one check right before a tool server's tool runs, and before the model is offered it (#1656). */
@@ -5741,9 +5743,11 @@ ${toolsOffClosing()}`;
         const earlier = memory?.filesMade?.get(once);
         // Marked as a replay: the same file asked for again is not a new one, so it never makes up for a file that was cut off earlier in the turn
         if (earlier) return { ...(await earlier), replayed: true };
+        let sentUrl: string | undefined;
         const making = runMakeFile(args, {
             upload: async (file) => (await uploadAttachmentWithLink(file.bytes, file.mimeType, file.name))?.location ?? null,
             send: async (file, url) => {
+                sentUrl = url;
                 if (this.someoneCameSince(botClient, spaceName, playerId, present)) return SOMEONE_CAME;
                 return this.sendMadeFile(file, url, {
                     botClient,
@@ -5757,6 +5761,7 @@ ${toolsOffClosing()}`;
         });
         if (memory) (memory.filesMade ??= new Map()).set(once, making);
         const result = await making;
+        if (result.success === true && sentUrl) this.madeFileUrls.set(result, sentUrl);
         // A file that could not be made or sent may be tried again
         if (typeof result.error === 'string' && memory?.filesMade?.get(once) === making) memory.filesMade.delete(once);
         return result;
@@ -8025,9 +8030,12 @@ ${toolsOffClosing()}`;
     }
 
     /** The calls a reset starts, as the steps line shows them: tool servers' tools and our own work tools (#1545). */
-    /** What the files a tool call handed over are known by when they reach the chat: its links, a made file's name, an artifact's id. */
+    /** What the files a tool call handed over are known by when they reach the chat: its links, a made file's address, an artifact's id. */
     private stepFilesOf(tr: { id: string; name: string; result: any; readsData?: boolean }): string[] {
-        if (isMakeFileTool(tr.name)) return tr.result?.success === true && typeof tr.result.name === 'string' ? [`name:${tr.result.name}`] : [];
+        if (isMakeFileTool(tr.name)) {
+            const url = tr.result && typeof tr.result === 'object' ? this.madeFileUrls.get(tr.result) : undefined;
+            return url ? [url] : [];
+        }
         if (isArtifactTool(tr.name)) {
             const id = tr.result?.success === true || tr.result?.sent === true ? (tr.result.id ?? tr.result.artifact?.id) : undefined;
             return typeof id === 'string' ? [`artifact:${id}`] : [];

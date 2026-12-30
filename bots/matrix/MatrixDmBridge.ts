@@ -3309,7 +3309,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 else {
                     const together = ready.has(item) && filesSend !== undefined;
                     if (together) galleryEvent ??= fileEvent;
-                    const keys = [item.originalUrl, item.url, item.name ? `name:${item.name}` : undefined].filter((key): key is string => !!key);
+                    const keys = [item.originalUrl, item.url].filter((key): key is string => !!key);
                     reply.fileSent?.(keys, together ? galleryEvent! : fileEvent);
                 }
                 if (sent) {
