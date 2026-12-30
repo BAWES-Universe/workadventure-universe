@@ -89,6 +89,30 @@ describe('change_myself', () => {
         expect(later.note).toContain('Already done');
     });
 
+    it('saves two changes asked in one reply one after the other, so the card ends on the last one saved', async () => {
+        let live = 'Ollie';
+        const answers: (() => void)[] = [];
+        const change = vi.fn(
+            (_bot: string, _user: string, asked: { name?: string }) =>
+                new Promise((resolve) => {
+                    const before = live;
+                    live = asked.name!;
+                    answers.push(() => resolve({ changed: { name: { before, after: asked.name! } } }));
+                })
+        );
+        const { ctx, notes } = context(change);
+        const both = Promise.all([runSelfTool({ name: 'Pixel' }, ctx), runSelfTool({ name: 'Sky' }, ctx)]);
+        await new Promise((resolve) => setImmediate(resolve));
+        // The second is not sent while the first has no answer
+        expect(change).toHaveBeenCalledTimes(1);
+        answers[0]();
+        await new Promise((resolve) => setImmediate(resolve));
+        answers[1]();
+        await both;
+        expect(notes).toEqual([{ kind: 'changed', name: { before: 'Ollie', after: 'Sky' } }]);
+        expect(live).toBe('Sky');
+    });
+
     it('keeps a key or password, and words too big for one message, off the card', async () => {
         for (const after of ['Sign in with password: hunter2-Secret!9', '語'.repeat(11_000)]) {
             const { ctx, notes } = context(vi.fn(async () => ({ changed: { chatInstructions: { before: 'Short.', after } } })));

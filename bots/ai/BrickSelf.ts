@@ -225,6 +225,9 @@ export async function runVoicesTool(args: Record<string, unknown>, context: Pick
     }
 }
 
+/** The change under way in each reply. Calls run side by side, and the card reads them in order, so each starts after the one before is saved. */
+const lastByReply = new WeakMap<BrickNote[], Promise<unknown>>();
+
 /** Runs change_myself. Never throws: the model is told in plain words what happened. */
 export async function runSelfTool(args: Record<string, unknown>, context: SelfToolContext): Promise<Record<string, unknown>> {
     if (context.readOutside) {
@@ -245,7 +248,9 @@ export async function runSelfTool(args: Record<string, unknown>, context: SelfTo
     const key = JSON.stringify([name, look, personality, voice]);
     const already = asked.get(key);
     if (already) return { ...(await already), note: 'Already done in this reply. Do not call this again.' };
-    const run = change(name, look, personality, voice, context);
+    // change() never throws, so the one in front never stops those behind it
+    const run = (lastByReply.get(context.notes) ?? Promise.resolve()).then(() => change(name, look, personality, voice, context));
+    lastByReply.set(context.notes, run);
     asked.set(key, run);
     const result = await run;
     // Only what was done is remembered: after a failure the model may try again in this reply
