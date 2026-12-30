@@ -7035,7 +7035,18 @@ ${toolsOffClosing()}`;
         // Each step this round ran (never a note itself), kept for a note later in this round or this reply
         const recorded = Promise.all(toolPromises.filter((_, index) => validToolCalls[index].name !== REPORT_TOOL))
             .then((results) => {
-                if (reportTurn && reportSources) noteWhatRan(reportTurn, results.map((ran) => (ranOn.has(ran.id) ? { ...ran, ranOn: ranOn.get(ran.id) } : ran)), reportSources);
+                if (!reportTurn || !reportSources) return;
+                // What each call was asked with tells a retry from another job (kept hashed, never sent); arguments nobody can read tell nothing
+                const askedWith = new Map(validToolCalls.map((call) => [call.id, call.arguments]));
+                const argsOf = (id: string): unknown => {
+                    const raw: unknown = askedWith.get(id);
+                    try {
+                        return typeof raw === 'string' ? this.safeParseToolArgs(raw) : raw;
+                    } catch {
+                        return undefined;
+                    }
+                };
+                noteWhatRan(reportTurn, results.map((ran) => ({ ...ran, args: argsOf(ran.id), ...(ranOn.has(ran.id) ? { ranOn: ranOn.get(ran.id) } : {}) })), reportSources);
             })
             .finally(othersRecorded);
 

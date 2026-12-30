@@ -59,8 +59,8 @@ function ranTurn(eventId = '$event-1') {
     const turn = newReportTurn(eventId);
     const sources = { apps: new Map([['Blue_Plover_binder_open', { connectionId: CONNECTION }]]), offered: new Set(['read_page', 'Blue_Plover_binder_open']) };
     noteWhatRan(turn, [{ name: 'read_page', result: { error: 'The page did not open' } }], sources);
-    noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', result: { success: false, error: 'Unauthorized: sign in again' } }], sources);
-    noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', result: { success: false, error: 'Unauthorized: sign in again' } }], sources);
+    noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', args: { binder: 'kites' }, result: { success: false, error: 'Unauthorized: sign in again' } }], sources);
+    noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', args: { binder: 'kites' }, result: { success: false, error: 'Unauthorized: sign in again' } }], sources);
     return turn;
 }
 
@@ -178,9 +178,10 @@ describe('The send_to_universe_team tool', () => {
 
     describe('what failed earlier in the chat (a note sent a reply later, or after the automatic second try)', () => {
         const sources = { apps: new Map(), offered: new Set(['make_artifact', 'use_computer']) };
-        const failed = (chat: string, result: unknown = { error: 'cut', cutOff: true }) => {
+        const menu = { title: 'Menu', kind: 'page', content: '<h1>Menu</h1>' };
+        const failed = (chat: string, result: unknown = { error: 'cut', cutOff: true }, args: unknown = menu) => {
             const turn = newReportTurn('$first', chat);
-            noteWhatRan(turn, [{ name: 'make_artifact', result }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args, result }], sources);
             return turn;
         };
         const later = async (chat: string, over: Record<string, unknown> = {}, again = false) => {
@@ -226,11 +227,11 @@ describe('The send_to_universe_team tool', () => {
             turn.firstMs = 900;
             turn.ai = { type: 'openai', custom: true };
             noteWhatRan(turn, [{ name: 'use_computer', result: { started: true } }], sources);
-            noteWhatRan(turn, [{ name: 'make_artifact', result: { error: 'Orbit could not be reached.', status: 503, unconfirmed: true } }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args: menu, result: { error: 'Orbit could not be reached.', status: 503, unconfirmed: true } }], sources);
             const ctx = context({ turn, context: { ownKey: true } });
             await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', step: 'make_artifact' }, ctx);
             expect(sentOf(ctx).context).toEqual({ ownKey: true, ai: { type: 'openai', custom: true }, run: { ms: 41_000, firstMs: 900, http: 503, before: ['use_computer'], unconfirmed: true } });
-            noteWhatRan(turn, [{ name: 'make_artifact', result: { success: true } }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args: menu, result: { success: true } }], sources);
             const after = context({ turn, context: { ownKey: true } });
             await runReportTool({ kind: 'problem', area: 'pages', effect: 'slowed' }, after);
             expect(sentOf(after).context).toMatchObject({ run: { http: 503, workedLater: true } });
@@ -244,7 +245,8 @@ describe('The send_to_universe_team tool', () => {
         it('a note a reply later says the step worked since', async () => {
             failed('brick|dm|since');
             const turn = newReportTurn('$retry', 'brick|dm|since', true);
-            noteWhatRan(turn, [{ name: 'make_artifact', result: { success: true } }], sources);
+            // The same page, built again shorter in the second try of the same request
+            noteWhatRan(turn, [{ name: 'make_artifact', args: { ...menu, content: '<h1>M</h1>' }, result: { success: true } }], sources);
             const ctx = context({ turn });
             await runReportTool({ kind: 'problem', area: 'pages', effect: 'slowed' }, ctx);
             expect(sentOf(ctx)).toMatchObject({ code: 'make_artifact_cut_off', context: { run: { workedLater: true } } });
@@ -257,15 +259,74 @@ describe('The send_to_universe_team tool', () => {
             expect(await later('brick|dm|b', { kind: 'idea', effect: 'idea' })).toMatchObject({ operation: 'none' });
         });
 
-        it('ends when the same tool works in a new reply, not in the second try, and after half an hour', async () => {
+        it('ends when the same work is done in a new reply, not in the second try, and after half an hour', async () => {
             failed('brick|dm|c');
-            noteWhatRan(newReportTurn('$retry', 'brick|dm|c', true), [{ name: 'make_artifact', result: { saved: true } }], sources);
+            noteWhatRan(newReportTurn('$retry', 'brick|dm|c', true), [{ name: 'make_artifact', args: menu, result: { saved: true } }], sources);
             expect(await later('brick|dm|c')).toMatchObject({ code: 'make_artifact_cut_off' });
-            noteWhatRan(newReportTurn('$next', 'brick|dm|c'), [{ name: 'make_artifact', result: { saved: true } }], sources);
+            noteWhatRan(newReportTurn('$next', 'brick|dm|c'), [{ name: 'make_artifact', args: menu, result: { saved: true } }], sources);
             expect(await later('brick|dm|c')).toMatchObject({ operation: 'none' });
             failed('brick|dm|d');
             vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 60 * 1000);
             expect(await later('brick|dm|d')).toMatchObject({ operation: 'none' });
+        });
+    });
+
+    describe('another job of the same tool is not this one done after all (review of game #2542)', () => {
+        const sources = { apps: new Map(), offered: new Set(['make_artifact', 'change_artifact']) };
+        const pageA = { title: 'Page A', kind: 'page', content: 'secret words of A' };
+        const pageB = { title: 'Page B', kind: 'page', content: 'secret words of B' };
+        const unsaved = { error: 'Universe did not confirm it', unconfirmed: true };
+        const saved = { success: true };
+        const report = async (turn: ReturnType<typeof newReportTurn>, over: Record<string, unknown> = {}) => {
+            const ctx = context({ turn, context: { ownKey: false } });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', ...over }, ctx);
+            return sentOf(ctx) as { code?: string; retried: boolean; context?: { run?: { workedLater?: boolean; unconfirmed?: boolean } } };
+        };
+
+        it('page B saving leaves page A unconfirmed, whether or not the note names the step, and nothing of either page is sent', async () => {
+            for (const over of [{}, { step: 'make_artifact' }]) {
+                const turn = newReportTurn('$ab', 'brick|dm|ab');
+                noteWhatRan(turn, [{ name: 'make_artifact', args: pageA, result: unsaved }], sources);
+                noteWhatRan(turn, [{ name: 'make_artifact', args: pageB, result: saved }], sources);
+                const sent = await report(turn, over);
+                expect(sent).toMatchObject({ code: 'make_artifact_unconfirmed', retried: false, context: { run: { unconfirmed: true } } });
+                expect(sent.context?.run?.workedLater).toBeUndefined();
+                expect(JSON.stringify(sent)).not.toMatch(/secret words|Page A|Page B|"work"|"thing"/);
+            }
+        });
+
+        it('a retry of the same page records that it worked, and the open one is the one reported when another recovered', async () => {
+            const turn = newReportTurn('$retry', 'brick|dm|retry');
+            noteWhatRan(turn, [{ name: 'make_artifact', args: pageA, result: unsaved }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args: { ...pageA, content: 'shorter' }, result: saved }], sources);
+            expect((await report(turn)).context?.run?.workedLater).toBe(true);
+            // A second page fails and is never saved: it is the open one, whatever recovered around it
+            noteWhatRan(turn, [{ name: 'change_artifact', args: { id: 'b', edits: [] }, result: { error: 'no' } }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args: pageB, result: { error: 'no' } }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', args: pageB, result: saved }], sources);
+            expect(await report(turn)).toMatchObject({ code: 'change_artifact_failed', retried: false });
+        });
+
+        it("a later reply's other work does not erase what is still unknown", async () => {
+            const first = newReportTurn('$one', 'brick|dm|keep');
+            noteWhatRan(first, [{ name: 'make_artifact', args: pageA, result: unsaved }], sources);
+            noteWhatRan(newReportTurn('$two', 'brick|dm|keep'), [{ name: 'make_artifact', args: pageB, result: saved }], sources);
+            const after = await report(newReportTurn('$three', 'brick|dm|keep'));
+            expect(after).toMatchObject({ code: 'make_artifact_unconfirmed' });
+            expect(after.context?.run?.workedLater).toBeUndefined();
+            // A second failure that is later done leaves the first still remembered
+            noteWhatRan(newReportTurn('$four', 'brick|dm|keep'), [{ name: 'make_artifact', args: pageB, result: { error: 'no' } }], sources);
+            noteWhatRan(newReportTurn('$five', 'brick|dm|keep'), [{ name: 'make_artifact', args: pageB, result: saved }], sources);
+            expect(await report(newReportTurn('$six', 'brick|dm|keep'))).toMatchObject({ code: 'make_artifact_unconfirmed' });
+        });
+
+        it('with arguments nobody could read, nothing is taken as the same job', async () => {
+            const turn = newReportTurn('$none', 'brick|dm|none');
+            noteWhatRan(turn, [{ name: 'make_artifact', result: unsaved }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', result: saved }], sources);
+            const sent = await report(turn);
+            expect(sent).toMatchObject({ code: 'make_artifact_unconfirmed', retried: false });
+            expect(sent.context?.run?.workedLater).toBeUndefined();
         });
     });
 
@@ -524,7 +585,7 @@ describe('The send_to_universe_team tool', () => {
         expect(ctx.admin.sendBrickReport).toHaveBeenCalledTimes(2);
     });
 
-    it('tried again only when the same tool failed earlier in the reply, not when it ran twice on different things', async () => {
+    it('tried again only when the same work failed earlier in the reply, not when the tool ran on different things', async () => {
         const sources = { apps: new Map(), offered: new Set(['read_page']) };
         const twoPages = newReportTurn('$event-1');
         noteWhatRan(twoPages, [{ name: 'read_page', result: { text: 'first page' } }], sources);
@@ -533,8 +594,9 @@ describe('The send_to_universe_team tool', () => {
         await runReportTool(args, once);
         expect(sentOf(once)).toMatchObject({ operation: 'read_page', failure: 'failed', retried: false });
         const failedTwice = newReportTurn('$event-1');
-        noteWhatRan(failedTwice, [{ name: 'read_page', result: { error: 'The page did not open' } }], sources);
-        noteWhatRan(failedTwice, [{ name: 'read_page', result: { error: 'The page did not open' } }], sources);
+        const page = { url: 'https://example.test/a' };
+        noteWhatRan(failedTwice, [{ name: 'read_page', args: page, result: { error: 'The page did not open' } }], sources);
+        noteWhatRan(failedTwice, [{ name: 'read_page', args: page, result: { error: 'The page did not open' } }], sources);
         const again = context({ turn: failedTwice });
         await runReportTool(args, again);
         expect(sentOf(again)).toMatchObject({ retried: true });
