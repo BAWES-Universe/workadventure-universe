@@ -2529,6 +2529,8 @@ export class AIService {
             const begunCallIds = new Set<string>();
             // Of those, the ones whose complete call has not come yet
             const begunOpen = new Set<string>();
+            // What each call that began was for, by id: a reply cut off inside one never sends the complete call to say it
+            const begunNames = new Map<string, string>();
 
             // For Qwen models, add /no_think to user message instead of system prompt
             const userMessageForQwen = isQwenModel 
@@ -2736,10 +2738,14 @@ export class AIService {
                                 }
                             }
                         }
+                        for (const call of beganNow) begunNames.set(call.id, call.name);
                         const early = this.beginEarly(beganNow.filter(call => canAnnounce(call.name)), begunCallIds, begunOpen, toolServerMap);
                         if (early.length) yield {content: '', done: false, toolSteps: early};
                     }
-                    if (chunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
+                    if (chunk.done && begunOpen.size > 0) {
+                        if (chunk.metadata?.truncated && turn) this.oweCutCalls(turn, begunOpen, begunNames, `Bot ${botId}`, config.model);
+                        yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
+                    }
 
                     // A call whose name is known has begun, though its arguments are still coming in (an artifact's whole
                     // page can take a minute): the steps line starts now instead of when they are complete.
@@ -3287,10 +3293,14 @@ export class AIService {
                                                 }
                                             }
                                         }
+                                        for (const call of beganNext) begunNames.set(call.id, call.name);
                                         const earlyNext = this.beginEarly(beganNext.filter(call => canAnnounce(call.name)), begunCallIds, begunOpen, toolServerMap);
                                         if (earlyNext.length) yield {content: '', done: false, toolSteps: earlyNext};
                                     }
-                                    if (resultChunk.done && begunOpen.size > 0) yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
+                                    if (resultChunk.done && begunOpen.size > 0) {
+                                        if (resultChunk.metadata?.truncated && turn) this.oweCutCalls(turn, begunOpen, begunNames, `Bot ${botId}`, config.model);
+                                        yield {content: '', done: false, toolStepResults: this.endUnfinished(begunOpen)};
+                                    }
                                     const begunNext = this.beginSteps(toolCallAccumulator, toolServerMap, canAnnounce);
                                     if (begunNext.length) yield {content: '', done: false, toolSteps: begunNext};
                                     if (resultChunk.done) {
@@ -8147,6 +8157,21 @@ ${toolsOffClosing()}`;
             openIds.add(call.id);
         }
         return this.stepsOf(fresh, toolServerMap);
+    }
+
+    /**
+     * Claude drops a call altogether when the reply hits its length limit inside it: it began, and the complete call never comes, so
+     * nothing runs and nothing answers "cut off". A make, change or file lost this way is owed like any other that was cut off, so the
+     * words that end the turn are held and it is tried once in parts (see `heldWhenCutOff`).
+     */
+    private oweCutCalls(turn: TurnFacts, openIds: Set<string>, names: Map<string, string>, who: string, model: string): void {
+        for (const id of openIds) {
+            const name = names.get(id) ?? '';
+            if (name === MAKE_FILE_TOOL) turn.fileOwed = [...(turn.fileOwed ?? []), owedOf('file', {})];
+            else if (writesArtifact(name)) turn.artifactOwed = [...(turn.artifactOwed ?? []), owedOf(name === CHANGE_ARTIFACT_TOOL ? 'change' : 'make', {})];
+            else continue;
+            console.warn(`[AIService] ${who} ran out of room while writing ${name} on ${model}: the call never came complete`);
+        }
     }
 
     /**

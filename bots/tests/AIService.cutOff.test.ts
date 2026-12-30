@@ -121,6 +121,14 @@ async function drain(generator: AsyncGenerator<any>): Promise<any[]> {
     return chunks;
 }
 
+/** Claude at the limit inside a call: it says the call began, and the complete call never comes (30 Dec). */
+function cutInside(name: string) {
+    return async function* () {
+        yield { content: "", done: false, toolCalls: [{ id: "toolu_cut", name, arguments: "", began: true }] };
+        yield { content: "", done: true, metadata: { tokensUsed: 32000, completionTokens: 32000, latency: 10, error: false, truncated: true } };
+    };
+}
+
 const LIE = "The Autonode page is in this chat. Open the card and it runs full-screen.";
 
 describe("AIService – a make cut off at the length limit is never reported as made (8 Dec)", () => {
@@ -167,6 +175,35 @@ describe("AIService – a make cut off at the length limit is never reported as 
         expect(asked).toContain("nothing has been said to them yet");
         expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
         expect(chunks[chunks.length - 1].done).toBe(true);
+    });
+
+    it("tries once more in parts when the cut-off call never comes complete, as Claude sends it (30 Dec)", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream
+            .mockImplementationOnce(cutInside("make_artifact"))
+            .mockImplementationOnce(makesSmall)
+            .mockImplementationOnce(says("Here it is, built in two parts."));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+        expect(said(chunks)).toContain("Here it is, built in two parts.");
+        expect(admin.makeArtifact).toHaveBeenCalledTimes(1);
+        expect(mockGenerateStream.mock.calls[1][2]).toContain("cut off at the length limit");
+        expect(chunks.filter((chunk) => chunk.done)).toHaveLength(1);
+    });
+
+    it("says it in the fixed words, never an empty answer, when the second try is cut off the same way", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementation(cutInside("make_artifact"));
+        const chunks = await reply(new AIService(memory, admin, "http://admin.local"));
+        expect(said(chunks)).toBe("I couldn't finish it: it was too long for one reply, even in parts.\n\nNo new version was saved.");
+        expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+        expect(admin.makeArtifact).not.toHaveBeenCalled();
+    });
+
+    it("does not try again when the call lost at the limit writes nothing", async () => {
+        const { admin, memory } = buildMocks();
+        mockGenerateStream.mockImplementation(cutInside("web_look_up"));
+        await reply(new AIService(memory, admin, "http://admin.local"));
+        expect(mockGenerateStream).toHaveBeenCalledTimes(1);
     });
 
     it("ends with the fixed line when the second try saves nothing either, and never shows the success story", async () => {
