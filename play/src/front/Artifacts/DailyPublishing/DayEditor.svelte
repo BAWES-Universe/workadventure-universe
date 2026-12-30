@@ -9,6 +9,7 @@
     export let pins: Pin[];
     export let words: Words;
     export let userId: string | undefined = undefined;
+    export let account: string | undefined = undefined;
     export let onNote: (date: string, note: string) => void;
     export let onPins: (pins: Pin[]) => void;
     export let onOpen: (item: Item) => void;
@@ -68,7 +69,7 @@
         if (noteState === "saving") return;
         const request = generation;
         noteState = "saving";
-        return saveNote(date, note)
+        return saveNote(date, note, account)
             .then((result) => {
                 if (request !== generation) return;
                 note = result.note;
@@ -84,7 +85,7 @@
         if (pinState === "saving") return;
         const request = generation;
         pinState = "saving";
-        return savePin(item, text)
+        return savePin(item, text, account)
             .then((result) => {
                 if (request !== generation) return;
                 onPins(result.pins);

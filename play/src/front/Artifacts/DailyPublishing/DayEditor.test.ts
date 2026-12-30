@@ -52,7 +52,7 @@ describe("Private publishing notes and deliberate public pins", () => {
         await write(fields[0], pin.why);
         button(words.savePin).click();
         await vi.waitFor(() => expect(onPins).toHaveBeenCalledWith([pin]));
-        expect(savePin).toHaveBeenCalledWith(quiz, pin.why);
+        expect(savePin).toHaveBeenCalledWith(quiz, pin.why, undefined);
         expect(saveNote).not.toHaveBeenCalled();
         document.querySelector<HTMLButtonElement>(".project")?.click();
         expect(onOpen).toHaveBeenCalledWith(quiz);
@@ -77,7 +77,7 @@ describe("Private publishing notes and deliberate public pins", () => {
         expect(document.body.textContent).not.toContain(words.pin);
         button(words.unpin).click();
         await vi.waitFor(() => expect(onPins).toHaveBeenCalledWith([]));
-        expect(savePin).toHaveBeenCalledWith(pin, null);
+        expect(savePin).toHaveBeenCalledWith(pin, null, undefined);
     });
 
     it("keeps the reason being typed when another pin is removed", async () => {
@@ -111,7 +111,7 @@ describe("Private publishing notes and deliberate public pins", () => {
         if (!field) throw new Error("Missing note");
         await write(field, "Keep this private");
         button(words.saveNote).click();
-        expect(saveNote).toHaveBeenCalledWith(day.date, "Keep this private");
+        expect(saveNote).toHaveBeenCalledWith(day.date, "Keep this private", undefined);
         view.$set({ day: { date: "2026-12-15", items: [] } });
         await tick();
         finish({ date: day.date, note: "Keep this private" });

@@ -5,7 +5,7 @@
     import { wordsFor } from "../../../i18n/dailyPublishing";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { yourArtifactsList } from "../chatArtifactsList";
-    import { loadPersonal, type Draft, type Personal, type Pin } from "./api";
+    import { accountNow, loadPersonal, type Draft, type Personal, type Pin } from "./api";
     import { byDate, label, openProject, receipt, type ShareResult } from "./calendar";
     import DayEditor from "./DayEditor.svelte";
     import TeamActivity from "./TeamActivity.svelte";
@@ -63,6 +63,14 @@
         draft = value;
     }
 
+    // Another tab signed in as someone else: the view in hand is not theirs to read or to save.
+    function dropOtherAccount() {
+        if (!me?.account || me.account === accountNow()) return;
+        me = undefined;
+        share = undefined;
+        draft = false;
+    }
+
     async function refresh() {
         clearTimeout(timer);
         const turn = ++request;
@@ -72,6 +80,7 @@
             clear();
             return;
         }
+        dropOtherAccount();
         const now = new Date();
         const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
         timer = setTimeout(() => {
@@ -194,6 +203,7 @@
             day={selected}
             pins={me.pins}
             userId={me.userId}
+            account={me.account}
             onNote={updateNote}
             onPins={updatePins}
             onOpen={openProject}
