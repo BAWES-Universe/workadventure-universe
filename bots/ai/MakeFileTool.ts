@@ -263,7 +263,7 @@ function buildCsv(rows: Cell[][]): Buffer {
 const WEB_ADDRESS_ONLY = /^https?:\/\/\S+$/i;
 
 /** A cell that is only a web address: the whole text, and one a URL parser reads with a host ("https://?" is not one). */
-export function isWebAddressText(text: string): boolean {
+function isWebAddressText(text: string): boolean {
     const trimmed = text.trim();
     if (!WEB_ADDRESS_ONLY.test(trimmed)) return false;
     try {
@@ -272,11 +272,6 @@ export function isWebAddressText(text: string): boolean {
     } catch {
         return false;
     }
-}
-
-/** A text that is one web address on its own, written with "http" or as "www.": what a spreadsheet Check and a copy made by the tools count. */
-export function showsWebAddress(text: string): boolean {
-    return isWebAddressText(text) || /^www\.[^\s/$.?#]+\.\S+$/i.test(text.trim());
 }
 
 /**

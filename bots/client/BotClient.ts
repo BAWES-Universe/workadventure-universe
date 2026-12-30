@@ -2628,7 +2628,7 @@ export class BotClient {
      * Show one person, and only them, the fixed card for a reply limit they reached (#1159). Sent as a private event
      * to that person in the bot's nearby chat; the pusher passes it on only when a bot sends it.
      */
-    sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string }): void {
+    sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string; noTime?: boolean }): void {
         // The person's own id in this space (in a call, the caller's, not the bot's call-only one)
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return;
@@ -2703,15 +2703,6 @@ export class BotClient {
         this.lastSpoken.delete(key);
         this.lastSpoken.set(key, Date.now());
         if (this.lastSpoken.size > 500) this.lastSpoken.delete(this.lastSpoken.keys().next().value!);
-    }
-
-    /**
-     * Whether the last line from this person to reach the bot was said out loud and not typed, without using up the
-     * answer `takeSpoken` gives: a typed line forgets the spoken one before it, so this is false for anything typed.
-     */
-    saidOutLoud(spaceName: string, playerId: number): boolean {
-        const at = this.lastSpoken.get(`${spaceName}|${playerId}`);
-        return at !== undefined && Date.now() - at <= BotClient.SPOKEN_FRESH_MS;
     }
 
     /** When the line the bot is answering for this person right now reached it (see BaseBehavior.lineHeardAt). */
@@ -4141,7 +4132,8 @@ export class BotClient {
                             detectedMime,
                             galleryUrls.length > 0 ? galleryUrls : undefined,
                             BotClient.uploadsOf(spaceMessage, detectedMime),
-                            heardAt
+                            heardAt,
+                            !!spaceMessage.spoken
                         )).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);
@@ -4623,6 +4615,7 @@ export class BotClient {
             'xml': 'application/xml',
             'csv': 'text/csv',
             'md': 'text/markdown',
+            'eml': 'message/rfc822',
             'ts': 'text/plain',
             'js': 'text/javascript',
             'py': 'text/plain',

@@ -92,11 +92,6 @@ export interface Outcome {
     result?: string;
     /** The title names the person's file (a file card): the reply written about it goes only while the chat is still only theirs, checked right before it is sent. */
     namesFile?: boolean;
-    /**
-     * It ran, it was a step of this chat's own work and no other card of theirs waits here: the Brick goes on with the rest of what
-     * was asked, in a turn of its own with everything a reply has. Absent: it only says how it ended.
-     */
-    carryOn?: boolean;
 }
 
 export interface ApprovalDeps {
@@ -796,8 +791,6 @@ export class ToolApprovals {
         let recorded = false;
         // The GitHub card an approved call came back with, shown after the run is told
         let showAccess: (() => Promise<void>) | undefined;
-        // Set when the Brick has the rest of the work to do: done last, once this card no longer counts as waiting, since it can take minutes and ask again
-        let carryOn: (() => Promise<void>) | undefined;
         // What a tool asks to be done once the card SHOWS how its run ended (a confirmation that the person was told); never done when the card could not be shown
         const afterCard: Array<() => Promise<void>> = [];
         try {
@@ -865,12 +858,7 @@ export class ToolApprovals {
             if (outcome === 'succeeded') {
                 // The card shows words only; the bot is still told whatever came back (as data), so it can say it in its own words
                 const line = resultLine(result);
-                const said = resultText(result, isMailTool(action.toolName, entry.serverName));
-                // A bubble's card ends in one line; a goal's or task's run carries itself on; a file's computer job reports back itself
-                const goesOn = !card.nearby && !isFileCard(card) && taskItemOf(action.conversationKey) === null && !this.anotherCardWaits(id, card);
-                await finish('succeeded', line ? { result: line } : {}, goesOn ? undefined : 'done', said);
-                if (goesOn) carryOn = () => this.afterRun(card, { botId, roomId, person, title, state: 'done', ...(said ? { result: said } : {}), carryOn: true });
-                return;
+                return void (await finish('succeeded', line ? { result: line } : {}, 'done', resultText(result, isMailTool(action.toolName, entry.serverName))));
             }
             if (outcome === 'uncertain') return void (await finish('uncertain', { unknown: true }, 'unknown'));
             const why = errorLine(result);
@@ -896,25 +884,7 @@ export class ToolApprovals {
             this.dispatching.delete(id);
             card.waiting = false;
             if (showAccess) await showAccess();
-            if (carryOn) await carryOn();
         }
-    }
-
-    /** Another card of this person's, from this chat, is still on their screen waiting: what comes after waits for the last tap. */
-    private anotherCardWaits(id: string, { botId, roomId, person }: Card): boolean {
-        return [...this.cards].some(
-            ([key, card]) =>
-                key !== id &&
-                !card.nearby &&
-                card.waiting &&
-                !card.closing &&
-                card.eventId !== undefined &&
-                card.botId === botId &&
-                card.roomId === roomId &&
-                card.person.uuid === person.uuid &&
-                taskItemOf(card.facts.action.conversationKey) === null &&
-                Date.parse(card.facts.action.reviewExpiresAt) > this.now()
-        );
     }
 
     /* ------------------------------- nearby chat and voice ------------------------------- */

@@ -115,12 +115,11 @@
                 {#each sections as section (section.key)}
                     <div class="bkg-cap gap" data-testid="templateListSection">{section.title}</div>
                     {#each section.cards as card (card.id)}
-                        {@const line = about(card)}
                         <button type="button" class="bkg-tap" data-testid="templateRow" on:click={() => open(card)}>
                             <span class="tp-row-woka"><BrickPicture look={card.look} size={44} /></span>
                             <span class="bkg-mtx">
                                 <span class="bkg-t">{card.name}</span>
-                                {#if line}<span class="bkg-cn">{line}</span>{/if}
+                                {#if about(card)}<span class="bkg-cn">{about(card)}</span>{/if}
                             </span>
                             {#if card.starred}
                                 <span class="tp-star" aria-label={t.starred()}><IconStarFilled font-size="16" /></span>

@@ -324,12 +324,17 @@ export class BotRegistry {
     }
 
     async owedAnswerCards(): Promise<Array<{ txnId: string; value: string }>> {
-        if (!isUp(this.redis)) return [];
+        // Out of reach is not the same as nothing owed
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return [];
+        }
         return Object.entries(await this.redis.hGetAll('bots:matrix:owed-answer-cards')).map(([txnId, value]) => ({ txnId, value }));
     }
 
     async clearOwedAnswerCard(txnId: string): Promise<void> {
         if (isUp(this.redis)) await this.redis.hDel('bots:matrix:owed-answer-cards', txnId);
+        else if (this.sharedStoreSeen) throw new Error('The shared store is down');
     }
 
     /** One server at a time sends an owed card. */

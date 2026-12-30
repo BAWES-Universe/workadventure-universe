@@ -366,13 +366,11 @@ export class IdleBehavior extends BaseBehavior {
         super.onSpaceLeft(spaceName);
     }
 
-    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now()): Promise<void> {
+    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now(), spoken = false): Promise<void> {
         if (!this.bot) {
             return;
         }
 
-        // Asked before anything is waited for: a typed line that follows would answer for this one
-        const spoken = this.bot.saidOutLoud?.(spaceName, senderId) === true;
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
             console.log(`[IdleBehavior] onChatMessage: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
@@ -421,9 +419,8 @@ export class IdleBehavior extends BaseBehavior {
         const memory = ConversationMemory.ofTurn(botId, senderId) ?? this.conversationMemory;
         if (memory) {
             memory.startConversation(botId, senderId);
-            if (arrived) memory.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived);
+            if (arrived || spoken) memory.addMessage(botId, senderId, historyMessage, 'person', spaceName, true, arrived, false, spoken);
             else memory.addMessage(botId, senderId, historyMessage, 'person', spaceName);
-            if (spoken) memory.markSpoken?.(botId, senderId);
             keepFiles();
             memory.extractPersonalInfo(botId, senderId, originalUserMessage, arrived ? arrived.heard : spaceName);
         }
@@ -455,7 +452,7 @@ export class IdleBehavior extends BaseBehavior {
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt
+            url, mediaType, mimeType, galleryUrls, heardAt, undefined, spoken
         );
     }
 

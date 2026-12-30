@@ -125,18 +125,11 @@
                 <Spinner size="lg" />
             </div>
         {/if}
-        {#if drawn || (profileUuid && $cardState.kind === "card")}
-            <div class={isEmbedded || !drawn ? "" : "px-2 py-4"}>
+        {#if drawn}
+            <div class={isEmbedded ? "" : "px-2 py-4"}>
                 <div class="overflow-y-auto" style:max-height="{maxHeigth}px">
                     <div bind:offsetHeight={drawnHeight}>
-                        {#if drawn}<ProfileCard card={drawn} on:openedHere={closeCards} />{/if}
-                        {#if profileUuid}
-                            {#await import("../../Artifacts/Discover/Saved/MakerVisit.svelte") then visit}
-                                <svelte:component this={visit.default} uuid={profileUuid} close={closeCards} />
-                            {:catch}
-                                <!-- Keep the visit card usable if the gallery is unavailable. -->
-                            {/await}
-                        {/if}
+                        <ProfileCard card={drawn} on:openedHere={closeCards} />
                     </div>
                 </div>
             </div>

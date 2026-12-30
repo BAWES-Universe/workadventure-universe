@@ -39,7 +39,6 @@ import Debug from "debug";
 import { userMessageManager } from "../../Administration/UserMessageManager";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { urlManager } from "../../Url/UrlManager";
-import { openDiscover } from "../../Artifacts/Discover/open";
 import { mediaManager } from "../../WebRtc/MediaManager";
 import { iceServersManager } from "../../WebRtc/IceServersManager";
 import { UserInputManager } from "../UserInput/UserInputManager";
@@ -2300,7 +2299,6 @@ export class GameScene extends DirtyScene {
                 this.initExtensionModule();
 
                 this.tryOpenMapEditorWithToolEditorParameter();
-                this.tryOpenDiscoverWithParameter();
 
                 this.subscribeToStores();
 
@@ -3878,13 +3876,6 @@ export class GameScene extends DirtyScene {
             }
             urlManager.clearHashParameter();
         }
-    }
-
-    /** "#discover=1": a public page's "Explore Discover" link lands here. */
-    private tryOpenDiscoverWithParameter(): void {
-        if (!urlManager.getHashParameter("discover")) return;
-        openDiscover();
-        urlManager.clearHashParameter();
     }
 
     /**

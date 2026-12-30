@@ -1701,8 +1701,9 @@ export abstract class BaseBehavior {
      * @param message Chat message
      * @param senderId Sender's user ID
      * @param heardAt When the line reached the bot, before its files were read or anything was asked about it
+     * @param spoken Whether they said it out loud rather than typed it
      */
-    onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt?: number): Promise<void> {
+    onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt?: number, spoken?: boolean): Promise<void> {
         // Default: do nothing
         return Promise.resolve();
     }
@@ -2200,13 +2201,14 @@ export abstract class BaseBehavior {
         /** When the line reached the bot; a line that waited in line keeps the time it came */
         heardAt = Date.now(),
         /** Who heard the line(s) this answers, for one that waited in line. Left out, it is the line the person just said */
-        answers?: ReadonlyArray<Heard | undefined>
+        answers?: ReadonlyArray<Heard | undefined>,
+        spoken = false
     ): Promise<'generated' | 'queued' | 'cancelled'> {
         this.pruneStaleConversations();
         // Taken before anything is awaited: the line was kept just now, and a later one may be kept while this one waits
         const heard = answers ?? [copyHeard(this.conversationMemory?.lastPersonLine?.(botId, senderId)?.heard)];
 
-        const action = await this.handleInterruption(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, heardAt, heard);
+        const action = await this.handleInterruption(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, heardAt, heard, spoken);
         if (action === 'queued' || action === 'cancelled') {
             if (action === 'cancelled') {
                 this.bot?.stopTyping(spaceName);
@@ -2351,7 +2353,8 @@ export abstract class BaseBehavior {
         mimeType?: string,
         galleryUrls?: string[],
         heardAt = Date.now(),
-        heard?: ReadonlyArray<Heard | undefined>
+        heard?: ReadonlyArray<Heard | undefined>,
+        spoken = false
     ): Promise<'queued' | 'cancelled' | 'proceed'> {
         const state = this.activeConversations.get(senderId);
         if (!state || !state.isGenerating) return 'proceed';
@@ -2360,7 +2363,7 @@ export abstract class BaseBehavior {
         // (it costs a call each) nor allowed to cancel or rewrite the answer: the answer may be the one to "stop", and
         // room talk would replace it with an answer to the talk. A TYPED line is never room talk: it is checked as always,
         // so a typed "stop" or "do this instead" still stops or changes the answer
-        if (this.bot?.mayEndFollowUp?.(state.spaceName, senderId) && this.bot.saidOutLoud?.(state.spaceName, senderId)) {
+        if (spoken && this.bot?.mayEndFollowUp?.(state.spaceName, senderId)) {
             // A full line is dropped without a word: "I'll answer once I've finished" would be spoken to a room that was only talking
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard);
             return 'queued';
@@ -2559,7 +2562,7 @@ export abstract class BaseBehavior {
             ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
             mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac', flac: 'audio/flac', m4a: 'audio/mp4',
             mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo', mkv: 'video/x-matroska',
-            txt: 'text/plain', md: 'text/markdown', html: 'text/html', htm: 'text/html',
+            txt: 'text/plain', md: 'text/markdown', html: 'text/html', htm: 'text/html', eml: 'message/rfc822',
             zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed',
         };
         return mimeMap[ext];

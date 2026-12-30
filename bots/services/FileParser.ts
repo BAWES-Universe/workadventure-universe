@@ -17,7 +17,8 @@
  *  - Presentations (.pptx): slide text, tables and speaker notes via
  *    yauzl (streaming unzip) + linkedom (XML); legacy binary .ppt is declined
  *  - ZIP archives: contents list and the text of the files inside that can be read
- *  Word, spreadsheets, presentations, ZIP archives and PDFs are read in a process of
+ *  - Saved emails (.eml, message/rfc822): the headers, the message and the text of its attachments
+ *  Word, spreadsheets, presentations, ZIP archives, emails and PDFs are read in a process of
  *  their own through the parser pool (filereading/ParserPool), never on this thread.
  *  - text/html: extract clean markdown via Readability + Turndown
  *  - image/*: note URL, no content extraction
@@ -28,11 +29,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
-import { READ_LIMITS, zipReadingOn } from './filereading/limits';
+import { fileTypeOf, namesNoKind } from './filereading/fileType';
+import { isZipType, zipReadingOn, zipSizesForRead } from './filereading/limits';
+import type { ZipSizeLimits } from './filereading/types';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
-import type { SheetCheckOp, SheetCheckResult, SheetOp, SheetOpResult } from './filereading/sheetOpTypes';
-import { MAX_MADE_FILE_BYTES } from '../ai/MakeFileTool';
 
 /** How much of a file or page is read when the caller does not say: the recommended "Reads from a page or file" (Orbit #666). */
 const MAX_FILE_CHARS = 50_000;
@@ -41,6 +42,26 @@ const FILE_PARSER_TIMEOUT_MS = 10_000;
 const PPTX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
 const PPSX_MIME = 'application/vnd.openxmlformats-officedocument.presentationml.slideshow';
 const PPT_MIME = 'application/vnd.ms-powerpoint';
+/** How much of a file is asked for to tell its kind, when its server does not say. */
+const SNIFF_BYTES = 4096;
+
+/** The name a link gives its file: what the answer says it is saved as, else what the address says. */
+function fileNameOf(url: string, response: Response): string {
+    let parsed: URL | null = null;
+    try {
+        parsed = new URL(url);
+    } catch {
+        return '';
+    }
+    const disposition = response.headers.get('content-disposition') ?? parsed.searchParams.get('response-content-disposition') ?? '';
+    const named = disposition.match(/filename\*=[\w-]+''([^;]+)/i)?.[1] ?? disposition.match(/filename="?([^";]+)/i)?.[1];
+    const raw = named ?? parsed.pathname.slice(parsed.pathname.lastIndexOf('/') + 1);
+    try {
+        return decodeURIComponent(raw).trim();
+    } catch {
+        return raw.trim();
+    }
+}
 
 export interface ParsedFile {
     type: 'text' | 'image' | 'audio' | 'video' | 'document' | 'webpage' | 'unknown';
@@ -73,6 +94,8 @@ export interface ParseOptions {
     priority?: Priority;
     /** Ends the read (a Forget): its process is stopped and nothing is kept. */
     signal?: AbortSignal;
+    /** The bot the read is for: Orbit is asked by it for the ZIP sizes before a ZIP is opened. */
+    botId?: string;
 }
 
 /** Files whose bytes were already read and checked, by their link: inside `FileParser.withLoadedFiles`, the only ones that can be read. */
@@ -162,7 +185,7 @@ export class FileParser {
         }
 
         // ZIP archives: switchable on their own (BOT_ZIP_READING=off), and never read on this thread
-        if (mt === 'application/zip' || mt === 'application/x-zip-compressed' || mt === 'application/x-zip') {
+        if (isZipType(mt)) {
             if (!zipReadingOn()) {
                 return {
                     ...base,
@@ -172,7 +195,15 @@ export class FileParser {
                     outcome: 'unsupported',
                 };
             }
-            return FileParser.readWithPool('archive', url, base, maxChars, options);
+            const zip = await zipSizesForRead(options.botId);
+            // Not opened under sizes that may not be Orbit's; only the model is told
+            if (!zip) return { ...base, type: 'document', summary: 'ZIP file not read: it could not be read just now', outcome: 'cancelled' };
+            return FileParser.readWithPool('archive', url, base, maxChars, options, zip);
+        }
+
+        // A saved email: its message and the files attached to it, read like an archive's
+        if (mt === 'message/rfc822') {
+            return FileParser.readWithPool('email', url, base, maxChars, options);
         }
 
         // Web pages (HTML) — extract with Readability + Turndown
@@ -210,7 +241,9 @@ export class FileParser {
         url: string,
         base: { url: string; mimeType: string },
         maxChars: number,
-        options: ParseOptions
+        options: ParseOptions,
+        /** The ZIP sizes this read was let in under: what Orbit says while the file downloads is for the next one. */
+        zip?: ZipSizeLimits
     ): Promise<ParsedFile> {
         const pool = ParserPool.shared();
         let ticket: Ticket | null = null;
@@ -222,78 +255,13 @@ export class FileParser {
             const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived));
             ticket.setBytes(buffer.byteLength);
             const output = await ticket.run(
-                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8) },
+                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), ...(zip ? { zip } : {}) },
                 new Uint8Array(buffer),
                 options.signal
             );
             return { ...base, ...output };
         } catch (error: any) {
             return FileParser.unread(kind, error, base);
-        } finally {
-            ticket?.release();
-        }
-    }
-
-    /**
-     * Copy, split or change a workbook (#2200) through the same pool: the file is fetched once, and one run of the parser
-     * process does the whole operation on those bytes. Room is held for the file, what is made from it and the copy of that
-     * opened again to be checked, before anything is downloaded. Throws `PoolRefusal`; there is no other way to run it.
-     */
-    static async runSheetOp(url: string, op: SheetOp, options: ParseOptions = {}): Promise<SheetOpResult> {
-        const pool = ParserPool.shared();
-        // A split answers with many files at once, up to what a reader may write back; a copy or a change with one
-        const made = op.op === 'split' ? READ_LIMITS.maxOutputBytes : 2 * MAX_MADE_FILE_BYTES;
-        let ticket: Ticket | null = null;
-        try {
-            if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
-            await FileParser.validateUrl(url);
-            ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive', reserveBytes: DOWNLOAD_CAP_BYTES + made });
-            const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived + made));
-            ticket.setBytes(buffer.byteLength + made);
-            const output = await ticket.run(
-                { kind: 'spreadsheet', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', maxChars: 0, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), op },
-                new Uint8Array(buffer),
-                options.signal
-            );
-            if (!output.op) throw new PoolRefusal('crashed', 'the file reader gave no usable answer');
-            return output.op;
-        } finally {
-            ticket?.release();
-        }
-    }
-
-    /**
-     * Count a workbook, or compare it with a second one (#2200), in one run of the parser process on the bytes fetched here.
-     * Room is held for every file before anything is downloaded. Throws `PoolRefusal`; there is no other way to run it.
-     */
-    static async runSheetCheck(urls: readonly string[], check: SheetCheckOp, options: ParseOptions = {}): Promise<SheetCheckResult> {
-        const pool = ParserPool.shared();
-        let ticket: Ticket | null = null;
-        try {
-            if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
-            for (const url of urls) await FileParser.validateUrl(url);
-            ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive', reserveBytes: DOWNLOAD_CAP_BYTES * urls.length });
-            const files: Uint8Array[] = [];
-            let held = 0;
-            for (const url of urls) {
-                const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(held + arrived));
-                files.push(new Uint8Array(buffer));
-                held += buffer.byteLength;
-                ticket.setBytes(held);
-            }
-            const output = await ticket.run(
-                {
-                    kind: 'spreadsheet',
-                    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                    maxChars: 0,
-                    timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8),
-                    check: { ...check, ...(files.length > 1 ? { secondAt: files[0].byteLength } : {}) },
-                },
-                files.length > 1 ? Buffer.concat(files) : files[0],
-                options.signal
-            );
-            if (!output.check) throw new PoolRefusal('crashed', 'the file reader gave no usable answer');
-            return output.check;
         } finally {
             ticket?.release();
         }
@@ -323,7 +291,7 @@ export class FileParser {
         if (kind === 'presentation') {
             return { ...base, type: 'document', text: `[Couldn't read this PowerPoint file: ${message}]`, summary: 'Failed to parse PowerPoint presentation', outcome: 'invalid' };
         }
-        const name = kind === 'pdf' ? 'PDF' : kind === 'word' ? 'Word document' : kind === 'spreadsheet' ? 'spreadsheet' : kind === 'archive' ? 'ZIP file' : 'PowerPoint presentation';
+        const name = kind === 'pdf' ? 'PDF' : kind === 'word' ? 'Word document' : kind === 'spreadsheet' ? 'spreadsheet' : kind === 'archive' ? 'ZIP file' : kind === 'email' ? 'email' : 'PowerPoint presentation';
         return { ...base, type: 'document', text: `[Failed to extract ${name} content: ${message}]`, summary: `Failed to parse ${name}`, outcome: 'invalid' };
     }
 
@@ -709,27 +677,42 @@ export class FileParser {
                 // validate the initial URL AND every redirect target, so a
                 // public attacker URL cannot 302 the request into an internal
                 // or private endpoint (localhost, 169.254.169.254, 10.x, ...).
-                const MAX_REDIRECTS = 5;
-                let currentUrl = url;
-                for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
-                    await Promise.race([FileParser.validateUrl(currentUrl), abortRace]);
-                    const response = await fetch(currentUrl, {
-                        method: 'HEAD',
-                        redirect: 'manual',
-                        signal: controller.signal,
-                    });
-                    if (response.status >= 300 && response.status < 400) {
-                        const location = response.headers.get('location');
-                        if (!location) {
-                            return null;
+                const request = async (init: RequestInit): Promise<{ response: Response; url: string } | null> => {
+                    const MAX_REDIRECTS = 5;
+                    let currentUrl = url;
+                    for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
+                        await Promise.race([FileParser.validateUrl(currentUrl), abortRace]);
+                        const response = await fetch(currentUrl, { ...init, redirect: 'manual', signal: controller.signal });
+                        if (response.status >= 300 && response.status < 400) {
+                            const location = response.headers.get('location');
+                            if (!location) return null;
+                            currentUrl = new URL(location, currentUrl).href;
+                            continue; // validate next hop
                         }
-                        currentUrl = new URL(location, currentUrl).href;
-                        continue; // validate next hop
+                        return { response, url: currentUrl };
                     }
-                    const contentType = response.headers.get('content-type');
-                    return contentType ? contentType.split(';')[0].trim() : null;
+                    return null; // redirect chain exceeded MAX_REDIRECTS
+                };
+                const typeOf = (response: Response): string | null => response.headers.get('content-type')?.split(';')[0].trim() || null;
+
+                const head = await request({ method: 'HEAD' });
+                if (!head) return null;
+                // An error answer's type is the error page's, never the file's: a link signed for reading only refuses HEAD
+                // (an email attachment an App hands over is one), and its PDF was then read as XML text
+                const refused = head.response.status >= 400;
+                const headType = refused ? null : typeOf(head.response);
+                if (!namesNoKind(headType)) return headType;
+
+                // The server did not say: the first bytes are asked for, as the reader itself would (GET)
+                const get = await request({ method: 'GET', headers: { Range: `bytes=0-${SNIFF_BYTES - 1}` } });
+                if (!get) return headType;
+                if (!get.response.ok) {
+                    // The error page is not read: let it go so its connection is not held
+                    await get.response.body?.cancel().catch(() => undefined);
+                    return headType;
                 }
-                return null; // redirect chain exceeded MAX_REDIRECTS
+                const start = await FileParser.firstBytes(get.response, SNIFF_BYTES);
+                return fileTypeOf(start, typeOf(get.response), fileNameOf(get.url, get.response)) ?? headType;
             } finally {
                 clearTimeout(timeoutId);
             }
@@ -737,6 +720,25 @@ export class FileParser {
             // Fail soft: caller falls back to its existing mime/octet-stream default
             return null;
         }
+    }
+
+    /** The first bytes of an answer; the rest is let go (a server may ignore Range and send the whole file). */
+    private static async firstBytes(response: Response, count: number): Promise<Uint8Array> {
+        const reader = response.body?.getReader();
+        if (!reader) return new Uint8Array(0);
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        try {
+            while (total < count) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                chunks.push(value);
+                total += value.byteLength;
+            }
+        } finally {
+            await reader.cancel().catch(() => undefined);
+        }
+        return Buffer.concat(chunks).subarray(0, count);
     }
 
     /**

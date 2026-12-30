@@ -12,6 +12,15 @@ export interface RfbConnection {
     addEventListener(type: "connect" | "disconnect" | "securityfailure", listener: (event: Event) => void): void;
     removeEventListener(type: "connect" | "disconnect" | "securityfailure", listener: (event: Event) => void): void;
     disconnect(): void;
+    focus(options?: { preventScroll?: boolean }): void;
+    /** Without `down`, the key is pressed and let go. Sends nothing while `viewOnly`. */
+    sendKey(keysym: number, code: string | null, down?: boolean): void;
+    /**
+     * The mouse at a point of the drawn screen (CSS pixels from its top left), with these buttons down. Not in noVNC's public interface:
+     * it is what its own mouse handlers call, and the only way to send a click without faking browser events. Sends nothing while
+     * `viewOnly`. A test loads the installed viewer and fails if an update removes or renames it (screenNoVnc.test.ts).
+     */
+    _sendMouse(x: number, y: number, buttons: number): void;
 }
 
 /** The part of a WebSocket the screen's own connection uses, so the page can also send its own (text) messages on the same socket. */

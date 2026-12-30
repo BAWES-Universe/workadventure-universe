@@ -38,7 +38,7 @@ export type ReplyLimitKind = (typeof REPLY_LIMIT_KINDS)[number];
 /** Who reached it, so the card shows the one button that fits them: Sign in, Ask the maker, or Use my AI key. */
 export const REPLY_ASKERS = ['guest', 'member', 'maker'] as const;
 export type ReplyAsker = (typeof REPLY_ASKERS)[number];
-export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker };
+export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker; noTime?: true };
 
 export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: string): string {
     const baseUrl = new URL(adminApiUrl.toString());
@@ -1586,14 +1586,28 @@ export class AdminApiService {
     onBrickSaved?: (botId: string) => void | Promise<void>;
 
     /** The owner told their Brick how much to say, in its chat: saved, answered with the setting as it was and as it is (POST /api/bots/:id/answer-length). */
-    async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }): Promise<{ before: AnswerSetting; after: AnswerSetting; change?: string }> {
-        const response = await this.brickCall<{ before?: unknown; after?: unknown; change?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, set });
+    async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }, ref?: string): Promise<{ before: AnswerSetting; after: AnswerSetting; change?: string }> {
+        const response = await this.brickCall<{ before?: unknown; after?: unknown; change?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, set, ...(ref ? { ref } : {}) });
         const before = parseAnswerSetting(response.data?.before);
         const after = parseAnswerSetting(response.data?.after);
         if (!before || !after) throw new Error('Orbit answered without the setting');
         await this.onBrickSaved?.(botId);
         const change = response.data?.change;
         return { before, after, ...(typeof change === 'string' && change ? { change } : {}) };
+    }
+
+    /** What the save named `ref` did, when its answer never came: null when it saved nothing. Throws when Orbit cannot say. */
+    async answerLengthReceipt(botId: string, userId: string, ref: string): Promise<{ length: AnswerLength; topic?: string; before: AnswerSetting; after: AnswerSetting; change?: string } | null> {
+        const response = await this.brickCall<{ receipt?: { length?: unknown; topic?: unknown; before?: unknown; after?: unknown; change?: unknown } | null }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, receiptOf: ref });
+        const receipt = response.data?.receipt;
+        if (receipt === null) return null;
+        const before = parseAnswerSetting(receipt?.before);
+        const after = parseAnswerSetting(receipt?.after);
+        const length = receipt?.length;
+        if (!before || !after || (length !== 'match' && length !== 'short' && length !== 'full')) throw new Error('Orbit answered without a receipt');
+        await this.onBrickSaved?.(botId);
+        const { topic, change } = receipt!;
+        return { length, ...(typeof topic === 'string' && topic ? { topic } : {}), before, after, ...(typeof change === 'string' && change ? { change } : {}) };
     }
 
     /** "Undo" on that change's card: `changed` when it was changed again since, and then left as it is. */
@@ -2991,12 +3005,12 @@ export class AdminApiService {
                 input,
                 { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 5000 }
             );
-            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string }>;
+            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string; noTime: boolean }>;
             if (body?.allowed !== false) return { allowed: true };
             const limit = REPLY_LIMIT_KINDS.find((kind) => kind === body.limit);
             const who = REPLY_ASKERS.find((asker) => asker === body.who);
             if (!limit || !who || typeof body.resetsAt !== 'string' || Number.isNaN(Date.parse(body.resetsAt))) return { allowed: true };
-            return { allowed: false, limit, resetsAt: body.resetsAt, who };
+            return { allowed: false, limit, resetsAt: body.resetsAt, who, ...(body.noTime === true ? { noTime: true as const } : {}) };
         } catch (error) {
             const msg = (axios.isAxiosError(error) && error.response?.status) || (error as Error)?.message || 'Unknown error';
             console.warn(`[AdminApiService] Reply limit check failed, letting the reply through: ${msg}`);
