@@ -180,6 +180,7 @@ export interface ArtifactMediaUpload {
  * person asked to tell the team something: Orbit answers them cleaned (`wordsPreview`) and keeps none of them.
  */
 export interface BrickReportSend {
+    code?: string;
     botId: string;
     /** Who was in the chat (person:<id>, guest:<id>): Orbit keeps only a one-way hash, to count different people. */
     personKey?: string;
@@ -1667,6 +1668,21 @@ export class AdminApiService {
         return typeof response.data?.confirmed === 'number' ? response.data.confirmed : 0;
     }
 
+    async lookupReportCase(tool: string, code: string, effect: string): Promise<Record<string, unknown> | null> {
+        const response = await this.brickCall<{ found: Record<string, unknown> | null }>('post', 'api/bricks/reports/work', { action: 'case', tool, code, effect });
+        return response.data.found;
+    }
+
+    async reportWork(body: object): Promise<import('./ReportDelivery').ReportWork> {
+        const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body);
+        const { action } = body as { action?: unknown };
+        // An acknowledgement counts only when Orbit says so: a 200 from something in between (a page, say) must not clear the records
+        if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
+            throw new Error('Orbit did not acknowledge');
+        }
+        return response.data;
+    }
+
     /** May the suggestion for this topic be shown now? Orbit says yes once per person and topic, on every device (#1996). */
     async claimBrickOffer(viaBotId: string, userId: string, topic: string): Promise<{ show: boolean; topic: string }> {
         const response = await this.brickCall<{ show?: unknown; topic?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/brick-offers`, { userId, topic });
@@ -2875,7 +2891,7 @@ export class AdminApiService {
 
     /**
      * The one time a device turn's answer may be made into sound: the claim's name, or null when it may not be made. An answer
-     * that never came is asked once more under the same name; still none, the claim is taken back, so that Orbit counts nothing
+     * that never came, or says neither yes nor no, is asked once more under the same name; still none, the claim is taken back, so that Orbit counts nothing
      * for sound that is not made. The take-back is not waited for: the caption is waiting on this.
      */
     async claimDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<string | null> {
@@ -2884,8 +2900,11 @@ export class AdminApiService {
         for (let attempt = 1; attempt <= 2; attempt++) {
             try {
                 const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/speak'), { turnId, claim, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
-                if ((response.data as { speak?: unknown } | null)?.speak === true) return claim;
-                break;
+                const speak = (response.data as { speak?: unknown } | null)?.speak;
+                if (speak === true) return claim;
+                if (speak === false) break;
+                // Neither yes nor no (a proxy's page, an empty object): Orbit may hold the claim, as when nothing came back
+                unanswered = true;
             } catch {
                 unanswered = true;
             }
@@ -3717,6 +3736,11 @@ export class AdminApiService {
         timeoutMs = BOT_FILE_TIMEOUT_MS
     ): Promise<{ file: BotFileSummary; hidden: boolean }> {
         return this.botFileCall('api/bot-files/text', { ...plainCall(call), ref, ...piece }, timeoutMs);
+    }
+
+    /** The SHA-256 of a kept file's content: how the Drive tells a second copy from another file. */
+    keepBotFileFingerprint(call: ArtifactCall, ref: string, sha256: string, sizeBytes: number, timeoutMs = BOT_FILE_TIMEOUT_MS): Promise<unknown> {
+        return this.botFileCall('api/bot-files/fingerprint', { ...plainCall(call), ref, sha256, sizeBytes }, timeoutMs);
     }
 
     /** One file by its short id, if this person may use it here (and, for a reply other people read, all of them were there for it). */
