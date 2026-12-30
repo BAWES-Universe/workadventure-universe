@@ -32,6 +32,13 @@
 
     $: t = $LL.chat.brick.team;
     $: runs = brick.part === "runs";
+    /** Something on screen that Orbit does not have yet, so the page must not say it is saved. */
+    $: unsaved =
+        !!settings &&
+        !!kept &&
+        (settings.name.trim() !== kept.name ||
+            settings.description !== kept.description ||
+            settings.chatInstructions !== kept.chatInstructions);
 
     async function load() {
         failed = false;
@@ -173,7 +180,7 @@
                     />
                     {#if saveFailed}
                         <p class="bkt-note bkt-bad" role="alert">{t.saveFailed()}</p>
-                    {:else if saved}
+                    {:else if saved && !unsaved}
                         <p class="bkt-note" role="status">{t.saved()}</p>
                     {/if}
                     <button

@@ -381,6 +381,7 @@ describe("a Brick a team shares: its own page", () => {
         field(id).dispatchEvent(new Event("input"));
     }
     const save = () => target.querySelector<HTMLButtonElement>('[data-testid="sharedBrickSave"]')!.click();
+    const status = () => target.querySelector('[role="status"]')?.textContent;
 
     it("sends only what was changed, and shows what a teammate saved meanwhile in the rest", async () => {
         await open();
@@ -406,10 +407,15 @@ describe("a Brick a team shares: its own page", () => {
         answer(settings({ name: "Social" }));
         await settle();
         expect(field("bkt-inst").value).toBe("Post at 5.");
+        expect(status()).toBeUndefined();
         api.changeSharedBrick.mockResolvedValue(settings({ name: "Social", chatInstructions: "Post at 5." }));
         save();
         await settle();
         expect(api.changeSharedBrick).toHaveBeenLastCalledWith(BRICK, { chatInstructions: "Post at 5." });
+        expect(status()).toBeDefined();
+        type("bkt-line", "Plans and posts");
+        await settle();
+        expect(status()).toBeUndefined();
     });
 
     it("sends nothing when nothing was changed", async () => {
