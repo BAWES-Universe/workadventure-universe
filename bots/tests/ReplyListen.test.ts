@@ -16,7 +16,7 @@ import { ReplyListen, type ReplyListenPorts } from '../voice/ReplyListen';
 import { HelloCache, type HelloPreviewAnswer, type HelloPreviewRequest } from '../voice/VoiceHello';
 import type { SpeakingNow, VoiceSettings } from '../voice/VoiceSettings';
 
-function setup(options: { owner?: boolean; verdict?: unknown; answer?: HelloPreviewAnswer; off?: boolean; maxChars?: number } = {}) {
+function setup(options: { owner?: boolean; verdict?: unknown; answer?: HelloPreviewAnswer; off?: boolean; maxChars?: number; cache?: HelloCache } = {}) {
     const active: SpeakingNow = {
         speaks: true,
         signature: 's',
@@ -42,7 +42,7 @@ function setup(options: { owner?: boolean; verdict?: unknown; answer?: HelloPrev
         preview,
         meter: () => meter,
         limits: { maxChars: 600, maxSeconds: 60 },
-        cache: new HelloCache({ ttlMs: 60_000, maxBytes: 1024 }),
+        cache: options.cache ?? new HelloCache({ ttlMs: 60_000, maxBytes: 1024 }),
         newId: () => String(++id),
     };
     return { listen: new ReplyListen(ports), settings, allowance, preview, meter };
@@ -99,6 +99,23 @@ describe('listening to a reply', () => {
         expect(short.preview.mock.calls[0][0]).toMatchObject({ maxSeconds: 30 });
         expect(short.preview.mock.calls[0][0].text.length).toBeLessThanOrEqual(60);
         expect(short.preview.mock.calls[0][0].text).toContain("I've put the rest in the chat.");
+    });
+});
+
+describe('the audio kept for two Bricks with one voice', () => {
+    it.each([
+        [5, 30],
+        [30, 5],
+    ])('is not shared between a %i and a %i second reply limit', async (first, second) => {
+        const cache = new HelloCache({ ttlMs: 60_000, maxBytes: 1024 });
+        const bricks = [first, second].map((maxSeconds) => {
+            const s = setup({ cache, owner: true });
+            const original = s.settings.active;
+            s.settings.active = vi.fn(async () => ({ ...((await original()) as SpeakingNow), replyLimits: { maxChars: 600, maxSeconds } }));
+            return s;
+        });
+        for (const s of bricks) expect(await s.listen.listen(ask)).toMatchObject({ ok: true });
+        expect(bricks.map((s) => s.preview.mock.calls[0]?.[0].maxSeconds)).toEqual([first, second]);
     });
 });
 
