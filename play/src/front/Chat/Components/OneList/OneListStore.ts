@@ -24,9 +24,36 @@ export interface OneListSources {
     /** Area chat rooms: they have their own row and never show in this list. */
     hiddenRoomIds: Readable<ReadonlySet<string>>;
     search: Readable<string>;
+    /** The name a chat's row shows, when it is not the chat server's (see shownChatNames): search goes by it. */
+    shownName?: Readable<ShownChatName>;
     /** Ready-made rows from elsewhere (the proximity chats you had, your Brick before its first chat), sorted in with the rest. */
     extraEntries?: Readable<OneListEntry[]>;
 }
+
+/** The name a chat is shown under, from the chat server's name for it. */
+export type ShownChatName = (room: ChatRoom, roomName: string) => string;
+
+/**
+ * The names rows are titled with (Room.svelte): a direct chat goes by what the other person is called in Universe now, and the
+ * chat of one of the person's own Bricks by the Brick's name, so a renamed Brick is searched by the name it shows and not by the
+ * one the chat server still has. `names` already holds the person's own Bricks by chat address.
+ */
+export function shownChatNames(
+    names: ReadonlyMap<string, string>,
+    ownBrickChatIds: ReadonlySet<string>,
+    myChatId: string | null | undefined
+): ShownChatName {
+    return (room, roomName) => {
+        const members = (room as Partial<{ members: Readable<{ id: string }[]> }>).members;
+        if (!members) return roomName;
+        const others = get(members).filter((member) => member.id !== myChatId);
+        const partner = others[0]?.id;
+        const isTheirs = room.type === "direct" || (others.length === 1 && ownBrickChatIds.has(partner ?? ""));
+        return (isTheirs && partner ? names.get(partner) : undefined) ?? roomName;
+    };
+}
+
+const chatServerName: ShownChatName = (_room, roomName) => roomName;
 
 /** Whether a direct chat is with a bot: the other member's chat address is a bot's. */
 function isBotChat(room: ChatRoom): boolean {
@@ -249,13 +276,13 @@ function snapshotFolder(folder: RoomFolder, visited: Set<string> = new Set()): F
     };
 }
 
-function collectFolderNames(folder: RoomFolder, names: string[], visited: Set<string>): void {
+function collectFolderNames(folder: RoomFolder, names: string[], visited: Set<string>, shownName: ShownChatName): void {
     if (visited.has(folder.id)) return;
     visited.add(folder.id);
-    for (const room of get(folder.rooms)) names.push(get(room.name));
+    for (const room of get(folder.rooms)) names.push(shownName(room, get(room.name)));
     for (const child of get(folder.folders)) {
         names.push(get(child.name));
-        collectFolderNames(child, names, visited);
+        collectFolderNames(child, names, visited, shownName);
     }
 }
 
@@ -292,6 +319,7 @@ export function createOneListStore(
         let folders: RoomFolder[] = [];
         let hiddenRoomIds: ReadonlySet<string> = new Set();
         let search = "";
+        let shownName = chatServerName;
         let extraEntries: OneListEntry[] = [];
 
         let active = false;
@@ -310,7 +338,7 @@ export function createOneListStore(
                 candidates.push({
                     id: room.id,
                     kind,
-                    name: get(room.name),
+                    name: shownName(room, get(room.name)),
                     timestamp: normalizeTimestamp(room.lastMessageTimestamp),
                     unreadCount: unreadCountOf(room),
                     hasUnread: get(room.hasUnreadMessages),
@@ -323,7 +351,7 @@ export function createOneListStore(
             for (const folder of folders) {
                 const summary = summarizeFolder(snapshotFolder(folder), hiddenRoomIds);
                 const searchNames: string[] = [];
-                if (search.trim() !== "") collectFolderNames(folder, searchNames, new Set());
+                if (search.trim() !== "") collectFolderNames(folder, searchNames, new Set(), shownName);
                 if (findsBots && folderHasBotChat(folder)) searchNames.push(search);
                 candidates.push({
                     id: folder.id,
@@ -483,6 +511,14 @@ export function createOneListStore(
                 markValues();
             }),
         ];
+        if (sources.shownName) {
+            sourceUnsubscribers.push(
+                sources.shownName.subscribe((value) => {
+                    shownName = value;
+                    markValues();
+                })
+            );
+        }
         if (sources.extraEntries) {
             sourceUnsubscribers.push(
                 sources.extraEntries.subscribe((value) => {
