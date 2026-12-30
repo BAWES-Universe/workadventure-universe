@@ -170,6 +170,19 @@ export function reminderDay(renewsAt: string, locale?: string, timeZone?: string
     });
 }
 
+/** Calls `passed` once the computer time has renewed, however far off that is. Returns what stops the wait. */
+export function whenRenewed(renewsAt: string, passed: () => void): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => {
+        const left = Date.parse(renewsAt) - Date.now();
+        // A browser takes no longer wait than about 24 days at once
+        if (left > 0) timer = setTimeout(wait, Math.min(left, 2 ** 31 - 1));
+        else passed();
+    };
+    wait();
+    return () => clearTimeout(timer);
+}
+
 /**
  * This month's computer time is used up: ask the Universe team for more, or wait until it renews and be reminded that
  * morning. Each line says whether the job starts again by itself.

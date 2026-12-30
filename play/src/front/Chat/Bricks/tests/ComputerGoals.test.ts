@@ -11,7 +11,7 @@ import { i18nObject } from "../../../../i18n/i18n-util";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import LL, { setLocale } from "../../../../i18n/i18n-svelte";
 import { readComputerTimeOut, COMPUTER_TIME_OUT_KEY } from "../Brick";
-import { BRICK_COMPUTER_TIME_CARD, computerTimeCard, reminderDay } from "../BrickHello";
+import { BRICK_COMPUTER_TIME_CARD, computerTimeCard, reminderDay, whenRenewed } from "../BrickHello";
 import { parseDidPage, sayRun } from "../BrickDid";
 import { brickGoalsList, parseGoalItems } from "../BrickGoals";
 
@@ -116,5 +116,22 @@ describe("computer time used up, goals that may use the computer", () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         orbit.allowBrickComputer.mockRejectedValue(new Error("no"));
         await expect(list.allowComputer("i1", false)).resolves.toBe(false);
+    });
+});
+
+describe("the card of used-up computer time", () => {
+    it("is told the moment the time renews, also a month off", () => {
+        vi.useFakeTimers({ now: Date.parse("2026-12-01T00:00:00Z") });
+        const passed = vi.fn();
+        whenRenewed("2027-01-01T00:00:00Z", passed);
+        vi.advanceTimersByTime(31 * 24 * 60 * 60 * 1000 - 1);
+        expect(passed).not.toHaveBeenCalled();
+        vi.advanceTimersByTime(1);
+        expect(passed).toHaveBeenCalledTimes(1);
+        const stopped = vi.fn();
+        whenRenewed("2027-02-01T00:00:00Z", stopped)();
+        vi.advanceTimersByTime(40 * 24 * 60 * 60 * 1000);
+        expect(stopped).not.toHaveBeenCalled();
+        vi.useRealTimers();
     });
 });

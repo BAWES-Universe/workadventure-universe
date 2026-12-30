@@ -64,6 +64,11 @@ export function reminderWords(choice: ComputerTimeOut): string {
     return choice.resumes ? `Computer time is back, and “${choice.title}” starts again by itself.` : `Computer time is back. Ask me to carry on with “${choice.title}”.`;
 }
 
+/** A wait that arrives once that morning has gone: nothing is left to be reminded of. */
+export function renewedSaid(choice: ComputerTimeOut): string {
+    return `Your computer time has already renewed. ${choice.resumes ? `“${choice.title}” starts again by itself.` : `Ask me to carry on with “${choice.title}”.`}`;
+}
+
 export function waitSaid(choice: ComputerTimeChoice): string {
     const after = choice.resumes ? `“${choice.title}” starts again by itself, so there is nothing you need to do.` : `“${choice.title}” won't start again by itself: ask me to carry on then.`;
     // The day the reminder is set for, which west or east of the renewal can be another than the renewal's own

@@ -102,6 +102,7 @@
         brickNewJobCard,
         computerTimeCard,
         reminderDay,
+        whenRenewed,
         BRICK_COMPUTER_TIME_CARD,
         COMPUTER_TIME_ASK,
         COMPUTER_TIME_WAIT,
@@ -747,7 +748,7 @@
             ? appCardKey(newestLive.id)
             : newestLive?.newJobOffer
             ? newJobCardKey(newestLive.id)
-            : newestLive?.computerTime && Date.parse(newestLive.computerTime.renewsAt) > Date.now()
+            : newestLive?.computerTime && Date.parse(newestLive.computerTime.renewsAt) > timeNow
             ? computerTimeCardKey(newestLive.id)
             : undefined;
     // A Brick's suggestion (#1996) is a card only while it is the newest message: once the person wrote on, tapped
@@ -758,6 +759,15 @@
     // "Start a new job", after an answer that says Orbit would not carry a job on (finding 6): the same way again
     $: shownNewJob = newestLive?.newJobOffer && brickCardKey === newJobCardKey(newestLive.id) ? newestLive : undefined;
     // This month's computer time is used up: the same way again
+    // The card goes the moment the time renews, also with the room left open and nothing new said
+    let timeNow = Date.now();
+    let stopRenewalWait: (() => void) | undefined;
+    $: waitForRenewal(newestLive?.computerTime?.renewsAt);
+    function waitForRenewal(renewsAt: string | undefined) {
+        stopRenewalWait?.();
+        stopRenewalWait = renewsAt ? whenRenewed(renewsAt, () => (timeNow = Date.now())) : undefined;
+    }
+    onDestroy(() => stopRenewalWait?.());
     $: shownTime =
         newestLive?.computerTime && brickCardKey === computerTimeCardKey(newestLive.id) ? newestLive : undefined;
     $: brickCard =
@@ -807,6 +817,11 @@
         const tappedKey = brickCardKey;
         if (!offer || !tappedKey || !matrixRoom) return false;
         if (choice !== COMPUTER_TIME_ASK && choice !== COMPUTER_TIME_WAIT) return false;
+        // Renewed while the card was still up (a sleeping device runs no timer): nothing is asked or sent
+        if (Date.parse(offer.renewsAt) <= Date.now()) {
+            timeNow = Date.now();
+            return false;
+        }
         if (choice === COMPUTER_TIME_ASK) await botApiService.askForMoreUsage("computer");
         const words =
             choice === COMPUTER_TIME_ASK

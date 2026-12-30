@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 
-import { COMPUTER_TIME_CHOICE_KEY, askedSaid, computerTimeChoiceOf, reminderAt, reminderWords, waitSaid } from '../ai/ComputerTimeCard';
+import { COMPUTER_TIME_CHOICE_KEY, askedSaid, computerTimeChoiceOf, reminderAt, renewedSaid, reminderWords, waitSaid } from '../ai/ComputerTimeCard';
 import { BrickRunner, type BrickRunnerApi, type BrickSpeaker, type BrickTaskModel, type DueRun, type TaskOutcome } from '../server/BrickRunner';
 import { useComputer, type TaskComputer } from '../server/BrickTaskComputer';
 import { taskPrompt } from '../server/BrickTaskRun';
@@ -114,6 +114,8 @@ describe('the month running out', () => {
         expect(waitSaid(choice)).toBe('I\'ll remind you on the morning of 1 Dec. “Hotel form” starts again by itself, so there is nothing you need to do.');
         expect(reminderWords({ ...choice, resumes: false })).toContain('Ask me to carry on');
         expect(askedSaid({ ...choice, resumes: false })).toContain('ask me to carry on');
+        expect(renewedSaid(choice)).toBe('Your computer time has already renewed. “Hotel form” starts again by itself.');
+        expect(renewedSaid({ ...choice, resumes: false })).toContain('Ask me to carry on');
         expect(computerTimeChoiceOf({ title: 'x', renewsAt: 'soon', choice: 'wait' })).toBeNull();
         // East of the renewal the first morning on their clock is the next day, and the words name that day
         expect(waitSaid({ ...choice, timeZone: 'Australia/Sydney' })).toContain('the morning of 2 Dec');

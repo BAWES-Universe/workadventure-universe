@@ -31,7 +31,7 @@ import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
 import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
-import { REMINDER_NOT_SET_TEXT, askedSaid, reminderAt, reminderWords, waitSaid, type ComputerTimeChoice, type ComputerTimeOut } from '../ai/ComputerTimeCard';
+import { REMINDER_NOT_SET_TEXT, askedSaid, renewedSaid, reminderAt, reminderWords, waitSaid, type ComputerTimeChoice, type ComputerTimeOut } from '../ai/ComputerTimeCard';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
@@ -713,9 +713,9 @@ export class DmReplyService extends BaseBehavior {
         }
         // A tap on the used-up computer time card: the reminder is set (or the ask is acknowledged: the game sent it to Orbit before this message) with fixed words,
         // so no model is asked and nothing is counted
-        // A wait tapped (or read) after that morning has gone has nothing to be reminded of: it is answered like any other message
+        // A wait tapped (or read) after that morning has gone has nothing to be reminded of: it is told the time is back
         const late = hooks.computerTime?.choice === 'wait' && Date.parse(reminderAt(hooks.computerTime.renewsAt, hooks.computerTime.timeZone ?? 'UTC')) <= Date.now();
-        if (config.brick && hooks.computerTime && !late && attachments.length === 0) {
+        if (config.brick && hooks.computerTime && attachments.length === 0) {
             const choice = hooks.computerTime;
             memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
             let said = false;
@@ -726,6 +726,7 @@ export class DmReplyService extends BaseBehavior {
             };
             const answer = (words: string): DmReply => ({ text: words, media: [], keep: keepAs(words) });
             if (choice.choice === 'ask') return answer(askedSaid(choice));
+            if (late) return answer(renewedSaid(choice));
             const timeZone = choice.timeZone ?? 'UTC';
             const set = await this.adminApiService
                 ?.setBrickItem(botId, { userId: person.uuid, kind: 'reminder', words: reminderWords(choice), cadence: { type: 'once', at: reminderAt(choice.renewsAt, timeZone) }, timeZone })
