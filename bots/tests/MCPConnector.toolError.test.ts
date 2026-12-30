@@ -5,7 +5,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const post = vi.fn();
-vi.mock('axios', () => ({ default: { post: (...args: unknown[]) => post(...args), isCancel: () => false } }));
+vi.mock('axios', () => ({ default: { post: (...args: unknown[]) => post(...args), isCancel: () => false, isAxiosError: (error: { isAxiosError?: boolean }) => error.isAxiosError === true } }));
 vi.mock('../mcp/outboundGuard', () => ({ checkOutboundUrl: async () => ({ allowed: true }), guardedLookup: vi.fn() }));
 vi.mock('@sentry/node', () => ({ captureException: vi.fn(), addBreadcrumb: vi.fn() }));
 
@@ -53,5 +53,15 @@ describe('MCPConnector.executeToolCall', () => {
         post.mockResolvedValueOnce(answer({})).mockResolvedValueOnce(answer({ content: [{ type: 'text', text: 'ok' }] }));
         const result = await MCPConnector.executeToolCall('s2', 'https://music2.test/mcp', 'generate_music', {}, 'none', undefined, undefined, 'p1');
         expect(result).toEqual([{ type: 'text', text: 'ok' }]);
+    });
+
+    it('keeps the status of a refused or limited call, so a note can say which', async () => {
+        for (const status of [400, 429]) {
+            post.mockReset();
+            const refusal = Object.assign(new Error('no'), { isAxiosError: true, response: { status, data: {} } });
+            post.mockImplementation((_url: string, body?: { method?: string }) => (body?.method === 'tools/call' ? Promise.reject(refusal) : Promise.resolve(answer({}))));
+            const result = await MCPConnector.executeToolCall(`s-${status}`, `https://s${status}.test/mcp`, 'read_mail', {}, 'none', undefined, undefined, 'p1');
+            expect(result).toMatchObject({ error: expect.any(String), status });
+        }
     });
 });

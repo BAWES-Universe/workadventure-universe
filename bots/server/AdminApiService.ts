@@ -179,6 +179,7 @@ export interface ArtifactMediaUpload {
  * person asked to tell the team something: Orbit answers them cleaned (`wordsPreview`) and keeps none of them.
  */
 export interface BrickReportSend {
+    code?: string;
     botId: string;
     /** Who was in the chat (person:<id>, guest:<id>): Orbit keeps only a one-way hash, to count different people. */
     personKey?: string;
@@ -1664,6 +1665,21 @@ export class AdminApiService {
     async confirmBrickReports(botId: string, ids: string[]): Promise<number> {
         const response = await this.brickCall<{ confirmed?: unknown }>('post', 'api/bricks/reports/delivered', { botId, ids: ids.slice(0, 4) });
         return typeof response.data?.confirmed === 'number' ? response.data.confirmed : 0;
+    }
+
+    async lookupReportCase(tool: string, code: string, effect: string): Promise<Record<string, unknown> | null> {
+        const response = await this.brickCall<{ found: Record<string, unknown> | null }>('post', 'api/bricks/reports/work', { action: 'case', tool, code, effect });
+        return response.data.found;
+    }
+
+    async reportWork(body: object): Promise<import('./ReportDelivery').ReportWork> {
+        const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body);
+        const { action } = body as { action?: unknown };
+        // An acknowledgement counts only when Orbit says so: a 200 from something in between (a page, say) must not clear the records
+        if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
+            throw new Error('Orbit did not acknowledge');
+        }
+        return response.data;
     }
 
     /** May the suggestion for this topic be shown now? Orbit says yes once per person and topic, on every device (#1996). */
