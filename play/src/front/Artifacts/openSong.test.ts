@@ -7,7 +7,10 @@ const mocks = vi.hoisted(() => ({
     lowerChatSheet: vi.fn(),
     bringOpenHereInFront: vi.fn(),
     saveMessageFiles: vi.fn(() => Promise.resolve()),
+    player: { currentTime: 0 },
 }));
+
+vi.mock("../FileViewer/audioWaves", () => ({ windowAudioElement: () => mocks.player }));
 
 vi.mock("./ArtifactApi", () => ({ fetchArtifact: mocks.fetchArtifact }));
 vi.mock("./artifactDownload", () => ({ fileNameOf: (title: string, ending: string) => `${title}.${ending}` }));
@@ -121,12 +124,18 @@ describe("a Music artifact in the player (#1643)", () => {
 
     it("has your songs when the open one is asked for from Your artifacts, and not when asked from a chat", () => {
         openSong(desert, { kind: "dm", ref: "!r" }, false);
+        mocks.player.currentTime = 42;
         openSong(desert, undefined, true);
         expect(open()).toHaveLength(1);
         expect(open()[0].source.audio?.song?.yourMusic).toBeDefined();
+        // The same song carries on; another version starts at its beginning
+        expect(open()[0].source.audio?.startAt).toBe(42);
         openSong(desert, { kind: "dm", ref: "!r" }, false);
         expect(open()).toHaveLength(1);
         expect(open()[0].source.audio?.song?.yourMusic).toBeUndefined();
+        openSong({ ...desert, version: 3 }, undefined, true);
+        expect(open()[0].source.audio?.startAt).toBeUndefined();
+        mocks.player.currentTime = 0;
     });
 
     it("downloads the file it plays, read once", async () => {

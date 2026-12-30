@@ -1,5 +1,6 @@
 import { get } from "svelte/store";
 import { lowerChatSheet } from "../Chat/ChatSheetStore";
+import { windowAudioElement } from "../FileViewer/audioWaves";
 import { coWebsites, openedByPersonCoWebsite } from "../Stores/CoWebsiteStore";
 import { bringOpenHereInFront } from "../Stores/SideWindowInFrontStore";
 import {
@@ -75,7 +76,7 @@ export async function loadSong(
 /**
  * Opens a Music artifact in the music player (game #1643), playing. The one that is open comes back as it is, unless
  * another version of it was asked for, or it is now opened from Your artifacts or from elsewhere: only the first lists
- * your songs.
+ * your songs. The same song then carries on from where it was.
  */
 export function openSong(
     opened: { id: string; title: string; maker: string; version: number },
@@ -97,6 +98,8 @@ export function openSong(
         bringOpenHereInFront();
         return;
     }
+    // The window plays its songs through one element, so what it is at is this song's place
+    const at = open && open.version === opened.version ? windowAudioElement().currentTime : 0;
     // Only one audio plays at a time, so the window holds one song: another takes its place
     for (const other of get(coWebsites)) {
         if (other instanceof FileViewerCoWebsite && other.source.audio) coWebsites.remove(other);
@@ -152,7 +155,7 @@ export function openSong(
     const source: FileViewerSource = {
         key,
         name: opened.title,
-        audio: { url: "", startPlaying: true, song },
+        audio: { url: "", startPlaying: true, startAt: at > 0 ? at : undefined, song },
         load: async (signal) => (await fetch((await song.load(signal)).url, { signal })).arrayBuffer(),
         download,
     };
