@@ -104,8 +104,13 @@ function draftOf(
     return { botId: event.botId, botName: event.botName, turnId: event.turnId, state, text: event.text };
 }
 
+/**
+ * The oldest make room. One they chose to send is waiting for the bot's yes and is never dropped, nor counted: dropping it
+ * would take their Send back. Only their own taps make one, so they stay few.
+ */
 function capped(drafts: BotVoiceDraft[]): BotVoiceDraft[] {
-    return drafts.length > MAX_VOICE_DRAFTS ? drafts.slice(drafts.length - MAX_VOICE_DRAFTS) : drafts;
+    let over = drafts.filter((draft) => draft.state !== "sending").length - MAX_VOICE_DRAFTS;
+    return over > 0 ? drafts.filter((draft) => draft.state === "sending" || over-- <= 0) : drafts;
 }
 
 /** A fresh history per visit. Keep only resolved bot and turn ids, including after Edit, Discard or eviction. */
@@ -123,12 +128,10 @@ export class VoiceDraftHistory {
         )
             this.resolved.add(key);
         const change = applyDraftEvent(drafts, event);
-        // A late final must not send a held draft whose card fell out of the bounded list.
-        if (change.drafts.length === MAX_VOICE_DRAFTS && drafts.length === MAX_VOICE_DRAFTS) {
-            for (const draft of drafts) {
-                if (!change.drafts.some((d) => same(d, draft)))
-                    this.resolved.add(JSON.stringify([draft.botId, draft.turnId]));
-            }
+        // A late final must not send a held draft whose card fell out of the bounded list: whatever left the list is over.
+        for (const draft of drafts) {
+            if (!change.drafts.some((d) => same(d, draft)))
+                this.resolved.add(JSON.stringify([draft.botId, draft.turnId]));
         }
         return change;
     }
