@@ -109,11 +109,11 @@ const actionbar: BaseTranslation = {
         },
         follow: {
             title: "Pedir para seguir",
-            desc: "Você pode pedir a um usuário para segui-lo, e se esta solicitação for aceita, seu Woka automaticamente o seguirá, estabelecendo assim uma conexão perfeita.",
+            desc: "Você pode pedir a um usuário para segui-lo, e se esta solicitação for aceita, seu avatar automaticamente o seguirá, estabelecendo assim uma conexão perfeita.",
         },
         unfollow: {
             title: "Parar de seguir",
-            desc: "Você pode escolher parar de seguir um usuário a qualquer momento. Seu Woka então parará de segui-lo, devolvendo sua liberdade de movimento.",
+            desc: "Você pode escolher parar de seguir um usuário a qualquer momento. Seu avatar então parará de segui-lo, devolvendo sua liberdade de movimento.",
         },
         lock: {
             title: "Bloquear conversa",

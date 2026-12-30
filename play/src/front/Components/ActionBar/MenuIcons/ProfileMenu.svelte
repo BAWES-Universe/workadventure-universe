@@ -37,12 +37,6 @@
     import ExternalComponents from "../../ExternalModules/ExternalComponents.svelte";
     import AvailabilityStatusList from "../AvailabilityStatus/AvailabilityStatusList.svelte";
     import type { RequestedStatus } from "../../../Rules/StatusRules/statusRules";
-    import { loginSceneVisibleStore } from "../../../Stores/LoginSceneStore";
-    import { LoginScene, LoginSceneName } from "../../../Phaser/Login/LoginScene";
-    import { selectCharacterSceneVisibleStore } from "../../../Stores/SelectCharacterStore";
-    import { SelectCharacterScene, SelectCharacterSceneName } from "../../../Phaser/Login/SelectCharacterScene";
-    import { selectCompanionSceneVisibleStore } from "../../../Stores/SelectCompanionStore";
-    import { SelectCompanionScene, SelectCompanionSceneName } from "../../../Phaser/Login/SelectCompanionScene";
     import { EnableCameraScene, EnableCameraSceneName } from "../../../Phaser/Login/EnableCameraScene";
     import { createFloatingUiActions } from "../../../Utils/svelte-floatingui";
     import ActionBarButton from "../ActionBarButton.svelte";
@@ -54,6 +48,8 @@
         thisDeviceStateStore,
         updateThisDeviceState,
     } from "../../../Notification/Push/PushDevice";
+    import { roomScreenStore, type RoomScreen } from "../../../Stores/RoomScreenStore";
+    import { playerNameStore } from "../../../Stores/PlayerNameStore";
     import ContextualMenuItems from "./ContextualMenuItems.svelte";
     import HeaderMenuItem from "./HeaderMenuItem.svelte";
     import AdditionalMenuItems from "./AdditionalMenuItems.svelte";
@@ -64,7 +60,7 @@
     setContext("profileMenu", true);
     setContext("inMenu", true);
 
-    let userName = gameManager.getPlayerName() || "";
+    $: userName = $playerNameStore || gameManager.getPlayerName() || "";
     let profileButton: HTMLButtonElement;
 
     // Only where this browser can show notifications at all (an iPhone tab can, from the Home Screen).
@@ -181,19 +177,10 @@
         return connectionManager.currentRoom?.opidWokaNamePolicy !== "force_opid";
     }
 
-    function openEditNameScene() {
-        loginSceneVisibleStore.set(true);
-        gameManager.leaveGame(LoginSceneName, new LoginScene());
-    }
-
-    function openEditSkinScene() {
-        selectCharacterSceneVisibleStore.set(true);
-        gameManager.leaveGame(SelectCharacterSceneName, new SelectCharacterScene());
-    }
-
-    function openEditCompanionScene() {
-        selectCompanionSceneVisibleStore.set(true);
-        gameManager.leaveGame(SelectCompanionSceneName, new SelectCompanionScene());
+    /** The name, avatar and companion screens open on top of the room: you never leave it. */
+    function openRoomScreen(screen: RoomScreen) {
+        openedMenuStore.close("profileMenu");
+        roomScreenStore.set(screen);
     }
 
     function openEnableCameraScene() {
@@ -413,7 +400,7 @@
                         label={$LL.actionbar.profil()}
                         chevron
                         on:click={() => {
-                            openEditNameScene();
+                            openRoomScreen("name");
                             analyticsClient.editName();
                         }}
                     >
@@ -425,7 +412,7 @@
                     chevron
                     imageTile
                     on:click={() => {
-                        openEditSkinScene();
+                        openRoomScreen("avatar");
                         analyticsClient.editWoka();
                     }}
                 >
@@ -436,7 +423,7 @@
                     chevron
                     imageTile
                     on:click={() => {
-                        openEditCompanionScene();
+                        openRoomScreen("companion");
                         analyticsClient.editCompanion();
                     }}
                 >

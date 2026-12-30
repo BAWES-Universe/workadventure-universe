@@ -128,11 +128,11 @@ const actionbar: BaseTranslation = {
         },
         follow: {
             title: "Ask to follow",
-            desc: "You can ask a user to follow you, and if this request is accepted, their Woka will automatically follow you, thus establishing a seamless connection.",
+            desc: "You can ask a user to follow you, and if this request is accepted, their avatar will automatically follow you, thus establishing a seamless connection.",
         },
         unfollow: {
             title: "Stop following",
-            desc: "You can choose to unfollow a user at any time. Your Woka will then stop following them, giving you back your freedom of movement.",
+            desc: "You can choose to unfollow a user at any time. Your avatar will then stop following them, giving you back your freedom of movement.",
         },
         lock: {
             title: "Lock conversation",

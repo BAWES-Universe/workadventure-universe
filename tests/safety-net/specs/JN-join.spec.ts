@@ -37,7 +37,7 @@ test.describe("Join: name", () => {
         await expect(nameInput(page)).toBeFocused();
         await expect(nameInput(page)).toHaveAttribute("placeholder", "Enter your name");
         await expect(card.locator(".name-count")).toHaveText("0/32");
-        await expect(card.getByText("Everyone in the room sees this above your WOKA.")).toBeVisible();
+        await expect(card.getByText("Everyone in the room sees this above your avatar.")).toBeVisible();
         await expect(page.locator("button.loginSceneFormSubmit")).toHaveText("Continue");
         await expect(page.getByTestId("loginSceneBack")).toHaveCount(0);
         const box = await card.boundingBox();
@@ -72,7 +72,7 @@ test.describe("Join: name", () => {
         await expect(page.locator(".name-count")).toHaveText("5/32");
         await nameInput(page).press("Enter");
         await expect(page.locator("button.selectCharacterSceneFormSubmit")).toBeVisible();
-        await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Pick your avatar" }).first()).toBeVisible();
     });
 
     test("JN-004 Empty name shows the error and disables Continue", async ({ page }, testInfo) => {
@@ -82,7 +82,7 @@ test.describe("Join: name", () => {
         const error = page.locator("p.u-join-error");
         await expect(error).toHaveText("The name is empty");
         await expect(error.locator("svg")).toBeVisible();
-        await expect(page.getByText("Everyone in the room sees this above your WOKA.")).toBeHidden();
+        await expect(page.getByText("Everyone in the room sees this above your avatar.")).toBeHidden();
         await expect(nameInput(page)).toHaveAttribute("aria-invalid", "true");
         await expect(page.locator(".u-join-field-error")).toHaveCount(1);
         await expect(submit).toBeDisabled();
@@ -127,7 +127,7 @@ test.describe("Join: WOKA picker", () => {
             .locator("#woka-grid")
             .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
         expect(columns).toBe(6);
-        await expect(page.locator("button.wokaBuildButton span:visible")).toHaveText("Build your WOKA");
+        await expect(page.locator("button.wokaBuildButton span:visible")).toHaveText("Build your avatar");
         await expect(page.locator("button.wokaBuildButton svg")).toBeVisible();
         await expect(page.locator("button.selectCharacterSceneFormSubmit")).toHaveText("Continue");
         // One collection on the local stack: its pill is still there, on, and there is no Recent row (nobody wore a WOKA).
@@ -172,7 +172,7 @@ test.describe("Join: WOKA picker", () => {
     test("JN-009 Phone WOKA picker card", async ({ page }, testInfo) => {
         test.skip(!isPhone(testInfo), "phone only");
         await openWokaPicker(page, roomUrl(testInfo));
-        await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Pick your avatar" }).first()).toBeVisible();
         await expect(page.getByText("Customize your avatar", { exact: true }).first()).toBeVisible();
         const card = await page.locator(".u-join-card").boundingBox();
         expect(card).not.toBeNull();
@@ -184,7 +184,7 @@ test.describe("Join: WOKA picker", () => {
             .evaluate((grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length);
         expect(columns).toBe(4);
         await expect(page.locator("button.wokaBuildButton span:visible")).toHaveText("Build");
-        await expect(page.locator("button.wokaBuildButton").getByText("Build your WOKA")).toBeHidden();
+        await expect(page.locator("button.wokaBuildButton").getByText("Build your avatar")).toBeHidden();
         await expect(page.locator("button.selectCharacterSceneFormSubmit")).toHaveText("Continue");
         await expect(page.locator(".u-join-card p.u-join-hint")).toBeHidden();
         await expect(page.getByRole("button", { name: "Rotate" })).toBeVisible();
@@ -317,12 +317,12 @@ test.describe("Join: WOKA picker", () => {
         await openNameScreen(page, roomUrl(testInfo));
         await nameInput(page).fill("Alice");
         await continueButton(page).click();
-        await expect(page.getByText("The WOKAs didn't load.")).toBeVisible();
+        await expect(page.getByText("The avatars didn't load.")).toBeVisible();
         await expect(wokaTiles(page)).toHaveCount(0);
         block = false;
         await page.getByRole("button", { name: "Retry" }).click();
         await expect(wokaTiles(page).first()).toBeVisible();
-        await expect(page.getByText("The WOKAs didn't load.")).toBeHidden();
+        await expect(page.getByText("The avatars didn't load.")).toBeHidden();
     });
 
     test("JN-016 Continue saves the WOKA and opens the camera screen", async ({ page }, testInfo) => {
@@ -336,19 +336,19 @@ test.describe("Join: WOKA picker", () => {
     });
 });
 
-test.describe("Join: Build your WOKA", () => {
-    test("JN-017 Build your WOKA card", async ({ page }, testInfo) => {
+test.describe("Join: Build your avatar", () => {
+    test("JN-017 Build your avatar card", async ({ page }, testInfo) => {
         await openWokaBuilder(page, roomUrl(testInfo));
         const card = page.locator(".u-join-card");
-        await expect(card.getByText("Build your WOKA", { exact: true }).filter({ visible: true })).toHaveCount(1);
+        await expect(card.getByText("Build your avatar", { exact: true }).filter({ visible: true })).toHaveCount(1);
         await expect(page.getByRole("heading", { name: "Make it yours" }).first()).toBeVisible();
         await expect(page.getByRole("tab")).toHaveText(["Body", "Eyes", "Hair", "Clothes", "Hat", "Accessory"]);
         for (const tab of await page.getByRole("tab").all()) await expect(tab.locator("svg")).toHaveCount(1);
         await expect(page.getByRole("tab", { name: "Body" })).toHaveAttribute("aria-selected", "true");
         // Khalid 10-06 (dev findings, item 21): this button is not a "Back", Build and the ready-made picker are two
-        // modes. The build relabels it "Ready-made WOKAs" (phone: "Ready-made"), with a grid icon. The row still says "Back".
+        // modes. The build relabels it "Ready-made avatars" (phone: "Ready-made"), with a grid icon. The row still says "Back".
         await expect(page.locator("button.wokaBuildBack span:visible")).toHaveText(
-            isPhone(testInfo) ? "Ready-made" : "Ready-made WOKAs"
+            isPhone(testInfo) ? "Ready-made" : "Ready-made avatars"
         );
         await expect(page.locator("button.wokaBuildBack svg")).toBeVisible();
         await expect(page.locator("button.selectCharacterSceneFormSubmit")).toHaveText("Finish");
@@ -429,17 +429,17 @@ test.describe("Join: Build your WOKA", () => {
         await page.getByRole("tab", { name: "Hair" }).click();
         await wokaTiles(page).nth(3).click();
         await page.locator("button.wokaBuildBack").click();
-        await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Pick your avatar" }).first()).toBeVisible();
         await expect(checkedTile(page)).toHaveId(picked);
         expect(await page.evaluate(() => localStorage.getItem("characterTextures"))).toBeNull();
         await page.locator("button.wokaBuildButton").click();
         await expect(page.getByRole("heading", { name: "Make it yours" }).first()).toBeVisible();
         await page.keyboard.press("Escape");
-        await expect(page.getByRole("heading", { name: "Pick your WOKA" }).first()).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Pick your avatar" }).first()).toBeVisible();
         expect(await page.evaluate(() => localStorage.getItem("characterTextures"))).toBeNull();
     });
 
-    test("JN-022 Finish saves the layered WOKA; Customize reopens on Build your WOKA", async ({ page }, testInfo) => {
+    test("JN-022 Finish saves the layered WOKA; Customize reopens on Build your avatar", async ({ page }, testInfo) => {
         await openWokaBuilder(page, roomUrl(testInfo));
         await page.getByRole("tab", { name: "Hair" }).click();
         await wokaTiles(page).nth(7).click();
@@ -516,7 +516,7 @@ test.describe("Join: camera and microphone", () => {
         await cameraSwitch.click();
         await expect(cameraSwitch).toHaveAttribute("aria-checked", "false");
         await expect(page.getByText("Camera is off")).toBeVisible();
-        await expect(page.getByText("People see your WOKA instead.")).toBeVisible();
+        await expect(page.getByText("People see your avatar instead.")).toBeVisible();
         await expect(page.locator(".device-state").first()).toHaveText("Off");
         await expect(select).toBeDisabled();
         await expect(page.locator("video.myCamVideoSetup")).toHaveCount(0);

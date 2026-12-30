@@ -47,7 +47,7 @@ export class UsernameDisplay implements UsernameDomLayerClient {
         private readonly layer: UsernameDomLayerHost,
         x: number,
         y: number,
-        private readonly playerName: string,
+        private playerName: string,
         private readonly onLayoutChanged: () => void = () => {}
     ) {
         this.x = x;
@@ -119,6 +119,12 @@ export class UsernameDisplay implements UsernameDomLayerClient {
     /** Faded along with the player (see Character.setFaded). */
     public setFaded(faded: boolean): void {
         this.element.style.opacity = faded ? "0.45" : "";
+    }
+
+    public setName(playerName: string): void {
+        this.playerName = playerName;
+        this.nameElement.textContent = getShownName(playerName, this.highlighted);
+        this.layer.requestStyles(this);
     }
 
     /**

@@ -20,7 +20,7 @@
 {#if $currentBannerIndex === 2 && $bannerVisible}
     <TutorialInstruction>
         <div class="text-xs uppercase opacity-50">Attend a conference !</div>
-        <div class="text-lg">Enter a conference room to connect with unlimited number of WOKAs.</div>
+        <div class="text-lg">Enter a conference room to connect with unlimited number of avatars.</div>
     </TutorialInstruction>
 {/if}
 
