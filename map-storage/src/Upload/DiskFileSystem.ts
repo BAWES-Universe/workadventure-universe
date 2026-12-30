@@ -184,7 +184,11 @@ export class DiskFileSystem implements FileSystemInterface {
         } catch (error) {
             await fs.promises.rm(temporary, { force: true }).catch((cleanupError) => {
                 console.error("Failed to clean up", temporary, cleanupError);
-                reportFailure("map-storage/Upload/DiskFileSystem", "Failed to clean up", cleanupError);
+                reportFailure(
+                    "map-storage/Upload/DiskFileSystem",
+                    "Failed to clean up after writing a file",
+                    cleanupError
+                );
             });
             const code = (error as NodeJS.ErrnoException).code;
             // A full disk met while writing the temporary file is thrown, never written in place.
@@ -296,7 +300,7 @@ export class DiskFileSystem implements FileSystemInterface {
         } catch (error) {
             await fs.promises.rm(fullPath, { force: true }).catch((cleanupError) => {
                 console.error("Failed to clean up", fullPath, cleanupError);
-                reportFailure("map-storage/Upload/DiskFileSystem", "Failed to clean up", cleanupError);
+                reportFailure("map-storage/Upload/DiskFileSystem", "Failed to clean up after a new file", cleanupError);
             });
             throw error;
         }
@@ -330,7 +334,11 @@ export class DiskFileSystem implements FileSystemInterface {
         } finally {
             await fs.promises.unlink(temporary).catch((error) => {
                 console.error("Failed to clean up", temporary, error);
-                reportFailure("map-storage/Upload/DiskFileSystem", "Failed to clean up", error);
+                reportFailure(
+                    "map-storage/Upload/DiskFileSystem",
+                    "Failed to clean up after linking a new file",
+                    error
+                );
             });
         }
     }

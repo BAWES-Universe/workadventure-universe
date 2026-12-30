@@ -84,3 +84,24 @@ describe("the report of one of our own failures", () => {
         for (const code of ["forbidden", "not_found"]) expect(failureCode({ code })).toBe(code);
     });
 });
+
+describe("when the list of held reports is full", () => {
+    it("makes room one window at a time: the open ones and their counts stay", () => {
+        const now = vi.spyOn(Date, "now").mockReturnValue(5_000_000_000);
+        const send = vi.fn();
+        setFailureSender(send);
+        for (let i = 0; i < 1_000; i++) reportFailure("back/Full", `Step ${i}`);
+        reportFailure("back/Full", "Step 999");
+        reportFailure("back/Full", "One more"); // full: only the oldest goes
+        send.mockClear();
+        reportFailure("back/Full", "Step 999");
+        reportFailure("back/Full", "Step 1");
+        expect(send).not.toHaveBeenCalled();
+        reportFailure("back/Full", "Step 0");
+        expect(send).toHaveBeenCalledTimes(1);
+        now.mockReturnValue(5_000_000_000 + 10 * 60_000);
+        reportFailure("back/Full", "Step 999");
+        expect(send.mock.calls[1][1]).toMatchObject({ extra: { heldSinceLast: 2 } });
+        now.mockRestore();
+    });
+});

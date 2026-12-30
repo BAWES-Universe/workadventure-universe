@@ -23,7 +23,11 @@ export default {
                     })
                     .catch((error) => {
                         console.error("Internal authentication error:", error);
-                        reportFailure("play/room-api/RoomApiServer", "Internal authentication error", error);
+                        reportFailure(
+                            "play/room-api/RoomApiServer",
+                            "Internal authentication error (readVariable)",
+                            error
+                        );
                         return callback({
                             code: Status.INTERNAL,
                             details: "Internal error, please contact us!",
@@ -46,7 +50,7 @@ export default {
                 }
 
                 console.error("Internal authentication error:", error);
-                reportFailure("play/room-api/RoomApiServer", "Internal authentication error", error);
+                reportFailure("play/room-api/RoomApiServer", "Internal authentication error (readVariable)", error);
                 return callback({
                     code: Status.INTERNAL,
                     details: "Internal error, please contact us!",
@@ -89,7 +93,11 @@ export default {
                     })
                     .catch((error) => {
                         console.error("Error on creating api client!", error);
-                        reportFailure("play/room-api/RoomApiServer", "Error on creating api client!", error);
+                        reportFailure(
+                            "play/room-api/RoomApiServer",
+                            "Error on creating api client! (listenVariable)",
+                            error
+                        );
                         call.destroy(new Error("Internal error, please contact us!"));
                         return;
                     });
@@ -114,7 +122,11 @@ export default {
                     })
                     .catch((error) => {
                         console.error("Error on creating api client!", error);
-                        reportFailure("play/room-api/RoomApiServer", "Error on creating api client!", error);
+                        reportFailure(
+                            "play/room-api/RoomApiServer",
+                            "Error on creating api client! (saveVariable)",
+                            error
+                        );
                         return callback({
                             code: Status.INTERNAL,
                             details: "Internal error, please contact us!",
@@ -137,7 +149,7 @@ export default {
                 }
 
                 console.error("Internal authentication error:", error);
-                reportFailure("play/room-api/RoomApiServer", "Internal authentication error", error);
+                reportFailure("play/room-api/RoomApiServer", "Internal authentication error (saveVariable)", error);
                 return callback({
                     code: Status.INTERNAL,
                     details: "Internal error, please contact us!",
@@ -160,7 +172,11 @@ export default {
                     })
                     .catch((error) => {
                         console.error("Error on creating api client!", error);
-                        reportFailure("play/room-api/RoomApiServer", "Error on creating api client!", error);
+                        reportFailure(
+                            "play/room-api/RoomApiServer",
+                            "Error on creating api client! (broadcastEvent)",
+                            error
+                        );
                         return callback({
                             code: Status.INTERNAL,
                             details: "Internal error, please contact us!",
@@ -183,7 +199,7 @@ export default {
                 }
 
                 console.error("Internal authentication error:", error);
-                reportFailure("play/room-api/RoomApiServer", "Internal authentication error", error);
+                reportFailure("play/room-api/RoomApiServer", "Internal authentication error (broadcastEvent)", error);
                 return callback({
                     code: Status.INTERNAL,
                     details: "Internal error, please contact us!",
@@ -224,7 +240,11 @@ export default {
                     })
                     .catch((error) => {
                         console.error("Error on creating api client!", error);
-                        reportFailure("play/room-api/RoomApiServer", "Error on creating api client!", error);
+                        reportFailure(
+                            "play/room-api/RoomApiServer",
+                            "Error on creating api client! (listenToEvent)",
+                            error
+                        );
                         call.destroy(new Error("Internal error, please contact us!"));
                         return;
                     });

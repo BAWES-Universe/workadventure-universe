@@ -101,13 +101,21 @@ export class MatrixAreaMembership<S extends MatrixAreaSocket> {
 
             await this.deps.matrix.inviteUserToRoom(chatID, roomID).catch((e) => {
                 console.error(e);
-                reportFailure("play/pusher/services/MatrixAreaMembership", "in enter", e);
+                reportFailure(
+                    "play/pusher/services/MatrixAreaMembership",
+                    "Could not invite someone into an area chat",
+                    e
+                );
             });
 
             if (hasPermission(socketData.permissions, Permission.MODERATE_AREA_CHATS)) {
                 await this.deps.matrix.promoteUserToModerator(chatID, roomID).catch((e) => {
                     console.error(e);
-                    reportFailure("play/pusher/services/MatrixAreaMembership", "in enter", e);
+                    reportFailure(
+                        "play/pusher/services/MatrixAreaMembership",
+                        "Could not make someone a moderator of an area chat",
+                        e
+                    );
                 });
             }
         });
@@ -246,7 +254,7 @@ export class MatrixAreaMembership<S extends MatrixAreaSocket> {
     private async kick(chatID: string, roomID: string): Promise<void> {
         await this.deps.matrix.kickUserFromRoom(chatID, roomID).catch((e) => {
             console.error(e);
-            reportFailure("play/pusher/services/MatrixAreaMembership", "in kick", e);
+            reportFailure("play/pusher/services/MatrixAreaMembership", "Could not remove someone from an area chat", e);
         });
     }
 

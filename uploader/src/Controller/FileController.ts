@@ -424,7 +424,7 @@ export class FileController {
               );
             } catch (error) {
               // A file nobody can name again is not kept: the one stored for this call is taken back before the call is refused
-              await uploaderService.deleteFileById(fileUuid).catch((deleteError: unknown) => { console.error(deleteError); reportFailure("uploader/Controller/FileController", "route /upload-file", deleteError); });
+              await uploaderService.deleteFileById(fileUuid).catch((deleteError: unknown) => { console.error(deleteError); reportFailure("uploader/Controller/FileController", "route /upload-file (removing a refused file)", deleteError); });
               throw error;
             }
           }
@@ -469,7 +469,7 @@ export class FileController {
             });
           }
           console.error(err);
-          reportFailure("uploader/Controller/FileController", "route /upload-file", err);
+          reportFailure("uploader/Controller/FileController", "route /upload-file (saving)", err);
           response.status(500);
           return response.json({ message: "Internal server error" });
         } else if (err instanceof ReceiptTooLongError) {
