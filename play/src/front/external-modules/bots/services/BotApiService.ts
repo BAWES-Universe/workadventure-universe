@@ -1669,9 +1669,14 @@ export class BotApiService {
         return await this.appsCall("/api/me/apps");
     }
 
-    /** The pages of the person's that take payments through one of their apps, with what was paid since `since` (game #2330). */
-    async getAppPages(appId: string, since: string): Promise<unknown> {
-        const query = new URLSearchParams({ connectionId: appId, since });
+    /**
+     * The pages of the person's that take payments through one of their apps, with what was paid since `since` (game #2330).
+     * Without an app, their pages on every app.
+     */
+    async getAppPages(appId?: string, since?: string): Promise<unknown> {
+        const query = new URLSearchParams();
+        if (appId) query.set("connectionId", appId);
+        if (since) query.set("since", since);
         return await this.appsCall(`/api/me/apps/pages?${query.toString()}`);
     }
 

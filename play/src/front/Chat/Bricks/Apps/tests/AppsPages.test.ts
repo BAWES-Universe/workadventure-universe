@@ -45,7 +45,7 @@ const game = vi.hoisted(() => ({
     startAppShare: vi.fn<(id: string, botId: string, start: unknown) => Promise<unknown>>(),
     changeAppShare: vi.fn<(id: string, botId: string, change: unknown) => Promise<unknown>>(),
     stopAppShare: vi.fn<(id: string, botId: string) => Promise<unknown>>(),
-    getAppPages: vi.fn<(id: string, since: string) => Promise<unknown>>(),
+    getAppPages: vi.fn<(id?: string, since?: string) => Promise<unknown>>(),
     stopAppPage: vi.fn<(jobId: string) => Promise<unknown>>(),
     warn: vi.fn<(message: string) => void>(),
     appLogoUrl: vi.fn<(path: string) => string | null>(),
@@ -1089,7 +1089,7 @@ describe("the Apps pages (#2001)", () => {
             expect(words(byId("appPage"))).toContain("A page never holds your key.");
             const [appId, since] = game.getAppPages.mock.calls[0];
             expect(appId).toBe("tap");
-            const asked = new Date(since);
+            const asked = new Date(since ?? "");
             expect([asked.getHours(), asked.getMinutes(), asked.toDateString()]).toEqual([
                 0,
                 0,
@@ -1333,9 +1333,26 @@ describe("the Apps pages (#2001)", () => {
 
         it("says so when the page it stopped had moved to another app", async () => {
             await open();
-            game.getAppPages.mockResolvedValue({ pages: [both[1]] });
+            // This app's list no longer has it; the list of every app has it, stopped
+            game.getAppPages.mockImplementation((id) =>
+                Promise.resolve({ pages: id ? [both[1]] : [pageUse({ status: "stopped" }), both[1]] })
+            );
             await click("appPageStop", 0);
             expect(game.warn).toHaveBeenCalledWith("“Cookie box” is stopped. It had moved to another App.");
+        });
+
+        it.each([
+            ["is on again on another app", () => Promise.resolve({ pages: both })],
+            ["is on no list", () => Promise.resolve({ pages: [both[1]] })],
+            ["cannot be looked up", () => Promise.reject(new Error("down"))],
+        ])("never calls a page that moved stopped when it %s", async (_case, everyApp) => {
+            await open();
+            game.getAppPages.mockImplementation((id) => (id ? Promise.resolve({ pages: [both[1]] }) : everyApp()));
+            await click("appPageStop", 0);
+            expect(game.warn).toHaveBeenCalledTimes(1);
+            expect(game.warn).toHaveBeenCalledWith(
+                "Couldn't confirm the page stopped. It may use another App now, so check your other Apps."
+            );
         });
 
         it("names who loses the app as well as the pages that stop", async () => {

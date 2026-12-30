@@ -209,11 +209,8 @@
             );
             await readSettled();
             if (!failed) {
-                // Gone from a fresh list after a Stop that went through: the page had moved to another app, and the Stop
-                // reached it there
                 const gone = !!pageUses && !pageUses.some((one) => one.id === jobId);
-                if (!loadFailed && !pageUsesFailed && gone)
-                    warningMessageStore.addWarningMessage(text.pages.stoppedElsewhere({ page: stopping.page }));
+                if (!loadFailed && !pageUsesFailed && gone) await warnMoved(jobId, stopping.page);
                 return;
             }
             // With no fresh list nobody can say either way. A page gone from a fresh one may have been moved to another app,
@@ -232,6 +229,22 @@
             // eslint-disable-next-line require-atomic-updates
             busy = false;
         }
+    }
+
+    /**
+     * A Stop went through and the page is on this app's list no more: it moved to another app, before the Stop or after
+     * it, where a Brick may have set it up again. Only a reading of every app says whether it is still stopped.
+     */
+    async function warnMoved(jobId: string, title: string) {
+        let now: PageUse | undefined;
+        try {
+            now = parsePageUses(await botApiService.getAppPages())?.find((one) => one.id === jobId);
+        } catch (error) {
+            console.warn("Could not read the pages on every app", error);
+        }
+        if (now && !now.active) warningMessageStore.addWarningMessage(text.pages.stoppedElsewhere({ page: title }));
+        else if (left) warningMessageStore.addWarningMessage(text.pages.stopGoneLeft({ page: title }));
+        else warningMessageStore.addWarningMessage(text.pages.stopGone());
     }
 
     function pageLine(one: PageUse): string {
