@@ -9,6 +9,8 @@ export const libraryDestination = writable<{ teamId?: string } | undefined>(unde
 /** Counts the changes made to a team's copies here, so a list on show reads them again. */
 export const libraryChanges = writable(0);
 export const libraryChanged = () => libraryChanges.update((n) => n + 1);
+/** Counts the copies read here, so a list on show drops their dots. */
+export const seenChanges = writable(0);
 
 export function showLibrary(teamId?: string): void {
     void import("../openYourArtifacts").then(({ openYourArtifacts }) => {
@@ -66,6 +68,7 @@ export function isNew(
 export function markSeen(item: { id: string; latestVersion: number }): void {
     const list = seen().filter((entry) => !entry.startsWith(`${item.id}:`));
     write("seen", JSON.stringify([...list, mark(item)].slice(-500)));
+    seenChanges.update((n) => n + 1);
 }
 
 /** The note about a team someone left is shown once. */

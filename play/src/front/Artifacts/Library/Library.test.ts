@@ -114,6 +114,41 @@ describe("a team copy's window", () => {
         expect(text()).toContain(fill(words.teamBar, { team: "Falcon Studio" }));
     });
 
+    it("clears the new-version dot only once the latest version has opened", async () => {
+        const changed = { ...item, updatedAt: new Date().toISOString() };
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        const answer = (number: number) => ({
+            ...openedItem,
+            item: changed,
+            version: { ...openedItem.version, number },
+        });
+        vi.mocked(openItem).mockRejectedValueOnce(new Error("offline"));
+        const cowebsite = openCopy();
+        await settle();
+        expect(isNew(changed)).toBe(true);
+        vi.mocked(openItem).mockResolvedValueOnce(answer(1));
+        cowebsite.version.set(1);
+        await settle();
+        expect(isNew(changed)).toBe(true);
+        vi.mocked(openItem).mockResolvedValueOnce(answer(2));
+        cowebsite.version.set(undefined);
+        await settle();
+        expect(isNew(changed)).toBe(false);
+    });
+
+    it("reads again when it is opened after a newer version landed", async () => {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        vi.mocked(openItem).mockResolvedValue(openedItem);
+        const cowebsite = openCopy();
+        await settle();
+        cowebsite.newest.set(2);
+        await settle();
+        expect(openItem).toHaveBeenCalledTimes(1);
+        cowebsite.newest.set(3);
+        await settle();
+        expect(openItem).toHaveBeenCalledTimes(2);
+    });
+
     it("gives someone outside the team neither the title nor the page", async () => {
         vi.mocked(fetchTeams).mockResolvedValue({ teams: [], left: [] });
         openCopy("");
@@ -199,6 +234,45 @@ describe("the Library tab, coming back to the window", () => {
         window.dispatchEvent(new Event("focus"));
         await settle();
     };
+
+    it("never shows one collection's copies under another's name, however slowly they arrive", async () => {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        vi.mocked(listShelves).mockResolvedValue({
+            shelves: [
+                { id: "a", kind: "collection", name: "Alpha", itemCount: 1 },
+                { id: "b", kind: "collection", name: "Bravo", itemCount: 1 },
+            ],
+            you: rights,
+        });
+        const waiting = new Map<string, (title: string) => void>();
+        vi.mocked(listItems).mockImplementation((_id, options) => {
+            const shelfId = options?.shelfId;
+            if (!shelfId) return Promise.resolve({ items: [item], next: null, you: rights });
+            return new Promise((resolve) => {
+                waiting.set(shelfId, (title) =>
+                    resolve({ items: [{ ...item, id: shelfId, title }], next: null, you: rights })
+                );
+            });
+        });
+        shown = new LibraryTab({ target: document.body, props: { visible: true, teamId: "falcon" } });
+        await settle();
+        const tile = (name: string) =>
+            [...document.querySelectorAll<HTMLButtonElement>("button.tile")]
+                .find((button) => button.textContent?.includes(name))
+                ?.click();
+        tile("Alpha");
+        await settle();
+        click(words.back);
+        await settle();
+        tile("Bravo");
+        await settle();
+        waiting.get("b")?.("Only in Bravo");
+        await settle();
+        waiting.get("a")?.("Only in Alpha");
+        await settle();
+        expect(text()).toContain("Only in Bravo");
+        expect(text()).not.toContain("Only in Alpha");
+    });
 
     it("reads its teams again, so a team they were removed from leaves with its titles", async () => {
         await openLibrary([falcon, kite]);

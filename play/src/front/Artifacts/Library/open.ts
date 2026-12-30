@@ -8,7 +8,7 @@ export function openTeamCopy(
     teamId: string,
     itemId: string,
     version?: number,
-    summary: { title?: string; kind?: string } = {}
+    summary: { title?: string; kind?: string; latest?: number } = {}
 ): void {
     void Promise.all([
         import("../../Chat/ChatSheetStore"),
@@ -24,6 +24,7 @@ export function openTeamCopy(
             );
             if (existing instanceof TeamCopyCoWebsite) {
                 existing.version.set(version);
+                if (version === undefined && summary.latest) existing.newest.set(summary.latest);
                 if (get(coWebsites).length > 1) {
                     coWebsites.remove(existing);
                     coWebsites.add(existing);

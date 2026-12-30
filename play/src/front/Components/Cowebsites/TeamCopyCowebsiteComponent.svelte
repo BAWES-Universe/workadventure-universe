@@ -1,5 +1,6 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
+    import { get } from "svelte/store";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import { fill, libraryWords } from "../../../i18n/library";
     import type { TeamCopyCoWebsite } from "../../WebRtc/CoWebsite/TeamCopyCoWebsite";
@@ -79,7 +80,8 @@
             if (request !== turn) return;
             opened = result;
             state = "ready";
-            markSeen(result.item);
+            // Only the latest version clears its dot: an old one read from the history leaves it
+            if (result.version.number === result.item.latestVersion) markSeen(result.item);
             summaryStore.set({ title: result.version.title, kind: result.item.kind, team: teamName });
             expire(result.version.urlExpiresAt);
         } catch (error) {
@@ -132,6 +134,12 @@
         turn++;
         clearTimeout(timer);
     });
+    // Opened again after a newer version landed: what is on screen is the old one
+    onDestroy(
+        actualCowebsite.newest.subscribe((newest) => {
+            if (opened && get(versionStore) === undefined && newest > opened.version.number) void load(undefined);
+        })
+    );
 </script>
 
 <svelte:window on:focus={recheck} />

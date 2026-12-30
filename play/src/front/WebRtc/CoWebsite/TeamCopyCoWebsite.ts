@@ -17,6 +17,8 @@ export class TeamCopyCoWebsite extends SimpleCoWebsite {
     /** The version of the team copy being looked at; undefined is the team's newest. */
     readonly version: Writable<number | undefined>;
     readonly summary: Writable<TeamCopySummary>;
+    /** The latest version the Library listed when this open window was asked for again. */
+    readonly newest = writable(0);
 
     constructor(
         public readonly teamId: string,

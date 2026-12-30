@@ -26,7 +26,7 @@
         type LibraryVersion,
     } from "./api";
     import { openTeamCopy } from "./open";
-    import { defaultTeam, isNew, libraryChanges, libraryHeader, markSeen, rememberTeam } from "./state";
+    import { defaultTeam, isNew, libraryChanges, libraryHeader, rememberTeam, seenChanges } from "./state";
     import { whenWords } from "./when";
     import { overWindow } from "./portal";
     import LibraryCover from "./LibraryCover.svelte";
@@ -76,7 +76,8 @@
     let toastTimer: ReturnType<typeof setTimeout> | undefined;
     let turn = 0;
     let root: HTMLElement;
-    let seenTick = 0;
+    /** Which opening of a collection is the latest, so a slow one never fills another's screen. */
+    let shelfTurn = 0;
     /** The team another part of the app asked for, until it has been shown once. */
     let asked: string | undefined;
 
@@ -188,16 +189,19 @@
         const first = list.shelves.find((s) => s.kind === "start_here");
         const startItems = first && first.itemCount > 0 ? await all(id, first.id) : [];
         const openShelf = view.kind === "shelf" ? view.id : undefined;
+        const opening = shelfTurn;
         const inShelf = openShelf && list.shelves.some((s) => s.id === openShelf) ? await all(id, openShelf) : [];
         if (request !== turn) return;
         shelves = list.shelves;
         rights = list.you;
         start = startItems;
-        shelfItems = inShelf;
         recent = whole.items;
         next = whole.next;
-        // eslint-disable-next-line require-atomic-updates -- A newer read took over above, by its turn
-        if (openShelf && !list.shelves.some((s) => s.id === openShelf)) view = { kind: "home" };
+        // Another collection may have been opened meanwhile: it reads its own
+        if (opening !== shelfTurn || view.kind !== "shelf" || view.id !== openShelf) return;
+        shelfTurn++;
+        shelfItems = inShelf;
+        if (!list.shelves.some((s) => s.id === openShelf)) view = { kind: "home" };
     }
 
     async function loadMore() {
@@ -247,11 +251,13 @@
         view = { kind: "shelf", id };
         shelfItems = [];
         const request = turn;
+        const opening = ++shelfTurn;
+        const current = () => request === turn && opening === shelfTurn && view.kind === "shelf" && view.id === id;
         try {
             const items = await all(team.id, id);
-            if (request === turn) shelfItems = items;
+            if (current()) shelfItems = items;
         } catch {
-            say(words.failed);
+            if (current()) say(words.failed);
         }
     }
 
@@ -259,9 +265,11 @@
         if (!team) return;
         menu = undefined;
         sheet = undefined;
-        markSeen(item);
-        seenTick++;
-        openTeamCopy(team.id, item.id, version, { title: version ? undefined : item.title, kind: item.kind });
+        openTeamCopy(team.id, item.id, version, {
+            title: version ? undefined : item.title,
+            kind: item.kind,
+            latest: item.latestVersion,
+        });
     }
 
     async function openMenu(item: LibraryItem, event: MouseEvent) {
@@ -479,7 +487,10 @@
                                 <span class="by">
                                     <TeamBadge name={item.addedByName} round size={18} />
                                     <bdi>{item.addedByName}</bdi>
-                                    {#if seenTick >= 0 && isNew(item)}<span class="dot" title={words.newForYou} />{/if}
+                                    {#if $seenChanges >= 0 && isNew(item)}<span
+                                            class="dot"
+                                            title={words.newForYou}
+                                        />{/if}
                                 </span>
                             </button>
                             <span class="num" aria-hidden="true">{numbers.format(index + 1)}</span>
@@ -577,7 +588,10 @@
                                                 >{/if}
                                         </small>
                                     </span>
-                                    {#if seenTick >= 0 && isNew(item)}<span class="dot" title={words.newForYou} />{/if}
+                                    {#if $seenChanges >= 0 && isNew(item)}<span
+                                            class="dot"
+                                            title={words.newForYou}
+                                        />{/if}
                                 </button>
                                 <button
                                     type="button"
