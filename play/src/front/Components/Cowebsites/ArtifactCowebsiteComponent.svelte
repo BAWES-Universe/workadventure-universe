@@ -386,7 +386,11 @@
         $LL.chat.artifacts
     );
     // The name the page a link opens shows beside the Brick, and whether its owner lets it: none of this from an older Orbit
-    $: linkName = opened?.you.owner ? personNameToShow(opened.artifact.owner?.name) : undefined;
+    $: linkName = opened?.you.owner
+        ? personNameToShow(
+              opened.artifact.linkName === undefined ? opened.artifact.owner?.name : opened.artifact.linkName
+          )
+        : undefined;
     $: nameOnLink = pendingName ?? opened?.artifact.nameOnLink;
     // One thing is saved at a time: a publish or another choice must not overtake the one about the name
     $: saving = !!pendingShare || pendingName !== undefined || !!$discovery.pending;

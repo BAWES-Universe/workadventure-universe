@@ -141,6 +141,21 @@ describe("whose page it is, in the artifact window (game #1816)", () => {
         view.$destroy();
     });
 
+    it("quotes the public name Orbit sends, not the account's, and offers nothing when there is none", async () => {
+        const chosen = await open({ linkName: "Melon Studio" });
+        await share(chosen.target);
+        expect(words(byId(chosen.target, "artifactNameOnLink"))).toBe(
+            "Show my namePeople with the link see “By Melon Studio with Brick”"
+        );
+        chosen.view.$destroy();
+        document.body.innerHTML = "";
+
+        const none = await open({ linkName: null });
+        await share(none.target);
+        expect(byId(none.target, "artifactNameOnLink")).toBeNull();
+        none.view.$destroy();
+    });
+
     it("stays as it was, and says so, when the choice can't be saved", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
         const { target, view } = await open({ nameOnLink: false });

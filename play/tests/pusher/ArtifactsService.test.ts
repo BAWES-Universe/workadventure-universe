@@ -457,6 +457,14 @@ describe("ArtifactsService", () => {
         expect(answer.artifact.openScope).toBe("link");
     });
 
+    it("passes on the name the link would show, to the window that quotes it", async () => {
+        const http = {
+            put: vi.fn(() => Promise.resolve({ data: { artifact: { ...opened.artifact, linkName: "Melon Studio" } } })),
+        };
+        const service = new ArtifactsService("https://orbit.test", "token", http as never);
+        expect((await service.share(ID, { openScope: "link" }, viewer)).artifact.linkName).toBe("Melon Studio");
+    });
+
     it("passes on whether the link names the owner, both ways, and copes with an Orbit that does not say", async () => {
         const http = {
             put: vi.fn(() => Promise.resolve({ data: { artifact: { ...opened.artifact, nameOnLink: false } } })),

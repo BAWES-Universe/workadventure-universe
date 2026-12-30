@@ -56,6 +56,8 @@ export interface OpenedArtifact {
          * name shows), missing from an older Orbit.
          */
         nameOnLink?: boolean | null;
+        /** Told to its owner: the name the link would show, or null when none may be shown. Missing from an older Orbit. */
+        linkName?: string | null;
         /** The kind of chat it was made in; a copy has none. */
         chatKind: string | null;
         expiresAt: string | null;

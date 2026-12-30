@@ -66,6 +66,8 @@ const ArtifactView = z.object({
     // Whether the page its link opens names the owner beside the Brick: null until its owner is offered the choice, and
     // missing from an Orbit that has no such choice
     nameOnLink: z.boolean().nullable().optional(),
+    // Told to its owner: the name the link would show, or null when none may be shown. Missing from an older Orbit
+    linkName: z.string().nullable().optional(),
     chatKind: z.string().nullable(),
     expiresAt: z.string().nullable(),
     // What the owner published (game #2115), or none. `available` is told to its owner only: false when that version is gone.
