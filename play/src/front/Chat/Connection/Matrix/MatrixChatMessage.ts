@@ -25,7 +25,7 @@ import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubA
 import { CARD_PICK_KEY } from "../../Bots/ReplyCards/replyCardsContext";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
-import { readFromDevice } from "../../Bots/FromDevice";
+import { FROM_DEVICE_KEY, readFromDevice } from "../../Bots/FromDevice";
 import {
     readAppOffer,
     readBrickIdeas,
@@ -373,12 +373,14 @@ export class MatrixChatMessage implements ChatMessage {
     private holdsDeviceWords(): boolean {
         const sender = this.event.getSender();
         if (readFromDevice(sender, this.event.getOriginalContent())) return true;
-        // Deleted, its content is gone, mark and all. In a direct chat this app lets a person delete no other message
-        // of a bot's, so one they deleted themselves was one of these
+        // Deleted, its content is gone, mark and all: only the reason this app gave when deleting it still says so.
+        // Who deleted it does not: another chat app may let a person delete any message of a bot's
+        const deletion = this.event.getUnsigned().redacted_because;
         return (
             this.event.isRedacted() &&
             botIdFromChatId(sender) !== undefined &&
-            this.event.getUnsigned().redacted_because?.sender === this.room.client.getUserId()
+            deletion?.sender === this.room.client.getUserId() &&
+            deletion?.content?.reason === FROM_DEVICE_KEY
         );
     }
 
@@ -1072,7 +1074,10 @@ export class MatrixChatMessage implements ChatMessage {
         await Promise.all(
             ids.map(async (id) => {
                 try {
-                    await this.room.client.redactEvent(this.room.roomId, id);
+                    // Said on a device: the deletion keeps that, for the line left in its place
+                    await (this.fromDevice
+                        ? this.room.client.redactEvent(this.room.roomId, id, undefined, { reason: FROM_DEVICE_KEY })
+                        : this.room.client.redactEvent(this.room.roomId, id));
                     done++;
                     setDeleteState(this.id, { kind: "deleting", done, total });
                 } catch (error) {

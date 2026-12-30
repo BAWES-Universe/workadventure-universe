@@ -14,7 +14,7 @@ import { MatrixChatMessage } from "../MatrixChatMessage";
 const ME = "@me:matrix.test";
 const BOT = "@bot_0b7c1d2e-1111-4222-8333-944455556666:matrix.test";
 
-function event(sender: string, content: Record<string, unknown>, redactedBy?: string): MatrixEvent {
+function event(sender: string, content: Record<string, unknown>, redactedBy?: string, reason?: string): MatrixEvent {
     return {
         getId: () => "$words",
         getDate: () => new Date(161_000),
@@ -22,7 +22,7 @@ function event(sender: string, content: Record<string, unknown>, redactedBy?: st
         getSender: () => sender,
         getOriginalContent: () => (redactedBy ? {} : content),
         getContent: () => (redactedBy ? {} : content),
-        getUnsigned: () => (redactedBy ? { redacted_because: { sender: redactedBy } } : {}),
+        getUnsigned: () => (redactedBy ? { redacted_because: { sender: redactedBy, content: { reason } } } : {}),
         isDecryptionFailure: () => false,
         isRedacted: () => redactedBy !== undefined,
         replacingEventId: () => undefined,
@@ -32,9 +32,11 @@ function event(sender: string, content: Record<string, unknown>, redactedBy?: st
 }
 
 /** A direct chat with the Brick: both have the power to redact, unless it is an older one the person did not start. */
-function fakeRoom(mayRedact = true): Room {
+function fakeRoom(mayRedact = true, redactEvent = vi.fn(() => Promise.resolve({}))): Room {
     return {
+        roomId: "!dm:matrix.test",
         client: {
+            redactEvent,
             getUserId: () => ME,
             getSafeUserId: () => ME,
             getUser: () => null,
@@ -80,9 +82,30 @@ describe("MatrixChatMessage: what the person said to the Brick on a linked devic
     });
 
     it("stays on the person's side once they deleted it, when its content and mark are gone", () => {
-        const gone = new MatrixChatMessage(event(BOT, words, ME), fakeRoom(), false, true);
+        const gone = new MatrixChatMessage(event(BOT, words, ME, "universe.from_device"), fakeRoom(), false, true);
         expect(gone.fromDevice).toBe(true);
-        const bots = new MatrixChatMessage(event(BOT, words, BOT), fakeRoom(), false, true);
+        const bots = new MatrixChatMessage(event(BOT, words, BOT, "universe.from_device"), fakeRoom(), false, true);
         expect(bots.fromDevice).toBe(false);
+    });
+
+    it("does not take a reply of the Brick's that they deleted elsewhere for words of theirs", () => {
+        const reply = new MatrixChatMessage(event(BOT, { msgtype: "m.text", body: "Hi" }, ME), fakeRoom(), false, true);
+        expect(reply.fromDevice).toBe(false);
+    });
+
+    it("says so when it deletes one, and gives no reason for any other message", async () => {
+        const redactEvent = vi.fn(() => Promise.resolve({}));
+        new MatrixChatMessage(event(BOT, words), fakeRoom(true, redactEvent), false, true).remove();
+        new MatrixChatMessage(
+            Object.assign(event(ME, { msgtype: "m.text", body: "Hi" }), { getId: () => "$typed" }),
+            fakeRoom(true, redactEvent),
+            false,
+            true
+        ).remove();
+        await vi.waitFor(() => expect(redactEvent).toHaveBeenCalledTimes(2));
+        expect(redactEvent.mock.calls).toEqual([
+            ["!dm:matrix.test", "$words", undefined, { reason: "universe.from_device" }],
+            ["!dm:matrix.test", "$typed"],
+        ]);
     });
 });
