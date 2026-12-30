@@ -507,7 +507,14 @@ export class ConversationMemory {
      */
     computerMarkInView(botId: string, playerId: number): { at: number; report: boolean } | undefined {
         const memory = this.getMemory(botId, playerId);
-        return memory ? this.markIn(botId, memory, Date.now()) : undefined;
+        if (!memory) return undefined;
+        this.dropOldLook(memory, Date.now());
+        return this.markIn(botId, memory, Date.now());
+    }
+
+    /** A look no kept reply has taken (the answer was only a card, or did not go out) is let go after a day, as the lines made from a look are. */
+    private dropOldLook(memory: BotPlayerMemory, now: number): void {
+        if (memory.computerRead && now - memory.computerRead >= COMPUTER_WORDS_KEPT_MS) delete memory.computerRead;
     }
 
     private markIn(botId: string, memory: BotPlayerMemory, now: number): { at: number; report: boolean } | undefined {
@@ -534,6 +541,7 @@ export class ConversationMemory {
      * person's next message comes in, never while a reply that reads those lines is being made.
      */
     private dropOldComputerWords(memory: BotPlayerMemory, now: number): void {
+        this.dropOldLook(memory, now);
         const kept = memory.conversationHistory.filter((line) => !line.fromComputer || !!line.eventId || now - line.fromComputer < COMPUTER_WORDS_KEPT_MS);
         if (kept.length !== memory.conversationHistory.length) memory.conversationHistory = kept;
     }

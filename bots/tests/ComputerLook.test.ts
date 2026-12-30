@@ -407,6 +407,29 @@ describe('the mark on a reply that looked', () => {
             vi.useRealTimers();
         }
     });
+
+    it('lets go of a look that no reply took, a day later, so the next answer is not tied to it', () => {
+        vi.useFakeTimers();
+        try {
+            const { memory, say, marks } = chat();
+            say('person', 'what is on it?');
+            // The answer was only a card: nothing is kept, and the look waits for the next kept reply
+            memory.getMemory('b', 1)!.computerRead = Date.now();
+            vi.advanceTimersByTime(DAY + 60 * 60 * 1000);
+            say('person', 'what is the weather like?');
+            expect(memory.holdsComputerWords('b', 1)).toBe(false);
+            say('bot', 'sunny');
+            say('person', 'thanks');
+            expect(marks()).toEqual([false]);
+            expect(memory.getMemory('b', 1)!.conversationHistory.map((line) => line.message)).toContain('sunny');
+            // Also when the same message is tried again, which adds no line
+            memory.getMemory('b', 1)!.computerRead = Date.now() - DAY;
+            expect(memory.computerMarkInView('b', 1)).toBeUndefined();
+            expect(memory.holdsComputerWords('b', 1)).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
 });
 
 describe('the mark of a computer job’s report', () => {
