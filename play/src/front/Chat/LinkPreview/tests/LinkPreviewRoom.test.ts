@@ -86,6 +86,8 @@ vi.mock("../../ChatSheetStore", async () => {
     const { writable } = await import("svelte/store");
     return { chatSheetLayoutStore: writable(true), chatSheetSnapStore: writable("half") };
 });
+const maps = vi.hoisted(() => ({ roomMapPicture: vi.fn() }));
+vi.mock("../roomMapPicture", () => maps);
 vi.mock("../../../Components/Woka/WokaImage.svelte", () => import("./EmptyWoka.svelte"));
 vi.mock("../../../Administration/AnalyticsClient", () => ({ analyticsClient: { login: vi.fn() } }));
 vi.mock("../../../../i18n/i18n-svelte", async () => {
@@ -120,6 +122,7 @@ describe("a room link in chat", () => {
         orbit.getLiveView
             .mockReset()
             .mockResolvedValue({ available: true, places: [{ roomId: "r1", count: 1, people: [omar] }] });
+        maps.roomMapPicture.mockReset().mockResolvedValue(undefined);
         game.goToRoom.mockReset();
         game.goToSpotInRoom.mockClear();
         game.peers.set([]);
@@ -160,6 +163,40 @@ describe("a room link in chat", () => {
         expect(find("roomCard")?.textContent).toContain("BAWES World");
         expect(find("roomCardPeople")?.textContent).toContain("Omar");
         expect(fetchWebPreview).not.toHaveBeenCalled();
+    });
+
+    it("keeps its top whether people are there or not, with a door where there is no picture", async () => {
+        await show();
+        expect(find("roomCardScene")).not.toBeNull();
+        expect(find("roomCardDoor")).not.toBeNull();
+        card?.$destroy();
+        orbit.getLiveView.mockResolvedValue({ available: true, places: [] });
+        await show();
+        expect(find("roomCardPeople")?.textContent).toContain("nobody");
+        expect(find("roomCardScene")).not.toBeNull();
+        expect(find("roomCardDoor")).not.toBeNull();
+    });
+
+    it("draws the picture from the room's map when nobody made one", async () => {
+        const mapUrl = "https://storage.example/play/u/w/diwaniya.wam";
+        orbit.getRoomCard.mockResolvedValue({ ...open, mapUrl });
+        maps.roomMapPicture.mockResolvedValue("data:image/jpeg;base64,AAAA");
+        await show();
+        expect(maps.roomMapPicture).toHaveBeenCalledWith(mapUrl);
+        expect(find("roomCardPicture")?.getAttribute("src")).toBe("data:image/jpeg;base64,AAAA");
+        expect(find("roomCardDoor")).toBeNull();
+    });
+
+    it("shows the picture somebody made first, and draws one when that does not load", async () => {
+        const pictureUrl = "https://files.example/p.png";
+        orbit.getRoomCard.mockResolvedValue({ ...open, pictureUrl, mapUrl: "https://storage.example/a/u/w/d.wam" });
+        maps.roomMapPicture.mockResolvedValue("data:image/jpeg;base64,AAAA");
+        await show();
+        expect(find("roomCardPicture")?.getAttribute("src")).toBe(pictureUrl);
+        expect(maps.roomMapPicture).not.toHaveBeenCalled();
+        find("roomCardPicture")?.dispatchEvent(new Event("error"));
+        await settle();
+        expect(find("roomCardPicture")?.getAttribute("src")).toBe("data:image/jpeg;base64,AAAA");
     });
 
     it("moves there on Visit, lowering the phone's chat", async () => {

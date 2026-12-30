@@ -159,7 +159,7 @@
         <span class="text">
             <span class="name" dir="auto">{shownCard.title}</span>
             <span class="sub">
-                <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="15" /></span>
+                <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="1em" /></span>
                 <span>{sub}</span>
             </span>
         </span>
@@ -262,6 +262,7 @@
     }
     .kind {
         flex: none;
+        font-size: 15px;
         display: grid;
         place-items: center;
     }
@@ -278,7 +279,13 @@
         font-weight: 700;
         white-space: nowrap;
     }
-    /* A computer's chat leaves the card less room: tighter, so the line under the title stays on one line. */
+    @media (pointer: fine) {
+        .cta {
+            height: 32px;
+            padding: 0 14px;
+        }
+    }
+    /* A narrow chat leaves the card less room: tighter, so the line under the title stays on one line. */
     @container (max-width: 279px) {
         .foot {
             gap: 8px;
@@ -293,6 +300,19 @@
         }
         .cta {
             padding: 0 11px;
+        }
+    }
+    /* On a computer the chat's own text is 14px: the title is no larger than that at any width, and the rest is smaller. */
+    @media (pointer: fine) {
+        .name {
+            font-size: 14px;
+        }
+        .sub,
+        .cta {
+            font-size: 12px;
+        }
+        .kind {
+            font-size: 13px;
         }
     }
 </style>
