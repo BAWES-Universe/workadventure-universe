@@ -23,7 +23,34 @@ if (process.argv[2] === "worker") {
         };
       else if (method === "enqueuePreview")
         result = await queue.enqueuePreview(prisma, ...args);
-      else result = await queue[method](...args);
+      else if (method === "tryStill") {
+        const [service, job] = args;
+        if (!/^http:\/\/127\.0\.0\.1:\d+$/.test(service))
+          throw Error("Local fixture only");
+        const { renderStill } = get("./lib/version-previews.ts");
+        const files = { get: () => Promise.resolve("<h1>Winter picnic</h1>") };
+        const sample = {
+          row: { id: job.target, fileKey: "sample.html", pictures: {} },
+          kind: "page",
+          title: "Willow Quay",
+          artifact: null,
+        };
+        try {
+          const attempt = await renderStill(
+            service,
+            sample,
+            job.tries > 1,
+            files
+          );
+          result = attempt
+            ? { card: attempt.made.card.length, link: attempt.made.link.length }
+            : null;
+        } catch (error) {
+          if (!String(error).includes("503")) throw error;
+          result = null;
+        }
+        await queue.finishPreview(job, Boolean(result));
+      } else result = await queue[method](...args);
       process.send({ id, result });
     } catch (error) {
       process.send({ id, error: String(error.stack) });
@@ -250,6 +277,62 @@ async function main() {
     console.log(
       "PASS dedicated still and office reservation claims cannot be consumed by background jobs"
     );
+    if (process.env.CHECK_RETRY === "1") {
+      const sharp = get("sharp");
+      const raw = await sharp(
+        Buffer.from(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="740" height="444"><rect width="740" height="444" fill="white"/><rect width="370" height="444" fill="green"/></svg>'
+        )
+      )
+        .png()
+        .toBuffer();
+      let calls = 0;
+      const service = require("node:http").createServer((req, res) => {
+        req.resume();
+        ++calls;
+        res.writeHead(calls === 1 ? 503 : 200, {
+          "Content-Type": "image/png",
+          Connection: "close",
+        });
+        res.end(calls === 1 ? "" : raw);
+      });
+      service.listen(0, "127.0.0.1");
+      await once(service, "listening");
+      try {
+        const endpoint = "http://127.0.0.1:" + service.address().port;
+        await db(
+          "INSERT INTO artifact_versions(id,artifact_id,file_key) VALUES('recovery','b','recover-file')"
+        );
+        const first = await remaining.call("claimPreview", "still");
+        assert.equal(first.target, "recovery");
+        assert.equal(await remaining.call("tryStill", endpoint, first), null);
+        assert.equal(
+          (
+            await db("SELECT state FROM preview_jobs WHERE target='recovery'")
+          )[0].state,
+          "waiting"
+        );
+        await new Promise((resolve) => setTimeout(resolve, 1700));
+        const second = await replacement.call("claimPreview", "still");
+        assert.equal(second.target, "recovery");
+        assert.equal(second.tries, 2);
+        const images = await replacement.call("tryStill", endpoint, second);
+        assert(images.card > 0 && images.link > 0);
+        assert.equal(
+          (
+            await db("SELECT state FROM preview_jobs WHERE target='recovery'")
+          )[0].state,
+          "done"
+        );
+        assert.equal(calls, 3);
+        console.log(
+          "PASS HTTP fixture 503 then recovery in a different worker, card and link byte lengths",
+          images
+        );
+      } finally {
+        service.close();
+      }
+    }
   } finally {
     for (const child of workers) child.kill("SIGKILL");
     await client.end().catch(() => {});

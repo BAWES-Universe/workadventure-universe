@@ -13,3 +13,5 @@ node "$runner"
 ~~~
 
 The temporary database starts with minimal artifact, library and retirement tables. The script applies the real version preview migration, then forks independent Node workers loading Orbit's queue functions. It terminates one worker after it claims a job and starts a replacement. The test moves the old lease's timestamp into the past to keep the run short. A deletion test removes a saved version after a claim and before completion. The expected result is two retired keys and no remaining queue entry for the deleted version. No actual file upload or capture is involved.
+
+For the additional outage and recovery check, run the same command with CHECK_RETRY=1 in the environment. This starts a loopback-only HTTP fixture in the temporary test process. Its first screenshot request returns 503. One worker records the job as waiting, a second worker reclaims it after the normal delay and receives two synthetic two-color raster images. The test uses the actual Orbit renderStill function to encode a card and a link and checks that the job then reaches done. Storage is simulated. The test does not start a browser or any deployed service.
