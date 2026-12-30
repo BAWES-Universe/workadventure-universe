@@ -52,9 +52,7 @@
                     <span
                         >{words.week}
                         {num(member.days.filter((day) => week.includes(day.date)).length, locale)} · {words.month}
-                        {num(member.days.filter((day) => day.date.startsWith(month)).length, locale)} · {words.streak}
-                        {num(member.streak, locale)}{#if member.points !== null}
-                            · {words.points} {num(member.points, locale)}{/if}</span
+                        {num(member.days.filter((day) => day.date.startsWith(month)).length, locale)}</span
                     >
                 </summary>
                 {#each [...member.days].reverse() as day (day.date)}

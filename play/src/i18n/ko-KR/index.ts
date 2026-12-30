@@ -26,8 +26,10 @@ import refreshPrompt from "./refreshPrompt";
 import say from "./say";
 import messageScreen from "./messageScreen";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
 
 const ko_KR = merge(en_US, {
+    dailyPublishing,
     area,
     audio,
     camera,

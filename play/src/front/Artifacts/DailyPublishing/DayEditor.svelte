@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onDestroy, tick } from "svelte";
     import type { Words } from "../../../i18n/dailyPublishing";
-    import { type Day, type Item, type Pin, saveNote, savePin } from "./api";
+    import { type Day, type Draft, type Item, type Pin, saveNote, savePin } from "./api";
     import { NOTE_MAX, WHY_MAX } from "./limits";
     import ProfilePins from "./ProfilePins.svelte";
 
@@ -12,13 +12,18 @@
     export let onNote: (date: string, note: string) => void;
     export let onPins: (pins: Pin[]) => void;
     export let onOpen: (item: Item) => void;
+    // Tells the view around the editor that there is writing it must not throw away.
+    export let onDraft: (unsaved: boolean) => void = () => {};
+    // Writing left unsaved here comes back when the same person opens the same day again.
+    export let kept: Draft | undefined = undefined;
+    export let onKeep: (date: string, owner: string | undefined, draft: Draft | undefined) => void = () => {};
 
     type SaveState = "idle" | "saving" | "saved" | "failed";
-    let note = day.note ?? "";
+    let note = kept?.note ?? day.note ?? "";
     let noteState: SaveState = "idle";
     let pinState: SaveState = "idle";
-    let editing: Item | undefined;
-    let explanation = "";
+    let editing: Item | undefined = kept?.editing;
+    let explanation = kept?.explanation ?? "";
     let field: HTMLTextAreaElement | undefined;
     let generation = 0;
 
@@ -35,7 +40,14 @@
         editing = undefined;
         explanation = "";
     }
-    onDestroy(() => generation++);
+    onDestroy(() => {
+        generation++;
+        const written: Draft = {};
+        if (noteUnsaved) written.note = note;
+        if (pinUnsaved) Object.assign(written, { editing, explanation });
+        onKeep(date, owner, noteUnsaved || pinUnsaved ? written : undefined);
+        onDraft(false);
+    });
 
     function sameVersion(a: Item, b: Item): boolean {
         return a.artifactId === b.artifactId && a.version === b.version;
@@ -76,8 +88,11 @@
             .then((result) => {
                 if (request !== generation) return;
                 onPins(result.pins);
-                editing = undefined;
-                explanation = "";
+                // Removing another pin leaves the reason being typed alone.
+                if (editing && sameVersion(editing, item)) {
+                    editing = undefined;
+                    explanation = "";
+                }
                 pinState = "saved";
             })
             .catch(() => {
@@ -92,6 +107,13 @@
             pins.some((pin) => editing && sameVersion(pin, editing)))
             ? editing
             : undefined;
+
+    function savedReason(item: Item) {
+        return pins.find((pin) => sameVersion(pin, item))?.why ?? "";
+    }
+    $: noteUnsaved = note !== (day.note ?? "");
+    $: pinUnsaved = !!available && explanation.trim() !== "" && explanation !== savedReason(available);
+    $: onDraft(noteUnsaved || pinUnsaved);
 </script>
 
 <div class="day-editor">
@@ -144,7 +166,7 @@
     {/if}
     {#if pinState === "failed"}
         <small role="alert">{words.saveFailed}</small>
-    {:else if pinState === "saved"}
+    {:else if pinState === "saved" && !available}
         <small role="status">{words.saved}</small>
     {/if}
 

@@ -13,24 +13,25 @@ export interface Item {
 export interface Pin extends Item {
     why: string;
 }
+/** Writing on a day that is not saved yet. */
+export interface Draft {
+    note?: string;
+    editing?: Item;
+    explanation?: string;
+}
 export interface Day {
     date: string;
     note?: string;
     items: Item[];
 }
-export interface Progress {
-    days: Day[];
-    streak: number;
-    points: number | null;
-}
 interface Named {
     id: string;
     name: string;
 }
-export interface Personal extends Progress {
+export interface Personal {
     userId?: string;
     today: string;
-    doneToday: boolean;
+    days: Day[];
     week: string[];
     teams: Named[];
     pins: Pin[];
@@ -38,7 +39,7 @@ export interface Personal extends Progress {
 export interface Team {
     teamId: string;
     today: string;
-    members: (Named & Progress)[];
+    members: (Named & { days: Day[] })[];
 }
 
 async function ask<T>(path: string, input: object): Promise<T> {

@@ -71,6 +71,23 @@ describe("a guest's chat with the Brick for guests (#1997)", () => {
         expect(asked).toEqual([]);
     });
 
+    it("tells what is kept outside it whether the chat is still the same one", async () => {
+        let guest = GUEST;
+        const { room, device, settle } = setup({ guestId: () => guest });
+        const beforeAnyWords = room.sameChatCheck();
+        room.sendMessage("hello");
+        await settle();
+        const sameChat = room.sameChatCheck();
+        device.clock += HOUR - 1;
+        expect(sameChat()).toBe(true);
+        expect(beforeAnyWords()).toBe(true);
+
+        device.clock += 2;
+        expect(sameChat()).toBe(false);
+        guest = "4f1d2c3b-bbbb-4bbb-8ccc-0123456789ab";
+        expect(beforeAnyWords()).toBe(false);
+    });
+
     it("is its own chat: no chat address, no members, nothing on any chat server", () => {
         const { room } = setup();
         expect(room.id).toBe("guest-brick");
@@ -676,6 +693,20 @@ describe("pictures, files and voice notes to the Brick for guests (plan v3)", ()
             expect(get(drawn.find((message) => message.type === "audio")!.content).transcript).toBeUndefined();
         }
     );
+
+    it("asks for a note heard too poorly to act on to be said again, in its own bubble", async () => {
+        const { room, answers, settle } = withMedia();
+        answers.push(() => Promise.resolve({ kind: "unheard", why: "unclear" }));
+        await room.sendVoiceNote(new File(["ogg"], "voice message.oga", { type: "audio/ogg" }), {
+            duration: 2,
+            waveform: [],
+        });
+        await settle();
+        const drawn = get(room.messages);
+        expect(drawn).toHaveLength(2);
+        expect(get(drawn[0].content).transcript).toEqual({ state: "failed", text: undefined, unclear: true });
+        expect(get(drawn[1].content).body).toContain("Can you say it again or type it?");
+    });
 
     it.each([[{ kind: "unheard", why: "failed" }], [{ kind: "unheard", why: "busy" }]])(
         "says a note was not heard in its own bubble, once (%o)",
