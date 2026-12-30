@@ -3,6 +3,7 @@ import { WorkApps, needsCard } from '../server/BrickWorkApps';
 import type { WorkRun } from '../server/BrickWorkClient';
 import type { TaskAppsDeps } from '../server/BrickTaskApps';
 import { ToolApprovals } from '../mcp/ToolApprovals';
+import { ASK_KEY } from '../mcp/ApprovalCard';
 import type { NewAction, SavedAction, OrbitActions } from '../mcp/OrbitActions';
 import type { GateCall, GateDecision } from '../mcp/ToolGate';
 import type { ToolServerEntry } from '../mcp/MCPConnector';
@@ -16,7 +17,8 @@ const run: WorkRun = {
 const entry: ToolServerEntry = { serverId: 'drafts-app', serverUrl: 'https://example.test', authType: 'none', fingerprint: 'fingerprint', title: 'Create draft' };
 const permission: GateDecision = { kind: 'ask', heading: 'makesNew', notReviewed: false, policyRevision: 5, fingerprint: entry.fingerprint! };
 const tap = { ask: 'proposal', revision: 1, tap: { action: 'decide' as const, option: 'approve' as const } };
-const settle = () => new Promise((resolve) => setImmediate(resolve));
+/** Lets the detached run finish: the card shows the pick before the App is called, so one turn of the loop is not enough. */
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function setup() {
     let saved: SavedAction;
@@ -88,6 +90,13 @@ function setup() {
     return { state, orbit, open, propose, original, approvals, room, direct, discover, send, find, execute, followUp, gate, gitHubCard, app };
 }
 
+/** The card was asked once, then edited once to show the owner's pick, with nothing about how the step went. */
+function showsOnlyThePick(send: ReturnType<typeof setup>['send']) {
+    expect(send).toHaveBeenCalledTimes(2);
+    const content = (send.mock.calls[1] as unknown[])[2] as Record<string, any>;
+    expect((content['m.new_content'] ?? content)[ASK_KEY].answer).toEqual({ option: 'approve' });
+}
+
 describe('work card App approval', () => {
     it('shows only in the starting chat, uses the helper App, and survives a restart with no second DM', async () => {
         const s = setup();
@@ -157,7 +166,7 @@ describe('work card App approval', () => {
         await s.original.handleTap('start', run.roomId, person, tap);
         await settle();
         expect(s.execute).toHaveBeenCalledOnce();
-        expect(s.send).toHaveBeenCalledTimes(1);
+        showsOnlyThePick(s.send);
     });
 
     it.each(['revoked', 'stopped', 'policy', 'stopped during room lookup'])('blocks execution when %s after the owner tap', async (cause) => {
@@ -240,7 +249,7 @@ describe('work card App approval', () => {
         await s.original.handleTap('start', run.roomId, person, tap);
         await settle();
         expect(s.execute).toHaveBeenCalledOnce();
-        expect(s.send).toHaveBeenCalledTimes(1);
+        showsOnlyThePick(s.send);
     });
 
     it('keeps two jobs asking for the same thing apart, one card each', async () => {
@@ -381,7 +390,7 @@ describe('work card App approval', () => {
         expect(s.orbit.claim).toHaveBeenCalled();
         expect(s.execute).toHaveBeenCalledTimes(started ? 1 : 0);
         expect(s.orbit.finish).toHaveBeenCalled();
-        expect(s.send).toHaveBeenCalledTimes(1);
+        showsOnlyThePick(s.send);
         expect(s.followUp).not.toHaveBeenCalled();
     });
 
