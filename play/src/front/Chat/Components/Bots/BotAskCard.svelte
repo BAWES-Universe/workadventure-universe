@@ -630,6 +630,8 @@
         line-height: 19px;
     }
     .ask-choice-line {
+        white-space: pre-line;
+        overflow-wrap: anywhere;
         font-size: 13px;
         line-height: 18px;
         color: rgba(255, 255, 255, 0.62);

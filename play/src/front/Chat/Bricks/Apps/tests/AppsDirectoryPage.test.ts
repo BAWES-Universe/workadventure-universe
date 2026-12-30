@@ -497,7 +497,9 @@ describe("the Apps home and the page of an App that is not connected", () => {
             expect(allById("appsInstantRow")).toHaveLength(0);
             game.getAppDirectory.mockResolvedValue({ total: 0, apps: [], nextCursor: null });
             await searchFor("video");
-            expect(allById("appsInstantRow").map(words)).toEqual(["Instant video Make short videos"]);
+            expect(allById("appsInstantRow").map(words)).toEqual([
+                "Instant video Make short videos · Uses your Instant Apps credit",
+            ]);
         });
 
         it("reads the list again once an App is connected, so its row knows its connection", async () => {

@@ -1,6 +1,7 @@
 import type { AppOffer } from "../Brick";
 import type { ConnectResult } from "./ConnectApp";
 import type { ReconnectResult } from "./Reconnect";
+import type { AppCheck } from "./CheckApp";
 
 /**
  * Connecting an App from a Brick's card in a chat (game #2001). One tap does it all: the App's own sign-in page opens, and
@@ -29,6 +30,7 @@ export type ChatConnectResult =
     | "not_resumed";
 
 export interface ChatConnectSteps {
+    checkApp: (input: AppCheck) => Promise<ConnectResult>;
     /** Makes the person's connection to a listed App (or finds the one they have): its id. */
     connectListedApp: (key: string) => Promise<string>;
     /**
@@ -57,11 +59,30 @@ export interface ChatConnectSteps {
 export async function connectFromCard(
     offer: AppOffer,
     brickId: string,
-    steps: ChatConnectSteps
+    steps: ChatConnectSteps,
+    choice: "connect" | "review" | "quick" = "connect"
 ): Promise<ChatConnectResult> {
     let appId: string;
+    if (choice === "quick") {
+        if (!offer.quickKey || offer.state !== "new") return "blocked";
+        offer = { ...offer, app: offer.quickKey, connectKind: "readyMade" };
+    }
+    if (choice === "review" && (!offer.suggestion || offer.state !== "new")) return "blocked";
     if (offer.state === "connected" && offer.connectionId) {
         appId = offer.connectionId;
+    } else if (choice === "review" || (offer.connectKind === "listed" && offer.app !== "github")) {
+        const result = await steps.checkApp(
+            choice === "review" && offer.suggestion
+                ? { name: offer.name, ...offer.suggestion }
+                : { catalogKey: offer.app }
+        );
+        if (result.status !== "connected") {
+            await steps.refresh();
+            return result.status === "failed" ? "blocked" : result.status;
+        }
+        appId = result.appId;
+    } else if (offer.connectKind === "suggested") {
+        return "blocked";
     } else if (offer.connectKind === "readyMade") {
         // The window opens in this same tap: nothing is awaited before it
         const made = await steps.connectReadyMade({ key: offer.app, name: offer.name });

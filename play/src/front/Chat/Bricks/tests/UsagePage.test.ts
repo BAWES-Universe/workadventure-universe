@@ -239,6 +239,31 @@ describe("the Usage page (#1999)", () => {
         ...over,
     });
 
+    it("shows the quick allowance, reset and warnings without assuming an unknown balance is zero", async () => {
+        game.getMyUsage.mockResolvedValue(
+            live(
+                {},
+                {
+                    quickConnect: {
+                        ...money(),
+                        availableMicros: null,
+                        stops: "Quick connect pauses.",
+                        warnings: ["Nearly used up"],
+                    },
+                }
+            )
+        );
+        await open();
+        expect(text()).toContain("App allowance");
+        expect(text()).toContain("of your $5 left this month");
+        // No bar for a balance that is not known
+        expect(byId("usageQuickBar")).toBeNull();
+        expect(text()).toContain("Renews");
+        expect(text()).toContain("Quick connect pauses.");
+        expect(byId("quickWarning")?.textContent).toContain("Nearly used up");
+        expect(text()).not.toContain("$0 left");
+    });
+
     it("says replies as real numbers with the time they reset, and what is in progress", async () => {
         game.getMyUsage.mockResolvedValue(live());
         await open();
@@ -738,6 +763,22 @@ describe("the Usage page (#1999)", () => {
             await settle();
             return hint;
         };
+
+        it("preserves a payer on every cost in one receipt, including a pending amount", async () => {
+            await show(
+                task({
+                    id: "act_payer",
+                    lines: [
+                        { label: "Quick connect", amountMicros: 9000, paidBy: "Universe", status: "Settled" },
+                        { label: "Own account", paidBy: "Workspace", status: "Pending", amountMicros: null },
+                    ],
+                })
+            );
+            expect(receiptText()).toMatch(/Quick connect\s· Paid by Universe · Settled/);
+            expect(receiptText()).toMatch(/Own account\s· Paid by Workspace/);
+            expect(receiptText()).toContain("Pending");
+            expect(receiptText()).not.toContain("Nothing taken");
+        });
 
         it("reads a computer given back beside a Gmail that was charged as Partly done, with Orbit's note, the Given back line, and never Done or Refunded", async () => {
             const hint = await show(

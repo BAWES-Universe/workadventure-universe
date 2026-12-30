@@ -11,6 +11,7 @@
     import { shortDay } from "./Brick";
     import {
         availableText,
+        availableLabel,
         fullAgainWhen,
         PRICE_NOT_KNOWN,
         REFUND_PENDING_NOTE,
@@ -50,6 +51,7 @@
     $: chat = usage?.chat;
     $: replies = chat?.replies ?? null;
     $: apps = usage?.apps ?? null;
+    $: quick = usage?.quickConnect;
     $: computer = usage?.computer ?? null;
     let asking: CreditCategory | undefined;
     let openId: string | undefined = receiptId;
@@ -232,7 +234,7 @@
         // A computer given back: Orbit's word for it ("Given back") and what it got back, said the way Orbit says amounts
         const back = note !== null && line.returnedMicros !== null ? exactDollars(line.returnedMicros) : null;
         if (note !== null && back) return `${note} ${back}`;
-        return note ?? text.activityNothingTaken();
+        return note ?? text.amountUnavailable();
     }
 
     /** Every outcome but done and refunded shows its actions: a task that did not finish says what each step did */
@@ -242,7 +244,9 @@
      * A task that did not finish shows each action and how it ended; the lines of what it used follow only when no step that worked
      * carries its own amount (then Orbit's lines are all there is). Once a step says what it took, the steps are the lines.
      */
+    const hasPayers = (item: ActivityItem): boolean => item.lines.some((line) => !!line.paidBy || !!line.status);
     const perAction = (item: ActivityItem): boolean =>
+        !hasPayers(item) &&
         showsActions(item) &&
         item.actions.some((action) => action.outcome === "worked" && action.amountMicros !== null);
 
@@ -334,6 +338,44 @@
                 <p class="up-bad" data-testid="usageStale">{text.loadFailed()}</p>
             {/if}
 
+            {#if quick}
+                <div class="sec" data-testid="quickAllowance">{text.quickAllowance()}</div>
+                {#if "unavailable" in quick}
+                    <PageNote>{text.amountUnavailable()}</PageNote>
+                {:else}
+                    {#if quick.availableMicros !== null && quick.totalMicros}
+                        <div
+                            class="meter"
+                            class:low={quick.availableMicros / quick.totalMicros < 0.2}
+                            aria-hidden="true"
+                        >
+                            <span
+                                data-testid="usageQuickBar"
+                                style="width:{Math.round(
+                                    Math.min(1, quick.availableMicros / quick.totalMicros) * 100
+                                )}%"
+                            />
+                        </div>
+                    {/if}
+                    <PageRow
+                        title={text.quickRemaining({
+                            available:
+                                quick.availableMicros === null
+                                    ? text.amountUnavailable()
+                                    : availableLabel(quick.availableMicros, $locale, text.lessThanCent()),
+                            total:
+                                quick.totalMicros === null
+                                    ? text.amountUnavailable()
+                                    : availableLabel(quick.totalMicros, $locale, text.lessThanCent()),
+                        })}
+                        hint={quick.renewsAt ? text.quickReset({ day: shortDay(quick.renewsAt, $locale) }) : undefined}
+                    />
+                    {#if quick.stops}<PageNote>{quick.stops}</PageNote>{/if}
+                    {#each quick.warnings as warning, at (at)}
+                        <p class="up-bad" data-testid="quickWarning">{warning}</p>
+                    {/each}
+                {/if}
+            {/if}
             {#if apps}
                 <div class="sec" data-testid="usageSecApps">{text.instantApps()}</div>
                 <UsageMoney
@@ -455,7 +497,7 @@
                                         {:else if action.outcome === "unknown"}
                                             <!-- Not confirmed: only Orbit's words for what was taken, never a claim of ours -->
                                             {#if action.takenText}<b class="q">{action.takenText}</b>{/if}
-                                        {:else if action.amountMicros !== null}
+                                        {:else if action.amountMicros !== null && !hasPayers(item)}
                                             <b
                                                 >{spentLabel(
                                                     action.amountMicros,
@@ -472,8 +514,14 @@
                             {/if}
                             {#each shownLines(item) as line, index (index)}
                                 <div class="rl">
-                                    <span>{line.label}</span><b
-                                        class:q={line.amountMicros === null && line.note === PRICE_NOT_KNOWN}
+                                    <span
+                                        >{line.label}{#if hasPayers(item)}&nbsp;· {line.paidBy
+                                                ? text.paidLine({ payer: line.paidBy })
+                                                : $LL.chat.brick.appCard.unknownPayer()}
+                                            {#if line.status} · {line.status}{/if}
+                                            {#if line.note && line.amountMicros !== null} · {line.note}{/if}
+                                        {/if}</span
+                                    ><b class:q={line.amountMicros === null && line.note === PRICE_NOT_KNOWN}
                                         >{lineValue(line, text, $locale)}</b
                                     >
                                 </div>
@@ -489,7 +537,7 @@
                                 {/if}
                                 {#if item.state === "refunded"}
                                     <span class="paid">{text.refunded()}</span>
-                                {:else if !nothingPaid(item)}
+                                {:else if !nothingPaid(item) && !hasPayers(item)}
                                     <span class="paid">{paidBy(item, text)}</span>
                                 {/if}
                             </div>

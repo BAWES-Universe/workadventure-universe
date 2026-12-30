@@ -1,6 +1,7 @@
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import type { BotAsk } from "../Bots/BotAsk";
 import { STARTER_IDEAS, type AppOffer, type BrickOffer } from "./Brick";
+import { appPayer } from "./Apps/AppPayer";
 
 /**
  * The fixed words of a person's own Brick (game #1995): its hello, the ways to start under it, and the ideas under its
@@ -71,6 +72,8 @@ export function brickOfferCard(offer: BrickOffer, ll: TranslationFunctions): Bot
 
 export const BRICK_APP_CARD = "brick.app";
 export const APP_CONNECT = "connect";
+export const APP_REVIEW = "review";
+export const APP_QUICK = "quick";
 export const APP_OTHER = "other";
 export const APP_NOT_NOW = "not_now";
 
@@ -81,15 +84,44 @@ export const APP_NOT_NOW = "not_now";
  */
 export function brickAppCard(offer: AppOffer, ll: TranslationFunctions): BotAsk {
     const text = ll.chat.brick.appCard;
-    const choices: { id: string; label: string; line: string }[] = [
-        offer.state === "connected"
-            ? { id: APP_CONNECT, label: text.letUse({ name: offer.name }), line: text.letUseLine() }
-            : {
-                  id: APP_CONNECT,
-                  label: text.connect({ name: offer.name }),
-                  line: text.connectLine({ name: offer.name }),
-              },
-    ];
+    const choices: { id: string; label: string; line: string }[] = [];
+    const name = offer.name;
+    if (offer.suggestion) {
+        const { address, source } = offer.suggestion;
+        choices.push({
+            id: APP_REVIEW,
+            label: text.review({ name }),
+            line: [
+                text.unchecked(),
+                new URL(address).hostname,
+                address,
+                text.from({ source }),
+                text.ownPayer({ name }),
+            ].join("\n"),
+        });
+    }
+    if (offer.connectKind !== "suggested") {
+        const quick = offer.connectKind === "readyMade";
+        const connected = offer.state === "connected";
+        const payer = appPayer(
+            ll,
+            name,
+            quick ? "ready_made" : "listed",
+            offer.keyed ?? (connected ? undefined : false)
+        );
+        choices.push({
+            id: APP_CONNECT,
+            label: connected ? text.letUse({ name }) : quick ? text.quick({ name }) : text.connect({ name }),
+            line: connected ? text.letUseLine() + " · " + payer : payer,
+        });
+    }
+    if (offer.quickKey) {
+        choices.push({
+            id: APP_QUICK,
+            label: text.quick({ name }),
+            line: appPayer(ll, name, "ready_made", offer.keyed ?? false),
+        });
+    }
     if (offer.other && !offer.asked) {
         choices.push({ id: APP_OTHER, label: offer.other.label, line: offer.other.line });
     }

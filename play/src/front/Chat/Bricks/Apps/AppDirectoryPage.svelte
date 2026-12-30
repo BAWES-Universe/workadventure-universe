@@ -7,6 +7,7 @@
     import AppLogo from "./AppLogo.svelte";
     import AppsShell from "./AppsShell.svelte";
     import { connectApp } from "./ConnectApp";
+    import { appPayer } from "./AppPayer";
     import { connectWaitsForList, type Connectable } from "./Connectable";
     import {
         parseDirectoryDetail,
@@ -229,6 +230,16 @@
         {/if}
     {:else}
         <p class="dp-desc" data-testid="appDirectoryDescription">{detail.description}</p>
+        {#if detail.connect !== "setup"}
+            <p class="dp-small" data-testid="appPayer">
+                {appPayer(
+                    $LL,
+                    name,
+                    connectAs && !detail.connectionId ? "listed" : "ready_made",
+                    detail.connect === "key"
+                )}
+            </p>
+        {/if}
 
         {#if detail.connect === "setup"}
             {#if asked}
