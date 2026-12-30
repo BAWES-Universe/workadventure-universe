@@ -132,7 +132,7 @@ describe("opening a chat file in the viewer", () => {
     it("gives the window a Send to that opens the same pick of who and what as the card's menu", () => {
         openChatFileInViewer({ url: "blob:http://play/abc", name: "Calendar notes.xlsx" });
         const [viewer] = opened();
-        viewer.source.sendTo?.();
+        viewer.source.sendTo?.(undefined);
         expect(sendFileTo).toHaveBeenCalledExactlyOnceWith({
             url: "blob:http://play/abc",
             name: "Calendar notes.xlsx",

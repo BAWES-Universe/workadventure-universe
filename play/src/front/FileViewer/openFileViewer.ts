@@ -7,9 +7,10 @@ import {
     type FileViewerAudio,
     type FileViewerSource,
 } from "../WebRtc/CoWebsite/FileViewerCoWebsite";
+import { openSendTo } from "../Artifacts/sendToStore";
 import { saveMessageFiles, sendFileTo } from "../Chat/Components/Room/MessageActions/availableActions";
 import { extensionOf, fileKindOf, fileKindOfLink, MAP_VIEWER_KINDS, textEncodingOf } from "./fileKinds";
-import { resolveFileAddress } from "./laterFiles";
+import { isLaterAddress, resolveFileAddress } from "./laterFiles";
 
 /** The keys of the files the viewer has open now, for the cards of those files. */
 export const openFileViewerKeys: Readable<ReadonlySet<string>> = derived(coWebsites, ($coWebsites) => {
@@ -71,6 +72,24 @@ function openBytesInNewTab(name: string, bytes: ArrayBuffer, tab: Window | null 
     if (tab) tab.location.href = url;
     else openLinkInNewTab(url);
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Saves bytes the window already holds the way a chat file is saved: the share sheet on phones. */
+async function saveReadFile(name: string, bytes: ArrayBuffer): Promise<void> {
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
+    try {
+        await saveMessageFiles([{ url, name }]);
+    } finally {
+        URL.revokeObjectURL(url);
+    }
+}
+
+/** "Send to…" for bytes the window already holds. */
+function sendReadFile(name: string, bytes: ArrayBuffer): void {
+    openSendTo({
+        fileName: name,
+        makeFile: () => Promise.resolve(new File([bytes], name, { type: "application/octet-stream" })),
+    });
 }
 
 /** Ctrl or Cmd click on a chat card: the file in the browser's own viewer, in a new tab. */
@@ -135,6 +154,9 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
             if (other instanceof FileViewerCoWebsite && other.source.audio) coWebsites.remove(other);
         }
     }
+    // A file the chat held back is reached through its message, which goes when the chat builds its list again. Once
+    // the window has read it, its buttons work from what it read.
+    const held = isLaterAddress(file.url);
     const source: FileViewerSource = {
         key,
         name: file.name,
@@ -154,9 +176,11 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
         // A file the chat still holds back is fetched as the window asks for it.
         load: async (signal) => readBytes(await fetch(await resolveFileAddress(file.url), { signal })),
         // The same save as the card's Download button and the message menu: the share sheet on phones.
-        download: () => saveMessageFiles([{ url: file.url, name: file.name }]),
+        download: (bytes) =>
+            held && bytes ? saveReadFile(file.name, bytes) : saveMessageFiles([{ url: file.url, name: file.name }]),
         // The same pick of who and what as the card's menu: the file is read again when Send is pressed
-        sendTo: () => sendFileTo({ url: file.url, name: file.name }),
+        sendTo: (bytes) =>
+            held && bytes ? sendReadFile(file.name, bytes) : sendFileTo({ url: file.url, name: file.name }),
         openInNewTab: (bytes) => {
             if (bytes) openBytesInNewTab(file.name, bytes);
         },
