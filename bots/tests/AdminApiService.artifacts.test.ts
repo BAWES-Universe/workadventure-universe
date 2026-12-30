@@ -93,7 +93,8 @@ describe('AdminApiService artifacts', () => {
         post.mockRejectedValueOnce(axiosFailure(undefined));
         for (let i = 0; i < 2; i++) {
             const error = await service.makeArtifact(call, { title: 'T', kind: 'app', content: 'SECRET PAGE TEXT' }).catch((e) => e);
-            expect(error).toMatchObject({ code: 'orbit_unavailable' });
+            // No settling answer: the save may or may not have been kept
+            expect(error).toMatchObject({ code: 'orbit_unavailable', unconfirmed: true });
         }
         expect(Sentry.captureException).toHaveBeenCalledTimes(2);
         for (const [reported] of vi.mocked(Sentry.captureException).mock.calls) {
@@ -108,7 +109,7 @@ describe('AdminApiService artifacts', () => {
     });
 
     it('does not call Orbit without its address or the service token', async () => {
-        await expect(new AdminApiService('', '').makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'orbit_unavailable' });
+        await expect(new AdminApiService('', '').makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'orbit_unavailable', unconfirmed: false });
         vi.stubEnv('BOT_SERVICE_TOKEN', '');
         await expect(service.listArtifactsInChat(call)).rejects.toMatchObject({ code: 'orbit_unavailable' });
         expect(post).not.toHaveBeenCalled();

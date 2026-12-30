@@ -123,6 +123,29 @@ export interface ReportStep {
     code?: string;
     /** For a write the reply's length limit cut off: how that reply was used. */
     reply?: ReplyUse;
+    /** For a step that did not work: times, the service's status and the steps before it. */
+    run?: StepRun;
+    /** On the owner's own key: the kind of model, never its name. */
+    ai?: AiKind;
+}
+
+/** Numbers and the Brick's own tool names only (`app` for any App). */
+export interface StepRun {
+    /** From the start of the reply until the step stopped. */
+    ms?: number;
+    /** From the start of the reply to the model's first word or call. */
+    firstMs?: number;
+    /** The HTTP status the failed call answered with. */
+    http?: number;
+    before?: string[];
+    /** A save got no answer: it may or may not have been kept. */
+    unconfirmed?: boolean;
+}
+
+/** The kind of service the owner's model is on. `custom`: at an address the owner typed. */
+export interface AiKind {
+    type: 'openai' | 'anthropic' | 'lmstudio';
+    custom: boolean;
 }
 
 /** Counts only: tokens the cut reply used, the longest it was allowed, and how many went on thinking when the provider says. */
@@ -130,6 +153,8 @@ export interface ReplyUse {
     used: number;
     limit?: number;
     thinking?: number;
+    /** Who set that longest reply. */
+    by?: 'universe' | 'key' | 'brick';
 }
 
 /** This reply's own record for its notes, shared by its rounds. */
@@ -146,16 +171,37 @@ export interface ReportTurn {
     model?: string;
     /** How this round's reply was used, when it was cut off at its length limit. */
     cutReply?: ReplyUse;
+    /** When this reply began, and how long until the model's first word or call. */
+    startedAt?: number;
+    firstMs?: number;
+    /** On the owner's own key: the kind of model this reply ran on. */
+    ai?: AiKind;
 }
 
 /** The counts of a cut-off reply, only those that are whole numbers above nothing; nothing at all without the tokens used. */
-export function replyUse(used: unknown, limit: unknown, thinking: unknown): ReplyUse | undefined {
+export function replyUse(used: unknown, limit: unknown, thinking: unknown, by?: ReplyUse['by']): ReplyUse | undefined {
     const count = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000 ? value : undefined);
     const tokens = count(used);
     if (!tokens) return undefined;
     const most = count(limit);
     const thought = count(thinking);
-    return { used: tokens, ...(most ? { limit: most } : {}), ...(thought && thought <= tokens ? { thinking: thought } : {}) };
+    return { used: tokens, ...(most ? { limit: most } : {}), ...(thought && thought <= tokens ? { thinking: thought } : {}), ...(most && by ? { by } : {}) };
+}
+
+/** A time Orbit takes: whole milliseconds, up to an hour. */
+const spent = (ms: number) => Math.max(0, Math.min(Math.round(ms), 3_600_000));
+
+/** What Orbit is told about a step that did not work: only what this reply measured or the call itself answered. */
+function runOf(turn: ReportTurn, result: unknown, status: unknown): StepRun {
+    const before = turn.steps.slice(-8).map((step) => reportTool(step.operation));
+    const unconfirmed = !!result && typeof result === 'object' && (result as Record<string, unknown>).unconfirmed === true;
+    return {
+        ...(turn.startedAt !== undefined ? { ms: spent(Date.now() - turn.startedAt) } : {}),
+        ...(turn.firstMs !== undefined ? { firstMs: spent(turn.firstMs) } : {}),
+        ...(typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? { http: status } : {}),
+        ...(before.length ? { before } : {}),
+        ...(unconfirmed ? { unconfirmed } : {}),
+    };
 }
 
 export function newReportTurn(eventId?: string, chat?: string, again?: boolean): ReportTurn {
@@ -306,6 +352,12 @@ export function noteWhatRan(
             : computer.unknown === true || computer.unconfirmed === true ? 'start_unknown'
             : computer.reason === 'expired' ? 'start_expired' : undefined;
         const step: ReportStep = { name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: 'failed' as const } : { failure: failureOf(result) }), ...(cutOff && turn.cutReply ? { reply: turn.cutReply } : {}) };
+        if (step.failure) {
+            const answered = result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
+            const run = runOf(turn, result, answered?.status ?? answered?.statusCode);
+            if (Object.keys(run).length) step.run = run;
+            if (turn.ai) step.ai = turn.ai;
+        }
         turn.steps.push(step);
         keepFailure(turn, step);
     }
@@ -398,6 +450,26 @@ function perReply<T>(lists: WeakMap<BrickNote[], Map<string, T>>, notes: BrickNo
 const NOT_CONFIRMED =
     'Could not confirm the note reached the Universe team. Do not send it again in this reply and never say it was sent; if the person asked you to report it, say in one short sentence that you could not confirm it went.';
 
+/** What goes with the note about its step: what the bot server knows, and whether the same step has worked since. */
+function noteContext(context: ReportToolContext, step: ReportStep | undefined): { context?: BrickReportSend['context'] } {
+    if (!context.context && !step?.reply && !step?.run) return {};
+    const steps = context.turn?.steps ?? [];
+    // A step kept from an earlier reply is not in this one: every step here came after it
+    const workedLater = !!step && steps.slice(steps.indexOf(step) + 1).some((other) => other.name === step.name && other.failure === null);
+    const run = { ...step?.run, ...(workedLater ? { workedLater } : {}) };
+    return {
+        context: {
+            ...context.context,
+            ...(step?.reply ? { reply: step.reply } : {}),
+            ...(step?.ai ? { ai: step.ai } : {}),
+            ...(Object.keys(run).length ? { run } : {}),
+        },
+    };
+}
+
+/** The number on the receipt (the game and Orbit make it from the same id), so a report can be followed through both logs. */
+const referenceOf = (id: string) => `RC-${createHash('sha256').update(id).digest('hex').slice(0, 8).toUpperCase()}`;
+
 /** Runs send_to_universe_team. Never throws: the Brick is told in plain words what happened. */
 export async function runReportTool(args: Record<string, unknown>, context: ReportToolContext): Promise<Record<string, unknown>> {
     const repeated = oneOf(args.reason, REASONS) === 'repeated_alert';
@@ -458,7 +530,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
         retried,
         effect,
         ...(draftWords ? { draftWords } : {}),
-        ...(context.context || step?.reply ? { context: { ...context.context, ...(step?.reply ? { reply: step.reply } : {}) } } : {}),
+        ...noteContext(context, step),
     };
 
     // The notes this reply already sent, and the ones being sent right now (tool calls of one round run side by side)
@@ -539,6 +611,7 @@ async function sendNew(report: BrickReportSend, context: ReportToolContext): Pro
         if (outcome.reason === 'refused') return { sent: false, note: 'The note could not be sent. Do not send it again in this reply and do not say it was sent; carry on helping.' };
         return { sent: false, note: 'This chat cannot send notes to the Universe team. Do not say it was sent; carry on helping.' };
     }
+    console.info(`[ReportTools] sent ${referenceOf(outcome.id)}`);
     if (outcome.takenBack) return { sent: false, note: 'Someone in this chat took this note back. Do not send it again and do not say it was sent.' };
     const kept: ReportSentNote = {
         kind: 'report',

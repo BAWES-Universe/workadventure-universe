@@ -2649,6 +2649,8 @@ export class AIService {
                 // so the AI always knows about pending items at turn start.
 
                 firstCallStartTime = Date.now();
+                // How long until the model's first word or call, for a note about this reply
+                let firstWordMs: number | undefined;
 
                 for await (const chunk of this.meteredStream(
                     ledger,
@@ -2668,6 +2670,7 @@ export class AIService {
                         streamCompleted = false;
                         break;
                     }
+                    if (firstWordMs === undefined && (chunk.content || chunk.toolCalls?.length)) firstWordMs = Date.now() - startTime;
                     // Collect tool calls first (before yielding content)
                     // Tool calls may be streamed with partial arguments, so we need to accumulate them by ID
                     if (chunk.toolCalls && chunk.toolCalls.length > 0) {
@@ -2986,6 +2989,11 @@ export class AIService {
                             reportMemory?.userUuid ? `${botId}|${channel}|${reportMemory.userUuid}` : undefined,
                             isRetry
                         );
+                        reportTurn.startedAt = startTime;
+                        reportTurn.firstMs = firstWordMs;
+                        // The kind of model only, and only on the owner's own key: its name is not sent for a note
+                        const aiType = config.type;
+                        if (config.ownKey && (aiType === 'openai' || aiType === 'anthropic' || aiType === 'lmstudio')) reportTurn.ai = { type: aiType, custom: config.ownKey.addressTyped };
                         // What the model said, and its reasoning, in the call that asked for this round's tools
                         let roundContent = firstCallContent || '';
                         let roundReasoning = chunk.reasoning;
@@ -3035,7 +3043,9 @@ export class AIService {
                             }
                             reportTurn.model = config.model ?? undefined;
                             const cutUse = followUpIterations === 1 ? chunk.metadata : lastFollowUpDoneChunk?.metadata;
-                            reportTurn.cutReply = replyCutOff ? replyUse(cutUse?.completionTokens, config.maxTokens, cutUse?.reasoningTokens) : undefined;
+                            // Who set the limit is said only while the limit used is the one Orbit served
+                            const limitSetBy = config.maxTokens === config.limits?.replyTokens ? config.limits?.replyBy : undefined;
+                            reportTurn.cutReply = replyCutOff ? replyUse(cutUse?.completionTokens, config.maxTokens, cutUse?.reasoningTokens, limitSetBy) : undefined;
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,

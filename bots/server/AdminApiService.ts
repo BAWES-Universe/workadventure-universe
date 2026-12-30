@@ -195,7 +195,17 @@ export interface BrickReportSend {
     retried: boolean;
     effect: 'stopped' | 'slowed' | 'idea';
     draftWords?: string;
-    context?: { model?: string; ownKey?: boolean; gameVersion?: string; tools?: string[]; reply?: { used: number; limit?: number; thinking?: number } };
+    context?: {
+        model?: string;
+        ownKey?: boolean;
+        gameVersion?: string;
+        /** Counts of a reply cut off at its length limit, and who set the limit. */
+        reply?: { used: number; limit?: number; thinking?: number; by?: 'universe' | 'key' | 'brick' };
+        /** On the owner's own key: the kind of model, never its name. */
+        ai?: { type: 'openai' | 'anthropic' | 'lmstudio'; custom: boolean };
+        /** Times, the failed call's status and the Brick's own tools that ran before. */
+        run?: { ms?: number; firstMs?: number; http?: number; before?: string[]; workedLater?: boolean; unconfirmed?: boolean };
+    };
 }
 
 /** The note as Orbit kept it: what the chat shows under "What was sent". */
@@ -210,7 +220,9 @@ export class ArtifactCallError extends Error {
     constructor(
         public readonly code: string,
         public readonly status: number,
-        message: string
+        message: string,
+        /** The call went out and no answer settles it: a save may or may not have been kept. */
+        public readonly unconfirmed = false
     ) {
         super(message);
         this.name = 'ArtifactCallError';
@@ -3539,7 +3551,7 @@ export class AdminApiService {
             }
             // Only where it broke: the request holds the person's file
             Sentry.captureException(new Error(`Artifact call ${path} failed (${status ?? 'no answer'})`), { tags: { area: 'bot-artifacts' } });
-            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.');
+            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.', !status || status >= 500);
         }
     }
 

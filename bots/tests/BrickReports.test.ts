@@ -208,6 +208,37 @@ describe('The send_to_universe_team tool', () => {
             expect(replyUse(undefined, 1024, 10)).toBeUndefined();
         });
 
+        it('carries the times, the status, the steps before and the kind of model, and says when the step worked afterwards', async () => {
+            vi.spyOn(Date, 'now').mockReturnValue(100_000);
+            const turn = newReportTurn('$first', 'brick|dm|run');
+            turn.startedAt = 59_000;
+            turn.firstMs = 900;
+            turn.ai = { type: 'openai', custom: true };
+            noteWhatRan(turn, [{ name: 'use_computer', result: { started: true } }], sources);
+            noteWhatRan(turn, [{ name: 'make_artifact', result: { error: 'Orbit could not be reached.', status: 503, unconfirmed: true } }], sources);
+            const ctx = context({ turn, context: { ownKey: true } });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', step: 'make_artifact' }, ctx);
+            expect(sentOf(ctx).context).toEqual({ ownKey: true, ai: { type: 'openai', custom: true }, run: { ms: 41_000, firstMs: 900, http: 503, before: ['use_computer'], unconfirmed: true } });
+            noteWhatRan(turn, [{ name: 'make_artifact', result: { success: true } }], sources);
+            const after = context({ turn, context: { ownKey: true } });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'slowed' }, after);
+            expect(sentOf(after).context).toMatchObject({ run: { http: 503, workedLater: true } });
+        });
+
+        it('says who set the reply limit only with the limit itself', () => {
+            expect(replyUse(900, 1024, undefined, 'brick')).toEqual({ used: 900, limit: 1024, by: 'brick' });
+            expect(replyUse(900, undefined, undefined, 'brick')).toEqual({ used: 900 });
+        });
+
+        it('a note a reply later says the step worked since', async () => {
+            failed('brick|dm|since');
+            const turn = newReportTurn('$retry', 'brick|dm|since', true);
+            noteWhatRan(turn, [{ name: 'make_artifact', result: { success: true } }], sources);
+            const ctx = context({ turn });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'slowed' }, ctx);
+            expect(sentOf(ctx)).toMatchObject({ code: 'make_artifact_cut_off', context: { run: { workedLater: true } } });
+        });
+
         it('is never pinned on another part of Universe, another person, or a note that is no problem', async () => {
             failed('brick|dm|b');
             expect(await later('brick|dm|b', { area: 'computer' })).toMatchObject({ operation: 'none' });
