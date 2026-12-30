@@ -51,20 +51,20 @@ export function teamView<T extends z.infer<typeof teamAccess>, A>(
         return read(action)
             .then(parse)
             .then((value) => {
-                if (ticket !== version) return;
+                if (ticket !== version) return undefined;
                 if (value.botId !== id) throw new Error("Unexpected Brick");
                 current = value;
                 show?.({ data: value });
                 return value;
             })
             .catch((error: unknown) => {
-                if (ticket !== version) return;
+                if (ticket !== version) return undefined;
                 const status = (error as { status?: unknown } | null)?.status;
                 current = undefined;
                 removed = status === 401 || status === 403 || status === 404;
                 show?.({ removed, failed: !removed });
                 if (status === 409 && action) version++;
-                return;
+                return undefined;
             })
             .finally(() => {
                 if (action) {
