@@ -33,6 +33,7 @@
         (artifact): Choice => ({
             kind: "artifact",
             subjectId: artifact.id,
+            listingId: "",
             version: artifact.version,
             pictures: artifact.pictures,
             title: artifact.title,
