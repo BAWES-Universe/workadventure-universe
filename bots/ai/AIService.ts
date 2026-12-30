@@ -359,9 +359,10 @@ type ImageReadFor = { botId: string; talker: UsageTalker };
 /** One describe call, as it ended: what it ran on, what the provider said (nothing when it failed), and when it was sent. */
 type DescribeCall = { config: AIProviderConfig; response: AIResponse | null; sentAt: Date };
 
+// The bots compile without strictNullChecks, where `resting` alone does not narrow: each side names the other's fields as never set
 type ResolvedProvider =
-    | { resting: false; config: AIProviderConfig; source: 'provider' | 'universe-ai' | 'own-key'; forOthers?: boolean; vision?: ResolvedVision }
-    | { resting: true; line: string };
+    | { resting: false; config: AIProviderConfig; source: 'provider' | 'universe-ai' | 'own-key'; forOthers?: boolean; vision?: ResolvedVision; line?: never }
+    | { resting: true; line: string; config?: never; source?: never; forOthers?: never };
 
 /** Where this bot's images go, when Orbit says (the Vision row): its own model, Universe AI, or a Vision model on the maker's key. */
 type ResolvedVision =

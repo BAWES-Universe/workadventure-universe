@@ -5,6 +5,7 @@
   "main": "index.ts",
   "scripts": {
     "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "dev": "npx tsx watch --clear-screen=false server/index.ts",
     "start": "exec ts-node --transpile-only server/index.ts",
     "test": "vitest run",
@@ -36,6 +37,7 @@
     "yauzl": "^3.4.0"
   },
   "devDependencies": {
+    "@types/express": "^4.17.25",
     "@types/jsonwebtoken": "^9.0.5",
     "@types/node": "^20.11.0",
     "@types/turndown": "^5.0.6",

@@ -106,7 +106,7 @@ describe('make_file in AIService', () => {
 
     it('in a direct message: queues the file with the reply, as a new file that goes on the person\'s list', async () => {
         const memory: Record<string, unknown> = { userUuid: 'uuid-9', playerName: 'Alice', dmRoomId: '!dm:matrix.test', pendingMedia: [] };
-        const [result] = await service(memory)['executeToolCalls']([sheetCall({ format: 'md', name: 'Notes', sheets: undefined, content: '# Notes' })], undefined, undefined, undefined, 'uuid-9', 'matrix-dm', 'bot1', -3, undefined, undefined, false, undefined, undefined, undefined, false, false, undefined, 'dm');
+        const [result] = await service(memory)['executeToolCalls']([sheetCall({ format: 'md', name: 'Notes', sheets: undefined, content: '# Notes' })], undefined, undefined, undefined, 'uuid-9', 'matrix-dm', 'bot1', -3, undefined, undefined, false, undefined, undefined, undefined, false, false, undefined, undefined, 'dm');
         expect(uploadAttachmentWithLink).toHaveBeenCalledWith(expect.any(Buffer), 'text/markdown', 'Notes.md');
         expect(memory.pendingMedia).toEqual([
             { url: LINK, originalUrl: LINK, mediaType: 'file', mimeType: 'text/markdown', caption: 'Notes.md', createdAt: expect.any(Number), retryCount: 0, name: 'Notes.md', audience: -3 },

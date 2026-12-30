@@ -163,7 +163,9 @@ export type TaskOutcome = { kind: 'result'; result: DecidedResult } | { kind: 's
  * What came of saying it. `no_chat` and `not_allowed` are certain answers that will not fix themselves; `unsure` is "could not tell"
  * (a lookup or Orbit's access check failed, the send threw), which a later try may settle, so it is never reported as a failure.
  */
-export type SpokeAnswer = { ok: true; eventId: string; earlier?: EarlierWords } | { ok: false; reason: 'no_chat' | 'not_allowed' | 'unsure' };
+/** Why a line can never be said. `refused`: the chat server turned the message down for what it is, so sending it again will not help. */
+export type NeverSaid = 'no_chat' | 'not_allowed' | 'origin_gone' | 'refused';
+export type SpokeAnswer = { ok: true; eventId: string; earlier?: EarlierWords } | { ok: false; reason: NeverSaid | 'unsure' };
 
 /** Says something in a person's own chat with a Brick. */
 export interface BrickSpeaker {
@@ -324,9 +326,12 @@ const RECEIPT_HOURS = 24;
 /** A message that went out with things Orbit could not be told it carried: the event and what it carried wait here until Orbit has them. */
 type PendingReceipt = { eventId: string; kept: KeptReport; report?: RunReport; asked?: boolean; receiptKept?: boolean; since?: number };
 
-const FAILED_WORDS: Record<'no_chat' | 'not_allowed', string> = {
+const FAILED_WORDS: Record<NeverSaid, string> = {
     no_chat: 'Brick could not find its chat with the person to say it in',
     not_allowed: 'The person may not message this Brick now',
+    // Only said of a job's own conversation, which a reminder or task never names
+    origin_gone: 'Brick could not find its chat with the person to say it in',
+    refused: 'The chat would not take the message',
 };
 
 /** A goal or task that waits for usage, said once: the check waits, nothing is lost, and when it carries on. */
@@ -517,7 +522,7 @@ export class BrickRunner {
         return 'failed';
     }
 
-    private async fail(run: DueRun, reason: 'no_chat' | 'not_allowed'): Promise<boolean> {
+    private async fail(run: DueRun, reason: NeverSaid): Promise<boolean> {
         // A run that fails tells its person (Orbit says when); when the chat itself is what failed there is no way to tell them here, so
         // Orbit is not told it was told (it asks again at the next failure) and "Everything Brick did" shows it at once
         await this.api.report(run.runId, { attempt: run.attempt, state: 'failed', error: FAILED_WORDS[reason].slice(0, ERROR_MAX) });

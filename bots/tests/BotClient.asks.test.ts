@@ -60,7 +60,7 @@ describe('BotClient cards in nearby chat', () => {
     it('says a line to everyone as one finished message, which a voice bot then says aloud', () => {
         const { bot, send } = setup();
         expect(bot.sayToBubble(SPACE, 'Khalid, I sent the email for you.')).toBe(true);
-        const events = send.mock.calls.map((call) => call[0].message.publicEvent.spaceEvent.event.spaceStreamMessage);
+        const events = send.mock.calls.map((call: any[]) => call[0].message.publicEvent.spaceEvent.event.spaceStreamMessage);
         expect(events).toHaveLength(2);
         expect(events[0]).toMatchObject({ token: 'Khalid, I sent the email for you.', isFinal: false });
         expect(events[1]).toMatchObject({ token: '', isFinal: true, finalContent: 'Khalid, I sent the email for you.' });
