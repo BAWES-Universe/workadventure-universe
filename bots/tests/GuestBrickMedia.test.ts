@@ -244,6 +244,16 @@ describe('The Brick for guests reads what a guest sends', () => {
         setZipSizeLimits({});
     });
 
+    it('leaves a newer answer standing over the sizes that came with the guest’s setup', async () => {
+        SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 30 * 1024 * 1024 } as never;
+        const { admin, service } = makeService();
+        // Another bot asks Orbit and is answered while the guest's setup is still on its way
+        admin.getGuestBrick.mockImplementationOnce(async () => (setZipSizeLimits({ zipTotalBytes: 2 * 1024 * 1024 }), SETUP));
+        await service.reply(ask({ files: ['r1'] }));
+        expect(zipSizeLimits()).toEqual({ maxTotalBytes: 2 * 1024 * 1024 });
+        setZipSizeLimits({});
+    });
+
     it("refuses a file that is not the guest's, or gone, before anything is counted; an expired receipt is renewed by the device", async () => {
         const { admin, generate, service } = makeService();
         expect(await service.reply(ask({ files: ['gone'] }))).toEqual({ kind: 'upload', why: 'refused' });
