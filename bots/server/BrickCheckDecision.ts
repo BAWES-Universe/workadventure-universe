@@ -105,7 +105,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const checkpoint = run.checkpoint ?? null;
     const partial = !waiting && (reads.incomplete || args.complete === false || ((args.complete === true || !!checkpoint) && !reads.readAnything));
     const { display, crossing } = displayFor(args);
-    if (crossing && 'message' in result) result = { ...result, message: '[hidden]' };
+    if (crossing && 'message' in result) result = { ...result, message: '[hidden]', ...('headline' in result ? { headline: undefined } : {}), ...('topic' in result ? { topic: undefined } : {}) };
     const named = namedIn(result, args);
     const verified = reads.verify(named);
     const heldRefs = reads.verify(result.records?.held ?? []);
@@ -160,7 +160,8 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         const later = (verified.length ? verified : heldRefs).filter(({ original, actual }) => !sameState(actual.state, original.state));
         const differs = later.find(({ actual }) => meaning(actual.state) !== 'paid') ?? later[0];
         under = [...(differs ? [changeLine(differs.actual)] : []), ...(partial ? [INCOMPLETE] : [])].join('\n');
-        result = { kind: 'ask', ask: 'unsure', message: result.message.slice(0, MESSAGE_MAX), progress: result.progress, ...(result.records ? { records: result.records } : {}) };
+        const topic = result.topic ? { topic: result.topic } : {};
+        result = { kind: 'ask', ask: 'unsure', ...topic, message: result.message.slice(0, MESSAGE_MAX), progress: result.progress, ...(result.records ? { records: result.records } : {}) };
     }
     const { records: _original, ...bare } = result;
     if (!schedule && result.kind === 'tell' && quiet) return { kind: 'nothing_new', progress: result.progress, ...facts };
@@ -263,6 +264,8 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         records.raised = carried;
         records.complete = false;
     }
+    // The few words for it go only with the model's own message: a message put together here may say something else
+    const headline = !rebuild && 'headline' in result && result.headline ? { headline: result.headline } : {};
     // A watch speaks once. News known to be left keeps it on until it is said, also when this message could carry none of it: an earlier try
     // at saying it never counts as said. What was told is on record, so it is not said again. A look that was not whole, or a cut message
     // with nothing to name, keeps it on for one more check only: not once it has spoken before
@@ -271,7 +274,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const once = !spokeBefore && (partial || (untold && carried.length === 0));
     const more = run.kind === 'watch' && (left || once || unmatched);
     return {
-        kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou, ...(more ? { more: true } : {}),
+        kind: 'tell', ...headline, progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou, ...(more ? { more: true } : {}),
         message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: at.map((index) => names[index]) } : {}),
     };
 }

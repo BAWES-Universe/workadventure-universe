@@ -24,6 +24,7 @@
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
+    import { bodyAboveGoalCard, goalAskCardKey, goalAskCardShownStore } from "../../Bots/GoalAsk";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -262,12 +263,15 @@
     // A video or app link that ends the message is shown by its card, not as a long address. Only what is shown
     // changes: the message keeps its link for copying, replies and bots.
     // Some messages (images, files, deleted ones, some bots') come without a text body: they are shown as they are.
-    const shownContent = derived(content, (value) =>
+    const shownContent = derived([content, goalAskCardShownStore], ([value, askShown]) => {
+        if (!value || typeof value.body !== "string") return value;
+        // A goal's question says how to answer only while the card with the buttons is not under it
+        if (message.goalAsk && askShown === goalAskCardKey(message.id)) {
+            return { ...value, body: bodyAboveGoalCard(value.body, message.goalAsk) };
+        }
         // A reply with cards keeps every link in its words: the one at the end may be a card's, which gets no card below
-        value && typeof value.body === "string" && message.wordsOutsideCards === undefined
-            ? { ...value, body: bodyShownWithCard(value.body) }
-            : value
-    );
+        return message.wordsOutsideCards === undefined ? { ...value, body: bodyShownWithCard(value.body) } : value;
+    });
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
 
     const reactionsWithUsers = derived(

@@ -11,7 +11,7 @@
  */
 import type { DueRun } from './BrickRunner';
 import { checkpointLines, historyLines, hasRecords, recordsOf, type CheckRecords } from './BrickCheckRecords';
-import { hideSecrets } from './hideSecretsInChat';
+import { HIDDEN, hideSecrets } from './hideSecretsInChat';
 
 export const READ_PAGE_TOOL = 'read_web_page';
 export const FINISH_CHECK_TOOL = 'finish_check';
@@ -20,21 +20,39 @@ export const FINISH_CHECK_TOOL = 'finish_check';
 export const TASK_MAX_STEPS = 8;
 export const MESSAGE_MAX = 1200;
 const LINE_MAX = 300;
+/** Orbit keeps a headline to this many characters; a topic is a word or two. */
+const HEADLINE_MAX = 80;
+const TOPIC_MAX = 30;
 const STEP_MAX = 200;
 const STEPS_MAX = 30;
 
 /** What a run came back with, read and checked. */
 export type TaskResult =
     | { kind: 'nothing_new'; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
-    /** `more`: not all of a watch's news fitted the message, so it is not over yet. */
-    | { kind: 'tell'; message: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; more?: boolean }
-    | { kind: 'reached'; message: string; evidence: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
+    | { kind: 'tell'; message: string; headline?: string; needsYou: boolean; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; more?: boolean }
+    | { kind: 'reached'; message: string; headline?: string; topic?: string; evidence: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[] }
     /** `askAgain`: the goal found its outcome reached, so an earlier "keep going" does not answer it. */
-    | { kind: 'ask'; ask: GoalAsk; message: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; askAgain?: boolean }
+    | { kind: 'ask'; ask: GoalAsk; topic?: string; message: string; progress: TaskProgress; records?: CheckRecords; names?: (string | null)[]; askAgain?: boolean }
     | { kind: 'cannot'; reason: string };
 
 /** What a goal can ask its person once: it is not sure it reached the outcome, or the date it cared about has passed. */
 export type GoalAsk = 'unsure' | 'date_passed';
+/** The field on a goal's question in chat: the game draws the card under it (Close it, Keep going, Change it) from this. */
+export const GOAL_ASK_KEY = 'universe.goal_ask';
+export interface GoalAskField {
+    v: 1;
+    itemId: string;
+    /** The run that asked: the card's answers name it, so an old message never answers a newer question. */
+    run: string;
+    ask: GoalAsk;
+    /** The goal in the person's own words. */
+    words: string;
+    /** A word or two for what the goal is about, for the card's title ("Is your visa goal done?"). */
+    topic?: string;
+    /** The line that ends the message and says how to answer in words: the game leaves it out while the card is under it. */
+    answers: string;
+}
+export const ASK_ANSWERS_LINE = 'You can tell me: close it, keep going, or change it.';
 export const GOAL_ASKS: readonly GoalAsk[] = ['unsure', 'date_passed'];
 
 export interface TaskProgress {
@@ -67,6 +85,8 @@ export function taskToolDefinitions(): ToolDefinition[] {
                     properties: {
                         result: { type: 'string', enum: ['nothing_new', 'tell_them', 'reached', 'ask_them', 'cannot'] },
                         message: { type: 'string', description: 'What they will read, in your own voice, short and plain, at most 1200 characters. For tell_them, reached and ask_them (what you found and why you ask; the three answers are added for you).' },
+                        headline: { type: 'string', description: 'tell_them and reached: what this message is, in a few words, for the list of what you did, in the same language as message ("Sent you today\'s plan"). Never a key, a code or a link.' },
+                        topic: { type: 'string', description: 'ask_them and reached: one or two words for what the goal is about, in the same language as message ("visa"). Leave it out if no short name fits.' },
                         ask: { type: 'string', enum: ['unsure', 'date_passed'], description: 'ask_them: unsure (you cannot tell if the outcome is reached) or date_passed (the date they cared about has passed).' },
                         needs_you: { type: 'boolean', description: 'tell_them: true when you need them to do or decide something.' },
                         evidence: { type: 'string', description: 'reached: what shows the outcome is reached (the thing itself, not that something was submitted).' },
@@ -115,6 +135,23 @@ export function taskToolDefinitions(): ToolDefinition[] {
 const clean = (value: unknown, max: number): string => (typeof value === 'string' ? hideSecrets(value).replace(/\s+/g, ' ').trim().slice(0, max) : '');
 const cleanMultiline = (value: unknown, max: number): string => (typeof value === 'string' ? hideSecrets(value).trim().slice(0, max) : '');
 
+/**
+ * The word or two a goal is about. With no words around it the secret hider cannot tell a login code from a number, so one that
+ * reads as a code is left out: four or more digits, however they are spaced, or a long run of letters and digits mixed.
+ */
+function topicOf(args: Record<string, unknown>): string {
+    const topic = clean(args.topic, TOPIC_MAX);
+    const digits = /\p{Nd}(?:[\s.\-_/]*\p{Nd}){3}/u.test(topic);
+    const mixed = topic.split(/\s+/).some((word) => word.length >= 6 && /\p{Nd}/u.test(word) && /\p{L}/u.test(word));
+    return digits || mixed || topic.includes(HIDDEN) ? '' : topic;
+}
+
+/** The few words for what a message is, when the model gave them. */
+function headlineOf(args: Record<string, unknown>): { headline?: string } {
+    const headline = clean(args.headline, HEADLINE_MAX).replace(/[.。]+$/, '');
+    return headline ? { headline } : {};
+}
+
 /** The progress a goal reported, only what is well formed. */
 function progressOf(args: Record<string, unknown>, kind: DueRun['kind']): TaskProgress {
     if (kind !== 'goal') return {};
@@ -155,19 +192,21 @@ function readResult(args: Record<string, unknown>, kind: DueRun['kind']): { ok: 
     }
     if (result === 'tell_them') {
         if (!message) return { ok: false, error: 'tell_them needs the message they will read. Call finish_check again.' };
-        return { ok: true, result: { kind: 'tell', message, needsYou: args.needs_you === true, progress: progressOf(args, kind) } };
+        return { ok: true, result: { kind: 'tell', message, ...headlineOf(args), needsYou: args.needs_you === true, progress: progressOf(args, kind) } };
     }
     if (result === 'reached') {
         if (kind !== 'goal') return { ok: false, error: 'Only a goal reaches an outcome. Use tell_them or nothing_new.' };
         const evidence = clean(args.evidence, 1000);
         if (!message || !evidence) return { ok: false, error: 'A goal that reached its outcome says so in message and shows the evidence in evidence (the thing itself: a submitted application is not an issued visa). Call finish_check again.' };
-        return { ok: true, result: { kind: 'reached', message, evidence, progress: progressOf(args, kind) } };
+        const topic = topicOf(args);
+        return { ok: true, result: { kind: 'reached', message, ...headlineOf(args), ...(topic ? { topic } : {}), evidence, progress: progressOf(args, kind) } };
     }
     if (result === 'ask_them') {
         if (kind !== 'goal') return { ok: false, error: 'Only a goal asks its person this. Use tell_them or nothing_new.' };
         const ask = GOAL_ASKS.find((one) => one === args.ask);
         if (!ask || !message) return { ok: false, error: 'ask_them needs ask (unsure or date_passed) and message (what you found and why you ask). Call finish_check again.' };
-        return { ok: true, result: { kind: 'ask', ask, message, progress: progressOf(args, kind) } };
+        const topic = topicOf(args);
+        return { ok: true, result: { kind: 'ask', ask, ...(topic ? { topic } : {}), message, progress: progressOf(args, kind) } };
     }
     if (result === 'cannot') {
         const reason = clean(args.reason, 300);
