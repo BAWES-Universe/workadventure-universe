@@ -7,6 +7,7 @@ import { randomUUID } from 'crypto';
 import type { TurnMedia } from './ArtifactMedia';
 import { SOMEONE_UNKNOWN } from '../memory/Heard';
 import type { ArtifactKind } from '../server/AdminApiService';
+import { DELETE_IF_UNCHANGED } from '../server/ComputerEvidenceStore';
 
 export const DRAFT_ID_PREFIX = 'draft-';
 /** An unfinished draft is kept this long after its last part, for "Finish it". */
@@ -90,6 +91,7 @@ export interface DraftRedis {
     hSet(key: string, field: string, value: string): Promise<unknown>;
     hDel(key: string, fields: string | string[]): Promise<unknown>;
     expire(key: string, seconds: number): Promise<unknown>;
+    eval(script: string, options: { keys: string[]; arguments: string[] }): Promise<unknown>;
 }
 
 const DRAFT_KEY = 'bots:artifact-drafts:';
@@ -116,37 +118,53 @@ export class RedisDraftStore implements DraftStore {
         }
     }
 
-    async list(scope: string): Promise<ArtifactDraft[]> {
+    /**
+     * The person's drafts, and what the shared store held for each when it was read. A draft past its day is left out and dropped:
+     * the store forgets a person's drafts together, a day after the last one written, so each one's own day is kept here.
+     */
+    private async read(scope: string): Promise<{ drafts: ArtifactDraft[]; stored: Map<string, string> }> {
         const client = this.redis();
         const drafts = new Map((await this.here.list(scope)).map((draft) => [draft.id, draft]));
+        const stored = new Map<string, string>();
         if (client) {
             try {
-                // The store forgets a person's drafts together, a day after the last one written: each one's own day is kept here
                 const oldest = Date.now() - DRAFT_KEEP_SECONDS * 1000;
-                const expired: string[] = [];
+                const expired: Array<[string, string]> = [];
                 for (const value of Object.values(await this.within(client.hGetAll(DRAFT_KEY + scope)))) {
                     const draft = JSON.parse(value) as ArtifactDraft;
                     if (draft.updatedAt < oldest) {
-                        expired.push(draft.id);
+                        expired.push([draft.id, value]);
                         continue;
                     }
+                    stored.set(draft.id, value);
                     const known = drafts.get(draft.id);
                     if (!known || known.updatedAt < draft.updatedAt) drafts.set(draft.id, draft);
                 }
-                if (expired.length) await this.within(client.hDel(DRAFT_KEY + scope, expired));
+                await this.drop(client, scope, expired);
             } catch (error) {
                 console.warn('[ArtifactDrafts] Could not read drafts from the shared store:', error instanceof Error ? error.message : error);
             }
         }
-        return [...drafts.values()].sort(newestFirst);
+        return { drafts: [...drafts.values()].sort(newestFirst), stored };
+    }
+
+    /** Drops drafts from the shared store only as they were read: one another server has written since stays. */
+    private async drop(client: DraftRedis, scope: string, drafts: Array<[string, string]>): Promise<void> {
+        if (!drafts.length) return;
+        await this.within(client.eval(DELETE_IF_UNCHANGED, { keys: [DRAFT_KEY + scope], arguments: drafts.flat() }));
+    }
+
+    async list(scope: string): Promise<ArtifactDraft[]> {
+        return (await this.read(scope)).drafts;
     }
 
     async save(scope: string, draft: ArtifactDraft): Promise<void> {
         const client = this.redis();
         if (client) {
             try {
-                const older = (await this.list(scope)).filter((other) => other.id !== draft.id).slice(DRAFTS_KEPT - 1);
-                if (older.length) await this.within(client.hDel(DRAFT_KEY + scope, older.map((other) => other.id)));
+                const { drafts, stored } = await this.read(scope);
+                const older = drafts.filter((other) => other.id !== draft.id).slice(DRAFTS_KEPT - 1);
+                await this.drop(client, scope, older.flatMap((other): Array<[string, string]> => (stored.has(other.id) ? [[other.id, stored.get(other.id)!]] : [])));
                 await this.within(client.hSet(DRAFT_KEY + scope, draft.id, JSON.stringify(draft)));
                 await this.within(client.expire(DRAFT_KEY + scope, DRAFT_KEEP_SECONDS));
                 await this.here.remove(scope, draft.id);

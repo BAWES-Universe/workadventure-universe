@@ -246,19 +246,51 @@ describe('where drafts are kept', () => {
         expect(await store.list('s')).toEqual([]);
     });
 
-    it('lets a day-old draft go from the shared store even while a newer one keeps the key alive', async () => {
-        const hash = new Map([
-            ['old', JSON.stringify(draft('old', Date.now() - 25 * 60 * 60 * 1000))],
-            ['new', JSON.stringify(draft('new', Date.now() - 60 * 60 * 1000))],
-        ]);
-        const redis = {
-            hGetAll: vi.fn(async () => Object.fromEntries(hash)),
-            hSet: vi.fn(async () => undefined),
-            hDel: vi.fn(async (_key: string, fields: string | string[]) => void [fields].flat().forEach((field) => hash.delete(field))),
-            expire: vi.fn(async () => undefined),
+    /** The shared store as two servers see it; `afterRead` runs once, between one server's read and its next step. */
+    function sharedStore(entries: ArtifactDraft[] = []) {
+        const hash = new Map(entries.map((one) => [one.id, JSON.stringify(one)]));
+        const shared = {
+            hash,
+            afterRead: undefined as (() => Promise<void>) | undefined,
+            redis: {
+                hGetAll: vi.fn(async () => {
+                    const read = Object.fromEntries(hash);
+                    const then = shared.afterRead;
+                    shared.afterRead = undefined;
+                    await then?.();
+                    return read;
+                }),
+                hSet: vi.fn(async (_key: string, field: string, value: string) => void hash.set(field, value)),
+                hDel: vi.fn(async (_key: string, fields: string | string[]) => void [fields].flat().forEach((field) => hash.delete(field))),
+                expire: vi.fn(async () => undefined),
+                eval: vi.fn(async (_script: string, options: { keys: string[]; arguments: string[] }) => {
+                    for (let i = 0; i < options.arguments.length; i += 2) if (hash.get(options.arguments[i]) === options.arguments[i + 1]) hash.delete(options.arguments[i]);
+                }),
+            },
         };
+        return shared;
+    }
+    const hoursAgo = (hours: number) => Date.now() - hours * 60 * 60 * 1000;
+
+    it('lets a day-old draft go from the shared store even while a newer one keeps the key alive', async () => {
+        const { hash, redis } = sharedStore([draft('old', hoursAgo(25)), draft('new', hoursAgo(1))]);
         expect((await new RedisDraftStore(() => redis).list('s')).map((one) => one.id)).toEqual(['new']);
         expect([...hash.keys()]).toEqual(['new']);
+    });
+
+    it('never drops an expired draft that another server has written since it was read', async () => {
+        const shared = sharedStore([draft('a', hoursAgo(25)), draft('b', hoursAgo(1))]);
+        shared.afterRead = () => new RedisDraftStore(() => shared.redis).save('s', draft('a', Date.now()));
+        await new RedisDraftStore(() => shared.redis).list('s');
+        expect([...shared.hash.keys()].sort()).toEqual(['a', 'b']);
+    });
+
+    it('never pushes out an oldest draft that another server has written since it was read', async () => {
+        const shared = sharedStore([draft('a', hoursAgo(3)), draft('b', hoursAgo(2)), draft('c', hoursAgo(1))]);
+        shared.afterRead = () => new RedisDraftStore(() => shared.redis).save('s', draft('a', Date.now()));
+        await new RedisDraftStore(() => shared.redis).save('s', draft('d', Date.now()));
+        expect([...shared.hash.keys()]).toContain('a');
+        expect([...shared.hash.keys()]).toContain('d');
     });
 
     it('uses the shared store, and this process while it is away', async () => {
@@ -268,6 +300,7 @@ describe('where drafts are kept', () => {
             hSet: vi.fn(async (_key: string, field: string, value: string) => void hash.set(field, value)),
             hDel: vi.fn(async (_key: string, fields: string | string[]) => void [fields].flat().forEach((field) => hash.delete(field))),
             expire: vi.fn(async () => undefined),
+            eval: vi.fn(async () => undefined),
         };
         await new RedisDraftStore(() => redis).save('s', draft('kept', Date.now()));
         // Another server, or this one after a restart
