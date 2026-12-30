@@ -394,8 +394,11 @@ export class Turns {
             const answer = await this.orbit.call("turn-live", { token, turn: turn.name });
             if (answer.kind === "ok") {
                 if (answer.data.live === true) return true;
-                this.end(turn);
-                return false;
+                // Only a plain no ends the turn. Anything else is no answer, and it is asked again
+                if (answer.data.live === false) {
+                    this.end(turn);
+                    return false;
+                }
             }
             if (answer.kind === "refused") {
                 port.tokenRefused();
@@ -445,10 +448,14 @@ export class Turns {
                     turn.resubmitted = true;
                     turn.ticket = "";
                     turn.state = "sending";
-                    await this.handOver(turn, port);
+                    const reason = await this.handOver(turn, port);
                     if (this.byDevice.get(turn.publicKey) !== turn) return;
+                    // The board may be on another connection by now. Not taken: said as for the first hand over
+                    if (reason) {
+                        this.no(turn.port ?? port, turn.name, reason);
+                        return this.end(turn);
+                    }
                     turn.state = "sent";
-                    // The board may be on another connection by now. A sound that was not taken is not found, which says so
                     return this.follow(turn);
                 } else if (found.kind === "down" && ++trouble < TRIES) {
                     await this.pause();

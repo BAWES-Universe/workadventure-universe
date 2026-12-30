@@ -224,6 +224,22 @@ describe("a spoken turn", () => {
         await answered(who);
     });
 
+    it("asks again when Orbit's answer says neither yes nor no", async () => {
+        const who = await linked();
+        await spoken(who);
+        orbit.faults.set("turn-live", { status: 200, times: 1 });
+        finished();
+        await answered(who);
+    });
+
+    it("says why when a restarted bot server cannot be handed the sound again", async () => {
+        const who = await linked();
+        await spoken(who);
+        orbit.faults.set("turn", { status: 500, times: 1 });
+        bot.forget();
+        expect((await who.next("turn_no")).reason).toBe("busy");
+    });
+
     it("keeps each stop of a turn that Orbit has not yet answered for", async () => {
         const who = await linked();
         orbit.faults.set("turn", { delayMs: 150, times: 1 });
