@@ -9,6 +9,8 @@ import { YourArtifactsCoWebsite } from "../../WebRtc/CoWebsite/YourArtifactsCoWe
 import { TeamCopyCoWebsite } from "../../WebRtc/CoWebsite/TeamCopyCoWebsite";
 import { artifactKindOf } from "../../Artifacts/artifactCard";
 import { fill, libraryWords } from "../../../i18n/library";
+import { DriveCoWebsite } from "../../WebRtc/CoWebsite/DriveCoWebsite";
+import { DRIVE_ICON, DRIVE_ICON_BACKGROUND } from "../../Chat/Bricks/Drive/driveIcon";
 import { artifactBadge, YOUR_ARTIFACTS_ICON, YOUR_ARTIFACTS_ICON_BACKGROUND } from "../../Artifacts/artifactBadge";
 import { yourArtifactsList } from "../../Artifacts/chatArtifactsList";
 import { badgeOfKind, extensionOf, fileKindOf } from "../../FileViewer/fileKinds";
@@ -63,6 +65,14 @@ export function describeCoWebsite(coWebsite: CoWebsite, texts: TranslationFuncti
             line: texts.chat.artifacts.yoursLine({ count: get(yourArtifactsList()).total }),
             iconSrc: YOUR_ARTIFACTS_ICON,
             iconBackground: YOUR_ARTIFACTS_ICON_BACKGROUND,
+        };
+    }
+    if (coWebsite instanceof DriveCoWebsite) {
+        return {
+            name: texts.chat.drive.title(),
+            line: "",
+            iconSrc: DRIVE_ICON,
+            iconBackground: DRIVE_ICON_BACKGROUND,
         };
     }
     if (coWebsite instanceof FileViewerCoWebsite) {
