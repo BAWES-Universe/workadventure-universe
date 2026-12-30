@@ -2994,11 +2994,15 @@ export class BotClient {
     static isVoiceNote(spaceMessage: { mediaType?: string; fileName?: string; mimeType?: string; url?: string }): boolean {
         if (!/^voice message\.[a-z0-9]{1,5}$/i.test((spaceMessage.fileName ?? '').trim())) return false;
         if (spaceMessage.mediaType === 'audio') return true;
-        // Tabs still open on an earlier game version sent a note as a plain "file": it is audio all the same, by its type or its link
+        // Tabs still open on an earlier game version sent a note as a plain "file": it is audio all the same, by its type, or by
+        // its link when it came with no type that says anything. A file that says it is something else (a video) is not a note.
         if (spaceMessage.mediaType !== 'file') return false;
-        if ((spaceMessage.mimeType ?? '').toLowerCase().startsWith('audio/')) return true;
+        const mimeType = (spaceMessage.mimeType ?? '').trim().toLowerCase();
+        if (mimeType.startsWith('audio/')) return true;
+        if (mimeType !== '' && mimeType !== 'application/octet-stream') return false;
+        // The extensions the game reads as audio: .mp4, .webm and .ogg are video there
         const extension = (spaceMessage.url ?? '').split(/[?#]/)[0].split('.').pop()?.toLowerCase() ?? '';
-        return ['mp3', 'wav', 'weba', 'oga', 'ogg', 'aac', 'flac', 'm4a', 'wma', 'webm', 'mp4'].includes(extension);
+        return ['mp3', 'wav', 'weba', 'oga', 'aac', 'flac', 'm4a', 'wma'].includes(extension);
     }
 
     /**

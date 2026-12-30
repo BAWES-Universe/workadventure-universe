@@ -304,6 +304,34 @@ describe('BotClient: a voice note in nearby chat', () => {
         expect(t.onChatMessage.mock.calls.map((call) => call[4])).toEqual(['audio', 'audio']);
     });
 
+    it.each([
+        ['mp4', 'video/mp4'],
+        ['webm', 'video/webm'],
+        ['ogg', 'video/ogg'],
+        ['m4a', 'video/mp4'],
+        ['mp4', undefined],
+        ['webm', 'application/octet-stream'],
+    ])('is not a voice note when a video named Voice message.%s comes as a file (type %s)', async (extension, mimeType) => {
+        const t = setup();
+        await t.receive(joined(KHALID));
+        await t.receive(noteFrom(KHALID, { mediaType: 'file', mimeType, url: `https://uploader.test/upload-file/abc.${extension}`, fileName: `Voice message.${extension}` }));
+        expect(hearing.hear).not.toHaveBeenCalled();
+        expect(t.transcripts()).toEqual([]);
+    });
+
+    it.each([
+        ['m4a', 'audio/mp4'],
+        ['weba', 'audio/webm'],
+        ['oga', 'audio/ogg'],
+        ['m4a', 'application/octet-stream'],
+        ['oga', ''],
+    ])('hears an older tab\'s .%s recording sent as a file (type %s)', async (extension, mimeType) => {
+        const t = setup();
+        await t.receive(joined(KHALID));
+        await t.receive(noteFrom(KHALID, { mediaType: 'file', mimeType, url: `https://uploader.test/upload-file/abc.${extension}`, fileName: `Voice message.${extension}` }));
+        expect(hearing.hear).toHaveBeenCalledTimes(1);
+    });
+
     it('is not a voice note when a file named Voice message is not audio', async () => {
         const t = setup();
         await t.receive(joined(KHALID));
