@@ -102,3 +102,48 @@ describe("the emoji beside a bot's Woka (#1667)", () => {
         expect(emoji()?.querySelector(".wiggle")).not.toBeNull();
     });
 });
+
+describe("the emoji while the Brick's own face shows its work (Living Bricks)", () => {
+    let target: HTMLElement;
+    let shown: BotMoodEmoji | undefined;
+
+    beforeEach(() => {
+        window.matchMedia = vi.fn().mockReturnValue({ matches: true }) as unknown as typeof window.matchMedia;
+        vi.useFakeTimers({
+            toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "performance"],
+        });
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+
+    afterEach(() => {
+        shown?.$destroy();
+        target.remove();
+        vi.useRealTimers();
+    });
+
+    const emoji = () => target.querySelector("[data-testid=botMoodEmoji]");
+    const mount = (feeling: BotFeeling, talking: boolean, propStandsIn: boolean) => {
+        shown = new BotMoodEmoji({ target, props: { feeling, talking, propStandsIn } });
+    };
+
+    it("keeps the work emoji for screen readers only while the prop shows the work", async () => {
+        mount({ moodSeq: 0, work: "search" }, false, true);
+        await tick();
+        expect(emoji()?.classList.contains("prop-stands-in")).toBe(true);
+        expect(emoji()?.getAttribute("aria-label")).toBe("Working: searching");
+    });
+
+    it("shows the work emoji as today when the face is not drawn", async () => {
+        mount({ moodSeq: 0, work: "search" }, false, false);
+        await tick();
+        expect(emoji()?.classList.contains("prop-stands-in")).toBe(false);
+    });
+
+    it("always shows the mood emoji, even while the prop stands in for the work", async () => {
+        mount({ moodSeq: 3, mood: "😄", work: "search" }, true, true);
+        await tick();
+        expect(emoji()?.classList.contains("prop-stands-in")).toBe(false);
+        expect(emoji()?.getAttribute("aria-label")).toBe("Happy");
+    });
+});

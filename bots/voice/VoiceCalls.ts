@@ -1021,9 +1021,10 @@ export class VoiceCalls {
                 why = active.reason;
             } else {
                 if (active.followUpSeconds !== undefined) this.onFollowUpSeconds?.(active.followUpSeconds);
-                providers = active.providers;
                 bubble.signature = active.signature;
                 setup = await settings.sessionSettings(active);
+                // Read after the keys were served: it says which ones this session runs on
+                providers = active.providers;
                 why = 'a provider cannot be used';
             }
         } catch {
@@ -1208,15 +1209,11 @@ export class VoiceCalls {
             if (bubble) bubble.stale = true;
         }
         if (!provider.owner) return;
-        if (message.type === 'provider.ok') {
-            this.settings.report(provider.providerId, message.part, { ok: true });
-        } else {
-            this.settings.report(provider.providerId, message.part, {
-                ok: false,
-                ...(message.status !== undefined ? { status: message.status } : {}),
-                ...(message.rejected ? { rejected: true } : {}),
-            });
-        }
+        const outcome =
+            message.type === 'provider.ok'
+                ? { ok: true as const }
+                : { ok: false as const, ...(message.status !== undefined ? { status: message.status } : {}), ...(message.rejected ? { rejected: true } : {}) };
+        this.settings.report(provider.providerId, message.part, outcome, ...(provider.keyVersion ? [provider.keyVersion] : []));
     }
 
     /**
