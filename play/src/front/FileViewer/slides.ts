@@ -68,6 +68,10 @@ function normalizeCategories(charts: Map<string, string>) {
     }
 }
 
+function checkCancelled(signal?: AbortSignal): void {
+    if (signal?.aborted) throw signal.reason ?? new DOMException("The operation was aborted.", "AbortError");
+}
+
 /**
  * Adapt just the model, search and disposable single-slide renderer. Never hand the library the visible viewer.
  * https://github.com/aiden0z/pptx-renderer/tree/v1.4.0#quick-start
@@ -78,12 +82,12 @@ export async function readSlides(bytes: ArrayBuffer, signal?: AbortSignal): Prom
     if (listed === undefined) throw new SlideError("invalid");
     if (listed > MAX_UNPACKED_BYTES) throw new SlideError("size");
     await assertUnpackedWithin(bytes, MAX_UNPACKED_BYTES);
-    signal?.throwIfAborted();
+    checkCancelled(signal);
     const { parseZip, RECOMMENDED_ZIP_LIMITS, buildPresentation, renderSlide, searchPresentation } = await import(
         "@aiden0z/pptx-renderer"
     );
     const files = await parseZip(bytes, RECOMMENDED_ZIP_LIMITS);
-    signal?.throwIfAborted();
+    checkCancelled(signal);
     // Parse the model up front. The library's lazy models do not know hidden state until materialized.
     normalizeCategories(files.charts);
     const presentation = buildPresentation(files);
@@ -106,7 +110,7 @@ export async function readSlides(bytes: ArrayBuffer, signal?: AbortSignal): Prom
     // Share work between a thumbnail and the slide currently loading. Release snapshots when no longer in view.
     const pending = new Map<number, Promise<string>>();
     async function renderPage(page: number) {
-        signal?.throwIfAborted();
+        checkCancelled(signal);
         const slide = visible[page - 1];
         if (!slide) throw new SlideError("invalid");
         let incomplete = false;
@@ -130,7 +134,7 @@ export async function readSlides(bytes: ArrayBuffer, signal?: AbortSignal): Prom
             stage.append(handle.element);
             document.body.append(stage);
             await handle.ready;
-            signal?.throwIfAborted();
+            checkCancelled(signal);
             if (incomplete) throw new SlideError("unsupported");
             // Freeze the completed chart before taking its picture. The first animation frame can be axes only.
             for (const chart of chartInstances) {
