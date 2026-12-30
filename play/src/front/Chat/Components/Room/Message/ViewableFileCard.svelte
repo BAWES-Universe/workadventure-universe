@@ -28,7 +28,6 @@
     $: type = detailsOf(name, preview, $locale);
     $: badge = extensionOf(name).toUpperCase().slice(0, 6);
     $: isOpen = $openFileViewerKeys.has(`chat:${url}`);
-    $: sub = size === undefined ? type : `${type} · ${formatFileSize(size)}`;
     onMount(() => {
         // The size comes from the copy chat already holds in memory: nothing is downloaded again.
         if (size !== undefined || !url.startsWith("blob:")) return;
@@ -83,8 +82,8 @@
         <div class="min-w-0 py-2 ps-3 pe-12">
             <div class="text-sm text-white/90 truncate" dir="auto">{name}</div>
             <div class="text-[11px] text-white/70 truncate mt-0.5">
-                {sub}
-                {#if badge && !sub.startsWith(badge)}· {badge}{/if}
+                <bdi>{type}</bdi>{#if size !== undefined}{" · "}<bdi dir="ltr">{formatFileSize(size)}</bdi>{/if}
+                {#if badge && !type.startsWith(badge)}{" · "}<bdi dir="ltr">{badge}</bdi>{/if}
             </div>
         </div>
     </a>
