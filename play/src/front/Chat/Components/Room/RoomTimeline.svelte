@@ -837,7 +837,8 @@
             }
             if (card.id === BRICK_START_CARD) {
                 // The person's own words: the Brick, which already knows its job, begins with the first step. Until this tap, nothing runs.
-                matrixRoom.sendMessage($LL.chat.brick.startGo());
+                // Waited for, so a send the server refuses is said on the card, which stays to be tapped again (the same event again)
+                await matrixRoom.sendMessageConfirmed($LL.chat.brick.startGo());
                 return true;
             }
             if (card.id === BRICK_STARTERS_CARD) {
