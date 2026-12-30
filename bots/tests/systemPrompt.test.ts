@@ -6,7 +6,7 @@
  * The date line (issue #268) must survive the reorder.
  */
 import { describe, it, expect } from 'vitest';
-import { buildSystemPrompt, buildNowLine, END_FOLLOW_UP_RULE } from '../ai/systemPrompt';
+import { buildSystemPrompt, buildNowLine, END_FOLLOW_UP_RULE, WORKING_RULE } from '../ai/systemPrompt';
 
 const INSTRUCTIONS = 'You are Zed, a grumpy guard.';
 const MAP = `\n\nCurrent Location Context (you are always here):\n- Universe: BAWES\n- World: Hub\n- Room: Lobby`;
@@ -156,5 +156,16 @@ describe('ending a follow-up (#1670)', () => {
         expect(END_FOLLOW_UP_RULE).toContain('NO reply text');
         expect(END_FOLLOW_UP_RULE).toContain('"stop the music"');
         expect(END_FOLLOW_UP_RULE).toContain('never cancels');
+    });
+});
+
+describe('the rule about saying it is working (30 Dec 2026)', () => {
+    it('is told to every bot, a Brick or not, on the map and in a direct message', () => {
+        for (const channel of ['world', 'dm'] as const) {
+            for (const brick of [true, false]) {
+                const prompt = buildSystemPrompt({ chatInstructions: INSTRUCTIONS, mapContextInfo: MAP, conversationContext: ALICE, now: NOW, channel, brick });
+                expect(prompt).toContain(WORKING_RULE);
+            }
+        }
     });
 });

@@ -1,7 +1,8 @@
 /**
  * "Send to the Universe team" (mock "Brick reports inbox"): the one way a Brick tells the people who build Universe where it hit a wall.
  *
- * Every Brick has it, on by default, in its direct messages (the map comes back once its bubble can carry the line and Take it back). It uses
+ * Every Brick has it, on by default, in its direct messages and in nearby chat (30 Dec 2026), a map's own Bricks too. In nearby chat the line,
+ * the sheet and the take-back key go to the person the reply answers and to nobody else (BotClient.replyReports). It uses
  * it when it can't do something, when a tool or App fails, when someone corrects it or is unhappy, when it has a clear idea, and whenever
  * someone asks it to report a problem or file an issue. It replaces the old habit of writing a page "as a report", which only the owner
  * could see.
@@ -17,8 +18,9 @@
  * answers the same receipt and keeps nothing new. When Orbit cannot be reached it is asked once more with the same reference; if it still
  * does not answer, the Brick says only that it could not confirm the note went, never that it was sent.
  *
- * The receipt (id, take-back key) is the bot server's, never the model's: it rides on the reply's words event, or on the fixed line
- * "Sent to the Universe team: ..." when the model said nothing. Once Matrix takes that event, Orbit is told once (DmReply.reportsDelivered).
+ * The receipt (id, take-back key) is the bot server's, never the model's: in a direct message it rides on the reply's words event, or on the
+ * fixed line "Sent to the Universe team: ..." when the model said nothing, and once Matrix takes that event Orbit is told once
+ * (DmReply.reportsDelivered). In nearby chat it goes to its person as the reply ends, in a private event of its own.
  * A note whose receipt never got out (the send failed or was suppressed) is withdrawn by Orbit after 15 minutes, exactly like Take it back.
  */
 import { createHash, randomUUID } from 'node:crypto';
@@ -28,6 +30,33 @@ import { isInstantTool } from './InstantTools';
 import { hideSecrets } from '../server/hideSecretsInChat';
 
 export const REPORT_TOOL = 'send_to_universe_team';
+
+/** What the game reads a reply's notes from (mock "Brick reports inbox"): the line under the answer, and the line for one not confirmed. */
+export const BRICK_REPORTS_KEY = 'universe.brick_reports';
+export const BRICK_REPORT_UNCONFIRMED_KEY = 'universe.brick_report_unconfirmed';
+
+/** The notes of one reply as the game reads them, with the key each is taken back with. */
+export function reportEntries(notes: readonly BrickNote[] | undefined) {
+    return (
+        notes?.flatMap((note) =>
+            note.kind === 'report'
+                ? [
+                      {
+                          id: note.id,
+                          key: note.key,
+                          kind: note.noteKind,
+                          area: note.area,
+                          title: note.title,
+                          failure: note.failure,
+                          retried: note.retried,
+                          ...(note.wordsDraft ? { wordsDraft: note.wordsDraft } : {}),
+                          sentAt: note.sentAt,
+                      },
+                  ]
+                : []
+        ) ?? []
+    );
+}
 
 export function isReportTool(name: string): boolean {
     return name === REPORT_TOOL;

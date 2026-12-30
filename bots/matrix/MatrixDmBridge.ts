@@ -28,6 +28,7 @@ import { sendGroupOf } from './SendGroup';
 import { ACCESS_CACHE_TTL_MS } from '../server/BotAccessGate';
 import { BotWokaAvatar } from './BotWokaAvatar';
 import { ARTIFACT_KEY, artifactDirectMessage } from '../ai/ArtifactTools';
+import { BRICK_REPORTS_KEY, BRICK_REPORT_UNCONFIRMED_KEY, reportEntries } from '../ai/ReportTools';
 import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, buildCardPictures, parseReplyBlocks, type ReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
 import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureReportLine, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
@@ -126,13 +127,8 @@ export function newJobOfferOf(value: unknown): { title: string } | null {
  * A Brick's offer to connect an App (game #2001), on its own message after the answer: `{ topic, app, name, state,
  * connectionId, ask, asked, other }`. The game shows it as a card ("Connect your calendar?"); the sign-in happens in the game.
  */
-/**
- * On the words of a Brick's answer: the notes that answer sent to the Universe team (mock "Brick reports inbox"). The game shows "Sent to the
- * Universe team" under the answer, with what was sent and Take it back. Each carries the key that takes it back, so anyone in the chat can.
- */
-export const BRICK_REPORTS_KEY = 'universe.brick_reports';
-/** On the words of a Brick's answer: a note it tried to send may not have gone. The game says so under the answer; never "Sent". */
-export const BRICK_REPORT_UNCONFIRMED_KEY = 'universe.brick_report_unconfirmed';
+/** A reply's notes to the Universe team, and the line for one not confirmed: named where the notes are made (ReportTools). */
+export { BRICK_REPORTS_KEY, BRICK_REPORT_UNCONFIRMED_KEY };
 export const APP_OFFER_KEY = 'universe.app_offer';
 /**
  * The event the game sends once the person connected an App from that card and the Brick may use it: `{ app, name }`. The
@@ -3220,24 +3216,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // The id Matrix gave the event that carries the words of the reply (none when the send was suppressed, or gave none)
             let wordsEvent: string | undefined;
             // The notes this reply sent to the Universe team ride on its words, whichever card the words carry too
-            const reports =
-                reply.bricks?.flatMap((note) =>
-                    note.kind === 'report'
-                        ? [
-                              {
-                                  id: note.id,
-                                  key: note.key,
-                                  kind: note.noteKind,
-                                  area: note.area,
-                                  title: note.title,
-                                  failure: note.failure,
-                                  retried: note.retried,
-                                  ...(note.wordsDraft ? { wordsDraft: note.wordsDraft } : {}),
-                                  sentAt: note.sentAt,
-                              },
-                          ]
-                        : []
-                ) ?? [];
+            const reports = reportEntries(reply.bricks);
             // Reply cards: the field rides on the words event itself, with a letter tile for each item. The words never wait for a picture: the
             // pictures are looked for after the words went out and sent as one event of their own, with no words (addCardPictures)
             // The cards ride only into a chat that is still the person's and the Brick's alone (a member the bridge was told of while the reply was made gets the words, as before)

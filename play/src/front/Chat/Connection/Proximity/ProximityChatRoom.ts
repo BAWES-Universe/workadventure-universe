@@ -43,6 +43,7 @@ import { parseBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit
 import { parseNearbyToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { parseNearbyGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
 import { botAskTapJson, readNearbyBotAsk, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
+import { readNearbyBrickReports, type BrickReport } from "../../Bricks/BrickReport";
 import { continuePrivatelyTapJson } from "../../Bots/PrivateAnswer";
 import {
     afterTypedSend,
@@ -176,6 +177,8 @@ export interface ProximityChatMessageOptions {
     spoken?: boolean;
     /** Who sent it, by spaceUserId: what a bot heard in a voice note goes under that sender's note only. */
     fromSpaceUserId?: string;
+    /** A Brick's note to the Universe team, shown to this person alone: the message is the line under its reply. */
+    reportLine?: { reports: BrickReport[]; unconfirmed: boolean };
 }
 
 /** A steps line still working when this tab leaves stops where it was, so it doesn't spin on (#1545). */
@@ -229,6 +232,8 @@ export class ProximityChatMessage implements ChatMessage {
     ask?: Writable<BotAsk | undefined>;
     /** Set on a reply a bot wrote for this person alone (#1658). Local and in memory only. */
     privateReply?: boolean;
+    /** Set on the line that says a Brick sent a note to the Universe team, seen by this person alone. Local and in memory only. */
+    reportLine?: { reports: BrickReport[]; unconfirmed: boolean };
     /** Set on a line made from what its sender said out loud to a voice bot (#1664). */
     spoken?: boolean;
     /** Who sent it, by spaceUserId, when it was sent in this chat: what a bot heard in a note goes under that sender's note only. */
@@ -258,6 +263,7 @@ export class ProximityChatMessage implements ChatMessage {
         if (options.steps) this.steps = writable(options.steps);
         if (options.ask) this.ask = writable(options.ask);
         this.privateReply = options.privateReply;
+        this.reportLine = options.reportLine;
         this.quotedMessage = options.quotedMessage;
         this.isQuotedMessage = options.isQuotedMessage;
         const isConversation =
@@ -269,7 +275,8 @@ export class ProximityChatMessage implements ChatMessage {
             !options.githubAccess &&
             !options.steps &&
             !options.ask &&
-            !options.privateReply;
+            !options.privateReply &&
+            !options.reportLine;
         const hasContent = type !== "incoming" && type !== "outcoming";
         this.canReact.set(isConversation && hasContent && options.react !== undefined);
         this.canReply.set(isConversation && hasContent);
@@ -1314,6 +1321,10 @@ export class ProximityChatRoom implements ChatRoom {
             this.onGitHubAccess(event, senderSpaceUserId);
             return;
         }
+        if (event.kind === "report") {
+            this.onBrickReport(event, senderSpaceUserId);
+            return;
+        }
         if (event.kind !== "card") return;
         const ask = readNearbyBotAsk(event.body, Date.now());
         if (!ask || ask.id !== event.id) return;
@@ -1381,6 +1392,28 @@ export class ProximityChatRoom implements ChatRoom {
         );
         if (message)
             this.gitHubAccessCards.set(githubAccess.botId, { messageId: message.id, revision: event.revision });
+    }
+
+    /**
+     * "Sent to the Universe team" under a Brick's reply, for the person it answered and nobody else: the line, with what was sent and Take
+     * it back, as in a direct message. It comes with a reply that already showed, so it neither opens the chat nor counts as unread.
+     */
+    private onBrickReport(event: { botId: string; id: string; body: string }, senderSpaceUserId: string): void {
+        const reportLine = readNearbyBrickReports(event.body);
+        const id = `${event.botId}-report-${event.id}`;
+        if (!reportLine || this.messages.get(id)) return;
+        const spaceUser = this.users?.get(senderSpaceUserId);
+        this.messages.push(
+            new ProximityChatMessage(
+                id,
+                spaceUser ? mapExtendedSpaceUserToChatUser(spaceUser) : this.unknownUser,
+                writable({ body: "", url: undefined, urls: undefined, filename: undefined, fileNames: undefined }),
+                new Date(),
+                false,
+                "proximity",
+                { reportLine }
+            )
+        );
     }
 
     private addBotCardMessage(

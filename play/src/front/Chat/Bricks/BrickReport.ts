@@ -57,10 +57,32 @@ const oneOf = <T extends string>(value: unknown, list: readonly T[], fallback: T
 
 /** The notes a Brick's answer says it sent; none for anyone else's message or anything malformed. */
 export function readBrickReports(sender: string | null | undefined, content: Record<string, unknown>): BrickReport[] {
-    const list = content[BRICK_REPORTS_KEY];
-    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text" || !Array.isArray(list)) return [];
+    if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return [];
+    return reportList(content[BRICK_REPORTS_KEY]);
+}
+
+/**
+ * The notes a Brick sent while answering in nearby chat: the bot server hands them to the person it answered and to nobody else, with the
+ * same fields a direct message carries. Undefined for anything that says neither that a note went nor that one may not have.
+ */
+export function readNearbyBrickReports(body: string): { reports: BrickReport[]; unconfirmed: boolean } | undefined {
+    let content: Record<string, unknown>;
+    try {
+        const parsed: unknown = JSON.parse(body);
+        if (!parsed || typeof parsed !== "object") return undefined;
+        content = parsed as Record<string, unknown>;
+    } catch {
+        return undefined;
+    }
+    const reports = reportList(content[BRICK_REPORTS_KEY]);
+    const unconfirmed = content[BRICK_REPORT_UNCONFIRMED_KEY] === true;
+    return reports.length > 0 || unconfirmed ? { reports, unconfirmed } : undefined;
+}
+
+function reportList(list: unknown): BrickReport[] {
+    if (!Array.isArray(list)) return [];
     const reports: BrickReport[] = [];
-    for (const one of list.slice(0, REPORTS_MAX)) {
+    for (const one of list.slice(0, REPORTS_MAX) as unknown[]) {
         if (!one || typeof one !== "object") continue;
         const { id, key, kind, area, title, retried, wordsDraft, sentAt } = one as Record<string, unknown>;
         if (typeof id !== "string" || !id || typeof key !== "string" || !key || !text(title, TITLE_MAX)) continue;

@@ -9,19 +9,23 @@ vi.mock("../client/BotClient", () => ({ BotClient: vi.fn() }));
 
 afterEach(() => vi.restoreAllMocks());
 
-/** "Send to the Universe team" (mock "Brick reports inbox"): every Brick has it in its direct messages where Orbit is there, and it runs with what the chat knows. */
+/** "Send to the Universe team" (mock "Brick reports inbox"): every Brick has it, in its direct messages and in nearby chat, where Orbit is there, and it runs with what the chat knows. */
 describe("the note to the Universe team in a Brick's replies", () => {
-    const names = async (service: AIService, admin: unknown, channel: "world" | "dm") =>
-        (await service["buildTools"]("b1", undefined, admin as never, channel)).tools.map((tool: { function: { name: string } }) => tool.function.name);
+    const names = async (service: AIService, admin: unknown, channel: "world" | "dm", botClient?: unknown) =>
+        (await service["buildTools"]("b1", botClient as never, admin as never, channel)).tools.map((tool: { function: { name: string } }) => tool.function.name);
 
-    it("is offered to a Brick in its direct messages when Orbit is set up; never on the map, to a room bot, or without Orbit", async () => {
+    it("is offered to every Brick when Orbit is set up: in its direct messages and in nearby chat, a map's own Brick too", async () => {
         vi.spyOn(MCPConnector, "discoverToolsWithMapping").mockResolvedValue({ tools: [], toolServerMap: new Map() } as never);
         const service = openToolGate(new AIService(null!, null!, ""));
-        // A room bot (no Brick) never has it
-        expect(await names(service, { isConfigured: () => true }, "dm")).not.toContain(REPORT_TOOL);
+        const admin = { isConfigured: () => true };
+        // A map's own Brick, which nobody owns, has it as much as one with a maker
+        expect(await names(service, admin, "dm")).toContain(REPORT_TOOL);
+        expect(await names(service, admin, "world", {})).toContain(REPORT_TOOL);
         service.noteBrick("b1", { isDefault: false, ownerId: "owner-1" });
-        expect(await names(service, { isConfigured: () => true }, "dm")).toContain(REPORT_TOOL);
-        expect(await names(service, { isConfigured: () => true }, "world")).not.toContain(REPORT_TOOL);
+        expect(await names(service, admin, "dm")).toContain(REPORT_TOOL);
+        expect(await names(service, admin, "world", {})).toContain(REPORT_TOOL);
+        // On the map with no bot to show the line to its person
+        expect(await names(service, admin, "world")).not.toContain(REPORT_TOOL);
         expect(await names(service, { isConfigured: () => false }, "dm")).not.toContain(REPORT_TOOL);
         expect(await names(service, undefined, "dm")).not.toContain(REPORT_TOOL);
     });
@@ -42,14 +46,17 @@ describe("the note to the Universe team in a Brick's replies", () => {
             takeBackKey: "k1",
             note: { kind: "problem", area: "pages", effect: "stopped", title: "Failed: Pages", operation: "none", failure: "failed", retried: false },
         }));
-        const admin = { isConfigured: () => true, sendBrickReport };
-        const call = (channel: "world" | "dm") => service["executeToolCalls"](
+        const confirmBrickReports = vi.fn(async () => undefined);
+        const admin = { isConfigured: () => true, sendBrickReport, confirmBrickReports };
+        const nearby = { ref: "held-1", notes: [] as unknown[] };
+        const replyReports = vi.fn(() => nearby);
+        const call = (channel: "world" | "dm", botClient?: unknown, spaceName?: string) => service["executeToolCalls"](
             [{ id: "1", name: REPORT_TOOL, arguments: JSON.stringify({ kind: "problem", area: "pages", effect: "stopped", title: "Why can't you add links to my listings page" }) }],
-            undefined,
+            botClient as never,
             admin as never,
             new Map(),
             undefined,
-            undefined,
+            spaceName,
             "b1",
             7,
             undefined,
@@ -64,15 +71,21 @@ describe("the note to the Universe team in a Brick's replies", () => {
             undefined,
             channel
         );
-        // Not a Brick, or not its direct message: nothing is sent, whatever the model asks for
-        expect((await call("dm"))[0].result).toMatchObject({ error: expect.any(String) });
-        service.noteBrick("b1", { isDefault: false, ownerId: "owner-1" });
+        // Nearby chat with nobody to show the line to, or a call, which has no chat: nothing is sent, whatever the model asks for
         expect((await call("world"))[0].result).toMatchObject({ error: expect.any(String) });
+        expect((await call("world", { replyReports }))[0].result).toMatchObject({ error: expect.any(String) });
+        expect((await call("world", { replyReports }, "call__aa__bb__cc"))[0].result).toMatchObject({ error: expect.any(String) });
         expect(sendBrickReport).not.toHaveBeenCalled();
         const [result] = await call("dm");
         expect(result.result).toMatchObject({ sent: true });
         expect(sendBrickReport).toHaveBeenCalledWith(expect.objectContaining({ botId: "b1", personKey: "person:uuid-alice", context: expect.objectContaining({ ownKey: true }) }));
         expect(memory.pendingBricks).toEqual([expect.objectContaining({ kind: "report", id: "n1", key: "k1", title: "Failed: Pages" })]);
+        // In nearby chat the receipt is held for its person, never with the reply everyone reads or their direct messages
+        expect((await call("world", { replyReports }, "bubble-1"))[0].result).toMatchObject({ sent: true });
+        expect(replyReports).toHaveBeenCalledWith("bubble-1", 7, expect.any(Function));
+        expect(nearby.notes).toEqual([expect.objectContaining({ kind: "report", id: "n1", key: "k1" })]);
+        expect(memory.pendingBricks).toHaveLength(1);
+        expect(confirmBrickReports).not.toHaveBeenCalled();
         // Product-only: nothing the person wrote (or the model wrote into the call) goes to Orbit
         expect(JSON.stringify(sendBrickReport.mock.calls)).not.toContain("listings");
     });

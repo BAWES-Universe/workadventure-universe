@@ -1869,6 +1869,14 @@
                             />
                         {:else if entry.message.botStatus}
                             <BotStatusNoteCard note={entry.message.botStatus} />
+                        {:else if entry.message.reportLine}
+                            <!-- A note a Brick sent to the Universe team from nearby chat: only the person it answered has this line -->
+                            <BrickReportLine
+                                reports={entry.message.reportLine.reports}
+                                unconfirmed={entry.message.reportLine.unconfirmed}
+                                deleted={entry.message.isDeleted}
+                                messageAt={entry.message.date?.getTime() ?? null}
+                            />
                         {:else}
                             <!-- A first file shown alone becomes a gallery when the rest of its send comes late: the bubble is drawn again for it,
                                  as it reads what it shows once, when it is made. -->

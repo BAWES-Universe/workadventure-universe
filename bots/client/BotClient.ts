@@ -63,6 +63,8 @@ import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { isGreetingReply } from './GreetingReply';
 import { ReplyReaders } from './ReplyReaders';
+import type { BrickNote } from '../ai/BrickTools';
+import { BRICK_REPORTS_KEY, BRICK_REPORT_UNCONFIRMED_KEY, reportEntries } from '../ai/ReportTools';
 import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
 // Get the secret key from environment - must match pusher's SECRET_KEY
@@ -155,6 +157,8 @@ export class BotClient {
     private readonly audience = new SpaceAudience();
     /** Who each reply is delivered to: one written for someone alone with the bot reaches nobody who walks up meanwhile (#1993). */
     private readonly readers = new ReplyReaders();
+    /** By space and person: the notes to the Universe team made while their nearby reply is written (replyReports). */
+    private readonly heldReports = new Map<string, { spaceName: string; playerId: number; ref: string; notes: BrickNote[]; confirm: (ids: string[]) => Promise<unknown> }>();
     /**
      * By player: their chat address, as the game's server vouches for it (a browser cannot claim someone else's). It is
      * where the one copy of an answer only they saw is kept, in their direct messages with this bot (#1993).
@@ -1649,6 +1653,7 @@ export class BotClient {
             this.attention.spaceLeft(spaceName);
             were = this.audience.spaceLeft(spaceName);
             this.readers.spaceLeft(spaceName);
+            this.dropHeldReports(spaceName);
             const wasMeeting = this.isMeetingSpace(spaceName);
             await this.emitLeaveSpace(spaceName);
             this.spaces.delete(spaceName);
@@ -2413,6 +2418,8 @@ export class BotClient {
         });
         // Its last piece is out: its reader may be let go of once the cap needs room (never before, so a late piece of an unfinished reply is not decided afresh)
         if (isFinal) this.readers.complete(responseId);
+        // The reply is over, in words or with an error: the notes it sent to the Universe team show under it, for its person alone
+        if ((isFinal || isError) && steps === undefined) this.deliverReports(spaceName, responseId);
         // A greeting the bot made on its own is never a voice reply: it stays in the chat, so it is not spoken and never counts as a
         // spoken reply
         if (isGreetingReply(responseId)) return;
@@ -2654,7 +2661,7 @@ export class BotClient {
      * (#1658). Sent as a private event; the pusher passes it on only when a bot sends it about itself. False when the
      * bot is not in that space, or the connection dropped it, so nothing was sent.
      */
-    sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply' | 'signin' | 'github'; id: string; revision: number; body: string }): boolean {
+    sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply' | 'signin' | 'github' | 'report'; id: string; revision: number; body: string }): boolean {
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return false;
         // A reply for one person is words like any other: no part of a key, token or login code (a card's body is its own fields, left as they are)
@@ -2673,6 +2680,60 @@ export class BotClient {
             $case: 'botAsk',
             botAsk: { botId: this.config.botId, botName: this.config.name, ...event },
         });
+    }
+
+    /**
+     * The notes to the Universe team made while the nearby reply to this person is written (mock "Brick reports inbox", 30 Dec 2026).
+     * `notes` is the report tool's list for that reply and `ref` what makes its notes the same note when asked again. As the reply
+     * ends, their receipts (the line, the sheet and the take-back key) go to this person and nobody else, and `confirm` tells Orbit.
+     */
+    replyReports(spaceName: string, playerId: number, confirm: (ids: string[]) => Promise<unknown>): { ref: string; notes: BrickNote[] } {
+        const key = JSON.stringify([spaceName, playerId]);
+        let held = this.heldReports.get(key);
+        if (!held) {
+            held = { spaceName, playerId, ref: uuidv4(), notes: [], confirm };
+            this.heldReports.set(key, held);
+        }
+        return held;
+    }
+
+    /** Whether this person is in the space now, a bubble or a meeting area: a private event for someone who left goes nowhere. */
+    private seesInSpace(spaceName: string, playerId: number): boolean {
+        return !!this.audience.others(spaceName, (spaceUserId) => this.personNumber(spaceUserId, false) !== playerId)?.length;
+    }
+
+    /** The bot left the space before the reply ended: nobody there can be shown its notes, and Orbit withdraws them. */
+    private dropHeldReports(spaceName: string): void {
+        for (const [key, held] of this.heldReports) if (held.spaceName === spaceName) this.heldReports.delete(key);
+    }
+
+    /**
+     * The reply to this person ended: the receipts of its notes are theirs now. Confirmed to Orbit only when they went out to someone
+     * still there; otherwise nobody saw them, and Orbit withdraws the notes like one taken back.
+     */
+    private deliverReports(spaceName: string, responseId: string): void {
+        if (!this.heldReports?.size) return;
+        for (const [key, held] of this.heldReports) {
+            if (held.spaceName !== spaceName || !responseId.startsWith(`bot-${this.config.botId}-player-${held.playerId}-`)) continue;
+            this.heldReports.delete(key);
+            const reports = reportEntries(held.notes);
+            const unconfirmed = held.notes.some((note) => note.kind === 'report_unconfirmed');
+            if (reports.length === 0 && !unconfirmed) continue;
+            const sent =
+                this.seesInSpace(spaceName, held.playerId) &&
+                this.sendAskEvent(spaceName, held.playerId, {
+                    kind: 'report',
+                    id: held.ref,
+                    revision: 0,
+                    body: JSON.stringify({ ...(reports.length > 0 ? { [BRICK_REPORTS_KEY]: reports } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) }),
+                });
+            if (!sent || reports.length === 0) continue;
+            const ids = reports.map((report) => report.id);
+            // Asked a second time if the first is lost; a chat that reads the note proves it arrived as well
+            void held.confirm(ids).catch(() => held.confirm(ids)).catch((error: unknown) => {
+                console.warn(`[Bot ${this.config.botId}] Could not confirm note receipts to Orbit:`, error instanceof Error ? error.message : error);
+            });
+        }
     }
 
     /**
@@ -3379,6 +3440,7 @@ export class BotClient {
                 this.attention.spaceLeft(spaceName);
                 this.audience.spaceLeft(spaceName);
                 this.readers.spaceLeft(spaceName);
+                this.dropHeldReports(spaceName);
                 await this.emitLeaveSpace(spaceName);
             }
         } catch (error) {
@@ -3398,6 +3460,7 @@ export class BotClient {
             this.attention.spaceLeft(spaceName);
             were = this.audience.spaceLeft(spaceName);
             this.readers.spaceLeft(spaceName);
+            this.dropHeldReports(spaceName);
             await this.emitLeaveSpace(spaceName);
         } catch (error) {
             console.warn(`[Bot ${this.config.botId}] Could not leave meeting room ${spaceName}:`, error);
@@ -4165,6 +4228,7 @@ export class BotClient {
                 // Gone from the world: their number may be given to someone else
                 if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.chatIds.delete(goneId);
                 this.readers.personLeft(message.removeSpaceUserMessage.spaceName, goneId);
+                this.heldReports.delete(JSON.stringify([message.removeSpaceUserMessage.spaceName, goneId]));
                 this.voice?.spaceUserLeft(message.removeSpaceUserMessage.spaceName, message.removeSpaceUserMessage.spaceUserId);
                 // A call has two members, the bot and the caller: the caller leaving is the call ending
                 if (

@@ -318,6 +318,10 @@ function oneLine(text: string): string {
     return line.length > 80 ? `${line.slice(0, 79)}…` : line;
 }
 
+/** For every bot, everywhere (30 Dec 2026): none says it is working on something when nothing is. The words are the approved ones. */
+export const WORKING_RULE =
+    '\n\nYou only work while you are writing a reply. Never say you are working on something, or that it is coming later, unless a job, reminder or check you really started is still running. If nothing is, say you have not started.';
+
 export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystemPrompt {
     const { chatInstructions, mapContextInfo, conversationContext, pendingMediaNotice, now, channel = 'world', recentFiles, endFollowUp, noRoom } = parts;
     // Only a person's own Brick in a direct message: every other bot keeps the rules it always had
@@ -347,6 +351,7 @@ export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystem
         systemPrompt += HUMAN_LIKE_RULES;
         systemPrompt += naturalConversationRules(channel, channel === 'dm' && noRoom === true);
     }
+    systemPrompt += WORKING_RULE;
     if (parts.answerRule) systemPrompt += parts.answerRule;
     const cacheEnds = [systemPrompt.length];
 

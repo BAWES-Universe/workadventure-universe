@@ -196,6 +196,7 @@ import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
 import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
+import { isCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 import {
     InstantOffers,
     endInstantTask,
@@ -2409,6 +2410,11 @@ export class AIService {
                       instantListing,
                       computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
                   );
+            // A call with a Brick has a screen of its own with no chat: nothing there could show what was sent to the Universe team, or take it back
+            if (spaceName && isCallSpaceName(spaceName)) {
+                const at = (tools as Array<{ function?: { name?: string } }>).findIndex((tool) => tool.function?.name === REPORT_TOOL);
+                if (at >= 0) tools.splice(at, 1);
+            }
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
             // A Brick standing in a room never uses its owner's apps, files or computer for anyone else (#2005), except a job from an App
@@ -2436,7 +2442,8 @@ export class AIService {
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
-            const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
+            // In nearby chat everyone reads the steps line, so a note to the Universe team is never a step there: its line is its person's alone
+            const canAnnounce = (name: string) => canOffer(name) && (channel === 'dm' || name !== REPORT_TOOL) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
             if (brickChat && (computerTurn.control || computerTurn.rejected || computerTurn.readOnly || computerTurn.carriesOn || computerTurn.conditionalControl || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
                 for (let at = tools.length - 1; at >= 0; at--) {
                     if (!canOffer(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
@@ -4727,8 +4734,8 @@ ${toolsOffClosing()}`;
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...keyToolDefinitions());
 
         // Tool: a note to the Universe team where the Brick hit a wall (mock "Brick reports inbox"). Every Brick, on by default, in its direct
-        // messages: only there can the chat see what was sent and take it back (the map and voice come back when their bubble can carry that)
-        if (this.reportToolOn(channel, botId, adminApiService)) tools.push(reportToolDefinition());
+        // messages and in nearby chat, where its person alone is shown what was sent and can take it back
+        if (this.reportToolOn(channel, botId, adminApiService, botClient)) tools.push(reportToolDefinition());
 
         // Tools: what the bot remembers about this person, and forgetting it (game #2003). Any bot, in a direct message only.
         if (channel === 'dm' && this.memoryToolsOn(botId, botClient)) tools.push(...memoryToolDefinitions());
@@ -5759,25 +5766,33 @@ ${toolsOffClosing()}`;
         return runKeyTool(name, args, { where: side, botId: where.botId, userId: memory.userUuid, apps });
     }
 
-    /** Whether this chat offers send_to_universe_team: a Brick (never a room bot), in a direct message, with Orbit set up. */
-    private reportToolOn(channel: 'world' | 'dm', botId: string | undefined, adminApiService?: AdminApiService): boolean {
+    /** Whether this chat offers send_to_universe_team: any Brick, a map's own too, in a direct message or in nearby chat, with Orbit set up. */
+    private reportToolOn(channel: 'world' | 'dm', botId: string | undefined, adminApiService?: AdminApiService, botClient?: BotClient): boolean {
         const admin = adminApiService ?? this.adminApiService;
-        return channel === 'dm' && !!botId && !!admin?.isConfigured?.() && (!!this.knownBricks?.has(botId) || !!this.roomBricks?.has(botId));
+        return (channel === 'dm' || !!botClient) && !!botId && !!admin?.isConfigured?.();
     }
 
     /**
-     * Runs send_to_universe_team (mock "Brick reports inbox") in a Brick's direct message. The note waits with the reply, so the game shows
-     * "Sent to the Universe team" under it with Take it back. The note is product-only, filled from this reply's steps; the person is passed
-     * only for Orbit's one-way count.
+     * Runs send_to_universe_team (mock "Brick reports inbox"). The note waits with the reply, so the game shows "Sent to the Universe team"
+     * under it with Take it back: in a direct message on the reply itself, in nearby chat for its person alone. The note is product-only,
+     * filled from this reply's steps; the person is passed only for Orbit's one-way count.
      */
     private async runReportToolCall(
         args: Record<string, unknown>,
-        where: { adminApiService?: AdminApiService; botId?: string; playerId?: number; channel: 'world' | 'dm'; source?: string; turn?: ReportTurn }
+        where: { adminApiService?: AdminApiService; botId?: string; playerId?: number; channel: 'world' | 'dm'; source?: string; turn?: ReportTurn; botClient?: BotClient; spaceName?: string }
     ): Promise<Record<string, unknown>> {
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
-        // Only a Brick, in its direct messages, whatever the model asks for
-        if (!admin || !where.botId || !memory || !this.reportToolOn(where.channel, where.botId, admin)) return { error: "That can't be done in this chat right now." };
+        const refused = { error: "That can't be done in this chat right now." };
+        // Only where the tool is offered, whatever the model asks for
+        if (!admin || !where.botId || !memory || !this.reportToolOn(where.channel, where.botId, admin, where.botClient)) return refused;
+        const botId = where.botId;
+        // Nearby chat: the reply is read by everyone there, so the receipt is held for its person alone and sent as the reply ends
+        let nearby: { ref: string; notes: BrickNote[] } | undefined;
+        if (where.channel === 'world') {
+            if (!where.botClient || !where.spaceName || where.playerId === undefined || isCallSpaceName(where.spaceName)) return refused;
+            nearby = where.botClient.replyReports(where.spaceName, where.playerId, (ids) => admin.confirmBrickReports(botId, ids));
+        }
         let personKey: string | undefined;
         const uuid = memory.userUuid;
         if (uuid && !uuid.startsWith('temp-')) personKey = `${memory.isGuest === false ? 'person' : 'guest'}:${uuid}`;
@@ -5789,9 +5804,10 @@ ${toolsOffClosing()}`;
             ...(personKey ? { personKey } : {}),
             // Only the Brick's owner's list answers; a guest, or a bot that is no Brick of a person, is not asked, so no call goes for nothing
             ...(uuid && !uuid.startsWith('temp-') && memory.isGuest === false && this.ownBricks.has(where.botId) && !this.talkerIsNotOwner(where.botId, uuid) ? { userId: uuid } : {}),
-            ...(where.turn ? { turn: where.turn } : {}),
+            // The same reply asked again names its notes the same, so Orbit keeps each once
+            ...(where.turn ? { turn: nearby ? { steps: where.turn.steps, replyRef: `nearby:${nearby.ref}` } : where.turn } : {}),
             // The line under the answer, with what was sent and the key to take it back
-            notes: (memory.pendingBricks ??= []),
+            notes: nearby ? nearby.notes : (memory.pendingBricks ??= []),
             context: { ownKey: where.source === 'own-key', ...(release ? { gameVersion: release.slice(0, 40) } : {}) },
         });
     }
@@ -6777,7 +6793,7 @@ ${toolsOffClosing()}`;
                         await othersRan;
                         result = await this.runReportToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { adminApiService, botId, playerId, channel, source, turn: reportTurn }
+                            { adminApiService, botId, playerId, channel, source, turn: reportTurn, botClient, spaceName }
                         );
                         break;
 

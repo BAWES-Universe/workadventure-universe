@@ -273,6 +273,8 @@ export interface ChatMessage {
     brickReports?: BrickReport[];
     /** A Brick tried to send a note to the Universe team and never heard back: the line under its answer says so. */
     brickReportUnconfirmed?: boolean;
+    /** In nearby chat, a message that is only that line: a note a Brick sent to the Universe team, seen by this person alone. */
+    reportLine?: { reports: BrickReport[]; unconfirmed: boolean };
     /** A Brick's job with another Brick that this message made ("start": the card) or ended ("end": the link). */
     brickWork?: BrickWorkNote;
     /**
