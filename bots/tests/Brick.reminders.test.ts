@@ -245,6 +245,13 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Pick up the car', 'net.bawes.universe.alone': true }, 'brick-run:run-1');
     });
 
+    it('sends a goal’s question with the answers its card is drawn from', async () => {
+        const { bridge, sendMessage } = bridgeWith({});
+        const goalAsk = { v: 1 as const, itemId: 'item-1', run: 'run-1', ask: 'unsure' as const, words: 'Visa in hand before 12 Dec', answers: 'You can tell me: close it, keep going, or change it.' };
+        await bridge.speakInDirectChat(BRICK, SARA, 'The site says Issued, but there is no visa to download yet.', 'brick-run:run-2', { goalAsk });
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'The site says Issued, but there is no visa to download yet.', 'net.bawes.universe.alone': true, 'universe.goal_ask': goalAsk }, 'brick-run:run-2');
+    });
+
     it('says whether an earlier try’s words are what is in the chat, only when a try handed out again asks', async () => {
         const { bridge, client } = bridgeWith({});
         const getEvent = vi.fn(async () => ({ content: { body: 'One parcel arrived.' } }));

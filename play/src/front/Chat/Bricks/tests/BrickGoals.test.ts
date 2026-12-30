@@ -18,6 +18,7 @@ import {
     parseGoalItems,
     sayBrief,
     sayDone,
+    sayScheduled,
     saySnoozed,
     sayStatus,
     sayTapProblem,
@@ -206,7 +207,7 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             expect(plain(saySnoozed(snoozed, NOW, ll(), "en-US"))).toBe(
                 "Snoozed until today, 12:10 PM · Next regular run today, 1:00 PM"
             );
-            // A one-off has no schedule after it: its row already says the new time
+            // A one-off has no schedule after it: its row says the new time, and only that it was snoozed
             expect(
                 plain(
                     saySnoozed(
@@ -216,7 +217,14 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
                         "en-US"
                     )
                 )
-            ).toBe("Snoozed until today, 12:10 PM");
+            ).toBe("snoozed");
+            const once = item({
+                cadence: { type: "once", at: at(12, 0) },
+                nextDueAt: at(13, 10),
+                snoozedUntil: at(13, 10),
+                nextRegularAt: at(13, 10),
+            });
+            expect(plain(sayScheduled(once, [once], "by you", NOW, ll(), "en-US"))).toBe("Today, 1:10 PM · snoozed");
             // Nothing snoozed: nothing said, and a row from an Orbit that does not send it reads as before
             expect(saySnoozed(item({ cadence: hourly }), NOW, ll(), "en-US")).toBe("");
             expect(item({ cadence: hourly, nextRegularAt: undefined }).nextRegularAt).toBe(
@@ -236,6 +244,21 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             expect(when({ type: "once", at: new Date(2026, 10, 16, 8, 0).toISOString() })).toBe("Tomorrow, 8:00 AM");
             expect(when({ type: "once", at: new Date(2026, 10, 20, 8, 0).toISOString() })).toMatch(
                 /^Fri 20 Nov, 8:00 AM$/
+            );
+        });
+
+        it("says the hours a check keeps to, with its zone and when it comes next", () => {
+            const inbox = (over: Record<string, unknown> = {}) =>
+                item({
+                    kind: "watch",
+                    cadence: { type: "every", minutes: 240, from: "08:00", to: "23:00" },
+                    nextDueAt: new Date(2026, 10, 16, 8, 0).toISOString(),
+                    ...over,
+                });
+            const say = (one: GoalItem) => plain(sayWhen(one, NOW, ll(), "en-US", "Asia/Kuwait"));
+            expect(say(inbox())).toBe("Every 4 hours, 8:00 AM to 11:00 PM, Kuwait time · Next check tomorrow, 8:00 AM");
+            expect(say(inbox({ state: "paused", nextDueAt: null }))).toBe(
+                "Every 4 hours, 8:00 AM to 11:00 PM, Kuwait time"
             );
         });
 
@@ -262,16 +285,68 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             expect(sayStatus(item({ kind: "goal", waitingFor: "your passport" }), ll())).toBe(
                 "Waiting for your passport"
             );
-            expect(sayStatus(item({ kind: "goal", asking: "unsure", statusLine: "Form sent" }), ll())).toBe(
-                "Waiting for your answer"
+            expect(sayStatus(item({ kind: "goal", state: "paused", statusLine: "x" }), ll())).toBe(
+                "Paused · nothing runs until you resume"
             );
-            expect(sayStatus(item({ kind: "goal", state: "paused", statusLine: "x" }), ll())).toBe("Paused");
+            // What it asked comes before what it says about itself
+            expect(sayStatus(item({ kind: "goal", asking: "unsure", statusLine: "x" }), ll())).toBe(
+                "Needs you · not sure it's done"
+            );
+            expect(sayStatus(item({ kind: "goal", asking: "date_passed" }), ll())).toBe(
+                "Needs you · its date has passed"
+            );
             expect(sayStatus(item({ kind: "goal", heldSince: "2026-11-14T00:00:00.000Z" }), ll())).toBe(
                 "Waiting until your usage for goals and tasks comes back"
             );
-            expect(sayStatus(item({ kind: "goal", heldSince: "2026-11-14T00:00:00.000Z", noUsage: true }), ll())).toBe(
+            const none = item({
+                kind: "goal",
+                heldSince: "2026-11-14T00:00:00.000Z",
+                noUsage: true,
+                nextDueAt: new Date(2026, 10, 15, 14, 20).toISOString(),
+            });
+            expect(sayStatus(none, ll(), "en-US", [none], NOW)).toBe(
                 "Waiting. Your account has no Universe AI usage right now"
             );
+        });
+
+        it("says when what waits for usage carries on, and says nothing of a time that is past", () => {
+            const held = (nextDueAt: string | null) =>
+                item({ kind: "goal", heldSince: "2026-11-14T00:00:00.000Z", nextDueAt });
+            const say = (goal: GoalItem) => plain(sayStatus(goal, ll(), "en-US", [goal], NOW));
+            expect(say(held(new Date(2026, 10, 15, 14, 20).toISOString()))).toBe(
+                "Waiting for your usage · carries on 2:20 PM"
+            );
+            expect(say(held(new Date(2026, 10, 16, 8, 0).toISOString()))).toBe(
+                "Waiting for your usage · carries on tomorrow, 8:00 AM"
+            );
+            expect(say(held(new Date(2026, 10, 15, 9, 0).toISOString()))).toBe(
+                "Waiting until your usage for goals and tasks comes back"
+            );
+            // A check of its own that waits makes the goal wait too
+            const rows = parseGoalItems({
+                items: [
+                    row({
+                        id: "g",
+                        kind: "goal",
+                        checks: [
+                            row({
+                                id: "k",
+                                kind: "schedule",
+                                parentId: "g",
+                                heldSince: "2026-11-14T00:00:00.000Z",
+                                nextDueAt: new Date(2026, 10, 15, 14, 20).toISOString(),
+                            }),
+                        ],
+                    }),
+                ],
+            });
+            expect(plain(sayStatus(rows[0], ll(), "en-US", rows, NOW))).toBe(
+                "Waiting for your usage · carries on 2:20 PM"
+            );
+            expect(plain(sayScheduled(rows[1], rows, "by Brick", NOW, ll(), "en-US"))).toBe(
+                "Waits for usage till 2:20 PM"
+            );
+            expect(plain(sayBrief(rows, NOW, ll(), "en-US"))).toBe("1 goal · waiting for your usage");
         });
 
         it("says when a done one was done, and its result", () => {
@@ -283,6 +358,36 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
                 )
             ).toBe("Done 10 Nov · visa saved");
             expect(sayDone(item({ state: "done" }), ll(), "en-US")).toBe("Done");
+            const met = item({
+                kind: "watch",
+                state: "done",
+                doneAt: new Date(2026, 10, 14, 12, 0).toISOString(),
+                result: "now KWD 86",
+            });
+            expect(sayDone(met, ll(), "en-US")).toBe("Met Sat 14 Nov · now KWD 86");
+        });
+
+        it("says a goal needs you or is paused, and counts a met watch on its own, under the group's title", () => {
+            const brief = (rows: Record<string, unknown>[]) =>
+                plain(sayBrief(parseGoalItems({ items: rows }), NOW, ll(), "en-US"));
+            expect(brief([row({ id: "g", kind: "goal", asking: "unsure" })])).toBe("1 goal · needs you");
+            expect(brief([row({ id: "g", kind: "goal", asking: "unsure" }), row({ id: "h", kind: "goal" })])).toBe(
+                "2 goals · 1 needs you"
+            );
+            expect(brief([row({ id: "g", kind: "goal", state: "paused" })])).toBe("1 goal, paused");
+            expect(
+                brief([
+                    row({ id: "a" }),
+                    row({ id: "b" }),
+                    row({
+                        id: "w",
+                        kind: "watch",
+                        state: "done",
+                        doneAt: new Date(NOW).toISOString(),
+                        result: "KWD 86",
+                    }),
+                ])
+            ).toBe("2 scheduled · 1 watch met");
         });
 
         it("says what is going on under the group's title", () => {
@@ -358,6 +463,42 @@ describe("goals and tasks on a Brick's page (#2002)", () => {
             orbit.getBrickItems.mockResolvedValueOnce({ items: [row({ state: "done" })] });
             expect(await list.tap("i1", "pause")).toBe("refused");
             expect(get(list.items)[0].state).toBe("done");
+        });
+
+        it("answers only the question the page shows: a newer one asked meanwhile is refused and shown (two tabs)", async () => {
+            const asking = (askRun: string) => ({ items: [row({ kind: "goal", asking: "unsure", askRun })] });
+            orbit.getAllBrickItems.mockResolvedValue({ items: [] });
+            for (const action of ["done", "keep"] as const) {
+                orbit.getBrickItems.mockResolvedValueOnce(asking("run-1"));
+                const list = brickGoalsList(BRICK);
+                // eslint-disable-next-line no-await-in-loop
+                await list.load();
+                // Another tab answered, and the Brick has asked again since: this page still shows the first question
+                orbit.tapBrickItem.mockRejectedValueOnce(new Error("wrong_state"));
+                orbit.getBrickItems.mockResolvedValueOnce(asking("run-2"));
+                // eslint-disable-next-line no-await-in-loop
+                expect(await list.tap("i1", action)).toBe("refused");
+                expect(orbit.tapBrickItem).toHaveBeenLastCalledWith(BRICK, "i1", action, undefined, "run-1");
+                expect(get(list.items)[0].askRun).toBe("run-2");
+                // The newer one, now on screen, is answered by its own run
+                orbit.tapBrickItem.mockResolvedValueOnce({});
+                orbit.getBrickItems.mockResolvedValueOnce({ items: [row({ kind: "goal" })] });
+                // eslint-disable-next-line no-await-in-loop
+                expect(await list.tap("i1", action)).toBe("taken");
+                expect(orbit.tapBrickItem).toHaveBeenLastCalledWith(BRICK, "i1", action, undefined, "run-2");
+            }
+        });
+
+        it("names the question from the list across all Bricks too, and no run on a tap that answers nothing", async () => {
+            const asking = { items: [row({ kind: "goal", brickId: BRICK, asking: "date_passed", askRun: "run-1" })] };
+            orbit.getAllBrickItems.mockResolvedValue(asking);
+            orbit.tapBrickItem.mockResolvedValue({});
+            const list = allGoalsList();
+            await list.load();
+            await list.tap("i1", "keep");
+            expect(orbit.tapBrickItem).toHaveBeenLastCalledWith(BRICK, "i1", "keep", undefined, "run-1");
+            await list.tap("i1", "pause");
+            expect(orbit.tapBrickItem).toHaveBeenLastCalledWith(BRICK, "i1", "pause");
         });
 
         it("reads the list across all Bricks again once a tap on one Brick has been taken", async () => {

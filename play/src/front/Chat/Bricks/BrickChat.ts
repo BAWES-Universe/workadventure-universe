@@ -12,6 +12,8 @@ import { selectedRoomStore } from "../Stores/SelectRoomStore";
 import { openDirectChatRoom, showRoom } from "../Utils";
 import { withoutBlankEdges } from "../Components/Room/BlankEdges";
 import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
+import { jumpToMessage } from "../Components/Room/Details/Pins";
+import { askComposerToType } from "../Stores/ComposerWordsStore";
 import { openBrickChatWith, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
 import { GUEST_BRICK_ID } from "./GuestBrick";
 import { openGuestBrickChat } from "./GuestBrickStore";
@@ -268,6 +270,41 @@ export function openBrickChat(brickId: string): Promise<ChatRoom | undefined> {
         });
     running.set(brickId, run);
     return run;
+}
+
+/**
+ * Opens the chat with a Brick with a message begun in its box, for the person to finish and send: nothing is sent for
+ * them. What was already typed there stays.
+ */
+export async function typeInBrickChat(brickId: string, words: string): Promise<void> {
+    const room = await openBrickChat(brickId);
+    if (room) askComposerToType(room.id, words);
+}
+
+/** How long a chat that was just opened may take to draw its messages before a look for one of them starts anyway. */
+const DRAWN_WAIT_MS = 5000;
+
+/** Waits until the chat on screen has drawn its messages and shows them (it opens hidden while it scrolls to the newest). */
+async function messagesDrawn(): Promise<void> {
+    const drawn = () => {
+        const message = document.querySelector("[data-event-id]");
+        return message !== null && !message.closest("ul")?.classList.contains("invisible");
+    };
+    for (let waited = 0; !drawn() && waited < DRAWN_WAIT_MS; waited += 100) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => {
+            setTimeout(resolve, 100);
+        });
+    }
+}
+
+/** Opens the chat with a Brick at one of its messages. Answers whether the message was found there. */
+export async function showInBrickChat(brickId: string, messageId: string): Promise<boolean> {
+    const room = await openBrickChat(brickId);
+    // The chat could not be opened: that has been said already
+    if (!room) return true;
+    await messagesDrawn();
+    return jumpToMessage(room, messageId);
 }
 
 /**

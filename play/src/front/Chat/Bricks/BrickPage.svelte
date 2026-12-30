@@ -25,10 +25,12 @@
      */
     export let brick: BrickCard;
     export let onBack: () => void;
+    /** Set beside the list on a wide panel: there is nothing to go back to, so the header shows only on a sub screen. */
+    export let beside = false;
     /** Opened from the Brick's chat: the header then says "Chat with {name}" and Back returns there. */
     export let backTitle: string | undefined = undefined;
     /** Called once the Brick is deleted: the Bricks page shows it under Deleted. */
-    export let onDeleted: () => void;
+    export let onDeleted: (brickId: string) => void;
 
     const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -40,6 +42,8 @@
     let didOpen = false;
     // The Brick's Apps screen (the apps it can use and what it may do with each), open over the page the same way
     let appsOpen = false;
+    // Advanced settings fill the page and have no way back of their own: the header's
+    let editingAdvanced = false;
     $: if (brick.id !== loadedFor) {
         didOpen = false;
         appsOpen = false;
@@ -82,9 +86,10 @@
     function onDelete() {
         if (deleting) return;
         deleting = true;
-        deleteMyBrick(brick.id)
+        const brickId = brick.id;
+        deleteMyBrick(brickId)
             .then((gone) => {
-                if (gone) onDeleted();
+                if (gone) onDeleted(brickId);
                 else warningMessageStore.addWarningMessage($LL.chat.brick.deleteFailed());
             })
             .catch((error) => console.error(error))
@@ -100,16 +105,25 @@
 {#if appsOpen}
     <BrickAppsPage botId={brick.id} botName={brick.name} onBack={() => (appsOpen = false)} />
 {/if}
-<div class="bkp flex h-full min-h-0 flex-col" class:hidden={didOpen || appsOpen} data-testid="brickPage">
-    <PanelHeader
-        title={backTitle ?? $LL.chat.brick.bricks()}
-        {onBack}
-        backLabel={backTitle ?? $LL.chat.brick.backToBricks()}
-        canHide={false}
-    />
+<div class="bkp flex h-full min-h-0 flex-col" class:beside class:hidden={didOpen || appsOpen} data-testid="brickPage">
+    {#if !beside}
+        <PanelHeader
+            title={backTitle ?? $LL.chat.brick.bricks()}
+            {onBack}
+            backLabel={backTitle ?? $LL.chat.brick.backToBricks()}
+            canHide={false}
+        />
+    {:else if editingAdvanced}
+        <PanelHeader
+            title={$LL.mapEditor.edit.bots.page.telemetry.title()}
+            onBack={() => (editingAdvanced = false)}
+            backLabel={brick.name}
+            canHide={false}
+        />
+    {/if}
     <div class="bkp-scroll">
         {#if bot}
-            <BotDetailView {bot} brick={way} {deleting} onSave={() => {}} {onDelete}>
+            <BotDetailView {bot} brick={way} {deleting} onSave={() => {}} {onDelete} bind:editingAdvanced>
                 <BrickPicture slot="look" let:look {look} size={44} />
                 <BrickVisitCard slot="visit" {brick} />
             </BotDetailView>
@@ -131,6 +145,11 @@
         gap: 10px;
         padding: 12px 14px 14px;
         color: #fff;
+    }
+    /* Beside the list it has the room a page of its own has */
+    .bkp.beside {
+        max-width: 720px;
+        padding: 16px 20px 20px;
     }
     .bkp.hidden {
         display: none;

@@ -2,7 +2,7 @@
     import type { AvailabilityStatus } from "@workadventure/messages";
     import { onDestroy } from "svelte";
     import { readable } from "svelte/store";
-    import { wokaMenuStore, wokaMenuProgressStore } from "../../Stores/WokaMenuStore";
+    import { PENDING_ANSWER_TIMEOUT_MS, wokaMenuStore, wokaMenuProgressStore } from "../../Stores/WokaMenuStore";
     import type { WokaMenuAction, WokaMenuData } from "../../Stores/WokaMenuStore";
     import VisitCard from "../VisitCard/VisitCard.svelte";
     import WokaFromUserId from "../Woka/WokaFromUserId.svelte";
@@ -24,6 +24,11 @@
     import { botFeeling, WORK_EMOJI } from "../../Chat/Bots/BotMood";
     import { botCardInfo, type BotCardInfo } from "../../external-modules/bots/botCardInfo";
     import { visitingWith } from "../../Chat/Bricks/BrickVisit";
+    import BrickVisitorCard from "../../Chat/Bricks/BrickVisitorCard.svelte";
+    import { parseVisitorCard, type VisitorCard } from "../../Chat/Bricks/BrickCardInfo";
+    import { openDirectChatRoom } from "../../Chat/Utils";
+    import { askComposerToType } from "../../Chat/Stores/ComposerWordsStore";
+    import { botApiService } from "../../external-modules/bots/services/BotApiService";
     import BotFeelings from "../../external-modules/bots/components/BotFeelings.svelte";
     import PersonCardView from "./PersonCardView.svelte";
     import { worldUsersStore } from "./personCardContext";
@@ -81,9 +86,6 @@
     $: actionsByCardId = new Map<string, WokaMenuAction>(
         [...split.main, ...split.more].map((action) => [toCardAction(action).id, action])
     );
-    // The buttons show once every answer is in, so none appears later and moves the others (#1790)
-    $: waiting = (wokaMenuData?.pending.length ?? 0) > 0 || (!!botId && $botInfo.loading);
-
     // ── Header ──
     $: statusStore = isSelf
         ? availabilityStatusStore
@@ -100,6 +102,61 @@
                   })}`,
               }
             : ordinaryStatus;
+
+    // What its owner chose for its card while it visits: a first thing to try and its best work. Not known (a guest, or
+    // Orbit not answering) leaves the card as it was
+    let visitorCard: VisitorCard | undefined;
+    let visitorCardFor: string | undefined;
+    let visitorCardLoading = false;
+    /** Which asking the menu waits on: an answer to an earlier one, or one later than the wait, is dropped. */
+    let visitorCardAsk = 0;
+    let visitorCardTimer: ReturnType<typeof setTimeout> | undefined;
+    $: loadVisitorCard(visiting ? botId : undefined, opening);
+    function loadVisitorCard(id: string | undefined, opened: number | undefined) {
+        const key = id === undefined ? undefined : `${id}#${opened ?? ""}`;
+        if (key === visitorCardFor) return;
+        visitorCardFor = key;
+        visitorCard = undefined;
+        visitorCardLoading = !!id;
+        clearTimeout(visitorCardTimer);
+        const ask = ++visitorCardAsk;
+        if (!id) return;
+        const done = () => {
+            clearTimeout(visitorCardTimer);
+            visitorCardLoading = false;
+            visitorCardAsk++;
+        };
+        // As long as for the other answers, then the menu shows what it has, and stays that way
+        visitorCardTimer = setTimeout(done, PENDING_ANSWER_TIMEOUT_MS);
+        botApiService
+            .getBrickCard(id)
+            .then((answer) => {
+                if (ask !== visitorCardAsk) return;
+                visitorCard = parseVisitorCard(answer);
+                done();
+            })
+            .catch((error: unknown) => {
+                console.warn("Could not read a visiting Brick's card", error);
+                if (ask === visitorCardAsk) done();
+            });
+    }
+    onDestroy(() => clearTimeout(visitorCardTimer));
+    // The buttons show once every answer is in, so none appears later and moves the others (#1790)
+    $: waiting = (wokaMenuData?.pending.length ?? 0) > 0 || (!!botId && $botInfo.loading) || visitorCardLoading;
+    // Only for someone who has its Message button: the words wait in the chat's box, and nothing is sent for them
+    $: chatId = worldUser?.chatID;
+    $: tryInChat =
+        chatId && wokaMenuData?.actions.some((action) => action.testId === "wokamenu-message-button")
+            ? (words: string) => tryFirst(chatId ?? "", words)
+            : undefined;
+    function tryFirst(id: string, words: string) {
+        wokaMenuStore.clear();
+        openDirectChatRoom(id)
+            .then((room) => {
+                if (room) askComposerToType(room.id, words);
+            })
+            .catch((error) => console.error(error));
+    }
 
     function cardStatus(
         bot: boolean,
@@ -233,8 +290,11 @@
             </svelte:fragment>
 
             {#if botId}
-                {#if $botInfo.description}
-                    <p class="bot-description">{$botInfo.description}</p>
+                {#if $botInfo.description ?? visitorCard?.description}
+                    <p class="bot-description">{$botInfo.description ?? visitorCard?.description}</p>
+                {/if}
+                {#if visiting && visitorCard}
+                    <BrickVisitorCard card={visitorCard} onTry={tryInChat} onOpened={() => wokaMenuStore.clear()} />
                 {/if}
                 {#if visiting}
                     <p class="bot-visiting" data-testid="visitingBrickLine">

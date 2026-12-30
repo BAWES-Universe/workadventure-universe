@@ -35,3 +35,6 @@ bots/bots/improvement-tasks/*.json
 # Python bytecode caches (CI helper scripts)
 __pycache__/
 *.pyc
+
+# A local Redis dump
+dump.rdb
