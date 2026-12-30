@@ -343,20 +343,24 @@ export const jobsStopEnds = (view: BrickComputerView | undefined): ComputerJob[]
  * - Cancel of a job that has run (it holds the computer, or ran before it was paused): "one", the job named back before it ends.
  *   Cancel of a job that never started ends at once: nothing is lost and nothing was charged: null.
  * Null also when there is nothing to end.
+ * `askOne`: the status pill's Stop asks once even for a single job (decision 36), since it is tapped away from the job.
  */
-export type EndQuestion = { kind: "one"; job: ComputerJob } | { kind: "all"; jobs: ComputerJob[] };
+export type EndWhat = { stop: true; askOne?: boolean } | { cancel: string };
+
+export type EndQuestion =
+    | { kind: "one"; job: ComputerJob }
+    | { kind: "stop"; job: ComputerJob }
+    | { kind: "all"; jobs: ComputerJob[] };
 
 /** A job that has used computer time: it holds the computer now, or it ran before it was paused or put back in line. */
 export const hasStarted = (job: ComputerJob): boolean =>
     job.status === "running" || job.status === "waiting" || job.pausedBefore;
 
-export function endQuestion(
-    view: BrickComputerView | undefined,
-    what: { stop: true } | { cancel: string }
-): EndQuestion | null {
+export function endQuestion(view: BrickComputerView | undefined, what: EndWhat): EndQuestion | null {
     if ("stop" in what) {
         const ending = jobsStopEnds(view);
-        return ending.length > 1 ? { kind: "all", jobs: ending } : null;
+        if (ending.length > 1) return { kind: "all", jobs: ending };
+        return what.askOne && ending.length === 1 ? { kind: "stop", job: ending[0] } : null;
     }
     const job = jobsStopEnds(view).find((each) => each.id === what.cancel);
     return job && hasStarted(job) ? { kind: "one", job } : null;
