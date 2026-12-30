@@ -3564,14 +3564,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
         let sent = this.saidChanges.get(key);
         if (!sent) {
             // `say` sends nothing while a chat of this Brick is being cleared: that is not said either
-            let ran = false;
-            sent = this.say(botId, () => {
-                ran = true;
-                return this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.notice', body: note.line });
-            }).then(
-                () => {
-                    if (!ran) this.saidChanges.delete(key);
-                    return ran;
+            sent = this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, { msgtype: 'm.notice', body: note.line })).then(
+                (eventId) => {
+                    // Only a line Matrix gave an id to was said
+                    if (!eventId) this.saidChanges.delete(key);
+                    return !!eventId;
                 },
                 (error: any) => {
                     this.saidChanges.delete(key);

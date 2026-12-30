@@ -135,6 +135,13 @@ describe('asking to change a shared Brick', () => {
         expect((await propose('holder', { add: [{ name: 'Lina', part: 'runs', which: 'friend' }] }, inIt, [])).shown?.parts).toEqual([{ uuid: 'u-lina', name: 'Lina', part: 'runs' }]);
     });
 
+    it('asks which friend is meant rather than change someone already in it', async () => {
+        const inIt = [...team, member('Lina')];
+        const tried = await propose('holder', { add: [{ name: 'Lina', part: 'runs', which: 'friend' }] }, inIt, [person('Lina Ahmed'), person('Lina Ali')]);
+        expect(tried.shown).toBeUndefined();
+        expect(tried.answer.error).toContain('More than one person is called "Lina"');
+    });
+
     it('asks for the full name when a universe name fits two', async () => {
         const two = [
             { universeId: 'uni', name: 'Sunset Studio' },

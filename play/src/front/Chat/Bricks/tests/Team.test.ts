@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { tick } from "svelte";
+import { get, readable } from "svelte/store";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const api = vi.hoisted(() => ({
@@ -12,6 +13,8 @@ const api = vi.hoisted(() => ({
     leaveBrick: vi.fn(),
     keepBrick: vi.fn(),
     setMyBrickKey: vi.fn(),
+    getSharedBrick: vi.fn(),
+    changeSharedBrick: vi.fn(),
     reload: vi.fn(),
     canOpenOrbit: vi.fn(() => true),
     openOrbitPage: vi.fn(),
@@ -30,6 +33,15 @@ vi.mock(
     "../../../Components/Input/MemberWoka.svelte",
     async () => await import("../../../external-modules/bots/components/testStub.svelte")
 );
+// A Brick's look is drawn from the game's pictures, which need a running game
+vi.mock(
+    "../BrickPicture.svelte",
+    async () => await import("../../../external-modules/bots/components/testStub.svelte")
+);
+vi.mock(
+    "../BrickLookPicker.svelte",
+    async () => await import("../../../external-modules/bots/components/testStub.svelte")
+);
 vi.mock("../../../Stores/MobileLayoutStore", async () => {
     const store = await import("svelte/store");
     return { mobileLayoutStore: store.writable(true) };
@@ -42,7 +54,8 @@ vi.mock("../../../Stores/MapEditorStore", async () => {
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import PeoplePage from "../Team/PeoplePage.svelte";
-import { parseTeamLists } from "../Team/Team";
+import SharedBrickPage from "../Team/SharedBrickPage.svelte";
+import { parseTeamLists, someoneElseIn } from "../Team/Team";
 
 const BRICK = "0b7c1d2e-1111-4222-8333-944455556666";
 const person = (name: string, over: Record<string, unknown> = {}) => ({
@@ -244,7 +257,7 @@ describe("a Brick a team shares: its people", () => {
         expect(target.textContent).toContain("Your replies use");
         expect(target.textContent).toContain("Your allowance, or Sara's AI key where Sara lent it.");
         const rows = () => all("brickMyKeyRow");
-        expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+        expect(rows().map((row) => row.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
         expect(rows()[1].textContent).toContain("Your key · My DeepSeek");
         expect(rows()[1].textContent).toContain("its own setting decides what happens");
         // What is in use already is not sent again
@@ -257,7 +270,7 @@ describe("a Brick a team shares: its people", () => {
         expect(target.textContent).toContain("Use your key My DeepSeek with");
         await click("brickMyKeyAskNo");
         expect(api.setMyBrickKey).not.toHaveBeenCalled();
-        expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+        expect(rows().map((row) => row.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
         api.setMyBrickKey.mockResolvedValue(mine("k-deep"));
         rows()[1].click();
         await settle();
@@ -265,7 +278,7 @@ describe("a Brick a team shares: its people", () => {
         await click("brickMyKeyAskYes");
         expect(api.setMyBrickKey).toHaveBeenCalledTimes(1);
         expect(api.setMyBrickKey).toHaveBeenCalledWith(BRICK, "k-deep");
-        expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["false", "true"]);
+        expect(rows().map((row) => row.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
         expect(byId("brickMyKeyAdd")).toBeUndefined();
         // Going back to As usual asks too
         api.setMyBrickKey.mockResolvedValue(mine(null));
@@ -274,7 +287,7 @@ describe("a Brick a team shares: its people", () => {
         expect(target.textContent).toContain("Stop using your own key with");
         await click("brickMyKeyAskYes");
         expect(api.setMyBrickKey).toHaveBeenLastCalledWith(BRICK, null);
-        expect(rows().map((row) => row.getAttribute("aria-checked"))).toEqual(["true", "false"]);
+        expect(rows().map((row) => row.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
     });
 
     it("asks in Arabic before a key is used", async () => {
@@ -304,7 +317,7 @@ describe("a Brick a team shares: its people", () => {
             await click("brickMyKeyAskYes");
             expect(target.textContent).toContain("This changed since you looked");
             expect(all("brickMyKeyRow")).toHaveLength(1);
-            expect(all("brickMyKeyRow")[0].getAttribute("aria-checked")).toBe("true");
+            expect(all("brickMyKeyRow")[0].getAttribute("aria-pressed")).toBe("true");
         }
     );
 
@@ -319,11 +332,100 @@ describe("a Brick a team shares: its people", () => {
         document.body.innerHTML = "";
         await open(view("uses", people, { myKey: { chosen: "k-old", gone: true, options: [] } }));
         expect(byId("brickMyKeyGone")).toBeDefined();
-        expect(all("brickMyKeyRow").map((row) => row.getAttribute("aria-checked"))).toEqual(["false"]);
+        expect(all("brickMyKeyRow").map((row) => row.getAttribute("aria-pressed"))).toEqual(["false"]);
     });
 
     it("shows no key choice on a Brick they hold", async () => {
         await open(view("holder", [person("Omar", { holder: true, you: true }), person("Sara")], { myKey: null }));
         expect(byId("brickMyKey")).toBeUndefined();
+    });
+});
+
+describe("a Brick a team shares: its own page", () => {
+    let target: HTMLElement;
+    let page: { $destroy: () => void } | undefined;
+    const settings = (over: Record<string, unknown> = {}) => ({
+        brick: { id: BRICK, name: "Social Brick", description: "Plans posts", chatInstructions: "Post at 4.", ...over },
+    });
+
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    beforeEach(() => {
+        vi.clearAllMocks();
+        api.reload.mockResolvedValue(undefined);
+        api.getSharedBrick.mockResolvedValue(settings());
+    });
+    afterEach(() => {
+        page?.$destroy();
+        page = undefined;
+        document.body.innerHTML = "";
+    });
+
+    async function open() {
+        target = document.body.appendChild(document.createElement("div"));
+        page = new SharedBrickPage({
+            target,
+            props: {
+                brick: parseTeamLists({ shared: [{ id: BRICK, name: "Social Brick", part: "runs" }] }).shared[0],
+                onBack: vi.fn(),
+                onChat: vi.fn(),
+            },
+        });
+        await settle();
+    }
+    const field = (id: string) => target.querySelector<HTMLInputElement>(`#${id}`)!;
+    function type(id: string, value: string) {
+        field(id).value = value;
+        field(id).dispatchEvent(new Event("input"));
+    }
+    const save = () => target.querySelector<HTMLButtonElement>('[data-testid="sharedBrickSave"]')!.click();
+
+    it("sends only what was changed, and shows what a teammate saved meanwhile in the rest", async () => {
+        await open();
+        api.changeSharedBrick.mockResolvedValue(settings({ name: "Social", chatInstructions: "Post at 6." }));
+        type("bkt-name", "Social");
+        save();
+        await settle();
+        expect(api.changeSharedBrick).toHaveBeenCalledWith(BRICK, { name: "Social" });
+        expect(field("bkt-inst").value).toBe("Post at 6.");
+    });
+
+    it("keeps what was typed while a save was on its way", async () => {
+        await open();
+        let answer: (value: unknown) => void = () => undefined;
+        api.changeSharedBrick.mockReturnValue(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+        type("bkt-name", "Social");
+        save();
+        type("bkt-inst", "Post at 5.");
+        answer(settings({ name: "Social" }));
+        await settle();
+        expect(field("bkt-inst").value).toBe("Post at 5.");
+        api.changeSharedBrick.mockResolvedValue(settings({ name: "Social", chatInstructions: "Post at 5." }));
+        save();
+        await settle();
+        expect(api.changeSharedBrick).toHaveBeenLastCalledWith(BRICK, { chatInstructions: "Post at 5." });
+    });
+
+    it("sends nothing when nothing was changed", async () => {
+        await open();
+        save();
+        await settle();
+        expect(api.changeSharedBrick).not.toHaveBeenCalled();
+    });
+});
+
+describe("a shared Brick's chat with somebody else in it", () => {
+    it("is told apart from one with only the person and their Brick", () => {
+        const member = (id: string, membership: string) => ({ id, membership: readable(membership) });
+        const two = [member("@me", "join"), member("@brick", "join"), member("@gone", "leave")];
+        expect(get(someoneElseIn(two, ["@me", "@brick"]))).toBe(false);
+        expect(get(someoneElseIn([...two, member("@third", "invite")], ["@me", "@brick"]))).toBe(true);
+        expect(get(someoneElseIn([], ["@me", undefined]))).toBe(false);
     });
 });

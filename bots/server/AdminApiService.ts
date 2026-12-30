@@ -1612,7 +1612,10 @@ export class AdminApiService {
 
     /** The person tapped yes on a change to a shared Brick: Orbit does each step it lets them do, and says which. */
     async changeTeam(viaBotId: string, userId: string, change: Record<string, unknown>): Promise<unknown> {
-        return (await this.brickCall<unknown>('post', `api/bots/${encodeURIComponent(viaBotId)}/team`, { userId, ...change })).data;
+        const answer = (await this.brickCall<unknown>('post', `api/bots/${encodeURIComponent(viaBotId)}/team`, { userId, ...change })).data;
+        // New settings or a new holder: no copy read before the tap answers the next message
+        if (change.settings || change.leave || change.takeOver) await this.onBrickSaved?.(typeof change.brickId === 'string' ? change.brickId : viaBotId);
+        return answer;
     }
 
     /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */

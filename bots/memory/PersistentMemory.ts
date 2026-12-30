@@ -1009,7 +1009,7 @@ export class PersistentMemory extends ConversationMemory {
             const theirs = base.replyLimits ?? [...others, snapshot].find((one) => one?.replyLimits)?.replyLimits;
             if (theirs) loadedMemory.replyLimits = theirs;
             if (theirs || [...others, snapshot].some((one) => one?.hadReplyLimits)) loadedMemory.hadReplyLimits = true;
-            const keep = Math.max(this.historyLimit(botId, playerId), theirs?.messages ?? 0);
+            const keep = this.keeps(botId, base, ...others, ...(snapshot ? [snapshot] : []));
             // Lines from every chat of this person (and the snapshot), so none is lost when they have several
             for (const source of [snapshot, ...others]) {
                 if (!source || source === base) continue;
@@ -1104,8 +1104,9 @@ export class PersistentMemory extends ConversationMemory {
                     existingOrNew.conversationHistory = PersistentMemory.mergeHistories(
                         existingOrNew.conversationHistory,
                         loadedMemory.conversationHistory ?? [],
-                        Math.max(this.historyLimit(botId, playerId), existingOrNew.maxHistorySize || 0, loadedMemory.replyLimits?.messages ?? 0)
+                        this.keeps(botId, existingOrNew, loadedMemory)
                     );
+                    existingOrNew.replyLimits ??= loadedMemory.replyLimits;
                     if (loadedMemory.hadReplyLimits) existingOrNew.hadReplyLimits = true;
                 }
             } else {
@@ -1221,7 +1222,7 @@ export class PersistentMemory extends ConversationMemory {
         // Two chats of one person (two tabs) end one after the other: the newer copy stands, with the lines of both
         const [newer, older] = kept && kept.lastUpdated > memory.lastUpdated ? [kept, memory] : [memory, kept];
         const copy = { ...this.cloneMemory(newer), userUuid: owner };
-        if (older) copy.conversationHistory = PersistentMemory.mergeHistories(copy.conversationHistory, older.conversationHistory, Math.max(this.historyLimit(botId), copy.maxHistorySize || 0));
+        if (older) copy.conversationHistory = PersistentMemory.mergeHistories(copy.conversationHistory, older.conversationHistory, this.keeps(botId, copy, older));
         copy.pendingMedia = this.waitingFiles(botId, owner, newer, older ? [older] : []);
         // A thing forgotten since one of the two was written does not come back with its lines
         this.dropRecordedForgets(botId, copy, owner);
@@ -1264,7 +1265,7 @@ export class PersistentMemory extends ConversationMemory {
      */
     private keepLateLine(botId: string, owner: string, line: ConversationMessage, held: BotPlayerMemory, learn: boolean, started: boolean): void {
         const add = (memory: BotPlayerMemory) => {
-            memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, [line], Math.max(this.historyLimit(botId), memory.maxHistorySize || 0));
+            memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, [line], this.keeps(botId, memory));
             // It counts, with the conversation it began, and says what it says about them, as it did for the turn's own copy
             if (started) this.countConversation(memory, line.timestamp);
             memory.relationship.totalMessages++;
@@ -1444,7 +1445,7 @@ export class PersistentMemory extends ConversationMemory {
         // Orbit has the files of each from here on: one that waits there no more was sent, and the next save leaves it out
         for (const [name, other] of active) this.noteShared(name, other);
         const others = [...active.map(([, other]) => other), ...(snapshot ? [snapshot] : [])];
-        const max = Math.max(this.historyLimit(botId), memory.maxHistorySize || 0);
+        const max = this.keeps(botId, memory, ...others);
         let lines = memory.conversationHistory;
         for (const other of others) if (other !== memory) lines = PersistentMemory.mergeHistories(lines, other.conversationHistory, max);
         const files = this.waitingFiles(botId, userUuid, memory, others);
@@ -2149,7 +2150,7 @@ export class PersistentMemory extends ConversationMemory {
                     const sentBefore =
                         !!left &&
                         memory.lastUpdated >= left.lastUpdated &&
-                        PersistentMemory.hasEveryLine(memory.conversationHistory, left.conversationHistory, this.historyLimit(botId)) &&
+                        PersistentMemory.hasEveryLine(memory.conversationHistory, left.conversationHistory, this.keeps(botId, left)) &&
                         this.activeOf(botId, memory.userUuid).length === 0;
                     const startedBlank = late && !this.heldFromRead.delete(loadedMemoryKey) && !sentBefore;
                     // Left by the last server, while another one saved them too: each holds what the other does not
@@ -2311,7 +2312,7 @@ export class PersistentMemory extends ConversationMemory {
         let changed = saved.lastUpdated || 0;
         const known = new Set(this.filesHeld.get(key));
         for (const memory of [...held].sort((a, b) => a.lastUpdated - b.lastUpdated)) {
-            this.putUnder(memory, saved, Math.max(this.historyLimit(botId), memory.maxHistorySize || 0), begun, known);
+            this.putUnder(memory, saved, this.keeps(botId, memory, saved), begun, known);
             this.noteFiles(key, memory);
             if (memory.lastUpdated !== was) changed = Math.max(memory.lastUpdated, changed + 1);
             was = memory.lastUpdated;
@@ -2474,7 +2475,7 @@ export class PersistentMemory extends ConversationMemory {
             const freshest = copies.reduce((a, b) => (b.lastUpdated > a.lastUpdated ? b : a));
             const memory = { ...this.cloneMemory(freshest), userUuid: waiting.userUuid };
             for (const other of copies) {
-                if (other !== freshest) memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, other.conversationHistory, this.historyLimit(botId));
+                if (other !== freshest) memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, other.conversationHistory, this.keeps(botId, ...copies));
             }
             // Held until Orbit takes it
             const held = () => {

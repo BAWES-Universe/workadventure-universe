@@ -155,6 +155,7 @@
         withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
+    import { someoneElseIn } from "../../Bricks/Team/Team";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
     import Message from "./Message.svelte";
@@ -688,9 +689,12 @@
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
     // while it is the newest message. All of it is the game's own words: nothing is sent until the person taps or writes.
     $: ownBrick = partner ? $myBricksByChatId.get(partner.id) : pendingRoom ? $pendingBrick : guestBrick;
-    // A shared Brick's own chat says that only the person can see it; one they are no longer in says that it is over
+    // A shared Brick's own chat says that only the person can see it, unless somebody else was brought into it; one they
+    // are no longer in says that it is over
+    $: someoneElse = someoneElseIn($members, [myChatID, partner?.id]);
     $: teamNote =
         partner &&
+        !$someoneElse &&
         ($sharedBricksByChatId.has(partner.id) || (ownBrick && $myTeamBricksStore.ownShared.has(ownBrick.id)))
             ? $LL.chat.brick.team.onlyYouSee()
             : undefined;

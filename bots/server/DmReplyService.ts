@@ -724,9 +724,13 @@ export class DmReplyService extends BaseBehavior {
         // The limits a teammate's files are read and kept on: known here even in a first chat, which is remembered only below
         let theirLimits: BotLimits | undefined;
         const [primary, ...gallery] = attachments;
+        // Asked too where a chat is full and no limits of theirs are known (restored after a restart): before this line can cut it
+        const chatNow = memory.getMemory(botId, playerId);
+        if (primary || (chatNow && !chatNow.replyLimits && chatNow.conversationHistory.length >= (memory.windowFor?.(botId) ?? Infinity))) {
+            theirLimits = await this.aiService?.readyReplyLimits?.(botId, playerId, config.aiProviderRef, 'dm', person.uuid);
+        }
         if (primary) {
             const galleryUrls = gallery.map((a) => a.url);
-            theirLimits = await this.aiService?.readyReplyLimits?.(botId, playerId, config.aiProviderRef, 'dm', person.uuid);
             augmented = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, read, theirLimits?.readChars ?? this.aiService?.readCharsFor(botId, playerId));
             images = await this.collectImageUrls(primary.url, primary.mediaType, primary.mimeType, galleryUrls);
         }

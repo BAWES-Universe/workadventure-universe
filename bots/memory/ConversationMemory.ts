@@ -467,13 +467,22 @@ export class ConversationMemory {
 
     /** How many recent messages this bot's replies read: what "recent" means for what a person pointed at (game #1781). */
     windowFor(botId: string, playerId?: number): number {
-        const theirs = playerId === undefined ? undefined : this.memories.get(`${botId}_${playerId}`)?.replyLimits?.messages;
+        // The turn's own memory: the number may be someone else's by now
+        const theirs = playerId === undefined ? undefined : this.getMemory(botId, playerId)?.replyLimits?.messages;
         return theirs && theirs > 0 ? theirs : this.historyWindow.get(botId) ?? DEFAULT_HISTORY_WINDOW;
     }
 
     /** How many messages a person's history keeps for this bot: never below what its replies read. */
     protected historyLimit(botId: string, playerId?: number): number {
         return Math.max(this.maxHistorySize, this.windowFor(botId, playerId));
+    }
+
+    /**
+     * How many lines are kept when copies of one person's history are put together: never fewer than a copy already holds,
+     * or than the limits of someone a Brick is shared with let their replies read.
+     */
+    protected keeps(botId: string, ...copies: BotPlayerMemory[]): number {
+        return Math.max(this.historyLimit(botId), ...copies.flatMap((one) => [one.maxHistorySize || 0, one.replyLimits?.messages ?? 0, one.conversationHistory?.length ?? 0]));
     }
 
     /**
@@ -557,8 +566,9 @@ export class ConversationMemory {
             ...(fromReview ? { fromReview: true } : {}),
         });
 
-        // Trim history if too long: never below what this bot's replies read
-        const keep = this.historyLimit(botId, playerId);
+        // Trim history if too long: never below what this bot's replies read. Only a reply's own line shortens it: before one,
+        // the limits of someone a Brick is shared with may not be known yet (a chat restored after a restart)
+        const keep = Math.max(this.historyLimit(botId, playerId), sender === 'bot' ? 0 : memory.conversationHistory.length - 1);
         while (memory.conversationHistory.length > keep) {
             memory.conversationHistory.shift();
         }
@@ -589,7 +599,8 @@ export class ConversationMemory {
         if (memory.conversationHistory.some((line) => line.eventId === eventId)) return;
         const heard = this.heardIn(botId, playerId, spaceName, 'bot');
         memory.conversationHistory.push({ message: this.hiddenBotMessage(message), sender: 'bot', timestamp: at, spaceName, eventId, ...(heard ? { heard } : {}) });
-        const keep = this.historyLimit(botId);
+        // A post is no reply: it takes the oldest line's place and cuts no further
+        const keep = Math.max(this.historyLimit(botId, playerId), memory.conversationHistory.length - 1);
         while (memory.conversationHistory.length > keep) {
             memory.conversationHistory.shift();
         }
