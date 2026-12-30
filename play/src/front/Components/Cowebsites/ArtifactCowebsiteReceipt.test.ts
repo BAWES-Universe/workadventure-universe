@@ -43,6 +43,8 @@ vi.mock("../EmbedScreens/OpenHereRow.svelte", async () => ({
 vi.mock("../EmbedScreens/OpenHereItemIcon.svelte", async () => ({
     default: (await import("./ArtifactTestStub.svelte")).default,
 }));
+// The offer to ask for a change reaches the chat and the game: it has its own tests
+vi.mock("../../Artifacts/askToChange", () => ({ watchChangeTarget: () => () => undefined, askToChange: vi.fn() }));
 vi.mock("./FileViewer/CodeView.svelte", async () => ({ default: (await import("./ArtifactTestStub.svelte")).default }));
 
 import { loadLocale } from "../../../i18n/i18n-util.sync";
