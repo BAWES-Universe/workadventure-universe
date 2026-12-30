@@ -43,7 +43,7 @@ function card(key = "a", chat = false, top = 300, clip = true) {
         click();
     };
     const down = () => pointer(host, "pointerdown");
-    return { host, box, video, open, down, up, click, play, pause, update: action.update };
+    return { host, box, video, open, down, up, click, play, pause, update: action.update.bind(action) };
 }
 
 describe("one silent preview across panels", () => {
