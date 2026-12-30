@@ -66,9 +66,13 @@ describe("one local file preview", () => {
     it.each(["queued", "reading"])("retries for a visible row when the tile leaves while %s", async (phase) => {
         let visible = true;
         let start!: () => void;
-        const started = new Promise<void>((resolve) => (start = resolve));
+        const started = new Promise<void>((resolve) => {
+            start = resolve;
+        });
         let stop!: () => void;
-        const reading = new Promise<never>((_, reject) => (stop = () => reject(new Error("cancelled"))));
+        const reading = new Promise<never>((_, reject) => {
+            stop = () => reject(new Error("cancelled"));
+        });
         const first = queuePreview(
             "same",
             () => visible,
