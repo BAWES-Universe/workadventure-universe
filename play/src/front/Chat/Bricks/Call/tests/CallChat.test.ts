@@ -176,6 +176,20 @@ describe("what a call carries besides its sound", () => {
         t.stop();
     });
 
+    it("says no yes is listened for on a new job while the chat still shows an older card", async () => {
+        const t = setup();
+        const old = { expiresAt: 2_000_000, sayYes: true, receivedAt: 900_000 };
+        const ask = writable<Record<string, unknown>>(old);
+        const job = { title: "Find flights", ask: true, sayYes: true, receivedAt: 1_000_000 };
+        t.messages.set([bot({ date: new Date(900_000), ask }), bot({ id: "$job", newJobOffer: job })]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state.yesByVoice).toBeUndefined();
+        ask.set({ ...old, answer: "allow" });
+        expect(get(t.store)?.state.yesByVoice).toBe(true);
+        t.stop();
+    });
+
     it("says no yes is listened for on cards written before this call, which a restarted bot may have forgotten", async () => {
         const t = setup();
         const ask = writable<Record<string, unknown>>({ expiresAt: 2_000_000, sayYes: true, receivedAt: 900_000 });
@@ -226,6 +240,16 @@ describe("what a call carries besides its sound", () => {
         card.set({ expiresAt: 2_000_000, answer: { closed: true } });
         line.set({ ...get(line), state: "done" });
         expect(get(t.store)?.state).toMatchObject({ waitingNow: false, doing: "listening" });
+        t.stop();
+    });
+
+    it("does not take up a line left working long before the call", async () => {
+        const t = setup();
+        const lost = bot({ date: new Date(100_000), steps: steps("working", "Writing the email") });
+        t.messages.set([lost, ...Array.from({ length: 10 }, () => bot({ date: new Date(200_000) }))]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state.doing).toBe("listening");
         t.stop();
     });
 
