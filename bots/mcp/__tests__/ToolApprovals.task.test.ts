@@ -152,6 +152,16 @@ describe('the card a goal puts up', () => {
         expect(told.message).toMatch(/finish_check/);
     });
 
+    it('only says how it ended once tapped: the goal’s own run does what comes after, never the chat', async () => {
+        const outcomes: Array<{ state: string; carryOn?: boolean }> = [];
+        const approvals = make(orbit, sent, undefined, RUN, undefined, { followUp: async (outcome) => void outcomes.push(outcome), gate: { decide: async () => ASK } as never });
+        await approvals.propose(input());
+        await approvals.handleTap('b1', ROOM, SARA, { ask: 'act_1', revision: 1, tap: { action: 'decide', option: 'approve' } });
+        await settle();
+        expect(outcomes).toEqual([expect.objectContaining({ state: 'done' })]);
+        expect(outcomes[0].carryOn).toBeUndefined();
+    });
+
     it('is joined by the same step on a later check: no second card, nothing new to say', async () => {
         const approvals = make(orbit, sent);
         await approvals.propose(input());

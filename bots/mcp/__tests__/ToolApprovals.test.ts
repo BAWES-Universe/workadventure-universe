@@ -791,6 +791,47 @@ describe('Create, and allow more (approve and remember)', () => {
     });
 });
 
+describe('after an OK the Brick goes on with the rest of the work', () => {
+    const approve = async (id: string) => {
+        await s.approvals.handleTap('b1', ROOM, SARA, tap(id, 1, { action: 'decide', option: 'approve' }));
+        await settle();
+    };
+
+    it('says to carry on once the approved step ran, but not when it failed', async () => {
+        await s.approvals.propose(input());
+        await approve('act_1');
+        expect(s.outcomes[0]).toMatchObject({ state: 'done', carryOn: true });
+        s.run.mockResolvedValueOnce({ error: 'no such team', outcome: 'failed' });
+        await s.approvals.propose(input({ args: { ...ARGS, title: 'Other' } }));
+        await approve('act_2');
+        expect(s.outcomes[1].state).toBe('failed');
+        expect(s.outcomes[1].carryOn).toBeUndefined();
+    });
+
+    it('waits for the last of two cards: the first only says how it ended', async () => {
+        await s.approvals.propose(input());
+        await s.approvals.propose(input({ args: { ...ARGS, title: 'Other' } }));
+        await approve('act_1');
+        expect(s.outcomes[0].carryOn).toBeUndefined();
+        await approve('act_2');
+        expect(s.outcomes[1]).toMatchObject({ state: 'done', carryOn: true });
+    });
+
+    it('asks again for the next step of the carried-on turn, the approved card no longer counting as waiting', async () => {
+        const kinds: string[] = [];
+        s.outcomes.push = (outcome: Outcome) => {
+            void s.approvals.propose(input()).then((proposed) => kinds.push(proposed.kind));
+            return 0;
+        };
+        await s.approvals.propose(input());
+        await approve('act_1');
+        await settle();
+        expect(kinds).toEqual(['waiting']);
+        // A new card, not the answered one
+        expect(s.orbit.actions.size).toBe(2);
+    });
+});
+
 describe("Don't create, X, More time", () => {
     it('does nothing when declined', async () => {
         await s.approvals.propose(input());
