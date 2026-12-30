@@ -31,7 +31,8 @@
     let key = "";
     let busy = false;
     let done: { name: string } | undefined;
-    // After a key of the other kind (test / real) than the one in use: the person is asked once, then it is sent again
+    // After a key of the other kind (test / real) than the one in use: the person is asked once, then it is sent again.
+    // The yes is for the key that was asked about: typing in the box takes the question away
     let confirming = false;
     // Whether the key is being sent with the tap for the check: asked again with the same choice after a switch between a test and a real key
     let checkingNow = false;
@@ -162,6 +163,7 @@
                 placeholder={form.keyHint ?? ""}
                 data-testid="keySheetInput"
                 bind:value={key}
+                on:input={() => (confirming = false)}
                 disabled={busy}
             />
             {#if form.helpUrl}
