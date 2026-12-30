@@ -2991,6 +2991,7 @@ export class AIService {
                         );
                         reportTurn.startedAt = startTime;
                         reportTurn.firstMs = firstWordMs;
+                        reportTurn.ownKey = (resolved as { source?: string }).source === 'own-key';
                         // The kind of model only, and only on the owner's own key: its name is not sent for a note
                         const aiType = config.type;
                         if (config.ownKey && (aiType === 'openai' || aiType === 'anthropic' || aiType === 'lmstudio')) reportTurn.ai = { type: aiType, custom: config.ownKey.addressTyped };

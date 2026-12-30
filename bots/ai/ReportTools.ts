@@ -131,6 +131,8 @@ export interface ReportStep {
     work?: Work;
     /** Nobody knows whether this call did its work. */
     unknown?: boolean;
+    /** What the reply it failed in ran on. */
+    modelAt?: { ownKey: boolean; model?: string };
 }
 
 /** A call's identity, as hashes of what it was asked with. Kept in this server's memory and never sent. */
@@ -218,6 +220,8 @@ export interface ReportTurn {
     again?: boolean;
     /** The model id the reply is running on. */
     model?: string;
+    /** Whether the reply runs on the owner's own key. */
+    ownKey?: boolean;
     /** How this round's reply was used, when it was cut off at its length limit. */
     cutReply?: ReplyUse;
     /** When this reply began, and how long until the model's first word or call. */
@@ -425,6 +429,8 @@ export function noteWhatRan(
         const work = workOf(name, args);
         if (work) step.work = work;
         if (step.failure && outcomeUnknown(result)) step.unknown = true;
+        // The model and whose key it ran on go together: Orbit needs the second to know whether the first may be kept
+        if (step.failure && turn.ownKey !== undefined) step.modelAt = { ownKey: turn.ownKey, ...(turn.model ? { model: turn.model } : {}) };
         if (step.failure) {
             const answered = result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
             const run = runOf(turn, result, answered?.status ?? answered?.statusCode, endedAt);
@@ -528,14 +534,24 @@ const NOT_CONFIRMED =
     'Could not confirm the note reached the Universe team. Do not send it again in this reply and never say it was sent; if the person asked you to report it, say in one short sentence that you could not confirm it went.';
 
 /** What goes with the note about its step: what the bot server knows, and whether the same work has been done since. */
-function noteContext(context: ReportToolContext, step: ReportStep | undefined, oneRequest: boolean, done = false): { context?: BrickReportSend['context'] } {
+function noteContext(context: ReportToolContext, step: ReportStep | undefined, oneRequest: boolean, before?: Earlier): { context?: BrickReportSend['context'] } {
     if (!context.context && !step?.reply && !step?.run) return {};
+    const own = { ...context.context };
+    // A step kept from an earlier reply ran on what that reply ran on: this reply's model is never put on it, known or not
+    if (before) {
+        delete own.model;
+        delete own.ownKey;
+    }
+    const { model, ownKey } = step?.modelAt ?? {};
     // A step kept from an earlier reply is not in this one: every step here came after it
-    const workedLater = !!step && (done || workedAfter(context.turn?.steps ?? [], step, oneRequest));
+    const workedLater = !!step && (!!before?.done || workedAfter(context.turn?.steps ?? [], step, oneRequest));
     const run = { ...step?.run, ...(workedLater ? { workedLater } : {}) };
     return {
         context: {
-            ...context.context,
+            ...own,
+            ...(ownKey !== undefined ? { ownKey } : {}),
+            // The same rule as for this reply's own model: only a plain model id
+            ...(model && /^[A-Za-z0-9._:/@+-]{1,255}$/.test(model) ? { model } : {}),
             ...(step?.reply ? { reply: step.reply } : {}),
             ...(step?.ai ? { ai: step.ai } : {}),
             ...(Object.keys(run).length ? { run } : {}),
@@ -607,7 +623,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
         retried,
         effect,
         ...(draftWords ? { draftWords } : {}),
-        ...noteContext(context, step, !before || (!!context.turn && sameRequest(context.turn, before)), before?.done),
+        ...noteContext(context, step, !before || (!!context.turn && sameRequest(context.turn, before)), before),
     };
 
     // The notes this reply already sent, and the ones being sent right now (tool calls of one round run side by side)

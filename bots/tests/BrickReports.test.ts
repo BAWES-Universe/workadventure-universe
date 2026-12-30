@@ -271,6 +271,31 @@ describe('The send_to_universe_team tool', () => {
             expect(turn.steps[0].run).toMatchObject({ ms: 1_000 });
         });
 
+        it('carries the model the step failed on, not the one the note is sent from, and none where the first was never known', async () => {
+            const on = (chat: string, model: string | undefined, ownKey: boolean | undefined) => {
+                const turn = newReportTurn('$first', chat);
+                if (model !== undefined) turn.model = model;
+                if (ownKey !== undefined) turn.ownKey = ownKey;
+                noteWhatRan(turn, [{ name: 'make_artifact', args: menu, result: { error: 'cut', cutOff: true } }], sources);
+                return turn;
+            };
+            const noteFrom = async (turn: ReturnType<typeof newReportTurn>, model: string, ownKey: boolean) => {
+                const ctx = context({ turn, context: { ownKey, model, gameVersion: 'v1.44.3' } });
+                await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped' }, ctx);
+                return sentOf(ctx).context;
+            };
+            // Failed on A, reported from a reply on B and on the owner's key
+            on('brick|dm|models', 'maker/model-a', false);
+            expect(await noteFrom(newReportTurn('$later', 'brick|dm|models'), 'maker/model-b', true)).toMatchObject({ model: 'maker/model-a', ownKey: false, gameVersion: 'v1.44.3' });
+            // Never known for the failure: nothing is said, neither the model nor whose key
+            on('brick|dm|unknown', undefined, undefined);
+            const unknown = await noteFrom(newReportTurn('$later', 'brick|dm|unknown'), 'maker/model-b', false);
+            expect(unknown).not.toHaveProperty('model');
+            expect(unknown).not.toHaveProperty('ownKey');
+            // The same reply: what it ran on is what it says
+            expect(await noteFrom(on('brick|dm|same-reply', 'maker/model-a', false), 'maker/model-a', false)).toMatchObject({ model: 'maker/model-a', ownKey: false });
+        });
+
         it('is never pinned on another part of Universe, another person, or a note that is no problem', async () => {
             failed('brick|dm|b');
             expect(await later('brick|dm|b', { area: 'computer' })).toMatchObject({ operation: 'none' });
