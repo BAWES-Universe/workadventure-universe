@@ -13,8 +13,7 @@ vi.hoisted(() => {
 });
 const api = vi.hoisted(() => ({ teamNotes: vi.fn(), getMyMemory: vi.fn() }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: api }));
-// eslint-disable-next-line svelte/no-svelte-internal
-vi.mock("svelte", async () => await import("svelte/internal"));
+vi.mock("svelte", () => vi.importActual<typeof import("svelte")>("svelte/internal"));
 
 const id = "shared";
 const words = "  No hashtags.\n<Exact> & only this. ";
