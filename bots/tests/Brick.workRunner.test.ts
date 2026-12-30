@@ -303,6 +303,10 @@ it('has the answer kept before Orbit takes the receipt, so a worker that stops i
     expect(w.keep).toHaveBeenCalledOnce();
     const receipt = w.command.mock.invocationCallOrder[w.command.mock.calls.findIndex(([input]) => input.op === 'delivered')];
     expect(w.keep.mock.invocationCallOrder[0]).toBeLessThan(receipt);
+    // The receipt did not get through: the watch is held for the next try
+    expect(w.forgot.done).not.toHaveBeenCalled();
+    w.command.mockImplementation(answer);
+    await w.go();
     expect(w.forgot.done).toHaveBeenCalledOnce();
 });
 it('goes on looking for work and Stop while an outcome waits to be kept, and hands it over once', async () => {
@@ -327,7 +331,26 @@ it('sends no receipt for an answer it could not keep, so it is offered again', a
     w.keep.mockRejectedValueOnce(new Error('down'));
     await w.go();
     expect(w.all('delivered')).toEqual([]);
-    expect(w.forgot.done).toHaveBeenCalledOnce();
+    expect(w.forgot.done).not.toHaveBeenCalled();
+});
+it('does not keep the outcome on a later try when a Forget arrived during an earlier one, or when Orbit says so', async () => {
+    const w = world();
+    w.state.run = null;
+    w.state.notice = sent;
+    const forgotten = () => (w.keep.mock.lastCall![4] as { unless: () => boolean }).unless();
+    w.keep.mockRejectedValueOnce(new Error('down'));
+    await w.go();
+    expect(forgotten()).toBe(false);
+    w.forgot.happened = true;
+    await w.go();
+    expect(forgotten()).toBe(true);
+    // Another server, which watched nothing: Orbit's own word
+    const other = world();
+    other.state.run = null;
+    other.state.notice = { ...sent, forgotten: true };
+    await other.go();
+    expect((other.keep.mock.lastCall![4] as { unless: () => boolean }).unless()).toBe(true);
+    expect(other.say).toHaveBeenCalledOnce();
 });
 it('calls off what runs for a chat the owner cleared, and no other chat’s', async () => {
     const held = pending<never>();

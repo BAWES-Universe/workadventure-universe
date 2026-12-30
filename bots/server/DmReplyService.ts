@@ -961,13 +961,13 @@ export class DmReplyService extends BaseBehavior {
             await stopSteps();
             // The reply failed before the card could go with it: it is shown at a later reply
             toolSignInDelivery?.(false);
-            return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+            return this.savedAnyway(memory, botId, playerId, text) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
             toolSignInDelivery?.(false);
-            return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+            return this.savedAnyway(memory, botId, playerId, text) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
 
         let replyText = '';
@@ -1265,19 +1265,23 @@ export class DmReplyService extends BaseBehavior {
      * second time if the first try is lost. Without it Orbit withdraws them after 15 minutes; the chat reading a note proves it as well.
      */
     /**
-     * A reply that failed after how much it says was already saved: the person is told it was saved, and gets the card with
-     * Undo, never "couldn't answer" over a change they cannot see. Nothing when no change was made.
+     * A reply that failed after something was already done: how much it says was saved (the card with Undo), or a request was
+     * passed to another Brick (its job card). The person is told that, never "couldn't answer" over what they cannot see.
+     * Nothing when neither happened.
      */
-    private savedAnyway(memory: NonNullable<DmReplyService['conversationMemory']>, botId: string, playerId: number): DmReply | undefined {
+    private savedAnyway(memory: NonNullable<DmReplyService['conversationMemory']>, botId: string, playerId: number, asked: string): DmReply | undefined {
         const held = memory.getMemory(botId, playerId);
         const bricks = held?.pendingBricks?.filter((note) => note.kind === 'answers') ?? [];
-        if (!held || bricks.length === 0) return undefined;
+        const work = held?.pendingWork;
+        if (!held || (bricks.length === 0 && !work)) return undefined;
         // Only these go with this reply: a report note or a receipt is left as it was
         held.pendingBricks = held.pendingBricks?.filter((note) => note.kind !== 'answers');
+        delete held.pendingWork;
+        const words = [bricks.length > 0 ? ANSWERS_SAVED_UNFINISHED_TEXT : '', work ? workSentText(asked) : ''].filter(Boolean).join('\n\n');
         const keep = (eventId?: string) => {
-            if (eventId) memory.addMessage(botId, playerId, ANSWERS_SAVED_UNFINISHED_TEXT, 'bot', DM_SPACE_NAME);
+            if (eventId) memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
         };
-        return { text: ANSWERS_SAVED_UNFINISHED_TEXT, media: [], bricks, keep };
+        return { text: words, media: [], ...(bricks.length > 0 ? { bricks } : {}), ...(work ? { work } : {}), keep };
     }
 
     private reportReceipts(bricks: BrickNote[], botId: string): (() => Promise<void>) | undefined {

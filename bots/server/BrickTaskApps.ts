@@ -69,6 +69,8 @@ const asText = (value: unknown, mail: boolean): string => {
 };
 
 type CallState = { waiting: boolean; fault: 'unsure' | 'no_chat' | null };
+/** A call that failed on its way comes back as a value, not a throw (AIService.buildToolExecutor). */
+const didNotArrive = (answer: unknown) => String((answer as { error?: unknown } | null)?.error ?? '').startsWith('MCP tool error:');
 
 const HELD_BY_CARD = JSON.stringify({ error: "A card is already waiting for the person's OK in this check, so nothing else is done now. End the check with finish_check (nothing_new) and say nothing about the card." });
 
@@ -215,6 +217,8 @@ export class TaskApps {
             const asks = verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading);
             if (!asks) {
                 const answer = await this.callWithSessionFallback(run.brickId, entry, name, args, run.userId, { heading, callId: stepId(run.runId, name, args) });
+                // A lookup that never got through is a passing fault, to be tried again. A step that changes things is never retried for this
+                if (heading === 'looksUp' && didNotArrive(answer)) state.fault = 'unsure';
                 // The actual connection after routing, never the model's guess. Tool discovery is not a source of items.
                 if (!isJoinedLookup(name)) onSource?.(entry.serverId);
                 if (entry.readyMade && isJoinedLookup(name)) this.sessionOwners.note(run.brickId, answer, entry.serverId);
@@ -294,6 +298,7 @@ export class TaskApps {
                     answer = { error: 'That did not work just now.' };
                     failed += 1;
                 }
+                if (didNotArrive(answer)) failed += 1;
                 this.sessionOwners.note(run.brickId, answer, app.serverId);
                 return { app: app.serverName ?? '', answer };
             })

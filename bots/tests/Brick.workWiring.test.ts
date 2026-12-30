@@ -254,6 +254,53 @@ describe('what a request may be made from', () => {
         expect((memory.getMemory('mock', -1)?.conversationHistory ?? []).some((line) => line.message.includes('the page is fine'))).toBe(false);
     });
 
+    it('counts a Forget another server took, read from the shared store while the outcome waited', async () => {
+        const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page', {}, {}, 'Asked.', persistent());
+        const watch = dm.watchForgets('mock', 'owner-uuid');
+        expect(watch.happened()).toBe(false);
+        (conversationMemory as any).mergeStored({ pending: [{ botId: 'mock', userUuid: 'owner-uuid', itemKey: 'fact:x', kind: 'fact', since: 1, first: 1 }], ledger: [] });
+        expect(watch.happened()).toBe(true);
+        watch.done();
+    });
+
+    it('is not saved until the newer save that took its place is taken', async () => {
+        const memory = persistent();
+        let first!: (ok: boolean) => void;
+        let second!: (ok: boolean) => void;
+        const save = vi
+            .spyOn(memory.getMemoryStorage(), 'saveMemory')
+            .mockImplementationOnce(() => new Promise<boolean>((resolve) => (first = resolve)))
+            .mockImplementationOnce(() => new Promise<boolean>((resolve) => (second = resolve)));
+        memory.addMessage('mock', 1, 'the outcome', 'bot');
+        memory.setUserUuid('mock', 1, 'owner-uuid', true);
+        const older = memory.saveNow('mock', 1);
+        await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+        memory.addMessage('mock', 1, 'and another line', 'bot');
+        const newer = memory.saveNow('mock', 1);
+        let answered = false;
+        void older.then(() => (answered = true));
+        // Not sent, because the newer one goes in its place
+        first(false);
+        await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(2));
+        expect(answered).toBe(false);
+        second(false);
+        expect(await older).toBe(false);
+        expect(await newer).toBe(false);
+    });
+
+    it('saves the requests handed over in every chat of the person, whichever chat saves', async () => {
+        const memory = persistent();
+        const save = vi.spyOn(memory.getMemoryStorage(), 'saveMemory').mockResolvedValue(true);
+        for (const playerId of [1, 2]) {
+            memory.addMessage('mock', playerId, `line ${playerId}`, 'bot');
+            memory.setUserUuid('mock', playerId, 'owner-uuid', true);
+        }
+        memory.getMemory('mock', 1)!.relationship.keptWork = ['job-1'];
+        memory.getMemory('mock', 2)!.relationship.keptWork = [];
+        await memory.saveNow('mock', 2);
+        expect(save.mock.lastCall![1].relationship.keptWork).toEqual(['job-1']);
+    });
+
     it('knows a person whose id is an address by the form a Forget may name them in', async () => {
         const { dm, conversationMemory } = await replyNow('Ask Build Brick to review the page', {}, {}, 'Asked.', persistent());
         const watch = dm.watchForgets('mock', 'fig@example.test');

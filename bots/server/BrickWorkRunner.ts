@@ -38,6 +38,8 @@ export type WorkDeps = {
 };
 /** How many times Orbit hands one job out before it gives up on it (its MAX_TRIES). */
 const CARD_TRIES = 3;
+/** Outcomes whose Forget watch is held for a later try, the oldest dropped first. Orbit's own word covers one that is dropped. */
+const WATCHES_MAX = 1000;
 const finish = 'answer_work';
 const read = 'read_work_file';
 function definitions(run: WorkRun): ToolDefinition[] {
@@ -82,6 +84,7 @@ export class BrickWorkRunner {
     private readonly active = new Map<string, { run: WorkRun; job: Job; controller: AbortController; work: Promise<void> }>();
     /** Outcomes being handed over. One can wait behind a reply being written, so the poll does not wait for it. */
     private readonly delivering = new Map<string, Promise<void>>();
+    private readonly watches = new Map<string, { happened: () => boolean; done: () => void }>();
     constructor(private readonly deps: WorkDeps) {}
 
     start(interval: number) {
@@ -168,21 +171,28 @@ export class BrickWorkRunner {
         const n = result.notice;
         if (n.id !== id || n.claim !== claim || n.fromId !== held.fromId || n.roomId !== held.roomId || n.matrixUserId !== held.matrixUserId) return;
         const message = hideSecrets(n.status === 'answered' && n.answer ? n.answer : this.deps.describeEnd(n));
-        const forgets = this.deps.forgets(n.fromId, n.userId);
-        try {
-            const spoken = await this.deps.say(n.fromId, n.matrixUserId, message, 'brick-work:' + id, { room: n.roomId, work: id });
-            if (!('eventId' in spoken)) {
-                // That chat is gone for good: said to Orbit, or the same outcome would be offered to it on every poll
-                if (spoken.reason === 'origin_gone' || spoken.reason === 'refused') return this.cleared(n.fromId, n.roomId);
-                return this.deps.fault('delivery');
-            }
-            // Kept BEFORE Orbit takes the receipt: a worker that stops in between is offered the same message again (the chat takes it
-            // once), and it is remembered once under its request
-            await this.deps.keep(n.fromId, n.matrixUserId, n.userId, message, { work: id, unless: forgets.happened });
-            await this.deps.api.command({ op: 'delivered', id, claim, eventId: spoken.eventId });
-        } finally {
+        // The watch stays until Orbit has the receipt: a later try of the same outcome is held to a Forget that arrived during an earlier one
+        const forgets = this.watches.get(id) ?? this.deps.forgets(n.fromId, n.userId);
+        this.watches.set(id, forgets);
+        if (this.watches.size > WATCHES_MAX) this.watches.delete(this.watches.keys().next().value!);
+        const over = () => {
+            this.watches.delete(id);
             forgets.done();
+        };
+        const spoken = await this.deps.say(n.fromId, n.matrixUserId, message, 'brick-work:' + id, { room: n.roomId, work: id });
+        if (!('eventId' in spoken)) {
+            // That chat is gone for good: said to Orbit, or the same outcome would be offered to it on every poll
+            if (spoken.reason === 'origin_gone' || spoken.reason === 'refused') {
+                over();
+                return this.cleared(n.fromId, n.roomId);
+            }
+            return this.deps.fault('delivery');
         }
+        // Kept BEFORE Orbit takes the receipt: a worker that stops in between is offered the same message again (the chat takes it
+        // once), and it is remembered once under its request. Orbit's own word on a Forget holds on any server
+        await this.deps.keep(n.fromId, n.matrixUserId, n.userId, message, { work: id, unless: () => n.forgotten === true || forgets.happened() });
+        const taken = await this.deps.api.command({ op: 'delivered', id, claim, eventId: spoken.eventId });
+        if (taken.ok) over();
     }
 
     /**

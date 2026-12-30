@@ -32,6 +32,8 @@ export type WorkNotice = {
     answer: string | null;
     reason: string | null;
     effects: string[];
+    /** The person was forgotten since they asked: said in the chat, not kept in memory. */
+    forgotten?: boolean;
 };
 export type EndReason = 'second_hop' | 'scope' | 'no_answer' | 'provider_down' | 'access' | 'dead_run';
 export type WorkCommand =
@@ -93,6 +95,7 @@ function notice(v: unknown) {
         text(v.userId) &&
         text(v.toName) &&
         text(v.ask) &&
+        (v.forgotten === undefined || typeof v.forgotten === 'boolean') &&
         (v.status === 'answered' ? text(v.answer) : (v.status === 'ended' || v.status === 'stopped') && v.answer === null)
     );
 }
