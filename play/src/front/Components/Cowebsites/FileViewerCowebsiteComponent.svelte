@@ -55,7 +55,7 @@
     let controller: ViewerController | undefined;
     let reader: { getView?: () => ViewerView | undefined } | undefined;
     /** Where the reader was when this item left the front, so a reader read again goes back there. */
-    let view: ViewerView | undefined;
+    let view: ViewerView | undefined = actualCowebsite.source.start ? { ...actualCowebsite.source.start } : undefined;
     let wasVisible = visible;
     let pageCount = 0;
     let rowCount: number | undefined;

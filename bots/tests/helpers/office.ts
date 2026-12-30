@@ -24,6 +24,10 @@ export interface ZipItem {
     flags?: number;
     /** The "version made by" and external attributes, for a Unix link or folder. */
     unixMode?: number;
+    /** The name's bytes as written, without the UTF-8 flag. */
+    rawName?: Buffer;
+    /** Info-ZIP's added UTF-8 name. */
+    unicodeName?: string;
 }
 
 /** A ZIP built in memory. */
@@ -34,11 +38,20 @@ export function makeZip(entries: ZipItem[]): Uint8Array {
     for (const entry of entries) {
         const raw = typeof entry.data === 'string' ? Buffer.from(entry.data, 'utf8') : entry.data;
         const compressed = entry.stored ? raw : deflateRawSync(raw);
-        const name = Buffer.from(entry.name, 'utf8');
+        const name = entry.rawName ?? Buffer.from(entry.name, 'utf8');
         const size = entry.declaredSize ?? raw.length;
         const crc = crc32(raw);
         const method = entry.stored ? 0 : 8;
-        const flags = (entry.flags ?? 0) | 0x800;
+        // A name given as bytes is not said to be UTF-8, as old tools write it
+        const flags = (entry.flags ?? 0) | (entry.rawName ? 0 : 0x800);
+        // Info-ZIP's extra UTF-8 name: version 1, the checksum of the plain name, the name
+        const extra = entry.unicodeName
+            ? Buffer.concat([Buffer.from([0x75, 0x70, 0, 0, 1, 0, 0, 0, 0]), Buffer.from(entry.unicodeName, 'utf8')])
+            : Buffer.alloc(0);
+        if (extra.length) {
+            extra.writeUInt16LE(extra.length - 4, 2);
+            extra.writeUInt32LE(crc32(name), 5);
+        }
 
         const local = Buffer.alloc(30);
         local.writeUInt32LE(0x04034b50, 0);
@@ -61,9 +74,10 @@ export function makeZip(entries: ZipItem[]): Uint8Array {
         central.writeUInt32LE(compressed.length, 20);
         central.writeUInt32LE(size, 24);
         central.writeUInt16LE(name.length, 28);
+        central.writeUInt16LE(extra.length, 30);
         if (entry.unixMode !== undefined) central.writeUInt32LE((entry.unixMode << 16) >>> 0, 38);
         central.writeUInt32LE(offset, 42);
-        centrals.push(central, name);
+        centrals.push(central, name, extra);
 
         offset += local.length + name.length + compressed.length;
     }

@@ -23,6 +23,8 @@ export interface ChatUpload {
     lengthSeconds?: number | null;
     /** In a nearby chat: the pusher saw the uploader's receipt for it, so it is the sender's own upload. */
     uploadProven?: boolean;
+    /** In a direct message: the message it came in. */
+    eventId?: string;
 }
 
 /** A file the bot sent in a chat (#1508). */

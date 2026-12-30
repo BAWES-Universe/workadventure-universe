@@ -46,8 +46,12 @@ export interface ViewerView {
     /** How far the file is scrolled, in pixels, or as a share of the file's height for a reader that re-fits itself. */
     scrollX?: number;
     scrollY?: number;
+    /** A PDF's page to open at (from 1): set when a file is opened at a place, never by a reader put away. */
+    page?: number;
     /** The sheet in view, for a workbook. */
     sheet?: number;
+    /** The tab to open at, as the file numbers its tabs (from 1, hidden ones counted). */
+    tab?: number;
     /** How far the pages are turned (0, 90, 180 or 270), and whether the list of small pages is shown, for a PDF. */
     rotation?: number;
     thumbs?: boolean;
