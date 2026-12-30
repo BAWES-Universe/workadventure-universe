@@ -131,6 +131,13 @@ describe('the sound of a spoken answer', () => {
             expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 30, 'universe-ai');
         }
     });
+    it('is never longer than the voice worker takes, also where a character counts as two', async () => {
+        const { voice, ports } = harness();
+        await voice.speak({ ...INPUT, text: `${'𐐀'.repeat(550)}.` });
+        const [{ text }] = ports.preview.mock.calls[0];
+        expect(text.length).toBeLessThanOrEqual(1000);
+        expect(text).toBe(`${'𐐀'.repeat(499)}…`);
+    });
     it('names the version of their key in what it tells Orbit about it', async () => {
         const versioned = { ...OWN, providers: { speech: { providerId: 'key-1', owner: true, keyVersion: 'v7' } } };
         const fine = harness(versioned);

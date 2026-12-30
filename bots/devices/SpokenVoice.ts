@@ -140,7 +140,8 @@ export class SpokenVoice {
         if (chosen.maxChars === undefined || chosen.maxSeconds === undefined) limits = await this.ports.orbit.getVoiceLimits(ORBIT_TIMEOUT_MS).catch(() => null);
         const maxChars = Math.min(chosen.maxChars ?? limits?.replyCharacters ?? WORKER_MAX_CHARACTERS, WORKER_MAX_CHARACTERS);
         const maxSeconds = chosen.maxSeconds ?? limits?.replySeconds ?? UNKNOWN_REPLY_SECONDS;
-        const text = cutAtWord(input.text, maxChars);
+        // The worker counts `length`, where a character can be two, and turns down the whole request past its limit
+        const text = cutAtWord(input.text, maxChars, WORKER_MAX_CHARACTERS);
 
         const payer = chosen.owner ? 'owner' : 'universe-ai';
         const version: [string] | [] = chosen.keyVersion ? [chosen.keyVersion] : [];
