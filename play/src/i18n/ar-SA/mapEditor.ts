@@ -461,6 +461,35 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
         bots: {
             page: {
+                tools: {
+                    keyRefused: "المفتاح مرفوض",
+                    keyRefusedAt: "رُفض المفتاح الساعة {time}",
+                    keyRefusedSince: "المفتاح مرفوض · منذ {time}",
+                    keyWorking: "يعمل · الأمور التي يستطيع فعلها: {count}",
+                    keyWorkingNoList: "يعمل",
+                    keyNotChecked: "الإجراءات متاحة · لم نتحقّق من المفتاح بعد",
+                    keyPressTest: "اضغط «اختبار» لفحص المفتاح.",
+                    keyCantTell:
+                        "يعرض تطبيق {server} الإجراءات المتاحة من دون التحقّق من المفتاح. سنتحقّق منه عندما يستخدم {bot} إجراءً يتطلّبه.",
+                    untilKeyReplaced: "إلى أن يُستبدل المفتاح، يجيب {bot} بدون {server} ويخبر من يطلبه.",
+                    keyDidntWork: "رفض تطبيق {server} المفتاح الجديد. لا يزال مفتاحك السابق محفوظًا.",
+                    keyOnAppPage: "افتح التطبيق من قائمة «التطبيقات» واختر «استبدال المفتاح».",
+                    replaceKey: "استبدال المفتاح",
+                    testServer: "اختبار",
+                    testingServer: "جارٍ الاختبار…",
+                    editServer: "تعديل الخادم",
+                    notSortedYet: "لم تُصنَّف أدوات {server} بعد. اضغط «اختبار» لقراءتها.",
+                    asksForSignIn: "أصبح {server} يطلب تسجيل الدخول. اضغط «تعديل الخادم» لإضافته.",
+                    extraHeaderRejectedAt: "رُفضت ترويسة إضافية الساعة {time}",
+                    extraHeaderRejectedSince: "رُفضت ترويسة إضافية · منذ {time}",
+                    extraHeaderWhy:
+                        "رفض تطبيق «\u2068{server}\u2069» إحدى ترويسات الطلب الإضافية. اضغط على «تعديل الخادم» لتغييرها.",
+                    borrowedReconnect:
+                        "يحتاج تطبيق «\u2068{server}\u2069» إلى إعادة الربط. اطلب ممّن شاركه معك إعادة ربطه من «التطبيقات».",
+                    borrowedHeader:
+                        "رفض تطبيق «\u2068{server}\u2069» إحدى ترويسات الطلب الإضافية. اطلب من المالك تحديث إعدادات الخادم.",
+                    headersForNewAddress: "تغيّر العنوان، لذا أدخل الترويسات الإضافية من جديد، أو احذفها.",
+                },
                 say: {
                     howMuch: "كم يقول {name}؟",
                     orInChat: "تقدر بعد تقول لـ {name} في المحادثة، في أي وقت.",

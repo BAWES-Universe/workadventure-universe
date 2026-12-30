@@ -438,6 +438,43 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         searchLabel: "Cerca una stanza",
         searchPlaceholder: "Scrivi...",
     },
+    edit: {
+        bots: {
+            page: {
+                tools: {
+                    keyRefused: "Chiave rifiutata",
+                    keyRefusedAt: "Chiave rifiutata alle {time}",
+                    keyRefusedSince: "Chiave rifiutata · dalle {time}",
+                    keyWorking: "Funziona · può fare {count} cos{{a|e}}",
+                    keyWorkingNoList: "Funziona",
+                    keyNotChecked: "Azioni disponibili · chiave non verificata",
+                    keyPressTest: "Tocca «Testa» per verificare la chiave.",
+                    keyCantTell:
+                        "{server} elenca le sue azioni senza controllare la chiave. La controlleremo quando {bot} userà un’azione che la richiede.",
+                    untilKeyReplaced:
+                        "Finché la chiave non viene sostituita, {bot} risponde senza {server} e lo dice a chi lo chiede.",
+                    keyDidntWork: "{server} ha rifiutato la nuova chiave. La chiave precedente è ancora salvata.",
+                    keyOnAppPage: "Apri l’app in Apps e scegli «Sostituisci chiave».",
+                    replaceKey: "Sostituisci chiave",
+                    testServer: "Testa",
+                    testingServer: "Test in corso…",
+                    editServer: "Modifica server",
+                    notSortedYet: "Gli strumenti di {server} non sono ancora ordinati. Tocca «Testa» per leggerli.",
+                    asksForSignIn: "{server} ora richiede l’accesso. Tocca «Modifica server» per aggiungerlo.",
+                    extraHeaderRejectedAt: "Intestazione aggiuntiva rifiutata alle {time}",
+                    extraHeaderRejectedSince: "Intestazione aggiuntiva rifiutata · dalle {time}",
+                    extraHeaderWhy:
+                        "{server} ha rifiutato un’intestazione aggiuntiva. Tocca «Modifica server» per cambiarla.",
+                    borrowedReconnect:
+                        "{server} va ricollegata. Chiedi a chi l’ha condivisa con te di ricollegarla in Apps.",
+                    borrowedHeader:
+                        "{server} ha rifiutato un’intestazione aggiuntiva. Chiedi al proprietario di aggiornare le impostazioni del server.",
+                    headersForNewAddress:
+                        "L'indirizzo è cambiato: inserisci di nuovo le intestazioni aggiuntive, oppure rimuovile.",
+                },
+            },
+        },
+    },
 };
 
 export default mapEditor;
