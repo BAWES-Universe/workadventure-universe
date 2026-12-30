@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
 
-import { forgetRoomMapPictures, mayRead, pictureCrop, roomMapPicture, tilesIn } from "../roomMapPicture";
+import { forgetRoomMapPictures, mayRead, pictureCrop, roomMapPicture, sceneScale, tilesIn } from "../roomMapPicture";
 
 const layer = (name: string, data: number[] | string, more: object = {}) => ({
     type: "tilelayer",
@@ -54,6 +54,14 @@ describe("the part of the map a picture shows", () => {
         const small = pictureCrop(map([], { width: 10, height: 10 }), undefined);
         expect(small).toMatchObject({ x: 0, width: 320, height: 137 });
         expect(pictureCrop(map([], { width: 0 }), undefined)).toBeUndefined();
+    });
+});
+
+describe("the size a map is drawn at", () => {
+    it("is its own, but never huge", () => {
+        expect(sceneScale({ width: 832, height: 357 })).toBe(1);
+        const crop = pictureCrop(map([], { width: 1, height: 1, tilewidth: 8192, tileheight: 8192 }), undefined);
+        expect(crop && crop.width * sceneScale(crop)).toBe(2048);
     });
 });
 

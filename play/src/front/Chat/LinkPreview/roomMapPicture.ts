@@ -18,6 +18,8 @@ import { customEntityCollectionUrl } from "../../Phaser/Game/MapEditor/customEnt
 const PICTURE = { width: 644, height: 276 };
 /** How much of the map the picture is wide: about what a computer's screen shows around you. */
 const TILES_WIDE = 26;
+/** The longest side, in pixels, the map is drawn at before it is made the picture's size. */
+const SCENE_MOST = 2048;
 /** How far outside the picture an object may start and still reach into it. */
 const OBJECT_REACH = 512;
 /** A file that has not come by now is not coming. */
@@ -134,7 +136,9 @@ async function drawWith(opened: ImageBitmap[], mapUrl: string, storageUrl: URL |
     const objects = wam ? await objectsIn(wam, crop, mapUrl, storageUrl, read, image) : [];
 
     // Drawn at the map's own size first: tiles scaled one by one show lines between them
-    const [scene, onScene] = canvas(crop.width, crop.height);
+    const shrink = sceneScale(crop);
+    const [scene, onScene] = canvas(Math.ceil(crop.width * shrink), Math.ceil(crop.height * shrink));
+    onScene.scale(shrink, shrink);
     onScene.fillStyle = "#14121e";
     onScene.fillRect(0, 0, crop.width, crop.height);
     onScene.translate(-crop.x, -crop.y);
@@ -146,6 +150,11 @@ async function drawWith(opened: ImageBitmap[], mapUrl: string, storageUrl: URL |
     onPicture.imageSmoothingQuality = "high";
     onPicture.drawImage(scene, 0, 0, PICTURE.width, PICTURE.height);
     return picture.toDataURL("image/jpeg", 0.86);
+}
+
+/** 1 for any usual map. One with huge tiles is drawn smaller, so that no map can ask for a huge canvas. */
+export function sceneScale({ width, height }: Pick<Box, "width" | "height">): number {
+    return Math.min(1, SCENE_MOST / Math.max(width, height));
 }
 
 function canvas(width: number, height: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
