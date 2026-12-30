@@ -48,17 +48,55 @@ export const READ_LIMITS = {
 };
 
 let served: ZipSizeLimits = {};
+/** Whether any answer has brought Orbit's ZIP sizes (or an older Orbit's lack of them) since this server started. */
+let heard = false;
+let asks = 0;
+let standing = 0;
+let gate: ((botId?: string) => Promise<boolean>) | undefined;
 
 /**
- * The ZIP sizes set on Orbit's Limits page, as they came with the latest answer for a bot. They are the same for every bot, so
+ * Taken just before Orbit is asked anything that answers with the ZIP sizes, and handed back with them: answers stand in the
+ * order they were asked for, so one that lands late never replaces the answer to a newer ask.
+ */
+export function zipSizeAsk(): number {
+    return ++asks;
+}
+
+/**
+ * The ZIP sizes set on Orbit's Limits page, as they came with the newest answer for a bot. They are the same for every bot, so
  * that answer stands for all reads. One it does not send (an older Orbit), or one outside what this server can take, leaves the
  * reader's own.
  */
-export function setZipSizeLimits(sizes: { zipTotalBytes?: number; zipFileBytes?: number }): void {
+export function setZipSizeLimits(sizes: { zipTotalBytes?: number; zipFileBytes?: number }, ask: number = zipSizeAsk()): void {
+    if (ask < standing) return;
+    standing = ask;
+    heard = true;
     const inRange = (bytes: number | undefined, most: number) => (bytes !== undefined && bytes >= MiB && bytes <= most * MiB ? Math.floor(bytes) : undefined);
     const maxTotalBytes = inRange(sizes.zipTotalBytes, 512);
     const maxMemberBytes = inRange(sizes.zipFileBytes, 64);
     served = { ...(maxTotalBytes ? { maxTotalBytes } : {}), ...(maxMemberBytes ? { maxMemberBytes } : {}) };
+}
+
+export function zipSizesHeard(): boolean {
+    return heard;
+}
+
+/** How this server asks Orbit before it opens a ZIP. Every ZIP read goes through it, whatever asked for the read. */
+export function setZipSizeGate(next: (botId?: string) => Promise<boolean>): void {
+    gate = next;
+}
+
+/** One ZIP read's own sizes, asked for first; null when there are none to go by, and the ZIP is not to be opened. */
+export async function zipSizesForRead(botId?: string): Promise<ZipSizeLimits | null> {
+    if (gate && !(await gate(botId))) return null;
+    return served;
+}
+
+/** As a server that has just started (tests). */
+export function resetZipSizes(): void {
+    served = {};
+    heard = false;
+    standing = 0;
 }
 
 /** Whether a file of this type is read as a ZIP archive. */
