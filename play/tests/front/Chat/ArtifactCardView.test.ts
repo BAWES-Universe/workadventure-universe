@@ -155,7 +155,7 @@ describe("an artifact card in the chat", () => {
         const page = (version: number) => ({ card: { ...card(version), kind: "page" } });
         const image = () => target.querySelector<HTMLImageElement>('[data-testid="artifactCardPicture"]');
         /** Whether the card is the large one, with a place for its picture. */
-        const open = () => target.querySelector(".picture:not([hidden])") !== null;
+        const open = () => target.querySelector(".cover:not(.blocked)") !== null;
         const loads = () => {
             image()?.dispatchEvent(new Event("load"));
             return tick();
@@ -186,12 +186,12 @@ describe("an artifact card in the chat", () => {
             mountCard(2, page(2));
             await tick();
             expect(api.fetchArtifactPicture).not.toHaveBeenCalled();
-            expect(open()).toBe(false);
+            expect(open()).toBe(true);
 
             show(true);
             await vi.waitFor(() => expect(image()?.getAttribute("src")).toBe(PICTURE));
-            // A plain card until the image itself is there
-            expect(open()).toBe(false);
+            // Reserve space before the image arrives, so messages never jump.
+            expect(open()).toBe(true);
             await loads();
             expect(open()).toBe(true);
             expect(api.fetchArtifactPicture).toHaveBeenCalledWith(ID, 2, CHAT);
@@ -210,10 +210,10 @@ describe("an artifact card in the chat", () => {
             mountCard(2, page(2));
             show(true);
             await vi.waitFor(() => expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow("));
-            expect(target.querySelector(".picture")).toBeNull();
+            expect(image()).toBeNull();
         });
 
-        it("is never the large card when no picture comes, however long the answer takes", async () => {
+        it("keeps the same reserved space while a picture is being made", async () => {
             let answer: (value: unknown) => void = () => undefined;
             api.fetchArtifactPicture.mockReturnValue(
                 new Promise((done) => {
@@ -223,10 +223,10 @@ describe("an artifact card in the chat", () => {
             mountCard(2, { ...page(2), fromLink: true });
             show(true);
             await vi.waitFor(() => expect(api.fetchArtifactPicture).toHaveBeenCalled());
-            expect(open()).toBe(false);
+            expect(open()).toBe(true);
             answer(made(null));
             await vi.waitFor(() => expect(target.textContent).toContain("chat.artifacts.cardBy("));
-            expect(open()).toBe(false);
+            expect(open()).toBe(true);
         });
 
         it("keeps the picture's place while a newer version's picture is on its way", async () => {
@@ -246,7 +246,7 @@ describe("an artifact card in the chat", () => {
             expect(image()).toBeNull();
             expect(open()).toBe(true);
             answer(made(null));
-            await vi.waitFor(() => expect(open()).toBe(false));
+            await vi.waitFor(() => expect(open()).toBe(true));
         });
 
         it("is a plain card when the image will not load", async () => {
@@ -255,7 +255,7 @@ describe("an artifact card in the chat", () => {
             await vi.waitFor(() => expect(image()).not.toBeNull());
             image()?.dispatchEvent(new Event("error"));
             await tick();
-            expect(target.querySelector(".picture")).toBeNull();
+            expect(image()).toBeNull();
         });
 
         it("says the version when this person may not see it", async () => {
@@ -264,7 +264,7 @@ describe("an artifact card in the chat", () => {
             show(true);
             await vi.waitFor(() => expect(api.fetchArtifactPicture).toHaveBeenCalled());
             await tick();
-            expect(target.querySelector(".picture")).toBeNull();
+            expect(image()).toBeNull();
             expect(button.textContent).toContain("Quests board");
             expect(button.textContent).toContain("chat.artifacts.cardVersion(");
         });
@@ -281,6 +281,8 @@ describe("an artifact card in the chat", () => {
             show(true);
             await vi.waitFor(() => expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(1));
             (component as unknown as { $set(props: Record<string, unknown>): void }).$set(page(2));
+            await tick();
+            show(true);
             await vi.waitFor(() => expect(image()?.getAttribute("src")).toBe(PICTURE));
 
             older(made("https://files.example/a/older.webp"));
@@ -348,7 +350,7 @@ describe("an artifact card in the chat", () => {
             mountCard(2, page(2));
             show(true);
             await vi.advanceTimersByTimeAsync(PICTURE_RETRY_MS);
-            expect(target.querySelector(".picture")).toBeNull();
+            expect(image()).toBeNull();
             expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(2);
 
             api.fetchArtifactPicture.mockResolvedValue(made());
@@ -392,7 +394,7 @@ describe("an artifact card in the chat", () => {
             show(true);
             await vi.waitFor(() => expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow("));
             expect(image()).toBeNull();
-            expect(target.querySelector(".picture")).toBeNull();
+            expect(open()).toBe(false);
 
             blocks.list.clear();
             blocks.changed.forEach((changed) => changed());
@@ -409,12 +411,46 @@ describe("an artifact card in the chat", () => {
             expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(1);
         });
 
-        it("asks nothing for a pasted link's document", async () => {
+        it("shows the exact version of a pasted document", async () => {
             mountCard(2, { card: { ...card(2), kind: "markdown" }, fromLink: true });
             show(true);
-            await tick();
-            expect(api.fetchArtifactPicture).not.toHaveBeenCalled();
-            expect(target.querySelector(".picture")).toBeNull();
+            await vi.waitFor(() => expect(image()?.getAttribute("src")).toBe(PICTURE));
+            expect(api.fetchArtifactPicture).toHaveBeenCalledWith(ID, 2, CHAT);
+        });
+
+        it("asks for a pending picture at 3, 10 and 30 seconds and then rests", async () => {
+            vi.useFakeTimers();
+            api.fetchArtifactPicture.mockResolvedValue({ ...made(null), pictures: { card: null, clip: null } });
+            mountCard(2);
+            show(true);
+            await vi.advanceTimersByTimeAsync(2999);
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(1);
+            await vi.advanceTimersByTimeAsync(1);
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(2);
+            await vi.advanceTimersByTimeAsync(7000);
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(3);
+            await vi.advanceTimersByTimeAsync(20000);
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(4);
+            await vi.advanceTimersByTimeAsync(60000);
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(4);
+        });
+
+        it("never polls a hidden card and prefers the new card to the old field", async () => {
+            vi.useFakeTimers();
+            api.fetchArtifactPicture.mockResolvedValueOnce(made(null));
+            mountCard(2);
+            show(true);
+            await vi.advanceTimersByTimeAsync(2000);
+            show(false);
+            await vi.advanceTimersByTimeAsync(60000);
+            expect(api.fetchArtifactPicture).toHaveBeenCalledTimes(1);
+            const privateCard = "data:image/webp;base64,AA==";
+            api.fetchArtifactPicture.mockResolvedValueOnce({ ...made(), pictures: { card: privateCard, clip: null } });
+            show(true);
+            await vi.advanceTimersByTimeAsync(0);
+            expect(image()?.getAttribute("src")).toBe(privateCard);
+            expect(image()?.getAttribute("width")).toBe("740");
+            expect(image()?.getAttribute("height")).toBe("444");
         });
     });
 });

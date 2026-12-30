@@ -206,7 +206,8 @@ export class ArtifactController extends BaseHttpController {
                         );
                     },
                     true,
-                    true
+                    true,
+                    action === "picture" ? pictureRateLimiter : artifactRateLimiter
                 );
             });
         }
@@ -415,7 +416,7 @@ export class ArtifactController extends BaseHttpController {
                         return artifactsService.readPicture(id, number.data, viewer(body.data.chat));
                     },
                     false,
-                    false,
+                    true,
                     pictureRateLimiter
                 );
             }

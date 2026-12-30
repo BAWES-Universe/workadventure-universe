@@ -130,6 +130,26 @@ export function artifactLinkHelp(sendAgain: boolean): string {
  * The artifact tools. With `findWith` set to find_files (#1508), list_artifacts is left out: find_files finds artifacts
  * along with files, a page at a time, from every chat the person may reach them from.
  */
+const previewParameters = {
+    line: {
+        type: 'string',
+        description: 'One truthful public sentence about what this is, in its own language. Aim for 50 visible characters, at most 80. Update only when inaccurate. Never include change notes.',
+    },
+    play: {
+        type: 'array',
+        description: 'For a game, show its best moment in ten seconds. Up to ten timed steps, t and optional hold in ms, with either a tap [x,y] in the 640 by 384 window or a key (arrow, Enter, Space, letter or digit).',
+        maxItems: 10,
+        items: { type: 'object', properties: { t: { type: 'integer' }, tap: { type: 'array', items: { type: 'number' } }, key: { type: 'string' }, hold: { type: 'integer' } }, required: ['t'] },
+    },
+};
+
+function previewArguments(args: Record<string, unknown>) {
+    return {
+        ...(typeof args.line === 'string' && args.line.trim() ? { line: args.line.trim() } : {}),
+        ...(Array.isArray(args.play) ? { play: args.play.slice(0, 10) } : {}),
+    };
+}
+
 export function artifactToolDefinitions(
     options: { findWith?: string; /** make_file is offered too: a file is asked for with it, never with make_artifact. */ fileWith?: boolean } = {}
 ): Array<{ type: 'function'; function: { name: string; description: string; parameters: object } }> {
@@ -164,6 +184,7 @@ export function artifactToolDefinitions(
                             description: '"app" for something interactive, "page" for a page that only shows, "markdown" for a Doc shown in the chat window (not a file to download), "svg" for a drawing.',
                         },
                         content: { type: 'string', description: 'The whole file: HTML for an app or a page, Markdown, or SVG. In Markdown, write each paragraph on one line and never wrap lines by hand at a width: start a new line only where a line really ends (one item per line, a list of fields).' },
+                        ...previewParameters,
                         summary: { type: 'string', description: 'One short line about this first version.' },
                         media: MEDIA_PARAM,
                     },
@@ -202,6 +223,7 @@ export function artifactToolDefinitions(
                             },
                         },
                         content: { type: 'string', description: 'The whole new file, instead of edits. In Markdown, write each paragraph on one line and never wrap lines by hand at a width: start a new line only where a line really ends (one item per line, a list of fields).' },
+                        ...previewParameters,
                         summary: { type: 'string', description: 'One short line about what changed, shown in the version list.' },
                         title: { type: 'string', description: 'A new name, only if it should change.' },
                         baseVersion: { type: 'number', description: 'The version you read before editing, if you read one.' },
@@ -632,6 +654,7 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                         kind,
                         content: useSavedNames(argString(args.content), media.renames, pointed),
                         summary: argString(args.summary) || null,
+                        ...previewArguments(args),
                     },
                     context.saveTimeoutMs,
                     media.uploads
@@ -659,6 +682,7 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                     ...(edits ? { edits: edits.map((edit) => ({ ...edit, new: useSavedNames(edit.new, media.renames, pointed) })) } : {}),
                     ...(!edits && hasContent ? { content: useSavedNames(args.content as string, media.renames, pointed) } : {}),
                     summary: argString(args.summary) || null,
+                    ...previewArguments(args),
                     title: argString(args.title) || null,
                     baseVersion: argVersion(args.baseVersion),
                     ...(dropMedia ? { dropMedia } : {}),

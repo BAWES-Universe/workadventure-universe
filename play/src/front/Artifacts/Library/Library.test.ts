@@ -18,7 +18,7 @@ vi.mock("../../../i18n/i18n-svelte", async () => {
     return { locale: writable("en-US"), default: readable(text) };
 });
 vi.mock("../../Connection/LocalUserStore", () => ({
-    localUserStore: { isLogged: () => true, getLocalUser: () => ({ uuid: "sara" }) },
+    localUserStore: { getAuthToken: () => "session", isLogged: () => true, getLocalUser: () => ({ uuid: "sara" }) },
 }));
 vi.mock("../../Components/EmbedScreens/OpenHereRow.svelte", async () => await import("../testStub.svelte"));
 vi.mock("../artifactBadge", () => ({ artifactBadge: () => ({ label: "DOC", color: "#000" }) }));

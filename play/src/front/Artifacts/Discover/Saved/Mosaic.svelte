@@ -12,7 +12,7 @@
         <span class="tile">
             <Cover
                 compact
-                title={entry.title}
+                item={entry}
                 format={entry.kind === "brick_template" ? entry.kind : entry.artifactKind ?? "page"}
             />
         </span>

@@ -1,3 +1,4 @@
+import type { CardPictures } from "../../common/ArtifactPictures";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { ADMIN_URL } from "../Enum/EnvironmentVariable";
@@ -77,6 +78,8 @@ export interface OpenedArtifact {
 
 /** One artifact made in a chat, as its Artifacts group and list show it (game #1474). */
 export interface ChatArtifact {
+    pictures?: CardPictures;
+    line?: string | null;
     id: string;
     title: string;
     kind: string;
@@ -269,6 +272,8 @@ export function fetchArtifactCode(
 
 /** What a chat card asks of one version: when it was made, and the picture Orbit took of it, if it has one. */
 export interface ArtifactVersionPicture {
+    pictures?: CardPictures;
+    line?: string | null;
     createdAt: string;
     picture: string | null;
 }

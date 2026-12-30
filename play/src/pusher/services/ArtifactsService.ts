@@ -1,6 +1,7 @@
 import type { AxiosRequestConfig } from "axios";
 import axios, { isAxiosError } from "axios";
 import { z } from "zod";
+import { cardPreview } from "../../common/ArtifactPictures";
 import { ADMIN_API_TOKEN, ADMIN_API_URL } from "../enums/EnvironmentVariable";
 
 /**
@@ -190,7 +191,7 @@ export interface ArtifactSharing {
 }
 
 /** A row of a chat's list (game #1474): also when it last changed and whether it is the asking person's own. */
-const ChatArtifactView = ArtifactView.extend({ yours: z.boolean(), updatedAt: z.string() });
+const ChatArtifactView = ArtifactView.extend({ ...cardPreview, yours: z.boolean(), updatedAt: z.string() });
 const ChatArtifactPage = z.object({
     artifacts: z.array(ChatArtifactView),
     total: z.number().int().min(0),
@@ -209,7 +210,7 @@ export type OwnedArtifactPage = z.infer<typeof OwnedArtifactPage>;
 
 const VersionList = z.object({ versions: z.array(VersionView) });
 const VersionCode = z.object({ version: VersionView, content: z.string() });
-const VersionPicture = z.object({ createdAt: z.string(), picture: z.string().nullable() });
+const VersionPicture = z.object({ ...cardPreview, createdAt: z.string(), picture: z.string().nullable() });
 export type ArtifactVersionPicture = z.infer<typeof VersionPicture>;
 export type ArtifactVersionCode = z.infer<typeof VersionCode>;
 
