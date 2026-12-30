@@ -31,7 +31,8 @@ export function startLiveBroadcast(reach: BroadcastReach): boolean {
         reachLabel: reachName(reach, get(broadcastReachInfoStore)),
         startedAt: Date.now(),
     });
-    const playUri = window.location.href;
+    // The room's own address: what follows it can be long enough for Orbit to refuse the report.
+    const playUri = `${window.location.origin}${window.location.pathname}`;
     stopAwaitingLive?.();
     stopAwaitingLive = onceListedAsLive(space, () => tellFriends(playUri));
     return true;

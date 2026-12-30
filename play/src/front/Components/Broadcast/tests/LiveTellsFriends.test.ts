@@ -43,6 +43,7 @@ describe("going live", () => {
     });
 
     it("tells Orbit which room, once the server lists this player as live", async () => {
+        window.history.replaceState(null, "", `/@/universe/world/room?from=${"x".repeat(3000)}#entry`);
         expect(startLiveBroadcast("ROOM")).toBe(true);
         joined("someone-else");
         await vi.dynamicImportSettled();
@@ -50,7 +51,10 @@ describe("going live", () => {
 
         joined("me");
         joined("me");
-        await vi.waitFor(() => expect(reportPushLive).toHaveBeenCalledWith(window.location.href));
+        // The room alone: Orbit refuses a link over 2,000 characters.
+        await vi.waitFor(() =>
+            expect(reportPushLive).toHaveBeenCalledWith(`${window.location.origin}/@/universe/world/room`)
+        );
         expect(reportPushLive).toHaveBeenCalledTimes(1);
     });
 
