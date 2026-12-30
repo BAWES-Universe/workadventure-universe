@@ -34,14 +34,16 @@ const CLOCK_SLACK_MS = 60_000;
 
 type Busy = Pick<ChatMessage, "date"> & { steps: BotSteps | undefined; ask: BotAsk | undefined };
 
-/** The steps lines and cards of the bot's latest messages in the chat, as they change. */
+/**
+ * The steps lines and cards of the bot's messages in the chat, as they change. Every message is watched, however many
+ * came after it: any message holds both stores, mostly empty, so counting the latest few would let plain lines push out
+ * a card still waiting or a job still running.
+ */
 function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[]> {
     return derived(
         [messages],
         ([$messages], set: (value: Busy[]) => void) => {
-            const mine = $messages
-                .filter((message) => !message.isMyMessage && (message.steps || message.ask))
-                .slice(-10);
+            const mine = $messages.filter((message) => !message.isMyMessage && (message.steps || message.ask));
             if (mine.length === 0) {
                 set([]);
                 return;
@@ -53,7 +55,7 @@ function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[
                         ([steps, ask]): Busy => ({ date: message.date, steps, ask })
                     )
                 ),
-                (all) => all
+                (all) => all.filter((busy) => busy.steps || busy.ask)
             ).subscribe(set);
         },
         [] as Busy[]
@@ -84,7 +86,10 @@ export function carryCall(deps: CallChatDeps): () => void {
 
     let held = false;
     let over = false;
+    // Stopped: the store may already hold the next call, which nothing of this one may end or write for
+    let disposed = false;
     const unavailable = (): void => {
+        if (disposed) return;
         over = true;
         store.send({ type: "end", by: "unavailable" });
     };
@@ -106,7 +111,7 @@ export function carryCall(deps: CallChatDeps): () => void {
         sent.add(draft.turnId);
         sending = sending
             .then(async () => {
-                if (over) return;
+                if (over || disposed) return;
                 // False: someone else is in the chat now, so the words were not sent. No chat to send to is the same
                 if (!room?.sendSpoken || (await room.sendSpoken(draft.text, draft.turnId)) === false) unavailable();
             })
@@ -216,6 +221,7 @@ export function carryCall(deps: CallChatDeps): () => void {
     });
 
     return () => {
+        disposed = true;
         drafts.unsubscribe();
         statuses.unsubscribe();
         clearTimeout(gone);
