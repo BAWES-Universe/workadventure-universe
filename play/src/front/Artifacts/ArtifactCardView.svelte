@@ -167,7 +167,7 @@
             <span class="name" dir="auto">{shownCard.title}</span>
             <span class="sub">
                 <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="15" /></span>
-                <span>{sub}</span>
+                <span class="line">{sub}</span>
             </span>
         </span>
         <span class="cta">{$LL.chat.artifacts.cardOpen()}</span>
@@ -271,6 +271,11 @@
         flex: none;
         display: grid;
         place-items: center;
+    }
+    /* A long name with no spaces breaks rather than running under Open. */
+    .line {
+        min-width: 0;
+        overflow-wrap: anywhere;
     }
     .cta {
         flex: none;
