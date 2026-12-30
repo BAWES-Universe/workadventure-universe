@@ -228,13 +228,23 @@ function listed(names: string[]): string {
  * The fixed line about the files of a reply, or null when nothing needs saying.
  * `names` are the plain names of the files that were to go, `arrived` how many of them Matrix took.
  */
-export function filesNotice(input: { names: string[]; arrived: Set<number> | number[]; claimedWithNone: boolean }): string | null {
+export function filesNotice(input: { names: string[]; arrived: Set<number> | number[]; unconfirmed?: Set<number> | number[]; claimedWithNone: boolean }): string | null {
     const { names, claimedWithNone } = input;
     const arrived = new Set(input.arrived);
+    const unconfirmed = new Set(input.unconfirmed);
     if (names.length === 0) return claimedWithNone ? 'No file went with that message. Ask me and I will try to send it.' : null;
-    const missing = names.filter((_, index) => !arrived.has(index));
-    if (missing.length === 0) return null;
+    const missing = names.filter((_, index) => !arrived.has(index) && !unconfirmed.has(index));
+    const unsure = names.filter((_, index) => !arrived.has(index) && unconfirmed.has(index));
     const total = names.length;
+    // A file Matrix may have taken without saying so is never called missing: the person may be looking at it
+    if (unsure.length > 0) {
+        const doubt = `I could not confirm that ${listed(unsure)} reached this chat.`;
+        if (unsure.length === total) return `${doubt} If ${total === 1 ? 'it is' : 'they are'} not here, ask me and I will try to send ${total === 1 ? 'it' : 'them'} again.`;
+        const went = arrived.size > 0 ? `${arrived.size} of ${total} files reached this chat. ` : '';
+        const gone = missing.length > 0 ? `Missing: ${listed(missing)}. ` : '';
+        return `${went}${gone}${doubt} Ask me and I will try to send whatever is not here.`;
+    }
+    if (missing.length === 0) return null;
     if (arrived.size === 0) {
         return total === 1
             ? `That file did not reach this chat: ${listed(missing)}. Ask me and I will try to send it again.`

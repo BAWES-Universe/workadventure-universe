@@ -291,6 +291,18 @@ describe('filesNotice: the fixed line about files that did not arrive', () => {
         expect(filesNotice({ names: ['a.pdf'], arrived: [], claimedWithNone: false })).toBe('That file did not reach this chat: "a.pdf". Ask me and I will try to send it again.');
     });
 
+    it('does not call a file missing when it is only not confirmed', () => {
+        expect(filesNotice({ names: ['a.pdf'], arrived: [], unconfirmed: [0], claimedWithNone: false })).toBe(
+            'I could not confirm that "a.pdf" reached this chat. If it is not here, ask me and I will try to send it again.'
+        );
+        expect(filesNotice({ names: ['a.pdf', 'b.pdf'], arrived: [], unconfirmed: [0, 1], claimedWithNone: false })).toBe(
+            'I could not confirm that "a.pdf", "b.pdf" reached this chat. If they are not here, ask me and I will try to send them again.'
+        );
+        expect(filesNotice({ names, arrived: [0], unconfirmed: [1], claimedWithNone: false })).toBe(
+            '1 of 3 files reached this chat. Missing: "c.pdf". I could not confirm that "b.pdf" reached this chat. Ask me and I will try to send whatever is not here.'
+        );
+    });
+
     it('spells out only the first names of a long list', () => {
         const many = Array.from({ length: 8 }, (_, i) => `f${i}.pdf`);
         expect(filesNotice({ names: many, arrived: [], claimedWithNone: false })).toContain('"f0.pdf", "f1.pdf", "f2.pdf", "f3.pdf", "f4.pdf" and 3 more');

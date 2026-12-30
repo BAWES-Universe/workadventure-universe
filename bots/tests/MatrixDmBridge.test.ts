@@ -559,7 +559,7 @@ describe('MatrixDmBridge', () => {
                 vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
                 vi.spyOn(ourFetch, 'read').mockResolvedValue({ data: Buffer.from('%PDF-1.4 made up'), contentType: 'application/pdf' } as never);
                 (client.sendMessage as any).mockImplementation(async (_user: string, _room: string, content: any) => {
-                    if (content.filename === 'bravo.pdf') throw new Error('Matrix said no');
+                    if (content.filename === 'bravo.pdf') throw Object.assign(new Error('Matrix said no'), { response: { status: 403 } });
                     return '$evt';
                 });
                 await bridge.onEvent(invite());
@@ -572,6 +572,58 @@ describe('MatrixDmBridge', () => {
             // Each file's message was tried once: no second try that could leave a duplicate card
             expect(files.map((content: any) => content.filename)).toEqual(['alpha.pdf', 'bravo.pdf', 'charlie.pdf']);
             expect(said).toEqual([WORDS, '2 of 3 files reached this chat. Missing: "bravo.pdf". Ask me and I will try to send just that one again.']);
+        });
+
+        // Matrix may take a file's message and lose the answer on the way back: only an event id says it arrived, and only its absence after a second try says "not confirmed" (GPT on bf7ee2cb)
+        const fileSends = (name: string) => (client.sendMessage as any).mock.calls.filter((call: any[]) => call[2]?.filename === name);
+        const unsure = 'I could not confirm that "bravo.pdf" reached this chat. Ask me and I will try to send whatever is not here.';
+        const bravoAnswers = (...answers: (() => unknown)[]) => {
+            let tries = 0;
+            (client.sendMessage as any).mockImplementation(async (_user: string, _room: string, content: any) =>
+                content.filename === 'bravo.pdf' ? answers[Math.min(tries++, answers.length - 1)]() : '$evt'
+            );
+        };
+        const lost = () => {
+            throw new Error('socket hang up');
+        };
+
+        it('tries a file again as the same message when the answer is lost, and counts it once Matrix gives its id', async () => {
+            bravoAnswers(lost, () => '$bravo');
+            const mediaSent = vi.fn();
+            const { said, keepNotice } = await reply(THREE.map(pdf), { mediaSent });
+            expect(fileSends('bravo.pdf')).toHaveLength(2);
+            expect(fileSends('bravo.pdf')[1][3]).toBe(fileSends('bravo.pdf')[0][3]);
+            expect(said).toEqual([WORDS]);
+            expect(keepNotice).not.toHaveBeenCalled();
+            expect(mediaSent.mock.calls.map((call) => call[0].name)).toEqual(THREE);
+        });
+
+        it.each([
+            ['both answers are lost', lost],
+            ['Matrix answers with no event id', () => undefined],
+        ])('says it could not confirm a file, not that it is missing, when %s', async (_case, answer) => {
+            bravoAnswers(answer);
+            const mediaSent = vi.fn();
+            const { said, keepNotice } = await reply(THREE.map(pdf), { mediaSent });
+            expect(fileSends('bravo.pdf')).toHaveLength(2);
+            const line = `2 of 3 files reached this chat. ${unsure}`;
+            expect(said).toEqual([WORDS, line]);
+            expect(keepNotice).toHaveBeenCalledWith(line, '$evt');
+            // One rule for both records: with no id the file is not on the list of files that were sent either
+            expect(mediaSent.mock.calls.map((call) => call[0].name)).toEqual(['alpha.pdf', 'charlie.pdf']);
+        });
+
+        it.each([
+            ['a third person joined while the first try was failing', async () => bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, content: { membership: 'join' } } as any)],
+            ["the Brick's removal began while the first try was failing", async () => void (bridge as any).purgedBots.add(BOT)],
+        ])('does not try a file a second time when %s', async (_case, happens) => {
+            (client.sendMessage as any).mockImplementation(async (_user: string, _room: string, content: any) => {
+                if (content.filename !== 'bravo.pdf') return '$evt';
+                await happens();
+                throw new Error('socket hang up');
+            });
+            await reply(THREE.map(pdf), { usedReviewNotes: true });
+            expect(fileSends('bravo.pdf')).toHaveLength(1);
         });
 
         it('says none arrived when every file failed', async () => {
@@ -786,24 +838,24 @@ describe('MatrixDmBridge', () => {
             const upload = vi.fn(async () => 'https://uploader.test/upload-file/song.mp3');
             const mediaSent = await sendOne(song, upload);
             expect(upload).toHaveBeenCalledWith(Buffer.from('song'), 'audio/mpeg', 'song.mp3');
-            expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.audio', url: 'mxc://matrix.test/abc' }));
+            expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.audio', url: 'mxc://matrix.test/abc' }), expect.any(String));
             expect(mediaSent).toHaveBeenCalledWith({ ...song, originalUrl: song.url, url: 'https://uploader.test/upload-file/song.mp3' });
         });
 
         it('sends a song whose link has no ending under a name that ends as audio (#1803)', async () => {
             await sendOne({ ...song, url: 'https://tools.example.com/files/7f3a?sig=abc' }, vi.fn(async () => null));
             expect(client.uploadMedia).toHaveBeenCalledWith(BOT_USER, Buffer.from('song'), 'audio/mpeg', 'song.mp3');
-            expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.audio', body: 'song.mp3', filename: 'song.mp3' }));
+            expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.audio', body: 'song.mp3', filename: 'song.mp3' }), expect.any(String));
         });
 
         it('names a song with no type and no ending as song.mp3 too', async () => {
             await sendOne({ ...song, url: 'https://tools.example.com/files/7f3a', mimeType: '' }, vi.fn(async () => null));
-            expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.audio', filename: 'song.mp3' }));
+            expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.audio', filename: 'song.mp3' }), expect.any(String));
         });
 
         it("keeps the tool's link when the copy fails, and the file still reaches the person", async () => {
             const mediaSent = await sendOne(song, vi.fn(async () => { throw new Error('uploader down'); }));
-            expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.audio' }));
+            expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ msgtype: 'm.audio' }), expect.any(String));
             expect(mediaSent).toHaveBeenCalledWith(song);
         });
 
