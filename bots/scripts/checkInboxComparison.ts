@@ -2,9 +2,9 @@
  * Offline only. Run from bots with "npx tsx scripts/checkInboxComparison.ts".
  * Fixed invented data through the real decision path. No model, App, sender, credentials or network.
  */
-import { CheckReads } from '../server/BrickCheckReads';
-import { decideCheck, itemReminder } from '../server/BrickCheckDecision';
+import { itemReminder } from '../server/BrickCheckDecision';
 import { dueRunOf, reminderText } from '../server/BrickRunner';
+import { ModelTaskRunner } from '../server/BrickTaskModel';
 import { readFinish } from '../server/BrickTaskRun';
 import type { HandedRecord } from '../server/BrickCheckRecords';
 
@@ -24,6 +24,8 @@ interface Sample {
     records?: HandedRecord[];
     answer?: unknown;
     remind?: boolean;
+    /** The model looks once and finishes: no lookup for a later receipt, so the finish gate has to turn a bill away. */
+    oneRead?: boolean;
 }
 
 const cases: Sample[] = [
@@ -46,29 +48,58 @@ const cases: Sample[] = [
     { name: 'Partial read', answer: { partial: true }, args: { result: 'nothing_new', raised: [] } },
     { name: 'Permission refused', answer: { permission: 'denied' }, args: { result: 'nothing_new', raised: [] } },
     { name: 'Late arrival in the window', args: { raised: [fresh], message: fresh.detail } },
+    { name: 'Late arrival, looked once only', args: { raised: [fresh], message: fresh.detail }, oneRead: true },
     { name: 'Ordinary reminder', kind: 'reminder' },
 ];
 
-export function comparison() {
-    return cases.map(({ name, kind = 'watch', args, records, answer, remind }) => {
+const BILL_STATES = ['bill', 'unpaid', 'due', 'payment_failed', 'failed'];
+
+/** The same path a real check takes: a fake App answers the reads, the model's finish goes through the finish gate (no model, no network). */
+export async function comparison() {
+    const rows = [];
+    for (const { name, kind = 'watch', args, records, answer, remind, oneRead } of cases) {
         const run = dueRunOf({
             kind, runId: 'run-1', itemId: 'item-1', brickId: 'brick-1', userId: 'person-1', timeZone: 'UTC',
             words: 'Check the inbox', attempt: 1, dueAt, itemReminder: remind,
             checkpoint: { ...before, told: records ?? before.told },
         })!;
-        if (kind === 'reminder') return { name, before: reminderText(run), after: reminderText(run) };
+        if (kind === 'reminder') {
+            rows.push({ name, before: reminderText(run), after: reminderText(run) });
+            continue;
+        }
         const finish = { ...notice, ...args };
         const proposed = readFinish(finish, kind);
         if ('error' in proposed) throw new Error(proposed.error);
-        const reads = new CheckReads();
-        reads.add(JSON.stringify(answer ?? { ids: [old.ref, fresh.ref] }));
-        const result = remind ? itemReminder(run) : decideCheck(run, proposed.result, reads, finish, false);
-        return {
+        let verdict = '';
+        const app = {
+            definitions: [], waiting: () => false, has: () => true,
+            // A search for a later receipt finds nothing: its answer is whole and empty
+            call: async (_tool: string, call: Record<string, unknown>, source: (id: string) => void) => {
+                source(old.source);
+                return call.search ? '{"items":[]}' : JSON.stringify(answer ?? { ids: [old.ref, fresh.ref] });
+            },
+        };
+        const model = new ModelTaskRunner({
+            ai: { runBrickTask: async ({ runTool }) => {
+                await runTool('inbox', { list: true });
+                // A bill the finish names gets a lookup for its own reference, like a real check that follows the gate
+                const named = [...(Array.isArray(finish.raised) ? finish.raised : []), ...(Array.isArray(finish.held) ? finish.held : [])];
+                if (!oneRead) for (const one of named) if (BILL_STATES.includes(one.state)) await runTool('inbox', { search: 'receipt ' + one.ref });
+                verdict = await runTool('finish_check', finish);
+                return { ended: 'final' };
+            } },
+            brick: async () => ({ name: 'Brick', instructions: '', providerId: 'test', deleted: false }),
+            apps: { open: async () => app }, readPage: async () => ({}),
+        });
+        const outcome = remind ? null : await model.run(run, async () => true);
+        const result = remind ? itemReminder(run) : outcome?.kind === 'result' ? outcome.result : null;
+        rows.push({
             name,
             before: remind ? 'No item reminders' : finish.result === 'nothing_new' ? 'Nothing new' : finish.message,
-            after: result && 'message' in result ? result.message : result?.kind === 'cannot' ? result.reason : 'Quiet',
-        };
-    });
+            after: verdict.includes('Look again') ? 'Turned away: look again' : result && 'message' in result ? result.message : result?.kind === 'cannot' ? result.reason : 'Quiet',
+        });
+    }
+    return rows;
 }
 
-if (require.main === module) console.table(comparison());
+if (require.main === module) comparison().then((rows) => console.table(rows));

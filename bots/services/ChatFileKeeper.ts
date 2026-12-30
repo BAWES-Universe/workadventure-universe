@@ -10,6 +10,8 @@ import type { AdminApiService, ArtifactCall, BotFileSummary } from '../server/Ad
 import type { MemoryForgetNotice } from '../memory/ForgetNotice';
 import { FileParser } from './FileParser';
 import { keptTextOf, kindOf, piecesOf, storeOf, TEXT_PIECE_CHARS, type ChatUpload, type FileKind, type MadeWith, type SentMedia } from './ChatFiles';
+import { playerIdOf } from '../utils/playerId';
+import { isOwnUpload } from './OurUploads';
 
 /** Waited before the one retry of an add Orbit did not answer. */
 const RETRY_AFTER_MS = 2_000;
@@ -151,16 +153,16 @@ export class ChatFileKeeper {
         };
         if (notice.rows && notice.rows.length > 0) {
             for (const row of notice.rows) {
-                if (once(`row:${row.id}`, FORGET_ROW_KEEP_MS)) bump(`${botId}|${row.userUuid ?? '*'}`);
+                if (once(`row:${row.id}`, FORGET_ROW_KEEP_MS)) bump(`${botId}|${row.userUuid ? playerIdOf(row.userUuid) : '*'}`);
             }
             return;
         }
         if (notice.everyone && once('*', FORGET_REPEAT_WINDOW_MS)) bump(`${botId}|*`);
-        for (const uuid of notice.userUuids) if (once(`uuid:${uuid}`, FORGET_REPEAT_WINDOW_MS)) bump(`${botId}|${uuid}`);
+        for (const uuid of notice.userUuids) if (once(`uuid:${uuid}`, FORGET_REPEAT_WINDOW_MS)) bump(`${botId}|${playerIdOf(uuid)}`);
     }
 
     private epochOf(botId: string, personRef: string | null): string {
-        return `${this.forgets.get(`${botId}|*`) ?? 0}:${personRef ? (this.forgets.get(`${botId}|${personRef}`) ?? 0) : 0}`;
+        return `${this.forgets.get(`${botId}|*`) ?? 0}:${personRef ? (this.forgets.get(`${botId}|${playerIdOf(personRef)}`) ?? 0) : 0}`;
     }
 
     private async keep(admin: AdminApiService, job: FileJob): Promise<string | null> {
@@ -174,7 +176,8 @@ export class ChatFileKeeper {
             await this.keepText(admin, job, added.ref, job.text, wanted);
         } else if (job.readAgain) {
             const readAgain = job.readAgain;
-            const flightKey = `${job.call.botId}|${job.personRef ?? ''}`;
+            // A Forget names a person by their saved id, which is never their email (#505)
+            const flightKey = `${job.call.botId}|${playerIdOf(job.personRef ?? '')}`;
             const attempt = (n: number): void =>
                 this.queueRead(async () => {
                     if (!wanted()) return;
@@ -187,6 +190,7 @@ export class ChatFileKeeper {
                     try {
                         const parsed = await this.parse(job.upload.url, readAgain.mimeType, job.maxTextChars, {
                             owner: flightKey,
+                            botId: job.call.botId,
                             priority: 'background',
                             signal: controller.signal,
                         });
@@ -237,6 +241,13 @@ export class ChatFileKeeper {
 
     private async add(admin: AdminApiService, job: FileJob): Promise<BotFileSummary | null> {
         const { upload } = job;
+        // Whether the stored file is known to be theirs, so Orbit may remove it with the row: one the person sent nearby with the
+        // uploader's receipt, or one this server uploaded for what the Brick sent. (A direct chat file they sent needs no saying)
+        const person = job.call.person.identifier;
+        const uploadProven =
+            job.source === 'bot'
+                ? job.call.chat.kind === 'dm' && !!person && isOwnUpload(upload.url, job.call.botId, person)
+                : job.call.chat.kind === 'nearby' && upload.uploadProven === true;
         const file = {
             source: job.source ?? ('person' as const),
             kind: job.kind,
@@ -244,6 +255,7 @@ export class ChatFileKeeper {
             mimeType: upload.mimeType ?? null,
             sizeBytes: upload.sizeBytes ?? null,
             store: storeOf(upload.url),
+            ...(uploadProven ? { uploadProven } : {}),
             lengthSeconds: upload.lengthSeconds != null ? Math.round(upload.lengthSeconds) : null,
             pages: job.pages ?? null,
             // Orbit takes a line up to 2,000 characters, and keeps its first 300

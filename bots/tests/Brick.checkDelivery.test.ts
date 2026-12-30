@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { forgetTaskSettings, MY_TASKS_TOOL, CHANGE_TASK_TOOL, runTaskTool, taskSettingsFor } from '../ai/BrickTasks';
-import { checkSpeaker } from '../matrix/CheckSpeaker';
+import { brickSpeaker } from '../server/BrickSpeaker';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import { BrickRunner, dueRunOf, type BrickRunnerApi } from '../server/BrickRunner';
@@ -74,7 +74,7 @@ function fixture(guest = false) {
         keepTold: async () => true,
         keepHeldTold: async () => true,
     };
-    const runner = new BrickRunner(api, checkSpeaker(bridge), { warn: vi.fn() }, {
+    const runner = new BrickRunner(api, brickSpeaker(bridge), { warn: vi.fn() }, {
         run: async () => ({ kind: 'result', result: {
             kind: 'tell', needsYou: false, progress: {}, message: text, names: [name],
             records: { raised, held: [], complete: true },
@@ -91,7 +91,7 @@ describe('a check in its actual direct chat', () => {
         await runner.tick();
         await runner.idle();
         expect(client.sendMessage).toHaveBeenCalledWith(bot, room, {
-            msgtype: 'm.text', body: text, 'net.bawes.universe.alone': true, 'universe.check': { v: 1, itemId, runId, items: [{ name }] },
+            msgtype: 'm.text', body: text, 'net.bawes.universe.alone': true, 'universe.check': { v: 1, itemId, runId, items: [{ name }], told: expect.stringMatching(/^[0-9a-f]{16}$/) },
         }, 'brick-run:' + runId);
         expect(api.keepDelivered).toHaveBeenCalledWith(runId, eventId, expect.objectContaining({ raised, result: text }));
         expect(JSON.stringify([vi.mocked(api.keepDelivered).mock.calls, vi.mocked(api.report).mock.calls])).not.toContain(name);

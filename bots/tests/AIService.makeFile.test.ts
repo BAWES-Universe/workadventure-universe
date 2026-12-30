@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AIService } from '../ai/AIService';
 import { MCPConnector } from '../mcp/MCPConnector';
+import { isOwnUpload } from '../services/OurUploads';
 import { openToolGate } from './helpers/openToolGate';
 
 vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
@@ -112,6 +113,9 @@ describe('make_file in AIService', () => {
         ]);
         // A file sent again is marked so it is not listed twice: a new one is not
         expect((memory.pendingMedia as Array<Record<string, unknown>>)[0].again).toBeUndefined();
+        // It is this Brick's own upload for this person, and nobody else's
+        expect(isOwnUpload(LINK, 'bot1', 'uuid-9')).toBe(true);
+        expect(isOwnUpload(LINK, 'bot1', 'uuid-1')).toBe(false);
         expect(result.result).toMatchObject({ success: true, name: 'Notes.md', kind: 'Markdown file (.md)' });
     });
 
@@ -123,7 +127,8 @@ describe('make_file in AIService', () => {
         const both = await run();
         expect(uploadAttachmentWithLink).toHaveBeenCalledTimes(1);
         expect(client.sendFile).toHaveBeenCalledTimes(1);
-        expect(both[1].result).toEqual(both[0].result);
+        // The second ask is a replay of the first, marked so (it is not a new file)
+        expect(both[1].result).toEqual({ ...(both[0].result as object), replayed: true });
         // The same turn asked again
         await run();
         expect(client.sendFile).toHaveBeenCalledTimes(1);

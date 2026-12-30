@@ -10,7 +10,14 @@ import { i18nObject } from "../../../../i18n/i18n-util";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import type { ChatMessage } from "../../Connection/ChatConnection";
 import { guestBrickCard } from "../GuestBrick";
-import { drawnGuestChats, expandGuestChats, guestBrickSender, localMessage } from "../GuestBrickMessages";
+import {
+    drawnGuestChats,
+    expandGuestChats,
+    guestBrickSender,
+    guestLineMessage,
+    guestLineMessages,
+    localMessage,
+} from "../GuestBrickMessages";
 
 const BOT = "@bot_0b7c1d2e-1111-4222-8333-944455556666:chat.test";
 
@@ -188,5 +195,53 @@ describe("the chat a guest brought along, drawn in the Brick's chat (#1997)", ()
         expect(mine.local).toBe(true);
         expect(get(mine.canReact) || get(mine.canReply) || get(mine.canDelete)).toBe(false);
         expect(get(readable(mine.isDeleted))).toBeDefined();
+    });
+});
+
+describe("the Brick's lines in a guest's chat ask no outside site on their own (reply cards F9, as in every Brick direct chat)", () => {
+    beforeAll(() => {
+        loadLocale("en-US");
+    });
+
+    it("marks the Brick's lines, its welcome and its notices as the Brick's, and never the guest's own lines", () => {
+        const brick = guestBrickCard(i18nObject("en-US"), 0);
+        const said = { at: 1000, text: "See ![lamp](https://tracker.example/p.png) and https://tracker.example/page" };
+        expect(guestLineMessage(brick, { ...said, from: "brick" }, 0).brickDirect).toBe(true);
+        expect(guestLineMessage(brick, { ...said, from: "guest" }, 1).brickDirect).toBeUndefined();
+        // a guest's line with a file, and the words of it
+        const withFile = guestLineMessages(
+            brick,
+            {
+                from: "guest",
+                at: 1000,
+                text: "hi",
+                media: [
+                    {
+                        kind: "file",
+                        name: "a.pdf",
+                        type: "application/pdf",
+                        url: "https://x.example/a.pdf",
+                        receipt: "",
+                    },
+                ],
+            },
+            2
+        );
+        expect(withFile.every((message) => message.brickDirect === undefined)).toBe(true);
+        // the lines a signed-in guest brought along, and the welcome that follows them
+        const drawn = expandGuestChats(
+            [
+                carrier([
+                    { from: "guest", text: "hello", at: 1000 },
+                    { from: "brick", text: said.text, at: 2000 },
+                ]),
+            ],
+            i18nObject("en-US"),
+            "Khalid"
+        );
+        const byText = (text: string) => drawn.find((message) => get(message.content).body === text);
+        expect(byText("hello")?.brickDirect).toBeUndefined();
+        expect(byText(said.text)?.brickDirect).toBe(true);
+        expect(drawn[drawn.length - 1].brickDirect).toBe(true);
     });
 });

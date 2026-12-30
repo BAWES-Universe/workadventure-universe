@@ -10,11 +10,14 @@
     import type { LinkKind } from "./LinkKind";
     import { APP_ICONS, youtubeSvg } from "./appIcons";
     import { classifyChatLink, previewedLinkOf } from "./ChatLinkKind";
+    import { cardedAlready, type RoomLink } from "./RoomCard";
     import { isGifSiteImage } from "./LinkKind";
     import type { WebPreview, YoutubePreview } from "./LinkPreviewFetcher";
     import { fetchWebPreview, fetchYoutubePreview, playingChatVideoStore } from "./LinkPreviewFetcher";
     import { isPlainClick, opensHere } from "./EmbeddableLinks";
     import { openChatLinkHere } from "./openChatLinkHere";
+    import { roomLinkOfChat } from "./roomLinkOfChat";
+    import RoomLinkCard from "./RoomLinkCard.svelte";
     import { IconExternalLink, IconPlayerPlayFilled } from "@wa-icons";
 
     /** The message text: its first link gets a preview, unless it was sent without one (<link>). */
@@ -23,6 +26,14 @@
     export let mine = false;
     /** The card is the whole message: the link it shows was the message's only text. */
     export let alone = false;
+    /** A Brick's message in a direct chat: the card asks no outside site for a picture or a title on its own (reply cards, F9). */
+    export let brick = false;
+    /** Who sent the message, for an artifact link's card: it shows no picture for someone who is blocked. */
+    export let senderUuid: string | undefined = undefined;
+    /** The message's own room card (a Brick's reply names its room): a link to that room gets no second card. */
+    export let cardedRoomUrl: string | undefined = undefined;
+    /** The message text above was shown without the link, for the card to stand for it. */
+    export let linkHidden = false;
 
     // Lets a video in a frame autoplay, go fullscreen and keep playing in picture-in-picture.
     const VIDEO_POLICY = "autoplay; encrypted-media; fullscreen; picture-in-picture;";
@@ -32,6 +43,8 @@
         ? getContext(ARTIFACT_CHAT_CONTEXT)
         : undefined;
 
+    /** A link to a room of this Universe: it gets the room's card, and no page is looked up. */
+    let room: RoomLink | undefined;
     let link: LinkKind | undefined;
     /** A pasted share link of an artifact this person may open from here: its card, as a bot's artifact gets. */
     let artifact: ArtifactCard | undefined;
@@ -47,6 +60,7 @@
     function load(url: string | undefined) {
         if (url === loadedFor) return;
         loadedFor = url;
+        room = undefined;
         link = undefined;
         artifact = undefined;
         web = undefined;
@@ -54,6 +68,9 @@
         imageFailed = false;
         pictureOpen = false;
         if (!url) return;
+
+        room = roomLinkOfChat(url);
+        if (room) return;
 
         const artifactId = artifactIdOfLink(url);
         if (artifactId) {
@@ -75,12 +92,22 @@
         link = kind;
 
         if (kind.kind === "youtube") {
+            // YouTube's own answer is an outside request: a Brick's video card shows without its title
+            if (brick) return;
             fetchYoutubePreview(kind.videoId)
                 .then((result) => {
                     if (loadedFor === url) video = result;
                 })
                 .catch((error) => console.error(error));
         } else if (kind.kind === "app" || kind.kind === "web") {
+            // A Brick's link to another site (a web page or an App's page, Google Docs and the like) is not looked up when the message is
+            // read: that request is a signal to the site (a read receipt for a tracking link).
+            if (brick) {
+                // The card is drawn from the address alone, as for any page the game may not show in its window: the site's name, and the
+                // whole card is the link (it opens in a new tab). "Open here" needs the page's own answer, so a Brick's card has none.
+                if (kind.kind === "web") web = { url: kind.url, siteName: siteOf(kind.url) };
+                return;
+            }
             fetchWebPreview(kind.url)
                 .then((result) => {
                     if (loadedFor === url) web = result;
@@ -142,9 +169,13 @@
     });
 </script>
 
-{#if artifact}
+{#if room}
+    {#if !cardedAlready(cardedRoomUrl, room.url)}
+        <RoomLinkCard link={room} {mine} {alone} {linkHidden} />
+    {/if}
+{:else if artifact}
     <div class="link-artifact" class:link-preview-alone={alone} data-testid="artifactLinkPreview">
-        <ArtifactCardView card={artifact} fromLink />
+        <ArtifactCardView card={artifact} fromLink {mine} {senderUuid} />
     </div>
 {:else if link?.kind === "youtube"}
     <div
@@ -170,13 +201,15 @@
                     aria-label={$LL.chat.linkPreview.play({ title: video.title ?? "YouTube" })}
                     data-testid="youtubeLinkPreviewPlay"
                 >
-                    <img
-                        class="w-full h-full object-cover"
-                        src={`https://i.ytimg.com/vi/${link.videoId}/hqdefault.jpg`}
-                        alt=""
-                        loading="lazy"
-                        draggable="false"
-                    />
+                    {#if !brick}
+                        <img
+                            class="w-full h-full object-cover"
+                            src={`https://i.ytimg.com/vi/${link.videoId}/hqdefault.jpg`}
+                            alt=""
+                            loading="lazy"
+                            draggable="false"
+                        />
+                    {/if}
                     <span
                         class="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-14 h-10 rounded-xl bg-[#FF0000] flex items-center justify-center shadow-lg group-hover:scale-110 transition-transform"
                     >
@@ -223,9 +256,9 @@
         data-testid="appLinkPreview"
     >
         <div class="flex items-center gap-2.5 px-2.5 pt-2.5">
-            {#if link.icon ?? APP_ICONS[link.app]}
+            {#if brick ? APP_ICONS[link.app] : link.icon ?? APP_ICONS[link.app]}
                 <img
-                    src={link.icon ?? APP_ICONS[link.app]}
+                    src={brick ? APP_ICONS[link.app] : link.icon ?? APP_ICONS[link.app]}
                     alt=""
                     class="w-7 h-7 rounded flex-none"
                     draggable="false"
@@ -253,7 +286,7 @@
             </a>
         </div>
     </div>
-{:else if link?.kind === "image" && !imageFailed}
+{:else if link?.kind === "image" && !imageFailed && !brick}
     <a
         class="link-preview block"
         class:link-preview-mine={mine}
@@ -294,7 +327,7 @@
             on:click={openWebCard}
             data-testid="webLinkPreviewCard"
         >
-            {#if web.image && !imageFailed}
+            {#if web.image && !imageFailed && !brick}
                 <img
                     class="block w-full aspect-[1.91/1] object-cover bg-white/5"
                     src={web.image}
@@ -329,7 +362,7 @@
             </a>
         </div>
     </div>
-{:else if link?.kind === "web" && web && (web.title || web.description)}
+{:else if link?.kind === "web" && web && (web.title || web.description || brick)}
     <a
         class="link-preview block !no-underline !opacity-100"
         class:link-preview-mine={mine}
@@ -339,7 +372,7 @@
         rel="noopener noreferrer"
         data-testid="webLinkPreview"
     >
-        {#if web.image && !imageFailed}
+        {#if web.image && !imageFailed && !brick}
             <img
                 class="block w-full aspect-[1.91/1] object-cover bg-white/5"
                 src={web.image}
