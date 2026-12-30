@@ -61,7 +61,7 @@
     let observer: IntersectionObserver | undefined;
 
     function watch(node: HTMLElement) {
-        // A browser that cannot say what is on screen asks at once: the picture's place is not held for nothing
+        // A browser that cannot say what is on screen asks at once
         if (typeof IntersectionObserver === "undefined") {
             near = true;
             return;
@@ -100,8 +100,11 @@
     $: current = answer?.id === card.id && answer.version === shownCard.version ? answer : undefined;
     $: updatedAt = current?.date;
     $: picture = pictured && current?.picture !== broken ? current?.picture : undefined;
-    /* The picture's place is held from the start, so the chat doesn't jump when it arrives. */
-    $: hasPicture = pictured && (current === undefined || picture !== undefined);
+    /** The artifact whose picture has loaded here. */
+    let loadedFor: string | undefined;
+    /* A plain card until its picture has loaded, so it never opens a place for one that does not come. From then on the
+       place stays while a newer version's picture is on its way. */
+    $: pictureShown = pictured && loadedFor === shownCard.id && (current === undefined || picture !== undefined);
     $: sub = line(
         kindName,
         fromLink && linkMaker ? { maker: linkMaker, owner: shownCard.owner, yours: shownCard.yours } : undefined,
@@ -141,14 +144,15 @@
 </script>
 
 <div class="artifact-card" class:open={isOpen} class:mine use:watch>
-    {#if hasPicture}
-        <div class="picture">
+    {#if picture || pictureShown}
+        <div class="picture" hidden={!pictureShown}>
             {#if picture}
                 <img
                     src={picture}
                     alt=""
                     draggable="false"
                     data-testid="artifactCardPicture"
+                    on:load={() => (loadedFor = shownCard.id)}
                     on:error={() => (broken = picture)}
                 />
             {/if}
@@ -166,7 +170,7 @@
         <span class="text">
             <span class="name" dir="auto">{shownCard.title}</span>
             <span class="sub">
-                <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="15" /></span>
+                <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="1em" /></span>
                 <span class="line">{sub}</span>
             </span>
         </span>
@@ -207,6 +211,9 @@
         aspect-ratio: 370 / 221;
         overflow: hidden;
         background: linear-gradient(150deg, #2f2845, #1d1a2a);
+    }
+    .picture[hidden] {
+        display: none;
     }
     .picture img {
         display: block;
@@ -269,6 +276,7 @@
     }
     .kind {
         flex: none;
+        font-size: 15px;
         display: grid;
         place-items: center;
     }
@@ -290,7 +298,13 @@
         font-weight: 700;
         white-space: nowrap;
     }
-    /* A computer's chat leaves the card less room: tighter, so the line under the title stays on one line. */
+    @media (pointer: fine) {
+        .cta {
+            height: 32px;
+            padding: 0 14px;
+        }
+    }
+    /* A narrow chat leaves the card less room: tighter, so the line under the title stays on one line. */
     @container (max-width: 279px) {
         .foot {
             gap: 8px;
@@ -305,6 +319,19 @@
         }
         .cta {
             padding: 0 11px;
+        }
+    }
+    /* On a computer the chat's own text is 14px: the title is no larger than that at any width, and the rest is smaller. */
+    @media (pointer: fine) {
+        .name {
+            font-size: 14px;
+        }
+        .sub,
+        .cta {
+            font-size: 12px;
+        }
+        .kind {
+            font-size: 13px;
         }
     }
 </style>
