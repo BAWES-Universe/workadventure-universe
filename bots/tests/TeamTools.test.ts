@@ -121,6 +121,49 @@ describe('asking to change a shared Brick', () => {
         expect(used).not.toHaveProperty('instructions');
     });
 
+    it('adds the one said, though someone already in it has the very name', async () => {
+        const inIt = [...team, member('Lina')];
+        const friend = [person('Lina Ahmed')];
+        for (const part of ['runs', 'uses'] as const) {
+            const { shown } = await propose('holder', { add: [{ name: 'Lina', part, which: 'friend' }] }, inIt, friend);
+            expect(shown?.add).toEqual([{ uuid: 'u-lina-ahmed', name: 'Lina Ahmed', part, as: 'friend' }]);
+            expect(shown?.parts).toBeUndefined();
+        }
+        // Nothing said about which: it is the one already in it
+        expect((await propose('holder', { add: [{ name: 'Lina', part: 'runs' }] }, inIt, friend)).shown?.parts).toEqual([{ uuid: 'u-lina', name: 'Lina', part: 'runs' }]);
+        // Said, and nobody new fits it: still the one in it
+        expect((await propose('holder', { add: [{ name: 'Lina', part: 'runs', which: 'friend' }] }, inIt, [])).shown?.parts).toEqual([{ uuid: 'u-lina', name: 'Lina', part: 'runs' }]);
+    });
+
+    it('asks for the full name when a universe name fits two', async () => {
+        const two = [
+            { universeId: 'uni', name: 'Sunset Studio' },
+            { universeId: 'city', name: 'Sunset City' },
+        ];
+        const ask = async (args: Record<string, unknown>) => {
+            const propose_ = vi.fn(async () => ({ waiting: true }));
+            const admin = orbit('holder', team);
+            const readTeam = admin.readTeam;
+            admin.readTeam = vi.fn(async (...call: Parameters<typeof readTeam>) => {
+                const answer = await readTeam(...call);
+                return {
+                    ...answer,
+                    ...(answer.brick ? { brick: { ...answer.brick, teams: two } } : {}),
+                    ...(answer.found ? { found: { ...answer.found, universes: two } } : {}),
+                };
+            }) as typeof readTeam;
+            const answer = await runTeamTool(TEAM_CHANGE_ASK_TOOL, args, { admin, botId: SOCIAL, userId: 'u-adam', propose: propose_ });
+            return { answer, proposed: propose_.mock.calls.length };
+        };
+        for (const args of [{ add_everyone_in: 'Sunset' }, { stop_everyone_in: 'Sunset' }]) {
+            const unsure = await ask(args);
+            expect(unsure.proposed).toBe(0);
+            expect(unsure.answer.error).toContain('Sunset Studio, Sunset City');
+        }
+        expect((await ask({ stop_everyone_in: 'Sunset City' })).proposed).toBe(1);
+        expect((await ask({ add_everyone_in: 'Studio' })).proposed).toBe(1);
+    });
+
     it('asks which one when a full name and a first name both fit', async () => {
         const two = [person('Lina', { friend: false, universe: 'Sunset Studio' }), person('Lina Ahmed')];
         const unsure = await propose('holder', { add: [{ name: 'Lina', part: 'uses' }] }, team, two);

@@ -10,6 +10,8 @@
     /** The yes takes something away: it is drawn red. */
     export let danger = false;
     export let busy = false;
+    /** The yes cannot be given yet (something is still to be picked); the no stays. */
+    export let yesDisabled = false;
     export let testId = "brickConfirm";
     export let onYes: () => void;
     export let onNo: () => void;
@@ -26,7 +28,7 @@
             type="button"
             class="bkc-btn yes"
             class:danger
-            disabled={busy}
+            disabled={busy || yesDisabled}
             data-testid="{testId}Yes"
             on:click={onYes}>{yes}</button
         >
