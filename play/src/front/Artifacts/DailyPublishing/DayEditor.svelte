@@ -8,7 +8,6 @@
     export let day: Day;
     export let pins: Pin[];
     export let words: Words;
-    export let userId: string | undefined = undefined;
     export let account: string | undefined = undefined;
     export let onNote: (date: string, note: string) => void;
     export let onPins: (pins: Pin[]) => void;
@@ -30,11 +29,11 @@
 
     // A delayed answer must never put yesterday's writing on a different day or another person's screen.
     let date = day.date;
-    let owner = userId;
-    $: if (date !== day.date || owner !== userId) {
+    let owner = account;
+    $: if (date !== day.date || owner !== account) {
         generation++;
         date = day.date;
-        owner = userId;
+        owner = account;
         note = day.note ?? "";
         noteState = "idle";
         pinState = "idle";

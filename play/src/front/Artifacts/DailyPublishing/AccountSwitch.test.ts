@@ -86,4 +86,26 @@ describe("Another tab signs in as someone else", () => {
         expect(document.querySelector("textarea")).toBeNull();
         expect(document.body.textContent).toContain(words.failed);
     });
+
+    it("never hands one account's unsaved note to another, when the server names neither", async () => {
+        // /me may leave userId out: the notes are then told apart by the sign-in alone
+        request.mockImplementation(() => answer({ ...personal(stored.token + "'s note"), userId: undefined }));
+        const openDay = async () => {
+            await later();
+            await tick();
+            document.querySelector<HTMLButtonElement>(".history button")?.click();
+            await tick();
+            return document.querySelector("textarea") as HTMLTextAreaElement;
+        };
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        const field = await openDay();
+        field.value = "Sara's unsaved words";
+        field.dispatchEvent(new Event("input"));
+        await tick();
+        stored.token = "noor";
+        shell.$set({ visible: false });
+        await tick();
+        shell.$set({ visible: true });
+        expect((await openDay()).value).toBe("noor's note");
+    });
 });
