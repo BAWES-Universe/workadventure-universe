@@ -14,6 +14,11 @@ const game = vi.hoisted(() => ({
     openBrickChat: vi.fn<(brickId: string) => Promise<void>>(),
     openOrbitPage: vi.fn<(path: string) => void>(),
     openUsagePage: vi.fn<() => void>(),
+    identityListeners: new Set<() => void>(),
+    onIdentityChange(listener: () => void): () => void {
+        game.identityListeners.add(listener);
+        return () => game.identityListeners.delete(listener);
+    },
 }));
 // The tests run Svelte's server build, where onMount does nothing; the screens read on mount.
 // eslint-disable-next-line svelte/no-svelte-internal
@@ -495,6 +500,33 @@ describe("the owner's website screens (item 73)", () => {
         expect(rows()).toBe(2);
         expect(byId("visitorsMoreFailed")).toBeNull();
         expect(byId("visitorsMore")).toBeNull();
+    });
+
+    it("drops the previous account's chats on an account change, also an answer still on its way", async () => {
+        game.getBrickWebsite.mockResolvedValue(view());
+        game.getBrickWebsiteChats.mockResolvedValue({ ...oneChat, next: "after-v1" });
+        game.getBrickWebsiteChat.mockResolvedValue(askingChat);
+        page = new BrickVisitorsPage({ target, props: { botId: "b1", name: "Lumen", onBack: () => undefined } });
+        await settle();
+        const older = later<unknown>();
+        game.getBrickWebsiteChats.mockReturnValueOnce(older.promise);
+        byId("visitorsMore")?.click();
+        const read = later<typeof askingChat>();
+        game.getBrickWebsiteChat.mockReturnValueOnce(read.promise);
+        byId("visitorRow")?.click();
+        await settle();
+
+        game.getBrickWebsiteChats.mockResolvedValue({ chats: [], next: null });
+        game.identityListeners.forEach((listener) => listener());
+        read.answer(askingChat);
+        older.answer(oneChat);
+        await settle();
+        expect(byId("brickVisitorChat")).toBeNull();
+        expect(target.querySelectorAll('[data-testid="visitorRow"]')).toHaveLength(0);
+
+        page.$destroy();
+        page = undefined;
+        expect(game.identityListeners.size).toBe(0);
     });
 
     it("reads a chat again when it was read while 'carry on' went through, and keeps a failure to its own look", async () => {

@@ -38,16 +38,35 @@
     // Older chats that did not load: the rows and where they stopped are kept for another try
     let moreFailed = false;
     let now = Date.now();
+    // Counts the accounts and Orbits this page has shown: an answer that started under an earlier one is dropped
+    let identity = 0;
+
+    /** What is on screen was the previous account's: it goes, with whatever was on its way. */
+    function forget() {
+        identity += 1;
+        look += 1;
+        rows = [];
+        next = null;
+        openId = undefined;
+        chat = undefined;
+        chatProblem = "";
+        busy = false;
+        readingMore = false;
+        moreFailed = false;
+    }
 
     async function load() {
+        const whose = identity;
         state = "loading";
         try {
             const read = chatRows(await botApiService.getBrickWebsiteChats(botId));
+            if (whose !== identity) return;
             rows = read.chats;
             next = read.next;
             now = Date.now();
             state = "ready";
         } catch (error) {
+            if (whose !== identity) return;
             console.warn("Could not read the visitors' chats", error);
             state = "failed";
         }
@@ -57,18 +76,23 @@
         if (!next || readingMore) return;
         readingMore = true;
         moreFailed = false;
+        const whose = identity;
         botApiService
             .getBrickWebsiteChats(botId, next)
             .then((answer) => {
+                if (whose !== identity) return;
                 const read = chatRows(answer);
                 rows = [...rows, ...read.chats.filter((row) => !rows.some((known) => known.id === row.id))];
                 next = read.next;
             })
             .catch((error: unknown) => {
+                if (whose !== identity) return;
                 console.warn("Could not read older visitors' chats", error);
                 moreFailed = true;
             })
-            .finally(() => (readingMore = false));
+            .finally(() => {
+                if (whose === identity) readingMore = false;
+            });
     }
 
     /** How many "carry on" have gone through: a chat read that crossed one is out of date. */
@@ -107,9 +131,11 @@
         busy = true;
         chatProblem = "";
         const view = look;
+        const whose = identity;
         botApiService
             .carryOnBrickWebsiteChat(botId, id)
             .then(() => {
+                if (whose !== identity) return;
                 carried += 1;
                 if (chat?.id === id) chat = { ...chat, asking: false };
                 rows = rows.map((row) => (row.id === id ? { ...row, asking: false } : row));
@@ -121,7 +147,9 @@
                 // Said only where it was asked: another chat may be open by now
                 if (view === look) chatProblem = $LL.chat.brick.website.saveFailed();
             })
-            .finally(() => (busy = false));
+            .finally(() => {
+                if (whose === identity) busy = false;
+            });
     }
 
     function openOwnChat() {
@@ -130,6 +158,11 @@
 
     onMount(() => {
         load().catch((error) => console.error(error));
+        // The account or Orbit can change in place: what is theirs now is read, and the listener goes with the page
+        return botApiService.onIdentityChange(() => {
+            forget();
+            load().catch((error) => console.error(error));
+        });
     });
 </script>
 
