@@ -29,6 +29,7 @@ describe("Connect from a Brick's card in a chat (#2001)", () => {
             connectListedApp: vi.fn().mockResolvedValue("c1"),
             signIn: signIn as unknown as ChatConnectSteps["signIn"],
             connectReadyMade: vi.fn().mockResolvedValue({ status: "connected", appId: "rm1" }),
+            connectWithKey: vi.fn().mockResolvedValue({ status: "connected", appId: "k1" }),
             isConnected: vi.fn().mockResolvedValue(false),
             letBrickUse: vi.fn().mockResolvedValue(undefined),
             carryOn: vi.fn().mockResolvedValue(undefined),
@@ -59,6 +60,17 @@ describe("Connect from a Brick's card in a chat (#2001)", () => {
         signIn.mockResolvedValue("blocked");
         expect(await connectFromCard(offer(), "b1", steps)).toBe("blocked");
         expect(steps.connectListedApp).not.toHaveBeenCalled();
+    });
+
+    it("asks for their own key on a sheet, with no sign-in window, and leaves the card when the sheet is closed", async () => {
+        expect(await connectFromCard(offer({ needsKey: true }), "b1", steps)).toBe("connected");
+        expect(steps.connectWithKey).toHaveBeenCalledWith({ key: "notion", name: "Notion" });
+        expect(signIn).not.toHaveBeenCalled();
+        expect(steps.connectListedApp).not.toHaveBeenCalled();
+        expect(steps.letBrickUse).toHaveBeenCalledWith("k1", "b1");
+        vi.mocked(steps.connectWithKey).mockResolvedValue({ status: "stopped" });
+        expect(await connectFromCard(offer({ needsKey: true }), "b1", steps)).toBe("stopped");
+        expect(steps.letBrickUse).toHaveBeenCalledTimes(1);
     });
 
     it("connects a ready-made App through its own sign-in, and never through the listed one", async () => {

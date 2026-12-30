@@ -2299,6 +2299,7 @@ export class GameScene extends DirtyScene {
                 this.initExtensionModule();
 
                 this.tryOpenMapEditorWithToolEditorParameter();
+                this.tryAskBrickWithConnectHelpParameter();
 
                 this.subscribeToStores();
 
@@ -3820,6 +3821,16 @@ export class GameScene extends DirtyScene {
             }
         });
         this.MapPlayersByKey.clear();
+    }
+
+    /** "Start with {Brick}" in Orbit (an App that wants Universe registered first) opens the game with #connectHelp. */
+    private tryAskBrickWithConnectHelpParameter(): void {
+        const token = urlManager.getHashParameter("connectHelp");
+        if (!token) return;
+        urlManager.clearHashParameter();
+        import("../../Chat/Bricks/ConnectHelp")
+            .then(({ startConnectHelp }) => startConnectHelp(token))
+            .catch((error) => console.error(error));
     }
 
     private tryOpenMapEditorWithToolEditorParameter(): void {

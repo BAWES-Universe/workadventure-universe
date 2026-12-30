@@ -1,6 +1,6 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import { IconX } from "@wa-icons";
+    import { IconChevronLeft, IconX } from "@wa-icons";
 
     /**
      * A sheet for a choice about an app (Lend, Add a manager): it rises from the bottom on a phone and sits in the middle on
@@ -14,6 +14,11 @@
     export let testId = "app-sheet";
     /** A close mark in the corner, for a sheet with a form: its own label for screen readers */
     export let closeLabel: string | undefined = undefined;
+    /** A back mark before the title, for a sheet with more than one step: shown when there is somewhere to go back to */
+    export let onBack: (() => void) | undefined = undefined;
+    export let backLabel = "";
+    export let backTestId = "appSheetBack";
+    export let backDisabled = false;
     /** The buttons stay in view at the foot of a sheet that scrolls, on a small phone */
     export let stickyButtons = false;
     /** A sheet whose list fills it (Forward): it takes the room it can, and its list scrolls inside it */
@@ -87,6 +92,16 @@
     >
         {#if closeLabel}
             <div class="sh-xrow">
+                {#if onBack}
+                    <button
+                        type="button"
+                        class="u-close sh-back"
+                        aria-label={backLabel}
+                        disabled={backDisabled}
+                        data-testid={backTestId}
+                        on:click={onBack}><IconChevronLeft font-size="20" /></button
+                    >
+                {/if}
                 <button
                     type="button"
                     class="u-close sh-x"
@@ -100,7 +115,7 @@
             <!-- Under the close button too: whatever the sheet shows above its title keeps clear of it -->
             <div class="sh-header" class:with-x={!!closeLabel}><slot name="header" /></div>
         {/if}
-        <h2 class="sh-title" class:with-x={!!closeLabel}>{title}</h2>
+        <h2 class="sh-title" class:with-x={!!closeLabel} class:with-back={!!onBack}>{title}</h2>
         {#if sub}<p class="sh-sub">{sub}</p>{/if}
         <slot />
         <div class="sh-btns" class:stick={stickyButtons}><slot name="buttons" /></div>
@@ -163,6 +178,17 @@
     }
     .sh-title.with-x {
         padding-inline-end: 40px;
+    }
+    .sh-back {
+        position: absolute;
+        top: 0;
+        inset-inline-start: -6px;
+    }
+    .sh-title.with-back {
+        padding-inline-start: 46px;
+    }
+    :global([dir="rtl"]) .sh-back :global(svg) {
+        transform: scaleX(-1);
     }
     /* The wrapper makes no box of its own: a header slot that renders nothing (the Send to sheet without an `about`) adds no flex item, so no extra gap above the title */
     .sh-header {

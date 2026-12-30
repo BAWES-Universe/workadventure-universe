@@ -211,8 +211,12 @@ describe("the key form", () => {
         expect(keyProblemOf({ status: 400 })).toBe("missing");
         expect(keyProblemOf({ status: 503 })).toBe("unavailable");
         expect(keyProblemOf({ status: 409 })).toBe("setup");
-        expect(keyProblemOf(new Error("network"))).toBe("failed");
-        expect(keyProblemOf(null)).toBe("failed");
+        // No answer from Orbit: it may have saved what was sent, so "Nothing was saved" is not said
+        expect(keyProblemOf(new Error("network"))).toBe("unavailable");
+        expect(keyProblemOf(null)).toBe("unavailable");
+        expect(keyProblemOf({ status: 502 })).toBe("unavailable");
+        expect(keyProblemOf({ status: 504 })).toBe("unavailable");
+        expect(keyProblemOf({ status: 500 })).toBe("failed");
     });
 });
 

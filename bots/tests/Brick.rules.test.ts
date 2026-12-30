@@ -175,6 +175,14 @@ describe('What a Brick is told it has', () => {
         expect(brickAbilitiesNote(base)).not.toContain('not available to connect yet');
     });
 
+    it('tells every Brick to offer what fits best and, when they are unhappy, every other way including their own', () => {
+        const note = brickAbilitiesNote({ ...base, connectable: [{ key: 'notion', name: 'Notion' }] });
+        expect(note).toContain('Offer what fits best, not what Universe sells. Say when something costs.');
+        expect(note).toContain('name the other ways in that same reply, including their own: another App you can connect, their own App, added with Add a custom App on [Apps](#apps), you looking for a better or cheaper one.');
+        // With no way to offer a card, it never says it has an App to connect
+        expect(brickAbilitiesNote({ ...base, canOffer: false })).not.toContain('another App you can connect');
+    });
+
     it('says nothing of the Apps it has when Orbit could not say, rather than that it has none', () => {
         const note = brickAbilitiesNote({ ...base, appsKnown: false, canOffer: false, computer: true });
         expect(note).not.toContain('no Apps');

@@ -58,6 +58,9 @@ export function brickAbilitiesNote(can: BrickAbilities): string {
     }
     if (can.computer) lines.push('- You have your own computer. Use it for jobs an App and your own knowledge cannot do, such as a page that needs a real browser, files, or code.');
     if (can.instant) lines.push('- You can run Instant Apps for them, as your Instant Apps note says.');
+    // The best way for them, never only the one that is paid for here
+    const others = [can.canOffer && connectable ? 'another App you can connect' : '', 'their own App, added with Add a custom App on [Apps](#apps)', 'you looking for a better or cheaper one'].filter(Boolean).join(', ');
+    lines.push(`- Offer what fits best, not what Universe sells. Say when something costs. When they are unhappy with a result or want it cheaper, name the other ways in that same reply, including their own: ${others}.`);
     if (can.reminders) lines.push('- You can keep reminders, briefings, watches and goals for them when they ask.');
     lines.push('- What they turned Off for you stays off, and what asks first still asks. You never get round either: say so in one plain line and offer what you can do.');
     return lines.join('\n');

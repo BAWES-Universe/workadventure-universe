@@ -68,11 +68,17 @@
         -webkit-mask-image: linear-gradient(90deg, #000 88%, transparent);
         mask-image: linear-gradient(90deg, #000 88%, transparent);
     }
+    /* Right to left, the row runs on to the left: that is the edge that fades */
+    :global([dir="rtl"]) .ch {
+        -webkit-mask-image: linear-gradient(270deg, #000 88%, transparent);
+        mask-image: linear-gradient(270deg, #000 88%, transparent);
+    }
     .ch::-webkit-scrollbar {
         display: none;
     }
     @container (min-width: 640px) {
-        .ch {
+        .ch,
+        :global([dir="rtl"]) .ch {
             flex-wrap: wrap;
             overflow: visible;
             -webkit-mask-image: none;
