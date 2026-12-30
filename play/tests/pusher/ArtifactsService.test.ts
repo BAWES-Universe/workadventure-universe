@@ -262,16 +262,6 @@ describe("ArtifactsService", () => {
         expect(answer.version).not.toHaveProperty("urlHasMedia");
     });
 
-    it("passes on that Orbit sent the public credit in place of an account name", async () => {
-        const data = {
-            ...opened,
-            artifact: { ...opened.artifact, owner: { name: "A Universe member" }, anonymousMaker: true },
-        };
-        const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data })) };
-        const service = new ArtifactsService("https://orbit.test", "secret", http);
-        expect((await service.open(ID, viewer)).artifact.anonymousMaker).toBe(true);
-    });
-
     it("keeps only a valid receipt for a non-owner window, without breaking older or malformed replies", async () => {
         const renderToken = `22222222-2222-4222-8222-222222222222.2.1700000000000.${"a".repeat(43)}.${"b".repeat(43)}`;
         const other = { ...opened, you: { ...opened.you, owner: false }, renderToken };

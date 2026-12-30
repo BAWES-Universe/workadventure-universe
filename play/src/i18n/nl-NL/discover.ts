@@ -56,7 +56,6 @@ const discover: typeof en = {
     offline: "Ontdekken is niet bereikbaar.",
     retry: "Opnieuw proberen",
     gone: "Dit staat niet meer in Ontdekken.",
-    member: "Een Universe-lid",
     templateBy: "Door {name}",
     needs: "Heeft nodig",
     needsApps: "Apps. Je koppelt ze wanneer je de Brick maakt.",

@@ -15,6 +15,9 @@ const entry = subject.extend({
     makerName: z.string().nullable(),
     makerHandle: id.nullable(),
     brickName: z.string().nullable(),
+    // The picture beside the maker's name, and a template's public line under its title. An older Orbit sends neither.
+    makerPicture: z.array(z.string()).optional(),
+    line: z.string().optional(),
     reviewReplacement: z.boolean(),
     unavailable: z.boolean(),
     // Only the owner of a private collection is sent these: the version they saved, or a newer one they can open.
@@ -29,6 +32,9 @@ const collection = z.object({
     title: z.string(),
     intro: z.string(),
     state: z.enum(["private", "public", "checking", "needs_changes", "cant_verify"]),
+    // Who made it: none for a Universe shelf, or for someone with no name to show.
+    ownerName: z.string().nullable().optional(),
+    ownerPicture: z.array(z.string()).optional(),
     entries: z.array(entry),
 });
 const item = z.object({ collection });
@@ -68,6 +74,13 @@ const collections = {
         item
     ),
     reorder: action(target.extend({ order: z.array(subject.strict()) }), item),
+    save: action(
+        fields.merge(target).extend({
+            entries: z.array(subject.extend({ add: z.boolean().optional() }).strict()),
+            removed: z.array(subject.strict()),
+        }),
+        item
+    ),
     publish: action(target, item),
     private: action(target, item),
     delete: action(target, z.object({ deleted: z.literal(true) })),

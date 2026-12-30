@@ -56,7 +56,6 @@ const discover: typeof en = {
     offline: "No s’ha pogut accedir a Descobreix.",
     retry: "Torna-ho a provar",
     gone: "Això ja no és a Descobreix.",
-    member: "Un membre d’Universe",
     templateBy: "De {name}",
     needs: "Necessita",
     needsApps: "Apps. Les connectes quan crees el Brick.",

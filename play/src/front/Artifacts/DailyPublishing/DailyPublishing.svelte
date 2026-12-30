@@ -240,13 +240,12 @@
             {words}
             day={selected}
             pins={me.pins}
-            userId={me.userId}
             account={me.account}
             onNote={updateNote}
             onPins={updatePins}
             onOpen={openProject}
             onDraft={setDraft}
-            kept={drafts.get(draftKey(selected.date, me.userId))}
+            kept={drafts.get(draftKey(selected.date, me.account))}
             onKeep={keepDraft}
         />
     {:else if profile && me?.userId}

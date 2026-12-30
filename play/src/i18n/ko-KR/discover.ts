@@ -56,7 +56,6 @@ const discover: typeof en = {
     offline: "둘러보기에 연결할 수 없습니다.",
     retry: "다시 시도",
     gone: "더 이상 둘러보기에 없습니다.",
-    member: "Universe 회원",
     templateBy: "제작: {name}",
     needs: "필요한 것",
     needsApps: "앱. Brick을 만들 때 연결합니다.",

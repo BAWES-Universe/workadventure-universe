@@ -2,8 +2,7 @@
     import { onDestroy, onMount } from "svelte";
     import { fly } from "svelte/transition";
     import { closeModal, openModal } from "svelte-modals";
-    import LL, { locale } from "../../../../i18n/i18n-svelte";
-    import { discoverWords } from "../../../../i18n/discover";
+    import LL from "../../../../i18n/i18n-svelte";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import BrickPicture from "../BrickPicture.svelte";
     import { keepFocusInside } from "../keepFocusInside";
@@ -67,9 +66,8 @@
         });
     });
 
-    function about(card: TemplateCard, member: string): string {
-        const maker = card.anonymousMaker ? member : card.makerName;
-        const by = card.mine ? t.byYou() : maker ? t.by({ maker }) : "";
+    function about(card: TemplateCard): string {
+        const by = card.mine ? t.byYou() : card.makerName ? t.by({ maker: card.makerName }) : "";
         const line = card.description?.trim().replace(/\s+/g, " ") ?? "";
         return by && line ? t.byLine({ by, about: line }) : by || line;
     }
@@ -117,7 +115,7 @@
                 {#each sections as section (section.key)}
                     <div class="bkg-cap gap" data-testid="templateListSection">{section.title}</div>
                     {#each section.cards as card (card.id)}
-                        {@const line = about(card, discoverWords($locale).member)}
+                        {@const line = about(card)}
                         <button type="button" class="bkg-tap" data-testid="templateRow" on:click={() => open(card)}>
                             <span class="tp-row-woka"><BrickPicture look={card.look} size={44} /></span>
                             <span class="bkg-mtx">

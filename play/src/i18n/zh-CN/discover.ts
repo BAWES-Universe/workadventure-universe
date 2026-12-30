@@ -56,7 +56,6 @@ const discover: typeof en = {
     offline: "无法连接“发现”。",
     retry: "重试",
     gone: "它已不在“发现”中。",
-    member: "一位 Universe 成员",
     templateBy: "作者：{name}",
     needs: "需要",
     needsApps: "应用。创建 Brick 时连接。",

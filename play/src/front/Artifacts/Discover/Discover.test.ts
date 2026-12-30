@@ -365,15 +365,15 @@ describe("Discover in the artifact window", () => {
 
     it("shows a guest the template and leaves signing in to Create", async () => {
         session.token = "guest";
-        page.mockReturnValue({ items: [{ ...template, makerName: "A Universe member", makerHandle: null }] });
-        detail.mockResolvedValue({ item: { ...template, makerName: "A Universe member", makerHandle: null } });
+        page.mockReturnValue({ items: [{ ...template, makerName: "Sara", makerHandle: null }] });
+        detail.mockResolvedValue({ item: { ...template, makerName: "Sara", makerHandle: null } });
         mount();
         await arrived(template.title);
         await click("Open");
         await vi.waitFor(() => expect(showTemplate).toHaveBeenCalledOnce());
         expect(showTemplate).toHaveBeenCalledWith("template", {
             version: template.version,
-            guest: { name: template.title, maker: "A Universe member", anonymous: true, signIn: expect.any(Function) },
+            guest: { name: template.title, maker: "Sara", signIn: expect.any(Function) },
         });
         expect(signIn).not.toHaveBeenCalled();
     });
@@ -389,35 +389,6 @@ describe("Discover in the artifact window", () => {
         await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
         expect(page.mock.calls.length).toBe(reads);
         expect(text()).not.toContain(words.offline);
-    });
-
-    it("says the public line for a maker without a public name in Arabic, in the card and the open page", async () => {
-        const { setLocale } = await import("../../../i18n/i18n-svelte");
-        setLocale("ar-SA");
-        const member = discoverWords("ar-SA").member;
-        page.mockReturnValue({ items: [{ ...quiz, makerName: "A Universe member", makerHandle: null }], next: null });
-        mount();
-        await arrived(member);
-        expect(text()).not.toContain("A Universe member");
-
-        const artifact = {
-            id: "quiz",
-            anonymousMaker: true,
-            makerName: "A Universe member",
-            owner: { name: "A Universe member" },
-        };
-        post.mockReturnValueOnce({ artifact });
-        const { fetchArtifact, fetchChatArtifacts } = await import("../ArtifactApi");
-        expect((await fetchArtifact("quiz", undefined)).artifact).toMatchObject({
-            makerName: member,
-            owner: { name: member },
-        });
-        // A listed template's title stays where it is the public credit
-        post.mockReturnValueOnce({ artifacts: [{ ...artifact, makerName: "Quiz coach" }], total: 1, next: null });
-        expect((await fetchChatArtifacts({} as never)).artifacts[0]).toMatchObject({
-            makerName: "Quiz coach",
-            owner: { name: member },
-        });
     });
 
     it("never opens or leaves the title of a refused or republished version", async () => {

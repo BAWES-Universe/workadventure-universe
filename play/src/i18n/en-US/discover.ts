@@ -55,7 +55,6 @@ const discover = {
     offline: "Couldn’t reach Discover.",
     retry: "Try again",
     gone: "This is no longer on Discover.",
-    member: "A Universe member",
     templateBy: "By {name}",
     needs: "Needs",
     needsApps: "Apps. You connect them when you create the Brick.",

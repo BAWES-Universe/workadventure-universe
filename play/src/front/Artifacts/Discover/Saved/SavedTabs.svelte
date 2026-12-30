@@ -5,7 +5,7 @@
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import type { DiscoverCard } from "../api";
     import ListedCard from "./ListedCard.svelte";
-    import type { Collection, Reviewed } from "./api";
+    import type { Collection } from "./api";
     import { requestedMaker } from "./navigation";
     import { focusLost } from "./focus";
     import Starred from "./Starred.svelte";
@@ -31,7 +31,6 @@
     let history: Tab[] = [];
     let panel: HTMLElement;
     let depth = 1;
-    let reviewed: Reviewed | undefined;
     let signedIn = false;
     $: w = savedWords($locale);
     $: tab = history[history.length - 1];
@@ -61,7 +60,6 @@
         });
     }
     function push(next: Tab, follow = true) {
-        reviewed = undefined;
         history = [...history, next];
         if (next.kind === "stars") depth = 1;
         top(follow);
@@ -81,21 +79,17 @@
 <div class="saved-gallery ph-no-capture" tabindex="-1" bind:this={panel}>
     {#if visible}
         {#if tab}
-            <button type="button" class="text-action" data-testid="savedBack" on:click={back}>{w.back}</button>
+            <!-- A collection draws its own way back, with its menu beside it. -->
+            {#if tab.kind !== "collection" || (!signedIn && tab.owner)}
+                <button type="button" class="text-action" data-testid="savedBack" on:click={back}>{w.back}</button>
+            {/if}
             {#key tab}
                 {#if tab.kind === "maker"}
                     <MakerPage handle={tab.handle} showCollection={showPublic} let:entry>
                         <ListedCard {entry} {onOpen} />
                     </MakerPage>
                 {:else if tab.kind === "collection" && (signedIn || !tab.owner)}
-                    <CollectionPage
-                        id={tab.id}
-                        owner={tab.owner}
-                        {reviewed}
-                        review={(entry) => (reviewed = entry)}
-                        forget={() => (reviewed = undefined)}
-                        close={back}
-                    />
+                    <CollectionPage id={tab.id} owner={tab.owner} close={back} />
                 {:else if !signedIn}
                     <p>{w.signIn}</p>
                 {:else if tab.kind === "stars"}

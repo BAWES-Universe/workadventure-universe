@@ -56,7 +56,6 @@ const discover: typeof en = {
     offline: "Impossible de joindre Découvrir.",
     retry: "Réessayer",
     gone: "Ceci n’est plus dans Découvrir.",
-    member: "Un membre d’Universe",
     templateBy: "Par {name}",
     needs: "Nécessite",
     needsApps: "Des applis. Vous les connectez en créant le Brick.",

@@ -56,7 +56,6 @@ const discover: typeof en = {
     offline: "Wotkryć njeje docpějomne.",
     retry: "Hišće raz spytać",
     gone: "To hižo we Wotkryć njeje.",
-    member: "Čłon Universe",
     templateBy: "Wot {name}",
     needs: "Trjeba",
     needsApps: "Nałoženja. Zwjazaš je, hdyž Brick wutworiš.",
