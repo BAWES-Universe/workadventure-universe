@@ -63,6 +63,8 @@ interface Chosen {
     /** Whose key speaks. Only a lent key has health to report; only Universe AI is counted. */
     owner: boolean;
     providerId: string;
+    /** The version of the key served for this turn, named back by each health report. */
+    keyVersion?: string;
     maxChars?: number;
     maxSeconds?: number;
 }
@@ -97,6 +99,7 @@ export class SpokenVoice {
                     expression: session.expression,
                     owner: part.owner,
                     providerId: part.providerId,
+                    ...(part.keyVersion ? { keyVersion: part.keyVersion } : {}),
                     maxChars: active.replyLimits?.maxChars,
                     maxSeconds: active.replyLimits?.maxSeconds,
                 },
@@ -140,6 +143,7 @@ export class SpokenVoice {
         const text = cutAtWord(input.text, maxChars);
 
         const payer = chosen.owner ? 'owner' : 'universe-ai';
+        const version: [string] | [] = chosen.keyVersion ? [chosen.keyVersion] : [];
         if (input.signal?.aborted) return null;
         const claim = await this.ports.books.claim(input.turnId, maxSeconds, payer);
         if (!claim) return null;
@@ -180,24 +184,22 @@ export class SpokenVoice {
             );
             if ('kind' in heard) {
                 counted = true;
-                if (input.signal?.aborted) {
-                    // Stopped while the provider was at it: what it made is not known, so it counts as the longest it may have been
-                    await count(maxSeconds);
-                    return null;
-                }
-                if (chosen.owner && heard.kind === 'provider') settings.report(chosen.providerId, 'speech', { ok: false, ...(heard.status !== undefined ? { status: heard.status } : {}), ...(heard.rejected ? { rejected: true } : {}) });
-                this.log(`no sound for an answer (${heard.kind})`);
-                // Certainly nothing made: the worker did not take the request, or the provider turned it down
+                // Certainly nothing made: the worker did not take the request, or the provider turned it down. So also when a stop
+                // arrived meanwhile; what a stop cuts off has no answer (`down`), and counts as the longest it may have been
                 const nothingMade =
                     heard.kind === 'provider'
                         ? heard.rejected || (heard.status !== undefined && heard.status >= 400 && heard.status < 500)
                         : heard.kind !== 'down' && !('mayHaveSpoken' in heard && heard.mayHaveSpoken);
+                if (!input.signal?.aborted) {
+                    if (chosen.owner && heard.kind === 'provider') settings.report(chosen.providerId, 'speech', { ok: false, ...(heard.status !== undefined ? { status: heard.status } : {}), ...(heard.rejected ? { rejected: true } : {}) }, ...version);
+                    this.log(`no sound for an answer (${heard.kind})`);
+                }
                 if (nothingMade) await giveBack();
                 else await count(maxSeconds);
                 return null;
             }
             const made = heard as { wav: Buffer; ms: number };
-            if (chosen.owner) settings.report(chosen.providerId, 'speech', { ok: true });
+            if (chosen.owner) settings.report(chosen.providerId, 'speech', { ok: true }, ...version);
             // Counted before it is turned into MP3: the provider made it whether or not that works
             counted = true;
             await count(made.ms > 0 ? Math.min(Math.ceil(made.ms / 1000), maxSeconds) : maxSeconds);

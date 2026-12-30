@@ -23,6 +23,7 @@ import type { BotConfiguration } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
 import type { SpokenNotes, SpokenTurn } from '../voice/NoteTurns';
 import { detectLanguage } from '../matrix/BotStatusNotes';
+import { noLongerThan } from '../server/noLongerThan';
 import { holdsAKey, keyInChatReply } from '../matrix/KeyInChat';
 import { spokenFrom } from './spokenText';
 import type { SpeakInput } from './SpokenVoice';
@@ -34,7 +35,7 @@ export type { RedeemedTurn };
 export interface SpokenChat {
     mayTalk(botId: string, matrixUserId: string): Promise<boolean | null>;
     roomToSpeakIn(botId: string, matrixUserId: string): Promise<{ ok: true; roomId: string } | { ok: false; reason: string }>;
-    deliverSpokenReply(botId: string, roomId: string, config: BotConfiguration, reply: Pick<DmReply, 'text' | 'replyLimit'>, stillOn?: () => Promise<boolean>): Promise<void>;
+    deliverSpokenReply(botId: string, roomId: string, ownerId: string, config: BotConfiguration, reply: Pick<DmReply, 'text' | 'replyLimit'>, stillOn?: () => Promise<boolean>): Promise<void>;
 }
 
 export interface DeviceTurnsPorts {
@@ -120,6 +121,9 @@ export class DeviceTurns {
     private readonly byTicket = new Map<string, Turn>();
     /** Recordings being read now. */
     private reading = 0;
+    /** The runs under way, so a shutdown can wait for them. */
+    private readonly working = new Set<Promise<void>>();
+    private closing = false;
     private readonly sweeper: NodeJS.Timeout;
 
     constructor(
@@ -137,6 +141,23 @@ export class DeviceTurns {
             turn.stop.abort();
             this.drop(id, turn);
         }
+    }
+
+    /**
+     * The server is going: no new turn is taken, and the ones under way have until `graceMs` to finish. What is still running
+     * then is stopped, and has `settleMs` of that time to count what it bought. False when something was still not done.
+     */
+    async shutDown(graceMs: number, settleMs = 2000): Promise<boolean> {
+        this.closing = true;
+        const settled = async (ms: number) =>
+            (await noLongerThan(Math.max(ms, 0), 'spoken turns', Promise.allSettled([...this.working]))) !== undefined;
+        if (await settled(graceMs - settleMs)) return true;
+        for (const turn of this.turns.values()) {
+            if (!turn.running) continue;
+            this.fail(turn, 'failed');
+            turn.stop.abort();
+        }
+        return settled(settleMs);
     }
 
     private now(): number {
@@ -186,6 +207,7 @@ export class DeviceTurns {
      * the turn before its sound is read. `read` gives the sound, at most `maxBytes` of it, or null when there is more.
      */
     async submit(ticket: string, read: (maxBytes: number) => Promise<Uint8Array | null>): Promise<Submitted> {
+        if (this.closing) return { ok: false, status: 429, reason: 'busy' };
         this.sweep();
         let redeemed: RedeemedTurn | null;
         try {
@@ -204,6 +226,8 @@ export class DeviceTurns {
         }
         if (!bytes) return { ok: false, status: 413, reason: 'too-long' };
         if (digestOf(bytes) !== redeemed.contentHash) return { ok: false, status: 400, reason: 'failed' };
+        // Began while the sound was being read
+        if (this.closing) return { ok: false, status: 429, reason: 'busy' };
 
         let turn = this.turns.get(redeemed.turnId);
         // A turn that ended in a passing trouble may be sent again; Orbit still counts it once
@@ -244,7 +268,11 @@ export class DeviceTurns {
             }, this.limits.deadlineMs);
             deadline.unref?.();
         });
-        void Promise.race([this.run(taken, held, bytes), overdue])
+        const work = this.run(taken, held, bytes);
+        this.working.add(work);
+        const forget = () => void this.working.delete(work);
+        void work.then(forget, forget);
+        void Promise.race([work, overdue])
             .catch((error) => {
                 this.log(`a spoken turn failed (${error instanceof Error ? error.name : 'unknown'})`);
                 this.fail(taken, 'failed');
@@ -275,14 +303,23 @@ export class DeviceTurns {
     /** Nothing more is done for this turn. A turn already answered only lets its sound go. */
     stop(turn: Turn): void {
         turn.stop.abort();
-        turn.sound = undefined;
+        this.release(turn);
         this.fail(turn, 'unknown');
     }
 
     /** The board showed and played the answer: Orbit lets go of what it kept, and so does this server. */
     async delivered(turn: Turn): Promise<void> {
-        turn.sound = undefined;
+        this.release(turn);
         if (turn.noteTurnId) await this.ports.notes.delivered(turn.noteTurnId);
+    }
+
+    /** Lets a turn's sound go, and stops saying there is one. The caption stays. */
+    private release(turn: Turn): void {
+        turn.sound = undefined;
+        if (!turn.view.sound) return;
+        const { sound: _gone, ...view } = turn.view;
+        turn.view = { ...view, rev: view.rev + 1 };
+        for (const waiter of [...turn.waiting]) waiter();
     }
 
     private set(turn: Turn, change: Partial<Omit<TurnView, 'rev'>>): void {
@@ -340,7 +377,7 @@ export class DeviceTurns {
             const room = await chat.roomToSpeakIn(botId, chatId);
             if (!room.ok || turn.stop.signal.aborted) return;
             await chat
-                .deliverSpokenReply(botId, room.roomId, config, reply, stillOn)
+                .deliverSpokenReply(botId, room.roomId, chatId, config, reply, stillOn)
                 .catch((error) => this.log(`could not put a spoken answer in the chat (${error instanceof Error ? error.name : 'unknown'})`));
         };
 
@@ -439,7 +476,7 @@ export class DeviceTurns {
             if (total <= this.limits.soundBytes) break;
             if (other === turn || !other.sound) continue;
             total -= other.sound.byteLength;
-            other.sound = undefined;
+            this.release(other);
         }
         if (total <= this.limits.soundBytes) turn.sound = sound;
     }

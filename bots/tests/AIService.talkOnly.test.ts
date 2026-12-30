@@ -5,7 +5,7 @@ import type { AIProviderConfig, AIStreamChunk } from '../ai/types';
 
 const CONFIG = { providerId: 'key-1', model: 'm' } as AIProviderConfig;
 
-function harness(over: { source?: 'provider' | 'own-key'; resting?: string; allowance?: unknown; chunks?: AIStreamChunk[] } = {}) {
+function harness(over: { source?: 'provider' | 'own-key'; resting?: string; allowance?: unknown; chunks?: AIStreamChunk[]; config?: AIProviderConfig } = {}) {
     const asked: unknown[][] = [];
     const stream = vi.fn(async function* (...args: unknown[]) {
         asked.push(args);
@@ -22,7 +22,7 @@ function harness(over: { source?: 'provider' | 'own-key'; resting?: string; allo
         adminApiService: admin,
         trackUsage,
         brickAsk: () => undefined,
-        resolveProvider: async () => (over.resting ? { resting: true, line: over.resting } : { resting: false, config: CONFIG, source: over.source ?? 'provider' }),
+        resolveProvider: async () => (over.resting ? { resting: true, line: over.resting } : { resting: false, config: over.config ?? CONFIG, source: over.source ?? 'provider' }),
     });
     const stop = new AbortController();
     const talk = (more: { stillOn?: () => Promise<boolean> } = {}) =>
@@ -85,9 +85,15 @@ describe('talk alone', () => {
     it("tells Orbit how the person's own key did", async () => {
         const fine = harness({ source: 'own-key' });
         await fine.talk();
-        expect(fine.admin.reportAiHealth).toHaveBeenCalledExactlyOnceWith('b', { ok: true, providerId: 'key-1' });
+        expect(fine.admin.reportAiHealth).toHaveBeenCalledExactlyOnceWith('b', { ok: true, providerId: 'key-1', sentModel: 'm' });
         const refused = harness({ source: 'own-key', chunks: [{ content: '', done: true, metadata: { error: true, errorStatus: 401 } as never }] });
         expect(await refused.talk()).toEqual({ failed: true });
-        expect(refused.admin.reportAiHealth).toHaveBeenCalledExactlyOnceWith('b', { ok: false, rejected: true, status: 401, providerId: 'key-1' });
+        expect(refused.admin.reportAiHealth).toHaveBeenCalledExactlyOnceWith('b', { ok: false, rejected: true, status: 401, providerId: 'key-1', sentModel: 'm' });
+    });
+
+    it("names the Brick's choice and the version of the key it went out on", async () => {
+        const chosen = harness({ source: 'own-key', config: { ...CONFIG, ownKey: { addressTyped: true, assignment: 4, keyVersion: 'v7' } } });
+        await chosen.talk();
+        expect(chosen.admin.reportAiHealth).toHaveBeenCalledExactlyOnceWith('b', { ok: true, providerId: 'key-1', model: 'm', assignment: 4, sentModel: 'm', keyVersion: 'v7' });
     });
 });

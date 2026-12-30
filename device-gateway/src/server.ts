@@ -128,11 +128,12 @@ export class DeviceGateway implements Host {
         clearInterval(this.pingTimer);
         clearInterval(this.reportTimer);
         for (const connection of [...this.connections]) connection.close(1001);
-        this.turns.close();
+        const stopped = this.turns.close();
         for (const ws of this.wss.clients) ws.terminate();
         this.wss.close();
         this.server.closeAllConnections();
         await new Promise((resolve) => this.server.close(resolve));
+        await stopped;
     }
 
     hold(publicKey: string, connection: Connection): boolean {

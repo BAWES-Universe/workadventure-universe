@@ -85,6 +85,8 @@ interface Turn {
     state: "receiving" | "sent" | "answered" | "over";
     ticket: string;
     ticketAt: number;
+    /** Every ticket the sound went to the bot server with: each is told of a stop, whatever it answered. */
+    readonly submitted: string[];
     port?: DevicePort;
     /** Goes up to end the look that is running. */
     look: number;
@@ -101,6 +103,11 @@ type Ticket = { ticket: string; longestSeconds: number } | { reason: string };
 export class Turns {
     private readonly byDevice = new Map<string, Turn>();
     private readonly starts = new Map<string, { since: number; count: number }>();
+    /** The turn a device last stopped that was not held yet: its start may still be waiting on Orbit. */
+    private readonly stopped = new Map<string, string>();
+    /** Hand overs and stops on their way to the bot server, so a shutdown waits for them. */
+    private readonly submitting = new Set<Promise<number>>();
+    private readonly stopping = new Set<Promise<void>>();
     private heldBytes = 0;
     private closed = false;
 
@@ -112,10 +119,15 @@ export class Turns {
         private readonly limits: TurnLimits = DEFAULT_TURN_LIMITS
     ) {}
 
-    close(): void {
+    /** Shutting down: the bot server is told to stop what it is working on, and that is waited for. */
+    async close(): Promise<void> {
         this.closed = true;
-        for (const turn of [...this.byDevice.values()]) this.forget(turn);
+        for (const turn of [...this.byDevice.values()]) this.end(turn);
         this.starts.clear();
+        this.stopped.clear();
+        // A sound still on its way is stopped again once it has arrived
+        await Promise.allSettled([...this.submitting]);
+        await Promise.allSettled([...this.stopping]);
     }
 
     /** `turn`: a new one, or one whose sound stopped half way. */
@@ -135,7 +147,8 @@ export class Turns {
             return this.no(port, name, "busy");
 
         const asked = await this.ticket(port, message);
-        if (!port.open()) return;
+        // Stopped while Orbit was answering, or before this was looked at: nothing is held and nothing is said
+        if (this.closed || !port.open() || this.stopped.get(port.publicKey()) === name) return;
         if ("reason" in asked) return this.no(port, name, asked.reason);
         if (message.bytes > maxBytesFor(Math.min(message.seconds, asked.longestSeconds + SLACK_SECONDS)))
             return this.no(port, name, "too-long");
@@ -156,6 +169,7 @@ export class Turns {
             state: "receiving",
             ticket: asked.ticket,
             ticketAt: Date.now(),
+            submitted: [],
             port,
             look: 0,
             resubmitted: false,
@@ -196,11 +210,8 @@ export class Turns {
             return this.end(turn);
         }
         const reason = await this.handOver(turn, port);
-        if (this.byDevice.get(turn.publicKey) !== turn) {
-            // Stopped while the sound was on its way: the bot server makes nothing for the board
-            if (!reason) void this.bot?.tell(turn.ticket, "stop");
-            return;
-        }
+        // Stopped while the sound was on its way
+        if (this.byDevice.get(turn.publicKey) !== turn) return;
         // Says only that the sound could not be taken, nothing of the Brick
         if (reason) {
             this.no(port, name, reason);
@@ -222,7 +233,10 @@ export class Turns {
     /** `turn_stop`, the moment it arrives: nothing more of this turn is sent. */
     halt(port: DevicePort, name: string): void {
         const turn = this.find(port, name);
-        if (!turn) return;
+        if (!turn) {
+            this.stopped.set(port.publicKey(), name);
+            return;
+        }
         this.counts.add("turn_stopped");
         this.end(turn);
     }
@@ -238,6 +252,7 @@ export class Turns {
 
     /** The connection is gone: nothing more reaches it, and the turn waits a minute for the board. */
     gone(port: DevicePort): void {
+        this.stopped.delete(port.publicKey());
         const turn = this.byDevice.get(port.publicKey());
         if (!turn || turn.port !== port) return;
         turn.port = undefined;
@@ -260,9 +275,16 @@ export class Turns {
     /** Ends a turn that is not finished: the bot server makes nothing more for it. */
     private end(turn: Turn): void {
         if (this.byDevice.get(turn.publicKey) !== turn) return;
-        if (turn.state === "sent" || turn.state === "answered") void this.bot?.tell(turn.ticket, "stop");
+        if (turn.state !== "over") for (const ticket of turn.submitted) this.stopAt(ticket);
         turn.state = "over";
         this.forget(turn);
+    }
+
+    private stopAt(ticket: string): void {
+        if (!this.bot) return;
+        const told = this.bot.tell(ticket, "stop");
+        this.stopping.add(told);
+        void told.finally(() => this.stopping.delete(told));
     }
 
     private forget(turn: Turn): void {
@@ -331,7 +353,17 @@ export class Turns {
                 turn.ticketAt = Date.now();
             }
             if (this.byDevice.get(turn.publicKey) !== turn) return "failed";
-            const status = await this.bot!.submit(turn.ticket, turn.recording);
+            const ticket = turn.ticket;
+            turn.submitted.push(ticket);
+            const sending = this.bot!.submit(ticket, turn.recording).then((status) => {
+                // Stopped or ended meanwhile. The stop sent then may have overtaken the sound, and an answer that was lost
+                // does not say the sound was not taken, so this ticket is told again
+                if (this.byDevice.get(turn.publicKey) !== turn) this.stopAt(ticket);
+                return status;
+            });
+            this.submitting.add(sending);
+            const status = await sending.finally(() => this.submitting.delete(sending));
+            if (this.byDevice.get(turn.publicKey) !== turn) return "failed";
             if (status === 202) return null;
             if (status === 413) return "too-long";
             if (status === 429) return "busy";
@@ -400,7 +432,10 @@ export class Turns {
                     await this.pause();
                     continue;
                 }
-                if (await this.live(turn, port)) this.no(port, turn.name, "failed");
+                const live = await this.live(turn, port);
+                // The board came back while Orbit was asked: the look that started then says how it stands
+                if (!current()) return;
+                if (live) this.no(port, turn.name, "failed");
                 return this.end(turn);
             }
             trouble = 0;
@@ -408,7 +443,9 @@ export class Turns {
             after = view.rev;
             if (view.state === "done") return this.answer(turn, port, view, current);
             if (view.state === "failed") {
-                if ((await this.live(turn, port)) && current()) {
+                const live = await this.live(turn, port);
+                if (!current()) return;
+                if (live) {
                     const reason = view.reason && REASONS.has(view.reason) ? view.reason : "failed";
                     const resetsAt = /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(view.resetsAt ?? "") ? view.resetsAt : undefined;
                     this.no(port, turn.name, reason, resetsAt);
