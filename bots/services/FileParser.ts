@@ -705,7 +705,12 @@ export class FileParser {
 
                 // The server did not say: the first bytes are asked for, as the reader itself would (GET)
                 const get = await request({ method: 'GET', headers: { Range: `bytes=0-${SNIFF_BYTES - 1}` } });
-                if (!get || !get.response.ok) return headType;
+                if (!get) return headType;
+                if (!get.response.ok) {
+                    // The error page is not read: let it go so its connection is not held
+                    await get.response.body?.cancel().catch(() => undefined);
+                    return headType;
+                }
                 const start = await FileParser.firstBytes(get.response, SNIFF_BYTES);
                 return fileTypeOf(start, typeOf(get.response), fileNameOf(get.url, get.response)) ?? headType;
             } finally {

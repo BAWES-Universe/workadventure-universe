@@ -98,6 +98,20 @@ describe('a file at a link signed for reading only', () => {
         expect(await FileParser.sniffContentType(link('gone'))).toBeNull();
     });
 
+    it('lets go of an error page it does not read', async () => {
+        const cancel = vi.fn();
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (_url: string, init?: RequestInit) =>
+                init?.method === 'HEAD'
+                    ? new Response(null, { status: 403 })
+                    : new Response(new ReadableStream({ cancel }), { status: 403 })
+            )
+        );
+        expect(await FileParser.sniffContentType(link('expired'))).toBeNull();
+        expect(cancel).toHaveBeenCalledTimes(1);
+    });
+
     it('keeps the type a server does give, with one request', async () => {
         const fetch = vi.fn(async () => new Response(null, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } }));
         vi.stubGlobal('fetch', fetch);
