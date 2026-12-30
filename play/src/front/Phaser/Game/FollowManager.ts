@@ -4,7 +4,14 @@ import { availabilityStatusToJSON } from "@workadventure/messages";
 import type { RoomConnection } from "../../Connection/RoomConnection";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import type { FollowPerson } from "../../Stores/FollowStore";
-import { followRoleStore, followStateStore, followUsersStore } from "../../Stores/FollowStore";
+import {
+    clearGuide,
+    followRoleStore,
+    followStateStore,
+    followUsersStore,
+    guideTripStore,
+    receiveGuideTrip,
+} from "../../Stores/FollowStore";
 import { iframeListener } from "../../Api/IframeListener";
 import type { RemotePlayersRepository } from "./RemotePlayersRepository";
 
@@ -14,7 +21,11 @@ export class FollowManager {
     constructor(private connection: RoomConnection, private remotePlayersRepository: RemotePlayersRepository) {
         this.subscriptions.push(
             this.connection.followRequestMessageStream.subscribe((followRequestMessage) => {
-                if (localUserStore.getIgnoreFollowRequests()) {
+                // The guide of the trip on screen is let through: that walk was asked for.
+                const trip = get(guideTripStore);
+                const guiding =
+                    trip?.guide === followRequestMessage.leader && trip.state !== "arrived" && trip.state !== "left";
+                if (localUserStore.getIgnoreFollowRequests() && !guiding) {
                     return;
                 }
                 // Already leading or following: the request is left unanswered. A new question replaces an old one.
@@ -89,6 +100,12 @@ export class FollowManager {
             })
         );
 
+        this.subscriptions.push(
+            this.connection.guideTripMessageStream.subscribe((guideTripMessage) => {
+                receiveGuideTrip(guideTripMessage, this.person(guideTripMessage.guide).name);
+            })
+        );
+
         iframeListener.registerAnswerer("followMe", () => {
             this.connection?.emitFollowRequest(true);
         });
@@ -111,5 +128,6 @@ export class FollowManager {
         iframeListener.unregisterAnswerer("followMe");
         iframeListener.unregisterAnswerer("stopLeading");
         followUsersStore.stopFollowing();
+        clearGuide();
     }
 }

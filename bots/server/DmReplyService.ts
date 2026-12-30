@@ -9,6 +9,7 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import type { BrickVisitNote } from './BrickVisitNote';
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
@@ -202,6 +203,8 @@ export interface DmReply {
     replyLimit?: ReplyLimitReached;
     /** The text is a Brick's fixed "what I can do" (#1995): the game shows its ideas to tap with it. */
     ideas?: boolean;
+    /** The visit ended, or asked to begin, by talking (game #2406). */
+    brickVisit?: BrickVisitNote;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
     bricks?: BrickNote[];
     /**
@@ -799,6 +802,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
+            delete turnMemory.pendingVisit;
             turnMemory.answersSaved = hooks.answersSaved;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
@@ -1068,6 +1072,8 @@ export class DmReplyService extends BaseBehavior {
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
+        const brickVisit = playerMemory?.pendingVisit;
+        if (playerMemory) delete playerMemory.pendingVisit;
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
         // take it from the one value, so what the person sees, what a yes starts and what a tap starts are the same words (CodeRabbit on c28ac7de)
@@ -1150,6 +1156,7 @@ export class DmReplyService extends BaseBehavior {
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
+            ...(brickVisit ? { brickVisit } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),

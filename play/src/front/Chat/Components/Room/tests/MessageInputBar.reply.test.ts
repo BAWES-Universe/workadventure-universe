@@ -54,6 +54,7 @@ import { MatrixChatRoom } from "../../../Connection/Matrix/MatrixChatRoom";
 import { ProximityChatRoom } from "../../../Connection/Proximity/ProximityChatRoom";
 import { leaveChat } from "../../../ChatBack";
 import { composerDraftStore } from "../../../Stores/ComposerDraftStore";
+import { composerStarterStore } from "../../../Stores/ComposerStarterStore";
 import { draftMessageService } from "../../../Services/DraftMessageService";
 import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import DropPickedReply from "../DropPickedReply.svelte";
@@ -1370,5 +1371,39 @@ describe("a reply picked in one chat, when another chat is opened", () => {
         box.target.querySelector<HTMLButtonElement>('[aria-label*="b.txt"]')?.click();
         await settle();
         expect(replyShown(box.target)).toBeUndefined();
+    });
+});
+
+describe("words the game starts in a chat's box (game #2406)", () => {
+    beforeAll(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
+    });
+    beforeEach(() => drafts.clear());
+    afterEach(() => {
+        [...open].forEach(closeBox);
+        document.body.innerHTML = "";
+        composerStarterStore.set(undefined);
+    });
+
+    const typed = (target: HTMLElement) =>
+        target.querySelector('[data-testid="messageInput"]')?.innerHTML.replace(/&nbsp;/g, " ");
+
+    it("puts them in the box of that chat, once", async () => {
+        composerStarterStore.set({ roomId: "!a", words: "Take me to " });
+        const other = await openBox(chatB());
+        expect(typed(other.target)).toBe("");
+        closeBox(other.box);
+
+        const box = await openBox(chatA());
+        expect(typed(box.target)).toBe("Take me to ");
+        expect(get(composerStarterStore)).toBeUndefined();
+    });
+
+    it("never writes over what was already typed", async () => {
+        drafts.set("!a-0", { id: "!a-0", roomId: "!a", userId: null, message: "half a thought" });
+        composerStarterStore.set({ roomId: "!a", words: "Take me to " });
+        const box = await openBox(chatA());
+        expect(typed(box.target)).toBe("half a thought");
     });
 });

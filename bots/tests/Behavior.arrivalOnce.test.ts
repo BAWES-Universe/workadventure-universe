@@ -22,7 +22,12 @@ function createBot() {
             getLastMovedAt: () => 0,
         })),
         getNearbyPlayers: vi.fn(() => [{ userId: 1, name: 'Khalid', position: { x: 110, y: 100 } }]),
-        getPlayerInfo: vi.fn(() => undefined),
+        getPlayerInfo: vi.fn(() => ({ userId: 1, uuid: 'person-uuid', name: 'Khalid', position: { x: 110, y: 100 } })),
+        isOtherBot: vi.fn(() => false),
+        stopAndUpdate: vi.fn(),
+        say: vi.fn(),
+        sendGuideTrip: vi.fn(),
+        sendFollowRequest: vi.fn(),
         getBubbleUserIds: vi.fn(() => undefined),
         getCurrentSpaces: vi.fn(() => ['room#conversation']),
         getFullConfig: vi.fn(() => ({ aiProviderRef: 'provider', chatInstructions: 'You are Zed.' })),
@@ -70,48 +75,52 @@ function setUp(make: () => unknown) {
     };
     behavior.setServices(aiService as any, {} as any);
     const said = () => (bot.sendStreamMessage.mock.calls as unknown[][]).filter((call) => call[2] === '' && call[3] === true && typeof call[4] === 'string' && (call[4] as string).startsWith('Goodbye')).map((call) => call[4]);
+    // Nobody is said goodbye to any more: the reply is done once it was sent, and the Brick stays with them
     const finish = async () => {
+        const before = said().length;
         gates.splice(0).forEach((open) => open());
-        await vi.waitFor(() => expect(bot.leaveAllSpaces).toHaveBeenCalled());
+        await vi.waitFor(() => expect(said().length).toBeGreaterThan(before));
         await new Promise((resolve) => setTimeout(resolve, 0));
     };
-    return { behavior, bot, aiService, said, finish };
+    const lead = (type: 'area' | 'person', name: string) =>
+        behavior.startLeading({ userId: 1, arabic: false }, { type, name, position: { x: 105, y: 100 } }).begin() as Promise<boolean>;
+    return { behavior, bot, aiService, said, finish, lead };
 }
 
 for (const [name, make] of Object.entries(behaviors)) {
     describe(`${name} arrival message`, () => {
         for (const type of ['area', 'person'] as const) {
             it(`says it once for a trip to a ${type}, however many ticks it stands at the target`, async () => {
-                const { behavior, aiService, said, finish } = setUp(make);
-                behavior.startLeading('person-uuid', { type, name: 'Game Zone', position: { x: 105, y: 100 } });
+                const { behavior, bot, aiService, said, finish, lead } = setUp(make);
+                await lead(type, 'Game Zone');
                 // The reply is still being made while the ticks go by
                 for (let tick = 0; tick < 20; tick++) behavior.update(16);
                 expect(aiService.generateBotResponseStream).toHaveBeenCalledTimes(1);
                 await finish();
                 for (let tick = 0; tick < 5; tick++) behavior.update(16);
                 expect(said()).toEqual(['Goodbye 1']);
+                expect(bot.leaveAllSpaces).not.toHaveBeenCalled();
             });
         }
 
         it('says it again on the next trip', async () => {
-            const { behavior, bot, said, finish } = setUp(make);
-            behavior.startLeading('person-uuid', { type: 'area', name: 'Game Zone', position: { x: 105, y: 100 } });
+            const { behavior, bot, said, finish, lead } = setUp(make);
+            await lead('area', 'Game Zone');
             behavior.update(16);
             await finish();
             expect(said()).toEqual(['Goodbye 1']);
-            bot.leaveAllSpaces.mockClear();
-            behavior.startLeading('person-uuid', { type: 'area', name: 'Library', position: { x: 105, y: 100 } });
+            await lead('area', 'Library');
             for (let tick = 0; tick < 5; tick++) behavior.update(16);
             await finish();
             expect(said()).toEqual(['Goodbye 1', 'Goodbye 2']);
         });
 
         it('keeps a new trip\'s goodbye for when the one before is done, instead of losing it', async () => {
-            const { behavior, aiService, said, finish } = setUp(make);
-            behavior.startLeading('person-uuid', { type: 'area', name: 'Game Zone', position: { x: 105, y: 100 } });
+            const { behavior, aiService, said, finish, lead } = setUp(make);
+            await lead('area', 'Game Zone');
             behavior.update(16);
             // A new trip starts while the first goodbye is still being made: its ticks wait, they do not use up its claim
-            behavior.startLeading('person-uuid', { type: 'area', name: 'Library', position: { x: 105, y: 100 } });
+            await lead('area', 'Library');
             for (let tick = 0; tick < 5; tick++) behavior.update(16);
             expect(aiService.generateBotResponseStream).toHaveBeenCalledTimes(1);
             await finish();

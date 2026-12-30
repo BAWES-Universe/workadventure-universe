@@ -1198,6 +1198,8 @@ export class IoSocketController {
                             case "followRequestMessage":
                             case "followConfirmationMessage":
                             case "followAbortMessage":
+                            case "guideTripMessage":
+                            case "guideAnswerMessage":
                             case "lockGroupPromptMessage":
                             case "pingMessage":
                             case "askPositionMessage":

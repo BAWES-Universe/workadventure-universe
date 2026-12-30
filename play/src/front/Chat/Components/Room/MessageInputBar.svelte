@@ -77,6 +77,7 @@
     import type { PickedEmoji } from "../../../Components/EmojiPicker/emojiData";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
     import { draftMessageService } from "../../Services/DraftMessageService";
+    import { composerStarterStore } from "../../Stores/ComposerStarterStore";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import { MatrixChatRoom } from "../../Connection/Matrix/MatrixChatRoom";
@@ -87,6 +88,8 @@
     import { isVoiceNoteFileName, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
     import { askForNotifications, replyMoment } from "../../../Notification/Push/NotificationAsk";
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
+    import TakeMeRow from "../../Bricks/TakeMeRow.svelte";
+    import { myBricksByChatId } from "../../Bricks/MyBricksStore";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
     import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
@@ -305,6 +308,19 @@
     let draftLoaded = false;
     let restoredDraftFor: string | undefined;
     $: restoreContinuedDraft($proximitySessions, draftLoaded);
+    $: takeStarter($composerStarterStore, draftLoaded);
+
+    // Words the game started for this chat ("Take me to "), once the box is ready: never over something typed.
+    function takeStarter(starter: { roomId: string; words: string } | undefined, loaded: boolean) {
+        if (!loaded || starter?.roomId !== room.id) return;
+        composerStarterStore.set(undefined);
+        if (!isEmptyMessage(message)) return;
+        // A plain trailing space would not show in the box
+        message = starter.words.replace(/ $/, "\u00a0");
+        tick()
+            .then(focusMessageInputAtEnd)
+            .catch((error) => console.warn(error));
+    }
 
     function restoreContinuedDraft(sessions: ProximitySession<ChatMessage>[], loaded: boolean) {
         if (!loaded || !(room instanceof ProximityChatRoom)) return;
@@ -405,6 +421,8 @@
     // Tracked on its own: a partner that turns out to be a bot after the box opened holds the text too (Sentry on #2048)
     $: keysHeldHere = holdsKeys(partner, room instanceof GuestBrickChatRoom || room instanceof PendingBrickChatRoom);
     $: keyHeld = keysHeldHere && looksLikeAKeyPastedWords(message);
+    /** The person's own Brick, in its own chat. */
+    $: ownBrick = partner?.chatId ? $myBricksByChatId.get(partner.chatId) : undefined;
 
     function clearHeldKey() {
         const held = message;
@@ -1563,6 +1581,14 @@
             {/if}
         </div>
     </div>
+{/if}
+<!-- "Take me to " in the chat with your own Brick: the places of the room, to tap -->
+{#if ownBrick && !keyHeld}
+    <TakeMeRow
+        brickId={ownBrick.id}
+        {message}
+        on:pick={(event) => sendMessage(event.detail).catch((error) => console.error(error))}
+    />
 {/if}
 <svelte:document on:selectionchange={keepCaret} />
 <div

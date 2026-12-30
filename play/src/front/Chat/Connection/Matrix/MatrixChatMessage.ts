@@ -37,6 +37,7 @@ import {
     type GuestChatLine,
     type MadeBrick,
 } from "../../Bricks/Brick";
+import { readBrickVisit, type BrickVisitDid } from "../../Bricks/BrickVisitField";
 import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
@@ -249,6 +250,7 @@ export class MatrixChatMessage implements ChatMessage {
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
     brickMade: MadeBrick[];
+    brickVisit: BrickVisitDid | undefined;
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
     /** A note the Brick tried to send and could not confirm. */
@@ -309,6 +311,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.answeredNearby = cards.answeredNearby;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
+        this.brickVisit = cards.brickVisit;
         this.brickReports = cards.brickReports;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
@@ -659,6 +662,7 @@ export class MatrixChatMessage implements ChatMessage {
             answeredNearby: readAnsweredNearby(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
+            brickVisit: readBrickVisit(sender, content),
             brickReports: readBrickReports(sender, content),
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
@@ -711,6 +715,7 @@ export class MatrixChatMessage implements ChatMessage {
             answeredNearby: this.answeredNearby,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
+            brickVisit: this.brickVisit,
             brickReports: this.brickReports,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,

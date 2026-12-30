@@ -213,6 +213,8 @@ export interface BotPlayerMemory {
     dmEventTs?: number;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
+    /** A visit ended or asked for by talking (game #2406): carried with this direct-message reply. */
+    pendingVisit?: import('../server/BrickVisitNote').BrickVisitNote;
     /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */
     answersSaved?: (note: import('../ai/AnswerTools').AnswersNote) => Promise<string | undefined>;
     /**
