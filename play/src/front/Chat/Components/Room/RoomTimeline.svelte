@@ -159,6 +159,8 @@
     import { openDirectChatRoom } from "../../Utils";
     import BrickChatTabs from "../../Bricks/Team/BrickChatTabs.svelte";
     import { teamPanel } from "../../Bricks/Team/TeamView";
+    import { teamPosts } from "../../Bricks/Team/TeamPosts";
+    import TeamPostCard from "../../Bricks/Team/TeamPostCard.svelte";
     import { teamNotes } from "../../Bricks/Team/TeamNotes";
     import { forThisChat } from "../../Bricks/Team/TeamCard";
     import TeamNoteCard from "../../Bricks/Team/TeamNoteCard.svelte";
@@ -716,6 +718,9 @@
         if (teamBrick) openBrickChat(teamBrick.id).catch((error) => console.error(error));
     }
     $: teamId = teamBrick?.id ?? sharedChatBrickId;
+    // All the cards share one live view. Their content and revision come from Orbit, never a Matrix claim.
+    $: postingBrick = teamBrick?.id;
+    $: postsForTeam = postingBrick ? teamPosts(postingBrick) : undefined;
     $: notesForTeam = teamId ? teamNotes(teamId) : undefined;
     $: currentNotes = notesForTeam ?? readable(undefined);
     let checkedMembers: number | undefined;
@@ -1986,6 +1991,8 @@
                                             team={!!teamBrick}
                                             notes={notesForTeam}
                                         />
+                                    {:else if card.kind === "post" && postsForTeam && $currentNotes?.data}
+                                        <TeamPostCard posts={postsForTeam} postId={card.id} messages={$messages} />
                                     {:else if card.kind === "open" && $currentNotes?.data}
                                         <button
                                             type="button"

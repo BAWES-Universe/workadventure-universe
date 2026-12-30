@@ -8,6 +8,8 @@
  * The Brick answers when it is spoken to (its name, a reply to it, the next thing someone says right after it answered them,
  * a file with a question) and keeps quiet while people talk among themselves. Alone in the chat, a person is always answered.
  */
+import { forwardedOf } from './Forwarded';
+import type { PostTurn } from '../ai/TeamPostTools';
 import { TEAM_CARD_KEY, type TeamCard } from '../ai/TeamNoteTools';
 import type { BotConfiguration } from '../server/AdminApiService';
 import type { ReplyLimitReached } from '../ai/types';
@@ -44,6 +46,7 @@ export interface TeamLine {
 export interface TeamAsk {
     botId: string;
     roomId: string;
+    postTurn?: PostTurn;
     config: BotConfiguration;
     asker: { uuid: string; name: string; matrixUserId: string };
     /** Everyone in the Brick, by name. */
@@ -223,6 +226,8 @@ export class TeamChat {
                 if (heard === null) return;
                 if (heard) text = text ? `${text}\n[Voice note] ${heard}` : `[Voice note] ${heard}`;
             }
+            const forward = forwardedOf(content);
+            const asked = forward ? forward.note : read.note ? text : typedWords(content);
             const attachments = [...read.attachments];
             // What they are asking about: the message they replied to, or their own files just before
             const about = replied && isFile(replied) ? [replied] : attachments.length === 0 ? ownFiles(before, event) : [];
@@ -234,6 +239,19 @@ export class TeamChat {
                 if (read.failed) await this.say(botId, roomId, TEAM_TROUBLE_LINE, {}, 'm.notice');
                 return;
             }
+            // A photo can be selected only from the event, a direct reply or this speaker's preceding files.
+            const photos = [event, ...about].filter((one) => one.room_id === roomId && one.content?.msgtype === 'm.image' &&
+                isFile(one) && one.content.url.startsWith('mxc://') && !one.unsigned?.redacted_because);
+            const postTurn: PostTurn | undefined = asked.trim() && event.event_id ? {
+                eventId: event.event_id,
+                at: event.origin_server_ts ?? Date.now(),
+                ...(photos.length === 1 ? { imageEventId: photos[0].event_id } : {}),
+                stillAllowed: async () => {
+                    const current = await this.rooms.check(botId, roomId);
+                    return !!current && !current.blocked && current.roster.shared && current.joined.includes(event.sender)
+                        && current.roster.people.some((person) => person.uuid === speaker.uuid && person.chatId === event.sender);
+                },
+            } : undefined;
             const replyingTo = replied ? teamLines([replied], state.roster.people, botUserId, name)[0] : undefined;
             // From here whoever asked pays for this message, so it is never handled a second time
             await hooks?.paid();
@@ -241,6 +259,7 @@ export class TeamChat {
                 botId,
                 config,
                 roomId,
+                ...(postTurn ? { postTurn } : {}),
                 asker: { uuid: speaker.uuid, name: speaker.name, matrixUserId: event.sender },
                 team: state.roster.people.map((person) => person.name),
                 history: teamLines(before, state.roster.people, botUserId, name),

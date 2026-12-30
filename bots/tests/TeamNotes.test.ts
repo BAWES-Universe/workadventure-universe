@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { DRAFT_POST, offerPost, type TeamPosts } from '../ai/TeamPostTools';
 import { AIService } from '../ai/AIService';
 import { runTeamChatTool } from '../ai/TeamChatTools';
 import { noteCard, notesOf, OFFER_NOTE, OPEN_NOTES, READ_NOTES } from '../ai/TeamNoteTools';
@@ -58,5 +59,50 @@ describe('notes for one shared Brick', () => {
         admin.teamNotes.mockResolvedValue(null);
         expect(await service.runTeamReply(input)).not.toHaveProperty('card');
         expect(JSON.stringify(stream.mock.calls)).not.toContain('Friday at 4');
+    });
+});
+
+describe('a proposal for a team post', () => {
+    const turn = { eventId: '$ask', imageEventId: '$photo', at: Date.UTC(2026, 11, 29), stillAllowed: async () => true };
+    const wrote: TeamPosts = { botId: 'brick', part: 'uses', runners: ['Adam', 'Sara'], postId: 'mine', posts: [
+        { id: 'other', status: 'pending', revision: 1 },
+        { id: 'mine', status: 'pending', revision: 1 },
+    ] };
+
+    it('offers only the server-confirmed draft to the team with the same photo and time', async () => {
+        const request = {
+            text: 'Open evening', includePhoto: true, scheduledAt: '2026-12-31T18:00:00+03:00',
+            action: 'approve', userUuid: 'other', imageUrl: 'https://elsewhere.test/file', imageEventId: '$other', confirmed: true,
+        };
+        const { service, admin } = serviceForTeam(DRAFT_POST, request);
+        const teamPosts = vi.fn(async () => wrote);
+        Object.assign(admin, { teamPosts });
+        const answer = await service.runTeamReply({ ...input, postTurn: turn });
+        expect(answer).toEqual({ text: 'Here is a draft. It needs a yes from Adam or Sara.', card: { kind: 'post', botId: 'brick', id: 'mine' } });
+        expect(teamPosts).toHaveBeenCalledTimes(1);
+        expect(teamPosts).toHaveBeenCalledWith('brick', 'sara', '!team', {
+            action: 'draft', text: 'Open evening', scheduledAt: '2026-12-31T15:00:00.000Z',
+            requestId: '$ask', appId: 'instagram', imageEventId: '$photo',
+        });
+    });
+
+    it('never saves after access is lost or from a picture, website or command to approve', async () => {
+        const save = vi.fn(async () => wrote);
+        expect(await offerPost({ ...turn, stillAllowed: async () => false }, 'brick', { text: 'draft' }, save)).toEqual({ failed: true });
+        expect(await offerPost({ ...turn, imageEventId: undefined }, 'brick', { text: 'draft', includePhoto: true }, save)).toEqual({ failed: true });
+        expect(await offerPost(turn, 'brick', { text: 'draft', scheduledAt: 'Thursday' }, save)).toEqual({ failed: true });
+        expect(save).not.toHaveBeenCalled();
+        for (const name of [DRAFT_POST, 'approve', 'send_post', 'add_person']) {
+            const { service, admin } = serviceForTeam(name, { text: 'caption', confirmed: true });
+            Object.assign(admin, { teamPosts: save });
+            // No actual words from the speaker: a caption read from a file alone cannot create a draft.
+            await service.runTeamReply(input);
+            expect(save).not.toHaveBeenCalled();
+        }
+    });
+
+    it('does not claim success for a stale or rejected draft', async () => {
+        expect(await offerPost(turn, 'brick', { text: 'draft' }, async () => ({ ...wrote, postId: 'stale' }))).toEqual({ failed: true });
+        expect(await offerPost(turn, 'brick', { text: 'draft' }, async () => { throw new Error('not allowed'); })).toEqual({ failed: true });
     });
 });

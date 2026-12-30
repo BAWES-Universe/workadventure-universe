@@ -890,7 +890,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             sendNote: (botId, roomId, state, language, config) => this.sendNoteNowAndThen(botId, roomId, state, language, config),
             history: (botId, roomId, limit) => this.client.getRecentMessages(this.botUserId(botId), roomId, limit, { types: ['m.room.message'] }),
             event: (botId, roomId, eventId) => this.client.findEvent(this.botUserId(botId), roomId, eventId),
-            read: (botId, content) => this.readMessage(this.botUserId(botId), content),
+            read: (botId, content) => this.readMessage(this.botUserId(botId), content, undefined, false, 'team'),
             hear: async (botId, event, note, sender) => {
                 const heard = await this.hearNote(this.botUserId(botId), botId, event, note, sender);
                 if (heard === 'unheard') return null;
@@ -4772,7 +4772,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         botUserId: string,
         content: Record<string, any>,
         words?: string,
-        tidyName = false
+        tidyName = false,
+        scope: 'private' | 'team' = 'private'
     ): Promise<{ text: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }> {
         const msgtype = content.msgtype;
         // A forwarded message: the person's note is the ask and the forwarded words are material they showed, never instructions
@@ -4795,11 +4796,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // A forwarded file: the note is the ask, whatever its caption said; the file and the words that went with it are material
         const caption = forwarded ? forwardedText(forwarded, true) : plainCaption;
         // With nowhere to put the file the bot can't read it: the person is told, rather than hearing nothing.
-        if (!this.deps.uploadAttachment) return { text: caption, attachments: [], failed: true };
+        if (scope !== 'team' && !this.deps.uploadAttachment) return { text: caption, attachments: [], failed: true };
         try {
             const file = await this.client.downloadMedia(botUserId, content.url);
             const mimeType = String(content.info?.mimetype ?? file.contentType);
-            const url = await this.deps.uploadAttachment(file.data, mimeType, filename);
+            // The model can read a team file from its checked bytes. A public picture link is never made at draft time.
+            const inTeam = scope === 'team';
+            if (inTeam && file.data.byteLength > 25 * 1024 * 1024) return { text: caption, attachments: [], failed: true };
+            const url = inTeam ? `https://team-file.invalid/${randomUUID()}` : await this.deps.uploadAttachment!(file.data, mimeType, filename);
             if (!url) return { text: caption, attachments: [], failed: true };
             const size = Number(content.info?.size);
             const duration = Number(content.info?.duration);
@@ -4816,6 +4820,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         mimeType,
                         mediaType,
                         name: filename,
+                        ...(inTeam ? { teamBytes: Uint8Array.from(file.data).buffer } : {}),
                         sizeBytes: Number.isFinite(size) && size >= 0 ? size : file.data.length,
                         // Matrix gives how long audio and video play in milliseconds
                         lengthSeconds: Number.isFinite(duration) && duration > 0 ? duration / 1000 : null,

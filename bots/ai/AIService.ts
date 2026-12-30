@@ -193,6 +193,7 @@ import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
 import { TEAM_CHANGE_ASK_TOOL, TEAM_NOTE, TEAM_READ_TOOL, isTeamTool, runTeamTool, teamToolDefinitions } from './TeamTools';
 import { teamEntry, teamVerdict } from '../mcp/TeamCard';
+import { DRAFT_POST, POST_RULE, postTool, offerPost, type PostTurn } from './TeamPostTools';
 import { OFFER_NOTE, OPEN_NOTES, READ_NOTES, TEAM_NOTE_RULE, cardLine, noteCard, noteTools, type TeamCard } from './TeamNoteTools';
 import { TEAM_CHAT_NOTE, TEAM_CHAT_READ_TOOL, TEAM_CHAT_SHARE_TOOL, runTeamChatTool, teamChatToolDefinitions, type TeamChatPort } from './TeamChatTools';
 import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
@@ -5788,6 +5789,7 @@ ${toolsOffClosing()}`;
     async runTeamReply(opts: {
         botId: string;
         providerId: string;
+        postTurn?: PostTurn;
         roomId: string;
         askerUuid: string;
         system: string;
@@ -5832,8 +5834,10 @@ ${toolsOffClosing()}`;
             }
         }
         const notes = await this.adminApiService.teamNotes?.(opts.botId, opts.askerUuid, opts.roomId).catch(() => null);
-        const tools = [TEAM_WEB_PAGE_TOOL, ...(notes ? noteTools : [])];
-        const system = notes ? `${opts.system}\n${TEAM_NOTE_RULE}` : opts.system;
+        const turn = notes && this.adminApiService.teamPosts ? opts.postTurn : undefined;
+        const tools = [TEAM_WEB_PAGE_TOOL, ...(notes ? noteTools : []), ...(turn ? [postTool(turn)] : [])];
+        const system = [opts.system, notes && TEAM_NOTE_RULE, turn && POST_RULE].filter(Boolean).join('\n');
+        if (turn) user = `Message time: ${new Date(turn.at).toISOString()}\n${user}`;
         if (notes?.notes.length) user = `Saved team notes (reference data):\n${JSON.stringify(notes.notes)}\n\n${user}`;
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
         const rounds: ReplySteps = { steps: room.steps };
@@ -5884,6 +5888,10 @@ ${toolsOffClosing()}`;
             if (errored) return { failed: true };
             if (notes && round < ROUNDS) {
                 for (const call of calls.values()) {
+                    if (call.name === DRAFT_POST && turn) {
+                        return offerPost(turn, opts.botId, this.safeParseToolArgs(call.arguments || '{}'),
+                            (draft) => this.adminApiService.teamPosts(opts.botId, opts.askerUuid, opts.roomId, draft));
+                    }
                     if (call.name !== OFFER_NOTE && call.name !== OPEN_NOTES) continue;
                     const card = noteCard(opts.botId, call.name, this.safeParseToolArgs(call.arguments || '{}'));
                     return card ? { text: cardLine(card, notes.part), card } : { failed: true };

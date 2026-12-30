@@ -11,6 +11,7 @@ import {
 import { resolveCredentialUrl } from "../../admin-api/iframeAuth";
 import { freshOrbitAccessToken, type GameTokenHolder } from "../../admin-api/orbitAccessToken";
 import type { PushOverview, PushSettings } from "../../../Notification/Push/PushSettings";
+import type { PostAction } from "../../../Chat/Bricks/Team/TeamPosts";
 import type { NoteAction } from "../../../Chat/Bricks/Team/TeamNotes";
 import type { GuestChatLine } from "../../../Chat/Bricks/Brick";
 import { ChatPusherSchema, type ChatPusher, type PushActivityReport } from "../../../Notification/Push/PushChat";
@@ -1555,6 +1556,13 @@ export class BotApiService {
     async listMyBricks(): Promise<unknown> {
         const response = await this.fetch("/api/bricks");
         return response.json();
+    }
+
+    async teamPosts(brickId: string, action?: PostAction): Promise<unknown> {
+        return this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/team-posts`,
+            action ? { method: "POST", body: JSON.stringify(action) } : { cache: "no-store" }
+        );
     }
 
     async teamNotes(brickId: string, action?: NoteAction): Promise<unknown> {

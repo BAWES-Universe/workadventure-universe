@@ -3,6 +3,7 @@ import { holdsAKey } from '../matrix/KeyInChat';
 /** The card only shows a proposal. The tap goes from Play to Orbit as the person who saw it. */
 export type TeamCard =
     | { kind: 'note'; botId: string; text: string; askedBy?: string }
+    | { kind: 'post'; botId: string; id: string }
     | { kind: 'open'; botId: string; page: 'notes' };
 
 export const TEAM_CARD_KEY = 'universe.team';
@@ -69,6 +70,7 @@ export function noteCard(botId: string, name: string, args: Record<string, unkno
 }
 
 export function cardLine(card: TeamCard, part: TeamNotes['part']): string {
+    if (card.kind === 'post') return 'Here is a draft.';
     if (card.kind === 'open') return 'What it knows';
     return part === 'runs' ? 'Save for the team?' : 'Suggest this to the team?';
 }

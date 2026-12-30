@@ -2,6 +2,7 @@ import { z } from "zod";
 import { botIdFromChatId } from "../../Bots/BotChatStatus";
 
 const card = z.discriminatedUnion("kind", [
+    z.object({ kind: z.literal("post"), botId: z.string(), id: z.string().min(1) }),
     z.object({
         kind: z.literal("note"),
         botId: z.string(),
@@ -24,5 +25,6 @@ export function readTeamCard(sender: string | undefined, content: Record<string,
 export function forThisChat(card: TeamCard, id: string, team: boolean, me: string | null): boolean {
     if (card.botId !== id) return false;
     if (card.kind === "open") return true;
+    if (card.kind === "post") return team;
     return card.askedBy ? !!me && card.askedBy === me : !team;
 }

@@ -1158,6 +1158,21 @@ const chat: BaseTranslation = {
     brick: {
         // A Brick a team shares (step 1): sharing it, who is in it, and leaving
         team: {
+            postOn: "Post on {app}",
+            needsYes: "Needs a yes",
+            goingOut: "Going out",
+            sentPost: "Posted",
+            failedPost: "Couldn’t post",
+            pausedPost: "Paused",
+            stoppedPost: "Stopped",
+            saidYes: "{name} said yes, {time}",
+            exactPost: "This is exactly what goes out.",
+            othersYes: "{names} can say yes too.",
+            yesPost: "Yes, post it",
+            changePost: "Change",
+            noPost: "No",
+            stopPost: "Stop this post",
+            takeOverPost: "Take over this post",
             knows: "What it knows",
             onlyWords: "Only these words are shared",
             suggestTeam: "Suggest this to the team?",

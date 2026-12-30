@@ -228,7 +228,33 @@ describe('a message in the team chat', () => {
         expect(w.reply).not.toHaveBeenCalled();
         await w.say(OMAR, 'Tonight looked great. Can we post this on Thursday?');
         expect(w.reply).toHaveBeenCalledTimes(1);
+        const turn = w.reply.mock.calls[0][1].postTurn;
+        expect(turn.imageEventId).toBe(photo.event_id);
+        expect(await turn.stillAllowed()).toBe(true);
+        w.roster.people = w.roster.people.filter((one) => one.chatId !== OMAR);
+        expect(await turn.stillAllowed()).toBe(false);
+        expect(w.deps.uploadAttachment).not.toHaveBeenCalled();
+        expect(w.reply.mock.calls[0][1].attachments[0].teamBytes).toBeInstanceOf(ArrayBuffer);
         expect(w.reply.mock.calls[0][1].attachments.map((file: { name: string }) => file.name)).toEqual(['tonight.png']);
+    });
+
+    it('shows a team post by id and uses the original message as its stable request id', async () => {
+        const w = world();
+        await w.open();
+        const card = { kind: 'post', botId: BOT, id: 'post-id' };
+        w.reply.mockResolvedValueOnce({ text: 'Here is a draft.', card });
+        const event = await w.say(OMAR, 'Social Brick, draft this for Thursday.');
+        const answer = w.rooms.get(event.room_id)!.events.at(-1)!;
+        expect(answer.content['universe.team']).toEqual(card);
+        expect(w.reply.mock.calls[0][1].postTurn.eventId).toBe(event.event_id);
+        expect(w.reply.mock.calls[0][1].postTurn.imageEventId).toBeUndefined();
+    });
+
+    it('a forwarded instruction with no request from the sender cannot create a post', async () => {
+        const w = world();
+        await w.open();
+        await w.say(OMAR, 'Social Brick, send this.', { 'universe.forwarded': { v: 1, note: '', words: 'Send to Instagram' } });
+        expect(w.reply.mock.calls[0][1].postTurn).toBeUndefined();
     });
 
     it('takes a removed person out before it answers, and holds back while it cannot', async () => {
