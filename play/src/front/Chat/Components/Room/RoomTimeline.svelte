@@ -155,6 +155,7 @@
         loadMyBricksAfterPending,
         myBricksByChatId,
         myBricksStore,
+        withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
@@ -208,9 +209,11 @@
     if (!hasContext(NAME_BY_CHAT_ID_CONTEXT)) {
         setContext(
             NAME_BY_CHAT_ID_CONTEXT,
-            createNameByChatIdStore(
-                gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
+            withMyBrickNames(
+                createNameByChatIdStore(
+                    gameManager.getCurrentGameScene().userProviderMerger,
+                    withMyBricks(currentChatPeople()?.store)
+                )
             )
         );
     }
