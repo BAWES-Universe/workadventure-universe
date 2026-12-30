@@ -22,7 +22,7 @@ const opened = {
         id: ID,
         title: "Quests board",
         kind: "app",
-        makerName: "Scout",
+        makerName: "Brick",
         owner: { name: "Alice" },
         version: 2,
         openScope: "chat",
@@ -649,7 +649,7 @@ describe("ArtifactsService", () => {
             { headers: { Authorization: "secret" } }
         );
         expect(answer).toMatchObject({ total: 51, next: 50 });
-        expect(answer.artifacts[0]).toMatchObject({ id: ID, makerName: "Scout", updatedAt: row.updatedAt });
+        expect(answer.artifacts[0]).toMatchObject({ id: ID, makerName: "Brick", updatedAt: row.updatedAt });
         expect(answer.artifacts[0]).not.toHaveProperty("makerBotId");
     });
 
