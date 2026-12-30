@@ -4,6 +4,7 @@ import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { TEAM_FOR_KEY, TEAM_HELD_LINE, TEAM_SHARED_KEY, namesIt, spokenTo, teamLines } from '../matrix/TeamChat';
 import { LEFT_BRICK_REASON, teamRosterOf, type TeamRoster } from '../matrix/TeamRooms';
 import { teamCardWords, teamEntry, teamShareWords, TEAM_SHARE_TOOL, isBuiltInTeamAction } from '../mcp/TeamCard';
+import { AIService } from '../ai/AIService';
 import { runTeamChatTool, TEAM_CHAT_READ_TOOL, TEAM_CHAT_SHARE_TOOL } from '../ai/TeamChatTools';
 
 const config = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as', hsToken: 'hs' };
@@ -361,6 +362,72 @@ describe('a reply to something said long ago', () => {
         await w.say(OMAR, 'can you bring the charger too?', { 'm.relates_to': { 'm.in_reply_to': { event_id: old.event_id } } });
         await w.say(OMAR, 'did you see this?', { 'm.relates_to': { 'm.in_reply_to': { event_id: '$gone' } } });
         expect(w.reply).not.toHaveBeenCalled();
+    });
+});
+
+describe('a key pasted in the team chat', () => {
+    // Put together so no scanner takes this file for a leak
+    const KEY = ['sk-', 'proj-abcdefghijklmnopqrstuvwxyz0123'].join('');
+
+    it('never reaches an answer later: not from the history, the quote, its file or a person’s own chat', async () => {
+        const w = world();
+        await w.open();
+        const pasted = w.put(w.roster.roomId!, LINA, { msgtype: 'm.text', body: `use ${KEY}` });
+        const photo = w.put(w.roster.roomId!, OMAR, { msgtype: 'm.image', body: `here ${KEY}`, filename: 'key.png', url: 'mxc://matrix.test/abc' });
+        await w.say(OMAR, 'Social Brick, what is in that picture?');
+        await w.say(OMAR, 'Social Brick, what did Lina say?', { 'm.relates_to': { 'm.in_reply_to': { event_id: pasted.event_id } } });
+        await w.say(OMAR, 'Social Brick, and this one?', { 'm.relates_to': { 'm.in_reply_to': { event_id: photo.event_id } } });
+        expect(w.reply).toHaveBeenCalledTimes(3);
+        expect(JSON.stringify(w.reply.mock.calls.map((call) => call[1]))).not.toContain(KEY);
+        expect(w.reply.mock.calls.map((call) => call[1].attachments)).toEqual([[], [], []]);
+        expect(w.reply.mock.calls[1][1].replyingTo).toBeUndefined();
+        expect(JSON.stringify(await w.bridge.readTeamChat(BOT, 'uuid-sara'))).not.toContain(KEY);
+    });
+});
+
+describe('a team room being made', () => {
+    it('is left when it cannot be kept, so no second unkept room is left behind', async () => {
+        const w = world();
+        w.orbit.keepTeamRoom.mockRejectedValueOnce(new Error('down'));
+        await expect(w.bridge.openTeamChat(BOT, 'uuid-sara')).rejects.toThrow('down');
+        expect(w.client.leaveRoom).toHaveBeenCalledWith(BOT_USER, '!team1:matrix.test');
+        expect(w.client.invite).not.toHaveBeenCalled();
+    });
+
+    it('is waited for by a purge of the Brick, and none is made once that began', async () => {
+        const w = world();
+        const order: string[] = [];
+        let make!: () => void;
+        const made = new Promise<void>((resolve) => (make = resolve));
+        const createRoom = w.client.createRoom.getMockImplementation()!;
+        w.client.createRoom.mockImplementationOnce(async (bot: string) => {
+            await made;
+            order.push('made');
+            return createRoom(bot);
+        });
+        w.client.getJoinedRooms = vi.fn(async () => (order.push('rooms read'), null));
+        const opening = w.bridge.openTeamChat(BOT, 'uuid-sara');
+        await vi.waitFor(() => expect(w.client.createRoom).toHaveBeenCalled());
+        const purge = w.bridge.purgeChats(BOT);
+        make();
+        await Promise.all([opening, purge]);
+        expect(order).toEqual(['made', 'rooms read']);
+        expect(await w.bridge.openTeamChat(BOT, 'uuid-sara')).toEqual({ refused: 'not_found' });
+    });
+});
+
+describe('a file shared in the team chat', () => {
+    it('is read as far as the asker’s own limit allows, else the Brick’s', async () => {
+        const limits = async (resolved: unknown) => {
+            const service = Object.assign(Object.create(AIService.prototype), {
+                resolveProvider: vi.fn(async () => resolved),
+                readCharsFor: () => 30_000,
+            }) as AIService;
+            return service.teamReadChars(BOT, 'p', 'uuid-omar');
+        };
+        expect(await limits({ resting: false, member: {}, config: { limits: { readChars: 5_000 } } })).toBe(5_000);
+        expect(await limits({ resting: false, config: { limits: { readChars: 5_000 } } })).toBe(30_000);
+        expect(await limits({ resting: true, line: 'no' })).toBe(30_000);
     });
 });
 

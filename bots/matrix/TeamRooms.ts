@@ -169,7 +169,13 @@ export class TeamRooms {
             }
             if (!roomId) {
                 const made = await this.deps.client.createRoom(botUserId, teamRoomBody(botId, roster.name));
-                roomId = await this.deps.orbit.keepTeamRoom(botId, made, replaces);
+                try {
+                    roomId = await this.deps.orbit.keepTeamRoom(botId, made, replaces);
+                } catch (error) {
+                    // Nobody is in it yet, so it is left. Had Orbit kept it after all, the next open finds the Brick gone and swaps it
+                    await this.deps.client.leaveRoom(botUserId, made).catch(() => undefined);
+                    throw error;
+                }
                 if (replaces) this.rooms.delete(replaces);
                 if (roomId !== made) await this.deps.client.leaveRoom(botUserId, made).catch(() => undefined);
                 if (!roomId) return { refused: 'not_found' };

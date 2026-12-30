@@ -1636,7 +1636,7 @@
                     {:else if matrixRoom && teamBrick}
                         <TeamChatTitle
                             brick={teamBrick}
-                            {memberCount}
+                            members={$roomMembers}
                             onOpen={() => teamBrick && openBrickPage(teamBrick.id)}
                         />
                     {:else if matrixRoom && $directPartner}

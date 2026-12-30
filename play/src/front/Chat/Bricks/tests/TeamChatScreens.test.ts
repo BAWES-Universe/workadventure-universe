@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import type { writable } from "svelte/store";
-import { get } from "svelte/store";
+import { get, writable } from "svelte/store";
 import { tick } from "svelte";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -133,6 +132,27 @@ describe("opening a team chat", () => {
         expect(get(teamChatBricks).get(ROOM)?.name).toBe("Social Brick");
     });
 
+    it("shows the chat asked for last, when another Brick's is still opening", async () => {
+        const other = "1b7c1d2e-1111-4222-8333-944455556666";
+        let first!: (answer: { roomId: string }) => void;
+        api.openTeamChat.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    first = resolve;
+                })
+        );
+        api.openTeamChat.mockResolvedValueOnce({ roomId: "!other:matrix.test" });
+        api.joinRoom.mockImplementation((id: string) => Promise.resolve({ id }));
+
+        const early = openTeamChat(BRICK);
+        await expect(openTeamChat(other)).resolves.toBe(true);
+        first({ roomId: ROOM });
+        await expect(early).resolves.toBe(true);
+
+        expect(api.openTeamChat).toHaveBeenCalledTimes(2);
+        expect(api.showRoom.mock.calls).toEqual([[{ id: "!other:matrix.test" }]]);
+    });
+
     it("says why when nobody else has joined yet, and stays where it was", async () => {
         api.openTeamChat.mockRejectedValue(refused("not_shared"));
 
@@ -172,11 +192,19 @@ describe("the two chats' tabs and the team chat's header", () => {
             people: [person("Adam"), person("Sara"), person("Omar"), person("Zed", true)],
         });
 
-        new TeamChatTitle({ target: document.body, props: { brick: social, memberCount: 3, onOpen: vi.fn() } });
+        const omar = writable("join");
+        const members = [{ id: "@omar:matrix.test", membership: omar }];
+        new TeamChatTitle({ target: document.body, props: { brick: social, members, onOpen: vi.fn() } });
         await settle();
 
         expect(document.querySelector('[data-testid="teamChatSees"]')?.textContent).toBe(
             "Adam, Sara, and Omar see this"
         );
+
+        // Taken out: the same number of people in the room's list, but no longer someone who reads it
+        api.getBrickPeople.mockResolvedValue({ brick: social, you: "uses", people: [person("Adam"), person("Sara")] });
+        omar.set("leave");
+        await settle();
+        expect(document.querySelector('[data-testid="teamChatSees"]')?.textContent).toBe("Adam and Sara see this");
     });
 });

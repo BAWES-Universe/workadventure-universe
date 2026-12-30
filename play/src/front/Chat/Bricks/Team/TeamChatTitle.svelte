@@ -1,4 +1,6 @@
 <script lang="ts">
+    import { derived } from "svelte/store";
+    import type { Readable } from "svelte/store";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import TopRowAvatar from "../../Components/TopRow/TopRowAvatar.svelte";
@@ -11,8 +13,8 @@
      * again when the people of the room change. Tapping it opens the Brick's page.
      */
     export let brick: BrickCard;
-    /** How many are in the room now: a change means the people may have changed. */
-    export let memberCount: number;
+    /** The room's people: one coming, going or being taken out means the Brick's people may have changed. */
+    export let members: readonly { id: string; membership: Readable<string> }[];
     export let onOpen: () => void;
 
     let names: string[] = [];
@@ -30,14 +32,19 @@
         }
     }
 
-    function follow(brickId: string, _count: number) {
+    $: standing = derived(
+        members.map((member) => member.membership),
+        (memberships: string[]) => members.map((member, at) => `${member.id} ${memberships[at]}`).join()
+    );
+
+    function follow(brickId: string, _standing: string) {
         // Another Brick's names never show under this one while they are read
         if (brickId !== namesOf) names = [];
         namesOf = brickId;
         readNames(brickId).catch((error) => console.error(error));
     }
 
-    $: follow(brick.id, memberCount);
+    $: follow(brick.id, $standing);
 </script>
 
 <button type="button" class="title" data-testid="teamChatTitle" on:click={onOpen}>

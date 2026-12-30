@@ -36,30 +36,37 @@ export const teamChatBricks: Readable<ReadonlyMap<string, BrickCard>> = derived(
     }
 );
 
-/** The Brick whose team chat is being opened right now: a second tap does nothing more. */
+/** The Brick whose team chat is being opened right now: a second tap on it does nothing more. */
 const opening = writable<string | undefined>(undefined);
+/** Counts the opens asked for: the latest one is what the person wants to see. */
+let asked = 0;
 export const openingTeamChat: Readable<string | undefined> = { subscribe: opening.subscribe };
 
 /**
  * Opens the Brick's team chat: the bot server makes it the first time, puts the person in it, and it is joined and shown.
- * False when it could not be opened; the person is told why.
+ * False when it could not be opened; the person is told why. Another Brick's chat asked for meanwhile wins, and this one
+ * then does nothing more.
  */
 export async function openTeamChat(brickId: string): Promise<boolean> {
-    if (get(opening)) return true;
+    if (get(opening) === brickId) return true;
+    const mine = ++asked;
     opening.set(brickId);
     try {
         const answer = (await botApiService.openTeamChat(brickId)) as { roomId?: unknown } | null;
         const roomId = answer?.roomId;
         if (typeof roomId !== "string") throw new Error("The bot server named no team chat");
         openedHere.update((rooms) => new Map([...rooms, [roomId, brickId]]));
+        if (mine !== asked) return true;
         const connection = await gameManager.getChatConnection();
         const room = await connection.joinRoom(roomId);
+        if (mine !== asked) return true;
         if (!room) throw new Error("The team chat could not be joined");
         bricksPageOpenStore.set(false);
         showRoom(room);
         return true;
     } catch (error) {
         console.warn("Could not open a team chat", error);
+        if (mine !== asked) return true;
         const words = get(LL).chat.brick.team;
         if (refusalCode(error) === "not_shared") {
             warningMessageStore.addWarningMessage(words.teamChatNotYet());
@@ -69,6 +76,6 @@ export async function openTeamChat(brickId: string): Promise<boolean> {
         }
         return false;
     } finally {
-        opening.set(undefined);
+        if (mine === asked) opening.set(undefined);
     }
 }

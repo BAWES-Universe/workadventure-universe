@@ -137,6 +137,9 @@ export function ownFiles(before: MatrixEvent[], event: MatrixEvent): MatrixEvent
     return found;
 }
 
+/** A message holding a key, password or login code: refused when it was sent, so no answer ever reads it. */
+const holdsRefused = (content: Record<string, any>): boolean => content[KEY_REDACTED_FIELD] === true || holdsAKeyAnywhere(content);
+
 /** A message as it reads now: with its writer's latest edit, from the history or as the server hands it over with the message. */
 export function asEdited(event: MatrixEvent, history: MatrixEvent[]): MatrixEvent {
     let latest: MatrixEvent | undefined;
@@ -163,7 +166,7 @@ export function teamLines(events: MatrixEvent[], people: TeamPerson[], botUserId
     return events.flatMap((event): TeamLine[] => {
         if (event.type !== 'm.room.message' || event.content?.['m.relates_to']?.rel_type === 'm.replace') return [];
         const content = edits.get(event.event_id) ?? event.content ?? {};
-        if (content.msgtype === 'm.notice' || typeof content.body !== 'string') return [];
+        if (content.msgtype === 'm.notice' || typeof content.body !== 'string' || holdsRefused(content)) return [];
         const who = event.sender === botUserId ? brickName : (names.get(event.sender) ?? 'Someone who left');
         const kind = FILE_TYPES[content.msgtype];
         const words = typedWords(content);
@@ -196,7 +199,7 @@ export class TeamChat {
         if (!speaker) return;
         const language = detectLanguage(String(content.body ?? ''));
         // A key, password or login code in the team chat is read by everyone: said at once, whoever it was for
-        if (content[KEY_REDACTED_FIELD] === true || holdsAKeyAnywhere(content)) {
+        if (holdsRefused(content)) {
             await this.say(botId, roomId, keyInChatReply(language)).catch(() => undefined);
             return;
         }
@@ -237,7 +240,8 @@ export class TeamChat {
             const attachments = [...read.attachments];
             // What they are asking about: the message they replied to, or their own files just before
             const about = replied && isFile(replied) ? [replied] : attachments.length === 0 ? ownFiles(before, event) : [];
-            for (const file of about) {
+            // A file sent with a key in its words was refused with them
+            for (const file of about.filter((one) => !holdsRefused(one.content ?? {}))) {
                 if (attachments.length >= FILES_MAX) break;
                 attachments.push(...(await this.bridge.read(botId, file.content)).attachments);
             }

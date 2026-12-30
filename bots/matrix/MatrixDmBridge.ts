@@ -943,8 +943,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** The signed-in person opens the team chat of a Brick they are in (the server has checked who they are). */
     openTeamChat(botId: string, userUuid: string): Promise<TeamOpen> {
-        if (!this.teamRooms) return Promise.resolve({ refused: 'not_found' });
-        return this.teamRooms.open(botId, userUuid);
+        const rooms = this.teamRooms;
+        if (!rooms || this.saysNothing(botId)) return Promise.resolve({ refused: 'not_found' });
+        // Tracked like every write of the Brick's: a purge waits for a room being made, and then clears it with the rest
+        return this.profileWriting(botId, () => rooms.open(botId, userUuid));
     }
 
     /** The people of a Brick changed: its team chat is matched to them now rather than at the next sweep. */

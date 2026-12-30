@@ -316,7 +316,7 @@ export class DmReplyService extends BaseBehavior {
         const [primary, ...gallery] = ask.attachments;
         if (primary) {
             const galleryUrls = gallery.map((file) => file.url);
-            const readChars = this.aiService.readCharsFor?.(botId) ?? 20_000;
+            const readChars = (await this.aiService.teamReadChars?.(botId, config.aiProviderRef, asker.uuid)) ?? 20_000;
             text = await this.formatParsedAttachment(text, primary.url, primary.mimeType, primary.mediaType, galleryUrls, botId, undefined, readChars);
             images = await this.collectImageUrls(primary.url, primary.mediaType, primary.mimeType, galleryUrls);
         }

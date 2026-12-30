@@ -5783,6 +5783,20 @@ ${toolsOffClosing()}`;
      * Apps, computer or tasks is touched, and reading a web page is its only tool. It is served and counted as the person who asked:
      * their replies are checked first, their key or allowance pays, and every model call is a usage row of theirs.
      */
+    /**
+     * How much of a file is read for someone asking in a team chat: their own limit where they have one, else the Brick's.
+     * Nothing of theirs is kept.
+     */
+    async teamReadChars(botId: string, providerId: string, askerUuid: string): Promise<number> {
+        try {
+            const resolved = await this.resolveProvider(providerId, botId, { asker: askerUuid });
+            if (!resolved.resting && (resolved as { member?: TeamMember }).member) return ((resolved as Extract<ResolvedProvider, { resting: false }>).config.limits ?? BOT_LIMIT_DEFAULTS).readChars;
+        } catch (error) {
+            console.warn(`[AIService] Bot ${botId}: a team member's limits are not known:`, error instanceof Error ? error.message : error);
+        }
+        return this.readCharsFor(botId);
+    }
+
     async runTeamReply(opts: {
         botId: string;
         providerId: string;
