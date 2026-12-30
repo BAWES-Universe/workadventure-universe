@@ -142,6 +142,19 @@ export function ownFiles(before: MatrixEvent[], event: MatrixEvent): MatrixEvent
     return found;
 }
 
+/** A message as it reads now: with its writer's latest edit, from the history or as the server hands it over with the message. */
+export function asEdited(event: MatrixEvent, history: MatrixEvent[]): MatrixEvent {
+    let latest: MatrixEvent | undefined;
+    const bundled = event.unsigned?.['m.relations']?.['m.replace'] as MatrixEvent | undefined;
+    const later = history.filter((one) => one.content?.['m.relates_to']?.rel_type === 'm.replace' && one.content['m.relates_to'].event_id === event.event_id);
+    for (const edit of [...(bundled ? [bundled] : []), ...later]) {
+        // Only the writer's own edit counts
+        if (edit.sender !== event.sender || !edit.content?.['m.new_content']) continue;
+        if (!latest || (edit.origin_server_ts ?? 0) >= (latest.origin_server_ts ?? 0)) latest = edit;
+    }
+    return latest ? { ...event, content: latest.content['m.new_content'] } : event;
+}
+
 /** The chat as lines of "who: what", with edits applied and the Brick's notes left out. */
 export function teamLines(events: MatrixEvent[], people: TeamPerson[], botUserId: string, brickName: string): TeamLine[] {
     const names = new Map(people.flatMap((person) => (person.chatId ? [[person.chatId, person.name] as const] : [])));
@@ -235,10 +248,6 @@ export class TeamChat {
                 if (attachments.length >= FILES_MAX) break;
                 attachments.push(...(await this.bridge.read(botId, file.content)).attachments);
             }
-            if (!text && attachments.length === 0) {
-                if (read.failed) await this.say(botId, roomId, TEAM_TROUBLE_LINE, {}, 'm.notice');
-                return;
-            }
             // A photo can be selected only from the event, a direct reply or this speaker's preceding files.
             const photos = [event, ...about].filter((one) => one.room_id === roomId && one.content?.msgtype === 'm.image' &&
                 isFile(one) && one.content.url.startsWith('mxc://') && !one.unsigned?.redacted_because);
@@ -252,7 +261,11 @@ export class TeamChat {
                         && current.roster.people.some((person) => person.uuid === speaker.uuid && person.chatId === event.sender);
                 },
             } : undefined;
-            const replyingTo = replied ? teamLines([replied], state.roster.people, botUserId, name)[0] : undefined;
+            if (!text && attachments.length === 0) {
+                if (read.failed) await this.say(botId, roomId, TEAM_TROUBLE_LINE, {}, 'm.notice');
+                return;
+            }
+            const replyingTo = replied ? teamLines([asEdited(replied, all)], state.roster.people, botUserId, name)[0] : undefined;
             // From here whoever asked pays for this message, so it is never handled a second time
             await hooks?.paid();
             const answer = await this.bridge.reply(botId, {

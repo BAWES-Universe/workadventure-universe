@@ -403,6 +403,26 @@ describe('a reply to something said long ago', () => {
         expect(w.reply.mock.calls[0][1].replyingTo).toEqual({ who: 'Social Brick', text: 'Friday at six works.' });
     });
 
+    it.each([
+        ['is still in the history', 0],
+        ['has to be fetched', 45],
+    ])('quotes the message as its writer last edited it, when the original %s', async (_where, since) => {
+        const w = world();
+        await w.open();
+        const old = w.put(w.roster.roomId!, BOT_USER, { msgtype: 'm.text', body: 'Friday at six.' });
+        const edit = (sender: string, body: string) =>
+            w.put(w.roster.roomId!, sender, { msgtype: 'm.text', body: `* ${body}`, 'm.new_content': { msgtype: 'm.text', body }, 'm.relates_to': { rel_type: 'm.replace', event_id: old.event_id } });
+        const own = edit(BOT_USER, 'Friday at seven.');
+        // Someone else's edit of it counts for nothing
+        edit(LINA, 'Friday at nine.');
+        for (let i = 0; i < since; i++) w.put(w.roster.roomId!, LINA, { msgtype: 'm.text', body: `note ${i}` });
+        // The server hands the writer's latest edit over with a message fetched by its id
+        w.client.findEvent.mockResolvedValue({ ...old, unsigned: { 'm.relations': { 'm.replace': own } } });
+        await w.say(OMAR, 'can we move it an hour?', { 'm.relates_to': { 'm.in_reply_to': { event_id: old.event_id } } });
+        expect(w.reply.mock.calls[0][1].replyingTo).toEqual({ who: 'Social Brick', text: 'Friday at seven.' });
+        expect(w.client.findEvent).toHaveBeenCalledTimes(since ? 1 : 0);
+    });
+
     it('between teammates stays between them, and a message that is gone is no reply', async () => {
         const w = world();
         await w.open();
