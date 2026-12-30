@@ -27,10 +27,8 @@ import messageScreen from "./messageScreen";
 import locate from "./locate";
 import broadcast from "./broadcast";
 import install from "./install";
-import dailyPublishing from "./dailyPublishing";
 
 const en_US: BaseTranslation = {
-    dailyPublishing,
     area,
     audio,
     camera,

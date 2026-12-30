@@ -21,10 +21,8 @@ import say from "./say";
 import mapEditor from "./mapEditor";
 import externalModule from "./externalModule";
 import locate from "./locate";
-import dailyPublishing from "./dailyPublishing";
 
 const ca_ES = merge(en_US, {
-    dailyPublishing,
     audio,
     camera,
     chat,

@@ -16,6 +16,8 @@
     import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
+    import FriendCard from "../../Bricks/Friends/FriendCard.svelte";
+    import { friendNote } from "../../Bricks/Friends/FriendNote";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
@@ -23,7 +25,8 @@
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
-    import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
+    import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
+    import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -74,6 +77,7 @@
      */
     let forwardInBar = true;
     const actions = availableActions(message);
+    const friend = replyDepth === 0 ? friendNote(message) : undefined;
     /** One bar button and the gap before it. */
     const BAR_BUTTON_WIDTH = 31;
 
@@ -191,6 +195,7 @@
         !unsent &&
         !isSteps &&
         !isAnswers &&
+        !$friend &&
         replyDepth === 0 &&
         !isQuotedMessage &&
         !$isDeleted &&
@@ -269,6 +274,26 @@
             : value
     );
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
+
+    // A room link that is the whole message is its card, with no bubble behind it, as an artifact is. Under a quote or a
+    // "forwarded" line, and while its words are edited or did not go out, it stays in the bubble those need.
+    $: bareRoomCard =
+        hasLinkCard &&
+        shownBody === "" &&
+        !artifactCard &&
+        !cardsDrawn &&
+        roomLinkOfChat(previewedLinkOf(previewBody ?? "") ?? "") !== undefined &&
+        !message.roomLink &&
+        !message.voiceReply &&
+        !message.brickWork &&
+        !quotedMessage &&
+        !$content?.forwarded &&
+        !$isDeleted &&
+        !deleting &&
+        !deleteFailed &&
+        !notSent &&
+        !showNotSentLine &&
+        $selectedChatMessageToEdit?.id !== id;
 
     const reactionsWithUsers = derived(
         [reactions, ...Array.from(reactions.values()).map((reaction) => reaction.users)],
@@ -363,11 +388,19 @@
             !$isDeleted &&
             !isSteps &&
             !isAnswers &&
+            !$friend &&
             !artifactCard &&
+            !bareRoomCard &&
             replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
-                    {isMyMessage && !messageFromSystem && !$isDeleted && !artifactCard && replyDepth === 0 && !notSent
+                    {isMyMessage &&
+            !messageFromSystem &&
+            !$isDeleted &&
+            !artifactCard &&
+            !bareRoomCard &&
+            replyDepth === 0 &&
+            !notSent
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
@@ -412,6 +445,8 @@
                         {answers}
                         undo={message.undoAnswers && (() => message.undoAnswers?.() ?? Promise.resolve())}
                     />
+                {:else if $friend}
+                    <FriendCard note={$friend} sender={sender?.chatId} fallback={$content?.body ?? ""} />
                 {:else if !notSent}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
@@ -464,6 +499,7 @@
                             body={previewBody}
                             mine={isMyMessage}
                             alone={shownBody === ""}
+                            bare={bareRoomCard}
                             brick={message.brickDirect === true}
                             senderUuid={sender?.uuid}
                             cardedRoomUrl={message.roomLink?.url}

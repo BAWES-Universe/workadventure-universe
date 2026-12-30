@@ -30,6 +30,8 @@ interface Named {
 }
 export interface Personal {
     userId?: string;
+    /** The sign-in this view was loaded with. Writing from the view is only sent as that account. */
+    account?: string;
     today: string;
     days: Day[];
     week: string[];
@@ -42,9 +44,20 @@ export interface Team {
     members: (Named & { days: Day[] })[];
 }
 
-async function ask<T>(path: string, input: object): Promise<T> {
+function accountOf(token: string): string {
+    return localUserStore.identifierOf(token) ?? token;
+}
+
+/** Whose sign-in the next request from this tab carries. Another tab can change it. */
+export function accountNow(): string | undefined {
+    const token = localUserStore.getAuthToken();
+    return token ? accountOf(token) : undefined;
+}
+
+async function ask<T>(path: string, input: object, account?: string): Promise<T> {
     const token = localUserStore.getAuthToken();
     if (!token) throw new Error("Sign in required");
+    if (account !== undefined && account !== accountOf(token)) throw new Error("Session changed");
     const response = await fetch(ABSOLUTE_PUSHER_URL + "daily-publishing/" + path, {
         method: "POST",
         cache: "no-store",
@@ -59,9 +72,13 @@ async function ask<T>(path: string, input: object): Promise<T> {
     return result;
 }
 
-export const loadPersonal = () => ask<Personal>("me", {});
+export async function loadPersonal(): Promise<Personal> {
+    const account = accountNow();
+    return { ...(await ask<Personal>("me", {}, account)), account };
+}
 export const loadTeam = (teamId: string) => ask<Team>("team", { teamId });
 export const loadProfile = (userId: string) => ask<{ pins: Pin[] }>("profile", { userId });
-export const saveNote = (date: string, note: string) => ask<{ date: string; note: string }>("note", { date, note });
-export const savePin = ({ artifactId, version }: Item, why: string | null) =>
-    ask<{ pins: Pin[] }>("pin", { artifactId, version, why });
+export const saveNote = (date: string, note: string, account?: string) =>
+    ask<{ date: string; note: string }>("note", { date, note }, account);
+export const savePin = ({ artifactId, version }: Item, why: string | null, account?: string) =>
+    ask<{ pins: Pin[] }>("pin", { artifactId, version, why }, account);

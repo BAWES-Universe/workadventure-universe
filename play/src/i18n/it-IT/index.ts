@@ -24,10 +24,8 @@ import area from "./area";
 import form from "./form";
 import externalModule from "./externalModule";
 import locate from "./locate";
-import dailyPublishing from "./dailyPublishing";
 
 const it_IT = merge(en_US, {
-    dailyPublishing,
     area,
     audio,
     camera,

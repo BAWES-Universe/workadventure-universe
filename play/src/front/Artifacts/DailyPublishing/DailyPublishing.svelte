@@ -5,7 +5,7 @@
     import { wordsFor } from "../../../i18n/dailyPublishing";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { yourArtifactsList } from "../chatArtifactsList";
-    import { loadPersonal, type Draft, type Personal, type Pin } from "./api";
+    import { accountNow, loadPersonal, type Draft, type Personal, type Pin } from "./api";
     import { byDate, label, openProject, receipt, type ShareResult } from "./calendar";
     import DayEditor from "./DayEditor.svelte";
     import TeamActivity from "./TeamActivity.svelte";
@@ -15,7 +15,8 @@
     export let openTeamCopy: ((teamId: string, copyId: string, version: number) => void) | undefined = undefined;
     const list = yourArtifactsList();
     const tabs = ["discover", "library", "yours"] as const;
-    let tab: (typeof tabs)[number] = "yours";
+    export let tab: (typeof tabs)[number] = "yours";
+    export let savedExpanded = false;
     let me: Personal | undefined;
     let error = false;
     let starting = false;
@@ -33,6 +34,9 @@
     const drafts = new Map<string, Draft>();
 
     $: words = wordsFor($locale);
+    $: hasTeam = signedIn && !!me?.teams.length;
+    // A failed reload keeps the last good view, so only an error with nothing to show sends the person elsewhere.
+    $: if (visible && tab === "library" && (!signedIn || (error && !me) || (me && !hasTeam))) tab = "yours";
     $: last = $list.artifacts[0];
     $: days = byDate(me?.days ?? []);
     $: selected = days.get(dayKey);
@@ -59,15 +63,24 @@
         draft = value;
     }
 
+    // Another tab signed in as someone else: the view in hand is not theirs to read or to save.
+    function dropOtherAccount() {
+        if (!me?.account || me.account === accountNow()) return;
+        me = undefined;
+        share = undefined;
+        draft = false;
+    }
+
     async function refresh() {
         clearTimeout(timer);
         const turn = ++request;
         signedIn = localUserStore.isLogged();
+        error = false;
         if (!signedIn) {
             clear();
             return;
         }
-        error = false;
+        dropOtherAccount();
         const now = new Date();
         const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
         timer = setTimeout(() => {
@@ -84,9 +97,8 @@
         }
     }
     function focus() {
-        if (!visible) return;
-        if (tab === "library") me = undefined;
-        if (!document.hidden) void refresh();
+        // The last answer stays while a newer one is read: the team's work is read again when it arrives.
+        if (visible && !document.hidden) void refresh();
     }
     onMount(() => {
         document.addEventListener("visibilitychange", focus);
@@ -147,11 +159,12 @@
 
 <div
     class="daily"
-    class:exclusive={tab !== "yours" || !!selected || profile}
+    class:saved={savedExpanded}
+    class:exclusive={tab !== "yours" || !!selected || profile || savedExpanded}
     dir={$locale.startsWith("ar") ? "rtl" : "ltr"}
 >
     <nav aria-label={words.activity}>
-        {#each tabs.filter((name) => name !== "discover" || $$slots.discover) as name (name)}
+        {#each tabs.filter((name) => (name !== "discover" || $$slots.discover) && (name !== "library" || hasTeam)) as name (name)}
             <button
                 type="button"
                 class:picked={tab === name}
@@ -178,10 +191,10 @@
     {#if tab === "discover"}
         <slot name="discover" />
     {:else if tab === "library"}
-        <slot name="library" />
-        {#if me}
+        {#if me && hasTeam}
+            <slot name="library" />
             {#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}
-        {:else if !signedIn}<p>{words.signedOut}</p>{/if}
+        {/if}
     {:else if selected && me}
         <button class="back" type="button" on:click={() => (dayKey = "")}>{words.close}</button>
         <h3>{label(selected.date, $locale, { dateStyle: "full" })}</h3>
@@ -190,6 +203,7 @@
             day={selected}
             pins={me.pins}
             userId={me.userId}
+            account={me.account}
             onNote={updateNote}
             onPins={updatePins}
             onOpen={openProject}
@@ -201,6 +215,7 @@
         <button class="back" type="button" on:click={() => (profile = false)}>{words.close}</button>
         <ProfilePinsPage {words} userId={me.userId} onOpen={openProject} />
     {:else}
+        <slot name="saved" />
         <section class="start">
             <div class="intro">
                 {#if last}
@@ -254,6 +269,9 @@
         font-size: 14px;
         overflow-wrap: anywhere;
     }
+    .daily.saved > .start,
+    .daily.saved > .history,
+    .daily.saved > .profile,
     .daily.exclusive ~ :global(*) {
         display: none;
     }
@@ -280,21 +298,24 @@
         outline-offset: 1px;
     }
     nav {
-        display: grid;
-        grid-auto-flow: column;
-        grid-auto-columns: 1fr;
-        padding: 4px;
-        background: #19152a;
-        border-radius: 16px;
+        display: flex;
+        justify-self: start;
+        max-width: 100%;
+        padding: 3px;
+        background: #06050d;
+        border: 1px solid #ffffff26;
+        border-radius: 24px;
     }
     nav button {
-        padding: 6px;
+        min-height: 32px;
+        padding: 6px clamp(10px, 3vw, 18px);
+        border-radius: 20px;
         background: none;
         font-weight: 600;
         color: #bbb7cb;
     }
     nav button.picked {
-        background: #342653;
+        background: linear-gradient(110deg, #8428ff, #4654fa);
         color: #fff;
         box-shadow: inset 0 0 0 1px #ac8aff80;
     }

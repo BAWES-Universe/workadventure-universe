@@ -36,7 +36,7 @@
     import { UNIVERSE_AI_REF } from "../mindModel";
     import type { UsageScreen } from "../usageModel";
     import type { ToolsScreen } from "../toolsModel";
-    import { openDrive } from "../../../Chat/Bricks/Drive/openDrive";
+    import BrickFilesGroup from "../../../Chat/Bricks/BrickFilesGroup.svelte";
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
     import BrickAppsRow from "../../../Chat/Bricks/Apps/BrickAppsRow.svelte";
@@ -80,7 +80,7 @@
         type BrickSaved,
     } from "./brickSaves";
     import { templateSync } from "./templateSync";
-    import { IconAdjustmentsHorizontal, IconCurrentLocation, IconPaw, IconPencil, IconFolder } from "@wa-icons";
+    import { IconAdjustmentsHorizontal, IconCurrentLocation, IconPaw, IconPencil } from "@wa-icons";
 
     export let bot: BotData | null = null;
     export let onSave: () => void;
@@ -1111,13 +1111,11 @@
                     />
                 {/key}
                 {#key currentBot.id}
-                    <PageGroup
-                        id="files"
-                        icon={IconFolder}
-                        title={$LL.chat.brick.files.title()}
-                        brief={$LL.chat.drive.inDrive()}
-                        link
-                        onToggle={() => openDrive(currentBot?.id)}
+                    <BrickFilesGroup
+                        brickId={currentBot.id}
+                        name={currentBot.name || "Brick"}
+                        open={openGroup === "files"}
+                        onToggle={toggleGroup}
                     />
                 {/key}
                 <PermissionsGroup
