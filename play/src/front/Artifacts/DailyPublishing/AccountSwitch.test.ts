@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
+// eslint-disable-next-line svelte/no-svelte-internal -- A hand-made slot, as the compiled parent would pass
+import { detach, insert, noop } from "svelte/internal";
 import type * as SvelteRuntime from "svelte";
 import { readable } from "svelte/store";
 import { wordsFor } from "../../../i18n/dailyPublishing";
@@ -39,6 +41,8 @@ const personal = (note: string) => ({
     teams: [],
     days: [{ date: "2026-12-14", note, items: [] }],
     pins: [],
+    streak: 0,
+    points: null,
 });
 const request = vi.fn<(url: string, init: { headers: Record<string, string> }) => Promise<Response>>();
 const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body)));
@@ -85,5 +89,30 @@ describe("Another tab signs in as someone else", () => {
         await tick();
         expect(document.querySelector("textarea")).toBeNull();
         expect(document.body.textContent).toContain(words.failed);
+    });
+
+    it("takes the Library down until the new account is answered for", async () => {
+        const mine = () => answer({ ...personal("Sara's note"), teams: [{ id: "falcon", name: "Falcon" }] });
+        request.mockImplementation(mine);
+        const library = document.createElement("p");
+        library.textContent = "Sara's copies";
+        const slot = () => ({
+            c: noop,
+            m: (target: Node, anchor: Node) => insert(target, library, anchor),
+            d: (detaching: boolean) => detaching && detach(library),
+            p: noop,
+        });
+        const parent = { $$slots: { library: [slot] }, $$scope: { ctx: [] } };
+        shell = new DailyPublishing({
+            target: document.body,
+            props: { visible: true, tab: "library" as const, ...parent },
+        });
+        await vi.waitFor(() => expect(document.body.textContent).toContain("Sara's copies"));
+
+        stored.token = "noor";
+        request.mockImplementation(() => new Promise<Response>(() => {}));
+        window.dispatchEvent(new Event("focus"));
+        await tick();
+        expect(document.body.textContent).not.toContain("Sara's copies");
     });
 });

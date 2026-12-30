@@ -87,6 +87,8 @@
         me = undefined;
         share = undefined;
         draft = false;
+        // Nor is the Library: it comes down until the new account is answered for, then starts afresh
+        access = "unknown";
     }
 
     // A reload keeps the last view, Library included, while it runs and if it fails: nothing half done is lost. Closing the
