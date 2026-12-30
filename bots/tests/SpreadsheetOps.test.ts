@@ -462,6 +462,16 @@ describe('change cells in a copy', () => {
         }
     });
 
+    it('takes a "$" only before the column or the row, and refuses the lot for one anywhere else', async () => {
+        const book = workbook([{ name: 'S', rows: [['a', 'b']] }]);
+        for (const cell of ['A1$2', 'A$$12', 'A12$', '$$A1']) {
+            const result = await run(book, edit([{ cell: 'B1', value: 'y' }, { cell, type: 'clear' }]));
+            expect(result, cell).toMatchObject({ status: 'declined', problems: [{ reason: 'bad_cell', cell }] });
+        }
+        const sheet = XLSX.read(bytesOf(made(await run(book, edit([{ cell: ' $b$1 ', value: 'y' }]))).files[0]), { type: 'array' }).Sheets.S;
+        expect(sheet.B1.v).toBe('y');
+    });
+
     it('refuses every feature a rewrite would lose BEFORE anything is written, and offers a values-only copy', async () => {
         const plain = () => workbook([{ name: 'Orders', rows: [['Item', 'n'], ['Desk', 2]] }]);
         const sheet = 'xl/worksheets/sheet1.xml';

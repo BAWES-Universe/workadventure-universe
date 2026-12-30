@@ -298,6 +298,20 @@ describe('comparing by place', () => {
         expect(words.checkDeclined([{ reason: 'unreliable_read' }], []).en).toBe('I couldn’t check it.');
     });
 
+    it('never pairs the only tabs with data when their names are in both files', async () => {
+        const both = (orders: Rows, notes: Rows) => workbook([{ name: 'Orders', rows: orders }, { name: 'Notes', rows: notes }]);
+        const moved = await against(both([], [['Desk']]), both([['Desk']], []));
+        expect(moved.result.total).toBe(2);
+        notAMatch(moved.result, moved.say);
+        expect(moved.result.pairs).toEqual([{ file: 'Orders', source: 'Orders' }, { file: 'Notes', source: 'Notes' }]);
+    });
+
+    it('takes no expected cell that is not a place on a sheet', async () => {
+        for (const cell of ['A1$2', 'XFE1', 'A1048577']) {
+            expect(await check({ against: { otherFile: true }, expected: [cell] }, orders(), orders()), cell).toMatchObject({ status: 'declined', problems: [{ reason: 'bad_cell' }] });
+        }
+    });
+
     it('compares two tabs of one file, and asks which when it can’t tell', async () => {
         const months = workbook([
             { name: 'March', rows: [['a', 1]] },

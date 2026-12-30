@@ -17,6 +17,7 @@ import {
     PLAIN_LINK_FORMULA,
     address,
     bookOf,
+    cellRef,
     findColumn,
     findTab,
     fold,
@@ -278,7 +279,12 @@ function pairTabs(file: Loaded, source: Loaded, op: SheetCheckOp): Pairing | She
             tab.hidden || hidden.has(fold(tab.name)) || data[from].includes(at) || typeof findTab(loaded[to].source, tab.name) === 'number' ? [] : [{ kind, tab: oneLineName(tab.name) }]
         );
     const extras = [...bare('file', 'source', 'tab_added'), ...bare('source', 'file', 'tab_removed')];
-    if (data.file.length === 1 && data.source.length === 1) {
+    // A tab whose name is in the other file too is compared with that one, empty or not: never with the only other tab that has data
+    const namesake = (from: Side, to: Side) => {
+        const twin = findTab(loaded[to].source, loaded[from].source.book.tabs[data[from][0]].name);
+        return typeof twin === 'number' && twin !== data[to][0];
+    };
+    if (data.file.length === 1 && data.source.length === 1 && !namesake('file', 'source') && !namesake('source', 'file')) {
         // A tab hidden in the other file is not swapped for the one tab that shows there: that would be another tab's cells
         for (const [from, to] of [['file', 'source'], ['source', 'file']] as const) {
             const twin = findTab(loaded[to].source, loaded[from].source.book.tabs[data[from][0]].name);
@@ -557,8 +563,8 @@ function compare(file: Loaded, source: Loaded, op: SheetCheckOp, identical: bool
 
     const expected: string[] = [];
     for (const one of op.expected ?? []) {
-        const ref = one.replace(/\$/g, '').trim().toUpperCase();
-        if (!/^[A-Z]{1,3}[1-9]\d{0,6}$/.test(ref)) return { status: 'declined', problems: [{ reason: 'bad_cell', cell: oneLineName(one) }] };
+        const ref = cellRef(one);
+        if (ref === null) return { status: 'declined', problems: [{ reason: 'bad_cell', cell: oneLineName(one) }] };
         expected.push(ref);
     }
 
