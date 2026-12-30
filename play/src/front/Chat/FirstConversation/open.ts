@@ -18,7 +18,7 @@ import { draftMessageService } from "../Services/DraftMessageService";
 import { openAppsPage } from "../Bricks/Apps/OpenApps";
 import { chatVisibilityStore } from "../../Stores/ChatStore";
 import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
-import { keepFirstWords, keptFirstWords, type Contact } from "./link";
+import { firstWordsFor, forgetFirstWords, type Contact } from "./link";
 
 function joined(room: ChatRoom | undefined): room is ChatRoom & ChatRoomMembershipManagement {
     return (
@@ -37,14 +37,15 @@ export type Destination =
 
 // Words typed before there was a chat with this person go into its message box, unless something is already there.
 async function handOverFirstWords(roomId: string, myId: string, address: string) {
-    const words = keptFirstWords(myId, address);
-    if (!words) return;
+    const source = firstWordsFor(myId, address);
+    if (!source) return;
     const id = `${roomId}-${myId}`;
     try {
-        if (!(await draftMessageService.loadDraft(id))?.message) {
-            await draftMessageService.saveDraft({ id, roomId, userId: myId, message: wordsAsComposerHtml(words) });
-        }
-        keepFirstWords(myId, address, "");
+        const committed = await draftMessageService.updateDraft(id, (saved) => {
+            if (saved?.message || saved?.replyingToMessageId) return;
+            return { id, roomId, userId: myId, message: wordsAsComposerHtml(source.words) };
+        });
+        if (committed) forgetFirstWords(myId, address, source);
     } catch (error) {
         // The words stay kept, and the chat opens all the same.
         console.warn("Could not put the typed words into the chat", error);

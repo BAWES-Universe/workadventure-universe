@@ -1,4 +1,5 @@
 import { writable } from "svelte/store";
+import { v4 as uuid } from "uuid";
 
 export type Contact = { kind: "room" | "brick" | "person"; id: string };
 
@@ -94,19 +95,54 @@ export function showContactBeforeMap(contact: Contact): void {
 // What was typed to someone before there is a chat with them, kept on this device for this account, as drafts are.
 const wordsKey = (myChatId: string, address: string) => "universe.firstWords." + myChatId + " " + address;
 
-export function keepFirstWords(myChatId: string, address: string, words: string) {
+// The revision distinguishes a later edit, even when someone typed the same words again in another tab.
+export type FirstWords = { words: string; revision: string };
+
+export function keepFirstWords(myChatId: string, address: string, words: string): FirstWords | undefined {
     try {
-        if (words.trim()) localStorage.setItem(wordsKey(myChatId, address), words);
-        else localStorage.removeItem(wordsKey(myChatId, address));
+        if (!words.trim()) {
+            localStorage.removeItem(wordsKey(myChatId, address));
+            return;
+        }
+        const saved = { words, revision: uuid() };
+        localStorage.setItem(wordsKey(myChatId, address), JSON.stringify(saved));
+        return saved;
     } catch {
         /* Private storage may be unavailable. */
+        return;
     }
 }
 
-export function keptFirstWords(myChatId: string, address: string): string {
+export function firstWordsFor(myChatId: string, address: string): FirstWords | undefined {
+    let raw: string | null;
     try {
-        return localStorage.getItem(wordsKey(myChatId, address)) ?? "";
+        raw = localStorage.getItem(wordsKey(myChatId, address));
     } catch {
-        return "";
+        return;
     }
+    if (!raw) return;
+    try {
+        const saved: unknown = JSON.parse(raw);
+        if (
+            saved &&
+            typeof saved === "object" &&
+            "words" in saved &&
+            typeof saved.words === "string" &&
+            "revision" in saved &&
+            typeof saved.revision === "string"
+        ) {
+            return { words: saved.words, revision: saved.revision };
+        }
+    } catch {
+        // Earlier versions stored plain text.
+    }
+    return { words: raw, revision: raw };
+}
+
+export function keptFirstWords(myChatId: string, address: string): string {
+    return firstWordsFor(myChatId, address)?.words ?? "";
+}
+
+export function forgetFirstWords(myChatId: string, address: string, saved: FirstWords) {
+    if (firstWordsFor(myChatId, address)?.revision === saved.revision) keepFirstWords(myChatId, address, "");
 }

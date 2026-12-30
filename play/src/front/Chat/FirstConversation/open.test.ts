@@ -40,7 +40,14 @@ vi.mock("../Bricks/Apps/OpenApps", () => ({ openAppsPage: vi.fn() }));
 vi.mock("../../Stores/ChatStore", () => ({ chatVisibilityStore: { set: vi.fn() } }));
 vi.mock("../../Notification/Push/PushActivity", () => ({ startPushActivity: mock.report }));
 vi.mock("../Services/DraftMessageService", () => ({
-    draftMessageService: { loadDraft: mock.loadDraft, saveDraft: mock.saveDraft },
+    draftMessageService: {
+        updateDraft: async (id: string, next: (draft: unknown) => unknown) => {
+            const value = next(await mock.loadDraft(id));
+            if (!value) return false;
+            await mock.saveDraft(value);
+            return true;
+        },
+    },
 }));
 const room = { id: "!a:chat", type: "direct", myMembership: writable("join"), sendMessage: vi.fn() };
 beforeEach(() => {
@@ -133,5 +140,17 @@ describe("contact access and handoff", () => {
         keepFirstWords("@me:chat", "@a:chat", "older");
         await resolveContact({ kind: "person", id: "@a:chat" });
         expect(mock.saveDraft).not.toHaveBeenCalled();
+        expect(keptFirstWords("@me:chat", "@a:chat")).toBe("older");
+    });
+    it("keeps a newer contact revision even when its words match what was transferred", async () => {
+        mock.direct.mockReturnValue(room);
+        keepFirstWords("@me:chat", "@a:chat", "see you");
+        mock.saveDraft.mockImplementationOnce(() => {
+            keepFirstWords("@me:chat", "@a:chat", "see you");
+            return Promise.resolve();
+        });
+        await resolveContact({ kind: "person", id: "@a:chat" });
+        expect(mock.saveDraft).toHaveBeenCalledOnce();
+        expect(keptFirstWords("@me:chat", "@a:chat")).toBe("see you");
     });
 });

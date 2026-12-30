@@ -65,7 +65,7 @@ describe("service worker: tapping a chat notification", () => {
 
         expect(close).toHaveBeenCalled();
         expect(openWindow).toHaveBeenCalledWith(`${ROOM}#chatRoomId=!dm%3Achat`);
-        expect(opened.postMessage).not.toHaveBeenCalled();
+        expect(opened.postMessage).toHaveBeenCalledExactlyOnceWith({ ...openChat("!dm:chat"), legacyChatHash: true });
     });
 
     it("opens at the site start for a push without a room URL", async () => {

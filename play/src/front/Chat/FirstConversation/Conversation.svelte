@@ -14,7 +14,14 @@
     import { holdsKeys } from "../Components/Room/ComposerRules";
     import KeyPasteStrip from "../Bricks/Apps/KeyPasteStrip.svelte";
     import { looksLikeAKeyPastedWords } from "../Bricks/Apps/KeyShapes";
-    import { keepFirstWords, keptFirstWords, rememberContact, type Contact } from "./link";
+    import {
+        firstWordsFor,
+        forgetFirstWords,
+        keepFirstWords,
+        rememberContact,
+        type Contact,
+        type FirstWords,
+    } from "./link";
     import { continueChat, continueToApps, resolveContact, type Destination } from "./open";
     import { IconX } from "@wa-icons";
 
@@ -27,6 +34,7 @@
     let busy = false;
     let failed = false;
     let words = "";
+    let source: FirstWords | undefined;
     let left = false;
     let carryToMap = false;
     $: ar = $locale.startsWith("ar");
@@ -61,7 +69,10 @@
             }
             result = found;
             if (typeof found === "object" && "room" in found) selectedRoomStore.set(found.room);
-            else if (typeof found === "object") words = keptFirstWords(myChatId(), found.address);
+            else if (typeof found === "object") {
+                source = firstWordsFor(myChatId(), found.address);
+                words = source?.words ?? "";
+            }
         } catch {
             if (!left) result = "unavailable";
         }
@@ -72,7 +83,7 @@
     // Kept as typed, so leaving for the map or a reload loses nothing. A key is never kept (game #2044).
     function keepWords() {
         if (!result || typeof result !== "object" || !("start" in result)) return;
-        keepFirstWords(myChatId(), result.address, looksLikeAKeyPastedWords(words) ? "" : words);
+        source = keepFirstWords(myChatId(), result.address, looksLikeAKeyPastedWords(words) ? "" : words);
     }
 
     async function firstSend() {
@@ -81,23 +92,32 @@
         failed = false;
         const message = wordsAsComposerHtml(words.trim());
         const { address } = result;
+        const account = myChatId();
+        const submitted = source;
+        let handedOff = false;
         try {
             const room = await result.start();
-            if (!room?.sendMessageTracked) {
+            if (!room?.sendMessageTracked || myChatId() !== account) {
                 failed = true;
                 return;
             }
-            // The chat holds the message from here.
-            keepFirstWords(myChatId(), address, "");
-            if (!left) {
-                selectedRoomStore.set(room);
-                // eslint-disable-next-line require-atomic-updates -- only this view sets it, and `busy` blocks a second send
-                result = { room };
-            } else if (carryToMap) void continueChat(room);
-            // The existing chat owns the local echo, failure and retry. Never replay on map entry.
-            await room.sendMessageTracked(message);
+            // A joined room alone does not hold the message. Transfer it only once delivery is confirmed
+            // or the room has a retryable local echo with its own Try again and Delete actions.
+            const handOff = () => {
+                if (handedOff) return;
+                handedOff = true;
+                if (submitted) forgetFirstWords(account, address, submitted);
+                if (myChatId() !== account) return;
+                if (!left) {
+                    selectedRoomStore.set(room);
+                    result = { room };
+                } else if (carryToMap) void continueChat(room);
+            };
+            await room.sendMessageTracked(message, handOff);
+            handOff();
         } catch {
-            failed = true;
+            // Without an echo, the original box still holds the words. Never resurrect a discarded echo.
+            if (!handedOff) failed = true;
         } finally {
             // eslint-disable-next-line require-atomic-updates -- `busy` guards this function, so nothing else sets it meanwhile
             busy = false;

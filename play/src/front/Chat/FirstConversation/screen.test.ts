@@ -7,7 +7,7 @@ import { selectedRoomStore } from "../Stores/SelectRoomStore";
 import { leaveAttachments, takeAttachments } from "../Stores/CarriedAttachments";
 import Conversation from "./Conversation.svelte";
 import ConversationLoader from "./ConversationLoader.svelte";
-import type { Contact } from "./link";
+import { keepFirstWords, keptFirstWords, type Contact } from "./link";
 
 const mock = vi.hoisted(() => ({ resolve: vi.fn() }));
 vi.mock("./open", () => ({ resolveContact: mock.resolve, continueChat: vi.fn(), continueToApps: vi.fn() }));
@@ -87,6 +87,66 @@ describe("the conversation screen", () => {
         show();
         await settle();
         expect(input()?.value).toBe("hello Sara");
+    });
+
+    const submitWords = async () => {
+        show();
+        await settle();
+        type("hello Sara");
+        await settle();
+        document.querySelector("form")?.dispatchEvent(new Event("submit", { cancelable: true }));
+        await settle();
+    };
+
+    it("keeps the first message editable when sending fails without an echo", async () => {
+        const sendMessageTracked = vi.fn().mockRejectedValue(new Error("unavailable"));
+        mock.resolve.mockResolvedValue({ address: sara.id, start: () => Promise.resolve({ sendMessageTracked }) });
+        await submitWords();
+        expect(sendMessageTracked).toHaveBeenCalledOnce();
+        expect(input()?.value).toBe("hello Sara");
+        expect(input()?.disabled).toBe(false);
+        expect(keptFirstWords("@me:chat", sara.id)).toBe("hello Sara");
+        expect(document.querySelector('[role="alert"]')?.textContent).toContain("confirm delivery");
+    });
+
+    it("hands the pending transaction to the room and never replays it on map entry", async () => {
+        let sent: (() => void) | undefined;
+        const sendMessageTracked = vi.fn((_message: string, pending: () => void) => {
+            pending();
+            return new Promise<void>((resolve) => {
+                sent = resolve;
+            });
+        });
+        const room = { id: "!sara:chat", sendMessageTracked };
+        mock.resolve.mockResolvedValue({ address: sara.id, start: () => Promise.resolve(room) });
+        await submitWords();
+        expect(input()).toBeNull();
+        expect(keptFirstWords("@me:chat", sara.id)).toBe("");
+        toMap()?.click();
+        sent?.();
+        await settle();
+        expect(sendMessageTracked).toHaveBeenCalledOnce();
+    });
+
+    it("waits for acceptance and never clears a later contact edit", async () => {
+        let sent: (() => void) | undefined;
+        const sendMessageTracked = vi.fn(
+            () =>
+                new Promise<void>((resolve) => {
+                    sent = resolve;
+                })
+        );
+        mock.resolve.mockResolvedValue({
+            address: sara.id,
+            start: () => Promise.resolve({ id: "!sara:chat", sendMessageTracked }),
+        });
+        await submitWords();
+        expect(keptFirstWords("@me:chat", sara.id)).toBe("hello Sara");
+        keepFirstWords("@me:chat", sara.id, "newer");
+        sent?.();
+        await settle();
+        expect(input()).toBeNull();
+        expect(keptFirstWords("@me:chat", sara.id)).toBe("newer");
     });
 
     it("never sends a key to a Brick as the first message", async () => {

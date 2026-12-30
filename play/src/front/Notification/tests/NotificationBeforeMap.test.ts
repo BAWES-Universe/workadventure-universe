@@ -50,6 +50,21 @@ describe("a second notification tap while the conversation screen is open", () =
         });
     });
 
+    it("does not replay the older page's raw ID after consuming the encoded cold tap", async () => {
+        const link = await loadPage();
+        void link.waitForMapTap({ kind: "room", id: "!sara:chat" });
+        const screen = get(link.beforeMap);
+        workerListener?.(
+            new MessageEvent("message", {
+                data: { type: "openChat", data: { chatRoomId: "!sara:chat" }, legacyChatHash: true },
+            })
+        );
+        await settle();
+        expect(get(link.beforeMap)).toBe(screen);
+        expect(sessionStorage.getItem("notificationPendingChat")).toBeNull();
+        expect(openChat).not.toHaveBeenCalled();
+    });
+
     it("shows the tapped chat on that screen, without waiting for the map", async () => {
         const link = await loadPage();
         void link.waitForMapTap({ kind: "room", id: "!sara:chat" });

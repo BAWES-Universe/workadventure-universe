@@ -86,20 +86,25 @@ class DraftMessageService {
         });
     }
 
-    /** Writes the draft worked out from the saved one, reading and writing in ONE transaction. */
-    public updateDraft(id: string, next: (saved: DraftMessage | undefined) => DraftMessage): Promise<void> {
+    /** Read and write in one transaction. Returning undefined leaves the existing draft alone. */
+    public async updateDraft(
+        id: string,
+        next: (saved: DraftMessage | undefined) => DraftMessage | undefined
+    ): Promise<boolean> {
+        const db = this.db ?? (await this.opened);
         return new Promise((resolve, reject) => {
-            if (!this.db) {
-                resolve();
-                return;
-            }
-            const transaction = this.db.transaction("drafts", "readwrite");
+            const transaction = db.transaction("drafts", "readwrite");
             const store = transaction.objectStore("drafts");
             const request = store.get(id);
+            let written = false;
             request.onsuccess = (event) => {
-                store.put(next((event.target as IDBRequest).result as DraftMessage | undefined));
+                const draft = next((event.target as IDBRequest).result as DraftMessage | undefined);
+                if (draft) {
+                    store.put(draft);
+                    written = true;
+                }
             };
-            transaction.oncomplete = () => resolve();
+            transaction.oncomplete = () => resolve(written);
             transaction.onerror = (event) => reject(asError(event));
             transaction.onabort = (event) => reject(asError(event));
         });

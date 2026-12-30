@@ -130,10 +130,14 @@ async function openFromNotification(chatRoomId, tabUrl) {
         return;
     }
 
-    // A new page chooses between chat and map before it can receive a message. Give it the destination once.
+    // New pages read the encoded fragment before boot. The previous page reads that fragment literally,
+    // so give it the original ID as well. Current pages ignore this compatibility message.
     const chatUrl = destination && coldChatUrl(destination, chatRoomId);
     if (chatUrl) {
-        await clients.openWindow(chatUrl);
+        const opened = await clients.openWindow(chatUrl);
+        if (opened && encodeURIComponent(chatRoomId) !== chatRoomId) {
+            opened.postMessage({ ...openChatMessage(chatRoomId), legacyChatHash: true });
+        }
         return;
     }
     const opened = await clients.openWindow(url);

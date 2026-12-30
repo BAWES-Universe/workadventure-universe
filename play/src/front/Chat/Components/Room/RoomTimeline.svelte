@@ -149,6 +149,7 @@
         loadMyBricksAfterPending,
         myBricksByChatId,
         myBricksStore,
+        withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
@@ -196,7 +197,10 @@
     }
     // A direct chat names the other person as they go by in Universe (header and profile).
     if (!hasContext(NAME_BY_CHAT_ID_CONTEXT)) {
-        setContext(NAME_BY_CHAT_ID_CONTEXT, createNameByChatIdStore(merger, withMyBricks(currentChatPeople()?.store)));
+        setContext(
+            NAME_BY_CHAT_ID_CONTEXT,
+            withMyBrickNames(createNameByChatIdStore(merger, withMyBricks(currentChatPeople()?.store)))
+        );
     }
 
     // Cards inside messages (a bot's room) act on the other person of a direct chat.

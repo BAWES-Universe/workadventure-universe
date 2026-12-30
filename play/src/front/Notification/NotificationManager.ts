@@ -75,7 +75,7 @@ class NotificationManager {
             return;
         }
         const result = NotificationSchema.safeParse(event.data);
-        if (!result.success) {
+        if (!result.success || result.data.legacyChatHash) {
             return;
         }
         const { chatRoomId } = result.data.data;
@@ -133,6 +133,7 @@ class NotificationManager {
 
 const NotificationSchema = z.object({
     type: z.literal("openChat"),
+    legacyChatHash: z.boolean().optional(),
     data: z.object({
         chatRoomId: z.string(),
     }),
