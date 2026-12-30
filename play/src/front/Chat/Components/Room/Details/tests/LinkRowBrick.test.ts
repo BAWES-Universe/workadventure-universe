@@ -6,6 +6,7 @@ vi.mock("svelte", async () => await import("svelte/internal"));
 const fetched = vi.hoisted(() => vi.fn());
 vi.mock("../../../../LinkPreview/LinkPreviewFetcher", () => ({ fetchWebPreview: fetched }));
 vi.mock("../../../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
+vi.mock("../../../../../Artifacts/openArtifactLink", () => ({ openArtifactLink: () => false }));
 vi.mock("../../../../LinkPreview/ChatLinkKind", () => ({ classifyChatLink: () => ({ kind: "web" }) }));
 
 import type { ChatMessage } from "../../../../Connection/ChatConnection";

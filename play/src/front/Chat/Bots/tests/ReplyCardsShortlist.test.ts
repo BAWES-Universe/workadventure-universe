@@ -27,6 +27,7 @@ vi.mock("../../LinkPreview/ChatLinkKind", () => ({
     previewedLinkOf: () => undefined,
 }));
 vi.mock("../../LinkPreview/openChatLinkHere", () => ({ openChatLinkHere: vi.fn() }));
+vi.mock("../../../Artifacts/openArtifactLink", () => ({ openArtifactLink: () => false }));
 
 import ShortlistCardView from "../ReplyCards/ShortlistCard.svelte";
 import ReplyCardsView from "../ReplyCards/ReplyCards.svelte";
