@@ -20,6 +20,8 @@ const game = vi.hoisted(() => ({
     getMyBrickWork: vi.fn<() => Promise<unknown>>(),
     getBrickWorkRecord: vi.fn<(id: string) => Promise<unknown>>(),
     stopBrickWork: vi.fn<(id: string) => Promise<unknown>>(),
+    askMoreForBrickWork: vi.fn<(id: string) => Promise<unknown>>(),
+    openBrickMind: vi.fn<(brickId: string, wish: string) => void>(),
     warn: vi.fn<(message: string) => void>(),
     openModal: vi.fn<(component: unknown, props: unknown) => void>(),
     openBrickChat: vi.fn<(brickId: string) => Promise<unknown>>(),
@@ -64,6 +66,7 @@ vi.mock("../MyBricksStore", async () => {
     };
 });
 vi.mock("svelte-modals", () => ({ openModal: game.openModal, closeModal: vi.fn() }));
+vi.mock("../Templates/OpenBrick", () => ({ openBrickMind: game.openBrickMind }));
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
@@ -199,6 +202,90 @@ describe("the job card", () => {
         await settle();
         expect(one(card, "brickWorkState")?.textContent).toBe("Couldn't finish");
         expect(card.textContent).toContain("Couldn't reach its AI");
+    });
+});
+
+describe("what a job used, and when the replies run out", () => {
+    const later = () => new Date(Date.now() + 3 * 60 * 60_000).toISOString();
+    const outOf = (more: Record<string, unknown> = {}) =>
+        job("ended", {
+            reason: "usage",
+            usedUp: { limit: "tasks", resumesAt: later(), canAsk: true, asked: false, ...more },
+        });
+    const card = async (record: unknown) => {
+        game.getBrickWorkRecord.mockResolvedValue({ record });
+        const target = show(BrickWorkCard, { workId: "job-1" });
+        await settle();
+        return target;
+    };
+
+    it("counts the replies taken from the allowance, one or many", async () => {
+        const single = await card(job("claimed", { replies: 1 }));
+        expect(one(single, "brickWorkUsed")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+            "From your allowance 1 reply"
+        );
+        expect(one(single, "brickWorkStop")).not.toBeNull();
+    });
+
+    it("names the person's own key instead of a number", async () => {
+        const own = await card(job("answered", { ownKey: true }));
+        expect(one(own, "brickWorkUsed")?.textContent?.trim()).toBe("On your own AI key");
+    });
+
+    it("draws no line for a job that has used nothing yet", async () => {
+        const fresh = await card(job("claimed"));
+        expect(one(fresh, "brickWorkUsed")).toBeNull();
+    });
+
+    it("says it did not start, which replies ran out and when they are back", async () => {
+        const out = await card(outOf());
+        expect(one(out, "brickWorkState")?.textContent).toBe("Not started");
+        expect(out.textContent).toContain("Couldn't start");
+        const block = one(out, "brickWorkUsedUp")?.textContent ?? "";
+        expect(block).toContain("Your replies for goals and tasks are used up");
+        expect(block).toMatch(/They're back at .+\. You can still chat with me\. When there's more, ask me again\./);
+    });
+
+    it("does not say they can still chat when everything is used up, nor give a time nobody knows", async () => {
+        const out = await card(outOf({ limit: "replies", resumesAt: null, canAsk: false }));
+        const block = one(out, "brickWorkUsedUp")?.textContent ?? "";
+        expect(block).toContain("Your replies are used up");
+        expect(block).not.toContain("still chat");
+        expect(block).not.toContain("back at");
+        expect(one(out, "brickWorkAskMore")).toBeNull();
+        expect(one(out, "brickWorkOwnAccount")).not.toBeNull();
+    });
+
+    it("says nothing is used up once the time has passed", async () => {
+        const out = await card(outOf({ resumesAt: new Date(Date.now() - 1000).toISOString() }));
+        expect(one(out, "brickWorkUsedUp")).toBeNull();
+    });
+
+    it("asks for more once, and shows that it did", async () => {
+        game.askMoreForBrickWork.mockResolvedValue({ asked: true });
+        const out = await card(outOf());
+        one(out, "brickWorkAskMore")?.click();
+        await settle();
+        expect(game.askMoreForBrickWork).toHaveBeenCalledWith("job-1");
+        expect(one(out, "brickWorkAskMore")?.textContent).toBe("Asked");
+        expect((one(out, "brickWorkAskMore") as HTMLButtonElement).disabled).toBe(true);
+        expect(game.warn).not.toHaveBeenCalled();
+    });
+
+    it("reads the job again when the ask does not go through", async () => {
+        game.askMoreForBrickWork.mockRejectedValue(Object.assign(new Error("no"), { status: 409 }));
+        const out = await card(outOf());
+        game.getBrickWorkRecord.mockResolvedValue({ record: job("ended", { reason: "usage" }) });
+        one(out, "brickWorkAskMore")?.click();
+        await settle();
+        expect(game.warn).toHaveBeenCalledWith("Couldn't send it. Try again.");
+        expect(one(out, "brickWorkUsedUp")).toBeNull();
+    });
+
+    it("opens the helper's own page to put it on the person's AI account", async () => {
+        const out = await card(outOf());
+        one(out, "brickWorkOwnAccount")?.click();
+        expect(game.openBrickMind).toHaveBeenCalledWith("build", "own-account");
     });
 });
 

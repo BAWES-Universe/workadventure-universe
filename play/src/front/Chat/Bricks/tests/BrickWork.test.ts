@@ -53,10 +53,39 @@ describe("a job as Orbit describes it", () => {
             reason: null,
             answer: null,
             appStep: undefined,
+            replies: 0,
+            ownKey: false,
+            usedUp: undefined,
             endedAt: null,
         });
         expect(parseBrickJob({ ...job, effects: ["done"] })?.appStep).toBe("ran");
         expect(parseBrickJob({ ...job, effects: ["uncertain"] })?.appStep).toBe("maybe");
+    });
+
+    it("reads what the job used and what is used up, and drops what it can't read", () => {
+        const usedUp = { limit: "tasks", resumesAt: "2026-12-22T19:00:00.000Z", canAsk: true, asked: false };
+        expect(parseBrickJob({ ...job, replies: 5, ownKey: true, usedUp })).toMatchObject({
+            replies: 5,
+            ownKey: true,
+            usedUp,
+        });
+        expect(parseBrickJob({ ...job, replies: -1, ownKey: "yes", usedUp: { limit: "other" } })).toMatchObject({
+            replies: 0,
+            ownKey: false,
+            usedUp: undefined,
+        });
+        expect(parseBrickJob({ ...job, usedUp: { limit: "replies", resumesAt: "soon" } })?.usedUp).toEqual({
+            limit: "replies",
+            resumesAt: null,
+            canAsk: false,
+            asked: false,
+        });
+    });
+
+    it("says a job that ran out before its first reply did not start", () => {
+        expect(brickWorkState({ status: "ended", reason: "usage", replies: 0 })).toBe("notStarted");
+        expect(brickWorkState({ status: "ended", reason: "usage", replies: 2 })).toBe("failed");
+        expect(brickWorkState({ status: "ended", reason: "usage", replies: 0, appStep: "ran" })).toBe("failed");
     });
 
     it("is refused when it is not one the game understands", () => {

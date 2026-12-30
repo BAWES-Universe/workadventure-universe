@@ -15,6 +15,8 @@ export function brickWorkStateWord(state: BrickWorkState, words: TranslationFunc
             return work.stateStopped();
         case "noAnswer":
             return work.stateNoAnswer();
+        case "notStarted":
+            return work.stateNotStarted();
         default:
             return work.stateFailed();
     }
@@ -50,9 +52,14 @@ function reasonWord(reason: BrickWorkReason, words: TranslationFunctions): strin
 }
 
 /** The line under the helper's name: what it is doing, or why it ended. */
-export function brickWorkLine(job: Pick<BrickJob, "status" | "reason">, words: TranslationFunctions): string {
+export function brickWorkLine(
+    job: Pick<BrickJob, "status" | "reason"> & Partial<Pick<BrickJob, "replies" | "appStep" | "ownKey">>,
+    words: TranslationFunctions
+): string {
     const work = words.chat.brick.work;
+    if (brickWorkState(job) === "notStarted") return work.lineNotStarted();
     const reason = brickWorkReason(job);
+    if (reason === "provider_down" && job.ownKey) return work.reasonOwnKeyDown();
     if (reason) return reasonWord(reason, words);
     switch (brickWorkState(job)) {
         case "working":
