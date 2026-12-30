@@ -22,7 +22,6 @@ const ID = '0b7c1d2e-1111-4222-8333-944455556666';
 const summary = { id: ID, title: 'Quests board', kind: 'app', makerName: 'Scout', version: 3 };
 
 beforeEach(() => {
-    vi.stubEnv('BOT_ARTIFACTS_ENABLED', 'true');
     vi.spyOn(MCPConnector, 'discoverToolsWithMapping').mockResolvedValue({ tools: [], toolServerMap: new Map() } as never);
 });
 
@@ -84,14 +83,7 @@ describe('read_web_page on a Universe share address', () => {
         expect(result.name).toBe('read_web_page');
     });
 
-    it('keeps the web reader where artifacts are off or there is no Orbit', async () => {
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
-        const off = admin();
-        const [result] = await service(dm())['executeToolCalls']([readPage(`https://orbit.example/a/${ID}`)], undefined, off as never, undefined, 'uuid-9', 'matrix-dm', 'bot1', -3);
-        expect(off.readArtifact).not.toHaveBeenCalled();
-        expect(result.name).toBe('read_web_page');
-
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', 'true');
+    it('keeps the web reader where there is no Orbit', async () => {
         const none = admin({ isConfigured: () => false });
         const [unset] = await service(dm())['executeToolCalls']([readPage(`https://orbit.example/a/${ID}`)], undefined, none as never, undefined, 'uuid-9', 'matrix-dm', 'bot1', -3);
         expect(none.readArtifact).not.toHaveBeenCalled();
@@ -115,7 +107,6 @@ describe('read_web_page on a Universe share address', () => {
             return (tools as Array<{ function: { name: string; description: string } }>).find((tool) => tool.function.name === 'read_web_page')?.function.description ?? '';
         };
         expect(await describe(admin())).toContain('read_artifact');
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
-        expect(await describe(admin())).not.toContain('read_artifact');
+        expect(await describe(admin({ isConfigured: () => false }))).not.toContain('read_artifact');
     });
 });

@@ -117,7 +117,6 @@ describe("AIService – a call with no tools never shows a tool call or a page a
 
     beforeEach(async () => {
         vi.clearAllMocks();
-        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "true");
         vi.stubEnv("UPLOADER_URL", "http://uploader.test");
         vi.stubEnv("BOT_SERVICE_TOKEN", "token");
         mockGenerateStream.mockReset();
@@ -213,7 +212,6 @@ describe("AIService – a call with no tools never shows a tool call or a page a
     });
 
     it("says the plain sentence of the step limit when a written call to another App's tool is held (no artifact was the aim)", async () => {
-        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "false");
         const { admin, memory } = buildMocks({ ...LIMITS, steps: 1 });
         mockGenerateStream.mockImplementationOnce(callsMusic).mockImplementationOnce(callsMusic).mockImplementationOnce(says(WRITTEN_MUSIC));
         const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
@@ -310,7 +308,6 @@ describe("AIService – a call with no tools never shows a tool call or a page a
     });
 
     it("says the plain sentence, never an empty reply, when the first call's retry is held with nothing said before and no artifact in sight", async () => {
-        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "false");
         vi.stubEnv("UPLOADER_URL", "");
         const { admin, memory } = buildMocks();
         async function* noName() {
@@ -324,8 +321,9 @@ describe("AIService – a call with no tools never shows a tool call or a page a
     });
 
     it("says \"No file was sent.\" for a whole page held in a turn that could make files and no artifacts", async () => {
-        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "false");
         const { admin, memory } = buildMocks();
+        // Artifacts are kept by Orbit: with none set up, a turn can still make files and no artifacts
+        admin.isConfigured = () => false;
         mockGenerateStream.mockImplementationOnce(callsMusic).mockImplementationOnce(failsToCarryOn).mockImplementationOnce(says(PAGE));
         const chunks = await reply(openToolGate(new AIService(memory, admin, "http://admin.local")));
         expect(said(chunks)).toBe("No file was sent.");

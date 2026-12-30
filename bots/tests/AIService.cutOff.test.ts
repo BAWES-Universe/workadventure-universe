@@ -128,7 +128,6 @@ describe("AIService – a make cut off at the length limit is never reported as 
 
     beforeEach(async () => {
         vi.clearAllMocks();
-        vi.stubEnv("BOT_ARTIFACTS_ENABLED", "true");
         vi.stubEnv("UPLOADER_URL", "http://uploader.test");
         vi.stubEnv("BOT_SERVICE_TOKEN", "token");
         uploadAttachmentWithLink.mockReset().mockResolvedValue({ location: "https://files.example/chat-file/x.md?sig=1" });

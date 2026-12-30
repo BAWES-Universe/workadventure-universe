@@ -95,16 +95,11 @@ describe("a ZIP is read under Orbit's sizes from the first message", () => {
         expect(await read(behavior)).toContain('[1] minutes.txt — not read');
     }, 30_000);
 
-    it('asks Orbit once for a message with several ZIPs, and not at all while ZIP reading is off', async () => {
+    it('asks Orbit once for a message with several ZIPs', async () => {
         getBotAiCredentials.mockResolvedValue(answer(small));
         const both = await read(reader(), [URL_OF_ANOTHER]);
         expect(both.match(/\[1\] minutes\.txt — not read/g)).toHaveLength(2);
         expect(getBotAiCredentials).toHaveBeenCalledTimes(1);
-
-        getBotAiCredentials.mockReset().mockRejectedValue(new Error('down'));
-        vi.stubEnv('BOT_ZIP_READING', 'off');
-        expect(await read(reader())).toContain('reading is switched off');
-        expect(getBotAiCredentials).not.toHaveBeenCalled();
     }, 30_000);
 
     it('waits only briefly for a slow Orbit once there are sizes, and takes its answer when it lands', async () => {

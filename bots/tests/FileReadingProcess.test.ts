@@ -66,7 +66,6 @@ describe('files read in a parser process', () => {
     });
     beforeEach(() => {
         globalThis.fetch = vi.fn();
-        delete process.env.BOT_ZIP_READING;
     });
 
     const files: Array<[string, string, () => Uint8Array]> = [
@@ -187,16 +186,6 @@ describe('files read in a parser process', () => {
         const out = await FileParser.parseFile('https://cdn.example.com/f.pptx', PPTX, 50_000);
         expect(out.text).toContain('Slide 1');
         expect(out.text).toContain('Bullet text');
-    }, 30_000);
-
-    it('switches ZIP reading off on its own, with a plain line, and leaves the other files alone', async () => {
-        process.env.BOT_ZIP_READING = 'off';
-        const zipped = await FileParser.parseFile('https://cdn.example.com/f.zip', 'application/zip', 50_000);
-        expect(zipped.outcome).toBe('unsupported');
-        expect(zipped.text).toMatch(/reading ZIP files is switched off for now/);
-        expect(globalThis.fetch).not.toHaveBeenCalled();
-        serve(makeDocx(para('still read')));
-        expect((await FileParser.parseFile('https://cdn.example.com/f.docx', DOCX, 50_000)).text).toBe('still read');
     }, 30_000);
 
     describe('what the Brick is told when the reader protects the server', () => {

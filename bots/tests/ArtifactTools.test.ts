@@ -5,7 +5,6 @@ import {
     artifactDirectMessage,
     artifactMarker,
     artifactToolDefinitions,
-    artifactsEnabled,
     ARTIFACT_CUT_OFF_MESSAGE,
     artifactCutOffResult,
     claimsArtifactSaved,
@@ -88,15 +87,6 @@ describe('artifact tools', () => {
         expect(artifactDirectMessage(card)).toEqual({ body: 'Notes · Document · Version 3', field: card });
         expect(artifactDirectMessage({ ...card, kind: 'svg' }).body).toContain('Drawing');
         expect(artifactDirectMessage({ ...card, kind: 'page' }).body).toContain('Page');
-    });
-});
-
-describe('turning artifacts on', () => {
-    it('is off unless BOT_ARTIFACTS_ENABLED is exactly true', () => {
-        expect(artifactsEnabled({})).toBe(false);
-        expect(artifactsEnabled({ BOT_ARTIFACTS_ENABLED: 'false' })).toBe(false);
-        expect(artifactsEnabled({ BOT_ARTIFACTS_ENABLED: '1' })).toBe(false);
-        expect(artifactsEnabled({ BOT_ARTIFACTS_ENABLED: 'true' })).toBe(true);
     });
 });
 

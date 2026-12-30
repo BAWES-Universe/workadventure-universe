@@ -100,8 +100,8 @@ describe('the review tools', () => {
             expect(FILE_TOOL_NAMES).toContain(name);
         }
         const names = (defs: ReturnType<typeof fileToolDefinitions>) => defs.map((d) => d.function.name);
-        expect(names(fileToolDefinitions({ artifacts: false }))).not.toContain(START_REVIEW_TOOL);
-        expect(names(fileToolDefinitions({ artifacts: false, reviews: true }))).toEqual(expect.arrayContaining([START_REVIEW_TOOL, KEEP_NOTE_TOOL, FINISH_REVIEW_TOOL, READ_REVIEW_TOOL, 'find_files']));
+        expect(names(fileToolDefinitions())).not.toContain(START_REVIEW_TOOL);
+        expect(names(fileToolDefinitions({ reviews: true }))).toEqual(expect.arrayContaining([START_REVIEW_TOOL, KEEP_NOTE_TOOL, FINISH_REVIEW_TOOL, READ_REVIEW_TOOL, 'find_files']));
         const start = reviewToolDefinitions()[0].function;
         expect(start.description).toMatch(/never call a review done/);
         expect(start.description).toMatch(/do NOT read the files it lists as reviewed again/);
@@ -213,7 +213,7 @@ describe('what the Brick is told', () => {
 
     it('goes through the file tools\' own switch and result words', async () => {
         const { ctx } = context();
-        const result = await runFileTool(START_REVIEW_TOOL, { file: 'f12', job: 'x', members: [{ name: 'a.docx' }] }, { ...ctx, limits: {} as never, artifacts: false, linkOf: async () => null, send: async () => null } as never);
+        const result = await runFileTool(START_REVIEW_TOOL, { file: 'f12', job: 'x', members: [{ name: 'a.docx' }] }, { ...ctx, limits: {} as never, linkOf: async () => null, send: async () => null } as never);
         expect(result).toMatchObject({ ok: true });
         expect(formatFileResult(START_REVIEW_TOOL, result)).toMatch(/review begun/);
     });

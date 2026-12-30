@@ -8,7 +8,6 @@ vi.mock('../client/BotClient', () => ({ BotClient: vi.fn() }));
 
 // No MCP servers: the tests are about the built-in tools
 beforeEach(() => {
-    vi.stubEnv('BOT_ARTIFACTS_ENABLED', 'true');
     vi.spyOn(MCPConnector, 'discoverToolsWithMapping').mockResolvedValue({ tools: [], toolServerMap: new Map() } as never);
 });
 
@@ -59,10 +58,6 @@ describe('artifact tools in AIService', () => {
         expect(await names(undefined, undefined, 'dm')).not.toContain('make_artifact');
         // A caller with no bubble and no direct chat has nowhere to put the card
         expect(await names(undefined, admin(), 'world')).not.toContain('make_artifact');
-        // Off unless the bot server is told to turn it on: the bot answers in words, as before
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
-        expect(await names(botClient(), admin(), 'world')).not.toContain('make_artifact');
-        expect(await names(undefined, admin(), 'dm')).not.toContain('make_artifact');
     });
 
     it('puts no card in nearby chat when someone walked up while the page was being made, and says so', async () => {
@@ -222,16 +217,6 @@ describe('artifact tools in AIService', () => {
         expect(second.result).toMatchObject({ success: true });
     });
 
-    it('leaves a same-named tool to its MCP server when artifacts are off', async () => {
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
-        const orbit = admin();
-        const execute = vi.spyOn(MCPConnector, 'executeToolCall').mockResolvedValue({ ok: true } as never);
-        const toolServerMap = new Map([['list_artifacts', { serverId: 's1', serverUrl: 'https://mcp.test', authType: 'none', authConfig: {}, headers: {} }]]);
-        const [result] = await service()['executeToolCalls']([{ id: 't5', name: 'list_artifacts', arguments: '{}' }], botClient() as never, orbit as never, toolServerMap as never, 'uuid-1', 'bubble-1', 'bot1', 7);
-        expect(execute).toHaveBeenCalledTimes(1);
-        expect(result.result).toEqual({ ok: true });
-        expect(orbit.listArtifactsInChat).not.toHaveBeenCalled();
-    });
 
     it('does not claim a card when the bubble closed while the file was made, and a retry places it without saving again', async () => {
         const client = botClient();
@@ -348,15 +333,6 @@ describe('artifact tools in AIService', () => {
         expect(made.pendingMedia.map((item) => item.url)).toEqual(['https://cdn.example/song.mp3']);
     });
 
-    it('leaves the results of a same-named MCP tool alone when artifacts are off', async () => {
-        vi.stubEnv('BOT_ARTIFACTS_ENABLED', '');
-        const ai = service();
-        const results = [{ id: 't1', name: 'read_artifact', result: { content: 'plain text', image: 'https://example.com/pic.png' } }];
-        expect(ai['formatToolResults'](results)).toContain('plain text');
-        const botMemory = { pendingMedia: [] as unknown[], maxPendingMedia: 5 };
-        service(botMemory)['preQueueToolResults'](results, new Set(), 'bot1', 7);
-        expect(botMemory.pendingMedia.length).toBeGreaterThan(0);
-    });
 
     it('turns a result into the line the model reads, and keeps the media interceptors away from it', async () => {
         const ai = service();

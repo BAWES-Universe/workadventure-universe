@@ -19,7 +19,6 @@ const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 beforeEach(() => {
     vi.stubEnv('UPLOADER_URL', 'http://uploader.test');
     vi.stubEnv('BOT_SERVICE_TOKEN', 'token');
-    vi.stubEnv('BOT_ARTIFACTS_ENABLED', 'true');
     vi.spyOn(MCPConnector, 'discoverToolsWithMapping').mockResolvedValue({ tools: [], toolServerMap: new Map() } as never);
     uploadAttachmentWithLink.mockReset();
     uploadAttachmentWithLink.mockResolvedValue({ location: LINK });
