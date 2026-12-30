@@ -14,8 +14,10 @@ export function otherRoomOfThisServer(target: string, currentRoom: string): stri
         const current = new URL(currentRoom);
         const url = new URL(target, current);
         if (url.origin !== current.origin || !/^\/[@~]\//.test(url.pathname)) return undefined;
-        if (url.pathname.replace(/\/+$/, "") === current.pathname.replace(/\/+$/, "")) return undefined;
-        return url.origin + url.pathname;
+        // One address for a room, however it was typed: its turn, its server and its open copy are found by it.
+        const path = url.pathname.replace(/\/+$/, "");
+        if (path === current.pathname.replace(/\/+$/, "")) return undefined;
+        return url.origin + path;
     } catch {
         return undefined;
     }

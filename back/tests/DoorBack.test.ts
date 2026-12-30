@@ -2,8 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { doorOf, type AreaData, type WAMFileFormat } from "@workadventure/map-editor";
 import { DoorBackAction, type DoorBackMessage, type EditMapCommandMessage } from "@workadventure/messages";
 import type { ITiledMap } from "@workadventure/tiled-map-type-guard";
+import { mapFetcher } from "@workadventure/map-editor/src/MapFetcher";
 import { GameRoom } from "../src/Model/GameRoom";
 import { handleDoorBack } from "../src/Services/DoorBack";
+import { blockedByObjects } from "../src/Services/DoorBackObjects";
 import { doorBackArea, startPoint } from "../src/Services/DoorBackPlacement";
 
 // map-storage saves every edit it is sent
@@ -203,5 +205,81 @@ describe("a door back", () => {
         ]);
         expect(answers.map((answer) => answer.present)).toEqual([true, true]);
         expect(sent).toHaveLength(1);
+    });
+});
+
+describe("a door back and placed objects", () => {
+    const LIST = "https://play.example.test/collections/furniture.json";
+    const wamUrl = "https://maps.example.test/acme/office/cafe/map.wam";
+
+    /** A desk two tiles wide and one deep, placed with its corner at x, y. */
+    const room = (...places: { x: number; y: number }[]) =>
+        ({
+            version: "2.0.0",
+            mapUrl: "map.tmj",
+            areas,
+            entities: Object.fromEntries(
+                places.map((place, i) => [`desk${i}`, { ...place, prefabRef: { collectionName: "f", id: "desk" } }])
+            ),
+            entityCollections: [{ url: LIST, type: "file" }],
+        } as unknown as WAMFileFormat);
+
+    function lists(read: "reads" | "fails") {
+        return vi.spyOn(mapFetcher, "fetchFile").mockImplementation((url: string) => {
+            if (url !== LIST || read === "fails") return Promise.reject(new Error("unreachable"));
+            const desk = {
+                id: "desk",
+                name: "Desk",
+                tags: [],
+                imagePath: "desk.png",
+                direction: "Down",
+                color: "",
+                collisionGrid: [[1, 1]],
+            };
+            return Promise.resolve({
+                data: { collectionName: "f", tags: [], version: "1.0", collection: [desk] },
+            } as unknown as Awaited<ReturnType<typeof mapFetcher.fetchFile>>);
+        });
+    }
+
+    const blocked = async (wam: WAMFileFormat) => (await blockedByObjects(ROOM, wamUrl, wam, map())) ?? [];
+    const under = (box: { x: number; y: number }) => ({ x: box.x, y: box.y });
+
+    it("moves aside from an object on the spot, or in front of it", async () => {
+        lists("reads");
+        const first = spot();
+        const places = [under(first), { x: first.x, y: first.y + first.height }];
+        for (const objects of await Promise.all(places.map((place) => blocked(room(place))))) {
+            expect(objects).toHaveLength(2);
+            const next = doorBackArea({ style: "wood" }, [], map(), objects);
+            expect(next).toBeDefined();
+            expect(next).not.toEqual(first);
+        }
+    });
+
+    it("saves nothing when objects stand on every spot", async () => {
+        lists("reads");
+        // Desks over the whole floor, all but the tile people arrive on.
+        const places = Array.from({ length: 200 }, (_, i) => ({ x: (i % 10) * 64, y: Math.floor(i / 10) * 32 })).filter(
+            (place) => !(place.x === 320 && place.y === 480)
+        );
+        vi.spyOn(GameRoom, "readSavedMap").mockResolvedValue({ wamUrl, wam: room(...places), map: map() });
+        const answer = await handleDoorBack(message(DoorBackAction.DOOR_BACK_ADD), noRoomOpen);
+        expect(answer).toEqual({ allowed: true, present: false, removable: false });
+        expect(sent).toHaveLength(0);
+    });
+
+    it("saves no door it cannot check, when an object's list cannot be read", async () => {
+        lists("fails");
+        vi.spyOn(GameRoom, "readSavedMap").mockResolvedValue({ wamUrl, wam: room({ x: 0, y: 0 }), map: map() });
+        const answer = await handleDoorBack(message(DoorBackAction.DOOR_BACK_ADD), noRoomOpen);
+        expect(answer.present).toBe(false);
+        expect(sent).toHaveLength(0);
+    });
+
+    it("reads no list for a room with no objects", async () => {
+        const fetched = lists("fails");
+        expect(await blockedByObjects(ROOM, wamUrl, room(), map())).toEqual([]);
+        expect(fetched).not.toHaveBeenCalled();
     });
 });

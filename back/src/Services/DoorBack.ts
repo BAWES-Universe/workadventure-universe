@@ -3,6 +3,7 @@ import { doorOf, doorStyle } from "@workadventure/map-editor";
 import { DoorBackAction, type DoorBackAnswer, type DoorBackMessage } from "@workadventure/messages";
 import { v4 as uuidv4 } from "uuid";
 import { GameRoom, saveEditForRoom, type ElsewhereEditor } from "../Model/GameRoom";
+import { blockedByObjects } from "./DoorBackObjects";
 import { doorBackArea } from "./DoorBackPlacement";
 
 /** Whether a door's address is the room at `path`, however it is written. */
@@ -97,8 +98,9 @@ async function doorBack(
 
     if (query.action === DoorBackAction.DOOR_BACK_ADD && !state.present) {
         const look = lookOf(message);
-        const spot = doorBackArea(look, areas, saved.map);
-        // Nowhere free to stand it: the room stays as it is, and the editor says it could not be added.
+        const objects = await blockedByObjects(query.roomUrl, saved.wamUrl, saved.wam, saved.map);
+        const spot = objects && doorBackArea(look, areas, saved.map, objects);
+        // Nowhere known to be free: the room stays as it is, and the editor says it could not be added.
         if (!spot) return state;
         const area: AreaData = {
             id: uuidv4(),
