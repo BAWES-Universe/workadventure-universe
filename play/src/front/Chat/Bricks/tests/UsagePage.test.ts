@@ -1641,4 +1641,25 @@ describe("the Usage page (#1999)", () => {
         await open({ receiptId: "act_job_visa" });
         expect(byId("usageReceiptParts")).toBeNull();
     });
+
+    it.each([
+        [12, true],
+        [13, false],
+    ])("with %i parts, says them: %s", async (count, said) => {
+        game.getMyUsage.mockResolvedValue(
+            usage({
+                activity: [
+                    visa({
+                        parts: Array.from({ length: count }, (_, i) => ({
+                            from: localTime(9, i * 2),
+                            to: localTime(9, i * 2 + 1),
+                        })),
+                    }),
+                ],
+            })
+        );
+        await open({ receiptId: "act_job_visa" });
+        if (said) expect(byId("usageReceiptParts")?.textContent).toContain(`Ran in ${count} parts`);
+        else expect(byId("usageReceiptParts")).toBeNull();
+    });
 });
