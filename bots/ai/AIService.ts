@@ -1255,6 +1255,24 @@ export class AIService {
         return this.limitsFor(botId).readChars;
     }
 
+    /**
+     * What a health report says the reply went out on. The key always goes when it is short text: a reply on a key lent to the
+     * Brick's room must be dropped by Orbit as another key's, never counted against the owner's. The model and the number go
+     * only for the Brick's own choice, never for a reply served to someone else. Health is kept for each model of a key, so
+     * every reply names the one it went out on, and which version of the key. Orbit refuses the whole report when the key or
+     * model is not short text (a key with no saved model has none), so each goes only when it is.
+     */
+    private healthSentOn(config: AIProviderConfig, servedToOthers: boolean) {
+        const ownChoice = config.ownKey?.assignment !== undefined && !servedToOthers;
+        return {
+            ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
+            ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
+            ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+            ...(shortText(config.providerId, 100) && shortText(config.model, 255) ? { sentModel: config.model } : {}),
+            ...(config.ownKey?.keyVersion ? { keyVersion: config.ownKey.keyVersion } : {}),
+        };
+    }
+
     private resolvedFromAnswer(answer: BotAiCredentialsAnswer): ResolvedProvider {
         if (answer.source === 'resting') {
             return { resting: true, line: answer.restingLine };
@@ -4126,17 +4144,7 @@ ${toolsOffClosing()}`;
                     // `config`, not from a fresh answer), so Orbit can drop a report for a choice the Brick has since moved away from
                     // Orbit refuses the whole report when the key or model is not short text (a key with no saved model has none), so each goes only when it is
                     // A reply served to someone else names no model (and so changes no run of the owner's): see where `servedToOthers` is set
-                    // The key always goes when it is short text: a reply on a key lent to the Brick's room must be dropped by Orbit as another key's, never
-                    // counted against the owner's. The model and the number go only for the Brick's own choice, never for a reply served to someone else
-                    const ownChoice = config.ownKey?.assignment !== undefined && !servedToOthers;
-                    const sentOn = {
-                        ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
-                        ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
-                        ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
-                        // Health is kept for each model of a key, so every reply names the one it went out on, and which version of the key
-                        ...(shortText(config.providerId, 100) && shortText(config.model, 255) ? { sentModel: config.model } : {}),
-                        ...(config.ownKey?.keyVersion ? { keyVersion: config.ownKey.keyVersion } : {}),
-                    };
+                    const sentOn = this.healthSentOn(config, servedToOthers);
                     this.adminApiService
                         .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
                         .catch(() => {});
@@ -8737,7 +8745,7 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         if (resolved.source === 'own-key' && !signal.aborted) {
             // 401 and 403 mean the provider turned the key down
             const report = failed ? ({ ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } as const) : ({ ok: true } as const);
-            this.adminApiService.reportAiHealth(botId, { ...report, ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}) }).catch(() => {});
+            this.adminApiService.reportAiHealth(botId, { ...report, ...this.healthSentOn(config, !!resolved.forOthers) }).catch(() => {});
         }
         return failed || signal.aborted ? { failed: true } : { text: text.trim() };
     }

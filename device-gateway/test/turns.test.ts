@@ -250,6 +250,61 @@ describe("a spoken turn", () => {
         await who.quiet();
     });
 
+    it("holds nothing of a turn stopped while Orbit was still answering it", async () => {
+        const who = await linked();
+        orbit.faults.set("turn", { delayMs: 150, times: 1 });
+        who.send(turnMessage());
+        who.send({ t: "turn_stop", turn: TURN });
+        await who.quiet(400);
+        const next = "dev:BBBBBBBBBBBBBBBBBBBBBB";
+        who.send(turnMessage({ turn: next }));
+        expect((await who.next("turn_go")).turn).toBe(next);
+    });
+
+    it("tells the bot server again of a stop that overtook the sound", async () => {
+        bot.submitDelayMs = 200;
+        const who = await linked();
+        who.send(turnMessage());
+        await who.next("turn_go");
+        sendSound(who);
+        who.send({ t: "turn_end", turn: TURN });
+        await until(() => bot.arriving === 1);
+        who.send({ t: "turn_stop", turn: TURN });
+        await until(() => bot.told.includes("stop"));
+        await who.quiet();
+    });
+
+    it("stops what the bot server is working on before it shuts down", async () => {
+        const who = await linked();
+        await spoken(who);
+        await gateway.close();
+        expect(bot.told).toEqual(["stop"]);
+    });
+
+    it("waits at shutdown for a sound on its way, and stops it", async () => {
+        bot.submitDelayMs = 200;
+        const who = await linked();
+        who.send(turnMessage());
+        await who.next("turn_go");
+        sendSound(who);
+        who.send({ t: "turn_end", turn: TURN });
+        await until(() => bot.arriving === 1);
+        await gateway.close();
+        expect(bot.told).toEqual(["stop"]);
+    });
+
+    it("leaves a failed turn to the look that started when the board came back", async () => {
+        const who = await linked();
+        await spoken(who);
+        orbit.faults.set("turn-live", { delayMs: 200, times: 2 });
+        bot.move({ state: "failed" });
+        await until(() => orbit.of("turn-live").length === 1);
+        who.drop();
+        const again = await linked();
+        again.send({ t: "turn_ask", turn: TURN });
+        expect((await again.next("turn_no")).reason).toBe("failed");
+    });
+
     it("ends the one before when a new one starts", async () => {
         const who = await linked();
         await spoken(who);

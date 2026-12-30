@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { optionsFromEnv, startupProblem } from "../src/config.ts";
+import { optionsFromEnv, startupProblem, startupWarning } from "../src/config.ts";
 import { cleanName, frame, readDeviceMessage } from "../src/messages.ts";
 import { addressOf, DeviceGateway, type GatewayOptions } from "../src/server.ts";
 import { FakeOrbit } from "./fakeOrbit.ts";
@@ -184,6 +184,21 @@ describe("lost answers and drops", () => {
         expect(await who.next("pairing_state")).toMatchObject({ state: "linked" });
         who.signIn((await who.next("challenge")).challenge as string);
         await who.next("linked");
+    });
+
+    it("keeps trying for the challenge a lost answer leaves owed", async () => {
+        const who = await pairing();
+        orbit.pairing = "confirm";
+        await who.next("confirm");
+        orbit.faults.set("challenge", { status: 500, times: 2 });
+        orbit.pairing = "linked";
+        expect(await who.next("pairing_state")).toMatchObject({ state: "linked" });
+        // Nothing is asked and nothing is said of the trouble; the challenge comes once Orbit answers
+        who.signIn((await who.next("challenge")).challenge as string);
+        await who.next("linked");
+        expect(orbit.of("challenge")).toHaveLength(4);
+        await who.quiet(800);
+        expect(orbit.of("challenge")).toHaveLength(4);
     });
 
     it("a press sent again after it was taken is answered with the state", async () => {
@@ -494,6 +509,15 @@ describe("what goes out and what is written down", () => {
                 })
             )
         ).toBeNull();
+    });
+
+    it("starts on plain http to another machine, and says so", () => {
+        const warning = (url: string) =>
+            startupWarning(optionsFromEnv({ BRICK_DEVICE_GATEWAY_TOKEN: "t", ADMIN_API_URL: url }));
+        for (const url of ["http://orbit:3000", "HTTP://10.0.0.4", "http://localhost.example.test"])
+            expect(warning(url)).toContain("plain http");
+        for (const url of ["https://orbit.example.test", "http://localhost:3000", "http://127.0.0.1", "http://[::1]:8"])
+            expect(warning(url)).toBeNull();
     });
 
     it("takes the address from the proxy header only behind a trusted proxy", () => {

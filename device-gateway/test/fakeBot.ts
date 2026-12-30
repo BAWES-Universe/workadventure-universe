@@ -12,6 +12,10 @@ export class FakeBot {
     readonly told: string[] = [];
     /** Statuses the next hand-overs get instead of 202. */
     readonly refusals: number[] = [];
+    /** How long a hand over takes to arrive: nothing of its turn is known before. */
+    submitDelayMs = 0;
+    /** Hand overs that have started to arrive. */
+    arriving = 0;
     answerSound = Buffer.alloc(0);
     private view: Record<string, unknown> = { rev: 1, state: "hearing" };
     private readonly tickets = new Set<string>();
@@ -55,9 +59,13 @@ export class FakeBot {
         if (req.method === "POST" && path === "") {
             const status = this.refusals.shift();
             if (status) return json(status, { reason: "failed" });
-            this.submitted.push({ ticket, sound: body });
-            this.tickets.add(ticket);
-            return json(202, { ok: true });
+            const take = () => {
+                this.submitted.push({ ticket, sound: body });
+                this.tickets.add(ticket);
+                json(202, { ok: true });
+            };
+            this.arriving++;
+            return void (this.submitDelayMs ? setTimeout(take, this.submitDelayMs) : take());
         }
         if (!this.tickets.has(ticket)) return json(404, { reason: "unknown" });
         if (path === "/stop" || path === "/done") {

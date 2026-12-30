@@ -1,5 +1,5 @@
 // Process entry point of the device gateway. Run with `npm start`.
-import { optionsFromEnv, startupProblem } from "./config.ts";
+import { optionsFromEnv, startupProblem, startupWarning } from "./config.ts";
 import { DeviceGateway } from "./server.ts";
 
 const options = optionsFromEnv();
@@ -8,6 +8,8 @@ if (problem) {
     console.error(`[device-gateway] ${problem}`);
     process.exit(1);
 }
+const warning = startupWarning(options);
+if (warning) console.warn(`[device-gateway] ${warning}`);
 const gateway = new DeviceGateway(options);
 const port = await gateway.listen();
 console.log(`[device-gateway] listening on ${options.host}:${port}`);

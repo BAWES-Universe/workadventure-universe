@@ -1577,11 +1577,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /**
      * Puts the answer to a turn spoken on a linked device into the owner's own chat with the Brick, in a room `roomToSpeakIn`
      * gave: the words, or the reply limit card. A device turn is talk only, so there is nothing else to send. Nothing goes once a
-     * purge has begun, or once `stillOn` says the turn is over.
+     * purge has begun, once `stillOn` says the turn is over, or once the room holds anyone but `ownerId` and the Brick.
      */
     async deliverSpokenReply(
         botId: string,
         roomId: string,
+        ownerId: string,
         config: BotConfiguration,
         reply: Pick<DmReply, 'text' | 'replyLimit'>,
         stillOn?: () => Promise<boolean>
@@ -1589,24 +1590,26 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const botUserId = this.botUserId(botId);
         const card = reply.replyLimit ? replyLimitContent(reply.replyLimit, await this.botName(botId, config)) : null;
         if (stillOn && !(await stillOn())) return;
-        if (card) {
-            await this.say(botId, () => this.client.sendMessage(botUserId, roomId, card));
-            return;
-        }
-        if (reply.text) await this.say(botId, () => this.client.sendText(botUserId, roomId, reply.text));
+        // Asked as the request starts: someone may have joined while the turn was asked about
+        const toOwnerAlone = (send: () => Promise<unknown>) =>
+            this.say(botId, async () => (this.stillTheirs(roomId, botUserId, ownerId) ? send() : undefined));
+        if (card) await toOwnerAlone(() => this.client.sendMessage(botUserId, roomId, card));
+        else if (reply.text) await toOwnerAlone(() => this.client.sendText(botUserId, roomId, reply.text));
     }
 
     /**
      * Writes what the owner said to a linked device into their own chat with the Brick, in a room `roomToSpeakIn` gave, so the chat
      * shows both sides of what was said. The Brick's account sends it, marked so that the game draws it as the person's own words,
      * "From your device", and lets them delete it. A notice, so it counts nothing unread. Nothing reads it back: it is not part of
-     * the conversation the Brick is given. One per turn, however often it is sent. Nothing goes once a purge has begun, or once
-     * `stillOn` says the turn is over.
+     * the conversation the Brick is given. One per turn, however often it is sent. Nothing goes once a purge has begun, once
+     * `stillOn` says the turn is over, or once the room holds anyone but `ownerId` and the Brick.
      */
-    async deliverSpokenWords(botId: string, roomId: string, turnId: string, words: string, stillOn?: () => Promise<boolean>): Promise<void> {
+    async deliverSpokenWords(botId: string, roomId: string, ownerId: string, turnId: string, words: string, stillOn?: () => Promise<boolean>): Promise<void> {
+        const botUserId = this.botUserId(botId);
         if (stillOn && !(await stillOn())) return;
         const content = { msgtype: 'm.notice', body: words.trim(), [FROM_DEVICE_KEY]: true };
-        await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content, `words-${turnId}`));
+        // Asked as the request starts, as for the answer: these are their own words
+        await this.say(botId, async () => (this.stillTheirs(roomId, botUserId, ownerId) ? this.client.sendMessage(botUserId, roomId, content, `words-${turnId}`) : undefined));
     }
 
     /**

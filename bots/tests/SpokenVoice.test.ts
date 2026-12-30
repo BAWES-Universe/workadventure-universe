@@ -131,6 +131,26 @@ describe('the sound of a spoken answer', () => {
             expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 30, 'universe-ai');
         }
     });
+    it('names the version of their key in what it tells Orbit about it', async () => {
+        const versioned = { ...OWN, providers: { speech: { providerId: 'key-1', owner: true, keyVersion: 'v7' } } };
+        const fine = harness(versioned);
+        await fine.voice.speak(INPUT);
+        expect(fine.report).toHaveBeenCalledExactlyOnceWith('key-1', 'speech', { ok: true }, 'v7');
+        const refused = harness(versioned, { ok: false, kind: 'provider', rejected: true });
+        await refused.voice.speak(INPUT);
+        expect(refused.report).toHaveBeenCalledExactlyOnceWith('key-1', 'speech', { ok: false, rejected: true }, 'v7');
+    });
+    it('gives the voice reply back when a request the worker turned down meets a stop', async () => {
+        const { voice, ports } = harness(UNIVERSE);
+        const stop = new AbortController();
+        ports.preview.mockImplementation(async () => {
+            stop.abort();
+            return { ok: false, kind: 'busy' };
+        });
+        expect(await voice.speak({ ...INPUT, signal: stop.signal })).toBeNull();
+        expect(ports.allowance.releaseVoiceReply).toHaveBeenCalledTimes(1);
+        expect(ports.books.spoken).toHaveBeenCalledExactlyOnceWith(INPUT.turnId, 'claim-1', 0, 'universe-ai');
+    });
     it('is counted when it was made and could not be turned into MP3', async () => {
         const { voice, ports } = harness(UNIVERSE, { ok: true, wav: Buffer.from('wav'), ms: 2400 });
         ports.toMp3.mockResolvedValue(null);

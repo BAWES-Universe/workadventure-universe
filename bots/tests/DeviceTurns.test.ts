@@ -117,7 +117,7 @@ describe('a turn spoken on a linked device', () => {
         expect(h.notes.spokenNote).toHaveBeenCalledWith(expect.objectContaining({ botId: BOT, userId: 'uuid-sara', deviceId: 'd1', contentHash: sha(SOUND) }));
         expect(h.talk).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ botId: BOT, providerId: 'p', words: 'what is the time in Kuwait', userId: 'uuid-sara' }));
         expect(h.talk.mock.calls[0][0].instructions).toContain('Here you can only talk');
-        expect(h.chat.deliverSpokenReply).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, h.config, { text: ANSWER }, expect.any(Function));
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, CHAT, h.config, { text: ANSWER }, expect.any(Function));
         expect(h.notes.answered).toHaveBeenCalledExactlyOnceWith('note-1', 1, ANSWER);
         expect(h.speak).toHaveBeenCalledWith(expect.objectContaining({ text: 'It is noon. Have a good day.', userId: 'uuid-sara' }));
         expect(h.logs.join('\n')).not.toContain('Kuwait');
@@ -303,7 +303,7 @@ describe('a turn spoken on a linked device', () => {
     it('writes what was said in the owner chat, ahead of the answer', async () => {
         const h = harness();
         expect(await run(h)).toMatchObject({ state: 'done' });
-        expect(h.chat.deliverSpokenWords).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, 'note-1', 'what is the time in Kuwait', expect.any(Function));
+        expect(h.chat.deliverSpokenWords).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, CHAT, 'note-1', 'what is the time in Kuwait', expect.any(Function));
         expect(h.chat.deliverSpokenWords.mock.invocationCallOrder[0]).toBeLessThan(h.chat.deliverSpokenReply.mock.invocationCallOrder[0]);
     });
 
@@ -447,7 +447,7 @@ describe('a turn spoken on a linked device', () => {
         const replyLimit = { limit: 'universe-ai' as const, resetsAt: '2027-01-01T00:00:00Z', who: 'member' as const };
         const h = harness({ answer: { replyLimit } });
         expect(await run(h)).toMatchObject({ state: 'failed', reason: 'limit', resetsAt: replyLimit.resetsAt });
-        expect(h.chat.deliverSpokenReply).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, h.config, { text: '', replyLimit }, expect.any(Function));
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledExactlyOnceWith(BOT, ROOM, CHAT, h.config, { text: '', replyLimit }, expect.any(Function));
         expect(h.speak).not.toHaveBeenCalled();
     });
 
@@ -465,6 +465,72 @@ describe('a turn spoken on a linked device', () => {
         else Object.assign(h.config, which === 'deleted' ? { brick: { deleted: true } } : { enabled: false });
         expect(await run(h)).toMatchObject({ state: 'failed', reason: 'no-brick' });
         expect(h.notes.spokenNote).not.toHaveBeenCalled();
+    });
+});
+
+describe('a spoken answer whose sound is let go', () => {
+    it('stops saying there is sound when a newer answer needs the room, and keeps the caption', async () => {
+        const h = harness({ limits: { soundBytes: MP3.byteLength } });
+        const first = h.ticket();
+        const before = await run(h, first);
+        expect(before.sound).toBeDefined();
+        await run(h, h.ticket({ turnId: 'dev:d1:s1:bbbbbbbbbbbbbbbbbbbbbb' }));
+        const after = h.turns.find(first)!.view;
+        expect(after).not.toHaveProperty('sound');
+        expect(after.answer).toEqual(before.answer);
+        expect(after.rev).toBeGreaterThan(before.rev);
+    });
+
+    it.each(['delivered', 'stop'] as const)('says the same after %s', async (how) => {
+        const h = harness();
+        const ticket = h.ticket();
+        await run(h, ticket);
+        const turn = h.turns.find(ticket)!;
+        await h.turns[how](turn);
+        expect(turn.view).toMatchObject({ state: 'done' });
+        expect(turn.view).not.toHaveProperty('sound');
+    });
+});
+
+describe('a spoken turn when the server is going', () => {
+    it('takes no new turn and waits for the one under way', async () => {
+        const h = harness();
+        const talking = gate<TalkAnswer>();
+        h.talk.mockReturnValue(talking.promise);
+        const ticket = h.ticket();
+        await h.turns.submit(ticket, read());
+        await vi.waitFor(() => expect(h.talk).toHaveBeenCalled());
+        let over: boolean | undefined;
+        const going = h.turns.shutDown(5000).then((all) => (over = all));
+        expect(await h.turns.submit(h.ticket({ turnId: 'dev:d1:s1:cccccccccccccccccccccc' }), read())).toEqual({ ok: false, status: 429, reason: 'busy' });
+        expect(over).toBeUndefined();
+        talking.release({ text: ANSWER });
+        await going;
+        expect(over).toBe(true);
+        expect(h.turns.find(ticket)!.view.state).toBe('done');
+        expect(h.chat.deliverSpokenReply).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops a turn that outlives the time, and waits for it to count what it bought', async () => {
+        const h = harness();
+        let counted = false;
+        h.speak.mockImplementation(
+            ((input: { signal: AbortSignal }) =>
+                new Promise<null>((resolve) =>
+                    input.signal.addEventListener('abort', () =>
+                        setTimeout(() => {
+                            counted = true;
+                            resolve(null);
+                        }, 20)
+                    )
+                )) as never
+        );
+        const ticket = h.ticket();
+        await h.turns.submit(ticket, read());
+        await vi.waitFor(() => expect(h.speak).toHaveBeenCalled());
+        expect(await h.turns.shutDown(1100, 1000)).toBe(true);
+        expect(counted).toBe(true);
+        expect(h.turns.find(ticket)!.view).toMatchObject({ state: 'failed', reason: 'failed' });
     });
 });
 
