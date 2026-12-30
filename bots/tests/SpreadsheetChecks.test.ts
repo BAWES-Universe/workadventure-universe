@@ -307,7 +307,7 @@ describe('comparing by place', () => {
     });
 
     it('takes no expected cell that is not a place on a sheet', async () => {
-        for (const cell of ['A1$2', 'XFE1', 'A1048577']) {
+        for (const cell of ['A1$2', 'XFE1', 'A1048577', 'ß1']) {
             expect(await check({ against: { otherFile: true }, expected: [cell] }, orders(), orders()), cell).toMatchObject({ status: 'declined', problems: [{ reason: 'bad_cell' }] });
         }
     });
