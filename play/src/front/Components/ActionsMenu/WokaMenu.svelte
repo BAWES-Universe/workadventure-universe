@@ -199,13 +199,15 @@
 <svelte:window on:keydown={onKeyDown} />
 
 {#if wokaMenuData}
+    <!-- The child can refresh its call buttons during the closing transition, after the store clears. -->
+    {@const card = wokaMenuData}
     <!-- screen-blocker: the camera keeps the person this card is about in the space beside it, not under it. -->
     <div
         class="m-auto my-0 min-h-0 max-w-lg min-w-48 max-sm:max-w-[89%] z-50 transition-all rounded-lg pointer-events-auto flex flex-col screen-blocker"
         data-testid="person-card"
     >
         <PersonCardView
-            name={displayName(wokaMenuData.wokaName)}
+            name={displayName(card.wokaName)}
             {mood}
             {status}
             {roles}
@@ -221,9 +223,9 @@
             on:select={(event) => runAction(event.detail)}
         >
             <svelte:fragment slot="woka">
-                {#if wokaMenuData.isSelf || (wokaMenuData.userId != undefined && wokaMenuData.userId != -1)}
+                {#if card.isSelf || (card.userId != undefined && card.userId != -1)}
                     <WokaFromUserId
-                        userId={wokaMenuData.isSelf ? -1 : wokaMenuData.userId}
+                        userId={card.isSelf ? -1 : card.userId}
                         placeholderSrc="/assets/placeholder-woka.png"
                         customWidth="4rem"
                     />
@@ -242,10 +244,10 @@
                     </p>
                 {/if}
                 {#if $botInfo.emotions !== undefined}
-                    <BotFeelings botName={displayName(wokaMenuData.wokaName)} emotions={$botInfo.emotions} />
+                    <BotFeelings botName={displayName(card.wokaName)} emotions={$botInfo.emotions} />
                 {/if}
-            {:else if wokaMenuData.visitCardUrl}
-                <VisitCard visitCardUrl={wokaMenuData.visitCardUrl} isEmbedded={true} showSendMessageButton={false} />
+            {:else if card.visitCardUrl}
+                <VisitCard visitCardUrl={card.visitCardUrl} isEmbedded={true} showSendMessageButton={false} />
             {/if}
         </PersonCardView>
     </div>

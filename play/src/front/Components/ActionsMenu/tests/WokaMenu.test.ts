@@ -34,6 +34,7 @@ vi.mock("../../../external-modules/bots/botCardInfo", () => ({ botCardInfo: () =
 
 import { wokaMenuStore } from "../../../Stores/WokaMenuStore";
 import WokaMenu from "../WokaMenu.svelte";
+import WokaMenuExit from "./WokaMenuExit.svelte";
 import { settle } from "../../Woka/tests/i18nStub";
 
 describe("WokaMenu: searching for someone far away", () => {
@@ -150,6 +151,26 @@ describe("WokaMenu: the buttons", () => {
         await settle();
         (tile("block") as HTMLButtonElement).click();
         expect(block).toHaveBeenCalledTimes(1);
+    });
+
+    it("can open moderation while the player card slides out, then open the next card", async () => {
+        component?.$destroy();
+        component = undefined;
+        const layout = new WokaMenuExit({ target });
+        try {
+            openPlayer();
+            await settle();
+            (tile("wokamenu-more-button") as HTMLButtonElement).click();
+            await settle();
+            (tile("block") as HTMLButtonElement).click();
+            await settle();
+            expect(block).toHaveBeenCalledTimes(1);
+            wokaMenuStore.initialize("Bob", 8, "bob-uuid", undefined);
+            await settle();
+            expect(target.textContent).toContain("Bob");
+        } finally {
+            layout.$destroy();
+        }
     });
 
     it("gives a bot no More and no Block or report", async () => {
