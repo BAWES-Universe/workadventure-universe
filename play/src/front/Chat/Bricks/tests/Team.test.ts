@@ -185,6 +185,11 @@ describe("a Brick a team shares: its people", () => {
         await open(view("holder", [holder, person("Lina")]));
         await click("brickLeave");
         expect(byId("brickLeaveAskYes").disabled).toBe(true);
+        // Only the yes waits for someone to be picked: Stay is there to be tapped
+        expect(byId("brickLeaveAskNo").disabled).toBe(false);
+        await click("brickLeaveAskNo");
+        expect(byId("brickLeaveAsk")).toBeUndefined();
+        await click("brickLeave");
         await click("brickLeaveNext");
         expect(byId("brickLeaveAskYes").textContent).toContain("Ask Lina");
         api.leaveBrick.mockResolvedValue({ ok: true, asked: "Lina" });
@@ -198,6 +203,15 @@ describe("a Brick a team shares: its people", () => {
         await click("brickKeep");
         expect(api.keepBrick).toHaveBeenCalledWith(BRICK);
         expect(byId("brickHandOverWaiting")).toBeUndefined();
+    });
+
+    it("keeps Stay when the only others have not joined yet", async () => {
+        await open(view("holder", [person("Omar", { holder: true, you: true }), person("Sara", { invited: true })]));
+        await click("brickLeave");
+        expect(byId("brickLeaveNobody")).toBeDefined();
+        await click("brickLeaveStay");
+        expect(byId("brickLeaveNobody")).toBeUndefined();
+        expect(api.leaveBrick).not.toHaveBeenCalled();
     });
 
     it("names who keeps running it and hands it to that person, and shows how it is now when that has changed", async () => {

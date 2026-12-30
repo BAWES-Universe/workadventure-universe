@@ -291,6 +291,12 @@
                 {:else if ask?.kind === "leave"}
                     {#if holder && !keeper && others.length === 0}
                         <p class="bkt-note" data-testid="brickLeaveNobody">{t.nobodyNext()}</p>
+                        <button
+                            type="button"
+                            class="bkt-link"
+                            data-testid="brickLeaveStay"
+                            on:click={() => open(undefined)}>{t.stay()}</button
+                        >
                     {:else}
                         <ConfirmCard
                             eyebrow={holder && keeper ? t.keepsRunning({ name: keeper.name }) : brickName}
@@ -298,7 +304,8 @@
                             yes={holder && !keeper && picked ? t.askName({ name: picked.name }) : t.leave()}
                             no={t.stay()}
                             danger
-                            busy={busy || (holder && !keeper && !successor)}
+                            {busy}
+                            yesDisabled={holder && !keeper && !successor}
                             testId="brickLeaveAsk"
                             onYes={() => (holder && !keeper ? askToTakeOver() : leaveNow())}
                             onNo={() => open(undefined)}

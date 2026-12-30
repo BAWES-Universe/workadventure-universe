@@ -216,6 +216,13 @@ export interface TeamToolContext {
 
 const read = async (context: TeamToolContext, ask: { brickId?: string | null; find?: string } = {}) => readOf(await context.admin.readTeam(context.botId, context.userId, ask));
 
+/** The one universe a name means: with two that fit, the person is asked for the full name before anything is proposed. */
+function universeMeant<T extends { name: string }>(name: string, among: readonly T[]): T | undefined {
+    const found = meant(name, among);
+    if (found.length > 1) say(`More than one universe is called "${name}": ${found.map((one) => one.name).join(', ')}. Ask for the full name, or to choose on the Brick's People page.`);
+    return found[0];
+}
+
 /** The id of the Brick meant: by name, else the one they are writing to. */
 async function brickMeant(args: Raw, context: TeamToolContext): Promise<string> {
     const { bricks } = await read(context);
@@ -246,7 +253,7 @@ const asked = (value: unknown): { name: string; part: TeamPart; which: string }[
 
 async function universeNamed(context: TeamToolContext, brickId: string | null, name: string): Promise<{ id: string; name: string }> {
     const { universes } = await read(context, { brickId, find: '' });
-    return meant(name, universes)[0] ?? say(`"${name}" is not a universe of theirs it can be shared with${universes.length ? `. These are: ${universes.map((one) => one.name).join(', ')}` : ''}.`);
+    return universeMeant(name, universes) ?? say(`"${name}" is not a universe of theirs it can be shared with${universes.length ? `. These are: ${universes.map((one) => one.name).join(', ')}` : ''}.`);
 }
 
 async function shownFor(args: Raw, context: TeamToolContext): Promise<TeamChangeArgs> {
@@ -328,8 +335,9 @@ async function shownFor(args: Raw, context: TeamToolContext): Promise<TeamChange
     const add = [];
     const parts = [];
     for (const one of wanted) {
-        // Already in it under that very name: their part is what would change
-        if (others.some((person) => fold(person.name) === fold(one.name))) {
+        // Already in it under that very name: their part is what would change. Unless it was said which one is meant
+        // ("Lina, the friend"): then someone who can be added comes first
+        if (!one.which && others.some((person) => fold(person.name) === fold(one.name))) {
             changes.push(one);
             continue;
         }
@@ -357,7 +365,7 @@ async function shownFor(args: Raw, context: TeamToolContext): Promise<TeamChange
     if (parts.length) shown.parts = parts;
     if (remove.length) shown.remove = remove;
     if (everyone) shown.everyone = await universeNamed(context, brickId, everyone);
-    if (stopping) shown.stop = meant(stopping, brick.teams)[0] ?? say(`${brick.name} is not shared with everyone in "${stopping}".`);
+    if (stopping) shown.stop = universeMeant(stopping, brick.teams) ?? say(`${brick.name} is not shared with everyone in "${stopping}".`);
     if (Object.keys(settings).length) shown.settings = settings;
 
     if (leaving) {
