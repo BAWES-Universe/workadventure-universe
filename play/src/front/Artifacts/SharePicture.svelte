@@ -21,6 +21,7 @@
     export let picking = false;
     export let onSaved: () => void;
     export let busy = false;
+    export let onClose: (() => void) | undefined = undefined;
 
     const identity = localUserStore.getAuthToken();
     let result: ArtifactVersionPicture | undefined;
@@ -261,6 +262,21 @@
             >{saving ? words.saving : words.done}</button
         >
     {:else}
+        {#if onClose}
+            <div class="head share-head">
+                <strong>{words.share} <bdi>{result?.title ?? title}</bdi></strong>
+                <button type="button" disabled={saving} on:click={onClose} aria-label={words.close}>
+                    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"
+                        ><path
+                            d="M4 4L16 16M4 16L16 4"
+                            stroke="currentColor"
+                            stroke-width="1.7"
+                            stroke-linecap="round"
+                        /></svg
+                    >
+                </button>
+            </div>
+        {/if}
         <small>{words.title}</small>
         <div class="card">
             <div class="frame">
@@ -405,6 +421,23 @@
     }
     .details {
         padding: 10px 12px;
+    }
+    .share-head {
+        justify-content: space-between;
+        padding-bottom: 8px;
+        border-bottom: 1px solid #ffffff20;
+    }
+    .share-head strong {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .share-head button {
+        border-radius: 50%;
+        background: #ffffff12;
+        width: 38px;
+        height: 38px;
+        flex: none;
     }
     .caption {
         display: grid;
