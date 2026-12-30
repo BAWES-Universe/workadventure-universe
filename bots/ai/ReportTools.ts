@@ -121,6 +121,15 @@ export interface ReportStep {
     apps?: string;
     failure: ReportFailure | null;
     code?: string;
+    /** For a write the reply's length limit cut off: how that reply was used. */
+    reply?: ReplyUse;
+}
+
+/** Counts only: tokens the cut reply used, the longest it was allowed, and how many went on thinking when the provider says. */
+export interface ReplyUse {
+    used: number;
+    limit?: number;
+    thinking?: number;
 }
 
 /** This reply's own record for its notes, shared by its rounds. */
@@ -135,6 +144,18 @@ export interface ReportTurn {
     again?: boolean;
     /** The model id the reply is running on. */
     model?: string;
+    /** How this round's reply was used, when it was cut off at its length limit. */
+    cutReply?: ReplyUse;
+}
+
+/** The counts of a cut-off reply, only those that are whole numbers above nothing; nothing at all without the tokens used. */
+export function replyUse(used: unknown, limit: unknown, thinking: unknown): ReplyUse | undefined {
+    const count = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000 ? value : undefined);
+    const tokens = count(used);
+    if (!tokens) return undefined;
+    const most = count(limit);
+    const thought = count(thinking);
+    return { used: tokens, ...(most ? { limit: most } : {}), ...(thought && thought <= tokens ? { thinking: thought } : {}) };
 }
 
 export function newReportTurn(eventId?: string, chat?: string, again?: boolean): ReportTurn {
@@ -284,7 +305,7 @@ export function noteWhatRan(
             : computer.earlier === true && (computer.done === true || computer.ended === true) ? 'stale_job'
             : computer.unknown === true || computer.unconfirmed === true ? 'start_unknown'
             : computer.reason === 'expired' ? 'start_expired' : undefined;
-        const step: ReportStep = { name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: 'failed' as const } : { failure: failureOf(result) }) };
+        const step: ReportStep = { name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: 'failed' as const } : { failure: failureOf(result) }), ...(cutOff && turn.cutReply ? { reply: turn.cutReply } : {}) };
         turn.steps.push(step);
         keepFailure(turn, step);
     }
@@ -437,7 +458,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
         retried,
         effect,
         ...(draftWords ? { draftWords } : {}),
-        ...(context.context ? { context: context.context } : {}),
+        ...(context.context || step?.reply ? { context: { ...context.context, ...(step?.reply ? { reply: step.reply } : {}) } } : {}),
     };
 
     // The notes this reply already sent, and the ones being sent right now (tool calls of one round run side by side)

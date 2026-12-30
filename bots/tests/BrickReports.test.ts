@@ -26,7 +26,7 @@ vi.mock('../services/CardPictures', () => ({
 
 import { AdminApiService, type OfferableApp } from '../server/AdminApiService';
 import { BRICK_REPORTS_KEY, MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
-import { REPORT_TOOL, aboutAnApp, failureOf, isReportTool, newReportTurn, noteWhatRan, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
+import { REPORT_TOOL, aboutAnApp, failureOf, isReportTool, newReportTurn, noteWhatRan, replyUse, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
 import type { BrickNote, ReportSentNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { buildReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
@@ -191,6 +191,21 @@ describe('The send_to_universe_team tool', () => {
             expect(turn.steps[0]).toMatchObject({ operation: 'make_artifact', failure: 'failed', code: 'make_artifact_cut_off' });
             expect(await later('brick|dm|a')).toMatchObject({ operation: 'make_artifact', failure: 'failed', code: 'make_artifact_cut_off', retried: false });
             expect(await later('brick|dm|a', {}, true)).toMatchObject({ code: 'make_artifact_cut_off', retried: true });
+        });
+
+        it('a cut-off write carries how the reply was used, now and a reply later; other steps carry none', async () => {
+            const turn = newReportTurn('$first', 'brick|dm|use');
+            turn.cutReply = replyUse(8192, 8192, 5900);
+            noteWhatRan(turn, [{ name: 'make_artifact', result: { error: 'cut', cutOff: true } }, { name: 'use_computer', result: { error: 'x' } }], sources);
+            expect(turn.steps[0].reply).toEqual({ used: 8192, limit: 8192, thinking: 5900 });
+            expect(turn.steps[1].reply).toBeUndefined();
+            expect((await later('brick|dm|use', { area: 'pages' })).context).toBeDefined();
+            const ctx = context({ turn, context: { ownKey: false } });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', step: 'make_artifact' }, ctx);
+            expect(sentOf(ctx).context).toEqual({ ownKey: false, reply: { used: 8192, limit: 8192, thinking: 5900 } });
+            // A provider that does not say how much was thinking: no number is made up
+            expect(replyUse(900, 1024, undefined)).toEqual({ used: 900, limit: 1024 });
+            expect(replyUse(undefined, 1024, 10)).toBeUndefined();
         });
 
         it('is never pinned on another part of Universe, another person, or a note that is no problem', async () => {

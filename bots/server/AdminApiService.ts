@@ -195,7 +195,7 @@ export interface BrickReportSend {
     retried: boolean;
     effect: 'stopped' | 'slowed' | 'idea';
     draftWords?: string;
-    context?: { model?: string; ownKey?: boolean; gameVersion?: string; tools?: string[] };
+    context?: { model?: string; ownKey?: boolean; gameVersion?: string; tools?: string[]; reply?: { used: number; limit?: number; thinking?: number } };
 }
 
 /** The note as Orbit kept it: what the chat shows under "What was sent". */
