@@ -597,10 +597,7 @@ export interface BrickGoalsList {
 export function brickGoalsList(brickId: string): BrickGoalsList {
     const own = goalsList(
         async () => parseGoalItems(await botApiService.getBrickItems(brickId), brickId),
-        (item, action, key) =>
-            key === undefined
-                ? botApiService.tapBrickItem(brickId, item.id, action)
-                : botApiService.tapBrickItem(brickId, item.id, action, key)
+        (item, action, key) => sendTap(brickId, item, action, key)
     );
     return {
         ...own,
@@ -620,10 +617,7 @@ export function brickGoalsList(brickId: string): BrickGoalsList {
 export function allGoalsList(): BrickGoalsList {
     const list = goalsList(
         async () => parseGoalItems(await botApiService.getAllBrickItems()),
-        (item, action, key) =>
-            key === undefined
-                ? botApiService.tapBrickItem(item.brickId, item.id, action)
-                : botApiService.tapBrickItem(item.brickId, item.id, action, key)
+        (item, action, key) => sendTap(item.brickId, item, action, key)
     );
     let watching = false;
     return {
@@ -644,6 +638,20 @@ export function allGoalsList(): BrickGoalsList {
 
 /** The one list the Bricks page and its Goals and tasks page share. */
 export const myGoalsList: BrickGoalsList = allGoalsList();
+
+/**
+ * One tap on Orbit's route. "Close it" and "Keep going" under a question the row shows name the run that asked it, so a
+ * page that is behind (another tab or device) can never answer a newer question: Orbit refuses it and the list is read again.
+ */
+function sendTap(brickId: string, item: GoalItem, action: GoalTap, key?: string): Promise<unknown> {
+    const answers = item.state === "on" && item.asking !== null && (action === "done" || action === "keep");
+    if (answers && item.askRun !== null) {
+        return botApiService.tapBrickItem(brickId, item.id, action, key, item.askRun);
+    }
+    return key === undefined
+        ? botApiService.tapBrickItem(brickId, item.id, action)
+        : botApiService.tapBrickItem(brickId, item.id, action, key);
+}
 
 function goalsList(
     readList: () => Promise<GoalItem[]>,
