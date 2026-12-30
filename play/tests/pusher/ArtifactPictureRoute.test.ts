@@ -1,8 +1,8 @@
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import express from "express";
-import { PICTURE_EDIT_TYPE } from "../../src/common/ArtifactPictures";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { PICTURE_EDIT_TYPE } from "../../src/common/ArtifactPictures";
 
 const { isUserInSpace, readPicture, editPicture, verifyJWTToken } = vi.hoisted(() => ({
     isUserInSpace: vi.fn(),
