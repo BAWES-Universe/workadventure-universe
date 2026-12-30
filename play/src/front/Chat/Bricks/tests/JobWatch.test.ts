@@ -22,7 +22,7 @@ vi.mock("../MyBricksStore", async () => {
     return { myBricksStore, loadMyBricks: () => Promise.resolve() };
 });
 
-import { END_SHOWN_MS, jobEndedStore, watchMyBrickJobs } from "../Computer/JobWatch";
+import { END_SHOWN_MS, holdEnding, jobEndedStore, watchMyBrickJobs } from "../Computer/JobWatch";
 
 const computer = (on: boolean, job: unknown = null) => ({
     computer: { available: true, on, machine: job ? "working" : "resting", job, queued: [] },
@@ -99,6 +99,28 @@ describe("watching your Bricks' jobs", () => {
         expect(get(jobEndedStore)?.brickId).toBe("second-brick");
         await vi.advanceTimersByTimeAsync(END_SHOWN_MS);
         expect(get(jobEndedStore)).toBeUndefined();
+    });
+
+    it("stops an ending's time while it is held off the pill, with another waiting behind it", async () => {
+        game.getBrickComputer.mockResolvedValue(computer(true, job));
+        game.getBrickComputerJobActivity.mockResolvedValue({ job: { status: "done", endedBy: null }, steps: [] });
+        stop = watchMyBrickJobs();
+        bricks("held-first", "held-second");
+        await vi.advanceTimersByTimeAsync(100);
+        holdEnding(true);
+        game.getBrickComputer.mockResolvedValue(computer(true));
+        await vi.advanceTimersByTimeAsync(10 * END_SHOWN_MS);
+        expect(get(jobEndedStore)?.brickId).toBe("held-first");
+        holdEnding(false);
+        await vi.advanceTimersByTimeAsync(END_SHOWN_MS / 2);
+        holdEnding(true);
+        await vi.advanceTimersByTimeAsync(10 * END_SHOWN_MS);
+        expect(get(jobEndedStore)?.brickId).toBe("held-first");
+        holdEnding(false);
+        await vi.advanceTimersByTimeAsync(END_SHOWN_MS / 2 - 1);
+        expect(get(jobEndedStore)?.brickId).toBe("held-first");
+        await vi.advanceTimersByTimeAsync(1);
+        expect(get(jobEndedStore)?.brickId).toBe("held-second");
     });
 
     it("keeps asking about a job that left the list while still running beside another", async () => {

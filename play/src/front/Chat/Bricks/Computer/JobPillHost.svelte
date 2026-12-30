@@ -22,7 +22,7 @@
     import JobPill from "./JobPill.svelte";
     import { pillFor, pillWords } from "./JobPill";
     import { jobBarsInChat, screenShared } from "./JobOnScreen";
-    import { jobEndedStore, watchMyBrickJobs } from "./JobWatch";
+    import { holdEnding, jobEndedStore, watchMyBrickJobs } from "./JobWatch";
     import { askToEnd } from "./OpenComputerJobs";
 
     let stop: (() => void) | undefined;
@@ -74,13 +74,21 @@
         ? `top: calc(${12 + under}px + env(safe-area-inset-top)); left: 8px; right: 8px;`
         : `top: ${80 + under}px; inset-inline-start: ${start}px; width: ${room}px;`;
 
+    $: shown = !!pill && !!brick && !!words && !editorHasTop && (phone || room >= MIN_WIDTH);
+    // "Done" and "Didn't work" get their whole time on the pill. One whose job is on screen elsewhere counts as seen
+    $: holdEnding(
+        !!$jobEndedStore &&
+            !saidElsewhere.has($jobEndedStore.brickId) &&
+            !(shown && pill?.kind === $jobEndedStore.how && pill.brickId === $jobEndedStore.brickId)
+    );
+
     function open(brickId: string) {
         openBrickChat(brickId).catch((error) => console.error(error));
     }
 </script>
 
 <!-- Below the Settings window (900), someone calling (700), and the install card and toasts (650) -->
-{#if pill && brick && words && !editorHasTop && (phone || room >= MIN_WIDTH)}
+{#if shown && pill && brick && words}
     <div class="fixed z-[640] pointer-events-auto" {style} transition:fly={{ y: -12, duration: 180 }}>
         <JobPill
             kind={pill.kind}

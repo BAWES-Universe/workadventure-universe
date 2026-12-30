@@ -22,9 +22,20 @@ export const OFF_RECHECK_MS = 5 * 60_000;
 const ended = writable<JobEnd | undefined>(undefined);
 export const jobEndedStore: Readable<JobEnd | undefined> = { subscribe: ended.subscribe };
 
+const endingHeld = writable(false);
+/** True while the ending can't be seen (a Brick that needs its person is on the pill, say): its time stops meanwhile. */
+export function holdEnding(held: boolean): void {
+    endingHeld.set(held);
+}
+
 /** Starts watching; returns the function that stops. One watcher is enough: the pill's host owns it. */
 export function watchMyBrickJobs(): () => void {
     let endTimer: ReturnType<typeof setTimeout> | undefined;
+    /** The ending on the pill, how much of its time is left, and whether that time is stopped. */
+    let saying: JobEnd | undefined;
+    let left = 0;
+    let since = 0;
+    let held = false;
     let connected = false;
     let stopped = false;
     /** The Bricks whose computer is on: followed while the page is in view. */
@@ -67,9 +78,27 @@ export function watchMyBrickJobs(): () => void {
 
     /** Shows each ending in turn: one that comes while another is on the pill waits for it. */
     function sayNext(): void {
-        const next = toSay.shift();
-        ended.set(next);
-        endTimer = next ? setTimeout(sayNext, END_SHOWN_MS) : undefined;
+        endTimer = undefined;
+        saying = toSay.shift();
+        left = END_SHOWN_MS;
+        ended.set(saying);
+        count();
+    }
+
+    function count(): void {
+        if (!saying || held || endTimer) return;
+        since = Date.now();
+        endTimer = setTimeout(sayNext, left);
+    }
+
+    function hold(value: boolean): void {
+        held = value;
+        if (held && endTimer) {
+            clearTimeout(endTimer);
+            endTimer = undefined;
+            left = Math.max(0, left - (Date.now() - since));
+        }
+        count();
     }
 
     function askHowItEnded(jobId: string): void {
@@ -91,7 +120,7 @@ export function watchMyBrickJobs(): () => void {
                 const how = endingOf(answer, looked.get(brickId)?.notice?.jobId === jobId);
                 if (!how) return;
                 toSay.push({ brickId, jobId, title: job.title, how });
-                if (!endTimer) sayNext();
+                if (!saying) sayNext();
             })
             .catch((error) => {
                 console.warn("Could not read how a computer job ended", error);
@@ -134,6 +163,7 @@ export function watchMyBrickJobs(): () => void {
         // A computer can be read (by a bar, say) before the list of Bricks is here: it is looked at once the list comes
         myBricksStore.subscribe(() => look(get(brickComputers))),
         brickComputers.subscribe((views) => look(views)),
+        endingHeld.subscribe(hold),
     ];
     const onVisibility = () => follow();
     document.addEventListener("visibilitychange", onVisibility);
@@ -152,5 +182,6 @@ export function watchMyBrickJobs(): () => void {
         if (endTimer) clearTimeout(endTimer);
         toSay.length = 0;
         ended.set(undefined);
+        endingHeld.set(false);
     };
 }
