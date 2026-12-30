@@ -184,7 +184,7 @@
     }
 
     function sendTo(): void {
-        source.sendTo?.();
+        source.sendTo?.(bytes);
     }
 
     function openInNewTab(): void {
