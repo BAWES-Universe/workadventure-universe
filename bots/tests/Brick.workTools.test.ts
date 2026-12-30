@@ -219,6 +219,13 @@ describe('private work tools', () => {
             'Ask Build Brick to publish it, provided I agree beforehand',
             'Ask Build Brick to publish it as soon as I give the go-ahead tonight',
             'Ask Build Brick to publish it pending my approval',
+            // "Have" makes it something still to come
+            'Ask Build Brick to summarize the notes when I have approved it',
+            'Ask Build Brick to publish it as soon as we have approved the draft',
+            "Ask Build Brick to publish it once we've signed off",
+            'Ask Build Brick to publish it when I have given you the go-ahead',
+            'Ask Build Brick to publish the page when it is approved by me',
+            'Ask Build Brick to publish the page when approved.',
             'اطلب من Build Brick انشر الصفحة إذا سمحت لك',
             'اطلب من Build Brick انشر الصفحة إذا وافقت أولا',
             'اطلب من Build Brick انشر الصفحة ولو أنا وافقت بعدها',
@@ -339,6 +346,7 @@ describe('private work tools', () => {
             ['Ask Build Brick to review the Monday report', 'review the Monday report'],
             // Something that already happened is not a condition
             ['Ask Build Brick to explain what broke when I approved it', 'explain what broke when I approved it'],
+            ['Ask Build Brick to list the pages we approved last week', 'list the pages we approved last week'],
             ['اطلب من Build Brick مراجعة الصفحة لو سمحت', 'مراجعة الصفحة لو سمحت'],
             // The word "status" or "progress" inside a task is not asking how a job is going
             ['Ask Build Brick to review the status page', 'review the status page'],

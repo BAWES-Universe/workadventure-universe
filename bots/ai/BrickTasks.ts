@@ -569,14 +569,23 @@ const CONDITION_START = new RegExp(
 );
 /**
  * The same condition on the owner, anywhere in the task ("publish it if I confirm first"). Whatever follows the verb ("first", "it, please")
- * changes nothing about the waiting, so nothing is required after it. A bare "لو سمحت" is "please", not a condition.
+ * changes nothing about the waiting, so nothing is required after it. "When I have approved it" waits; "when I approved it" already happened.
+ * A bare "لو سمحت" is "please", not a condition.
  */
+const WHEN = '(?:if|when|once|after|as\\s+(?:soon|long)\\s+as|provided(?:\\s+that)?|assuming|on\\s+condition(?:\\s+that)?)';
+const ADVERBS = '(?:\\s+(?:first|also|then|do|explicitly|actually|personally|finally|fully))*';
+const GO_AHEAD = '(?:(?:you|it|her|him|them)\\s+)?(?:(?:the|my|our|an?)\\s+)?(?:ok|okay|go[-\\s]?ahead|green[-\\s]?light|word|approval|yes)';
+const APPROVES = `(?:confirm|approve|agree|say|ok(?:ay)?|allow|sign\\s+off|green[-\\s]?light|tell\\s+(?:you|her|him|them)|give\\s+${GO_AHEAD})`;
+const HAS_APPROVED =
+    '(?:confirmed|approved|agreed|said|ok(?:ay)?(?:ed|[\'’]d)|allowed|accepted|reviewed|checked|signed\\s+off|green[-\\s]?li(?:t|ghted)' +
+    `|told\\s+(?:you|her|him|them)|given\\s+${GO_AHEAD})`;
 const OWNER_CONDITION = new RegExp(
-    '(?<![\\p{L}\\p{N}_])(?:(?:if|when|once|after|as\\s+(?:soon|long)\\s+as|provided(?:\\s+that)?|assuming|on\\s+condition(?:\\s+that)?)\\s+(?:I|we)' +
-        '(?:\\s+(?:first|also|then|do|explicitly|actually|personally))*\\s+' +
-        '(?:confirm|approve|agree|say|ok(?:ay)?|allow|sign\\s+off|green[-\\s]?light' +
-        '|(?:have\\s+)?(?:confirmed|approved|agreed)\\s+(?:it|this|that)\\s+first' +
-        '|tell\\s+(?:you|her|him|them)|give\\s+(?:(?:you|it|her|him|them)\\s+)?(?:(?:the|my|an?)\\s+)?(?:ok|okay|go[-\\s]?ahead|green[-\\s]?light|word|approval|yes))' +
+    '(?<![\\p{L}\\p{N}_])(?:' +
+        `${WHEN}\\s+(?:I|we)(?:${ADVERBS}\\s+${APPROVES}` +
+        `|(?:['’]ve|${ADVERBS}\\s+have)${ADVERBS}\\s+${HAS_APPROVED}` +
+        `|${ADVERBS}\\s+(?:confirmed|approved|agreed)\\s+(?:it|this|that)\\s+first)` +
+        // Said without who: "once approved", "when it is approved by me"
+        `|${WHEN}\\s+(?:(?:it|this|that)(?:\\s+(?:is|gets|has\\s+been)|['’]s)\\s+)?(?:approved|confirmed)(?=\\s+by\\s+(?:me|us)|[^\\p{L}\\p{N}]*$)` +
         '|(?:pending|subject\\s+to|upon)\\s+(?:my|our)\\s+(?:approval|confirmation|ok|okay|go[-\\s]?ahead)' +
         '|و?(?:إذا|اذا|لو|لما|بعد\\s+ما)\\s+(?:(?:أنا|انا)\\s+(?:أكدت|اكدت|وافقت|قلت|سمحت)|(?:أكدت|اكدت|وافقت|قلت\\s+لك|سمحت\\s+(?:لك|بذلك))))(?![\\p{L}\\p{N}_])',
     'iu'
