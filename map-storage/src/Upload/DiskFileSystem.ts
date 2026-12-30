@@ -1,4 +1,5 @@
 import path from "path";
+import { resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
@@ -11,7 +12,7 @@ import { MapListService } from "../Services/MapListService";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
-import { RECOVERY_COPY } from "./RecoveryCopy";
+import { isHistoryCopy, RECOVERY_COPY } from "./RecoveryCopy";
 import { HISTORY_FOLDER, isInHistory, keepRoomHistory } from "./RoomHistory";
 
 const TEMPORARY_NAME = /^\.wam-create-[0-9a-f-]{36}\.tmp$/;
@@ -33,7 +34,7 @@ export class DiskFileSystem implements FileSystemInterface {
             if ((await fs.stat(fullPath)).isFile()) {
                 await keepRoomHistory(this, path);
                 await fs.rm(fullPath, { force: true });
-            } else if (path === "/" || path === "" || path === "./") {
+            } else if (resolve(fullPath) === resolve(this.baseDirectory)) {
                 // Special case: if root dir, empty the directory but don't try to remove it (we might not have the right to do so)
                 await this.keepRoomsWithin(path, await this.getAllFilesWithin(fullPath, fullPath));
                 const history = HISTORY_FOLDER.replace("/", "");
@@ -306,8 +307,8 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     /** Never over a file, but others can see this one while it is written. */
-    private async writeNewFile(fullPath: string, content: string): Promise<boolean> {
-        const handle = await fs.promises.open(fullPath, "wx").catch((error: NodeJS.ErrnoException) => {
+    private async writeNewFile(fullPath: string, content: string, mode?: number): Promise<boolean> {
+        const handle = await fs.promises.open(fullPath, "wx", mode).catch((error: NodeJS.ErrnoException) => {
             if (error.code === "EEXIST") return undefined;
             throw error;
         });
@@ -335,7 +336,9 @@ export class DiskFileSystem implements FileSystemInterface {
         await fs.mkdirp(dir);
         // Publish a complete file in one step. Unlike rename, link cannot replace the winner of a race.
         const temporary = this.temporaryPath(dir);
-        const handle = await fs.promises.open(temporary, "wx");
+        // A room's history can hold what its file no longer shows, and the file may be private.
+        const mode = isHistoryCopy(virtualPath) ? 0o600 : undefined;
+        const handle = await fs.promises.open(temporary, "wx", mode);
         try {
             try {
                 await handle.writeFile(content);
@@ -349,7 +352,7 @@ export class DiskFileSystem implements FileSystemInterface {
                 const code = (error as NodeJS.ErrnoException).code ?? "";
                 if (code === "EEXIST") return false;
                 if (!NO_HARD_LINKS.includes(code)) throw error;
-                return await this.writeNewFile(fullPath, content);
+                return await this.writeNewFile(fullPath, content, mode);
             }
         } finally {
             await fs.promises.unlink(temporary).catch((error) => console.error("Failed to clean up", temporary, error));

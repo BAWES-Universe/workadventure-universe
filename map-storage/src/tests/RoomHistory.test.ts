@@ -121,16 +121,25 @@ describe("Room history", () => {
         expect(compareRooms(before, {})).toEqual([`${KEY}: the room's file is gone`]);
     });
 
-    it.each(["world/office", "world", ""])("copies every room before a folder is deleted (%s)", async (folder) => {
-        await files.writeStringAsFileIfAbsent("world/office/annex/map.wam", room("annex"));
-        await files.deleteFiles(folder);
-        expect(await files.listFiles("", ".wam")).toEqual([]);
-        expect((await copies()).sort()).toEqual([room("annex"), room("lobby", "desk")]);
-        expect((await files.listFiles("__history/")).filter(isHistoryCopy)).toHaveLength(2);
-        // Deleting everything again, the history included by name, takes no copy away.
-        await files.deleteFiles("");
-        await files.deleteFiles("__history");
-        expect((await files.listFiles("__history/")).filter(isHistoryCopy)).toHaveLength(2);
+    it.each(["world/office", "world", "", "/", ".", "./"])(
+        "copies every room before a folder is deleted (%s)",
+        async (folder) => {
+            await files.writeStringAsFileIfAbsent("world/office/annex/map.wam", room("annex"));
+            await files.deleteFiles(folder);
+            expect(await files.listFiles("", ".wam")).toEqual([]);
+            expect((await copies()).sort()).toEqual([room("annex"), room("lobby", "desk")]);
+            expect((await files.listFiles("__history/")).filter(isHistoryCopy)).toHaveLength(2);
+            // Deleting everything again, the history included by name, takes no copy away.
+            await files.deleteFiles("");
+            await files.deleteFiles("__history");
+            expect((await files.listFiles("__history/")).filter(isHistoryCopy)).toHaveLength(2);
+        }
+    );
+
+    it("lets only the owner read a copy", async () => {
+        await files.writeStringAsFile(KEY, room());
+        const [name] = (await files.listFiles("__history/world/office/")).filter(isHistoryCopy);
+        expect((await fs.stat(path.join(directory, "__history/world/office", name))).mode & 0o777).toBe(0o600);
     });
 
     it("leaves every room in place when one of them cannot be copied", async () => {

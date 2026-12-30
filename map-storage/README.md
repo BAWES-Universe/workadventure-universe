@@ -122,9 +122,12 @@ If `directory` is not passed, upload is performed at the root of the storage dir
 
 ## S3 permissions
 
-The credentials must be able to write, read and delete any object in the map folders, and to list the bucket
-(`s3:ListBucket`). Whether the bucket can refuse a second create and a stale write is checked once, with a scratch
-object, and taken to hold for every key. Without `s3:ListBucket` a missing file answers 403, which cannot be told from a
+The credentials must be able to write, read and delete any object in the map folders and under `__history/` (see
+[room history](#room-history)), and to list the bucket (`s3:ListBucket`). Without access to `__history/`, a save that
+removes an area or an object, and a room deletion, are refused.
+
+Whether the bucket can refuse a second create and a stale write is checked once, with a scratch object, and taken to
+hold for every key. Without `s3:ListBucket` a missing file answers 403, which cannot be told from a
 refused one: map-storage then reports the refusal, and the game server keeps the areas of such a room closed.
 
 The store must honour `If-Match` and `If-None-Match`. One that only refuses a second create still takes new rooms, but
