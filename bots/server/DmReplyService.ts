@@ -20,6 +20,8 @@ import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerReques
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
+import { claimsArtifactSaved } from '../ai/ArtifactTools';
+import type { LiveAnswer } from './LiveWords';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
 import type { KeyFailure } from '../ai/keyRefusal';
@@ -138,6 +140,8 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
+    /** Present only while the sender has this direct chat open in Game. */
+    live?: LiveAnswer;
     /** A change to how much it says was just saved: its card is written down as owed, and the id it is sent under is given back. */
     answersSaved?: (note: AnswersNote) => Promise<string | undefined>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
@@ -844,6 +848,7 @@ export class DmReplyService extends BaseBehavior {
             await showStepsNow();
         }
         // The system-note marker goes to every model call of this turn, a retry for repetition included
+        const live = hooks.live;
         const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
         const stopSteps = async () => {
             if (!steps) return;
@@ -863,14 +868,16 @@ export class DmReplyService extends BaseBehavior {
                 context,
                 undefined,
                 this.adminApiService ?? undefined,
-                undefined,
+                live?.controller.signal,
                 images.length ? images : undefined,
                 'dm',
                 config.toolTimeoutSeconds,
                 config.roomUrl,
                 peopleInRoom
             )) {
+                if (live?.stopped) break;
                 if (chunk.reset || chunk.toolSteps?.length) {
+                    live?.reset();
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
@@ -911,7 +918,15 @@ export class DmReplyService extends BaseBehavior {
                     toolSignInDelivery?.(false);
                     return { text: '', media: [], replyLimit: chunk.replyLimit };
                 }
-                if (chunk.content) fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+                if (chunk.content) {
+                    fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+                    // Only the outer generator's released words. Cards, review material, claims still subject
+                    // to correction and anything the end-of-turn checks would remove wait for the saved event.
+                    if (live && !chunk.metadata?.error) {
+                        live.append(chunk.content, words => usedReviewNotes || !!turnMemory?.pendingCards ||
+                            claimsArtifactSaved(words) || !this.responseProcessor || this.responseProcessor.leaksPrompt(words));
+                    }
+                }
                 if (chunk.metadata?.tokensUsed) tokensUsed = chunk.metadata.tokensUsed;
                 if (chunk.metadata?.latency) latency = chunk.metadata.latency;
                 if (chunk.metadata?.promptTokens) promptTokens = chunk.metadata.promptTokens;
@@ -921,11 +936,21 @@ export class DmReplyService extends BaseBehavior {
                 if (chunk.done) break;
             }
         } catch (error) {
+            if (live?.stopped) {
+                await stopSteps();
+                toolSignInDelivery?.(false);
+                return { text: '', media: [], answeredTogether: true };
+            }
             console.error(`[DmReplyService] AI error for bot ${botId}:`, error);
             await stopSteps();
             // The reply failed before the card could go with it: it is shown at a later reply
             toolSignInDelivery?.(false);
             return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+        }
+        if (live?.stopped) {
+            await stopSteps();
+            toolSignInDelivery?.(false);
+            return { text: '', media: [], answeredTogether: true };
         }
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
@@ -985,6 +1010,7 @@ export class DmReplyService extends BaseBehavior {
                     aiProviderRef: config.aiProviderRef,
                     spaceName: DM_SPACE_NAME,
                     context,
+                    abortSignal: live?.controller.signal,
                     processed,
                     processedMessage: processed.cleaned,
                     fullMessage,
@@ -1031,6 +1057,7 @@ export class DmReplyService extends BaseBehavior {
         } catch (error) {
             await stopSteps();
             toolSignInDelivery?.(false);
+            if (live?.stopped) return { text: '', media: [], answeredTogether: true };
             throw error;
         }
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry

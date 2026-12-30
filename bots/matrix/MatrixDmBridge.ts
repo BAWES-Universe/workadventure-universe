@@ -43,6 +43,7 @@ import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import { hideSecretsInContent } from '../server/hideSecretsInChat';
+import { liveWords, type LiveAnswer } from '../server/LiveWords';
 import { pictureSettlePolicy } from '../services/pictureSettlePolicy';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
 import type { AttachedFile, ComputerSpoke, EarlierWords, FilesAnswer } from '../server/ComputerReports';
@@ -3061,6 +3062,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         let answered = false;
         let stepsSent: Promise<void> = Promise.resolve();
         let stepsEventId: string | undefined;
+        let live: LiveAnswer | undefined;
+        let liveDelivered = false;
         const sentAt = event.origin_server_ts ?? Date.now();
         if (!catchUp) this.answeringLive.set(event.room_id, sentAt);
         try {
@@ -3088,7 +3091,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
+            if (!catchUp && !person.isGuest && event.event_id) {
+                live = liveWords.start(person.uuid, event.room_id, botId,
+                    () => !this.saysNothing(botId) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId));
+            }
             const reply = await this.deps.reply(botId, person, text, attachments, {
+                ...(live ? { live } : {}),
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
@@ -3142,6 +3150,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     return stepsSent;
                 },
             });
+            // A stopped answer stays only in the open view. No failure notice, retry or memory of unfinished words.
+            if (live?.stopped) {
+                reply?.toolSignInDelivery?.(false);
+                answered = true;
+                return;
+            }
             // The Reconnect card for a manager (#1819): a notice after the reply. Its text is made first, and the room is checked
             // right before it goes: a third person who joined meanwhile must not read App names meant for the manager. How the
             // send went is told back, so a card that did not get out is shown again at the next reply.
@@ -3251,7 +3265,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed');
-            const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
+            const liveField = live?.commit(reply.text) ?? {};
+            const reportField = { ...liveField, ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
             if (reply.roomLink && reply.text) {
                 // A reply that names the bot's room carries it, so the game shows a card to go there.
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, {
@@ -3268,7 +3283,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField });
-            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD])) {
+            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD] || Object.keys(liveField).length)) {
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
@@ -3276,6 +3291,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // Kept (and the computer jobs it names confirmed to Orbit) only once Matrix took the words of the reply AND gave the event's id: a card or a file that comes after, and fails, changes nothing
             // of that. A send that was suppressed (the chat was cleared meanwhile), or that gave no id, keeps and confirms nothing: the person was told nothing, so no line of that reply (a job's
             // status, say) is in the history as something they were told. The words of every job the reply names are in this one event
+            liveDelivered = !!wordsEvent;
             if (reply.text && wordsEvent) reply.keep?.(wordsEvent);
             // The pictures of a reply's cards, after the words are in the chat and never before: looked for in the background and sent as one event of their own that
             // carries no word. A reply made from someone's files (its words are for who they were meant for) gets none, as before: the tiles are enough. None either when
@@ -3490,6 +3506,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             console.error(`[MatrixDmBridge] Bot ${botId} could not answer in ${event.room_id}:`, error?.message ?? error);
             await couldNotAnswer(config);
         } finally {
+            live?.finish(liveDelivered);
             clearTimeout(typingTimer);
             clearInterval(typingRefresh);
             typingTimer = undefined;

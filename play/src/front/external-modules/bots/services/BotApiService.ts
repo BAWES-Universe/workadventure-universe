@@ -2869,6 +2869,16 @@ export class BotApiService {
         return headers;
     }
 
+    /** Ephemeral reader and Stop share the signed-in direct-chat connection. */
+    liveWords(botId: string, room: string, signal: AbortSignal, stop?: string): Promise<Response> {
+        return this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/live-words`, {
+            method: "POST",
+            body: JSON.stringify({ room, stop }),
+            cache: "no-store",
+            signal,
+        });
+    }
+
     /**
      * Call bot-server API (for spawning/despawning bots)
      * Note: room-enter/leave only need the game token, so guests can spawn bots too
