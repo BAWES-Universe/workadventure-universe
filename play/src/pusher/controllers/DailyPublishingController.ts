@@ -4,11 +4,16 @@ import { z } from "zod";
 import { ADMIN_API_TOKEN, ADMIN_API_URL } from "../enums/EnvironmentVariable";
 import type { ResponseWithUserIdentifier } from "../middlewares/Authenticated";
 import { authenticated } from "../middlewares/Authenticated";
+import { PerUserRateLimiter } from "../services/LinkPreviewService";
 import { BaseHttpController } from "./BaseHttpController";
 
 // Same figures as Orbit and the editor's own limits (front/Artifacts/DailyPublishing/limits.ts); a test keeps them equal.
 export const NOTE_MAX = 2200;
 export const WHY_MAX = 280;
+
+// The same figure as the artifact routes, counted apart so that writing a day never eats into opening a page.
+const MAX_REQUESTS_PER_USER_PER_MINUTE = 120;
+const rateLimiter = new PerUserRateLimiter(MAX_REQUESTS_PER_USER_PER_MINUTE, 60_000);
 
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const item = z.object({
@@ -77,6 +82,10 @@ export class DailyPublishingController extends BaseHttpController {
                     const identifier = res.userIdentifier;
                     if (!identifier || (!res.isLogged && action !== "profile")) {
                         res.status(401).json({ error: "unauthorized" });
+                        return;
+                    }
+                    if (!rateLimiter.take(identifier)) {
+                        res.status(429).json({ error: "too_many_requests" });
                         return;
                     }
                     const input = body.safeParse(req.body);
