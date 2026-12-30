@@ -81,6 +81,9 @@ Text frames of JSON, at most 4 KB, `t` naming the type. One connection per devic
 `refused` and `unlinked` are the only messages that make a device forget its link, and they are sent only for Orbit's
 own refusal. A `challenge` may come at any time and replaces the one before it.
 
+An `answer` can count for nothing because the pick changed while it was on its way. While the link is still open the
+gateway then sends `confirm` again, or `pairing_state` { show_code } until a pick is made, and the device may answer anew.
+
 A list of Bricks too long for one frame loses its last entries, and `confirm`, `linked` and `bricks` then carry `more`,
 the number left out. The device shows it, above all on "Link to ...?".
 

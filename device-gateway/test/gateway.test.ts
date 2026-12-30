@@ -186,6 +186,33 @@ describe("lost answers and drops", () => {
         await who.next("linked");
     });
 
+    it("asks again when the pick changed while the press was on its way, and takes the second press", async () => {
+        // A second of Orbit's is long here, so no poll gets between the change and the press
+        await startGateway({ timings: { secondMs: 1000 } as GatewayOptions["timings"] });
+        const who = await pairing();
+        orbit.pairing = "confirm";
+        expect(await who.next("confirm", 8000)).toMatchObject({ approval: "approval-1" });
+
+        orbit.approval = "approval-2";
+        who.answer("link", "approval-1");
+        expect(await who.next("confirm")).toMatchObject({ approval: "approval-2" });
+        who.answer("link", "approval-2");
+        await who.next("linked");
+    });
+
+    it("stays with a link whose pick is being made again, and asks when it is made", async () => {
+        const who = await pairing();
+        orbit.pairing = "confirm";
+        await who.next("confirm");
+        orbit.pairing = "show_code";
+        who.answer();
+        expect(await who.next("pairing_state")).toEqual({ t: "pairing_state", state: "show_code" });
+        orbit.pairing = "confirm";
+        await who.next("confirm");
+        who.answer();
+        await who.next("linked");
+    });
+
     it("keeps trying for the challenge a lost answer leaves owed", async () => {
         const who = await pairing();
         orbit.pairing = "confirm";
