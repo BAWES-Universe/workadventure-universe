@@ -19,6 +19,14 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("../services/BotApiService", () => ({ botApiService: mocks }));
+vi.mock("../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
+vi.mock("../../../Stores/MobileLayoutStore", async () => {
+    const store = await import("svelte/store");
+    return { mobileLayoutStore: store.writable(true) };
+});
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
@@ -176,7 +184,7 @@ describe("the bot page's Tools screens (game #1655)", () => {
         expect(byTestId("bot-tools-heading-changesThings")?.textContent).not.toContain("more");
 
         await click(byTestId("bot-tools-open-looksUp"));
-        expect(onOpenHeading).toHaveBeenCalledWith("looksUp");
+        expect(onOpenHeading).toHaveBeenCalledWith("looksUp", false);
     });
 
     it("says what each choice does, and saves a new choice for that heading only", async () => {
@@ -424,6 +432,22 @@ describe("the bot page's Tools screens (game #1655)", () => {
             destroy = () => component.$destroy();
             await settle();
         }
+
+        it("only reads another person's App: what it may do is said, with no choice and no move", async () => {
+            await mountHeading();
+            destroy();
+            const component = new BotToolsHeadingScreen({
+                target,
+                props: { bot, serverId: "s1", heading: "looksUp", readOnly: true },
+            });
+            destroy = () => component.$destroy();
+            await settle();
+            expect(target.querySelector('[data-testid^="bot-tools-page-choice-"]')).toBeNull();
+            target.querySelector<HTMLButtonElement>('[data-testid="bot-tools-tool-list_issues"]')?.click();
+            await settle();
+            expect(target.querySelector('[data-testid^="bot-tools-move-"]')).toBeNull();
+            expect(target.textContent).toContain("List issues");
+        });
 
         it("titles the choice with the bot and the tool count, and lists the heading's tools with where each came from", async () => {
             await mountHeading();

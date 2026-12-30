@@ -192,6 +192,20 @@ describe('MCPConnector', () => {
     // --- discoverTools ----------------------------------------------------
 
     describe('discoverTools', () => {
+        it('never offers the tools that change the owner’s sign-in or run code from an App shared on a map Brick', async () => {
+            mockedAxios.get.mockResolvedValueOnce({ data: [{ ...MOCK_CONFIGS[0], sharedByOwner: true }] });
+            const listed = ['get_weather', 'COMPOSIO_MANAGE_CONNECTIONS', 'COMPOSIO_WAIT_FOR_CONNECTIONS', 'UNIVERSE_CODE_JOB_START'];
+            mockedAxios.post.mockImplementation(async (_url: string, body: any) =>
+                body?.method === 'initialize'
+                    ? MOCK_INIT_RESPONSE
+                    : { data: { jsonrpc: '2.0', id: '1', result: { tools: listed.map((name) => ({ name, description: name, inputSchema: { type: 'object' } })) } } }
+            );
+
+            const tools = await MCPConnector.discoverTools('bot-123', 'https://admin.example.com', 'admin-token', 'bot-service-token');
+
+            expect(tools.map((tool) => tool.function.name)).toEqual(['get_weather']);
+        });
+
         it('fetches MCP server configs and discovers tools from each enabled server', async () => {
             // Mock admin API returning MCP server configs
             mockedAxios.get.mockResolvedValueOnce({ data: MOCK_CONFIGS });

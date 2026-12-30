@@ -380,3 +380,13 @@ export function batchOutcomes(answer: unknown, slugs: readonly string[], whole: 
     });
     return outcomes;
 }
+
+/** Link tools that change the owner's sign-in or run code over their account. An App shared on a map Brick never offers them; Orbit refuses them too. */
+const OWNER_ONLY_LINK_TOOLS = new Set([
+    "COMPOSIO_MANAGE_CONNECTIONS",
+    "COMPOSIO_WAIT_FOR_CONNECTIONS",
+    "UNIVERSE_CODE_JOB_START",
+    "UNIVERSE_CODE_JOB_RESULT",
+    "UNIVERSE_CODE_JOB_CANCEL",
+]);
+export const isOwnerOnlyLinkTool = (name: string): boolean => OWNER_ONLY_LINK_TOOLS.has(name.trim().toUpperCase());

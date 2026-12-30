@@ -31,6 +31,8 @@
     export let heading: Heading | "unsorted";
     /** Opened from the Apps page: an App's actions get the App's words and their own choice (the bot page never sets it) */
     export let appMode = false;
+    /** Another person's App shared on a map Brick: its tools are read here, only its owner changes them */
+    export let readOnly = false;
 
     $: text = $LL.mapEditor.edit.bots.page.tools;
     $: botName = bot.name || "Brick";
@@ -135,7 +137,10 @@
 
 <div class="th-screen" data-testid="bot-tools-heading-screen">
     <p class="th-line">{hint}</p>
-    {#if heading !== "unsorted" && data}
+    {#if heading !== "unsorted" && data && readOnly}
+        <b class="th-when">{whenLine}</b>
+        <span class="th-effect">{chosen ? choiceLabel(chosen, app) : ""} · {effectLine}</span>
+    {:else if heading !== "unsorted" && data}
         <b class="th-when">{whenLine}</b>
         <PageSegment
             label={whenLine}
@@ -153,13 +158,15 @@
         <b>{app ? words.count({ count: tools.length }) : text.count({ count: tools.length })}</b>
         <span>{text.from({ server: serverName })}</span>
     </div>
-    <p class="th-line">
-        {app
-            ? words.tapOne()
-            : heading === "unsorted"
-            ? text.moveHintUnsorted()
-            : text.moveHint({ example: text.headings[exampleHeading(heading)].title() })}
-    </p>
+    {#if !readOnly}
+        <p class="th-line">
+            {app
+                ? words.tapOne()
+                : heading === "unsorted"
+                ? text.moveHintUnsorted()
+                : text.moveHint({ example: text.headings[exampleHeading(heading)].title() })}
+        </p>
+    {/if}
     {#if moved}<p class="th-moved" role="status" data-testid="bot-tools-moved">{moved}</p>{/if}
     {#if problem}<p class="th-fail" role="alert">{problem}</p>{/if}
     <ul class="th-tools">
@@ -188,7 +195,7 @@
                         <span class="th-from" class:moved={isMoved(tool)}>{fromLine(tool)}</span>
                     {/if}
                 </button>
-                {#if open && app && heading !== "unsorted" && data}
+                {#if open && !readOnly && app && heading !== "unsorted" && data}
                     <div class="th-own-choice" data-testid="bot-tools-action-choice">
                         <PageSegment
                             label={words.justFor({ action: toolLabel(tool) })}
@@ -217,7 +224,7 @@
                             >
                         {/if}
                     </div>
-                {:else if open && !app}
+                {:else if open && !readOnly && !app}
                     <div class="th-move" role="group" aria-label={text.moveTo({ tool: toolLabel(tool) })}>
                         <span>{text.moveTo({ tool: toolLabel(tool) })}</span>
                         {#each others as to (to)}

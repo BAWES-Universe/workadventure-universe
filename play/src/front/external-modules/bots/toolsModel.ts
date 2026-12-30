@@ -92,7 +92,7 @@ export interface AllowedMore {
 /** The screens the Tools group opens in place of the bot page. A tool with no heading yet sits under "unsorted". */
 export type ToolsScreen =
     | { kind: "server"; serverId: string }
-    | { kind: "heading"; serverId: string; heading: Heading | "unsorted" }
+    | { kind: "heading"; serverId: string; heading: Heading | "unsorted"; readOnly?: boolean }
     | { kind: "approvals" };
 
 const DEFAULT_SETTINGS: Record<Heading, Setting> = {
