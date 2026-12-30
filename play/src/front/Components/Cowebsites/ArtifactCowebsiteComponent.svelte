@@ -45,6 +45,8 @@
     import { askOpenHereForRoom } from "../../Stores/OpenHereSheetStore";
     import DiscoverStatus from "../../Artifacts/Discover/DiscoverStatus.svelte";
     import { discoverWords as galleryWords } from "../../../i18n/discover";
+    import SharePicture from "../../Artifacts/SharePicture.svelte";
+    import { publicVersion, sharePictureWords } from "../../Artifacts/sharePicture";
     import DiscoverShare from "../../Artifacts/Discover/DiscoverShare.svelte";
     import { discoverShare } from "../../Artifacts/Discover/shareState";
     import { publishWarning, statusTitle } from "../../Artifacts/Discover/share";
@@ -128,6 +130,15 @@
     let restoreFailed = false;
     /** The owner's Share list is open (one list drops down at a time). */
     let shareOpen = false;
+    let pickingPicture = false;
+    let stoppedSharing = false;
+    let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+    function explainOldLinks() {
+        if (stoppedSharing) return;
+        stoppedSharing = true;
+        noticeTimer = setTimeout(() => (stoppedSharing = false), 7500);
+    }
+    onDestroy(() => clearTimeout(noticeTimer));
     let discoverChoice: DiscoverShare | undefined;
     const discovery = discoverShare(id);
     let discoverTimer: ReturnType<typeof setInterval> | undefined;
@@ -1072,6 +1083,7 @@
 
     function toggleShare() {
         shareOpen = !shareOpen;
+        pickingPicture = false;
         if (!shareOpen) return;
         void discovery.read();
         // (A failure of Unpublish is told in the menu that is open, and moves to the window when it closes: it is put away
@@ -1176,6 +1188,7 @@
                 if (!opened) return;
                 publishedChoices++;
                 unpublishedHere = true;
+                explainOldLinks();
                 opened = {
                     ...opened,
                     artifact: { ...opened.artifact, published: artifact.published ?? null, followsLatest: false },
@@ -1304,6 +1317,12 @@
                         nameOnLink: artifact.nameOnLink,
                     },
                 };
+                if (
+                    (before === "link" || before === "public") &&
+                    artifact.openScope !== "link" &&
+                    artifact.openScope !== "public"
+                )
+                    explainOldLinks();
                 // To or from "Just you" its files move, and the address they had stops: the version on show is opened
                 // again where they are now. A document is drawn from its text, and has no address.
                 if ((before === "me" || artifact.openScope === "me") && kind !== "markdown") void renewAddress();
@@ -2024,9 +2043,14 @@
         </div>
     {/if}
 
+    {#if stoppedSharing}
+        <div class="old-links" role="status">{sharePictureWords($locale).stopped}</div>
+    {/if}
+
     {#if menuOpen || shareOpen || sheetOpen}
         <div
             class="menu"
+            class:picking={shareOpen && pickingPicture}
             class:wide={sheetOpen || (menuOpen && !!opened?.you.owner)}
             bind:this={menu}
             style:max-height={menuRoom !== undefined ? `${menuRoom}px` : undefined}
@@ -2113,6 +2137,20 @@
                     on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                 >
             {:else if shareOpen}
+                {#if opened?.you.owner && shown}
+                    {@const version = publicVersion(publishState, latest)}
+                    {#key id + ":" + version + ":" + sharedChoices}
+                        <SharePicture
+                            {id}
+                            {version}
+                            title={version === shown.number ? shown.title ?? title : ""}
+                            chat={actualCowebsite.chat}
+                            bind:picking={pickingPicture}
+                            busy={saving || publishing || unpublishing}
+                            onSaved={() => void discovery.read()}
+                        />
+                    {/key}
+                {/if}
                 <b class="menu-title" id="artifact-open-scope-{id}">{$LL.chat.artifacts.whoCanOpen()}</b>
                 {#if !sharedByLinkNow && ownerStatus?.on}
                     <p class="menu-note">{discoverCopy.kept}</p>
@@ -2815,6 +2853,22 @@
         background: linear-gradient(160deg, rgb(31 28 47 / 0.98), rgb(20 18 30 / 0.99));
         box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 0 0 1px rgba(167, 139, 250, 0.18),
             0 18px 40px rgb(0 0 0 / 0.5);
+    }
+    .menu.picking > :global(:not(.share-picture)) {
+        display: none;
+    }
+    .old-links {
+        position: absolute;
+        z-index: 10;
+        top: 8px;
+        inset-inline: 8px;
+        padding: 10px 14px;
+        text-align: center;
+        color: white;
+        font-size: 13px;
+        border-radius: 12px;
+        background: #32284d;
+        pointer-events: none;
     }
     .menu-title {
         font-size: 12px;

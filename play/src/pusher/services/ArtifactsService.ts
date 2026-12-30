@@ -1,7 +1,12 @@
 import type { AxiosRequestConfig } from "axios";
 import axios, { isAxiosError } from "axios";
 import { z } from "zod";
-import { cardPreview } from "../../common/ArtifactPictures";
+import {
+    cardPreview,
+    versionPictureAnswer,
+    type PictureChange,
+    type VersionPictureAnswer,
+} from "../../common/ArtifactPictures";
 import { ADMIN_API_TOKEN, ADMIN_API_URL } from "../enums/EnvironmentVariable";
 
 /**
@@ -210,8 +215,7 @@ export type OwnedArtifactPage = z.infer<typeof OwnedArtifactPage>;
 
 const VersionList = z.object({ versions: z.array(VersionView) });
 const VersionCode = z.object({ version: VersionView, content: z.string() });
-const VersionPicture = z.object({ ...cardPreview, createdAt: z.string(), picture: z.string().nullable() });
-export type ArtifactVersionPicture = z.infer<typeof VersionPicture>;
+export type ArtifactVersionPicture = VersionPictureAnswer;
 export type ArtifactVersionCode = z.infer<typeof VersionCode>;
 
 const OrbitErrorBody = z.object({
@@ -467,9 +471,35 @@ export class ArtifactsService {
     }
 
     /** The picture of one version for its chat card, which Orbit takes the first time, and when it was made. */
-    readPicture(id: string, number: number, viewer: ArtifactViewer): Promise<ArtifactVersionPicture> {
+    readPicture(
+        id: string,
+        number: number,
+        viewer: ArtifactViewer,
+        locale?: "ar" | "en"
+    ): Promise<ArtifactVersionPicture> {
         const path = `/api/artifacts/${encodeURIComponent(id)}/versions/${number}/picture`;
-        return this.call(path, { viewer }, VersionPicture);
+        return this.call(path, { viewer, ...(locale ? { locale } : {}) }, versionPictureAnswer).catch(
+            (err: unknown) => {
+                // Old Orbit accepts only the viewer. Only retry that read, never a mutation or a denial.
+                if (locale && err instanceof ArtifactsError && err.status === 400)
+                    return this.call(path, { viewer }, versionPictureAnswer);
+                throw err;
+            }
+        );
+    }
+
+    editPicture(
+        id: string,
+        number: number,
+        viewer: ArtifactViewer,
+        edit: PictureChange & { locale?: "ar" | "en" }
+    ): Promise<ArtifactVersionPicture> {
+        return this.call(
+            `/api/artifacts/${encodeURIComponent(id)}/versions/${number}/picture`,
+            { ...edit, viewer },
+            versionPictureAnswer,
+            "put"
+        );
     }
 
     /** The code of one version, for the Code view. */
