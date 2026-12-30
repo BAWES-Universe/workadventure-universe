@@ -38,7 +38,8 @@ export type DeviceMessage =
     | { t: "turn_end"; turn: string }
     | { t: "turn_ask"; turn: string }
     | { t: "turn_stop"; turn: string }
-    | { t: "turn_done"; turn: string };
+    // `whole` is what a newer board adds. It is taken and not yet used
+    | { t: "turn_done"; turn: string; whole?: 1 };
 
 const FIELDS: Record<DeviceMessage["t"], string[]> = {
     hello: ["v", "publicKey"],
@@ -70,7 +71,10 @@ export function readDeviceMessage(text: string): DeviceMessage | null {
     const type = message.t;
     if (typeof type !== "string" || !Object.prototype.hasOwnProperty.call(FIELDS, type)) return null;
     const fields = FIELDS[type as DeviceMessage["t"]];
-    if (Object.keys(message).length !== fields.length + 1) return null;
+    // The one field a board may leave out, and only ever with this value
+    const whole = type === "turn_done" && Object.prototype.hasOwnProperty.call(message, "whole");
+    if (whole && message.whole !== 1) return null;
+    if (Object.keys(message).length !== fields.length + 1 + (whole ? 1 : 0)) return null;
     for (const field of fields) {
         const given = message[field];
         if (field === "v") {
