@@ -9,6 +9,8 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import { friendTurnFor, offerFromOwner } from './FriendAskRunner';
+import type { FriendQuestion, Preview } from './FriendAskDraft';
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
@@ -646,11 +648,25 @@ export class DmReplyService extends BaseBehavior {
         this.loadedBots.add(botId);
     }
 
+    /** The draft for a friend's question, on the Brick's own settings. No draft when the Brick is gone or off. */
+    async friendDraft(botId: string, question: FriendQuestion): Promise<Preview> {
+        const config = await this.getBotConfig(botId);
+        if (!config?.aiProviderRef || !this.aiService || config.enabled === false || !config.brick?.ownerUuid || config.brick.deleted)
+            return { topic: 'general', words: null };
+        this.aiService.noteBrick?.(botId, config.brick, config.name);
+        return this.aiService.draftForFriend(botId, config.aiProviderRef, config.brick.ownerUuid, question);
+    }
+
     private async replyNow(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null> {
         const config = await this.getBotConfig(botId);
         if (!config?.aiProviderRef || !this.aiService || !this.conversationMemory) return null;
         // A Brick its owner deleted answers nobody while it waits for Undo (#1996)
         if (config.brick?.deleted) return null;
+        // Whether this message may offer to ask a friend's Brick: its owner's own words, reread from the homeserver
+        const friendAsk =
+            config.brick?.ownerUuid && config.brick.ownerUuid === person.uuid && config.enabled !== false && !person.isGuest && hooks.eventId
+                ? await friendTurnFor({ botId, ownerUuid: config.brick.ownerUuid, person, text, attachments, hooks })
+                : undefined;
         // A person's own first Brick can make Bricks and suggest one (#1996)
         this.aiService.noteBrick?.(botId, config.brick, config.name);
         this.aiService.noteAnswerLength?.(botId, config.behaviorConfig);
@@ -795,6 +811,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
+            turnMemory.friendAsk = friendAsk;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
@@ -932,6 +949,19 @@ export class DmReplyService extends BaseBehavior {
             await stopSteps();
             toolSignInDelivery?.(false);
             return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+        }
+
+        // The Brick asked to ask a friend: the card, or why there is none, is the whole reply
+        if (friendAsk?.asked) {
+            await stopSteps();
+            toolSignInDelivery?.(false);
+            const offered = await offerFromOwner(friendAsk, text);
+            if (offered) {
+                // What the history keeps, so the next message isn't read as if this one went unanswered
+                const kept = offered.text || 'I put your question for a friend on a card. Nothing is sent until you tap Ask.';
+                memory.addMessage(botId, playerId, kept, 'bot', DM_SPACE_NAME);
+                return offered;
+            }
         }
 
         let replyText = '';
