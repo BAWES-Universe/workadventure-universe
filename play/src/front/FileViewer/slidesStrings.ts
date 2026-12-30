@@ -1,38 +1,23 @@
-/** Follow the current viewer language. Every other locale gets the English copy. */
+import english from "../../i18n/en-US/slides";
+import arabic from "../../i18n/ar-SA/slides";
+import { fill } from "../../i18n/library";
+import { localeWords } from "../../i18n/localeWords";
+
+/** "3 slides" as the language counts: Arabic has a word for two and another for 3 to 10, Sorbian forms for 2 to 4. */
+function counted(words: typeof english, locale: string, count: number): string {
+    if (count === 1) return words.countOne;
+    if (locale.startsWith("ar") && count === 2) return "شريحتان";
+    const form = new Intl.PluralRules(locale).select(count);
+    return fill(form === "few" || form === "two" ? words.countFew : words.count, { count });
+}
+
+/** The words of the slides viewer, in the language the viewer is in. */
 export function slideLabels(locale: string) {
-    return locale.startsWith("ar")
-        ? {
-              language: "ar",
-              list: "الشرائح",
-              slide: (page: number) => `الشريحة ${page}`,
-              count: (count: number) =>
-                  count === 1
-                      ? "شريحة واحدة"
-                      : count === 2
-                      ? "شريحتان"
-                      : count <= 10
-                      ? `${count} شرائح`
-                      : `${count} شريحة`,
-              progress: (page: number, count: number) => `الشريحة ${page} من ${count}`,
-              failed: "لا يمكن فتح هذه الشرائح هنا",
-              password: "الملف محمي بكلمة مرور. نزّله لفتحه على جهازك.",
-              invalid: "تعذّرت قراءة ملف الشرائح. نزّله وحاول فتحه على جهازك.",
-              unsupported: "تحتوي هذه الشرائح على عناصر لا يمكن عرضها هنا. نزّل الملف لفتحه على جهازك.",
-              size: "الملف كبير جدًا للعرض هنا. نزّله لفتحه على جهازك.",
-              download: "تنزيل",
-          }
-        : {
-              language: "en",
-              list: "Slides",
-              slide: (page: number) => `Slide ${page}`,
-              count: (count: number) => `${count} ${count === 1 ? "slide" : "slides"}`,
-              progress: (page: number, count: number) => `Slide ${page} of ${count}`,
-              failed: "These slides can't open here",
-              password: "The file has a password. Download it to open it on your device.",
-              invalid: "The slide file couldn't be read. Download it and try opening it on your device.",
-              unsupported:
-                  "These slides include content this viewer can't show. Download the file to open it on your device.",
-              size: "The file is too large to show here. Download it to open it on your device.",
-              download: "Download",
-          };
+    const words = localeWords(locale, "slides", english, arabic);
+    return {
+        ...words,
+        slide: (page: number) => fill(words.slide, { page }),
+        count: (count: number) => counted(words, locale, count),
+        progress: (page: number, count: number) => fill(words.progress, { page, count }),
+    };
 }

@@ -140,3 +140,22 @@ describe("an oversized attachment", () => {
         }
     );
 });
+
+describe("a send with a lost file and one that waits for a tap", () => {
+    it("shows both at once", async () => {
+        const file = (body: string, size: number) =>
+            new MatrixChatMessage(
+                fakeEvent({ msgtype: "m.file", body, url: "mxc://matrix.test/" + body, info: { size } }),
+                room
+            );
+        const lost = file("lost.pdf", 10);
+        vi.mocked(holdMatrixMedia).mockReturnValue({ url: Promise.resolve(undefined), release: vi.fn() });
+        lost.joinGroup([lost, file("large.pdf", 21 * 1024 * 1024)]);
+        let shown: ChatMessageContent | undefined;
+        const unsubscribe = lost.content.subscribe((content) => (shown = content));
+        await vi.waitFor(() => expect(shown?.unavailable).toEqual([{ name: "lost.pdf", gone: false }]));
+        expect(shown?.deferredFiles).toHaveLength(1);
+        expect(shown?.mediaFailed).toBeUndefined();
+        unsubscribe();
+    });
+});

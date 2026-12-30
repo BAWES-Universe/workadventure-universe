@@ -95,6 +95,21 @@ describe("one silent preview across panels", () => {
         a.up();
         expect(a.open).toHaveBeenCalledOnce();
     });
+    it.each([
+        [100, 0],
+        [900, 1],
+    ])("plays a clip that arrives %i ms into a hover, never before the rest", async (ms, atOnce) => {
+        const a = card("game", false, 100, false);
+        pointer(a.host, "pointermove", { pointerType: "mouse" });
+        await advance(ms);
+        a.update({ key: "game", clip: "https://files.example/clip.mp4", chat: false, passive: false });
+        await advance(0);
+        expect(a.play).toHaveBeenCalledTimes(atOnce);
+        await advance(300);
+        expect(a.play).toHaveBeenCalledOnce();
+        pointer(a.host, "pointerout", { pointerType: "mouse" });
+        expect(a.box.hasAttribute("data-playing")).toBe(false);
+    });
     it("a still lifts and does not open after a look", async () => {
         const a = card("page", false, 100, false);
         a.down();

@@ -68,7 +68,7 @@ export function versionPicture(
     return answer;
 }
 
-/** Only for tests. */
+/** A picture was changed: every card asks again. */
 export function forgetVersionPictures(): void {
     kept.clear();
 }

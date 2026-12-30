@@ -2357,9 +2357,10 @@ export class BotApiService {
      * One file a Brick's computer made for its owner, as bytes. Opened with the owner's own sign-in (the file is theirs alone), so it is read here and
      * saved from the page rather than followed as a link. Throws when Orbit refuses or has no such file.
      */
-    async getBrickResult(brickId: string, fileId: string): Promise<Blob> {
+    async getBrickResult(brickId: string, fileId: string, signal?: AbortSignal): Promise<Blob> {
         const response = await this.fetch(
-            `/api/bricks/${encodeURIComponent(brickId)}/files/results/${encodeURIComponent(fileId)}`
+            `/api/bricks/${encodeURIComponent(brickId)}/files/results/${encodeURIComponent(fileId)}`,
+            { signal }
         );
         return await response.blob();
     }

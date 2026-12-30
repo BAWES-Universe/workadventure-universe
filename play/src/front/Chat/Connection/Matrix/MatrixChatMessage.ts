@@ -160,6 +160,14 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
             !item.content.mediaFailed &&
             !item.content.mediaGone
     );
+    // A file that could not be fetched, beside files that could or that wait for a tap: it stays in the gallery as a line that says so
+    const missing = items
+        .filter((item) => item.content.url === undefined && !item.content.loadFile)
+        .map((item) => ({
+            name: item.content.filename ?? item.content.body ?? "",
+            gone: item.content.mediaGone === true,
+        }));
+    const unavailable = missing.length > 0 ? missing : undefined;
     const first = contents[0];
     // The words of a Matrix file are its body when that is not its name (MSC2530).
     const body = first.body?.trim() && first.body.trim() !== first.filename?.trim() ? first.body : "";
@@ -173,6 +181,7 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
             fileNames: items.map((item) => item.content.filename ?? item.content.body ?? ""),
             itemTypes: items.map((item) => galleryItemType(item.type)),
             deferredFiles,
+            unavailable: !loading && deferredFiles ? unavailable : undefined,
             mediaFailed: !loading && !deferredFiles && ready.length === 0 ? true : undefined,
             mediaGone:
                 !loading && ready.length === 0 && items.every((item) => item.content.mediaGone) ? true : undefined,
@@ -180,13 +189,6 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
             forwarded: first.forwarded,
         };
     }
-    // A file that could not be fetched, beside files that could: it stays in the gallery as a line that says so
-    const unavailable = items
-        .filter((item) => item.content.url === undefined && !item.content.loadFile)
-        .map((item) => ({
-            name: item.content.filename ?? item.content.body ?? "",
-            gone: item.content.mediaGone === true,
-        }));
     return {
         body,
         url: ready[0].content.url,
@@ -200,7 +202,7 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
             requestedFile,
         })),
         itemTypes: ready.map((item) => galleryItemType(item.type)),
-        unavailable: unavailable.length > 0 ? unavailable : undefined,
+        unavailable,
         forwarded: first.forwarded,
     };
 }

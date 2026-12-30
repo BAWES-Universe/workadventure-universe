@@ -13,6 +13,8 @@
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
     import { IconDownload } from "@wa-icons";
 
+    const SEPARATOR = " · ";
+
     /** The blob: URL the chat fetched the file into. */
     export let url: string;
     export let name: string;
@@ -82,8 +84,8 @@
         <div class="min-w-0 py-2 ps-3 pe-12">
             <div class="text-sm text-white/90 truncate" dir="auto">{name}</div>
             <div class="text-[11px] text-white/70 truncate mt-0.5">
-                <bdi>{type}</bdi>{#if size !== undefined}{" · "}<bdi dir="ltr">{formatFileSize(size)}</bdi>{/if}
-                {#if badge && !type.startsWith(badge)}{" · "}<bdi dir="ltr">{badge}</bdi>{/if}
+                <bdi>{type}</bdi>{#if size !== undefined}{SEPARATOR}<bdi dir="ltr">{formatFileSize(size)}</bdi>{/if}
+                {#if badge && !type.startsWith(badge)}{SEPARATOR}<bdi dir="ltr">{badge}</bdi>{/if}
             </div>
         </div>
     </a>

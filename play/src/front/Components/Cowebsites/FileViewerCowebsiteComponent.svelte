@@ -19,13 +19,13 @@
     import { fileBadgeFor } from "../EmbedScreens/describeCoWebsite";
     import { audioFileTitle } from "../../Chat/Components/Room/Message/audioFileTitle";
     import { formatDuration } from "../Broadcast/voiceRecorder";
+    import { protectedSlides, type SlideFailure } from "../../FileViewer/slides";
+    import { slideLabels } from "../../FileViewer/slidesStrings";
     import FileViewerExcel from "./FileViewer/FileViewerExcel.svelte";
     import FileViewerPdf from "./FileViewer/FileViewerPdf.svelte";
     import FileViewerImage from "./FileViewer/FileViewerImage.svelte";
     import FileViewerText from "./FileViewer/FileViewerText.svelte";
     import FileViewerSlides from "./FileViewer/FileViewerSlides.svelte";
-    import { protectedSlides, type SlideFailure } from "../../FileViewer/slides";
-    import { slideLabels } from "../../FileViewer/slidesStrings";
     import FileViewerWord from "./FileViewer/FileViewerWord.svelte";
     import FileViewerAudio from "./FileViewer/FileViewerAudio.svelte";
     import {

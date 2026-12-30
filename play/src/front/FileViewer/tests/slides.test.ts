@@ -18,10 +18,16 @@ vi.mock("@aiden0z/pptx-renderer", () => adapter);
 const generate = (zip: JSZip) => zip.generateAsync({ type: "arraybuffer", compression: "DEFLATE" });
 const archive = () => new JSZip().file("ppt/presentation.xml", "<presentation/>");
 const dispose = vi.fn();
+const parts = () => ({
+    charts: new Map<string, string>(),
+    slides: new Map<string, string>(),
+    slideLayouts: new Map<string, string>(),
+    slideMasters: new Map<string, string>(),
+});
 
 beforeEach(() => {
     vi.clearAllMocks();
-    adapter.parseZip.mockResolvedValue({ charts: new Map() });
+    adapter.parseZip.mockImplementation(() => Promise.resolve(parts()));
     adapter.buildPresentation.mockReturnValue({
         width: 960,
         height: 540,
@@ -112,12 +118,14 @@ describe("opening a deck", () => {
     it("offers the translated unsupported state for a visible picture that needs the web", async () => {
         const rels = new Map([["web", { targetMode: "External" }]]);
         for (const picture of [{ blipLink: "web" }, { blipEmbed: "web" }]) {
+            /* eslint-disable no-await-in-loop -- each deck is read with its own answer from the mock */
             adapter.buildPresentation.mockReturnValueOnce({
                 width: 960,
                 height: 540,
                 slides: [{ rels, nodes: [{ nodeType: "picture", ...picture }] }],
             });
             await expect(readSlides(await generate(archive()))).rejects.toMatchObject({ reason: "unsupported" });
+            /* eslint-enable no-await-in-loop */
         }
         expect(adapter.renderSlide).not.toHaveBeenCalled();
         expect(slideLabels("ar-SA").unsupported).toContain("نزّل الملف");
@@ -140,7 +148,7 @@ describe("opening a deck", () => {
         const ns = "http://schemas.openxmlformats.org/drawingml/2006/chart";
         const xml = `<c:multiLvlStrRef xmlns:c="${ns}"><c:multiLvlStrCache><c:lvl><c:pt idx="0"><c:v>عود</c:v></c:pt></c:lvl></c:multiLvlStrCache></c:multiLvlStrRef>`;
         const charts = new Map([["ppt/charts/chart1.xml", xml]]);
-        adapter.parseZip.mockResolvedValueOnce({ charts });
+        adapter.parseZip.mockResolvedValueOnce({ ...parts(), charts });
         const redraw = vi.fn();
         const chart = { setOption: vi.fn(), getZr: () => ({ flush: redraw }) };
         adapter.renderSlide.mockImplementationOnce((_presentation, _page, options) => {
@@ -164,6 +172,64 @@ describe("opening a deck", () => {
         ]);
         expect(deck.find("عود")).toEqual([{ page: 2, bounds }]);
         expect(deck.find(" ")).toEqual([]);
+    });
+
+    it("takes hidden shapes out before the deck is read, so no search finds what is not shown", async () => {
+        const shape = (name: string, hidden = "", more = "") =>
+            `<p:sp><p:nvSpPr><p:cNvPr id="1" name="${name}"${hidden}/><p:nvPr>${more}</p:nvPr></p:nvSpPr></p:sp>`;
+        const deck = (inside: string) =>
+            `<p:sld xmlns:p="p"><p:cSld><p:spTree><p:nvGrpSpPr><p:cNvPr id="0" name="root" hidden="1"/></p:nvGrpSpPr>${inside}</p:spTree></p:cSld></p:sld>`;
+        const files = parts();
+        const hiddenGroup = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="2" name="g" hidden="true"/></p:nvGrpSpPr>${shape(
+            "in hidden group"
+        )}</p:grpSp>`;
+        const group = `<p:grpSp><p:nvGrpSpPr><p:cNvPr id="3" name="g"/></p:nvGrpSpPr>${shape(
+            "grouped",
+            ' hidden="1"'
+        )}${shape("beside")}</p:grpSp>`;
+        files.slides.set("a", deck(shape("kept", ' hidden="0"') + shape("gone", ' hidden="1"') + hiddenGroup + group));
+        files.slideLayouts.set("b", deck(shape("place", ' hidden="1"', "<p:ph/>") + shape("stamp", ' hidden="1"')));
+        const untouched = deck(shape("plain"));
+        files.slides.set("c", untouched.replace(' hidden="1"', ""));
+        adapter.parseZip.mockResolvedValueOnce(files);
+        await readSlides(await generate(archive()));
+        const names = (xml = "") => Array.from(xml.matchAll(/name="([^"]+)"/g), (match) => match[1]);
+        expect(names(files.slides.get("a"))).toEqual(["root", "kept", "g", "beside"]);
+        expect(names(files.slideLayouts.get("b"))).toEqual(["root", "place"]);
+        expect(files.slides.get("c")).toBe(untouched.replace(' hidden="1"', ""));
+    });
+
+    it("carries the deck's own fonts into a snapshot that uses them, and leaves the browser's FontFace as it was", async () => {
+        class Browser {
+            constructor(readonly family: string) {}
+        }
+        vi.stubGlobal("FontFace", Browser);
+        const made = (family: string, size: number, weight = "400") =>
+            new FontFace(family, new Uint8Array(size), { weight, style: "normal" });
+        adapter.renderSlide.mockImplementation(() => {
+            made("__pptx_embedded_1_0", 3);
+            made("__pptx_embedded_1_0", 3, "700");
+            made("__pptx_embedded_1_1", 3);
+            made("__pptx_embedded_1_2", 5 * 1024 * 1024);
+            made("Somebody else", 3);
+            const element = document.createElement("div");
+            element.innerHTML =
+                '<span style="font-family: __pptx_embedded_1_0">A</span><span style="font-family: __pptx_embedded_1_2">B</span>';
+            return { element, ready: Promise.resolve(), dispose };
+        });
+        const deck = await readSlides(await generate(archive()));
+        const html = await deck.render(1);
+        expect(FontFace).toBe(Browser);
+        const rules = Array.from(html.matchAll(/@font-face\{font-family:"([^"]+)";font-weight:(\d+)/g), (m) => [
+            m[1],
+            m[2],
+        ]);
+        expect(rules).toEqual([
+            ["__pptx_embedded_1_0", "400"],
+            ["__pptx_embedded_1_0", "700"],
+        ]);
+        expect(html).toContain("src:url(data:font/ttf;base64,AAAA)");
+        vi.unstubAllGlobals();
     });
 
     it("disposes the view if drawing is interrupted", async () => {
@@ -207,5 +273,30 @@ describe("opening a deck", () => {
         expect(slideLabels("en-US").progress(2, 12)).toBe("Slide 2 of 12");
         expect(slideLabels("ar-SA").progress(2, 12)).toBe("الشريحة 2 من 12");
         expect(slideLabels("fr-FR").count(12)).toBe("12 slides");
+        expect([1, 2, 3, 11].map(slideLabels("ar-SA").count)).toEqual([
+            "شريحة واحدة",
+            "شريحتان",
+            "3 شرائح",
+            "11 شريحة",
+        ]);
+    });
+});
+
+// Last: a language that was loaded stays loaded
+describe("the words of the viewer", () => {
+    it("are in every language the game has", async () => {
+        const { loadLocaleAsync } = await import("../../../i18n/i18n-util.async");
+        const { locales } = await import("../../../i18n/i18n-util");
+        await Promise.all(locales.map((locale) => loadLocaleAsync(locale)));
+        const english = slideLabels("en-US").unsupported;
+        for (const locale of locales) {
+            const words = slideLabels(locale);
+            if (locale !== "en-US") expect(words.unsupported).not.toBe(english);
+            for (const text of [words.slide(3), words.count(3), words.progress(3, 30)]) {
+                expect(text).toContain("3");
+                expect(text).not.toMatch(/[{}]/);
+            }
+        }
+        expect(slideLabels("hsb-DE").count(5)).toBe("5 folijow");
     });
 });

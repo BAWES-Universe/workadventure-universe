@@ -266,6 +266,27 @@ describe("an artifact card in the chat", () => {
             expect(image()).toBeNull();
         });
 
+        it.each(["refused", "broken"])(
+            "gives the picture's place back when it is %s, and stays that way",
+            async (how) => {
+                if (how === "refused")
+                    api.fetchArtifactPicture.mockRejectedValue(new api.ArtifactRequestError(404, "not_found"));
+                const settled = () => target.querySelector(".cover.none") !== null;
+                mountCard(2, page(2));
+                await show(true);
+                if (how === "broken") {
+                    await vi.waitFor(() => expect(image()).not.toBeNull());
+                    expect(settled()).toBe(false);
+                    image()?.dispatchEvent(new Event("error"));
+                }
+                await vi.waitFor(() => expect(settled()).toBe(true));
+                await show(false);
+                await show(true);
+                await tick();
+                expect(settled()).toBe(true);
+            }
+        );
+
         it("says the version when this person may not see it", async () => {
             api.fetchArtifactPicture.mockRejectedValue(new api.ArtifactRequestError(404, "not_found"));
             const button = mountCard(2, page(2));

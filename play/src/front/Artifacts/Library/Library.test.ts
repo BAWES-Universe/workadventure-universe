@@ -296,6 +296,38 @@ describe("the Library tab, coming back to the window", () => {
         expect(text()).not.toContain("Only in Alpha");
     });
 
+    it("takes a collection's small pictures away once it was emptied by someone else", async () => {
+        const picture = { card: "https://files.example/old.webp", clip: null };
+        const shelf = { id: "a", kind: "collection" as const, name: "Alpha", itemCount: 1 };
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                constructor(private report: (entries: { isIntersecting: boolean }[]) => void) {}
+                observe() {
+                    this.report([{ isIntersecting: true }]);
+                }
+                disconnect() {}
+            }
+        );
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        vi.mocked(listShelves).mockResolvedValue({ shelves: [shelf], you: rights });
+        const old = { ...item, id: "old", shelfIds: ["a"], pictures: picture };
+        vi.mocked(listItems).mockImplementation((_id, options) =>
+            Promise.resolve({ items: options?.shelfId ? [old] : [item], next: null, you: rights })
+        );
+        shown = new LibraryTab({ target: document.body, props: { visible: true, teamId: "falcon" } });
+        await settle();
+        await vi.waitFor(() => expect(document.querySelector(`.mosaic img[src="${picture.card}"]`)).not.toBeNull());
+        vi.mocked(listShelves).mockResolvedValue({ shelves: [{ ...shelf, itemCount: 0 }], you: rights });
+        vi.mocked(listItems).mockImplementation((_id, options) =>
+            Promise.resolve({ items: options?.shelfId ? [] : [item], next: null, you: rights })
+        );
+        await comeBack();
+        await vi.waitFor(() => expect(document.querySelector(".mosaic")).not.toBeNull());
+        expect(document.querySelector(".mosaic img")).toBeNull();
+        vi.unstubAllGlobals();
+    });
+
     it("reads its teams again, so a team they were removed from leaves with its titles", async () => {
         await openLibrary([falcon, kite]);
         vi.mocked(fetchTeams).mockResolvedValue({ teams: [kite], left: [] });

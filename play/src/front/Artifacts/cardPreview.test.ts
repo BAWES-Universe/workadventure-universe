@@ -64,4 +64,30 @@ describe("the picture that belongs to this card", () => {
         expect(show).toHaveBeenCalledTimes(1);
         expect(fixture.artifact).not.toHaveBeenCalled();
     });
+    it("uses the picture an answer gives beside an empty size, as the list of versions does", async () => {
+        fixture.artifact.mockResolvedValue({
+            picture: photos.card,
+            pictures: { card: null, clip: null },
+            createdAt: "x",
+        });
+        const show = vi.fn();
+        dispose = watchPreview(document.createElement("span"), { subjectId: "a", version: 1 }, undefined, false, show);
+        await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ card: photos.card })));
+    });
+    it.each([
+        ["refused", undefined, 0],
+        ["never made", { picture: null, createdAt: "x" }, 31000],
+    ])("says a chat card has no picture once it is %s, not before", async (_, answer, after) => {
+        vi.useFakeTimers();
+        fixture.artifact.mockResolvedValue(answer);
+        const show = vi.fn();
+        dispose = watchPreview(document.createElement("span"), { subjectId: "a", version: 1 }, undefined, false, show);
+        await vi.dynamicImportSettled();
+        if (after) {
+            await vi.advanceTimersByTimeAsync(11000);
+            expect(show).not.toHaveBeenCalledWith(expect.objectContaining({ none: true }));
+            await vi.advanceTimersByTimeAsync(after - 11000);
+        }
+        await vi.waitFor(() => expect(show).toHaveBeenLastCalledWith(expect.objectContaining({ none: true })));
+    });
 });

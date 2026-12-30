@@ -3,6 +3,7 @@ import { tick } from "svelte";
 import { writable } from "svelte/store";
 import { characters, ownPicture, publicVersion } from "./sharePicture";
 import SharePicture from "./SharePicture.svelte";
+import { forgetVersionPictures } from "./versionPicture";
 
 const api = vi.hoisted(() => ({ read: vi.fn(), save: vi.fn(), saved: vi.fn(), token: "owner" }));
 vi.mock("../../i18n/i18n-svelte", () => ({ locale: writable("en-US") }));
@@ -51,6 +52,24 @@ describe("Share's versioned picture", () => {
         target.innerHTML = "";
         target.remove();
         vi.clearAllMocks();
+    });
+    it("has every card ask again after a save, also when Share was closed before the answer", async () => {
+        mount();
+        await vi.waitFor(() => expect(button('[data-testid="editPictureLine"]')).toBeTruthy());
+        await tap('[data-testid="editPictureLine"]');
+        let answer: (value: unknown) => void = () => undefined;
+        api.save.mockReturnValue(
+            new Promise((done) => {
+                answer = done;
+            })
+        );
+        await tap('form button[type="submit"]');
+        expect(api.save).toHaveBeenCalledOnce();
+        view?.$destroy();
+        view = undefined;
+        answer(response);
+        await vi.waitFor(() => expect(forgetVersionPictures).toHaveBeenCalledOnce());
+        expect(api.saved).not.toHaveBeenCalled();
     });
     it("uses the published title, picture and credit, not a newer draft", async () => {
         expect(publicVersion({ kind: "published", version: 2, at: "today", changes: true }, 3)).toBe(2);

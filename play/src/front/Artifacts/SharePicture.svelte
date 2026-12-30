@@ -32,6 +32,8 @@
         changed = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let generation = 0;
+    /** Which opening of the picker is on screen: a picture read for an earlier one is not put in it. */
+    let picker = 0;
     let error = "";
     let broken: string | undefined;
     let selected: PictureChoice = "auto";
@@ -83,6 +85,8 @@
         error = "";
         selected = pictures?.choice ?? "auto";
         custom = undefined;
+        picker++;
+        reading = false;
         picking = true;
         await tick();
         back?.focus();
@@ -92,6 +96,8 @@
         error = "";
         custom = undefined;
         if (picking) {
+            picker++;
+            reading = false;
             picking = false;
             await tick();
             change?.focus();
@@ -110,17 +116,18 @@
         uploader.value = "";
         if (!file) return;
         error = "";
+        const opened = picker;
         reading = true;
         try {
             const imageData = await ownPicture(file);
-            if (picking) {
+            if (opened === picker && picking) {
                 custom = imageData;
                 selected = "own";
             }
         } catch {
-            error = words.invalid;
+            if (opened === picker) error = words.invalid;
         } finally {
-            reading = false;
+            if (opened === picker) reading = false;
         }
     }
     function finishSaving(turn: number) {
@@ -137,12 +144,13 @@
         const localeAtSave = language;
         try {
             const response = await saveArtifactPicture(id, version, chat, edit, localeAtSave);
+            // Saved, also when Share was closed meanwhile: no card keeps the picture it had
+            forgetVersionPictures();
             if (!finishSaving(turn)) return;
             result = response;
             pending = false;
             changed = true;
             broken = undefined;
-            forgetVersionPictures();
             onSaved();
             await cancel();
             if (allowed(turn) && (!response.pictures?.link || language !== localeAtSave)) void load(language, 0);
