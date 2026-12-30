@@ -3545,14 +3545,15 @@ export class AdminApiService {
             const status = axios.isAxiosError(error) ? error.response?.status : undefined;
             const data = axios.isAxiosError(error) ? error.response?.data : undefined;
             if (status && status < 500 && data && typeof data.error === 'string') {
-                throw new ArtifactCallError(data.error, status, typeof data.message === 'string' ? data.message : data.error);
+                // A request that timed out (408) may still have been kept, whatever its body says
+                throw new ArtifactCallError(data.error, status, typeof data.message === 'string' ? data.message : data.error, status === 408);
             }
             if (status === 503 && data?.error === 'storage_not_configured') {
                 throw new ArtifactCallError('storage_not_configured', 503, 'Artifact storage is not set up.');
             }
             // Only where it broke: the request holds the person's file
             Sentry.captureException(new Error(`Artifact call ${path} failed (${status ?? 'no answer'})`), { tags: { area: 'bot-artifacts' } });
-            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.', !status || status >= 500);
+            throw new ArtifactCallError('orbit_unavailable', status ?? 503, 'Orbit could not be reached.', !status || status === 408 || status >= 500);
         }
     }
 

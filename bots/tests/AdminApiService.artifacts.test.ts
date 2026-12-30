@@ -103,6 +103,13 @@ describe('AdminApiService artifacts', () => {
         }
     });
 
+    it('a request that timed out (408) is not proof that nothing was kept, with or without a body that says why', async () => {
+        post.mockRejectedValueOnce(axiosFailure(408, { error: 'request_timeout', message: 'Timed out.' }));
+        post.mockRejectedValueOnce(axiosFailure(408));
+        await expect(service.makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'request_timeout', unconfirmed: true });
+        await expect(service.makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'orbit_unavailable', unconfirmed: true });
+    });
+
     it('keeps the line about storage that is not set up', async () => {
         post.mockRejectedValue(axiosFailure(503, { error: 'storage_not_configured', message: 'Artifact storage is not set up on this Orbit.' }));
         await expect(service.makeArtifact(call, { title: 'T', kind: 'app', content: 'x' })).rejects.toMatchObject({ code: 'storage_not_configured' });
