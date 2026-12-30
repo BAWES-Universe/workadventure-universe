@@ -20,6 +20,22 @@ describe("the price list the tests below rely on", () => {
     });
 });
 
+describe("Claude list prices on the Anthropic API", () => {
+    it.each([
+        ["claude-opus-5-6", 4, 20, 0.2, 5],
+        ["claude-sonnet-5-6", 2, 10, 0.1, 2.5],
+        ["claude-fable-5-2", 8, 40, 0.2, 10],
+        ["claude-mythos-5-2", 8, 40, 0.2, 10],
+    ] as const)("prices %s including cache reads and writes without a configured rate", (model, input, output, read, write) => {
+        const config = { type: "anthropic", endpoint: "https://api.anthropic.com/v1/messages", model };
+        expect(findPrices(config.endpoint, model)?.prices).toMatchObject({ input, output, cache_read: read, cache_write: write });
+        const call = usage({ inputTokens: 1000, outputTokens: 100, cachedTokens: 200, cacheWriteTokens: 500 });
+        expect(priceCall({ config, usage: call, at: monday("05:00") })).toMatchObject({
+            basis: "priced", micros: input * 1000 + output * 100 + read * 200 + write * 500,
+        });
+    });
+});
+
 describe("DeepSeek", () => {
     const call = { inputTokens: 1000, cachedTokens: 4000, outputTokens: 200 };
 

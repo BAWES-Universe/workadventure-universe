@@ -204,11 +204,6 @@
                         on:error={() => (pictureFailed = true)}
                     />
                 {/if}
-                {#if presence && presence.count > 0}
-                    <span class="room-card-count" data-testid="roomCardCount">
-                        <span class="room-card-dot" />{$LL.chat.roomCard.hereNow({ count: presence.count })}
-                    </span>
-                {/if}
                 {#if avatars.length > 0}
                     <div class="room-card-avatars" aria-hidden="true">
                         {#each avatars as person (person.uuid)}
@@ -230,6 +225,11 @@
                     <PlaceKindIcon kind="world" size={13} />
                     <span class="truncate" dir="auto">{answer.world}</span>
                 </div>
+            {/if}
+            {#if presence && presence.count > 0}
+                <span class="room-card-count" data-testid="roomCardCount">
+                    <span class="room-card-dot" />{$LL.chat.roomCard.hereNow({ count: presence.count })}
+                </span>
             {/if}
             {#if lineText}
                 <div class="room-card-here-line" data-testid="roomCardPeople">{lineText}</div>
@@ -316,6 +316,7 @@
 
 <style lang="scss">
     .room-card {
+        position: relative;
         box-sizing: border-box;
         width: 300px;
         max-width: calc(100% - 16px);
@@ -365,9 +366,8 @@
         object-fit: cover;
     }
     .room-card-count {
-        position: absolute;
-        top: 8px;
-        inset-inline-start: 8px;
+        align-self: flex-start;
+        margin-top: 7px;
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -377,6 +377,13 @@
         font-size: 11.5px;
         font-weight: 700;
         line-height: 1.3;
+    }
+    /* With a picture or avatars the same count sits over the scene. */
+    .room-card-scene + .room-card-body .room-card-count {
+        position: absolute;
+        top: 8px;
+        inset-inline-start: 8px;
+        margin-top: 0;
     }
     .room-card-dot {
         width: 7px;
