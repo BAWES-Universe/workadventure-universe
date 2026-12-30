@@ -51,6 +51,20 @@ export function visitTools(where: { botId: string; botClient?: BotClient; ownerD
 export const visitToolsNote = (names: string[]): string =>
     names.length === 0 ? '' : `You can do these by talking, with your tools: ${names.join(', ')}. Call the tool before you say it is done, and say only what its result says.`;
 
+const nameKey = (name: string | undefined): string => (name ?? '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+
+/** The one with this very name, else the only name that holds it: "Meeting room" is never "Meeting room 2". */
+function byName<T extends { name?: string }>(all: T[], wanted: string): T | { error: string } | undefined {
+    const key = nameKey(wanted);
+    if (!key) return undefined;
+    const exact = all.find((one) => nameKey(one.name) === key);
+    if (exact) return exact;
+    const partly = all.filter((one) => nameKey(one.name).includes(key));
+    const names = [...new Map(partly.map((one) => [nameKey(one.name), one.name])).values()];
+    if (names.length > 1) return { error: `Several names match "${wanted}": ${names.slice(0, 6).join(', ')}. Ask which one they mean` };
+    return partly[0];
+}
+
 /** The place or person a trip is to, as this bot sees the room now. */
 export async function resolveGuideTarget(
     client: BotClient,
@@ -59,16 +73,17 @@ export async function resolveGuideTarget(
     targetType: string,
     targetName: string
 ): Promise<GuideTarget | { error: string }> {
-    const wanted = targetName.toLowerCase();
     if (targetType === 'person') {
-        const person = client.getAllPeople().find((p) => !isBot(p.userId) && p.name?.toLowerCase().includes(wanted));
+        const person = byName(client.getAllPeople().filter((p) => !isBot(p.userId)), targetName);
         if (!person) return { error: `Could not find person named "${targetName}"` };
+        if ('error' in person) return person;
         return { type: 'person', name: person.name, position: { x: person.position.x, y: person.position.y }, userId: person.userId };
     }
     if (targetType !== 'area') return { error: `Invalid targetType: ${targetType}. Must be 'person' or 'area'` };
     if (!mapData) return { error: 'Map data service not available' };
-    const area = (await mapData.getAreas(client.getRoomUrl())).find((a) => a.name?.toLowerCase().includes(wanted));
+    const area = byName(await mapData.getAreas(client.getRoomUrl()), targetName);
     if (!area) return { error: `Could not find area named "${targetName}"` };
+    if ('error' in area) return area;
     // An area's x and y are its top-left corner: the trip goes to its middle
     return { type: 'area', name: area.name, position: { x: area.x + area.width / 2, y: area.y + area.height / 2 } };
 }

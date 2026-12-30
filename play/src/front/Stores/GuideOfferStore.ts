@@ -26,7 +26,7 @@ export const GUIDE_OFFER_ANSWER_MS = 10_000;
 const states = writable<ReadonlyMap<string, GuideOfferState>>(new Map());
 export const guideOfferStates: Readable<ReadonlyMap<string, GuideOfferState>> = { subscribe: states.subscribe };
 
-/** The offers tapped and not answered yet, by offer id. */
+/** The offers tapped and not answered yet, by offer id. One that waited too long stays: a late answer still settles it. */
 const asking = new Map<string, { guide: number; timer: ReturnType<typeof setTimeout> }>();
 
 function setState(offerId: string, state: GuideOfferState): void {
@@ -45,7 +45,7 @@ export function takeGuideOffer(offer: GuideOffer, send: (guide: number, offerId:
     setState(offer.offerId, "asking");
     asking.set(offer.offerId, {
         guide: offer.guideUserId,
-        timer: setTimeout(() => answered(offer.offerId, "cant"), GUIDE_OFFER_ANSWER_MS),
+        timer: setTimeout(() => setState(offer.offerId, "cant"), GUIDE_OFFER_ANSWER_MS),
     });
     send(offer.guideUserId, offer.offerId);
 }
@@ -55,13 +55,11 @@ export function takeGuideOffer(offer: GuideOffer, send: (guide: number, offerId:
  * offer just tapped, which the offer card says instead of a trip.
  */
 export function guideOfferAnswered(message: GuideTripMessage): boolean {
-    for (const [offerId, offer] of asking) {
-        if (message.tripId !== offerId && message.guide !== offer.guide) continue;
-        const refused = message.state === GuideTripState.GUIDE_LEFT || message.state === GuideTripState.GUIDE_ENDED;
-        answered(offerId, refused ? "cant" : "taken");
-        return refused;
-    }
-    return false;
+    // The trip of an offer carries the offer's own id: one guide can have several offers waiting
+    if (asking.get(message.tripId)?.guide !== message.guide) return false;
+    const refused = message.state === GuideTripState.GUIDE_LEFT || message.state === GuideTripState.GUIDE_ENDED;
+    answered(message.tripId, refused ? "cant" : "taken");
+    return refused;
 }
 
 /** Leaving the room. */

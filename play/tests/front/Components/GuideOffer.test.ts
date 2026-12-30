@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { writable } from "svelte/store";
+import { get, writable } from "svelte/store";
 import type * as SvelteRuntime from "svelte";
 import { GuideTripReason, GuideTripState } from "@workadventure/messages";
 
@@ -26,6 +26,8 @@ import {
     GUIDE_OFFER_ANSWER_MS,
     GUIDE_OFFER_LIFETIME_MS,
     guideOfferAnswered,
+    guideOfferStates,
+    takeGuideOffer,
 } from "../../../src/front/Stores/GuideOfferStore";
 import { loadLocale } from "../../../src/i18n/i18n-util.sync";
 import { setLocale } from "../../../src/i18n/i18n-svelte";
@@ -112,6 +114,36 @@ describe("the offer of the room's Brick (game #2406)", () => {
         vi.advanceTimersByTime(GUIDE_OFFER_ANSWER_MS);
         await tick();
         expect(text()).toBe("Nora Nora can't come right now");
+    });
+
+    it("settles each of one guide's offers by its own answer, whichever comes first", () => {
+        const offer = (offerId: string) => ({ offerId, guideUserId: 7, guideName: "Nora", at: Date.now() });
+        show();
+        takeGuideOffer(offer("first"), vi.fn());
+        takeGuideOffer(offer("second"), vi.fn());
+        const state = (id: string) => get(guideOfferStates).get(id);
+
+        expect(guideOfferAnswered(news(GuideTripState.GUIDE_LEFT, "second"))).toBe(true);
+        expect([state("first"), state("second")]).toEqual(["asking", "cant"]);
+        expect(guideOfferAnswered(news(GuideTripState.GUIDE_COMING, "first"))).toBe(false);
+        expect([state("first"), state("second")]).toEqual(["taken", "cant"]);
+    });
+
+    it("leaves an offer waiting on news of another trip of that guide, or of another guide", () => {
+        show();
+        go()?.click();
+        expect(guideOfferAnswered(news(GuideTripState.GUIDE_LEFT, "another trip"))).toBe(false);
+        expect(guideOfferAnswered({ ...news(GuideTripState.GUIDE_LEFT), guide: 8 })).toBe(false);
+        expect(get(guideOfferStates).get("offer")).toBe("asking");
+    });
+
+    it("still settles on an answer that comes late", () => {
+        show();
+        go()?.click();
+        vi.advanceTimersByTime(GUIDE_OFFER_ANSWER_MS);
+        expect(get(guideOfferStates).get("offer")).toBe("cant");
+        expect(guideOfferAnswered(news(GuideTripState.GUIDE_COMING))).toBe(false);
+        expect(get(guideOfferStates).get("offer")).toBe("taken");
     });
 
     it("says it has ended after some minutes", async () => {

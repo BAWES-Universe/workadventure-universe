@@ -10,7 +10,7 @@ vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
 
 import { AIService } from '../ai/AIService';
 import { BotClient } from '../client/BotClient';
-import { runVisitTool, staysWithOwner, visitTools, whereFrom } from '../ai/VisitTools';
+import { resolveGuideTarget, runVisitTool, staysWithOwner, visitTools, whereFrom } from '../ai/VisitTools';
 import { BotManager } from '../server/BotManager';
 import { GUIDE_OFFER_MS, GuideOffers, type BrickPort } from '../server/BrickGuides';
 import { ConversationMemory } from '../memory/ConversationMemory';
@@ -281,6 +281,28 @@ describe('a visiting Brick asked for the way by someone else', () => {
         expect(order).toEqual(['said', 'card']);
         expect(client.flushGuideOffer).toHaveBeenCalledWith('space', 7, undefined);
         expect(bricks.replied).toHaveBeenCalledWith('brick-moss', 7);
+    });
+});
+
+describe('where a trip goes', () => {
+    const area = (name: string, x: number) => ({ name, x, y: 0, width: 10, height: 10 });
+    const to = (type: string, name: string, all: string[]) => {
+        const client = fakeClient();
+        client.getAllPeople.mockReturnValue(all.map((one, i) => ({ userId: i, name: one, position: { x: i, y: 0 } })));
+        const mapData = { getAreas: async () => all.map((one, i) => area(one, i * 100)) };
+        return resolveGuideTarget(client as never, mapData as never, () => false, type, name);
+    };
+
+    it('is the place or person with that very name, whatever comes before it in the list', async () => {
+        expect(await to('area', ' meeting  ROOM', ['Meeting room 2', 'Meeting room'])).toMatchObject({ name: 'Meeting room', position: { x: 105 } });
+        expect(await to('person', 'sara', ['Sara K', 'Sara'])).toMatchObject({ name: 'Sara', userId: 1 });
+    });
+
+    it('is the only one that holds a part of a name, and asks which when several do', async () => {
+        expect(await to('area', 'spice', ['Meeting room', 'Spice shop'])).toMatchObject({ name: 'Spice shop' });
+        expect(await to('area', 'meeting', ['Meeting room 2', 'Meeting room'])).toEqual({ error: 'Several names match "meeting": Meeting room 2, Meeting room. Ask which one they mean' });
+        expect(await to('person', 'sara', ['Sara K', 'Sara M'])).toMatchObject({ error: expect.stringContaining('Sara K, Sara M') });
+        expect(await to('area', ' ', ['Meeting room'])).toEqual({ error: 'Could not find area named " "' });
     });
 });
 
