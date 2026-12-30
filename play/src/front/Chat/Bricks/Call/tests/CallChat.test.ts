@@ -146,6 +146,41 @@ describe("what a call carries besides its sound", () => {
         t.stop();
     });
 
+    it("keeps a waiting card and a running job however many plain messages come after them", async () => {
+        const t = setup();
+        t.connect();
+        const plain = () => bot({ steps: writable(undefined), ask: writable(undefined) });
+        const card = writable<unknown>({ expiresAt: 2_000_000 });
+        const line = steps("working", "Writing the email");
+        const early = [bot({ steps: writable(undefined), ask: card }), bot({ steps: line, ask: writable(undefined) })];
+        t.messages.set(early);
+        await vi.advanceTimersByTimeAsync(0);
+        t.messages.set([...early, ...Array.from({ length: 30 }, plain)]);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(get(t.store)?.state).toMatchObject({ doing: "waiting", workLine: "Writing the email" });
+        card.set({ expiresAt: 2_000_000, answer: { closed: true } });
+        line.set({ ...get(line), state: "done" });
+        expect(get(t.store)?.state).toMatchObject({ waitingNow: false, doing: "listening" });
+        t.stop();
+    });
+
+    it("lets nothing of a call that was hung up write for, or end, the next one", async () => {
+        const t = setup();
+        let answer!: (sent: boolean) => void;
+        t.sendSpoken.mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)));
+        t.draft("t1", "final", "first");
+        t.draft("t2", "final", "second");
+        await vi.advanceTimersByTimeAsync(0);
+        t.stop();
+        t.store.send({ type: "end", by: "me" });
+        t.store.send({ type: "clear" });
+        t.store.start("b1", "Brick");
+        answer(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(t.sendSpoken.mock.calls).toEqual([["first", "t1"]]);
+        expect(get(t.store)?.state.phase).toBe("connecting");
+    });
+
     it("keeps the mood of the bot's last answer for its face, and lets go of everything when the call ends", () => {
         const t = setup();
         t.reply({ isFinal: true, mood: "🙂" });
