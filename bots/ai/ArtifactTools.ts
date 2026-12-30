@@ -853,6 +853,12 @@ async function draftStep(name: string, args: Record<string, unknown>, context: A
         const edits = argEdits(args.edits);
         if (![content ?? '', ...(edits?.map((edit) => edit.new) ?? [])].some((text) => partsOf(text).length > 0)) return undefined;
         const read = await context.admin.readArtifact(id, reachOf(context).reach);
+        // What was sent was written from an older version: a draft made on it would later save over what changed since
+        const readAt = argVersion(args.baseVersion);
+        if (readAt && readAt !== read.version.number) {
+            const now = read.version.number;
+            return { result: { error: `The artifact changed since you read it and is on version ${now} now. Read it with read_artifact (id ${id}), then make your change on that, with baseVersion ${now}. Nothing was saved.` } };
+        }
         const changed = content ?? applyEdits(read.content, edits!);
         if (changed === null) return { result: { error: "An edit's old text isn't in the file exactly once. Nothing was saved." } };
         return open({
@@ -887,8 +893,9 @@ async function draftStep(name: string, args: Record<string, unknown>, context: A
             next.content = edited;
         }
         if (next.content.length > DRAFT_MAX_CHARS) return missed(context, id, 'That is too large.');
+        // Moved to a newer version only together with the whole file: the text held here was written on the older one
         const baseVersion = argVersion(args.baseVersion);
-        if (next.of && baseVersion) next.of = { id: next.of.id, baseVersion };
+        if (next.of && baseVersion && !part && content?.trim()) next.of = { id: next.of.id, baseVersion };
         const title = argString(args.title).trim().slice(0, ARTIFACT_TITLE_MAX);
         if (title) next.title = title;
         if (!part) keepMedia(args.media, next, context);

@@ -121,11 +121,19 @@ export class RedisDraftStore implements DraftStore {
         const drafts = new Map((await this.here.list(scope)).map((draft) => [draft.id, draft]));
         if (client) {
             try {
+                // The store forgets a person's drafts together, a day after the last one written: each one's own day is kept here
+                const oldest = Date.now() - DRAFT_KEEP_SECONDS * 1000;
+                const expired: string[] = [];
                 for (const value of Object.values(await this.within(client.hGetAll(DRAFT_KEY + scope)))) {
                     const draft = JSON.parse(value) as ArtifactDraft;
+                    if (draft.updatedAt < oldest) {
+                        expired.push(draft.id);
+                        continue;
+                    }
                     const known = drafts.get(draft.id);
                     if (!known || known.updatedAt < draft.updatedAt) drafts.set(draft.id, draft);
                 }
+                if (expired.length) await this.within(client.hDel(DRAFT_KEY + scope, expired));
             } catch (error) {
                 console.warn('[ArtifactDrafts] Could not read drafts from the shared store:', error instanceof Error ? error.message : error);
             }

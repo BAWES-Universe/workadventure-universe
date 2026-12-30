@@ -181,6 +181,28 @@ describe('a file written in parts', () => {
         expect(changeArtifact.mock.calls[1][2]).toMatchObject({ content: 'theirs and mine', baseVersion: 3 });
     });
 
+    it('starts no draft on a change written from an older version than the one people have', async () => {
+        const readArtifact = vi.fn(async () => ({ artifact: summary, version: { number: 2, summary: null }, content: '<p>theirs</p>', hidden: false }));
+        const { context, orbit, store } = setup({ readArtifact });
+        const stale = await runArtifactTool('change_artifact', { id: 'art-1', content: '<p>old</p>[[PART: new]]', baseVersion: 1 }, context);
+        expect(stale.result.error).toContain('on version 2 now');
+        expect(await store.list('bot1|uuid-1|dm')).toEqual([]);
+        expect(orbit.changeArtifact).not.toHaveBeenCalled();
+        const fresh = await runArtifactTool('change_artifact', { id: 'art-1', content: '<p>theirs</p>[[PART: new]]', baseVersion: 2 }, context);
+        expect(fresh.result).toMatchObject({ draft: true, total: 1 });
+    });
+
+    it('never moves a finished draft to a newer version without the whole file', async () => {
+        const readArtifact = vi.fn(async () => ({ artifact: summary, version: { number: 1, summary: null }, content: '<p>old</p>', hidden: false }));
+        const changeArtifact = vi.fn().mockRejectedValueOnce(new Error('stale')).mockResolvedValue({ artifact: summary, version: { number: 4 }, hidden: false });
+        const { context } = setup({ readArtifact, changeArtifact });
+        const id = (await runArtifactTool('change_artifact', { id: 'art-1', content: '[[PART: new]]' }, context)).result.id as string;
+        readArtifact.mockResolvedValue({ artifact: summary, version: { number: 3, summary: null }, content: '<p>theirs</p>', hidden: false });
+        await write(context, id, 'new', 'mine');
+        await runArtifactTool('change_artifact', { id, baseVersion: 3 }, context);
+        expect(changeArtifact.mock.calls[1][2]).toMatchObject({ content: 'mine', baseVersion: 1 });
+    });
+
     it('is not named to a reply other people read, unless it was started in front of them', async () => {
         const { context } = setup();
         const id = (await start(context)).result.id as string;
@@ -222,6 +244,21 @@ describe('where drafts are kept', () => {
         expect((await store.list('s')).map((one) => one.id)).toEqual(['d4', 'd3', 'd2']);
         now += 25 * 60 * 60 * 1000;
         expect(await store.list('s')).toEqual([]);
+    });
+
+    it('lets a day-old draft go from the shared store even while a newer one keeps the key alive', async () => {
+        const hash = new Map([
+            ['old', JSON.stringify(draft('old', Date.now() - 25 * 60 * 60 * 1000))],
+            ['new', JSON.stringify(draft('new', Date.now() - 60 * 60 * 1000))],
+        ]);
+        const redis = {
+            hGetAll: vi.fn(async () => Object.fromEntries(hash)),
+            hSet: vi.fn(async () => undefined),
+            hDel: vi.fn(async (_key: string, fields: string | string[]) => void [fields].flat().forEach((field) => hash.delete(field))),
+            expire: vi.fn(async () => undefined),
+        };
+        expect((await new RedisDraftStore(() => redis).list('s')).map((one) => one.id)).toEqual(['new']);
+        expect([...hash.keys()]).toEqual(['new']);
     });
 
     it('uses the shared store, and this process while it is away', async () => {
