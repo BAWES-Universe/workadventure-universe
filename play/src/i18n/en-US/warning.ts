@@ -19,6 +19,7 @@ const warning: BaseTranslation = {
     offlineTitle: "You're offline",
     offlineDetails: "We'll reconnect as soon as you're back online",
     backIn: "Back in",
+    reload: "Reload",
     newVersion: {
         title: "Universe just got an update",
         countdown: "Refreshing in {seconds:number}s to load the latest version",

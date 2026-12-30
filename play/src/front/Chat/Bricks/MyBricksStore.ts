@@ -370,6 +370,19 @@ export const myBricksByChatId: Readable<Map<string, BrickCard>> = derived([brick
 });
 
 /**
+ * Names by chat address with the person's own Bricks laid over: what Orbit calls a Brick now wins over the name from the
+ * map, which a Brick standing there keeps until its room reads it again, so a rename shows the same everywhere.
+ */
+export function withMyBrickNames(names: Readable<Map<string, string>>): Readable<Map<string, string>> {
+    return derived([names, myBricksByChatId], ([$names, $byChatId]) => {
+        if ($byChatId.size === 0) return $names;
+        const all = new Map($names);
+        for (const [chatId, brick] of $byChatId) all.set(chatId, brick.name);
+        return all;
+    });
+}
+
+/**
  * What the chat knows about people it only meets in a direct chat (their name and picture, asked of Orbit), with the
  * person's own Bricks added: a Brick stands in no room, so nothing else says what it looks like or is called now.
  */

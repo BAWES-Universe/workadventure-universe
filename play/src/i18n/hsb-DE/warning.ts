@@ -35,6 +35,7 @@ const warning: DeepPartial<Translation["warning"]> = {
         updateBrowser: "Wobhladowak aktualizować",
         leave: "Wopušćić",
     },
+    reload: "aktualizować",
 };
 
 export default warning;

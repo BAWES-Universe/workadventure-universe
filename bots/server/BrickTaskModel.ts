@@ -6,14 +6,12 @@
 import type { AIService } from '../ai/AIService';
 import type { BrickTaskModel, DueRun, TaskOutcome } from './BrickRunner';
 import type { TaskApps, TaskAppsSession } from './BrickTaskApps';
-import type { Aside, TaskComputer } from './BrickTaskComputer';
-import { computerAskProblem, useComputer } from './BrickTaskComputer';
 import { cutWithNote } from './BrickAppAnswer';
 import { NO_TOOLS_REFUSAL } from '../ai/replyProblem';
 import { CheckReads } from './BrickCheckReads';
 import { refOf } from './BrickCheckRecords';
 import { decideCheck, INCOMPLETE, namedIn } from './BrickCheckDecision';
-import { FINISH_CHECK_TOOL, MESSAGE_MAX, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, USE_COMPUTER_TOOL, computerToolDefinition, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
+import { FINISH_CHECK_TOOL, MESSAGE_MAX, NO_FINISH_REASON, READ_PAGE_TOOL, TASK_MAX_STEPS, readFinish, taskPrompt, taskToolDefinitions, type TaskResult } from './BrickTaskRun';
 
 /** What the model of a Brick is told about the Brick itself. */
 export interface TaskBrick {
@@ -31,8 +29,6 @@ export interface TaskModelDeps {
     readPage(brickId: string, url: string): Promise<Record<string, unknown>>;
     /** The owner's Apps a run may use (BrickTaskApps); without it a run reads the web and nothing else. */
     apps?: Pick<TaskApps, 'open'>;
-    /** The owner's computer, for a run they said yes to (BrickTaskComputer). */
-    computer?: TaskComputer;
     now?: () => Date;
 }
 
@@ -41,7 +37,7 @@ const ASK_TURNED_DOWN = 'The AI this Brick thinks with turned this check down';
 export class ModelTaskRunner implements BrickTaskModel {
     constructor(private readonly deps: TaskModelDeps) {}
 
-    async run(run: DueRun, permit: (paidBy?: 'universe') => Promise<boolean>, aside?: Aside): Promise<TaskOutcome> {
+    async run(run: DueRun, permit: (paidBy?: 'universe') => Promise<boolean>): Promise<TaskOutcome> {
         let brick: TaskBrick | null;
         try {
             brick = await this.deps.brick(run.brickId);
@@ -62,9 +58,6 @@ export class ModelTaskRunner implements BrickTaskModel {
         let result: TaskResult | null = null;
         const reads = new CheckReads();
         let finish: Record<string, unknown> = {};
-        const computer = run.computer === 'allowed' ? this.deps.computer : undefined;
-        // One job per run (Orbit keeps one too): asked again, the model is told what it was told
-        let computerAnswer: string | null = null;
         let askedShorter = false;
         // `last`: no round comes after this one, so a finish is judged as it is and nothing more is asked of it
         const runTool = async (name: string, args: Record<string, unknown>, last = false): Promise<string> => {
@@ -95,13 +88,6 @@ export class ModelTaskRunner implements BrickTaskModel {
                 result = read.result;
                 return JSON.stringify({ ok: true });
             }
-            if (name === USE_COMPUTER_TOOL && computer) {
-                // A call with no title or brief started nothing: it is answered, not kept, so it can be made again
-                const incomplete = computerAnswer === null ? computerAskProblem(args) : null;
-                if (incomplete) return incomplete;
-                computerAnswer ??= await useComputer(computer, run, args, permit, this.deps.now ?? (() => new Date()), aside);
-                return reads.add(computerAnswer);
-            }
             if (apps?.has(name)) {
                 let source: string | undefined;
                 try {
@@ -116,11 +102,11 @@ export class ModelTaskRunner implements BrickTaskModel {
             if (run.checkpoint) reads.incomplete = true;
             return JSON.stringify({ error: 'That is not something a check can do.' });
         };
-        const tools = [...taskToolDefinitions(), ...(computer ? [computerToolDefinition] : []), ...(apps?.definitions ?? [])];
+        const tools = [...taskToolDefinitions(), ...(apps?.definitions ?? [])];
         const ended = await this.deps.ai.runBrickTask({
             botId: run.brickId,
             providerId: brick.providerId,
-            system: taskPrompt(run, { name: brick.name, instructions: brick.instructions }, (this.deps.now ?? (() => new Date()))(), { apps: !!apps, computer: !!computer }),
+            system: taskPrompt(run, { name: brick.name, instructions: brick.instructions }, (this.deps.now ?? (() => new Date()))(), { apps: !!apps }),
             user: 'Do this check now, then end it with finish_check.',
             tools,
             maxSteps: TASK_MAX_STEPS,

@@ -9,8 +9,21 @@ import { PERSIAN_URDU_LETTERS, inferLanguage } from '../utils/inferLanguage';
 
 /** The words of a voice note as they are kept in a chat's history, after anything typed with it. */
 const HEARD_MARK = /\[(?:Voice note|They forwarded a voice note)\b[\s\S]*$/i;
-/** Lines the bot server writes into what a person sent ("[sent a file: …]"), in its own English: never the person's language. */
-const SERVER_NOTE = /\[[^\]]*\]/g;
+/**
+ * A line without what the bot server writes into what a person sent ("[sent a file: …]"), in its own English: never the person's
+ * language. One pass: each "[" goes with the first "]" after it, and with none left the rest stays, so a line costs its length.
+ */
+export function withoutServerNotes(line: string): string {
+    let kept = '';
+    let from = 0;
+    for (;;) {
+        const open = line.indexOf('[', from);
+        const close = open < 0 ? -1 : line.indexOf(']', open + 1);
+        if (close < 0) return kept + line.slice(from);
+        kept += `${line.slice(from, open)} `;
+        from = close + 1;
+    }
+}
 /** How many of their typed lines are read: what they write now says more than what they wrote long ago. */
 const LINES_READ = 20;
 
@@ -25,7 +38,7 @@ export function typedLanguages(history: ReadonlyArray<{ sender: string; message:
     for (let i = history.length - 1; i >= 0 && read < LINES_READ; i--) {
         const line = history[i];
         if (line.sender !== 'person' || line.spoken) continue;
-        const typed = line.message.replace(HEARD_MARK, '').replace(SERVER_NOTE, ' ').trim();
+        const typed = withoutServerNotes(line.message.replace(HEARD_MARK, '')).trim();
         if (!typed) continue;
         read++;
         persianOrUrdu ||= PERSIAN_URDU_LETTERS.test(typed);

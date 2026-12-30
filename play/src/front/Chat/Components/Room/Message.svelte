@@ -358,7 +358,13 @@
             class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
-                    {!isMyMessage && !messageFromSystem && !$isDeleted && !isSteps && !isAnswers && !artifactCard && replyDepth === 0
+                    {!isMyMessage &&
+            !messageFromSystem &&
+            !$isDeleted &&
+            !isSteps &&
+            !isAnswers &&
+            !artifactCard &&
+            replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
                     {isMyMessage && !messageFromSystem && !$isDeleted && !artifactCard && replyDepth === 0 && !notSent

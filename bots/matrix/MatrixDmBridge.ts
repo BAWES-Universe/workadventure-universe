@@ -10,7 +10,6 @@ import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppSer
 import type { BotConfiguration } from '../server/AdminApiService';
 import type { KeyFailure } from '../ai/keyRefusal';
 import { STARTER_IDEAS, type DmAttachment, type DmPerson, type DmReply, type DmReplyHooks, type OfferedBrick } from '../server/DmReplyService';
-import { COMPUTER_TIME_CHOICE_KEY, COMPUTER_TIME_OUT_KEY, computerTimeChoiceOf, type ComputerTimeOut } from '../ai/ComputerTimeCard';
 import { MAX_OUTGOING_MEDIA_BYTES, type PendingMedia } from '../memory/ConversationMemory';
 import {
     availabilityOf,
@@ -771,6 +770,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     /** Rooms being cleared of a deleted Brick right now, so a chat closing and a purge never run on one room at once. */
     private roomPurges = new Map<string, Promise<void>>();
     private owedAnswers = new Map<string, OwedAnswersCard>();
+    /** Owed cards the shared store did not take: written again with each look, while they are still owed. */
+    private unwrittenOwed = new Set<string>();
     /** Whether the last read of the rooms owed a forget failed, so an outage is logged once. */
     private owedStoreDown = false;
     /** Messages a drain has taken but not started on yet, per bot: on shutdown they go back in line. */
@@ -859,7 +860,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!botId) return false;
         const config = await this.deps.getBotConfig(botId);
         if (!config) return false;
-        await this.ensureBotAccount(botId, config);
+        await this.ensureBotAccount(botId);
         return true;
     }
 
@@ -1447,7 +1448,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; computerTime?: ComputerTimeOut; check?: CheckMessage; again?: boolean }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; check?: CheckMessage; again?: boolean }
     ): Promise<ComputerSpoke> {
         // `room` is the conversation a computer job began in: what it made goes back there and nowhere else (never a chat made or picked for it)
         const room = await this.roomFor(botId, matrixUserId, extra?.room);
@@ -1488,19 +1489,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const sameThings = !!told && inChat?.content?.[CHECK_KEY]?.told === told;
             const earlier: EarlierWords | undefined =
                 extra?.again && (words !== hideSecretsInContent(content).body || (!!told && !sameThings)) ? { words, sameThings } : undefined;
-            // The month ran out on this job: the card with what they can do, under its own transaction id so a retry is the same card. A lost card never costs the message
-            if (extra?.computerTime) {
-                try {
-                    // It names the job: someone who joined while the message was on its way is not shown it, and the message stays
-                    await this.say(botId, async () =>
-                        this.roomStillTheirs(botId, room.roomId, matrixUserId)
-                            ? this.client.sendMessage(this.botUserId(botId), room.roomId, { msgtype: 'm.text', body: `Computer time is used up: “${extra.computerTime!.title}”.`, [COMPUTER_TIME_OUT_KEY]: extra.computerTime, [OWN_INITIATIVE_KEY]: true }, `${transactionId}:time`)
-                            : undefined
-                    );
-                } catch (error: any) {
-                    console.warn(`[MatrixDmBridge] Could not send the computer time card of bot ${botId}:`, error?.message ?? error);
-                }
-            }
             // The person may answer it, so it goes in the conversation: what is really in the chat, when an earlier try's words are there
             // A try handed out again whose message cannot be read: these words may never have been in the chat, so they are not kept as said
             if (!extra?.again || words !== null) this.keepPost(botId, matrixUserId, room.person, eventId, words ?? text, postedAt, forgets);
@@ -2094,22 +2082,55 @@ export class MatrixDmBridge implements MatrixEventHandler {
         for (const [room, bot] of [...this.unkeptRoomBots]) if (bot === botId) this.unkeptRoomBots.delete(room);
     }
 
-    private async ensureBotAccount(botId: string, config: BotConfiguration): Promise<void> {
+    /**
+     * The owner changed their Brick: its chat name and picture follow now, not at the next message. Chat apps show the name the
+     * account has (the list's search, "is typing", notifications), so a renamed Brick kept its old name there. Never throws.
+     */
+    async refreshProfile(botId: string, ownerId: string): Promise<void> {
+        try {
+            const config = await this.deps.getBotConfig(botId, true);
+            // Only the owner's own Brick, so a request about anyone else's writes nothing
+            if (!config || config.brick?.deleted || config.brick?.ownerId !== ownerId) return;
+            await this.ensureBotAccount(botId);
+        } catch (error: any) {
+            console.warn(`[MatrixDmBridge] Could not refresh the chat profile of bot ${botId}:`, error?.message ?? error);
+        }
+    }
+
+    /** The profile writes of a Brick in the order they were asked for, one at a time. */
+    private profileOrder = new Map<string, Promise<void>>();
+
+    private inProfileOrder(botId: string, write: () => Promise<void>): Promise<void> {
+        const next = (this.profileOrder.get(botId) ?? Promise.resolve()).catch(() => undefined).then(write);
+        this.profileOrder.set(botId, next);
+        const done = () => {
+            if (this.profileOrder.get(botId) === next) this.profileOrder.delete(botId);
+        };
+        void next.then(done, done);
+        return next;
+    }
+
+    private async ensureBotAccount(botId: string): Promise<void> {
         // A Brick being purged gets no profile written for it any more: the purge clears it and checks it stays clear
         if (this.purgedBots.has(botId)) return;
         const work = this.profileWriting(botId, async () => {
             await this.client.ensureRegistered(`${BOT_LOCALPART_PREFIX}${botId}`);
-            if (this.purgedBots.has(botId)) return;
-            // In the background: the picture never holds up an answer, and a failure is tried again next time.
-            if (this.avatars) void this.profileWriting(botId, () => (this.purgedBots.has(botId) ? Promise.resolve() : this.avatars!.update(this.botUserId(botId), config)));
-            const name = config.name;
-            if (name && this.botNames.get(botId) !== name) {
-                // Only a name that got through is remembered, so a failed one is tried again next time.
-                await this.client.setDisplayName(this.botUserId(botId), name).then(
-                    () => this.botNames.set(botId, name),
-                    (error) => console.warn(`[MatrixDmBridge] Could not set the display name of bot ${botId}:`, error?.message ?? error)
-                );
-            }
+            // One write at a time, with the Brick read at that moment: a message that read it before a rename cannot put the old name back.
+            await this.inProfileOrder(botId, async () => {
+                const latest = await this.deps.getBotConfig(botId).catch(() => null);
+                // No read, no write: an older copy could be from before a rename, and the next message tries again.
+                if (!latest || this.purgedBots.has(botId)) return;
+                // In the background: the picture never holds up an answer, and a failure is tried again next time.
+                if (this.avatars) void this.profileWriting(botId, () => (this.purgedBots.has(botId) ? Promise.resolve() : this.avatars!.update(this.botUserId(botId), latest)));
+                const name = latest.name;
+                if (name && this.botNames.get(botId) !== name) {
+                    // Only a name that got through is remembered, so a failed one is tried again next time.
+                    await this.client.setDisplayName(this.botUserId(botId), name).then(
+                        () => this.botNames.set(botId, name),
+                        (error) => console.warn(`[MatrixDmBridge] Could not set the display name of bot ${botId}:`, error?.message ?? error)
+                    );
+                }
+            });
         });
         await work;
     }
@@ -2566,7 +2587,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         let config: BotConfiguration | null;
         try {
             config = await this.deps.getBotConfig(botId);
-            if (config) await this.ensureBotAccount(botId, config);
+            if (config) await this.ensureBotAccount(botId);
         } catch (error: any) {
             // Synapse sends the invite only once, so decline it rather than leave the bot invited and silent; the
             // person can invite it again.
@@ -2885,11 +2906,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         // The purge began while the cards were closing: nothing more is answered or written for this Brick
         if (this.purgedBots.has(botId)) return;
-        // Chats started before bots had pictures get theirs with the next message; after that this costs nothing.
-        // Tracked like every profile write, and skipped once a purge has begun, so a message in flight cannot put the picture back after it is cleared
-        if (this.avatars && !this.purgedBots.has(botId)) {
-            void this.profileWriting(botId, () => (this.purgedBots.has(botId) ? Promise.resolve() : this.avatars!.update(this.botUserId(botId), config))).catch(() => undefined);
-        }
+        // Chats started before bots had pictures get theirs with the next message, and a rename or new look made elsewhere (on the
+        // web) reaches the chat the same way; after that this costs nothing. In the background, so it never holds up the answer.
+        // Tracked like every profile write, and skipped once a purge has begun, so a message in flight cannot put them back after they are cleared
+        void this.ensureBotAccount(botId).catch((error: any) =>
+            console.warn(`[MatrixDmBridge] Could not bring the chat profile of bot ${botId} up to date:`, error?.message ?? error)
+        );
         // A key typed into the chat (game #2044): never answered, never remembered (not even for a resting Brick), never given to the
         // model. The Brick says where keys go.
         const refuseKey = async () => {
@@ -3082,8 +3104,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(connectedApp ? { note: true, connectedApp } : {}),
                 // "Start a new job" tapped on a card for a job Orbit would not carry on (finding 6): an ordinary new start of that job, never a continuation
                 ...(!catchUp && newJobOfferOf(content[COMPUTER_NEW_JOB_KEY]) ? { newJobAsked: newJobOfferOf(content[COMPUTER_NEW_JOB_KEY])! } : {}),
-                // "Ask for more" or "Wait until" tapped on the used-up computer time card
-                ...(!catchUp && computerTimeChoiceOf(content[COMPUTER_TIME_CHOICE_KEY]) ? { computerTime: computerTimeChoiceOf(content[COMPUTER_TIME_CHOICE_KEY])! } : {}),
                 onInterimMessage: async (interim, fromReview) => {
                     // A line said while a review's notes are in the reply is the person's own file material: it goes only while the room is still theirs alone (right before it is sent)
                     if (fromReview && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId)) return;
@@ -3192,7 +3212,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 reply.bricks = undefined;
                 // The button to start a job afresh belongs to the answer that was held back: it goes with it
                 reply.newJob = undefined;
-                reply.computerTime = undefined;
                 // What was kept and confirmed for the held-back answer (its words in the history, the jobs its lines named) is not done: the one line that went is kept instead
                 reply.keep = reply.keepWarning ? (eventId?: string) => reply.keepWarning?.(SOMEONE_JOINED_REVIEW_LINE, eventId) : undefined;
             }
@@ -3335,16 +3354,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         },
                         (error) => console.warn(`[MatrixDmBridge] Could not send a "start a new job" card from bot ${botId}:`, error?.message ?? error)
                     );
-            }
-            // A job waits for the person's month: ask for more, or wait and be reminded (the game draws the card from this)
-            const computerTime = reply.text && alone() ? reply.computerTime : undefined;
-            if (computerTime) {
-                const content = { msgtype: 'm.text', body: `Computer time is used up: “${computerTime.title}”.`, [COMPUTER_TIME_OUT_KEY]: computerTime };
-                const txnId = randomUUID();
-                await out
-                    .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
-                    .catch((error) => console.warn(`[MatrixDmBridge] Could not send a computer time card from bot ${botId}:`, error?.message ?? error));
             }
             // The offer to connect an App (game #2001), after the answer like the one above. Asked once, right before it is sent.
             const appOffer = reply.text ? reply.bricks?.find((note) => note.kind === 'app') : undefined;
@@ -4272,12 +4281,23 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private async oweAnswersCard(owed: OwedAnswersCard): Promise<string> {
         const txnId = randomUUID();
         this.owedAnswers.set(txnId, owed);
-        await this.deps.rooms?.rememberOwedAnswerCard?.(txnId, JSON.stringify(owed)).catch((error) => console.warn(`[MatrixDmBridge] Could not write down the card bot ${owed.botId} owes:`, error?.message ?? error));
+        await this.writeOwedAnswersCard(txnId, owed);
         return txnId;
+    }
+
+    private async writeOwedAnswersCard(txnId: string, owed: OwedAnswersCard): Promise<void> {
+        try {
+            await this.deps.rooms?.rememberOwedAnswerCard?.(txnId, JSON.stringify(owed));
+            this.unwrittenOwed.delete(txnId);
+        } catch (error: any) {
+            this.unwrittenOwed.add(txnId);
+            console.warn(`[MatrixDmBridge] Could not write down the card bot ${owed.botId} owes:`, error?.message ?? error);
+        }
     }
 
     private async answersCardSettled(txnId: string): Promise<void> {
         this.owedAnswers.delete(txnId);
+        this.unwrittenOwed.delete(txnId);
         await this.deps.rooms?.clearOwedAnswerCard?.(txnId).catch((error) => console.warn('[MatrixDmBridge] Could not clear an owed card:', error?.message ?? error));
     }
 
@@ -4305,6 +4325,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** Cards whose reply never got them into the chat (the server stopped, or Matrix refused both tries) are sent on their own. */
     private async sendOwedAnswersCards(): Promise<void> {
+        for (const txnId of this.unwrittenOwed) {
+            const owed = this.owedAnswers.get(txnId);
+            if (owed) await this.writeOwedAnswersCard(txnId, owed);
+            // Settled while it was being written: the store is told again, so no other server sends it
+            if (!this.owedAnswers.has(txnId)) await this.answersCardSettled(txnId);
+        }
+        // As the chats were when the cards were read: one whose clearing began since gets none of them
+        const cleared = new Map(this.clearEpochs);
         for (const [txnId, { botId, roomId, matrixUserId, card, at }] of await this.owedAnswersCards()) {
             const age = Date.now() - at;
             if (age < OWED_ANSWERS_AFTER_MS) continue;
@@ -4328,7 +4356,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     if (this.saysNothing(botId)) continue;
                     // Someone may have joined while the room was read: asked again as the send starts. A card held back here is dropped by the next look
                     const sent = await this.say(botId, async () =>
-                        this.stillTheirs(roomId, botUserId, matrixUserId) ? this.client.sendMessage(botUserId, roomId, { ...answersNotice(card), [NOTICE_TXN_KEY]: txnId }, txnId) : undefined
+                        this.stillTheirs(roomId, botUserId, matrixUserId) && !this.roomPurges.has(roomId) && (this.clearEpochs.get(roomId) ?? 0) === (cleared.get(roomId) ?? 0) ? this.client.sendMessage(botUserId, roomId, { ...answersNotice(card), [NOTICE_TXN_KEY]: txnId }, txnId) : undefined
                     );
                     if (!sent) continue;
                 }
