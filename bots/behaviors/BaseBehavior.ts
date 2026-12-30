@@ -3,6 +3,7 @@
  */
 
 import { BotClient } from '../client/BotClient';
+import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
@@ -13,7 +14,7 @@ import { withNearbySteps } from './NearbySteps';
 import type { AdminApiService } from '../server/AdminApiService';
 import type { ToolCallsSettingStore } from '../server/ToolCallsSettingStore';
 import type { ConversationStorage } from '../memory/ConversationStorage';
-import type { ConversationMemory } from '../memory/ConversationMemory';
+import { ConversationMemory } from '../memory/ConversationMemory';
 import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
 import type { ResponseProcessor, ProcessedResponse } from '../ai/ResponseProcessor';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd } from '../ai/EmotionParser';
@@ -104,6 +105,8 @@ export interface QueuedMessage {
     classification?: string;
     /** Who heard the line when it came (#1993): what its answer's analysis finds is heard by them, however long it waited */
     heard?: ReadonlyArray<Heard | undefined>;
+    /** The person's turn the line arrived in (ConversationMemory.turnOf): its answer is made and remembered as theirs */
+    inTurn?: <T>(work: () => T) => T;
 }
 
 export interface BehaviorConfig {
@@ -122,6 +125,19 @@ const FACING_DIRECTION: Record<BotFacing, PositionMessage_Direction> = {
     right: PositionMessage_Direction.RIGHT,
     up: PositionMessage_Direction.UP,
 };
+
+/** The same stream, each step of it taken inside the turn. */
+async function* eachInTurn<T>(source: AsyncGenerator<T>, inTurn: <R>(work: () => R) => R): AsyncGenerator<T> {
+    try {
+        for (;;) {
+            const step = await inTurn(() => source.next());
+            if (step.done) return;
+            yield step.value;
+        }
+    } finally {
+        await inTurn(() => source.return(undefined));
+    }
+}
 
 /** How many bots' last "Show app use" value one server keeps. */
 const MAX_TOOL_CALLS_SETTINGS = 500;
@@ -219,6 +235,13 @@ export abstract class BaseBehavior {
         const identifier = this.userIdToUuid.get(userId) ?? null;
         return { signedIn: !!identifier && this.userIdToIsLogged.get(userId) === true, identifier };
     }
+
+    /** The languages a person in this bubble writes to the bot in: what their voice notes are expected in. */
+    typedLanguagesOf(playerId: number): string[] {
+        const botId = this.bot?.getBotId?.();
+        return typedLanguages((botId && this.conversationMemory?.getMemory?.(botId, playerId)?.conversationHistory) || []);
+    }
+
     /**
      * Who a player is, as Orbit counts people against the Universe AI allowance (#1669): their id as the game gave it and whether
      * they are a guest. Null while the id isn't known (there is nobody to count).
@@ -350,6 +373,47 @@ export abstract class BaseBehavior {
      */
     setConversationMemory(memory: ConversationMemory): void {
         this.conversationMemory = memory;
+    }
+
+    /** Runs work as this person's turn (ConversationMemory.turnOf). Undefined when there is no memory to hold it to. */
+    turnOf(playerId: number): (<T>(work: () => T) => T) | undefined {
+        const botId = this.bot?.getBotId?.();
+        return botId ? this.conversationMemory?.turnOf?.(botId, playerId) : undefined;
+    }
+
+    /**
+     * The same, for work that has to be taken in hand before its first wait (a greeting, a goodbye, an arrival): what it
+     * records once the connection has ended goes into the memory it began with. Runs it as it is where there is none.
+     */
+    protected heldTurn(playerId: number): <T>(work: () => T) => T {
+        return this.turnOf(playerId) ?? (<T>(work: () => T) => work());
+    }
+
+    /**
+     * Where what a reply says about a person is recorded: the memory its turn began with. The connection may have ended
+     * while the reply was made, and the behaviour's own is a new, empty one from then on.
+     */
+    protected memoryFor(botId: string, playerId: number): ConversationMemory | null {
+        return ConversationMemory.ofTurn(botId, playerId) ?? this.conversationMemory;
+    }
+
+    /**
+     * The connection ended (BotClient.leaveMemory): the numbers it alone held are let go, what waited its turn is dropped,
+     * and nothing more of this behaviour's goes into the shared memory.
+     */
+    leaveMemory(numbers: number[]): void {
+        for (const state of this.activeConversations?.values() ?? []) {
+            state.messageQueue = [];
+            state.pendingAnswers = [];
+        }
+        this.releaseNumbers(numbers);
+        this.setConversationMemory(new ConversationMemory());
+    }
+
+    /** These people are gone: what each said is kept as theirs, and nothing stays under their number. */
+    releaseNumbers(numbers: number[]): void {
+        const botId = this.bot?.getBotId();
+        if (botId) for (const playerId of numbers) this.conversationMemory?.release?.(botId, playerId);
     }
     
     /**
@@ -1669,13 +1733,16 @@ export abstract class BaseBehavior {
         playerId: number,
         abortSignal?: AbortSignal
     ): AsyncGenerator<AIStreamChunk> {
-        return withNearbySteps(stream, {
+        const steps = withNearbySteps(stream, {
             shouldShow: () => this.shouldShowToolCalls(botId),
             send: (responseId, text, isFinal, field) =>
                 this.bot?.sendStreamMessage(spaceName, responseId, '', isFinal, text, false, undefined, false, JSON.stringify(field)),
             newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
             aborted: () => abortSignal?.aborted === true,
         });
+        // Every step of the reply is the person's turn: whatever the AI keeps while making it is kept for them
+        const inTurn = this.conversationMemory?.turnOf?.(botId, playerId);
+        return inTurn ? eachInTurn(steps, inTurn) : steps;
     }
 
     /**
@@ -1816,6 +1883,11 @@ export abstract class BaseBehavior {
         homeRoomUrl?: string;
         /** Who is in that room right now, so the retry sees the same people. */
         peopleInRoom?: string[] | null;
+        /**
+         * A reply's cards stand aside while its answer checks run. Given for a direct message: it is asked for each replacement attempt's
+         * answer (an attempt may make cards of its own), and `restore` puts them back into what the checks gave. Without it the checks see the text as it is.
+         */
+        shieldReplacement?: (replacement: string) => { text: string; restore: (checked: string) => string };
     }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean }> {
         const {
             botId,
@@ -1998,21 +2070,22 @@ export abstract class BaseBehavior {
 
                 // Update emotions from regenerated response
                 if (regeneratedParsed.emotions && this.conversationMemory) {
-                    this.conversationMemory.updateEmotionsFromAI(botId, playerId, regeneratedParsed.emotions);
+                    this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, regeneratedParsed.emotions);
                 }
 
                 // Process the regenerated response
                 if (regeneratedParsed.cleanedResponse.trim() && this.responseProcessor) {
+                    const shielded = params.shieldReplacement?.(regeneratedParsed.cleanedResponse);
                     // Use the same responseTime and tokenUsage from the original response
                     const reprocessed = this.responseProcessor.processResponse(
                         botId,
                         playerId,
-                        regeneratedParsed.cleanedResponse,
+                        shielded ? shielded.text : regeneratedParsed.cleanedResponse,
                         chatInstructions,
                         responseTime, // Use original response time
                         tokenUsage    // Use original token usage
                     );
-                    processedMessage = reprocessed.cleaned;
+                    processedMessage = shielded ? shielded.restore(reprocessed.cleaned) : reprocessed.cleaned;
                     currentRepetitionScore = reprocessed.metrics.repetitionScore;
                     currentMessage = regeneratedParsed.cleanedResponse;
                     processed = reprocessed; // Update processed for next iteration check
@@ -2148,6 +2221,9 @@ export abstract class BaseBehavior {
             convState.pendingUpdateMessage = undefined;
         }
 
+        // The connection that heard this line has ended: no reply could reach them
+        if (ConversationMemory.turnIsOver()) return 'cancelled';
+
         this.startGeneration(senderId, spaceName, originalMessage);
         const started = this.activeConversations.get(senderId);
         if (started) started.heardAt = heardAt;
@@ -2218,6 +2294,8 @@ export abstract class BaseBehavior {
         // leave the message queued instead of dropping it.
         if (state.isGenerating) return;
 
+        // A line whose number was let go while it waited is answered to nobody: the number may be somebody else's now
+        state.messageQueue = state.messageQueue.filter((waiting) => !waiting.inTurn?.(() => ConversationMemory.turnIsOver()));
         const first = state.messageQueue.shift();
         if (!first) return;
         // One answer for the words that waited together (#1159). A message with a file is answered on its own, as before.
@@ -2239,19 +2317,24 @@ export abstract class BaseBehavior {
 
         const botId = this.bot?.getBotId() || '';
         this.bot?.startTyping(state.spaceName);
-        void this.safeGenerateResponse(
-            state.spaceName,
-            senderId,
-            queued.originalMessage,
-            queued.message,
-            botId,
-            (signal, images) => this.generateAIResponseStream(state.spaceName, senderId, queued.message, botId, signal, images),
-            queued.url,
-            queued.mediaType,
-            queued.mimeType,
-            queued.galleryUrls,
-            queued.timestamp,
-            queued.heard ?? [undefined]
+        const inTurn = queued.inTurn ?? (<T>(work: () => T) => work());
+        void ConversationMemory.outsideTurns(() =>
+            inTurn(() =>
+                this.safeGenerateResponse(
+                    state.spaceName,
+                    senderId,
+                    queued.originalMessage,
+                    queued.message,
+                    botId,
+                    (signal, images) => this.generateAIResponseStream(state.spaceName, senderId, queued.message, botId, signal, images),
+                    queued.url,
+                    queued.mediaType,
+                    queued.mimeType,
+                    queued.galleryUrls,
+                    queued.timestamp,
+                    queued.heard ?? [undefined]
+                )
+            )
         );
     }
 
@@ -2290,9 +2373,13 @@ export abstract class BaseBehavior {
         try {
             result = await this.classifyInterruption(currentTask, originalMessage, senderId);
         } catch {
+            if (ConversationMemory.turnIsOver()) return 'cancelled';
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
             return 'queued';
         }
+
+        // The connection that heard this line may have ended while it was weighed: nothing of it waits or is answered
+        if (ConversationMemory.turnIsOver()) return 'cancelled';
 
         // Guard against the generation advancing during the classifyInterruption await
         const currentState = this.activeConversations.get(senderId);
@@ -2396,7 +2483,7 @@ export abstract class BaseBehavior {
             return;
         }
 
-        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard });
+        state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, inTurn: this.turnOf(senderId) });
     }
 
     /**
@@ -2564,8 +2651,10 @@ export abstract class BaseBehavior {
         const keep = () => {
             const admin = this.adminApiService;
             if (!where.call || !admin || files.length === 0) return;
-            // The line as it is in the history now: the ids go into its notes as Orbit gives them
-            const entry = this.conversationMemory?.lastPersonLine?.(where.botId, where.playerId);
+            // The line as it is in the history now, in the memory it was written to (the connection may have ended since):
+            // the ids go into its notes as Orbit gives them
+            const memory = ConversationMemory.ofTurn(where.botId, where.playerId) ?? this.conversationMemory;
+            const nameNote = memory?.fileNoteNamer?.(where.botId, where.playerId);
             const maxTextChars = this.aiService?.botLimitsFor(where.botId).fileTextChars ?? 0;
             const readChars = this.aiService?.readCharsFor(where.botId) ?? 0;
             const jobs: FileJob[] = files.map((file) => {
@@ -2583,11 +2672,7 @@ export abstract class BaseBehavior {
                     maxTextChars,
                     ...(where.others?.length ? { others: where.others } : {}),
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
-                    onRef: (ref) => {
-                        if (entry?.message.includes(file.note)) {
-                            entry.message = entry.message.replace(file.note, () => fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds }));
-                        }
-                    },
+                    onRef: (ref) => nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds })),
                 };
             });
             void chatFileKeeper.keepAll(admin, jobs);
@@ -2693,7 +2778,7 @@ export abstract class BaseBehavior {
                 fileMime = (await FileParser.sniffContentType(fileUrl)) || mimeType || 'application/octet-stream';
             }
             // A reply someone is waiting for: it goes before the files being kept for later, and each bot holds only so many reads at once
-            return FileParser.parseFile(fileUrl, fileMime, readChars, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive' });
+            return FileParser.parseFile(fileUrl, fileMime, readChars, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive', botId: botId ?? this.bot?.getBotId() });
         }));
 
         // Sanitize extracted text to neutralize embedded boundary markers

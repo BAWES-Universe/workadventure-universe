@@ -806,8 +806,11 @@ export class AuthenticateController extends BaseHttpController {
             // Nothing remembered from a renewal may outlive the sign-out, not even one still running. Forgotten again
             // once the provider has revoked the tokens: a renewal that got in while it was revoking must not be kept.
             renewedTokenMemo.forgetPlayer(authTokenData.identifier);
+            // A guest's token holds no sign-in with the provider: there is nothing to revoke, and they go back to the
+            // room they came from.
             if (authTokenData.accessToken == undefined) {
-                throw Error("Cannot log out, no access token found.");
+                res.redirect(query.playUri);
+                return;
             }
             try {
                 // TODO: change that to use end session endpoint

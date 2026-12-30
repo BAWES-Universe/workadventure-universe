@@ -18,6 +18,7 @@
     import { createSendRows, type SendRow } from "../../Artifacts/sendToRows";
     import SendTargetRow from "../../Artifacts/SendTargetRow.svelte";
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
+    import { unwrapLinks } from "../LinkPreview/ChatLinks";
     import { canForwardInto, forwardEach, wordsTooLong, type ForwardingTarget } from "./forward";
     import type { ForwardRequest } from "./forwardStore";
     import { IconLoader } from "@wa-icons";
@@ -195,7 +196,7 @@
 
     function previewOf(words: TranslationFunctions): string {
         if (material.document) return material.document.title;
-        const text = material.words.trim();
+        const text = unwrapLinks(material.words).trim();
         if (text !== "") return text;
         const count = material.files.length;
         switch (material.kind) {
