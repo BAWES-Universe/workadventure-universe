@@ -2,6 +2,7 @@ import * as Sentry from "@sentry/node";
 import { cleanSentryRequest } from "../../libs/shared-utils/src/SentryRequest";
 import { withProviderFrames, withoutProviderWords } from "../utils/sanitizedError";
 import { withoutConsoleBreadcrumbs } from "../utils/sentryBreadcrumbs";
+import { isDeviceTurnRequest, withoutDeviceTurnRequest } from "../utils/sentryDeviceTurns";
 import { logWithoutCredentials, reportWithoutCredentials } from "./sentryLogs";
 
 const SENTRY_DSN = process.env.SENTRY_DSN_BOT;
@@ -39,15 +40,16 @@ if (SENTRY_DSN) {
             // and emails go out of whatever else is written too.
             // The AI spans are part of their transaction until after beforeSendTransaction, so it cleans them too
             // A provider's error words can quote what was asked, so only its status is sent
-            beforeSend: (event) => withoutProviderWords(cleanSentryRequest(reportWithoutCredentials(event))),
-            beforeSendTransaction: (event) => withoutProviderWords(cleanSentryRequest(reportWithoutCredentials(event))),
+            beforeSend: (event) => withoutProviderWords(cleanSentryRequest(reportWithoutCredentials(withoutDeviceTurnRequest(event)))),
+            beforeSendTransaction: (event) => withoutProviderWords(cleanSentryRequest(reportWithoutCredentials(withoutDeviceTurnRequest(event)))),
             beforeSendLog: (log) => {
                 const clean = logWithoutCredentials(log);
                 return clean && withProviderFrames(log, withoutProviderWords(cleanSentryRequest(clean)));
             },
             integrations: [
                 Sentry.consoleLoggingIntegration({ levels: ["warn", "error"] }),
-                Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" }),
+                // A spoken turn's sound and ticket stay out (see sentryDeviceTurns)
+                Sentry.httpIntegration({ maxIncomingRequestBodySize: "none", ignoreIncomingRequests: isDeviceTurnRequest, ignoreIncomingRequestBody: isDeviceTurnRequest }),
             ],
         };
 

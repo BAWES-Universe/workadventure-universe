@@ -5,6 +5,8 @@ export type Heard = Record<string, unknown> & { t: string };
 
 export class TestDevice {
     readonly heard: Heard[] = [];
+    /** Every binary frame heard, and how large each was. */
+    readonly sound: Buffer[] = [];
     closeCode?: number;
     private read = 0;
     private readonly ws: WebSocket;
@@ -18,7 +20,11 @@ export class TestDevice {
             this.ws.on("error", reject);
         });
         this.ws.on("error", () => undefined);
-        this.ws.on("message", (data) => {
+        this.ws.on("message", (data, isBinary) => {
+            if (isBinary) {
+                this.sound.push(data as Buffer);
+                return this.wake();
+            }
             this.heard.push(JSON.parse(data.toString()) as Heard);
             this.wake();
         });
