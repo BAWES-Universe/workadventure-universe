@@ -48,7 +48,16 @@ export function visitorInbox(botId: string | undefined, messages: readonly Messa
         if (!botId || !places.size) return;
         let active = true;
         let awaitingDelivery = true;
+        // A refresh and a tap share one slot. Only the request holding it may start the next read.
         let busy = false;
+        function begin() {
+            if (busy) return false;
+            busy = true;
+            return true;
+        }
+        function finish() {
+            busy = false;
+        }
         let timer: ReturnType<typeof setTimeout> | undefined;
         let current = new Map<string, VisitorReceipt>();
 
@@ -74,8 +83,7 @@ export function visitorInbox(botId: string | undefined, messages: readonly Messa
             awaitingDelivery = false;
         };
         async function read() {
-            if (!active || busy || document.hidden || !botId) return;
-            busy = true;
+            if (!active || document.hidden || !botId || !begin()) return;
             try {
                 const result = (await botApiService.visitorThanks(botId)) as { offers?: unknown };
                 if (!active) return;
@@ -88,8 +96,7 @@ export function visitorInbox(botId: string | undefined, messages: readonly Messa
                         const line: VisitorReceipt = {
                             ...candidate,
                             tap: async (action) => {
-                                if (!active || current.get(id) !== line || busy || !botId) return false;
-                                busy = true;
+                                if (!active || current.get(id) !== line || !botId || !begin()) return false;
                                 const { brick, owner, person } = candidate;
                                 try {
                                     const response = (await botApiService.visitorThanks(botId, {
@@ -101,7 +108,7 @@ export function visitorInbox(botId: string | undefined, messages: readonly Messa
                                 } catch {
                                     return false;
                                 } finally {
-                                    busy = false;
+                                    finish();
                                     void read();
                                 }
                             },
@@ -113,7 +120,7 @@ export function visitorInbox(botId: string | undefined, messages: readonly Messa
                 // An older Orbit has no route. Drop stale answers, including all names.
                 if (active) draw(new Map());
             } finally {
-                busy = false;
+                finish();
                 schedule();
             }
         }

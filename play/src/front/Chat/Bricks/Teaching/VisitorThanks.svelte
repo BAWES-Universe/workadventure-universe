@@ -6,14 +6,20 @@
     export let language: string;
     export let deleted: Readable<boolean>;
 
-    let busy = false;
+    let pending: VisitorReceipt | undefined;
+    $: busy = pending === offer;
     let failed = false;
     $: ar = language.startsWith("ar");
     async function answer(action: "thank" | "dismiss" | "undo") {
-        if (busy || $deleted) return;
-        busy = true;
-        failed = !(await offer.tap(action));
-        busy = false;
+        if (pending === offer || $deleted) return;
+        const target = offer;
+        pending = target;
+        try {
+            const ok = await target.tap(action);
+            if (target === offer) failed = !ok;
+        } finally {
+            if (pending === target) pending = undefined;
+        }
     }
 </script>
 

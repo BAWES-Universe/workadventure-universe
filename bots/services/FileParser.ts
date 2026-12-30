@@ -28,7 +28,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
-import { isZipType, zipReadingOn, zipSizeLimits } from './filereading/limits';
+import { isZipType, zipReadingOn, zipSizesForRead } from './filereading/limits';
+import type { ZipSizeLimits } from './filereading/types';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
 
@@ -71,6 +72,8 @@ export interface ParseOptions {
     priority?: Priority;
     /** Ends the read (a Forget): its process is stopped and nothing is kept. */
     signal?: AbortSignal;
+    /** The bot the read is for: Orbit is asked by it for the ZIP sizes before a ZIP is opened. */
+    botId?: string;
 }
 
 /** Files whose bytes were already read and checked, by their link: inside `FileParser.withLoadedFiles`, the only ones that can be read. */
@@ -170,7 +173,10 @@ export class FileParser {
                     outcome: 'unsupported',
                 };
             }
-            return FileParser.readWithPool('archive', url, base, maxChars, options);
+            const zip = await zipSizesForRead(options.botId);
+            // Not opened under sizes that may not be Orbit's; only the model is told
+            if (!zip) return { ...base, type: 'document', summary: 'ZIP file not read: it could not be read just now', outcome: 'cancelled' };
+            return FileParser.readWithPool('archive', url, base, maxChars, options, zip);
         }
 
         // Web pages (HTML) — extract with Readability + Turndown
@@ -208,7 +214,9 @@ export class FileParser {
         url: string,
         base: { url: string; mimeType: string },
         maxChars: number,
-        options: ParseOptions
+        options: ParseOptions,
+        /** The ZIP sizes this read was let in under: what Orbit says while the file downloads is for the next one. */
+        zip?: ZipSizeLimits
     ): Promise<ParsedFile> {
         const pool = ParserPool.shared();
         let ticket: Ticket | null = null;
@@ -220,7 +228,7 @@ export class FileParser {
             const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived));
             ticket.setBytes(buffer.byteLength);
             const output = await ticket.run(
-                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), ...(kind === 'archive' ? { zip: zipSizeLimits() } : {}) },
+                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), ...(zip ? { zip } : {}) },
                 new Uint8Array(buffer),
                 options.signal
             );

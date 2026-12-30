@@ -60,6 +60,31 @@ describe("A visitor's private thank you", () => {
             ["scout", { id: "help", action: "thank", preview: { brick: "Scout", owner: "Noor", person: "Rami" } }],
         ]);
     });
+    it("keeps a late refusal from changing the replacement card", async () => {
+        open();
+        await settle();
+        let finish!: (accepted: boolean) => void;
+        const first = {
+            ...cards.get("current")!,
+            tap: () =>
+                new Promise<boolean>((resolve) => {
+                    finish = resolve;
+                }),
+        };
+        ui = new VisitorThanks({
+            target: document.body,
+            props: { offer: first, language: "en-US", deleted: readable(false) },
+        });
+        document.querySelector("button")!.click();
+        await tick();
+        expect(document.querySelector("button")!.disabled).toBe(true);
+        ui.$set({ offer: cards.get("current")! });
+        await tick();
+        expect(document.querySelector("button")!.disabled).toBe(false);
+        finish(false);
+        await settle();
+        expect(document.querySelector('[role="alert"]')).toBeNull();
+    });
     it("drops cards after account change and rejects stale taps", async () => {
         open();
         await settle();
