@@ -256,13 +256,17 @@ describe("what a call carries besides its sound", () => {
     it("lets nothing of a call that was hung up write for, or end, the next one", async () => {
         const t = setup();
         let answer!: (sent: boolean) => void;
-        t.sendSpoken.mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)));
+        t.sendSpoken.mockReturnValueOnce(
+            new Promise<boolean>((resolve) => {
+                answer = resolve;
+            })
+        );
         t.draft("t1", "final", "first");
         t.draft("t2", "final", "second");
         await vi.advanceTimersByTimeAsync(0);
         t.stop();
-        t.store.send({ type: "end", by: "me" });
-        t.store.send({ type: "clear" });
+        t.store.send({ type: "end", by: "you" });
+        t.store.clear();
         t.store.start("b1", "Brick");
         answer(false);
         await vi.advanceTimersByTimeAsync(0);
