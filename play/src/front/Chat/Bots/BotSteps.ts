@@ -1,3 +1,4 @@
+import { readResearch, type Research } from "./AppActivity";
 import { botIdFromChatId } from "./BotChatStatus";
 
 /**
@@ -14,6 +15,7 @@ export interface BotStepLine {
 }
 
 export interface BotStep {
+    research?: Research;
     /** While it runs, e.g. "Reading workadventu.re". */
     doing: string;
     /** Once it ran, e.g. "Read a page". */
@@ -37,6 +39,7 @@ export type BotStepKind = "read" | "search" | "write";
 const STEP_KINDS = ["read", "search", "write"];
 
 export interface BotSteps {
+    sender?: string;
     /** working: steps run. done: the answer came. stopped: the reply failed part-way. */
     state: "working" | "done" | "stopped";
     /** What runs now while working, the summary once done. */
@@ -61,10 +64,14 @@ export function readBotSteps(
     content: Record<string, unknown> | undefined
 ): BotSteps | undefined {
     if (!content || !botIdFromChatId(sender) || content.msgtype !== "m.notice") return undefined;
-    return parseBotSteps(content["universe.steps"]);
+    const original =
+        content["universe.forwarded"] === undefined &&
+        content["universe.answered_nearby"] === undefined &&
+        content["universe.guest_chat"] === undefined;
+    return parseBotSteps(content["universe.steps"], original ? sender ?? undefined : undefined);
 }
 
-export function parseBotSteps(value: unknown): BotSteps | undefined {
+export function parseBotSteps(value: unknown, sender?: string): BotSteps | undefined {
     if (!value || typeof value !== "object") return undefined;
     const field = value as Record<string, unknown>;
     if (field.v !== 1 || !STATES.includes(field.state as string) || !Array.isArray(field.steps)) return undefined;
@@ -77,7 +84,9 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
         const doing = text(step.doing);
         const done = text(step.done);
         if (!doing || !done || !STEP_STATES.includes(step.state as string)) continue;
+        const research = sender && readResearch(step.research);
         steps.push({
+            ...(research ? { research } : {}),
             doing,
             done,
             detail: text(step.detail) || undefined,
@@ -90,6 +99,7 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
         });
     }
     return {
+        ...(sender && steps.some((step) => step.research) ? { sender } : {}),
         state: field.state as BotSteps["state"],
         line,
         startedAt: typeof field.startedAt === "number" && Number.isFinite(field.startedAt) ? field.startedAt : 0,

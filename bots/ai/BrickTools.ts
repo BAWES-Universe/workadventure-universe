@@ -101,7 +101,17 @@ export interface ReportUnconfirmedNote {
     kind: 'report_unconfirmed';
 }
 
-export type BrickNote = MadeBrickNote | BrickOfferNote | AppOfferNote | ReportSentNote | ReportUnconfirmedNote | AnswersNote;
+export type BrickNote =
+    | MadeBrickNote
+    | BrickOfferNote
+    | AppOfferNote
+    | ReportSentNote
+    | ReportUnconfirmedNote
+    | AnswersNote
+    | { kind: 'usage'; at: number }
+    | { kind: 'search'; at: number }
+    | { kind: 'asked'; at: number; category: 'apps' | 'computer' }
+    | { kind: 'jobs'; at: number };
 
 const NAME_MAX = 40;
 const LINE_MAX = 120;

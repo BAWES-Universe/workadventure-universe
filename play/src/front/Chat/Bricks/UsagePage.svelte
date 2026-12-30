@@ -11,7 +11,6 @@
     import { shortDay } from "./Brick";
     import {
         availableText,
-        fullAgainWhen,
         PRICE_NOT_KNOWN,
         REFUND_PENDING_NOTE,
         exactDollars,
@@ -19,12 +18,11 @@
         storageSize,
         type ActivityItem,
         type BotSpend,
-        type ChatUsage,
         type CreditCategory,
         type ExtraCredit,
-        type Replies,
         type ReceiptLine,
     } from "./Usage";
+    import { chatRow, computerRow } from "./UsageRows";
     import UsageMoney from "./UsageMoney.svelte";
     import { askMyUsageForMore, loadMyUsage, myUsageFailed, myUsageSettled, myUsageStore } from "./UsageStore";
     import { IconChevronDown } from "@wa-icons";
@@ -58,74 +56,9 @@
     // Each task's button, by its id: what a link to a receipt puts the keyboard on
     let activityButtons: Record<string, HTMLButtonElement | undefined> = {};
 
-    // The legacy bar: words only, for an Orbit that does not send replies yet
-    $: chatTitle = chat
-        ? chat.words === "out"
-            ? text.out()
-            : chat.words === "low"
-            ? text.low()
-            : chat.words === "half"
-            ? text.half()
-            : text.plenty()
-        : "";
-    $: chatHint = chat?.fullAgainAt ? text.fullAgain({ when: fullAgainWhen(chat.fullAgainAt, $locale) }) : undefined;
-    $: computerTitle = computer
-        ? computer.words === "out"
-            ? text.computerOut()
-            : computer.words === "low"
-            ? text.computerLow()
-            : computer.words === "half"
-            ? text.computerHalf()
-            : text.computerPlenty()
-        : "";
-
-    // The real counts
-    $: extraDay = chat?.extra?.until ? shortDay(chat.extra.until, $locale) : "";
-    $: noLimit = chat?.extra?.noLimit === true;
-    $: repliesTitle = !replies
-        ? ""
-        : noLimit
-        ? extraDay
-            ? text.noPersonalLimit({ day: extraDay })
-            : text.noPersonalLimitNoDay()
-        : !replies.running
-        ? text.repliesIdle({ count: replies.total })
-        : replies.available === 0
-        ? text.repliesNone()
-        : replies.total === 1
-        ? text.repliesOfOne({ available: replies.available })
-        : text.repliesOf({ available: replies.available, total: replies.total });
-    // Everything it says comes in as a parameter, so a change of language says it again
-    $: repliesHint = !replies || noLimit ? undefined : repliesHintOf(replies, chat, text, extraDay, $locale);
-    $: repliesLeft = !replies ? 0 : noLimit ? 1 : replies.total > 0 ? replies.available / replies.total : 0;
-
-    function repliesHintOf(
-        replies: Replies,
-        chat: ChatUsage | undefined,
-        text: typeof $LL.chat.brick.usage,
-        extraDay: string,
-        locale: string | undefined
-    ): string | undefined {
-        if (!chat) return undefined;
-        const parts: string[] = [];
-        if (!replies.running) {
-            parts.push(
-                replies.windowHours ? text.windowStartsHours({ hours: replies.windowHours }) : text.windowStarts()
-            );
-        } else if (chat.fullAgainAt) {
-            parts.push(text.repliesResets({ when: fullAgainWhen(chat.fullAgainAt, locale) }));
-        }
-        if (replies.inProgress > 0) parts.push(text.repliesInProgress({ count: replies.inProgress }));
-        const extra = chat.extra;
-        if (extra?.multiplier && extraDay) {
-            parts.push(
-                extra.multiplier === 2
-                    ? text.extraTwice({ day: extraDay })
-                    : text.extraTimes({ times: extra.multiplier, day: extraDay })
-            );
-        }
-        return parts.length > 0 ? parts.join(" · ") : undefined;
-    }
+    $: ai = chat ? chatRow(chat, text, $locale) : undefined;
+    $: repliesLeft = ai?.left ?? 0;
+    $: legacyComputer = computer && !computer.money ? computerRow(computer, text, $locale) : undefined;
 
     // These take what they say it with (the words and the language) as arguments, so a row says itself again when either changes
     type Words = typeof $LL.chat.brick.usage;
@@ -310,7 +243,7 @@
                     <PageButton tall testId="usageTryAgain" on:click={load}>{text.tryAgain()}</PageButton>
                 </div>
             {/if}
-        {:else if chat}
+        {:else if chat && ai}
             <div class="sec">{text.universeAi()}</div>
             {#if chat.unavailable}
                 <PageRow title={text.unavailable()} hint={text.unavailableHint()} />
@@ -318,13 +251,13 @@
                 <div class="meter" class:low={repliesLeft < 0.2} aria-hidden="true">
                     <span data-testid="usageChatBar" style="width:{Math.round(repliesLeft * 100)}%" />
                 </div>
-                <PageRow title={repliesTitle} hint={repliesHint} />
+                <PageRow title={ai.title} hint={ai.hint} />
                 <PageNote>{text.aiNoteReplies()}</PageNote>
             {:else}
                 <div class="meter" class:low={chat.words === "low" || chat.words === "out"} aria-hidden="true">
                     <span data-testid="usageChatBar" style="width:{Math.round(chat.left * 100)}%" />
                 </div>
-                <PageRow title={chatTitle} hint={chatHint} />
+                <PageRow title={ai.title} hint={ai.hint} />
                 {#if usage.extraUntil}
                     <PageRow title={text.extra({ day: shortDay(usage.extraUntil, $locale) })} hint={text.extraFrom()} />
                 {/if}
@@ -357,7 +290,7 @@
                         busy={asking !== undefined}
                         onAsk={() => onAsk("computer")}
                     />
-                {:else}
+                {:else if legacyComputer}
                     <div
                         class="meter"
                         class:low={computer.words === "low" || computer.words === "out"}
@@ -365,10 +298,7 @@
                     >
                         <span data-testid="usageComputerBar" style="width:{Math.round(computer.left * 100)}%" />
                     </div>
-                    <PageRow
-                        title={computerTitle}
-                        hint={text.startsAgain({ day: shortDay(computer.startsAgainAt, $locale) })}
-                    />
+                    <PageRow title={legacyComputer.title} hint={legacyComputer.hint} />
                     {#if computer.asked}
                         <PageRow title={text.asked()} hint={text.askedLine()} />
                     {:else if computer.canAskForMore}

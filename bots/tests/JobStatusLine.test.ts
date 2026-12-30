@@ -63,8 +63,8 @@ describe('every state and variant of the job status line', () => {
         }
     });
 
-    it('only a job that was MADE waiting with the allowance reason carries the Usage link to ask for more; the others make no promise about the allowance', () => {
-        expect(jobLine({ state: 'queued', title: TITLE, queuedFor: 'allowance' })).toContain('[Usage](#usage)');
+    it('only a job waiting for computer time says so, without claiming a request was sent', () => {
+        expect(jobLine({ state: 'queued', title: TITLE, queuedFor: 'allowance' })).toMatch(/this month's computer time is used up\.$/);
         expect(jobLine({ state: 'queued', title: TITLE, queuedFor: 'turn' })).not.toContain('Usage');
         expect(jobLine({ state: 'queued', title: TITLE, queuedFor: 'pool' })).not.toContain('Usage');
     });

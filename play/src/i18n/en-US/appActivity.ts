@@ -1,0 +1,18 @@
+export const appActivity = {
+    sources: "Source search",
+    web: "Web search",
+    pages: "Page reader",
+    search: "Research",
+    credit: "Universe credit",
+    own: "Your own account",
+    fallback: "The first App failed, so Brick tried another.",
+    failed: "Failed",
+    uncertain: "Unconfirmed",
+    equivalent: (value: string) => `This task used the equivalent of ${value} of this month’s Apps credit.`,
+    private: "Your own account doesn’t use Universe credit.",
+    checking: "Checking Usage…",
+    unknown: "Monthly share unavailable.",
+    open: "Open Usage",
+    useOwn: "Use my own account",
+    retry: "Try again",
+};

@@ -81,8 +81,8 @@ export const CONTROL_WORDS = {
     } as ControlLine,
     /** FINAL: resumed while the month is still used up: it stays paused. */
     stillPausedAllowance: {
-        titled: (title) => `${title} is still paused: this month's computer time is used up. Tap Ask for more in [Usage](#usage), and it carries on by itself once more is added.`,
-        plain: "Your job is still paused: this month's computer time is used up. Tap Ask for more in [Usage](#usage), and it carries on by itself once more is added.",
+        titled: (title) => `${title} is still paused: this month's computer time is used up.`,
+        plain: "Your job is still paused: this month's computer time is used up.",
     } as ControlLine,
     /** FINAL: resumed while the person's own spending limit still holds it. */
     stillPausedRule: {

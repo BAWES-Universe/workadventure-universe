@@ -18,6 +18,8 @@
  * refuses them too. In the person's words these are "Instant Apps" or "Apps", never tools or connectors.
  */
 import { createHash, randomUUID } from 'crypto';
+import { instantCreditUsedUp, observeResearch, OFFER_OWN_SEARCH_TOOL, OWN_SEARCH_NOTE } from './UsageTools';
+import { researchKind } from './Research';
 import type { AdminApiService, InstantListing, InstantToolInfo, InstantWho, TaskReceiptOpened, TaskReceiptState } from '../server/AdminApiService';
 
 /** The name each Instant tool has for the model: "EXA_SEARCH" is `instant_app_exa_search`. */
@@ -43,8 +45,8 @@ type ToolDefinition = { type: 'function'; function: { name: string; description:
 /** A tool's own description, with the one rule that matters at the call: it runs for the owner and is paid from their credit, once for each thing asked (a job that needs several runs, like two emails, gets one for each). */
 const DESCRIPTION_TAIL = ' This is one of your Instant Apps: it runs for your owner and is paid from their Instant Apps credit, so call it only when it really helps, never to test it, and once for each thing asked: never again for the same thing, while a request that needs several runs (two emails, three events) gets one run for each.';
 
-/** A research App's tail: a thin answer may be searched again with other words or another research App (Orbit stops a question at its limit). */
-const RESEARCH_DESCRIPTION_TAIL = ' This is one of your Instant Apps: it runs for your owner and is paid from their Instant Apps credit, so call it when it helps, never to test it, and never twice with the same words.';
+/** Search choices are enforced per question by the dispatcher as well as explained to the model. */
+const RESEARCH_DESCRIPTION_TAIL = ' This is one of your Instant Apps: it runs for your owner and is paid from their Instant Apps credit, so call it when it helps, never to test it. Use a second research App only after a confirmed failure, never twice with the same words.';
 
 /** Only an App Orbit says is a research one may be searched again; any other kind, or none, keeps "once for each thing asked". */
 const tailFor = (tool: InstantToolInfo): string => (tool.kind === 'research' ? RESEARCH_DESCRIPTION_TAIL : DESCRIPTION_TAIL);
@@ -88,23 +90,16 @@ export function researchAppsOf(listing: InstantListing | null): Array<{ app: str
     return apps;
 }
 
-/** What the Brick is told about its research Apps: which, what each is good at, how to use them, and the one-line nudge for an App new to its owner. */
+/** What the Brick is told about its research Apps: which, what each is good at, how to use them, and when it makes sense to suggest a personal account. */
 function researchNote(listing: InstantListing | null): string[] {
     const apps = researchAppsOf(listing);
     if (apps.length === 0) return [];
-    const fresh = apps.filter((one) => one.firstUse);
-    const yourOwn = fresh.length === 1 ? `${fresh[0].app} account` : 'account of that App';
     return [
         `Research Apps: ${apps.map((one) => withStrength(one.app, one.strength)).join(', ')}. They are on for your owner with nothing to set up or connect: when a question needs facts from the web (news, prices, places, opening hours, people, companies, studies), search right away with the App whose strength fits best, then answer from what you found. Do not ask first, and never offer to connect or switch on anything for these.`,
         'If your owner has their own search App on for you (another research or web search App among your tools), use it first; these are for when they do not.',
-        'Try them in the order given unless another one fits the question better. Research Apps are the one exception to once for each thing asked: when the answer is thin or off the point, you may try another research App or other words once or twice, never twice with the same words; stop when you have enough, and if one says you have done as many look-ups as one question may have, answer from what you have.',
-        'In your reply, say which App you searched with, by its name, and give the sources as links.',
-        ...(fresh.length > 0
-            ? [
-                  `The first time in this chat that you use ${fresh.map((one) => one.app).join(' or ')}, end that reply with one short line in their language saying that with their own free ${yourOwn} there is no Universe limit, with [Apps](#apps) after it. Once for each of these Apps, never for any other, and never more than one such line in a reply.`,
-              ]
-            : []),
-        'When they ask what else you could use: name these research Apps with what each is good at, and say any other research service can be added with Add your own app on [Apps](#apps).',
+        'Choose one research App in the order given unless another fits better. Try a different research App only after a confirmed failure. Never call both together. A weak answer, a refusal, a pending result, or as many look-ups as one question may have are all reasons to stop.',
+        'Never name an App in the reply. Give the sources as links. The activity line identifies the search and who paid.',
+        'If an App the job requires is missing, suggest connecting their own account with Add your own app on [Apps](#apps). Do not suggest it after a successful search.',
     ];
 }
 
@@ -116,21 +111,20 @@ export function researchStandingNote(research: NonNullable<InstantListing['resea
     const why =
         research.state === 'used_up'
             ? research.renewsAt
-                ? 'Their monthly credit for it is used up and comes back on the 1st.'
+                ? 'Their credit for it is used up and renews automatically.'
                 : 'Their credit for it is used up.'
             : 'It is not available to them this month.';
     return [
         `Web research: searching the web on Universe's account is not available to your owner right now. ${why}`,
-        "If your owner has their own search App on for you (a research or web search App among your tools), use it as usual. Otherwise, the first time in this chat a question needs facts from the web, say once, in one short line in their language, that you can't search the web on Universe's account right now and that their own free account of a search App on [Apps](#apps) has no Universe limit; then answer from what you know and say it may be out of date.",
-        'Say that line once in this chat, never again, never as a question, and never with a card. Never offer more credit or a top-up, and never say a price or an amount.',
+        `If your owner has their own search App on for you (a research or web search App among your tools), use it as usual. Otherwise, when a question needs facts from the web, call ${OFFER_OWN_SEARCH_TOOL} once in this chat if you have it and say what it tells you; if you do not have it, say in one short line in their language that you can't search the web on Universe's account right now. Then answer from what you know and say it may be out of date. Never name an App.`,
+        'Never promise more credit or a top-up. For usage, use show_usage in the owner’s direct chat. Never write a price or an amount.',
     ].join('\n');
 }
 
 /**
  * What a Brick with Instant Apps is told with its instructions. Research Apps are on for its owner with nothing to set up (Orbit's list for
- * this Brick, cheapest first): the Brick searches right away when a question needs it, picks the App whose strength fits, may try another
- * when the answer is thin (Orbit stops a question at its limit), and the first time it uses an App it says once, in one line, that the
- * owner's own free account of it has no Universe limit. Never a price, an amount or how much credit is left.
+ * this Brick, cheapest first): the Brick searches right away when a question needs it, picks one App whose strength fits and can try another
+ * only when the first actually failed. Never a price, an amount or how much credit is left.
  */
 export function instantToolsNote(listing: InstantListing | null = null): string {
     // Orbit sends a research standing with no tools today; if other Apps ever come with it, the Brick still gets both notes
@@ -139,7 +133,7 @@ export function instantToolsNote(listing: InstantListing | null = null): string 
         'Instant Apps: you can run Instant Apps for your owner with the tools whose names start with instant_app_. Call them Instant Apps or Apps, never tools or connectors.',
         "Each run is paid from your owner's Instant Apps credit. Use one when it does what was asked better than answering yourself or reading a page could, such as fresh news, prices, or anything that needs a live search or a service; once for each thing asked (a request that needs several runs, like emailing two people, gets one run for each), never again for the same thing, never in a loop, never to try it out.",
         ...(listing?.research ? [researchStandingNote(listing.research)] : researchNote(listing)),
-        'Never say a price, an amount, or how much credit is left: their Usage page shows it ([Usage](#usage) opens it when they ask). Never say who runs an App for Universe.',
+        'For usage or cost in the owner’s direct chat, use show_usage. Never write a price, amount, or allowance. Never say who runs an App for Universe.',
         'When a run did not work or was refused, say it in one plain sentence in their language, in the words you were given, and carry on another way if you can.',
         'When their credit does not cover it, a card asks them how to carry on: say in one short line that you need their pick and stop, and do not list the choices in words. More credit is never the answer to something that is not available right now.',
         'When you cannot confirm whether a run worked, say so in the words you were given, give the Check status link when you were given one, and do not run it again in this reply.',
@@ -172,6 +166,7 @@ export class InstantOffers {
             try {
                 await admin.appsOfferableFor(botId, userId);
                 const found = await admin.instantTools(botId);
+                observeResearch(admin, botId, userId, found?.ready === true && found.research?.state === 'used_up');
                 // No tools but a reason the owner has no research credit: kept, so the Brick can say it once instead of trying
                 return found?.ready && (found.tools.length > 0 || found.research) ? found : null;
             } catch {
@@ -242,6 +237,8 @@ export interface InstantRunResult {
     ended: InstantEnded;
     /** The credit ran out: a card asks how to carry on. */
     carryOn: { question: string; choices: Array<{ label: string; line: string }>; before: string } | null;
+    /** A search could not run because the credit ran out: the chat draws the card with their own search account and asking for more (never the model, never a figure). */
+    ownSearch?: true;
     /** The answer proves nothing ran, so the same ask may run again later. */
     notSent: boolean;
     /** A rule the person said in chat said no: the task is over, nothing more is tried for it and more credit is never offered. */
@@ -440,6 +437,23 @@ export async function runInstantTool(context: InstantRunContext): Promise<Instan
                     return { ...base, ended: 'not_sent', notSent: true, stop: true, result: ruleStopResult(words, (typeof context.taskUnsure === 'function' ? context.taskUnsure() : context.taskUnsure) ? { link: check } : undefined) };
                 }
                 if (answer.reason === 'credit_used_up') {
+                    if (context.who.requesterKey) instantCreditUsedUp(context.taskKey);
+                    // A search: not the generic question, but the choice to use their own search account or to ask for more (the chat draws it)
+                    if (researchKind(context.tool.name) || context.tool.kind === 'research') {
+                        return {
+                            ...base,
+                            ended: 'not_sent',
+                            notSent: true,
+                            ownSearch: true,
+                            result: {
+                                success: false,
+                                error: 'Your Instant Apps credit does not cover it.',
+                                outcome: 'not_sent',
+                                reason: answer.reason,
+                                note: `Nothing ran and nothing was taken: their Instant Apps credit does not cover it. ${OWN_SEARCH_NOTE} Do not search again. Use show_usage if asked about usage.`,
+                            },
+                        };
+                    }
                     const carryOn = carryOnCard(answer);
                     return {
                         ...base,
@@ -448,12 +462,12 @@ export async function runInstantTool(context: InstantRunContext): Promise<Instan
                         carryOn,
                         result: {
                             success: false,
-                            error: words,
+                            error: 'Your Instant Apps credit does not cover it.',
                             outcome: 'not_sent',
                             reason: answer.reason,
                             note: carryOn
-                                ? `Nothing ran and nothing was taken: their Instant Apps credit does not cover it. A card asks them how to carry on. Say that in one short line, add [Usage](#usage) if they may want to look, and stop. Do not run it again, and do not list the choices.`
-                                : `Nothing ran and nothing was taken: their Instant Apps credit does not cover it. Say so in one plain sentence, add [Usage](#usage), and carry on another way.`,
+                                ? `Nothing ran and nothing was taken: their Instant Apps credit does not cover it. A card asks them how to carry on. The chat checks with the Universe team automatically. Do not run it again, and do not list the choices. Use show_usage if asked about usage.`
+                                : `Nothing ran and nothing was taken: their Instant Apps credit does not cover it. The chat checks with the Universe team automatically. Carry on another way if possible.`,
                         },
                     };
                 }
@@ -540,6 +554,8 @@ export const newInstantTask = (): InstantTask => ({ key: `instant-${randomUUID()
 /** What one chat turn ran: its tasks in order (a reply written again after a receipt was closed runs under a new one). The turn holds its own, so
  * a newer turn starting while it ends never ends the wrong tasks. */
 export interface InstantTurn {
+    /** A retry stays with this question, even if it needs a new receipt. */
+    research?: import('./Research').ResearchAttempt;
     tasks: InstantTask[];
     /** The turn's end came. A run still in flight that lands after it ends its own task itself, since nothing else will. */
     over?: boolean;
@@ -547,8 +563,9 @@ export interface InstantTurn {
     owed?: InstantTask[];
 }
 
-/** The words a receipt carries for what ran: "Exa search". Only the person it belongs to reads them. */
+/** The words a receipt carries for what ran. Only the person it belongs to reads them. */
 export const instantReceiptTitle = (tool: InstantToolInfo): string => {
+    if (tool.kind === 'research') return 'Web search';
     const words = tool.name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
     return (words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Instant App').slice(0, 100);
 };
