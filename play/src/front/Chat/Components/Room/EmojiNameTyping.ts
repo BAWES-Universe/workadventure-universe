@@ -145,9 +145,15 @@ export function replaceTypedName(typed: TypedName, text: string): void {
 
 /**
  * Words about to be sent, with every finished ":name:" left in them turned into its emoji: pasted ones, and ones a
- * keyboard put in all at once. Code and web addresses keep theirs. `words` can hold the box's own "&nbsp;".
+ * keyboard put in all at once. Code and web addresses keep theirs, and so do the universe's own emojis (`own`), which
+ * travel as their names. `words` can hold the box's own "&nbsp;".
  */
-export function namesAsEmoji(words: string, emojis: Emoji[], tone: SkinTone = 0): string {
+export function namesAsEmoji(
+    words: string,
+    emojis: Emoji[],
+    tone: SkinTone = 0,
+    own: { has(name: string): boolean } = new Set<string>()
+): string {
     const afterBoundary = new RegExp(
         `(?:^|&nbsp;|[\\s\\u200B"'(\\[{*~“‘«،]|\\p{Extended_Pictographic}|\\p{Emoji_Modifier}|\\uFE0F)$`,
         "u"
@@ -163,7 +169,7 @@ export function namesAsEmoji(words: string, emojis: Emoji[], tone: SkinTone = 0)
                 if (at !== replacedTo && !afterBoundary.test(before)) return whole;
                 const word = before.slice(before.search(/(?:(?!&nbsp;)\S)*$/));
                 if (word.includes("://") || /^www\./i.test(word)) return whole;
-                const emoji = emojiCalled(emojis, name.toLowerCase());
+                const emoji = own.has(name.toLowerCase()) ? undefined : emojiCalled(emojis, name.toLowerCase());
                 if (!emoji) return whole;
                 replacedTo = at + whole.length;
                 return withTone(emoji, tone);

@@ -432,7 +432,8 @@
                 closedLinkPreviews.length > 0 ? withoutPreview(typedMessage, closedLinkPreviews) : typedMessage
             ),
             loadedEmojis() ?? [],
-            get(skinTone)
+            get(skinTone),
+            $universeEmojisByName
         );
 
         // Where this message is meant to go, captured now: an upload may finish after the bubble has changed.

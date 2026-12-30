@@ -6,6 +6,7 @@
     import { linksAfterEditing, linksForEditing } from "../../LinkPreview/ChatLinks";
     import { loadedEmojis } from "../../../Components/EmojiPicker/emojiData";
     import { skinTone } from "../../../Components/EmojiPicker/emojiUsage";
+    import { universeEmojisByName } from "../../../Components/EmojiPicker/customEmoji";
     import MessageInput from "./MessageInput.svelte";
     import { namesAsEmoji } from "./EmojiNameTyping";
 
@@ -18,7 +19,7 @@
 
     async function editMessage(newContent: string) {
         try {
-            const words = namesAsEmoji(newContent, loadedEmojis() ?? [], get(skinTone));
+            const words = namesAsEmoji(newContent, loadedEmojis() ?? [], get(skinTone), get(universeEmojisByName));
             await message.edit(linksAfterEditing(words, written));
             selectedChatMessageToEdit.set(null);
         } catch (error) {

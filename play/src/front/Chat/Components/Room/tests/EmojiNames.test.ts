@@ -82,6 +82,10 @@ describe("names left in words that are being sent", () => {
     });
 });
 
+it("leaves a name the universe's own emoji has, which travels as its name", () => {
+    expect(namesAsEmoji(":smile: :joy:", all, 0, new Set(["smile"]))).toBe(":smile: 😂");
+});
+
 describe("typing a name in the message box", () => {
     let box: HTMLDivElement;
     let component: MessageInput;
