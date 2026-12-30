@@ -8,7 +8,7 @@
  *    (beforeEmotion extraction, empty fragments, mixed content)
  */
 import { describe, it, expect } from 'vitest';
-import { parseEmotionsFromResponse, hasEmotionBlock, moodOf } from '../ai/EmotionParser';
+import { parseEmotionsFromResponse, hasEmotionBlock, moodOf, restoreMoodTag, withMoodTag } from '../ai/EmotionParser';
 
 // --- parseEmotionsFromResponse (complete message, used on chunk.done) ---
 
@@ -180,5 +180,51 @@ describe('doneTalking (#1670)', () => {
 
     it('leaves no words when the bot wrote only the block', () => {
         expect(parse(', "doneTalking": true').cleanedResponse).toBe('');
+    });
+});
+
+describe('a mood note written without its opening tag', () => {
+    const note = '{"personSentiment": 5, "isInsult": false, "insultSeverity": 0, "context": "neutral"}\n[/EMOTION_UPDATE]';
+    const reply = `Nothing on the front page.\n${note}`;
+
+    it('is read as the note and hidden from the reply', () => {
+        const result = parseEmotionsFromResponse(reply);
+        expect(result.cleanedResponse).toBe('Nothing on the front page.');
+        expect(result.emotions).toMatchObject({ personSentiment: 5, context: 'neutral' });
+    });
+
+    it('leaves a reply with its tag, and other braces, as they are', () => {
+        const whole = `Hi {name}.\n[EMOTION_UPDATE]\n${note}`;
+        expect(restoreMoodTag(whole)).toBe(whole);
+        expect(restoreMoodTag('Use {"a": 1} here')).toBe('Use {"a": 1} here');
+    });
+
+    /** What a streaming behavior has shown: everything before the opening tag. */
+    const shown = async (pieces: string[]) => {
+        async function* chunks() {
+            for (const content of pieces) yield { content, done: false };
+            yield { content: '', done: true };
+        }
+        let full = '';
+        const onScreen: string[] = [];
+        for await (const chunk of withMoodTag(chunks())) {
+            full += chunk.content;
+            onScreen.push(full.split('[EMOTION_UPDATE')[0]);
+        }
+        return { full, onScreen };
+    };
+
+    it('gets its tag back however the stream is split, with none of the note ever shown', async () => {
+        for (let size = 1; size <= 9; size++) {
+            const pieces = reply.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g'))!;
+            const { full, onScreen } = await shown(pieces);
+            expect(onScreen.some((text) => text.includes('{') || text.includes('personSent'))).toBe(false);
+            expect(parseEmotionsFromResponse(full).cleanedResponse).toBe('Nothing on the front page.');
+        }
+    });
+
+    it('gives back a brace that turned out to be ordinary text', async () => {
+        expect((await shown(['A set: {', '1, 2} and {', '"perso', 'n": 1}'])).full).toBe('A set: {1, 2} and {"person": 1}');
+        expect((await shown(['ends with {'])).full).toBe('ends with {');
     });
 });

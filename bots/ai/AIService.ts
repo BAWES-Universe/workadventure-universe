@@ -46,7 +46,7 @@ import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
 import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
-import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
+import { appendStreamedChunk, parseEmotionsFromResponse, withMoodTag } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
 import { MarkerWatch, PrivateAnswers, answeredPrivatelyLine, continuedIn, emotionBlockOf, onlyForThemRule, othersHereRule, privateAnswerRule, privateBodyOf, type PrivateAnswerCopies } from './PrivateAnswers';
 import { describeStep, resultOf, showsAsStep, stepDetails, type ToolStep } from './ToolSteps';
@@ -1513,7 +1513,8 @@ export class AIService {
         // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
         if (isRetry && memory) delete memory.pendingCards;
         try {
-            yield* this.streamBotResponse(...args);
+            // Whoever reads this hides the mood note by its opening tag, so one the model wrote without it gets it back here
+            yield* withMoodTag(this.streamBotResponse(...args));
         } finally {
             // However the turn ends, the Instant tasks it ran get their receipts closed once (game #2053)
             await this.endInstantTurn(botId, memory?.userUuid, instantTurn, adminApiService);
@@ -2339,8 +2340,9 @@ export class AIService {
 
             // Anyone but the owner, in a Brick standing in a room: nothing of the owner's Apps goes into what the model is told (#2005)
             const forOthers = visit?.forOthers === true || (resolved as { forOthers?: boolean }).forOthers === true;
-            // Instant Apps, in the owner's own Brick's direct messages: only what Orbit offers this Brick now (Apps its owner switched on for it), never to a visitor
-            const instantListing = !forOthers && !options?.onlyForThem && channel === 'dm' && botId && playerId !== undefined ? await this.instantFor(botId, playerId, botClient, adminApiService) : null;
+            // Instant Apps, for the owner alone: in their own Brick's direct messages, or nearby where that Brick stands in a room. Only what
+            // Orbit offers this Brick now (Apps its owner switched on for it), never to a visitor
+            const instantListing = !forOthers && !options?.onlyForThem && (channel === 'dm' || botClient) && botId && playerId !== undefined ? await this.instantFor(botId, playerId, botClient, adminApiService) : null;
 
             // A person's own Brick in its direct messages (not a guest's, not a visitor's, not an answer for one person alone): it is told it is
             // theirs and what it can do, and gets the rules of a helper instead of a map character's (ai/brickRules.ts)
@@ -4737,10 +4739,8 @@ ${toolsOffClosing()}`;
         if (channel === 'dm' && computerOn && !botClient) tools.push(...computerToolDefinitions(), ...computerControlToolDefinitions());
         // Tool: ask the owner, with a card, whether to use the computer on a file they sent (file reading, steps 6 and 7). Offered when the computer is on, and when it could be turned on (the card then says it is off)
         if (channel === 'dm' && fileOffer && !botClient && this.approvals) tools.push(offerFileToolDefinition());
-        // Tools: Instant Apps, exactly the list Orbit gave for this Brick. Owner only, in their Brick's direct messages.
-        if (channel === 'dm' && !botClient) {
-            if (instant) tools.push(...instantToolDefinitions(instant));
-        }
+        // Tools: Instant Apps, exactly the list Orbit gave for this Brick (`instantFor` says where and for whom there is one)
+        if (instant && (channel === 'dm') === !botClient) tools.push(...instantToolDefinitions(instant));
 
         // Add MCP tools
         if (botId && adminApiService) {
@@ -5222,18 +5222,21 @@ ${toolsOffClosing()}`;
 
     private instantOffers = new InstantOffers();
     /**
-     * What Orbit offers this Brick's owner as Instant Apps right now, or null: not a person's own Brick, in a bubble, not its owner, nothing
-     * switched on for this Brick, Instant paused or not set up, or Orbit could not say. Kept a short while so chat stays fast.
+     * What Orbit offers this Brick's owner as Instant Apps right now, or null: not a person's own Brick, not its owner, nearby a Brick that
+     * stands in no room of its owner's, nothing switched on for this Brick, Instant paused or not set up, or Orbit could not say. Kept a short while so chat stays fast.
      */
     private async instantFor(botId: string, playerId: number, botClient?: BotClient, adminApiService?: AdminApiService): Promise<InstantListing | null> {
         const admin = adminApiService ?? this.adminApiService;
         const userId = this.conversationMemory?.getMemory(botId, playerId)?.userUuid;
-        if (botClient || !this.ownBricks.has(botId) || !admin?.isConfigured?.() || !userId) return null;
+        if (!admin?.isConfigured?.() || !userId) return null;
+        // Nearby: a Brick standing in a room (#2005), asked by its owner. A direct message: a person's own Brick, with no map client
+        const theirs = botClient ? this.roomBricks?.get(botId)?.ownerUuid === userId : this.ownBricks.has(botId);
+        if (!theirs) return null;
         return this.instantOffers.listingFor(admin, botId, userId);
     }
 
     /**
-     * Runs one Instant App for the person in this direct message: its Brick's owner, in their own Brick's chat. Orbit holds the credit, the price
+     * Runs one Instant App for the person asking: its Brick's owner, where `instantFor` offers one. Orbit holds the credit, the price
      * table and every limit; this carries the question with this attempt's own id. The same run asked again in the same turn (a repeated reply is
      * regenerated) is the same run: its answer comes back, nothing is run or taken twice. Never throws.
      */
@@ -5246,7 +5249,7 @@ ${toolsOffClosing()}`;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         const userId = memory?.userUuid;
         const gone = { success: false, outcome: 'not_sent', error: "That can't be done in this chat right now.", note: 'Nothing ran. Say so in one plain sentence.' };
-        if (!admin || !where.botId || where.playerId === undefined || !userId || where.botClient) return gone;
+        if (!admin || !where.botId || where.playerId === undefined || !userId) return gone;
         const botId = where.botId;
         const playerId = where.playerId;
 
@@ -5261,7 +5264,7 @@ ${toolsOffClosing()}`;
             const stopped = turn.tasks.find((one) => one.stopped)?.stopped;
             if (stopped) return stopped;
             // Offered now, to the Brick's owner: a call from a reply that was not offered it, or after it was switched off or paused, is not run
-            const listing = await this.instantFor(botId, playerId, undefined, admin);
+            const listing = await this.instantFor(botId, playerId, where.botClient, admin);
             const tool = InstantOffers.toolNamed(listing, name);
             if (!tool) return { success: false, outcome: 'not_sent', error: 'That Instant App is not available right now.', note: 'Nothing ran. Say so in one plain sentence and carry on another way. Do not try it again in this reply.' };
             // One task for this turn: its receipt is opened before its first run, and its key goes with every run. A task whose receipt was

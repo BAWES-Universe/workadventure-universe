@@ -995,6 +995,29 @@ describe('in a Brick’s owner chat (AIService)', () => {
         expect(await nobody.ai.instantFor(BRICK, 1)).toBeNull();
     });
 
+    it('offers and runs Instant nearby for the owner of a Brick standing in a room, and for nobody else there', async () => {
+        const mine = service();
+        Object.assign(mine.ai, { roomBricks: new Map([[BRICK, { ownerUuid: 'uuid-alice', ownerName: 'Alice', roomUrl: 'https://play.test/_/a/b/c.tmj' }]]) });
+        // on the map, with no direct message ever read for it: the room is what says whose it is
+        expect(await mine.ai.instantFor(BRICK, 1, {} as never)).toEqual(listing());
+        expect(await mine.ai.runInstantToolCall('instant_app_exa_search', { query: 'fireworks' }, { ...where, botClient: {} })).toMatchObject({ success: true });
+        expect(mine.orbit.instantRun).toHaveBeenCalledTimes(1);
+        const visitor = service({}, 'uuid-bob');
+        Object.assign(visitor.ai, { roomBricks: new Map([[BRICK, { ownerUuid: 'uuid-alice', ownerName: 'Alice', roomUrl: 'https://play.test/_/a/b/c.tmj' }]]) });
+        visitor.ai.noteBrick(BRICK, { isDefault: false });
+        expect(await visitor.ai.instantFor(BRICK, 1, {} as never)).toBeNull();
+        expect(await visitor.ai.runInstantToolCall('instant_app_exa_search', { query: 'fireworks' }, { ...where, botClient: {} })).toMatchObject({ outcome: 'not_sent' });
+        expect(visitor.orbit.instantRun).not.toHaveBeenCalled();
+    });
+
+    it('puts the tools on the map only with the room’s own Brick, never into a nearby turn with no map client', async () => {
+        const { ai } = service();
+        const names = async (channel: 'dm' | 'world', botClient: unknown) =>
+            (await ai.buildTools(BRICK, botClient, undefined, channel, undefined, undefined, false, listing())).tools.map((t) => t.function.name).filter((n) => n.startsWith('instant_'));
+        expect(await names('world', {})).toEqual(['instant_app_exa_search']);
+        expect(await names('world', undefined)).toEqual([]);
+    });
+
     it('puts the tools in the owner’s direct messages only, and no "Didn’t work" tool at all', async () => {
         const { ai } = service();
         const names = async (channel: 'dm' | 'world', instant: InstantListing | null = listing()) =>

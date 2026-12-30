@@ -11,6 +11,8 @@
  * rules added to the prompt, the fixed line, and the replies kept so they come back with their person after a reload.
  */
 
+import { restoreMoodTag } from './EmotionParser';
+
 /** What the model answers, alone, when the answer needs something the others were not there for. Never shown. */
 export const PRIVATE_MARKER = '[PRIVATE_REPLY]';
 /** Every spelling of the marker the watch accepts. */
@@ -85,12 +87,12 @@ const EMOTION_BLOCK = /\[EMOTION_UPDATE\][\s\S]*?\[\/EMOTION_UPDATE\]/i;
 
 /** The emotion block a reply ends with, as the model wrote it, so the reply that stands for it can carry it on. */
 export function emotionBlockOf(reply: string): string {
-    return reply.match(EMOTION_BLOCK)?.[0] ?? '';
+    return restoreMoodTag(reply).match(EMOTION_BLOCK)?.[0] ?? '';
 }
 
 /** A reply as its person reads it: without the model's thinking, its emotion block, or a marker it repeated. */
 export function privateBodyOf(reply: string): string {
-    return reply
+    return restoreMoodTag(reply)
         .replace(/<think>[\s\S]*?<\/think>/gi, '')
         .replace(/\[EMOTION_UPDATE\][\s\S]*?\[\/EMOTION_UPDATE\]/gi, '')
         .replace(/\[EMOTION_UPDATE\][\s\S]*$/i, '')

@@ -9,11 +9,68 @@ import type { AIEmotionData, ParsedAIResponse } from './types';
 
 const EMOTION_BLOCK_REGEX = /\[EMOTION_UPDATE\]\s*([\s\S]*?)\s*\[\/EMOTION_UPDATE\]/i;
 
+const EMOTION_OPENING = /\[EMOTION_UPDATE\]/i;
+/** How the mood note's own JSON begins, as the system prompt writes it. */
+const MOOD_JSON_START = /\{\s*"personSentiment"\s*:/;
+
+/** A model can leave the opening tag out and write the note and its closing tag only: the tag is put back, so it is read and hidden. */
+export function restoreMoodTag(text: string): string {
+    if (EMOTION_OPENING.test(text)) return text;
+    const at = text.search(MOOD_JSON_START);
+    return at < 0 ? text : `${text.slice(0, at)}[EMOTION_UPDATE]\n${text.slice(at)}`;
+}
+
+/** Could this end of a stream still turn out to be the start of the note's JSON? */
+function couldStartMoodJson(tail: string): boolean {
+    const rest = /^\{\s*([\s\S]*)$/.exec(tail)?.[1];
+    if (rest === undefined) return false;
+    const key = '"personSentiment"';
+    return rest.length <= key.length ? key.startsWith(rest) : rest.startsWith(key) && rest.slice(key.length).trim() === '';
+}
+
+/**
+ * `restoreMoodTag` for a reply as it streams. A "{" that may begin the note is held back until the next words say, so none of an
+ * untagged note is shown before its tag.
+ */
+export async function* withMoodTag<T extends { content: string; done: boolean; reset?: boolean }>(chunks: AsyncIterable<T>): AsyncGenerator<T> {
+    let said = '';
+    let held = '';
+    for await (const chunk of chunks) {
+        if (chunk.reset) {
+            said = '';
+            held = '';
+        }
+        if (chunk.done && held) {
+            yield { content: held, done: false } as T;
+            said += held;
+            held = '';
+        }
+        if (!chunk.content) {
+            yield chunk;
+            continue;
+        }
+        let text = held + chunk.content;
+        held = '';
+        if (!EMOTION_OPENING.test(said + text)) {
+            text = restoreMoodTag(text);
+            const open = text.lastIndexOf('{');
+            if (!chunk.done && open >= 0 && !EMOTION_OPENING.test(text) && couldStartMoodJson(text.slice(open))) {
+                held = text.slice(open);
+                text = text.slice(0, open);
+            }
+        }
+        said += text;
+        yield { ...chunk, content: text };
+    }
+    if (held) yield { content: held, done: false } as T;
+}
+
 /**
  * Parse AI response to extract emotion data and clean response text
  */
 export function parseEmotionsFromResponse(rawResponse: string): ParsedAIResponse {
-    const match = rawResponse.match(EMOTION_BLOCK_REGEX);
+    const tagged = restoreMoodTag(rawResponse);
+    const match = tagged.match(EMOTION_BLOCK_REGEX);
     
     if (!match) {
         // No emotion block found - return response as-is
@@ -24,7 +81,7 @@ export function parseEmotionsFromResponse(rawResponse: string): ParsedAIResponse
     }
 
     // Extract and clean the response (remove the emotion block)
-    const cleanedResponse = rawResponse.replace(EMOTION_BLOCK_REGEX, '').trim();
+    const cleanedResponse = tagged.replace(EMOTION_BLOCK_REGEX, '').trim();
     
     // Parse the emotion JSON
     const emotionJson = match[1].trim();

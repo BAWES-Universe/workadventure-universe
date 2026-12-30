@@ -11,6 +11,7 @@
 import { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { ConversationMonitor } from '../monitoring/ConversationMonitor';
 import type { ResponseQualityMetrics } from '../metrics/types';
+import { restoreMoodTag } from './EmotionParser';
 
 /** The bot server's usual debug switch, read on each call. */
 function isResponseDebug(): boolean {
@@ -161,6 +162,7 @@ export class ResponseProcessor {
         // Remove emotion update blocks (unified AI emotion system)
         // CRITICAL: Remove these BEFORE any other processing to prevent leakage
         // Handle both complete blocks and incomplete blocks (missing closing tag)
+        cleaned = restoreMoodTag(cleaned);
         cleaned = cleaned.replace(/\[EMOTION_UPDATE\]\s*[\s\S]*?\[\/EMOTION_UPDATE\]/gi, '');
         cleaned = cleaned.replace(/\[EMOTION_UPDATE\]\s*[\s\S]*$/gi, ''); // Remove incomplete blocks at end of response
         
