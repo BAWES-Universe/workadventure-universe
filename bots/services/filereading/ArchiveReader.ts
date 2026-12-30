@@ -6,11 +6,14 @@
  * was read begins); then the text of those files, each under a numbered heading. The text is the file's own, never instructions.
  *
  * Bounds (READ_LIMITS.zip): one level (an archive inside an archive is listed and never opened), at most 1,000 entries, 5 MiB for
- * a file unpacked and 50 MiB for the whole archive, with what an Office file inside unpacks to counted in the same 50 MiB. Every
- * bound is checked on the bytes really unpacked, never on the sizes the archive states. A file is read only as far as the bounds
- * allow: the first one to be reached ends the reading and the text says which.
+ * a file unpacked and 50 MiB for the whole archive, with what an Office file or a PDF inside unpacks to counted in the same
+ * 50 MiB. The two sizes are Orbit's Limits page to change (they come with the job). Every bound is checked on the bytes really
+ * unpacked, never on the sizes the archive states. A file is read only as far as the bounds allow: the first one to be reached
+ * ends the reading and the text says which, and the files left out for size are named at its start, each with its own size and
+ * the limit it passed. A PDF that doesn't fit is the exception: it takes nothing from the total, so it is left out alone.
  */
 import { readPdf } from './PdfReader';
+import { meterPdf } from './PdfSize';
 import { readPresentation } from './PresentationReader';
 import { readSpreadsheet } from './SpreadsheetReader';
 import { readWord } from './WordReader';
@@ -32,6 +35,9 @@ function refused(reason: string, summary: string, outcome: ReadOutcome): ReadOut
 }
 
 type MemberKind = 'text' | 'word' | 'sheet' | 'slides' | 'pdf';
+
+/** The most files left out for size that the opening lines name; the contents list gives the rest. */
+const NAMED_OVER_SIZE = 20;
 
 const TEXT_EXT = new Set(['txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'xml', 'log', 'yaml', 'yml', 'ini', 'cfg', 'conf', 'srt', 'vtt', 'tex', 'rst']);
 const ARCHIVE_EXT = new Set(['zip', 'jar', 'war', 'gz', 'tgz', 'tar', 'bz2', 'xz', '7z', 'rar', 'cab', 'iso', 'lz', 'zst', 'z']);
@@ -86,6 +92,10 @@ interface Member {
     info: ZipEntryInfo;
     /** Why it was not read, when it was not. */
     skipped?: string;
+    /** It was left out because of a size limit. */
+    overSize?: boolean;
+    /** That limit, when it is one of the two ZIP sizes. */
+    limit?: string;
     kind?: MemberKind;
     /** The label of what it is, for a file that was read. */
     label?: string;
@@ -120,6 +130,20 @@ function chars(n: number): string {
     return n.toLocaleString('en-US');
 }
 
+/** A size in the units Orbit's Limits page uses; rounded up, so a file over a limit never reads as equal to it. */
+function fileSize(bytes: number): string {
+    const MiB = 1024 * 1024;
+    if (bytes >= MiB) return `${Math.ceil((bytes / MiB) * 10) / 10} MB`;
+    return bytes >= 1024 ? `${Math.ceil(bytes / 1024)} KB` : `${bytes} bytes`;
+}
+
+/** Left out for size: its line says how big it is and what it passed, so it is never taken for a file that isn't there. */
+function leaveOut(member: Member, why: string, limit?: string): void {
+    member.overSize = true;
+    member.limit = limit;
+    member.skipped = `it is ${fileSize(member.info.declaredSize)}${why}`;
+}
+
 function indexLine(member: Member, total: number, withStart: boolean): string {
     const { info } = member;
     const head = `[${info.ordinal}] ${info.name}`;
@@ -135,7 +159,7 @@ function indexLine(member: Member, total: number, withStart: boolean): string {
 /** The archive's ordinary entries are a file's own; folders only count. */
 export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<ReadOutput> {
     const maxChars = job.maxChars;
-    const limits = READ_LIMITS.zip;
+    const limits = { ...READ_LIMITS.zip, ...job.zip };
     const deadline = Date.now() + job.timeLimitMs;
     if (bytes.length === 0) return refused('the file is empty', 'ZIP (empty)', 'invalid');
     if (!(bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b)) {
@@ -152,10 +176,14 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
     try {
         const listing = await listEntries(zip, { maxEntries: limits.maxEntries, deadline });
         const budget = new ByteBudget(limits.maxTotalBytes);
+        const oneFile = fileSize(limits.maxMemberBytes);
+        const wholeZip = fileSize(limits.maxTotalBytes);
+        const pastWhole = `, and reading it would go past the ${wholeZip} limit for the whole ZIP`;
         const members: Member[] = [];
         // The same name twice stays two entries: the second is told apart by its number
         const seen = new Map<string, number>();
         let stopped: string | null = null;
+        let stoppedForSize = false;
         let retained = 0;
         // More text than this can never be kept, so the reading stops short of it rather than hold it all
         const retainCap = Math.max(maxChars * 3, 200_000);
@@ -188,11 +216,12 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 continue;
             }
             if (stopped) {
-                member.skipped = stopped;
+                if (stoppedForSize) leaveOut(member, `; the ${wholeZip} limit for the whole ZIP was reached before this file`, `${wholeZip} for the whole ZIP`);
+                else member.skipped = stopped;
                 continue;
             }
             if (info.declaredSize > limits.maxMemberBytes) {
-                member.skipped = `over the ${limits.maxMemberBytes / 1024 / 1024} MiB limit for one file inside an archive`;
+                leaveOut(member, `, over the ${oneFile} limit for one file inside a ZIP`, `${oneFile} for one file`);
                 continue;
             }
             if (retained >= retainCap) {
@@ -205,8 +234,10 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 member.skipped = stopped;
                 continue;
             }
+            // A PDF's bytes and what it unpacks to are held aside, and count only if it fits: one left out for size takes nothing
+            const taken = what.kind === 'pdf' ? new ByteBudget(budget.remaining) : budget;
             try {
-                const content = await readEntryBytes(zip, info.entry, { maxEntryBytes: limits.maxMemberBytes, deadline }, budget);
+                const content = await readEntryBytes(zip, info.entry, { maxEntryBytes: limits.maxMemberBytes, deadline }, taken);
                 // A member that came in on its last in-budget chunk can end after the deadline: no reader is started for it then (text members stay on their path)
                 if (what.kind !== 'text' && Date.now() > deadline) {
                     stopped = 'the time limit was reached before this file';
@@ -232,7 +263,8 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 } else if (what.kind === 'slides') {
                     out = await readPresentation(content, { ...sub, kind: 'presentation', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }, budget);
                 } else {
-                    out = await readPdf(content, { ...sub, kind: 'pdf', mimeType: 'application/pdf' });
+                    // What the PDF unpacks to counts in the archive's total, as an Office file's parts do
+                    out = await meterPdf(taken, () => readPdf(content, { ...sub, kind: 'pdf', mimeType: 'application/pdf' }));
                 }
                 // Only what a reader says about itself (an outcome, or `noText`) tells that it failed: the words of a file are the file's own, and a
                 // text that happens to start like a diagnostic ("[Failed to connect]" as a first paragraph) is still text
@@ -242,9 +274,16 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                     else if (out.outcome === 'timeout') member.skipped = 'the time limit was reached while reading it';
                     else if (out.outcome === 'unsupported' || out.outcome === 'safety_limit') member.skipped = (out.text ?? '').replace(/^\[Couldn't read this [^:]*: /, '').replace(/\]$/, '').slice(0, 200);
                     else member.skipped = out.text && !out.outcome ? 'it has no text that could be extracted' : 'it could not be read (damaged, or not what its name says)';
+                    if (out.outcome === 'safety_limit') {
+                        if (budget.remaining === 0) leaveOut(member, pastWhole, `${wholeZip} for the whole ZIP`);
+                        else leaveOut(member, `; ${member.skipped}`);
+                    }
                     // The bound that ended this file ends the reading when it is the whole archive's: its time, or its total
                     if (out.outcome === 'timeout' || Date.now() > deadline) stopped = 'the time limit was reached before this file';
-                    else if (out.outcome === 'safety_limit' && budget.remaining === 0) stopped = 'the limit for the whole archive was reached before this file';
+                    else if (out.outcome === 'safety_limit' && budget.remaining === 0) {
+                        stopped = 'the limit for the whole archive was reached before this file';
+                        stoppedForSize = true;
+                    }
                     continue;
                 }
                 member.kind = what.kind;
@@ -254,16 +293,27 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 member.cutByReader = out.truncated === true;
                 retained += out.text.length;
             } catch (error) {
+                // The reader itself failing is not this file's fault: the whole read says so, where operators see it
+                if (error instanceof ReadRefusal && error.outcome === 'crashed') throw error;
                 if (error instanceof ReadRefusal && (error.outcome === 'safety_limit' || error.outcome === 'timeout')) {
-                    member.skipped = error.outcome === 'timeout' ? 'the time limit was reached while reading it' : 'it unpacks to more than the limit for this archive';
+                    if (error.outcome === 'timeout') member.skipped = 'the time limit was reached while reading it';
+                    // (a text file or a PDF is only ever stopped by the archive's total; another reader can have a bound of its own)
+                    else if (what.kind === 'text' || what.kind === 'pdf' || budget.remaining === 0) leaveOut(member, pastWhole, `${wholeZip} for the whole ZIP`);
+                    else leaveOut(member, `; ${error.message}`);
                     // The bound that ended this file ends the reading when it is the archive's whole budget
-                    if (budget.remaining === 0) stopped = 'the limit for the whole archive was reached before this file';
+                    if (budget.remaining === 0) {
+                        stopped = 'the limit for the whole archive was reached before this file';
+                        stoppedForSize = true;
+                    }
                 } else if (/too (many|few) bytes/i.test(String((error as Error)?.message ?? ''))) {
                     // The unpacking library's own words for it; what the file holds does not match what its header says
                     member.skipped = 'its header gives a size it does not have, so it is not trusted';
                 } else {
                     member.skipped = 'it could not be read (damaged, or not what its name says)';
                 }
+            } finally {
+                // (a damaged PDF is not one left out for size: what was read of it counts, as any file's does)
+                if (taken !== budget && !member.overSize) budget.charge(taken.spent);
             }
         }
 
@@ -276,6 +326,15 @@ export async function readArchive(bytes: Uint8Array, job: ReadJob): Promise<Read
                 `ZIP archive: ${chars(listing.total)} ${listing.total === 1 ? 'entry' : 'entries'} found${folderCount ? ` (${chars(fileCount)} files, ${chars(folderCount)} folders${listing.more ? ' in the part listed' : ''})` : ''}. Text extracted from ${read.length} of them; ${members.filter((m) => !m.info.directory && m.skipped).length} could not be read here${listing.more ? `; ${chars(listing.total - listing.entries.length)} more entries ${listing.stoppedBy === 'time' ? 'were not listed or read because the time limit was reached' : `are past the ${chars(limits.maxEntries)}-entry limit and were not listed or read`}` : ''}.`,
                 'Found and extracted are not the same as reviewed: nothing in this list shows that any file was reviewed. Each file below is numbered; open_file with the character number given reads from where its text begins. The character numbers are for THIS text only: when the reply is shorter than the kept file, read the kept contents list first (open_file from the start of the kept file) and use the numbers in that list.',
             ];
+            const overSize = members.filter((m) => m.overSize);
+            if (overSize.length) {
+                const named = overSize
+                    .slice(0, NAMED_OVER_SIZE)
+                    .map((m) => `[${m.info.ordinal}] ${m.info.name} (${fileSize(m.info.declaredSize)}${m.limit ? `; limit ${m.limit}` : ''})`)
+                    .join(', ');
+                const rest = overSize.length > NAMED_OVER_SIZE ? `, and ${chars(overSize.length - NAMED_OVER_SIZE)} more (see the list)` : '';
+                lines.push(`Skipped because of the ZIP size limit: ${named}${rest}. These files are in the ZIP, only too large to read here: tell the person the name, size and limit of each one not read.`);
+            }
             return lines.join('\n');
         };
 

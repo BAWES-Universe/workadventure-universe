@@ -3,9 +3,9 @@ import { expect, test } from "@playwright/test";
 import { createSharedPageHost } from "../../../play/src/front/FileViewer/sharedHtml";
 
 // Safari returns "" for the cookie of an opaque page instead of throwing: what matters is that the host's sentinel never shows
-const exposes = (read: () => unknown) => {
+const exposes = (read: () => string) => {
   try {
-    return String(read()).includes("sentinel");
+    return read().includes("sentinel");
   } catch {
     return false;
   }
@@ -16,8 +16,28 @@ const stunListener = async () => {
   const socket = createSocket("udp4");
   let packets = 0;
   socket.on("message", () => packets++);
-  await new Promise<void>(resolve => socket.bind(0, "127.0.0.1", resolve));
-  return { port: socket.address().port, packets: () => packets, close: () => socket.close() };
+  await new Promise<void>(resolve => { socket.bind(0, "127.0.0.1", resolve); });
+  const waitForControl = async (visible: boolean) => {
+    if (!visible) return;
+    await expect.poll(() => packets).toBeGreaterThan(0);
+  };
+  // The observation window restarts on every datagram, so a late control retry
+  // cannot be counted against the following operation.
+  const quietCount = (ms: number) => new Promise<number>(resolve => {
+    const finish = () => {
+      socket.off("message", restart);
+      resolve(packets);
+    };
+    const restart = () => timer.refresh();
+    const timer = setTimeout(finish, ms);
+    socket.on("message", restart);
+  });
+  const expectQuiet = async (visible: boolean, before: number) => {
+    const after = await quietCount(1500);
+    if (!visible) return;
+    expect(after).toBe(before);
+  };
+  return { port: socket.address().port, waitForControl, quietCount, expectQuiet, close: () => socket.close() };
 };
 
 test("an interactive attachment stays outside the game, even on an authenticated page", async ({ page, context, browserName }) => {
@@ -67,11 +87,10 @@ test("an interactive attachment stays outside the game, even on an authenticated
     window.addEventListener("pagehide", () => pc.close());
     window.controlConnection = pc;
   })()`);
-  if (stunVisible) await expect.poll(() => stun.packets()).toBeGreaterThan(0);
+  await stun.waitForControl(stunVisible);
   // Stop the control's own retries, so only the sandboxed page can add to the count
   await page.evaluate(() => (window as unknown as { controlConnection: RTCPeerConnection }).controlConnection.close());
-  await page.waitForTimeout(500);
-  const control = stun.packets();
+  const control = await stun.quietCount(500);
   // Exercise the production Svelte action, including its sandbox and the host message guard.
   const source = `<!doctype html><body><output></output>
   <script>
@@ -125,7 +144,7 @@ test("an interactive attachment stays outside the game, even on an authenticated
   try {
     await expect.poll(async () => (await answer()).fetch, { timeout: 15000 }).toBe(true);
   } catch (error) {
-    throw new Error(`${error}\nthe shared page's answer: ${JSON.stringify(await answer())}\nbrowser log: ${log.join(" | ")}`);
+    throw new Error(`${error}\nthe shared page's answer: ${JSON.stringify(await answer())}\nbrowser log: ${log.join(" | ")}`, { cause: error });
   }
   const { errors, ...answered } = await answer();
   expect(errors).toEqual([]);
@@ -134,8 +153,7 @@ test("an interactive attachment stays outside the game, even on an authenticated
     privateUrl: true, topNavigation: true, popup: true, opaque: true, standards: true, dnsHints: true, webrtc: true, fetch: true,
   });
   // Give any STUN request the page made time to arrive: none did
-  await page.waitForTimeout(1500);
-  if (stunVisible) expect(stun.packets()).toBe(control);
+  await stun.expectQuiet(stunVisible, control);
   stun.close();
   // A page can also try to navigate *itself*. The trusted shell's frame-src
   // must reject that navigation, even though the page's own CSP cannot do so.

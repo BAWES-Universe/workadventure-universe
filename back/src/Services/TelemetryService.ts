@@ -1,4 +1,5 @@
 import type { AxiosResponse } from "axios";
+import { asError } from "catch-unknown";
 import axios from "axios";
 import Debug from "debug";
 import * as Sentry from "@sentry/node";
@@ -21,14 +22,13 @@ class TelemetryService {
             });
             if (response.status !== 201) {
                 console.error("Failed to send telemetry data:", response.status, response.data);
-                Sentry.captureException(
-                    `Failed to send telemetry data:  ${response.status} ${JSON.stringify(response.data)}`
-                );
+                Sentry.captureException(`Failed to send telemetry data: ${response.status}`);
             }
             debug("Telemetry data sent.");
         } catch (error) {
             console.error("Failed to send telemetry data:", error);
-            Sentry.captureException(`Failed to send telemetry data: ${JSON.stringify(error)}`);
+            // The message only: the whole error holds the request, with the security email.
+            Sentry.captureException(`Failed to send telemetry data: ${asError(error).message}`);
         }
     }
 
