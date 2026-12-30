@@ -13,7 +13,7 @@ vi.hoisted(() => {
 });
 const api = vi.hoisted(() => ({ teamNotes: vi.fn(), getMyMemory: vi.fn() }));
 vi.mock("../../../external-modules/bots/services/BotApiService", () => ({ botApiService: api }));
-vi.mock("svelte", () => vi.importActual<typeof import("svelte")>("svelte/internal"));
+vi.mock("svelte", () => vi.importActual<Record<string, unknown>>("svelte/internal"));
 
 const id = "shared";
 const words = "  No hashtags.\n<Exact> & only this. ";
