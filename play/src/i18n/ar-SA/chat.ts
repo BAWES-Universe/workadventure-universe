@@ -724,7 +724,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             inviteRunNoName: "هل تدير {brick}؟",
             inviteUse: "هل تستخدم {brick} مع {name}؟",
             inviteUseNoName: "هل تستخدم {brick}؟",
-            inIt: "الأعضاء: {names}.",
+            inIt: "من يمكنه استخدامه: {names}.",
             canRun: "يمكنك تغييره وإضافة أشخاص.",
             canUse: "يمكنك الدردشة معه.",
             chatPrivate: "دردشتك معه خاصة.",
