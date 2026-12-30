@@ -12,8 +12,14 @@
     import { selectedChatMessageToEdit } from "../../Stores/ChatStore";
     import { ProximityChatMessage } from "../../Connection/Proximity/ProximityChatRoom";
     import LinkPreview from "../../LinkPreview/LinkPreview.svelte";
+    import ReplyCards from "../../Bots/ReplyCards/ReplyCards.svelte";
+    import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
+    import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
+    import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
+    import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
+    import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
@@ -123,6 +129,7 @@
         isMine: isMyMessage,
         messageId: id,
         sentAt: date ?? undefined,
+        brickDirect: message.brickDirect === true,
     });
 
     $: senderPicture = personPicture($wokaByChatId, sender?.chatId, sender?.pictureStore) ?? readable(undefined);
@@ -165,9 +172,15 @@
     // A bot's steps line (#1545) is drawn without a bubble and takes no replies or reactions
     const steps = message.steps ?? readable(undefined);
     $: isSteps = $steps !== undefined && replyDepth === 0 && !isQuotedMessage;
+    // The card of a change to how much a Brick says is its own surface: no bubble around it, no replies or reactions
+    const answers = message.answers ?? readable(undefined);
+    $: isAnswers = $answers !== undefined && replyDepth === 0 && !isQuotedMessage;
 
     // A message still on its way to the chat server (words written while a Brick's chat was being made): faded until it is there
     const sending = message.sending ?? readable(false);
+    // Mine that the chat server did not take: "Not sent" with Try again and Delete, and nothing else to do with it
+    const unsent = message.unsent;
+    $: showNotSentLine = unsent !== undefined && !$sending;
     // A delete on its way ("Deleting…") or one that did not go through ("Couldn't delete" with Try again)
     const deleteState = message.deleteState ?? readable<DeleteState | undefined>(undefined);
     $: deleting = $deleteState?.kind === "deleting" ? $deleteState : undefined;
@@ -175,7 +188,9 @@
 
     $: actionable =
         !plain &&
+        !unsent &&
         !isSteps &&
+        !isAnswers &&
         replyDepth === 0 &&
         !isQuotedMessage &&
         !$isDeleted &&
@@ -206,6 +221,38 @@
     // several files is not a block as wide as the chat; nearby chat's gallery keeps the width of its bubble.
     $: galleryProps = contentType === "gallery" && !(message instanceof ProximityChatMessage) ? { capped: true } : {};
 
+    // A Brick's reply with cards (reply cards): drawn for a message that is neither edited nor deleted and
+    // whose words are still the ones the cards were written for. "Show as text" turns this one reply back into its words, on this device only.
+    let showAsText = false;
+    // What the cards' buttons did lives here, not in the cards: showing the reply as text and back draws them again
+    const cardTaps = messageCardTaps();
+    $: replyCards = message.replyCards;
+    $: cardsBody = replyCards ? replyCards.segments.map((segment) => segment.text).join("") : undefined;
+    $: cardsDrawn =
+        replyCards?.hasCards === true &&
+        !showAsText &&
+        !$isDeleted &&
+        !$isModified &&
+        replyDepth === 0 &&
+        !isQuotedMessage &&
+        contentType === "text" &&
+        $content?.body === cardsBody;
+    // The toggle is offered only where the cards can be drawn: a top-level message that is not quoted
+    $: cardsAvailable =
+        replyCards?.hasCards === true &&
+        !$isDeleted &&
+        !$isModified &&
+        replyDepth === 0 &&
+        !isQuotedMessage &&
+        contentType === "text" &&
+        $content?.body === cardsBody;
+
+    // A card's words ask no outside site for anything (reply cards, F9): for a reply that carries cards, drawn or not, a
+    // preview comes only from the words around them. An edited one gets none.
+    $: previewBody =
+        message.wordsOutsideCards === undefined ? $content?.body : $isModified ? "" : message.wordsOutsideCards;
+    $: repeatsACard = replyCards ? previewRepeatsACard(previewBody, replyCards.segments) : false;
+
     // A text message with a link gets a card under it.
     // A bot's artifact is a card, not text: from the field of its direct message, or from the line it put in nearby chat.
     $: artifactCard = $isDeleted
@@ -216,7 +263,10 @@
     // changes: the message keeps its link for copying, replies and bots.
     // Some messages (images, files, deleted ones, some bots') come without a text body: they are shown as they are.
     const shownContent = derived(content, (value) =>
-        value && typeof value.body === "string" ? { ...value, body: bodyShownWithCard(value.body) } : value
+        // A reply with cards keeps every link in its words: the one at the end may be a card's, which gets no card below
+        value && typeof value.body === "string" && message.wordsOutsideCards === undefined
+            ? { ...value, body: bodyShownWithCard(value.body) }
+            : value
     );
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
 
@@ -253,7 +303,7 @@
         style={replyDepth === 0 ? "max-width: calc( 100% - 50px );" : "padding-left: 0"}
         class="message-grid container-grid justify-start overflow-visible relative {replyDepth === 0
             ? 'max-w-[calc(100% - 100px)]'
-            : ''} {isMyMessage ? 'justify-end grid-container-inverted pr-4' : 'justify-start pl-3'}"
+            : ''} {isMyMessage ? 'justify-end grid-container-inverted pe-4' : 'justify-start ps-3'}"
     >
         {#if showLabel}
             <div class="messageHeader" class:mine={isMyMessage} data-testid="messageLabel">
@@ -308,14 +358,21 @@
             class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
-                    {!isMyMessage && !messageFromSystem && !$isDeleted && !isSteps && replyDepth === 0
+                    {!isMyMessage &&
+            !messageFromSystem &&
+            !$isDeleted &&
+            !isSteps &&
+            !isAnswers &&
+            !artifactCard &&
+            replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
-                    {isMyMessage && !messageFromSystem && !$isDeleted && replyDepth === 0 && !notSent
+                    {isMyMessage && !messageFromSystem && !$isDeleted && !artifactCard && replyDepth === 0 && !notSent
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
                     {deleteFailed && !$isDeleted ? 'delete-failed border border-dashed border-danger-400/60' : ''}
+                    {showNotSentLine ? 'send-failed border border-dashed border-danger-400/60' : ''}
                     {$reactionsWithUsers.length > 0 && !$isDeleted && replyDepth === 0 ? 'mb-4 p-0.5' : ''}
                     {!isQuotedMessage ? 'my' : ''}"
         >
@@ -350,12 +407,44 @@
 
                 {#if isSteps}
                     <BotStepsLine {steps} />
+                {:else if isAnswers}
+                    <BotAnswersCard
+                        {answers}
+                        undo={message.undoAnswers && (() => message.undoAnswers?.() ?? Promise.resolve())}
+                    />
                 {:else if !notSent}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
                     {/if}
                     {#if artifactCard}
-                        <ArtifactCardView card={artifactCard} makerName={sender?.username} />
+                        <div class="artifact-card-holder">
+                            <ArtifactCardView
+                                card={artifactCard}
+                                makerName={sender?.username}
+                                mine={isMyMessage}
+                                senderUuid={sender?.uuid}
+                            />
+                        </div>
+                    {:else if cardsDrawn && replyCards}
+                        <ReplyCards
+                            segments={replyCards.segments}
+                            {content}
+                            botName={sender?.username ?? ""}
+                            messageId={id}
+                            taps={cardTaps}
+                            on:updateMessageBody={updateMessageBody}
+                        />
+                        <!-- A link in the words around the cards, which a card may already show -->
+                        {#if !repeatsACard}
+                            <LinkPreview
+                                body={previewBody}
+                                mine={isMyMessage}
+                                alone={false}
+                                brick={message.brickDirect === true}
+                                senderUuid={sender?.uuid}
+                                cardedRoomUrl={message.roomLink?.url}
+                            />
+                        {/if}
                     {:else if !hasLinkCard}
                         <svelte:component
                             this={messageType[contentType]}
@@ -371,7 +460,20 @@
                                 content={shownContent}
                             />
                         {/if}
-                        <LinkPreview body={$content?.body} mine={isMyMessage} alone={shownBody === ""} />
+                        <LinkPreview
+                            body={previewBody}
+                            mine={isMyMessage}
+                            alone={shownBody === ""}
+                            brick={message.brickDirect === true}
+                            senderUuid={sender?.uuid}
+                            cardedRoomUrl={message.roomLink?.url}
+                            linkHidden={shownBody !== $content?.body?.trim()}
+                        />
+                    {/if}
+                    {#if cardsAvailable}
+                        <button class="show-as-text" type="button" on:click={() => (showAsText = !showAsText)}>
+                            {showAsText ? $LL.chat.replyCards.showCards() : $LL.chat.replyCards.showText()}
+                        </button>
                     {/if}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="body" />
@@ -381,6 +483,13 @@
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />
+                    {/if}
+                    {#if message.brickWork && !$isDeleted && !isQuotedMessage && replyDepth === 0}
+                        {#if message.brickWork.at === "start"}
+                            <BrickWorkCard workId={message.brickWork.id} />
+                        {:else}
+                            <BrickWorkedWith workId={message.brickWork.id} />
+                        {/if}
                     {/if}
                 {:else if $content.body.trim() !== ""}
                     <div class="opacity-70">
@@ -407,6 +516,30 @@
                     </p>
                 {/if}
 
+                {#if unsent && showNotSentLine}
+                    <p
+                        class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
+                        data-testid="messageSendFailed"
+                        role="status"
+                    >
+                        <IconAlertTriangle font-size="14" class="mt-[3px] shrink-0 text-danger-400" />
+                        <span
+                            >{$LL.chat.messageNotSent()}
+                            <button
+                                type="button"
+                                class="send-failed-action m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageSendRetry"
+                                on:click={() => unsent?.retry()}>{$LL.chat.deleteRetry()}</button
+                            >
+                            <button
+                                type="button"
+                                class="send-failed-action m-0 ms-4 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageSendDelete"
+                                on:click={() => unsent?.discard()}>{$LL.chat.delete()}</button
+                            ></span
+                        >
+                    </p>
+                {/if}
                 {#if deleteFailed}
                     <p
                         class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
@@ -430,7 +563,7 @@
                 {#if $reactionsWithUsers.length > 0}
                     <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
-                {#if $isModified && !isSteps}
+                {#if $isModified && !isSteps && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
                         ({$LL.chat.messageEdited()})
                     </div>
@@ -553,6 +686,17 @@
         opacity: 0.55;
     }
 
+    /* Easier to hit with a finger than the words alone, and never the other one's. */
+    .send-failed-action {
+        position: relative;
+    }
+
+    .send-failed-action::after {
+        content: "";
+        position: absolute;
+        inset: -10px -8px;
+    }
+
     .message.lifted {
         transform: scale(1.02);
         box-shadow: 0 14px 30px rgb(0 0 0 / 0.55);
@@ -589,6 +733,22 @@
     }
 
     /* Outside the bubble. The name is a little smaller than the text but heavier, so it reads as a label. */
+    /* Turns one reply between its cards and its plain words (this device only). */
+    .show-as-text {
+        display: block;
+        margin: 0 10px 6px;
+        padding: 2px 0;
+        background: none;
+        border: 0;
+        color: rgba(255, 255, 255, 0.65);
+        font-size: 11px;
+        text-decoration: underline;
+        cursor: pointer;
+    }
+    .show-as-text:hover,
+    .show-as-text:focus-visible {
+        color: white;
+    }
     .messageHeader {
         grid-area: label;
         display: flex;
@@ -632,6 +792,12 @@
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
         min-width: 0;
+    }
+
+    /* A bot's artifact card stands on its own, with no bubble behind it: its frame is its edge. */
+    .artifact-card-holder {
+        width: 318px;
+        max-width: 100%;
     }
 
     .message {

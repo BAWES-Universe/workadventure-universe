@@ -128,6 +128,26 @@ it('requires an actual second read of that invoice from that App before announci
     expect(await model.run(run(), async () => true)).toMatchObject({ result: { kind: 'tell', records: { raised: [bill] } } });
 });
 
+it('asks for that second read also of a bill listed past what one report keeps', async () => {
+    const paid = Array.from({ length: 60 }, (_one, index) => ({ source: news.source, ref: `inv-${1000 + index}`, state: 'paid' }));
+    const bill = { ...news, state: 'failed' };
+    const finish = { ...proposed, raised: [...paid, bill] };
+    const app = { definitions: [], waiting: () => false, has: () => true, call: async (_name: string, args: { first?: boolean }, source: (id: string) => void) => {
+        source(old.source);
+        return args.first ? JSON.stringify({ ids: [...paid.map((one) => one.ref), bill.ref] }) : '{"items":[]}';
+    } };
+    const model = new ModelTaskRunner({
+        ai: { runBrickTask: async ({ runTool }) => {
+            await runTool('inbox', { first: true });
+            expect(await runTool('finish_check', finish)).toContain('Look again');
+            await runTool('inbox', { search: 'receipt ' + bill.ref });
+            expect(await runTool('finish_check', finish)).toContain('"ok"');
+            return { ended: 'final' };
+        } }, brick: async () => brick, apps: { open: async () => app }, readPage: async () => ({}),
+    });
+    await model.run(run(), async () => true);
+});
+
 it('does not take a partial empty receipt search for a lookup that found no later receipt', async () => {
     const bill = { ...news, state: 'failed' };
     const finish = { ...proposed, raised: [bill] };
@@ -245,8 +265,8 @@ it('fires just the chosen occurrence at its time, with no model call, and does n
     const { fire, model, say, api } = dispatch(task, { kind: 'failed', error: 'no model here' });
     await fire();
     expect(model).not.toHaveBeenCalled();
-    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', 'Reminder: Item from 8:00 AM', expect.stringMatching(/^brick-run:occ-1:[0-9a-f]{12}$/),
-        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Item from 8:00 AM' }] } });
+    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', 'Reminder: Item from 8:00 AM', 'brick-run:occ-1',
+        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Item from 8:00 AM' }], told: expect.any(String) } });
     expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', { outcome: 'spoke', raised: [old], result: 'Reminder: Item from 8:00 AM' });
     expect(api.report).toHaveBeenCalledWith('occ-1', { attempt: 1, outcome: 'spoke', state: 'done', raised: [old], result: 'Reminder: Item from 8:00 AM' });
     const missing = dispatch(run({ itemReminder: true, checkpoint: null }), { kind: 'failed', error: 'no model here' });
@@ -273,8 +293,8 @@ it('keeps private names in the chat field in order, with no labels in the stored
     const result = decide({ ...proposed, raised: [{ ...news, name: 'Design' }, { ...old, name: 'Postline' }] }, task);
     const { say, api, fire } = dispatch(task, { kind: 'result', result });
     await fire();
-    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', proposed.message, expect.stringMatching(/^brick-run:occ-1:[0-9a-f]{12}$/),
-        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }, { name: 'Postline' }] } });
+    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', proposed.message, 'brick-run:occ-1',
+        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }, { name: 'Postline' }], told: expect.any(String) } });
     expect(JSON.stringify([vi.mocked(api.report).mock.calls, vi.mocked(api.keepDelivered).mock.calls])).not.toMatch(/Postline|Design/);
 });
 
@@ -360,19 +380,17 @@ it('the App that was approved supplies the id after routing, even when the model
     expect(await check.run(run(), async () => true)).toMatchObject({ result: { records: { raised: [{ ...news, source: app }] } } });
 });
 
-it.each(['ask', 'reached'] as const)('keeps the exact chat event for a goal result carrying items (%s)', async (kind) => {
+it.each(['ask_them', 'reached'] as const)('keeps the exact chat event for a goal that asks about items (%s)', async (kind) => {
     const task = run({ kind: 'goal', checkpoint: checkpoint() });
-    const result = decide({ ...proposed, result: kind === 'ask' ? 'ask_them' : 'reached', ask: 'unsure', evidence: 'Confirmed.', raised: [{ ...news, name: 'Design' }] }, task);
+    const result = decide({ ...proposed, result: kind, ask: 'unsure', evidence: 'Confirmed.', raised: [{ ...news, name: 'Design' }] }, task);
     const { say, api, fire } = dispatch(task, { kind: 'result', result });
     vi.mocked(api.report).mockResolvedValue({ tellPerson: false, askPerson: 'unsure' });
     api.keepAsked = vi.fn(async () => true);
     await fire();
-    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', expect.stringContaining(proposed.message), kind === 'ask' ? 'brick-run:occ-1' : expect.stringMatching(/^brick-run:occ-1:[0-9a-f]{12}$/),
-        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }] } });
-    expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', expect.objectContaining({
-        outcome: kind === 'ask' ? 'waiting' : 'spoke', result: kind === 'ask' ? proposed.message : 'Confirmed.', raised: [news],
-    }));
-    expect(api.keepAsked).toHaveBeenCalledTimes(kind === 'ask' ? 1 : 0);
+    expect(say).toHaveBeenCalledWith('brick-1', '@p:example.test', expect.stringContaining(proposed.message), 'brick-ask:occ-1',
+        { check: { v: 1, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Design' }], told: expect.any(String) } });
+    expect(api.keepDelivered).toHaveBeenCalledWith('occ-1', '$notification', expect.objectContaining({ outcome: 'waiting', result: proposed.message, raised: [news] }));
+    expect(api.keepAsked).toHaveBeenCalledTimes(1);
 });
 
 it('keeps a message that went out and the report it carried when Orbit did not take the delivery, and offers only those again', async () => {

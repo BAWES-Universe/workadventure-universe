@@ -15,7 +15,8 @@ const eventId = '$sample';
 const sender = '@brick:universe.test';
 const room = '!sample:universe.test';
 const at = '2026-12-07T03:58:00.000Z';
-const offer = 'Shall I look for the receipt?';
+const offer = 'Shall I look for the receipt and remind you on 2026-12-07 09:30:00?';
+const field = { v: 1, runId, itemId, items: [{ name: 'Postline' }], offer: { tool: 'set_reminder', text: 'Look for the receipt', detail: '2026-12-07 09:30:00' } };
 const cases = [
     ['One offer', 'yes', '', 'one'],
     ['Two offers', 'yes', '', 'which'],
@@ -53,7 +54,7 @@ async function compare([scenario, words, action, expected]: string[]) {
         stillTheirs: () => true,
         read: async () => ({
             type: 'm.room.message', event_id: eventId, room_id: room, sender,
-            content: { msgtype: 'm.text', 'net.bawes.universe.alone': true, body: scenario === 'Two offers' ? offer + ' Shall I wait?' : offer },
+            content: { msgtype: 'm.text', 'net.bawes.universe.alone': true, 'universe.check': field, body: scenario === 'Two offers' ? offer + ' Shall I wait?' : offer },
         }),
     }, async () => {
         const read = await runTaskTool('my_tasks', { read_check: true }, context);

@@ -32,7 +32,9 @@ function makeClient(history: Record<string, MatrixEvent[]>, joined: string[] | n
             const start = from ? Number(from) : 0;
             const events = (history[room] ?? []).slice(start, start + 2);
             const next = start + 2;
-            return { events, end: next < (history[room] ?? []).length ? String(next) : undefined, all };
+            // A redacted event comes back marked, as the homeserver gives it
+            const marked = events.map((event) => (redacted.includes(event.event_id) ? { ...event, unsigned: { ...(event as any).unsigned, redacted_because: {} } } : event));
+            return { events: marked, end: next < (history[room] ?? []).length ? String(next) : undefined, all };
         }),
         redactEvent: vi.fn(async (_u: string, _room: string, eventId: string) => void redacted.push(eventId)),
         leaveRoom: vi.fn(async () => undefined),
@@ -279,7 +281,7 @@ describe('MatrixDmBridge: purging a deleted Brick\'s chats (R29)', () => {
         client.setDisplayName = vi.fn(async () => undefined);
         const bridge = new MatrixDmBridge(config, client as never, stores.deps) as any;
         expect(await bridge.purgeChats(BOT)).toBe(true);
-        await bridge.ensureBotAccount(BOT, { name: 'Nora' });
+        await bridge.ensureBotAccount(BOT);
         expect(client.ensureRegistered).not.toHaveBeenCalled();
         expect(client.setDisplayName).not.toHaveBeenCalled();
         await bridge.rememberWaiting(BOT, said('$w1', ALICE, ROOM_A));
@@ -292,8 +294,9 @@ describe('MatrixDmBridge: purging a deleted Brick\'s chats (R29)', () => {
         let release!: () => void;
         client.ensureRegistered = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
         client.setDisplayName = vi.fn(async () => undefined);
+        stores.deps.getBotConfig = vi.fn(async () => ({ name: 'Nora' })) as never;
         const bridge = new MatrixDmBridge(config, client as never, stores.deps) as any;
-        const writing = bridge.ensureBotAccount(BOT, { name: 'Nora' });
+        const writing = bridge.ensureBotAccount(BOT);
         const purging = bridge.purgeChats(BOT);
         await new Promise((resolve) => setTimeout(resolve, 10));
         expect(client.clearProfile).not.toHaveBeenCalled();

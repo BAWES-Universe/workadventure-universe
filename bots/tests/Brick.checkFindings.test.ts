@@ -180,7 +180,7 @@ describe('a goal that names a thing a later receipt changes', () => {
         const outcome = await model.run(goal, async () => true);
         expect(answers[0]).toContain('newest state');
         expect(answers[1]).toContain('"ok":true');
-        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'reached', evidence: 'A later receipt shows paid.' } });
+        expect(outcome).toMatchObject({ kind: 'result', result: { kind: 'ask', ask: 'unsure', askAgain: true, message: 'It was paid.', records: { raised: [expect.objectContaining({ state: 'paid' })] } } });
     });
 });
 
@@ -226,7 +226,7 @@ describe('a message that went out and whose receipt Orbit did not keep', () => {
         expect(api1.report).toHaveBeenCalledWith('occ-1', expect.objectContaining({ result: 'A payment failed.', raised: [failed('inv_00042')] }));
     });
 
-    it('gives a message with tracked things a transaction id of its own words', async () => {
+    it('keeps the occurrence id stable when another attempt words the same tracked message differently', async () => {
         const task = run({ checkpoint: { lastCompleteAt: at, told: [] } });
         const sent: string[] = [];
         for (const message of ['A payment failed.', 'Words that differ.']) {
@@ -238,8 +238,7 @@ describe('a message that went out and whose receipt Orbit did not keep', () => {
             await runner.tick();
             await runner.idle();
         }
-        expect(sent[0]).not.toBe(sent[1]);
-        expect(sent[0]).toMatch(/^brick-run:occ-1:/);
+        expect(sent).toEqual(['brick-run:occ-1', 'brick-run:occ-1']);
     });
 
     it('keeps a goal question without its receipt asked only until Orbit has the receipt, and never asks twice', async () => {

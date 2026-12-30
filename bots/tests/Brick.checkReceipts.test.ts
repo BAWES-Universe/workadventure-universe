@@ -206,7 +206,7 @@ describe('what a message carries to the chat', () => {
     it('hands the check field (and nothing else of the extras) through the speaker to the bridge', async () => {
         const speak = vi.fn(async () => ({ ok: true as const, eventId: '$e' }));
         const speaker = brickSpeaker({ speakInDirectChat: speak } as never);
-        const check = { v: 1 as const, runId: 'occ-1', itemId: 'item-1', items: [{ name: 'Gas' }] };
+        const check = { v: 1 as const, runId: 'occ-1', itemId: 'item-1', told: 'abc0123456789def', items: [{ name: 'Gas' }] };
         expect(await speaker.say('brick-1', '@p:example.test', 'Hi', 'txn-1', { check })).toEqual({ ok: true, eventId: '$e' });
         expect(speak).toHaveBeenCalledWith('brick-1', '@p:example.test', 'Hi', 'txn-1', { check });
         const refused = brickSpeaker({ speakInDirectChat: vi.fn(async () => ({ ok: false as const, reason: 'refused' })) } as never);

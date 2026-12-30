@@ -193,11 +193,13 @@ describe("the bot page's Tools screens (game #1655)", () => {
         );
         await mountServer();
         expect(byTestId("bot-tools-heading-changesThings")?.textContent).toContain(
-            "This bot shows the person chatting a card and waits for their OK, every time."
+            "This Brick shows the person chatting a card and waits for their OK, every time."
         );
         await click(byTestId("bot-tools-choice-changesThings-off"));
         expect(mocks.saveMcpServerSettings).toHaveBeenCalledWith("b1", "s1", { changesThings: "off" });
-        expect(byTestId("bot-tools-heading-changesThings")?.textContent).toContain("This bot never uses these tools.");
+        expect(byTestId("bot-tools-heading-changesThings")?.textContent).toContain(
+            "This Brick never uses these tools."
+        );
     });
 
     it("puts a choice back and says so when Orbit refuses it", async () => {
@@ -491,7 +493,7 @@ describe("the bot page's Tools screens (game #1655)", () => {
         it("shows how long a card waits, the most things it makes before asking, and when it asks which way to go", async () => {
             mocks.getBotToolSettings.mockResolvedValue(settings);
             await mountApprovals();
-            expect(target.textContent).toContain("Before this bot changes, deletes or sends something");
+            expect(target.textContent).toContain("Before this Brick changes, deletes or sends something");
             expect(picked("Waits for a tap")).toBe("10 min");
             expect(picked("Asks before making more than")).toBe("5");
             expect(picked("Asks which way to go")).toBe("Rarely");

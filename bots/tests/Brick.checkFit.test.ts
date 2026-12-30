@@ -80,4 +80,3 @@ describe('the offer of a message', () => {
         expect(ask('Is it paid? Shall I look for the receipt?')).not.toHaveProperty('offer');
     });
 });
-
