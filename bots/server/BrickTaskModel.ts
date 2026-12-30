@@ -59,6 +59,7 @@ export class ModelTaskRunner implements BrickTaskModel {
         const reads = new CheckReads();
         let finish: Record<string, unknown> = {};
         let askedShorter = false;
+        let askedNewer = false;
         // `last`: no round comes after this one, so a finish is judged as it is and nothing more is asked of it
         const runTool = async (name: string, args: Record<string, unknown>, last = false): Promise<string> => {
             if (name === READ_PAGE_TOOL) {
@@ -83,6 +84,11 @@ export class ModelTaskRunner implements BrickTaskModel {
                 if (!last && !askedShorter && read.result.kind !== 'cannot' && read.result.kind !== 'nothing_new' && typeof args.message === 'string' && args.message.trim().length > MESSAGE_MAX) {
                     askedShorter = true;
                     return JSON.stringify({ error: `The message is longer than ${MESSAGE_MAX} characters, so its end would be lost. Call finish_check again with a shorter one that keeps every item, and give every raised item a short name and detail.` });
+                }
+                // A goal's own question or evidence is sent as written: a later receipt that changes a thing it names would leave the old claim next to the new state
+                if (!last && !askedNewer && (read.result.kind === 'ask' || read.result.kind === 'reached') && !apps?.waiting() && reads.changes([...(read.result.records?.raised ?? []), ...(read.result.records?.held ?? [])])) {
+                    askedNewer = true;
+                    return JSON.stringify({ error: 'A later receipt or reversal you read changes the state of a thing you named. Use its newest state and rewrite your message and evidence to match, then call finish_check again.' });
                 }
                 finish = args;
                 result = read.result;

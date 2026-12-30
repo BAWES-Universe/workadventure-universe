@@ -9,6 +9,7 @@ import { describe, expect, it, vi } from 'vitest';
 import axios from 'axios';
 import { MatrixDmBridge, chatRefusedForGood, computerFileMsgtype } from '../matrix/MatrixDmBridge';
 import type { AttachedFile } from '../server/ComputerReports';
+import { brickSpeaker } from '../server/BrickSpeaker';
 import { AdminApiService } from '../server/AdminApiService';
 import { BrickRunner, RUNNABLE_KINDS, dueRunOf, reminderText, transactionIdOfRun, type BrickRunnerApi, type BrickSpeaker, type DueRun, type RunReport } from '../server/BrickRunner';
 
@@ -243,6 +244,13 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         const { bridge, sendMessage } = bridgeWith({});
         expect(await bridge.speakInDirectChat(BRICK, SARA, 'Reminder: Pick up the car', 'brick-run:run-1')).toEqual({ ok: true, eventId: '$said' });
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Pick up the car', 'net.bawes.universe.alone': true }, 'brick-run:run-1');
+    });
+
+    it('puts the check field of a tracked message in the same event, and leaves the event as it was without one', async () => {
+        const { bridge, sendMessage } = bridgeWith({});
+        const check = { v: 1 as const, runId: 'run-1', itemId: 'item-1', told: 'abd0123456789def', items: [{ name: 'Gas' }, { name: null }] };
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Two bills.', 'brick-run:run-1:abc', { check })).toEqual({ ok: true, eventId: '$said' });
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Two bills.', 'net.bawes.universe.alone': true, 'universe.check': check }, 'brick-run:run-1:abc');
     });
 
     it('says whether an earlier try’s words are what is in the chat, only when a try handed out again asks', async () => {
@@ -640,7 +648,7 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
                 keepHeldTold: async () => true,
                 report: async () => ({ tellPerson: false }),
             },
-            { say: (brickId, matrixUserId, text, transactionId) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId) },
+            brickSpeaker(bridge),
             { warn: () => undefined }
         );
         expect(await runner.tick()).toBe(1);
@@ -684,7 +692,9 @@ describe('the bot server asks Orbit only for what it can run', () => {
 
 describe('the server’s speaker for reminders and checks', () => {
     it('hands the chat what a message carries, the check it came from among it (the server cannot be started in a test, so its source is read)', () => {
-        const source = readFileSync(join(__dirname, '..', 'server', 'index.ts'), 'utf8');
+        const entry = readFileSync(join(__dirname, '..', 'server', 'index.ts'), 'utf8');
+        expect(entry).toContain('brickSpeaker(bridge)');
+        const source = readFileSync(join(__dirname, '..', 'server', 'BrickSpeaker.ts'), 'utf8');
         expect(source).toContain('say: async (brickId, matrixUserId, text, transactionId, extra) => {');
         expect(source).toContain('bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra)');
     });
