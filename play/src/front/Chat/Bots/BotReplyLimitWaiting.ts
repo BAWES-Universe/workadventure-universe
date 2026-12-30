@@ -8,8 +8,8 @@ export interface WaitingWork {
     item: GoalItem;
     /** It ran at least once. */
     started: boolean;
-    /** It waits for the person's word on their own account: what goes back with "Go on", so the word is for that account. */
-    goOnKey?: string;
+    /** Orbit says it waits for the person's word on an account of their own: "Go on" then names the account the card showed. */
+    waitsForWord?: boolean;
 }
 
 /** Every row by its id as Orbit sent it, the checks listed under a goal included. */
@@ -36,11 +36,10 @@ export function readWaitingWork(value: unknown, botId: string): WaitingWork[] {
         .sort((a, b) => place(a) - place(b) || (a.nextDueAt ?? 0) - (b.nextDueAt ?? 0))
         .map((item) => {
             const row = rows.get(item.id);
-            const key = (row?.goOn as { key?: unknown } | undefined)?.key;
             return {
                 item,
                 started: typeof row?.lastRunAt === "string",
-                ...(typeof key === "string" && key ? { goOnKey: key } : {}),
+                ...(row?.goOn ? { waitsForWord: true } : {}),
             };
         });
 }

@@ -198,13 +198,16 @@
         }
     }
 
-    /** Only what is held is told: "run" on any other would start it at once. */
-    async function tellToGoOn(botId: string, itemId: string) {
+    /**
+     * Only what is held is told: "run" on any other would start it at once. The word is for the account the card showed: Orbit
+     * refuses it when the Brick has been moved to another one since.
+     */
+    async function tellToGoOn(botId: string, itemId: string, shownKeyId: string) {
         const now = readWaitingWork(await botApiService.getBrickItems(botId), botId);
         const held = now.find(({ item }) => item.id === itemId && item.heldSince !== null);
         if (!held) return;
-        if (held.goOnKey === undefined) await botApiService.tapBrickItem(botId, itemId, "run");
-        else await botApiService.tapBrickItem(botId, itemId, "run", undefined, held.goOnKey);
+        if (held.waitsForWord) await botApiService.tapBrickItem(botId, itemId, "run", undefined, shownKeyId);
+        else await botApiService.tapBrickItem(botId, itemId, "run");
     }
 
     /** Moves the Brick to the key, once, and then lets the one tapped go on. With none, it is for chat. */
@@ -219,7 +222,7 @@
             const botId = replyLimit.botId;
             if (!moved) await moveToKey(botId, id).then(() => (moved = true));
             if (work) {
-                await tellToGoOn(botId, work.item.id);
+                await tellToGoOn(botId, work.item.id, id);
                 goingOn = new Set(goingOn).add(work.item.id);
             }
             switchedToOwnKey.add(key, account);

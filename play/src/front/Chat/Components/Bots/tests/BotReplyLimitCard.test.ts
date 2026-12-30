@@ -277,6 +277,18 @@ describe("the reply limit card (approved 27 Dec)", () => {
         expect(game.changeMyBrick).toHaveBeenCalledOnce();
     });
 
+    it("never says go on for another account than the one the card showed", async () => {
+        const held = waits("t-1", "Three hotels");
+        await toKeyWorks([held]);
+        // Meanwhile the Brick was moved to another account in another tab, and Orbit refuses a word for this one
+        game.getBrickItems.mockResolvedValue({ items: [{ ...held, goOn: { account: "Anthropic", key: "key-2" } }] });
+        game.tapBrickItem.mockRejectedValue(Object.assign(new Error("account_changed"), { status: 409 }));
+        await press("botReplyLimitGoOn");
+        expect(game.tapBrickItem).toHaveBeenCalledExactlyOnceWith("b-1", "t-1", "run", undefined, "key-1");
+        // Nothing is shown as going on: the same button is still there
+        expect(byId("botReplyLimitGoOn")).not.toBeNull();
+    });
+
     it("says every day for another time of day, and resume for a job that isn't every day", async () => {
         await toKeyWorks([
             job("j-1", "Evening news", { ...morning, time: "20:00" }),
