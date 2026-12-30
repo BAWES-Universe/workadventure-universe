@@ -567,12 +567,21 @@ const CONDITION_START = new RegExp(
         '(?![\\p{L}\\p{N}_])',
     'iu'
 );
-/** The same condition on the owner, said last ("publish it if I confirm"). */
-const OWNER_CONDITION_LAST = new RegExp(
-    '(?<![\\p{L}\\p{N}_])(?:(?:if|when|once|after|as\\s+soon\\s+as)\\s+I\\s+(?:confirm|approve|agree|say(?:\\s+(?:so|yes))?|ok|okay|allow)(?:\\s+(?:it|this|that))?' +
-        '|(?:إذا|اذا|لو|لما|بعد\\s+ما)\\s+(?:أكدت|اكدت|وافقت|قلت\\s+لك|سمحت))[^\\p{L}\\p{N}]*$',
+/**
+ * The same condition on the owner, anywhere in the task ("publish it if I confirm first"). Whatever follows the verb ("first", "it, please")
+ * changes nothing about the waiting, so nothing is required after it. A bare "لو سمحت" is "please", not a condition.
+ */
+const OWNER_CONDITION = new RegExp(
+    '(?<![\\p{L}\\p{N}_])(?:(?:if|when|once|after|as\\s+(?:soon|long)\\s+as|provided(?:\\s+that)?|assuming|on\\s+condition(?:\\s+that)?)\\s+(?:I|we)' +
+        '(?:\\s+(?:first|also|then|do|explicitly|actually|personally))*\\s+' +
+        '(?:confirm|approve|agree|say|ok(?:ay)?|allow|sign\\s+off|green[-\\s]?light' +
+        '|(?:have\\s+)?(?:confirmed|approved|agreed)\\s+(?:it|this|that)\\s+first' +
+        '|tell\\s+(?:you|her|him|them)|give\\s+(?:(?:you|it|her|him|them)\\s+)?(?:(?:the|my|an?)\\s+)?(?:ok|okay|go[-\\s]?ahead|green[-\\s]?light|word|approval|yes))' +
+        '|(?:pending|subject\\s+to|upon)\\s+(?:my|our)\\s+(?:approval|confirmation|ok|okay|go[-\\s]?ahead)' +
+        '|و?(?:إذا|اذا|لو|لما|بعد\\s+ما)\\s+(?:(?:أنا|انا)\\s+(?:أكدت|اكدت|وافقت|قلت|سمحت)|(?:أكدت|اكدت|وافقت|قلت\\s+لك|سمحت\\s+(?:لك|بذلك))))(?![\\p{L}\\p{N}_])',
     'iu'
 );
+
 /**
  * Asking the helper how things are going, in a short task. The helper holds no job state, so that is not work to pass on. Judged by what is
  * asked for, not by the word alone: "review the status page" and "review the progress report" are tasks.
@@ -672,7 +681,7 @@ function ownerTask(instruction: string, name: string): string {
     if (LATER_LAST_WORDS.some((re) => re.test(task)) || RETRACTION_LAST_WORDS.some((re) => re.test(task))) return unclear;
     if (RESTRICTION_START.test(opening) && !RESTRICTION_THEN_TASK.test(opening)) return unclear;
     if (RETRACTION.test(task) || RETRACTION_END.test(task)) return unclear;
-    if (CONDITION_START.test(opening) || OWNER_CONDITION_LAST.test(task)) return unclear;
+    if (CONDITION_START.test(opening) || OWNER_CONDITION.test(task)) return unclear;
     if (opening.split(/\s+/u).length <= 6 && STATUS_REQUEST.some((re) => re.test(opening))) return unclear;
     return task;
 }

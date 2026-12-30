@@ -211,6 +211,17 @@ describe('private work tools', () => {
             'Ask Build Brick: publish the page if I confirm',
             'Ask Build Brick to publish the page when I approve it.',
             'اطلب من Build Brick إذا وافقت انشر الصفحة',
+            // Words after the condition change nothing: it still waits on the owner
+            'Ask Build Brick to summarize the notes if I confirm first',
+            'Ask Build Brick to summarize the notes if I approve it first',
+            'Ask Build Brick to publish the page when I approve the draft, please',
+            'Ask Build Brick to publish it if I first confirm',
+            'Ask Build Brick to publish it, provided I agree beforehand',
+            'Ask Build Brick to publish it as soon as I give the go-ahead tonight',
+            'Ask Build Brick to publish it pending my approval',
+            'اطلب من Build Brick انشر الصفحة إذا سمحت لك',
+            'اطلب من Build Brick انشر الصفحة إذا وافقت أولا',
+            'اطلب من Build Brick انشر الصفحة ولو أنا وافقت بعدها',
             'اطلب من Build Brick انشر الصفحة لو وافقت',
             'Ask Build Brick: share your status',
             'Build Brick: any progress updates',
@@ -326,6 +337,9 @@ describe('private work tools', () => {
             ['Have Build Brick review the page', 'review the page'],
             ['Get Build Brick to check the status page layout and the progress bar colors', 'check the status page layout and the progress bar colors'],
             ['Ask Build Brick to review the Monday report', 'review the Monday report'],
+            // Something that already happened is not a condition
+            ['Ask Build Brick to explain what broke when I approved it', 'explain what broke when I approved it'],
+            ['اطلب من Build Brick مراجعة الصفحة لو سمحت', 'مراجعة الصفحة لو سمحت'],
             // The word "status" or "progress" inside a task is not asking how a job is going
             ['Ask Build Brick to review the status page', 'review the status page'],
             ['Ask Build Brick: please review the page', 'please review the page'],
