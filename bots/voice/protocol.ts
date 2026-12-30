@@ -49,6 +49,8 @@ export interface SpeechConfig { adapter: string; model: string; voiceId: string;
  * bot server sends it only to a worker that named this.
  */
 export const SAY_ONLY_FOR = 'say.onlyFor';
+/** Supports an expression override scoped to one spoken reply. Never changes session.open. */
+export const SAY_EXPRESSION = 'say.expression';
 /**
  * With say.sentences, segment ids take the form s<reply>:<zero-based index>:<count>.
  * The original s<reply> names the entire playback in progress reports and bot.retract.
@@ -64,7 +66,7 @@ export type ToWorker =
     /** `requestId`: the worker answers with `mode.ack` once the person's audio path follows the mode (only with `participantId`). */
     | { type: 'mode.set'; sessionId: string; mode: VoiceMode; participantId?: string; requestId?: string }
     /** `onlyFor`: the one person this reply is for (their participant id); see `SAY_ONLY_FOR`. */
-    | { type: 'bot.say'; sessionId: string; segmentId: string; text: string; committed: true; lang?: string; maxMs?: number; onlyFor?: string }
+    | { type: 'bot.say'; expression?: VoiceExpression; sessionId: string; segmentId: string; text: string; committed: true; lang?: string; maxMs?: number; onlyFor?: string }
     | { type: 'bot.retract'; sessionId: string; segmentId: string }
     | { type: 'voice.stop'; sessionId: string; reason: 'allowance_ended' | 'other' }
     | { type: 'session.end'; sessionId: string }

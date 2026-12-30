@@ -23,7 +23,7 @@
  * again). Nothing else changes: the chat, the bubble and everyone else's voice carry on.
  */
 import type { PrivateEventPusherToFront, SpaceUser } from '@workadventure/messages';
-import { SAY_ONLY_FOR, SAY_SENTENCES } from './protocol';
+import { SAY_EXPRESSION, type VoiceExpression, SAY_ONLY_FOR, SAY_SENTENCES } from './protocol';
 import { speechSegments } from '../ai/SentenceSplitter';
 import { VoiceLanguages } from './VoiceLanguages';
 import type { FromWorker, LeaveReason, ListenInfo, ListenReason, ProviderPart, ToWorker, VoiceDraft, VoiceMode, VoiceSignal, VoiceStatus } from './protocol';
@@ -95,6 +95,7 @@ interface Bubble {
      * session started. Not known until then, and nothing for one person alone is said meanwhile.
      */
     keepsToOne?: boolean;
+    canExpress?: boolean;
     /** Only a worker that advertised this can enforce one playback budget across multiple sentences. */
     sentences?: boolean;
 }
@@ -1358,6 +1359,7 @@ export class VoiceCalls {
             // What this session's worker can do: from here on a reply for one person alone can be said, to them only
             const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
             if (bubble) {
+                bubble.canExpress = message.features?.includes(SAY_EXPRESSION) === true;
                 bubble.keepsToOne = message.features?.includes(SAY_ONLY_FOR) === true;
                 bubble.sentences = message.features?.includes(SAY_SENTENCES) === true;
             }
@@ -1950,7 +1952,7 @@ export class VoiceCalls {
      * when someone walks up while it plays. A worker that cannot do that speaks to the whole bubble, so it is given the
      * reply only while that person is alone with the bot; otherwise the reply is not said (false), and stays in their chat.
      */
-    say(spaceName: string, segmentId: string, text: string, maxMs?: number, onlyFor?: string): boolean {
+    say(spaceName: string, segmentId: string, text: string, maxMs?: number, onlyFor?: string, expression?: VoiceExpression): boolean {
         // Never out loud while another voice bot is here
         if (this.crowded(spaceName)) return false;
         const bubble = this.bubbles.get(spaceName);
@@ -1965,7 +1967,7 @@ export class VoiceCalls {
         for (const [index, words] of parts.entries()) {
             const id = parts.length > 1 ? `${segmentId}:${index}:${parts.length}` : segmentId;
             const sent = this.post({
-                type: 'bot.say', sessionId: bubble.sessionId, committed: true, text: words,
+                type: 'bot.say', sessionId: bubble.sessionId, ...(bubble.canExpress && expression ? { expression } : {}), committed: true, text: words,
                 segmentId: id, ...(maxMs ? { maxMs } : {}), ...to,
             });
             if (!sent) {

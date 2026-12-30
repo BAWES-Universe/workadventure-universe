@@ -257,14 +257,14 @@ export class Session {
     private speakingFor(config?: SpeechConfig, expression?: Expression): { voice: Voice; provider?: ProviderReporter } {
         if (!config) {
             const speech = this.host.defaultSpeech;
-            return { voice: { speak: (request) => speech.speak({ ...request, settings: FAKE_SPEECH_SETTINGS, expression }) } };
+            return { voice: { speak: (request) => speech.speak({ ...request, settings: FAKE_SPEECH_SETTINGS, expression: this.expressionForReply(expression) }) } };
         }
         const settings: SpeechSettings = { adapter: config.adapter, model: config.model, voiceId: config.voiceId, key: new Secret(config.key ?? ''), endpoint: config.endpoint, region: config.region, language: config.language };
         const connector = this.host.connectors.speech(config.adapter);
         const voice: Voice = {
             speak: (request) =>
                 connector
-                    ? connector.speak({ ...request, lang: request.lang ?? settings.language, settings, expression })
+                    ? connector.speak({ ...request, lang: request.lang ?? settings.language, settings, expression: this.expressionForReply(expression) })
                     : (async function* (): AsyncGenerator<Int16Array> {
                           throw new Error('no such speech adapter');
                       })(),
@@ -498,7 +498,17 @@ export class Session {
         wake?: () => void;
     }>();
 
+    // The speaker may queue several replies before it opens the connector. Resolve
+    // the override by the playing reply, never the last one enqueued for this session.
+    private readonly replyExpressions = new Map<string, Expression>();
+
+    private expressionForReply(fallback?: Expression): Expression | undefined {
+        const id = this.speaker.playingId;
+        return (id ? this.replyExpressions.get(id) : undefined) ?? fallback;
+    }
+
     private forgetParts(id: string): void {
+        this.replyExpressions.delete(id);
         const reply = this.replies.get(id);
         this.replies.delete(id);
         reply?.wake?.();
@@ -524,7 +534,7 @@ export class Session {
     }
 
     /** The first committed part starts the reply. Later parts never start one on their own. */
-    say(segmentId: string, text: string, maxMs?: number, lang?: string, onlyFor?: string): void {
+    say(segmentId: string, text: string, maxMs?: number, lang?: string, onlyFor?: string, expression?: Expression): void {
         const part = /^(s\d+):(\d+):(\d+)$/.exec(segmentId);
         if (part) {
             const [, id, position, total] = part;
@@ -552,6 +562,8 @@ export class Session {
             this.replies.set(id, { parts: [text], characters: size, count, maxMs, lang, onlyFor });
             segmentId = id;
         }
+        // Only the first segment reaches here. A late cue cannot change a queued sentence.
+        if (expression) this.replyExpressions.set(segmentId, expression);
         this.pairReply(segmentId);
         this.speaker.enqueue(segmentId, text, maxMs, lang, onlyFor);
     }
@@ -637,6 +649,7 @@ export class Session {
         this.recognition?.dispose();
         this.observer?.close();
         await this.speaker.shutdown();
+        this.replyExpressions.clear();
         for (const id of this.replies.keys()) this.forgetParts(id);
         const room = this.room;
         this.room = undefined;

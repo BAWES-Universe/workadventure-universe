@@ -138,6 +138,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, estimateStoppedCall, hasFigure, type TurnCost } from './pricing/ledger';
+import { DELIVERY_NOTE, type ReplyDelivery } from '../voice/ReplyDelivery';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import { answerRule, answerSettingOf } from './answerLength';
 import { ANSWER_LENGTH_TOOL, answerToolDefinition, isAnswerTool, runAnswerTool } from './AnswerTools';
@@ -1503,7 +1504,7 @@ export class AIService {
      * corrected, or an acknowledgement ahead of the work, is never said.
      */
     async *generateBotResponseStream(...args: Parameters<AIService['streamBotResponse']>): AsyncGenerator<AIStreamChunk> {
-        const [botId, playerId, , , , , , , adminApiService, , , , , , , isRetry] = args;
+        const [botId, playerId, message, , , spaceName, , botClient, adminApiService, signal, , channel = 'world', , , , isRetry, personSaid, greeting] = args;
         // The turn's Instant tasks are its own: a newer turn starting meanwhile never ends them, and this one never ends the newer turn's
         const memory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         const instantTurn = isRetry ? (memory ? (memory.instantTurn ??= { tasks: [] }) : undefined) : this.startInstantTurn(botId, memory, adminApiService);
@@ -1511,13 +1512,23 @@ export class AIService {
         if (instantTurn) instantTurn.over = false;
         // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
         if (isRetry && memory) delete memory.pendingCards;
+        // Only turns with their own cancellation scope can carry a delivery cue.
+        const delivery = signal && !signal.aborted && channel === 'world' && (personSaid || isRetry) && !greeting && spaceName && playerId !== undefined
+            ? botClient?.prepareSpeechDelivery?.(spaceName, playerId, message) : undefined;
+        if (delivery && signal) this.speechDeliveries.set(signal, delivery.cue);
         try {
             yield* this.streamBotResponse(...args);
         } finally {
+            if (delivery && signal) {
+                if (this.speechDeliveries.get(signal) === delivery.cue) this.speechDeliveries.delete(signal);
+                delivery.end();
+            }
             // However the turn ends, the Instant tasks it ran get their receipts closed once (game #2053)
             await this.endInstantTurn(botId, memory?.userUuid, instantTurn, adminApiService);
         }
     }
+
+    private readonly speechDeliveries = new WeakMap<AbortSignal, ReplyDelivery>();
 
     /** The answer itself: `generateBotResponseStream` is this, followed by the end of the turn's Instant task. */
     async *streamBotResponse(
@@ -2470,7 +2481,7 @@ export class AIService {
                       canOffer: !!brickApps?.apps && this.appToolsOn(botId, botClient, adminApiService),
                   })
                 : '';
-            const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
+            const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? []), abortSignal && this.speechDeliveries.has(abortSignal) ? DELIVERY_NOTE : ''].filter(Boolean).join('\n\n');
             if (turn) turn.artifactTools = tools.some((tool) => writesArtifact(tool?.function?.name ?? ''));
             if (turn) turn.fileTools = tools.some((tool) => tool?.function?.name === MAKE_FILE_TOOL);
 
@@ -4286,6 +4297,10 @@ ${toolsOffClosing()}`;
         let added = false;
         let received = '';
         const soFar: UsageSoFar = {};
+        // Strip controls after accounting for the raw provider output and before
+        // display, speech, tool follow-ups, transcript capture or memory.
+        const cue = signal && systemPrompt.endsWith(DELIVERY_NOTE) ? this.speechDeliveries.get(signal) : undefined;
+        cue?.begin();
         // Only a call that can be stopped needs telling what it has used before it ends
         const watched: AIProviderConfig = signal ? { ...config, onUsageSoFar: (now) => Object.assign(soFar, now) } : config;
         try {
@@ -4299,7 +4314,7 @@ ${toolsOffClosing()}`;
                     const meta = chunk.metadata;
                     ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal } : { failed: false });
                 }
-                yield chunk;
+                yield cue && chunk.content ? { ...chunk, content: cue.read(chunk.content) } : chunk;
             }
         } catch (error) {
             if (!signal?.aborted) ledger.noteOutcome({ failed: true, errorText: providerErrorText(error), refusal: refusalReason(error instanceof Error ? error.message : undefined) });
