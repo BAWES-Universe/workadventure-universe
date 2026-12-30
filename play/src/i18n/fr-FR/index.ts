@@ -25,8 +25,10 @@ import externalModule from "./externalModule";
 import form from "./form";
 import refreshPrompt from "./refreshPrompt";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
 
 const fr_FR = merge(en_US, {
+    dailyPublishing,
     area,
     audio,
     camera,

@@ -76,8 +76,6 @@ export class SonioxNotes implements ClipHearer {
             fileId = typeof uploaded.id === 'string' ? uploaded.id : undefined;
             if (!fileId) throw new HearingError('soniox did not name the file');
             const uploadMs = now() - started;
-            // The upload takes a while, and nothing is paid for until the words are ordered
-            if (hooks.stillOn && !(await hooks.stillOn())) throw new HearingError('the hearing was called off before the words were ordered');
 
             // Each word comes back with the language it was taken for (https://docs.soniox.com/stt/concepts/language-identification)
             const body: Record<string, unknown> = { model: asyncModelFor(settings.model), file_id: fileId, enable_language_identification: true };

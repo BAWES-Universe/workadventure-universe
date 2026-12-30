@@ -1,6 +1,7 @@
 <script lang="ts">
     import { getContext } from "svelte";
     import { readable, type Readable } from "svelte/store";
+    import { dailyPublishing } from "../../Artifacts/DailyPublishing/mount";
     import LL from "../../../i18n/i18n-svelte";
     import OpenHereCountChip from "./OpenHereCountChip.svelte";
     import { OPEN_HERE_ROW_END, type OpenHereRowEnd } from "./openHereRowEnd";
@@ -18,7 +19,7 @@
     const end = getContext<Readable<OpenHereRowEnd | undefined> | undefined>(OPEN_HERE_ROW_END) ?? readable(undefined);
 </script>
 
-<header class="open-here-row" data-testid="openHereRow">
+<header use:dailyPublishing class="open-here-row" data-testid="openHereRow">
     <span class="row-icon"><slot name="icon" /></span>
     <div class="row-text">
         <b>{name}</b>

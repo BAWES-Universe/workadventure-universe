@@ -10,14 +10,12 @@ export interface ToStop {
     router?: { settle(graceMs: number): Promise<boolean> };
     bridge?: { stop(graceMs: number): Promise<boolean> };
     purges?: { stop(graceMs: number): unknown };
-    /** Turns spoken on linked devices. */
-    devices?: { shutDown(graceMs: number): Promise<boolean> };
     api?: Pick<BotAPI, 'stop'>;
     bots: Pick<BotManager, 'saveMemoryBeforeStopping' | 'shutdown'>;
 }
 
 /** Stops them in order. All of it together stays under the container's stop time (docker-compose.bots.yaml). */
-export async function stopInOrder({ router, bridge, purges, devices, api, bots }: ToStop): Promise<void> {
+export async function stopInOrder({ router, bridge, purges, api, bots }: ToStop): Promise<void> {
     // Direct messages already taken in get their answer first; new ones go back to Synapse for the next bot server.
     // Waiting messages a drain took but hasn't started on go back in line (before the shared store closes), and the
     // ones being answered get the same time. Kept under the container's stop grace, so nothing is killed mid-way.
@@ -29,11 +27,8 @@ export async function stopInOrder({ router, bridge, purges, devices, api, bots }
         purges?.stop(DM_SHUTDOWN_GRACE_MS),
         // What is waiting now goes in the same time, so only the last lines are left for shutdown() below
         bots.saveMemoryBeforeStopping(),
-        // A spoken turn under way shares the same time: its answer reaches the chat, or what it bought is counted
-        devices ? devices.shutDown(DM_SHUTDOWN_GRACE_MS) : true,
     ]));
-    const [settled, drained, , , spoken] = waited ?? [false, false];
-    if (spoken === false) console.warn('[BotServer] A spoken turn was still being worked on at shutdown');
+    const [settled, drained] = waited ?? [false, false];
     if (!settled || !drained) {
         console.warn('[BotServer] Some direct messages were still being answered at shutdown');
     }

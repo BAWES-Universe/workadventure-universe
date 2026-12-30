@@ -7,6 +7,8 @@
     import { ArtifactCoWebsite } from "../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import { YourArtifactsCoWebsite } from "../../WebRtc/CoWebsite/YourArtifactsCoWebsite";
     import YourArtifactsCowebsiteComponent from "../Cowebsites/YourArtifactsCowebsiteComponent.svelte";
+    import { DriveCoWebsite } from "../../WebRtc/CoWebsite/DriveCoWebsite";
+    import DriveCowebsiteComponent from "../Cowebsites/DriveCowebsiteComponent.svelte";
     import FileViewerCowebsiteComponent from "../Cowebsites/FileViewerCowebsiteComponent.svelte";
     import { SimpleCoWebsite } from "../../WebRtc/CoWebsite/SimpleCoWebsite";
     import { FileViewerCoWebsite } from "../../WebRtc/CoWebsite/FileViewerCoWebsite";
@@ -411,6 +413,8 @@
                     <ArtifactCowebsiteComponent actualCowebsite={coWebsite} visible={coWebsite === activeCowebsite} />
                 {:else if coWebsite instanceof YourArtifactsCoWebsite}
                     <YourArtifactsCowebsiteComponent visible={coWebsite === activeCowebsite} />
+                {:else if coWebsite instanceof DriveCoWebsite}
+                    <DriveCowebsiteComponent visible={coWebsite === activeCowebsite} />
                 {:else if coWebsite instanceof SimpleCoWebsite}
                     <SimpleCowebsiteComponent
                         actualCowebsite={coWebsite}

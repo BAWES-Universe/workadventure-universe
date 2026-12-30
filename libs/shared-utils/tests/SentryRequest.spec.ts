@@ -480,8 +480,7 @@ describe("every Sentry setup in the repository", () => {
             expect(source).toContain(`${hook}: (`);
         }
         expect(source.match(/withoutProviderWords\(cleanSentryRequest\(/g)).toHaveLength(3);
-        // It may also leave some requests out altogether (a device's spoken turn), never read a body
-        expect(source).toMatch(/Sentry\.httpIntegration\(\{ maxIncomingRequestBodySize: "none"(?:,| \}\))/);
+        expect(source).toContain('Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })');
     });
 
     it("the browser cleans errors, traces and spans", () => {

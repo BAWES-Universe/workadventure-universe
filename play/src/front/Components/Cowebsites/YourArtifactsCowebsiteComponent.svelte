@@ -83,6 +83,8 @@
         >
     </OpenHereRow>
     <div class="list">
+        <!-- Keep the gallery before the keyed rows even when the first page arrives after the slot mounts. -->
+        <span hidden data-gallery-anchor />
         {#each sections as section (section.label)}
             <section class="flex flex-col gap-1">
                 <h3 class="shared-heading">{section.label}</h3>
