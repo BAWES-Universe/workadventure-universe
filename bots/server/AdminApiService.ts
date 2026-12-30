@@ -4,6 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import { teamRosterOf, type TeamRoster } from '../matrix/TeamRooms';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
 import { reasonOf } from './redactAxiosErrors';
@@ -1616,6 +1617,32 @@ export class AdminApiService {
         // New settings or a new holder: no copy read before the tap answers the next message
         if (change.settings || change.leave || change.takeOver) await this.onBrickSaved?.(typeof change.brickId === 'string' ? change.brickId : viaBotId);
         return answer;
+    }
+
+    /** A shared Brick's team chat and who may be in it now; null for no such Brick. Throws when Orbit cannot say. */
+    async teamRoom(botId: string): Promise<TeamRoster | null> {
+        try {
+            const data = (await this.brickCall<unknown>('get', `api/bots/${encodeURIComponent(botId)}/team-chat`)).data;
+            const roster = teamRosterOf(data);
+            if (!roster) throw new Error('Orbit answered without the team');
+            return roster;
+        } catch (error) {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+            throw error;
+        }
+    }
+
+    /** Keeps the room made for a team chat. Answers the room that is the team chat now, which may be one made before. */
+    async keepTeamRoom(botId: string, roomId: string, replaces?: string | null): Promise<string | null> {
+        const data = (await this.brickCall<{ roomId?: unknown }>('put', `api/bots/${encodeURIComponent(botId)}/team-chat`, { roomId, ...(replaces ? { replaces } : {}) })).data;
+        return typeof data?.roomId === 'string' ? data.roomId : null;
+    }
+
+    /** Every team chat, or the one this room is. */
+    async teamRooms(roomId?: string): Promise<{ botId: string; roomId: string }[]> {
+        const data = (await this.brickCall<{ chats?: unknown }>('get', 'api/team-chats', undefined, roomId ? { roomId } : undefined)).data;
+        if (!Array.isArray(data?.chats)) throw new Error('Orbit answered without the team chats');
+        return (data.chats as { botId?: unknown; roomId?: unknown }[]).flatMap((chat) => (typeof chat.botId === 'string' && typeof chat.roomId === 'string' ? [{ botId: chat.botId, roomId: chat.roomId }] : []));
     }
 
     /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */

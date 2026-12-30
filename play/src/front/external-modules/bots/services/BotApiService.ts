@@ -1572,10 +1572,12 @@ export class BotApiService {
         brickId: string,
         add: { people: { uuid: string; part: "runs" | "uses" }[]; universeId?: string }
     ): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {
+        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {
             method: "POST",
             body: JSON.stringify(add),
         });
+        this.matchTeamChat(brickId);
+        return answer;
     }
 
     async changeBrickPart(brickId: string, personUuid: string, part: "runs" | "uses"): Promise<unknown> {
@@ -1594,17 +1596,52 @@ export class BotApiService {
     }
 
     async removeBrickPerson(brickId: string, personUuid: string): Promise<unknown> {
-        return await this.brickWrite(
+        const answer = await this.brickWrite(
             `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
             { method: "DELETE" }
         );
+        this.matchTeamChat(brickId);
+        return answer;
     }
 
     async removeBrickUniverse(brickId: string, universeId: string): Promise<unknown> {
-        return await this.brickWrite(
+        const answer = await this.brickWrite(
             `/api/bricks/${encodeURIComponent(brickId)}/team/${encodeURIComponent(universeId)}`,
             { method: "DELETE" }
         );
+        this.matchTeamChat(brickId);
+        return answer;
+    }
+
+    /**
+     * The team chat of a shared Brick (step 2): the bot server makes it the first time and puts the person in it, and
+     * answers with its room (`{ roomId }`). Throws with a `code` when it can't.
+     */
+    async openTeamChat(brickId: string): Promise<unknown> {
+        return await this.withDeadline(
+            "The bot server did not answer in time",
+            BRICK_WRITE_TIMEOUT_MS,
+            async (signal) => {
+                const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/team-chat`, {
+                    method: "POST",
+                    body: "{}",
+                    signal,
+                });
+                return (await response.json()) as unknown;
+            }
+        );
+    }
+
+    /**
+     * The people of a Brick changed: its team chat is matched to them now. Not waited for, and nothing is said when it
+     * fails: the bot server matches every team chat again each minute.
+     */
+    private matchTeamChat(brickId: string): void {
+        if (!this.botServerUrl) return;
+        this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/team-chat/sync`, {
+            method: "POST",
+            body: "{}",
+        }).catch((error) => console.warn("The team chat will be matched again shortly", error));
     }
 
     /**
@@ -1616,10 +1653,12 @@ export class BotApiService {
         join: boolean,
         shown: { part: "runs" | "uses"; handOver: boolean }
     ): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/invite`, {
+        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/invite`, {
             method: "POST",
             body: JSON.stringify(shown.handOver ? { join, handOver: true } : { join, part: shown.part }),
         });
+        this.matchTeamChat(brickId);
+        return answer;
     }
 
     /**
@@ -1628,10 +1667,12 @@ export class BotApiService {
      * else is refused.
      */
     async leaveBrick(brickId: string, leave: { holder: boolean; handTo?: string; ask?: boolean }): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, {
+        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, {
             method: "POST",
             body: JSON.stringify(leave),
         });
+        this.matchTeamChat(brickId);
+        return answer;
     }
 
     /** The holder stays after asking someone to take the Brick over. */

@@ -40,6 +40,8 @@ import { ANSWER_EVENT, parseTap, type ParsedTap } from '../mcp/ApprovalCard';
 import type { AnswersNote } from '../ai/AnswerTools';
 import { ANSWERS_FIELD, ANSWERS_UNDO_EVENT, ANSWERS_VERSION, answersTitle, parseAnswersCard, parseAnswersUndo, type AnswersCard, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
+import { TeamRooms, type TeamOpen, type TeamRoomsOrbit } from './TeamRooms';
+import { TeamChat, namesIt, typedWords, type TeamAnswer, type TeamAsk } from './TeamChat';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import { hideSecretsInContent } from '../server/hideSecretsInChat';
@@ -258,6 +260,8 @@ function answersCardOf(note: AnswersNote): AnswersCard {
 }
 
 export interface MatrixDmBridgeDeps {
+    /** The team chats of shared Bricks (TeamChat.ts): the room of each is kept in Orbit, and `reply` answers in it. */
+    team?: { orbit: TeamRoomsOrbit; reply(botId: string, ask: TeamAsk): Promise<TeamAnswer | null> };
     /** "Undo" on the card of a change to how much the Brick says (Orbit saves it): `changed` when it was changed again since. */
     undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'>;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
@@ -857,6 +861,111 @@ export class MatrixDmBridge implements MatrixEventHandler {
     ) {
         const draw = deps.wokaPicture;
         this.avatars = draw ? new BotWokaAvatar(client, (botConfig) => draw(botConfig)) : undefined;
+        if (deps.team) this.buildTeamChat(deps.team);
+    }
+
+    private teamRooms: TeamRooms | undefined;
+    private teamChat: TeamChat | undefined;
+
+    /** The team chats of shared Bricks, speaking through this bridge's own guards: nothing goes out as a Brick being purged. */
+    private buildTeamChat(team: NonNullable<MatrixDmBridgeDeps['team']>): void {
+        const rooms = new TeamRooms({
+            orbit: team.orbit,
+            client: this.client,
+            botUserId: (botId) => this.botUserId(botId),
+            ensureAccount: async (botId) => {
+                const config = await this.deps.getBotConfig(botId);
+                if (config) await this.ensureBotAccount(botId);
+            },
+            silenced: (botId) => this.saysNothing(botId),
+        });
+        this.teamRooms = rooms;
+        this.teamChat = new TeamChat(rooms, {
+            botUserId: (botId) => this.botUserId(botId),
+            isBot: (userId) => !!botIdFromMatrixId(this.config.domain, userId),
+            send: (botId, roomId, content) => this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content)),
+            typing: (botId, roomId, on) => this.client.setTyping(this.botUserId(botId), roomId, on).then(() => undefined, () => undefined),
+            getBotConfig: (botId) => this.deps.getBotConfig(botId),
+            sendNote: (botId, roomId, state, language, config) => this.sendNoteNowAndThen(botId, roomId, state, language, config),
+            history: (botId, roomId, limit) => this.client.getRecentMessages(this.botUserId(botId), roomId, limit, { types: ['m.room.message'] }),
+            event: (botId, roomId, eventId) => this.client.findEvent(this.botUserId(botId), roomId, eventId),
+            read: (botId, content) => this.readMessage(this.botUserId(botId), content),
+            hear: async (botId, event, note, sender) => {
+                const heard = await this.hearNote(this.botUserId(botId), botId, event, note, sender);
+                if (heard === 'unheard') return null;
+                // Words heard in a note are screened like typed ones: never shown to the model
+                if (heard === HEARD_A_KEY) {
+                    await this.say(botId, () => this.client.sendText(this.botUserId(botId), event.room_id, keyInChatReply('en')));
+                    return null;
+                }
+                return heard;
+            },
+            reply: (botId, ask) => team.reply(botId, ask),
+        });
+    }
+
+    /**
+     * A message in a room that is no chat with a Brick: answered when it is a shared Brick's team chat. Only a room Orbit says
+     * is no team chat is left alone: what cannot be looked up is tried again, as for a direct message. `holds`: a durable
+     * entry holds the event, so it can wait here for Orbit.
+     */
+    private async onTeamMessage(event: MatrixEvent, holds: boolean, hooks?: EventHooks): Promise<void> {
+        const teamChat = this.teamChat;
+        if (!teamChat) return;
+        const lookup = () => teamChat.botFor(event.room_id);
+        let botId: string | null;
+        try {
+            botId = holds ? await this.holdWhileDown('look up the team chat', event.room_id, lookup) : await lookup();
+        } catch (error: any) {
+            console.warn(`[MatrixDmBridge] Could not tell whether ${event.room_id} is a team chat, will try again:`, error?.message ?? error);
+            if (holds) throw error;
+            this.keepUnplaced(event);
+            return;
+        }
+        if (!botId || this.purgedBots.has(botId)) return;
+        // A failure before anything was paid for goes back for another try (handledOnce); after that it is never run again
+        await teamChat.onMessage(botId, event, hooks);
+    }
+
+    /**
+     * The Brick of a team chat whose unanswered message is owed a word: one that had begun paid work, or that named the Brick.
+     * What people say to each other there is told nothing.
+     */
+    private async teamBotToTell(event: MatrixEvent, why: ClosedWhy): Promise<string | null> {
+        const botId = await this.teamChat?.botFor(event.room_id);
+        if (!botId) return null;
+        if (why === 'paid') return botId;
+        const mentioned = event.content?.['m.mentions']?.user_ids;
+        if (Array.isArray(mentioned) && mentioned.includes(this.botUserId(botId))) return botId;
+        const config = await this.deps.getBotConfig(botId);
+        return namesIt(typedWords(event.content ?? {}), config?.name ?? '') ? botId : null;
+    }
+
+    /** The signed-in person opens the team chat of a Brick they are in (the server has checked who they are). */
+    openTeamChat(botId: string, userUuid: string): Promise<TeamOpen> {
+        const rooms = this.teamRooms;
+        if (!rooms || this.saysNothing(botId)) return Promise.resolve({ refused: 'not_found' });
+        // Tracked like every write of the Brick's: a purge waits for a room being made, and then clears it with the rest
+        return this.profileWriting(botId, () => rooms.open(botId, userUuid));
+    }
+
+    /** The people of a Brick changed: its team chat is matched to them now rather than at the next sweep. */
+    async syncTeamChat(botId: string): Promise<void> {
+        await this.teamRooms?.look(botId);
+    }
+
+    /** Whether this person is in this Brick and it has a team chat. */
+    async hasTeamChat(botId: string, userUuid: string): Promise<boolean> {
+        const roster = await this.deps.team?.orbit.teamRoom(botId);
+        return !!roster?.roomId && roster.shared && roster.people.some((person) => person.uuid === userUuid);
+    }
+
+    readTeamChat(botId: string, userUuid: string): ReturnType<TeamChat['read']> {
+        return this.teamChat ? this.teamChat.read(botId, userUuid) : Promise.resolve(null);
+    }
+
+    shareWithTeam(botId: string, userUuid: string, words: string): ReturnType<TeamChat['share']> {
+        return this.teamChat ? this.teamChat.share(botId, userUuid, words) : Promise.resolve('no_team' as const);
     }
 
     /** Keeps each bot's chat picture its Woka, for chat apps outside the game (Element). */
@@ -874,6 +983,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** Start checking, every few minutes, whether bots with waiting messages are back. Nothing runs for other bots. */
     start(): void {
+        this.teamRooms?.start();
         if (this.waitingTimer) return;
         this.waitingTimer = setInterval(() => void this.checkWaiting(), WAITING_CHECK_MS);
         this.waitingTimer.unref?.();
@@ -885,6 +995,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     async stop(timeoutMs = 0): Promise<boolean> {
         this.stopping = true;
+        this.teamRooms?.stop();
         for (const wake of [...this.lookupWakers]) wake();
         clearInterval(this.waitingTimer);
         this.waitingTimer = undefined;
@@ -2765,7 +2876,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             this.keepUnplaced(event);
             return;
         }
-        if (!botId) return;
+        if (!botId) {
+            // Not a chat with a Brick: it may be a shared Brick's team chat. A message that waited for a resting Brick is only ever from a direct chat
+            if (!catchUp) await this.onTeamMessage(event, holds, hooks);
+            return;
+        }
         // A Brick whose chats are being purged answers nothing and writes nothing more
         if (this.purgedBots.has(botId)) return;
         // A send of several files still parked in this chat is answered first when the person writes something else: never after a newer message
@@ -3676,7 +3791,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // is found in the room before it is sent again. Nothing paid for runs to send it (a fixed note, never a model turn)
         if (event.type !== 'm.room.message' || botIdFromMatrixId(this.config.domain, event.sender)) return 'nothing';
         try {
-            const botId = await this.botForRoom(event.room_id, true);
+            const botId = (await this.botForRoom(event.room_id, true)) ?? (await this.teamBotToTell(event, why));
             if (!botId || this.purgedBots.has(botId)) return 'nothing';
             // Read fresh (a copy kept up to a minute may not know the owner deleted the Brick). A notice that is kept for a retry is NOT sent when the deletion cannot be checked: it is tried again
             // after the back-off (CodeRabbit on the round 10 head); a note sent once, with no outbox, goes on as before

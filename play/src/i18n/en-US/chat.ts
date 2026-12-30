@@ -1271,6 +1271,15 @@ const chat: BaseTranslation = {
             saveFailed: "Couldn't save that. Try again.",
             loadFailed: "Couldn't load this. Try again.",
             onlyYouSee: "Only you can see this chat",
+            // The team chat (step 2): the whole team reads it, and the two tabs switch between it and one's own
+            whichChat: "Which chat",
+            justYou: "Just you",
+            teamChat: "Team chat",
+            teamChatName: "{name} · Team chat",
+            seeThis: "{names} see this",
+            howToAsk: "Say {name} or reply to it to ask.",
+            teamChatFailed: "Couldn't open the team chat. Try again.",
+            teamChatNotYet: "The team chat opens once someone else joins.",
             noLonger: "You can no longer use {name}. This chat is still yours to read.",
         },
         // One Brick asking another for help (#2277): the job card in the chat, Needs you and Working now on the Bricks

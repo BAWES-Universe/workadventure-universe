@@ -30,6 +30,7 @@
     import NewBrickDialog from "./NewBrickDialog.svelte";
     import InviteCard from "./Team/InviteCard.svelte";
     import SharedBrickPage from "./Team/SharedBrickPage.svelte";
+    import { openTeamChat } from "./Team/TeamChatStore";
     import { refusalCode, type BrickInvite, type SharedBrickCard } from "./Team/Team";
     import AppsPage from "./Apps/AppsPage.svelte";
     import { appsRowNames } from "./Apps/Apps";
@@ -109,7 +110,10 @@
         appsOpen = false;
         usageOpen = false;
         goalsOpen = false;
-        pageOfId = $brickPageRequest;
+        // A Brick someone shares with them has the shared page, not the owner's
+        const shared = $myTeamBricksStore.shared.some((brick) => brick.id === $brickPageRequest);
+        sharedOfId = shared ? $brickPageRequest : undefined;
+        pageOfId = shared ? undefined : $brickPageRequest;
         pageFromChat = takeBrickPageRequest().backToChat;
     }
 
@@ -237,6 +241,15 @@
         openBrickChat(brickId).catch((error) => console.error(error));
     }
 
+    // A shared Brick's row goes to its team chat (step 2). When that can't be opened, its page opens, as before.
+    function openTeam(brickId: string, elsewise: () => void) {
+        openTeamChat(brickId)
+            .then((opened) => {
+                if (!opened) elsewise();
+            })
+            .catch((error) => console.error(error));
+    }
+
     function load() {
         loading = true;
         // The Usage row's line; the row works without it
@@ -356,7 +369,7 @@
                             type="button"
                             class="bk-row bk-team"
                             data-testid="bricksSharedRow"
-                            on:click={() => open(brick)}
+                            on:click={() => openTeam(brick.id, () => open(brick))}
                         >
                             <span class="bk-pic"><BrickPicture look={brick.characterTextureId} /></span>
                             <span class="bk-tx">
@@ -372,7 +385,7 @@
                             type="button"
                             class="bk-row bk-team"
                             data-testid="bricksSharedRow"
-                            on:click={() => (sharedOfId = brick.id)}
+                            on:click={() => openTeam(brick.id, () => (sharedOfId = brick.id))}
                         >
                             <span class="bk-pic"><BrickPicture look={brick.characterTextureId} /></span>
                             <span class="bk-tx">

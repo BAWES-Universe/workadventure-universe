@@ -8,7 +8,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { AskLine, CardWords } from './ApprovalCard';
-import { plain, written, quoted, quotedAsWritten, BRIEF_MAX } from './ComputerFileCard';
+import { plain, written, quoted, quotedAsWritten, BRIEF_MAX, CARD_LINE_MAX } from './ComputerFileCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { GateDecision } from './ToolGate';
 
@@ -19,7 +19,12 @@ export const TEAM_SERVER = 'universe-brick-team';
 export const TEAM_FINGERPRINT = 'universe-brick-team-v1';
 const TEAM_POLICY = 1;
 
-export const isBuiltInTeamAction = (toolName: string, serverId: string | null | undefined): boolean => serverId === TEAM_SERVER && toolName === TEAM_CHANGE_TOOL;
+/** The saved action of the card that sends words from a person's own chat to the team chat (ai/TeamChatTools.ts). */
+export const TEAM_SHARE_TOOL = 'share_with_team_now';
+/** The most words one card sends: all of them are shown. */
+export const TEAM_SHARE_WORDS_MAX = 1500;
+
+export const isBuiltInTeamAction = (toolName: string, serverId: string | null | undefined): boolean => serverId === TEAM_SERVER && (toolName === TEAM_CHANGE_TOOL || toolName === TEAM_SHARE_TOOL);
 
 export type TeamPart = 'runs' | 'uses';
 
@@ -307,6 +312,12 @@ const ROW_MAX = 2000;
 
 /** The words of the card (null for any other tool). */
 export function teamCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {
+    if (toolName === TEAM_SHARE_TOOL) {
+        const words = teamShareWords(args);
+        const buttons = { approve: 'Send to team', decline: 'Keep it here' };
+        if (!words) return { title: 'Send to the team?', lines: [line('', 'It could not be read, so nothing will be sent.')], buttons, unfolded: true };
+        return { title: 'Send this to the team?', lines: [line('Only these words are shared', quoted(words))], buttons, unfolded: true };
+    }
     if (toolName !== TEAM_CHANGE_TOOL) return null;
     const shown = teamArgsOf(args);
     // A call that is not exactly what the card is made of shows nothing of it: the tap would do nothing either
@@ -320,6 +331,12 @@ export function teamVerdict(): Extract<GateDecision, { kind: 'ask' }> {
     return { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: TEAM_POLICY, fingerprint: TEAM_FINGERPRINT };
 }
 
-export function teamEntry(botId: string): ToolServerEntry {
-    return { botId, serverId: TEAM_SERVER, serverUrl: '', authType: 'none', title: 'Change a shared Brick', fingerprint: TEAM_FINGERPRINT };
+/** The words a share card holds, exactly as they are sent; null when they are not what a card is made of. */
+export function teamShareWords(args: unknown): string | null {
+    const words = typeof args === 'object' && args ? written((args as { words?: unknown }).words, TEAM_SHARE_WORDS_MAX) : null;
+    return words && quoted(words).length <= CARD_LINE_MAX ? words : null;
+}
+
+export function teamEntry(botId: string, toolName?: string): ToolServerEntry {
+    return { botId, serverId: TEAM_SERVER, serverUrl: '', authType: 'none', title: toolName === TEAM_SHARE_TOOL ? 'Send to the team chat' : 'Change a shared Brick', fingerprint: TEAM_FINGERPRINT };
 }
