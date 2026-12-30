@@ -3,8 +3,11 @@ import { get, writable } from "svelte/store";
 /** The tag the admin adds for the person whose own place the room is. */
 export const PLACE_OWNER_TAG = "place-owner";
 
-/** The room's address, while the player stands in their own place and has not closed its card. */
-export const yourPlaceStore = writable<string | undefined>(undefined);
+/** Added by the admin while nobody else may walk in without being a member. */
+export const PLACE_MEMBERS_ONLY_TAG = "place-members-only";
+
+/** The player's own place, while they stand in it and have not closed its card. */
+export const yourPlaceStore = writable<{ roomUrl: string; membersOnly: boolean } | undefined>(undefined);
 
 const closedKey = (roomUrl: string) => `yourPlaceCardClosed:${roomUrl.split(/[?#]/)[0]}`;
 
@@ -15,7 +18,11 @@ export function showYourPlace(roomUrl: string, tags: string[]): void {
     } catch {
         // No storage: the card shows each visit.
     }
-    yourPlaceStore.set(tags.includes(PLACE_OWNER_TAG) && !closed ? roomUrl : undefined);
+    yourPlaceStore.set(
+        tags.includes(PLACE_OWNER_TAG) && !closed
+            ? { roomUrl, membersOnly: tags.includes(PLACE_MEMBERS_ONLY_TAG) }
+            : undefined
+    );
 }
 
 export function leaveYourPlace(): void {
@@ -24,7 +31,7 @@ export function leaveYourPlace(): void {
 
 /** Closed once, the card does not come back for this room on this device. */
 export function closeYourPlaceCard(): void {
-    const roomUrl = get(yourPlaceStore);
+    const roomUrl = get(yourPlaceStore)?.roomUrl;
     if (roomUrl === undefined) return;
     try {
         localStorage.setItem(closedKey(roomUrl), "1");

@@ -16,7 +16,7 @@
 
     function invite() {
         if (!$yourPlaceStore) return;
-        requestOrbitPage("room-members", { roomPath: new URL($yourPlaceStore).pathname });
+        requestOrbitPage("room-members", { roomPath: new URL($yourPlaceStore.roomUrl).pathname });
     }
 </script>
 
@@ -32,7 +32,9 @@
 >
     <div class="min-w-0 {$mobileLayoutStore ? 'pr-9' : 'mr-3'}">
         <div class="text-sm font-bold">{$LL.yourPlace.title()}</div>
-        <div class="text-xs text-white/70">{$LL.yourPlace.line()}</div>
+        {#if $yourPlaceStore?.membersOnly}
+            <div class="text-xs text-white/70">{$LL.yourPlace.line()}</div>
+        {/if}
     </div>
     <div class="flex gap-2">
         {#if canEdit}

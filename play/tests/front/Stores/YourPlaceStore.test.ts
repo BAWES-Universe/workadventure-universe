@@ -19,7 +19,19 @@ describe("the card for your own place", () => {
         showYourPlace(ROOM, ["member"]);
         expect(get(yourPlaceStore)).toBeUndefined();
         showYourPlace(ROOM, ["member", "place-owner"]);
-        expect(get(yourPlaceStore)).toBe(ROOM);
+        expect(get(yourPlaceStore)).toEqual({ roomUrl: ROOM, membersOnly: false });
+    });
+
+    it("says members only only while the room is closed to others, visit by visit", () => {
+        for (const [tags, membersOnly] of [
+            [["place-owner", "place-members-only"], true],
+            [["place-owner"], false],
+            [["place-owner", "place-members-only"], true],
+        ] as const) {
+            leaveYourPlace();
+            showYourPlace(ROOM, [...tags]);
+            expect(get(yourPlaceStore)?.membersOnly).toBe(membersOnly);
+        }
     });
 
     it("stays closed once closed, however the room's address ends", () => {
