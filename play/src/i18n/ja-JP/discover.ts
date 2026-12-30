@@ -56,7 +56,6 @@ const discover: typeof en = {
     offline: "「見つける」に接続できませんでした。",
     retry: "再試行",
     gone: "これは「見つける」に掲載されていません。",
-    member: "Universeのメンバー",
     templateBy: "作者: {name}",
     needs: "必要なもの",
     needsApps: "アプリ。Brickを作成するときに接続します。",

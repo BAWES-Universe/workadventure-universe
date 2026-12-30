@@ -15,7 +15,6 @@ import {
     copyPublicAddress,
     itemCount,
     listCollections,
-    move,
     toggleEntry,
     type Collection,
     type Entry,
@@ -138,6 +137,13 @@ async function input(index: number, value: string) {
     field.dispatchEvent(new Event("input"));
     await tick();
 }
+async function openMine() {
+    mountYours();
+    await click("myCollections");
+    await shown(current.title);
+    document.querySelector<HTMLButtonElement>("button.row")?.click();
+    await vi.waitFor(() => expect(document.querySelector(".saved-gallery h2")?.textContent).toBe(current.title));
+}
 function called(action: string) {
     return fixture.post.mock.calls.filter(([, body]) => body.action === action).map(([, body]) => body);
 }
@@ -182,6 +188,12 @@ beforeEach(async () => {
             if (body.action === "disable" && settings) return { profile: { ...settings, enabled: false } };
             return { maker };
         }
+        if (path === "owned")
+            return {
+                artifacts: [{ id: "maze", title: "Moon Maze", kind: "app", makerName: "Scout", owner: null }],
+                total: 1,
+                next: null,
+            };
         if (path !== "collections") throw new Error("Unknown route");
         const refusal = refusals[body.action as string];
         if (refusal) throw Object.assign(new Error("Refused"), { status: 409, code: refusal });
@@ -195,8 +207,8 @@ beforeEach(async () => {
             case "remove":
                 current = { ...current, entries: current.entries.filter((e) => e.subjectId !== body.subjectId) };
                 break;
-            case "reorder":
-                current = { ...current, entries: [...current.entries].reverse() };
+            case "save":
+                current = { ...current, title: body.title, intro: body.intro };
                 break;
             case "publish":
             case "replace":
@@ -204,9 +216,6 @@ beforeEach(async () => {
                 break;
             case "private":
                 current = { ...current, state: "private" };
-                break;
-            case "rename":
-                current = { ...current, title: body.title, intro: body.intro };
                 break;
             case "delete":
                 return { deleted: true };
@@ -292,7 +301,7 @@ describe("Saving in Discover", () => {
         expect(called("mine")).toHaveLength(0);
         expect(called("add")).toHaveLength(0);
     });
-    it("opens the team row read-only and checks the version before sharing the address", async () => {
+    it("opens the team row read-only and checks the version before showing the address", async () => {
         mount();
         await shown(curated.title);
         expect(lookup("myCollections")).toBeUndefined();
@@ -300,13 +309,14 @@ describe("Saving in Discover", () => {
         expect(called("mine")).toHaveLength(0);
         await click("curatedCollection");
         await shown(w.byTeam);
-        expect(document.body.textContent).not.toContain(w.curator);
-        expect(lookup(w.delete)).toBeUndefined();
-        expect(lookup(w.edit)).toBeUndefined();
-        await click(page.title);
+        expect(lookup("collectionEdit")).toBeUndefined();
+        expect(lookup("collectionMore")).toBeUndefined();
+        await click("collectionEntry");
         expect(fixture.open).toHaveBeenCalledWith(expect.objectContaining({ listingId: page.listingId, version: 3 }));
-        await click(w.copy);
-        await shown(w.copied);
+        await click("collectionShare");
+        await shown(w.anyone);
+        await click(w.copyLink);
+        await shown(w.linkCopied);
         expect(fixture.share).toHaveBeenCalledWith("https://orbit.example/collections/arcade");
         expect(called("get")).toHaveLength(2);
     });
@@ -327,39 +337,35 @@ describe("Saving in Discover", () => {
             configurable: true,
             value: { write, writeText: fixture.share },
         });
-        mount();
-        await click("curatedCollection");
-        await shown(w.byTeam);
-        const asked = called("get").length;
-        required(w.copy).click();
+        const copying = copyPublicAddress({ collection: curated });
         expect(write).toHaveBeenCalledOnce();
-        expect(called("get")).toHaveLength(asked);
-        await shown(w.copied);
+        await expect(copying).resolves.toEqual({
+            address: "https://orbit.example/collections/arcade",
+            copied: true,
+        });
         const reader = new FileReader();
         reader.readAsText(await written[0]);
         await vi.waitFor(() => expect(reader.result).toBe("https://orbit.example/collections/arcade"));
         expect(fixture.share).not.toHaveBeenCalled();
-        expect(lookup(w.copy)).toBeUndefined();
-        expect(document.querySelector('[data-testid="savedAddress"]')).toBeNull();
     });
-    it("shows the address to copy by hand when the browser refuses", async () => {
+    it("shows the whole address, with no error, when the browser refuses to copy", async () => {
         fixture.share.mockRejectedValue(new DOMException("Refused", "NotAllowedError"));
         mount();
         await click("curatedCollection");
-        await click(w.copy);
-        await shown(w.copyFailed);
+        await click("collectionShare");
+        await click(w.copyLink);
+        await shown(w.keysToCopy.replace("{keys}", "Ctrl+C"));
         expect(document.querySelector('[data-testid="savedAddress"]')?.textContent).toBe(
             "https://orbit.example/collections/arcade"
         );
-        expect(document.body.textContent).not.toContain(w.failed);
-        expect(required(w.copy).disabled).toBe(false);
+        expect(document.querySelector('[role="alert"]')).toBeNull();
     });
     it("shows no address when the collection is not public any more", async () => {
         mount();
         await click("curatedCollection");
         await shown(w.byTeam);
         refusals.get = "refused";
-        await click(w.copy);
+        await click("collectionShare");
         await shown(w.failed);
         expect(document.querySelector('[data-testid="savedAddress"]')).toBeNull();
         expect(fixture.share).not.toHaveBeenCalled();
@@ -410,36 +416,6 @@ describe("Saving in Discover", () => {
         await tick();
         expect(document.activeElement).toBe(document.body);
     });
-    it("keeps the keyboard on the item that was moved, and near one that was removed", async () => {
-        mountYours();
-        await click("myCollections");
-        await shown("Game night");
-        document.querySelector<HTMLButtonElement>("button.row")?.click();
-        await shown(template.title);
-        const row = (title: string) => {
-            const found = Array.from(document.querySelectorAll("article.box")).find((node) =>
-                node.textContent?.includes(title)
-            );
-            if (!found) throw new Error("Missing row " + title);
-            return found;
-        };
-        const button = (title: string, index: number) =>
-            row(title).querySelectorAll<HTMLButtonElement>(".buttons button")[index];
-        const [up, down, remove] = [0, 1, 2];
-        button(page.title, down).focus();
-        button(page.title, down).click();
-        // It is the last one now, so Down is off and Up is next to it
-        await vi.waitFor(() => expect(button(page.title, down).disabled).toBe(true));
-        await vi.waitFor(() => expect(document.activeElement).toBe(button(page.title, up)));
-        button(page.title, remove).focus();
-        button(page.title, remove).click();
-        await vi.waitFor(() => expect(document.querySelectorAll("article.box")).toHaveLength(1));
-        await vi.waitFor(() => expect(document.activeElement).toBe(button(template.title, remove)));
-        button(template.title, remove).click();
-        await vi.waitFor(() => expect(document.querySelectorAll("article.box")).toHaveLength(0));
-        await vi.waitFor(() => expect(document.activeElement?.contains(required(w.delete))).toBe(true));
-        expect(document.activeElement).not.toBe(document.body);
-    });
     it("creates from a card and adds only the selected subject and version", async () => {
         mount();
         await click("discoverMenu");
@@ -486,71 +462,117 @@ describe("Saving in Discover", () => {
             galleryRequest("collections", { ...called("add")[0], chat: { ...chat, inChat: true } }, true)
         ).toBeUndefined();
     });
-    it("renames and deletes a personal collection only on confirmation", async () => {
-        mountYours();
-        await click("myCollections");
-        await shown(current.title);
-        document.querySelector<HTMLButtonElement>("button.row")?.click();
-        await click(w.edit);
+    it("keeps every edit until Done, and Cancel drops it all", async () => {
+        await openMine();
+        await click("collectionEdit");
         await input(0, "New name");
-        await click(w.save);
-        await shown("New name");
-        expect(called("rename")).toEqual([{ action: "rename", id: "one", title: "New name", intro: current.intro }]);
-        await click(w.delete);
-        expect(called("delete")).toHaveLength(0);
-        await click(w.cancel);
-        await click(w.delete);
-        await click(w.delete);
-        await vi.waitFor(() => expect(called("delete")).toEqual([{ action: "delete", id: "one" }]));
+        await click("editRemove");
+        await click("editCancel");
+        await shown("Game night");
+        expect(document.body.textContent).toContain(page.title);
+        await click("collectionEdit");
+        // Nothing was changed, so Done sends nothing
+        await click("editDone");
+        await shown(current.intro);
+        expect(called("save")).toHaveLength(0);
+        expect(called("rename")).toHaveLength(0);
+        expect(called("remove")).toHaveLength(0);
     });
-    it("reorders with both identities, removes and waits for the check before offering share", async () => {
-        mountYours();
-        await click("myCollections");
-        await shown(current.title);
-        document.querySelector<HTMLButtonElement>("button.row")?.click();
-        await click(w.down);
+    it("saves the title, the order and what was taken out in one Done", async () => {
+        current = { ...current, entries: [page, template, { ...page, subjectId: "maze", title: "Moon Maze" }] };
+        await openMine();
+        await click("collectionEdit");
+        await input(0, "New name");
+        const handle = () => document.querySelectorAll<HTMLButtonElement>('[data-testid="editDrag"]');
+        const moving = handle()[0];
+        moving.focus();
+        moving.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+        await shown(w.movedTo.replace("{title}", page.title).replace("{n}", "2").replace("{total}", "3"));
+        // The keyboard stays on the row that moved
+        await vi.waitFor(() => expect(document.activeElement).toBe(handle()[1]));
+        document.querySelectorAll<HTMLButtonElement>('[data-testid="editRemove"]')[2].click();
+        await tick();
+        expect(called("save")).toHaveLength(0);
+        await click("editDone");
         await vi.waitFor(() =>
-            expect(called("reorder")[0]?.order).toEqual([
-                { kind: "brick_template", subjectId: "music" },
-                { kind: "artifact", subjectId: "quiz" },
+            expect(called("save")).toEqual([
+                {
+                    action: "save",
+                    id: "one",
+                    title: "New name",
+                    intro: current.intro,
+                    entries: [
+                        { kind: "brick_template", subjectId: "music" },
+                        { kind: "artifact", subjectId: "quiz" },
+                    ],
+                    removed: [{ kind: "artifact", subjectId: "maze" }],
+                },
             ])
         );
-        await click(w.remove);
-        await vi.waitFor(() => expect(called("remove")[0]?.subjectId).toBe("music"));
+        const sent = galleryRequest("collections", called("save")[0], true);
+        expect(sent?.body).toEqual(called("save")[0]);
+    });
+    it("keeps the edits on screen when Done is refused", async () => {
+        refusals.save = "changed";
+        await openMine();
+        await click("collectionEdit");
+        await input(0, "New name");
+        await click("editDone");
+        await shown(w.changed);
+        expect(document.querySelector("input")?.value).toBe("New name");
+    });
+    it("adds your own work from the edit screen and saves it with Done", async () => {
+        await openMine();
+        await click("collectionEdit");
+        await click("editAdd");
+        await click("addChoice");
+        expect(called("save")).toHaveLength(0);
+        await click("editDone");
+        await vi.waitFor(() =>
+            expect(called("save")[0]?.entries).toContainEqual({ kind: "artifact", subjectId: "maze", add: true })
+        );
+    });
+    it("deletes only after a second confirmation, from the menu", async () => {
+        await openMine();
+        expect(lookup(w.delete)).toBeUndefined();
+        await click("collectionMore");
+        expect(lookup("collectionPrivate")).toBeUndefined();
+        await click("collectionDelete");
+        expect(called("delete")).toHaveLength(0);
+        await click(w.cancel);
+        expect(lookup("confirmDelete")).toBeUndefined();
+        await click("collectionMore");
+        await click("collectionDelete");
+        await click("confirmDelete");
+        await vi.waitFor(() => expect(called("delete")).toEqual([{ action: "delete", id: "one" }]));
+    });
+    it("offers the link only once the check has passed, and makes private from the menu", async () => {
+        await openMine();
+        await click("collectionShare");
+        await shown(w.onlyYou);
+        expect(document.querySelector('[data-testid="savedAddress"]')).toBeNull();
         await click(w.publish);
-        await shown(w.checking);
-        expect(lookup(w.copy)).toBeUndefined();
-        await click(w.hide);
-        await shown(w.publish);
+        await shown(w.linkAfterCheck);
+        expect(lookup(w.copyLink)).toBeUndefined();
+        document.querySelector("dialog")?.dispatchEvent(new Event("close"));
+        await tick();
+        await click("collectionMore");
+        await click("collectionPrivate");
+        await shown(w.private);
         expect(called("private")).toEqual([{ action: "private", id: "one" }]);
     });
-    it("exposes D13 review only to the owner and accepts only the version actually opened", async () => {
+    it("shows the owner what is waiting, and visitors nothing to manage", async () => {
         current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
-        const gallery = mountYours();
-        await click("myCollections");
-        await shown(w.replacement);
-        document.querySelector<HTMLButtonElement>("button.row")?.click();
-        await click(w.replacement);
-        expect(document.body.textContent).toContain(w.curator);
-        expect(document.body.textContent).toContain(w.newVersion);
+        await openMine();
+        await shown(w.newForOwner);
+        await click("collectionEntry");
+        await shown(w.hiddenUntil.replace("{collection}", current.title));
+        expect(called("replace")).toHaveLength(0);
+        await click("reviewOpen");
         expect(fixture.open).toHaveBeenCalledWith(expect.objectContaining({ version: 3, subjectId: "quiz" }));
         expect(called("replace")).toHaveLength(0);
-        gallery.$set({ visible: false });
-        await tick();
-        gallery.$set({ visible: true });
-        await click(w.accept);
-        await shown(w.checking);
-        expect(called("replace")).toEqual([
-            {
-                action: "replace",
-                id: "one",
-                kind: "artifact",
-                subjectId: "quiz",
-                version: 3,
-                listingId: "listed-page",
-                epoch: 1,
-            },
-        ]);
+        // The sheet is gone, so it does not cover what was opened
+        expect(document.querySelector("dialog")).toBeNull();
     });
     it("replaces a public choice with what Orbit requires, through the pusher's own request and answer shapes", async () => {
         // Orbit #1143 (decide in lib/discover-collections.ts): a public or curated choice is replaced only by naming
@@ -574,30 +596,21 @@ describe("Saving in Discover", () => {
             if (!request) throw Object.assign(new Error("Invalid"), { status: 400 });
             return request.output.parse(orbit(request.body));
         });
-        mountYours();
-        await click("myCollections");
-        await shown(w.replacement);
-        document.querySelector<HTMLButtonElement>("button.row")?.click();
-        await click(w.replacement);
-        await click(w.accept);
-        await vi.waitFor(() => expect(lookup(w.accept)).toBeUndefined());
+        await openMine();
+        await click("collectionEntry");
+        await click(w.useNew);
+        await vi.waitFor(() => expect(lookup(w.useNew)).toBeUndefined());
         expect(orbit).toHaveBeenCalledWith(expect.objectContaining({ listingId: "listed-again", epoch: 7 }));
         expect(document.body.textContent).not.toContain(w.publicRule);
     });
-    it("asks for a new review when the page changed between the review and Use this version", async () => {
+    it("asks for a new look when the page changed before Use new version was tapped", async () => {
         current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
-        mountYours();
-        await click("myCollections");
-        await shown(w.replacement);
-        document.querySelector<HTMLButtonElement>("button.row")?.click();
-        await click(w.replacement);
-        await shown(w.accept);
+        await openMine();
+        await click("collectionEntry");
         refusals.replace = "changed";
-        await click(w.accept);
+        await click(w.useNew);
         await shown(w.reviewAgain);
-        // The same version under a new listing is still a new review
-        expect(lookup(w.accept)).toBeUndefined();
-        expect(required(w.replacement).disabled).toBe(false);
+        expect(lookup(w.useNew)).toBeUndefined();
         expect(document.body.textContent).not.toContain(w.publicRule);
         expect(document.body.textContent).not.toContain(w.changed);
         expect(called("replace")).toHaveLength(1);
@@ -607,36 +620,26 @@ describe("Saving in Discover", () => {
         ["changed", w.changed],
         ["refused", w.notSaved],
     ])("says why publishing was refused (%s)", async (code, words) => {
-        current = { ...current, entries: [{ ...page, version: 2, newerVersion: 3 }] };
         refusals.publish = code;
-        mountYours();
-        await click("myCollections");
-        await shown("Game night");
-        document.querySelector<HTMLButtonElement>("button.row")?.click();
-        await shown(w.versions.replace("{saved}", "2").replace("{newer}", "3"));
+        await openMine();
+        await click("collectionShare");
         await click(w.publish);
-        await shown(words);
+        await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toBe(words));
     });
-    it("says a maker without a public name in the person's own words", async () => {
+    it("credits the person with the Brick, whichever Orbit names, and a template to its maker", async () => {
         current = {
             ...current,
-            entries: [{ ...page, makerName: "Sent by Orbit", makerHandle: null, brickName: null }],
+            entries: [
+                page,
+                { ...page, subjectId: "maze", title: "Moon Maze", makerName: null, makerHandle: null },
+                template,
+            ],
         };
-        mountYours();
-        await click("myCollections");
-        await shown("Game night");
-        document.querySelector<HTMLButtonElement>("button.row")?.click();
-        await shown("A Universe member");
-        expect(document.body.textContent).not.toContain("Sent by Orbit");
-    });
-    it("shows the saved and newer versions the right way round", async () => {
-        current = { ...current, entries: [{ ...page, version: 5, savedVersion: 4 }, template] };
-        mountYours();
-        await click("myCollections");
-        await shown("Game night");
-        document.querySelector<HTMLButtonElement>("button.row")?.click();
-        await shown(w.versions.replace("{saved}", "4").replace("{newer}", "5"));
-        expect(document.querySelectorAll(".versions")).toHaveLength(1);
+        await openMine();
+        const credits = Array.from(document.querySelectorAll('[data-testid="collectionEntry"] small'), (node) =>
+            node.textContent?.trim()
+        );
+        expect(credits).toEqual(["Sara with Scout", "Scout", "Omar"]);
     });
     it.each([
         ["full", w.full],
@@ -656,30 +659,20 @@ describe("Saving in Discover", () => {
         }
         await shown(words);
     });
-    it.each([
-        ["version", { version: 4 }],
-        ["listing", { listingId: "listed-again" }],
-        ["epoch", { epoch: 2 }],
-    ])("a second replacement needs a fresh review (%s), and access loss hides acceptance", async (_, second) => {
-        current = { ...current, state: "public", entries: [{ ...page, reviewReplacement: true }] };
-        const gallery = mountYours();
-        await click("myCollections");
-        await shown(w.replacement);
-        document.querySelector<HTMLButtonElement>("button.row")?.click();
-        await click(w.replacement);
-        await shown(w.accept);
-        gallery.$set({ visible: false });
-        await tick();
-        current = { ...current, entries: [{ ...page, reviewReplacement: true, ...second }] };
-        gallery.$set({ visible: true });
-        await shown(w.replacement);
-        expect(lookup(w.accept)).toBeUndefined();
-        gallery.$set({ visible: false });
-        await tick();
-        current = { ...current, entries: [{ ...page, title: "", reviewReplacement: true, unavailable: true }] };
-        gallery.$set({ visible: true });
-        await shown(w.unavailable);
-        expect(required(w.replacement).disabled).toBe(true);
+    it("offers only removal for a changed item that is gone", async () => {
+        current = {
+            ...current,
+            state: "public",
+            entries: [{ ...page, title: "", reviewReplacement: true, unavailable: true }],
+        };
+        await openMine();
+        await click("collectionEntry");
+        expect(lookup(w.useNew)).toBeUndefined();
+        expect(lookup("reviewOpen")).toBeUndefined();
+        await click(w.removeFrom);
+        await vi.waitFor(() =>
+            expect(called("remove")).toEqual([{ action: "remove", id: "one", kind: "artifact", subjectId: "quiz" }])
+        );
         expect(called("replace")).toHaveLength(0);
     });
     it("blocks private, checking and withdrawn addresses without publishing anything", async () => {
@@ -692,9 +685,7 @@ describe("Saving in Discover", () => {
         expect(fixture.share).not.toHaveBeenCalled();
         expect(called("publish")).toHaveLength(0);
     });
-    it("allows overlapping subject IDs of different kinds and never moves outside the list", async () => {
-        expect(move(current, 0, -1)).toBeUndefined();
-        expect(move(current, 1, 1)).toBeUndefined();
+    it("allows overlapping subject IDs of different kinds", async () => {
         await toggleEntry(current, { kind: "brick_template", subjectId: "quiz", version: 1 });
         expect(called("add")).toEqual([
             { action: "add", id: "one", kind: "brick_template", subjectId: "quiz", version: 1 },

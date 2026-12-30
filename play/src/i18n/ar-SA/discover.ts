@@ -55,7 +55,6 @@ const discover = {
     offline: "تعذّر الوصول إلى «اكتشف».",
     retry: "حاول مرة أخرى",
     gone: "لم يعد هذا العمل معروضًا في «اكتشف».",
-    member: "أحد أعضاء Universe",
     templateBy: "من {name}",
     needs: "يحتاج",
     needsApps: "تطبيقات تربطها عند إنشاء «البريك».",

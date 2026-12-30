@@ -3,7 +3,6 @@
     import { fly } from "svelte/transition";
     import { closeAllModals, closeModal } from "svelte-modals";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
-    import { discoverWords } from "../../../../i18n/discover";
     import PageButton from "../../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { openBrickChat } from "../BrickChat";
@@ -44,15 +43,8 @@
     onDestroy(() => (dismissed = true));
 
     $: t = $LL.chat.brick.templates;
-    $: words = discoverWords($locale);
     $: guest = discover?.guest;
-    $: maker = guest
-        ? guest.anonymous && guest.maker
-            ? words.member
-            : guest.maker
-        : preview?.anonymousMaker
-        ? words.member
-        : preview?.makerName ?? "";
+    $: maker = guest ? guest.maker : preview?.makerName ?? "";
     // A guest tapped Create: they are asked to sign in
     let asked = false;
     $: missing = preview ? missingNeeds(preview.needs) : [];

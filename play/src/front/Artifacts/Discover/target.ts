@@ -16,9 +16,7 @@ export async function openCard(card: DiscoverCard) {
         // Orbit reads a template only for someone signed in: a guest sees what the public card says
         openTemplateSheet(item.subjectId, {
             version: item.version,
-            guest: localUserStore.isLogged()
-                ? undefined
-                : { name: item.title, maker: item.makerName ?? "", anonymous: item.makerHandle === null, signIn },
+            guest: localUserStore.isLogged() ? undefined : { name: item.title, maker: item.makerName ?? "", signIn },
         });
     } else {
         const { openArtifactFromCard } = await import("../openArtifact");
