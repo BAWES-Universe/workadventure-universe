@@ -4,6 +4,7 @@
  * versions and who may open or change each one (see docs/bots/ARTIFACTS.md in Orbit); the bot server only calls it and
  * puts a card in the chat. What a tool returns never holds the address of a file, so the media interceptors leave it alone.
  */
+import { AFTER_LOOK_CHANGE_NOTE } from './ComputerLook';
 import type {
     AdminApiService,
     ArtifactCall,
@@ -260,6 +261,14 @@ export interface ArtifactContext {
     saveTimeoutMs?: number;
     /** This turn's songs, images and videos the page may carry (#1510), and how much they may come to together. */
     media?: { turn: readonly TurnMedia[]; maxBytes: number; fetch?: typeof fetch };
+    /** The computer was looked at and that reply is in view: a page other people can see is left as it is (ai/ComputerLook). */
+    onlyTheirOwn?: boolean;
+}
+
+/** Whether a change to this page is seen by nobody but its owner: just theirs, or made in a direct message or as a copy, with no link that follows the latest. */
+function seenByThemAlone(artifact: ArtifactSummary): boolean {
+    if (artifact.openScope === 'me') return true;
+    return artifact.followsLatest === false && (artifact.chatKind === 'dm' || artifact.chatKind === null);
 }
 
 export interface ArtifactToolRun {
@@ -644,6 +653,9 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
             case CHANGE_ARTIFACT_TOOL: {
                 const id = argString(args.id);
                 if (!id) return { result: { error: 'Missing required parameter: id' } };
+                if (context.onlyTheirOwn && !seenByThemAlone((await context.admin.readArtifact(id, reach, null)).artifact)) {
+                    return { result: { success: false, outcome: 'not_sent', note: AFTER_LOOK_CHANGE_NOTE } };
+                }
                 const edits = argEdits(args.edits);
                 const hasContent = typeof args.content === 'string';
                 const dropMedia = argNames(args.dropMedia);
@@ -654,6 +666,10 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                 if (!edits && !hasContent && !dropMedia && media.uploads.length === 0) {
                     return { result: { error: 'Send edits (each with old and new), the whole new file in content, or media to add or drop.' } };
                 }
+                // Fetching the media can take long enough for its sharing to change: asked again right before the write
+                if (context.onlyTheirOwn && !seenByThemAlone((await context.admin.readArtifact(id, reach, null)).artifact)) {
+                    return { result: { success: false, outcome: 'not_sent', note: AFTER_LOOK_CHANGE_NOTE } };
+                }
                 const pointed = new Set<string>();
                 const changed = await context.admin.changeArtifact(id, reach, {
                     ...(edits ? { edits: edits.map((edit) => ({ ...edit, new: useSavedNames(edit.new, media.renames, pointed) })) } : {}),
@@ -662,6 +678,8 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                     title: argString(args.title) || null,
                     baseVersion: argVersion(args.baseVersion),
                     ...(dropMedia ? { dropMedia } : {}),
+                    // Orbit judges this again as it writes, so sharing that changes in between is refused
+                    ...(context.onlyTheirOwn ? { onlyTheirOwn: true as const } : {}),
                 }, context.saveTimeoutMs, media.uploads);
                 // Another bot's artifact is never written into: Orbit answers with a copy of this bot's own, with a new id (Orbit #800)
                 // Ids are compared without regard to case: a link pasted with a capital letter in it is the same artifact

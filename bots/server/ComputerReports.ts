@@ -371,6 +371,14 @@ export function reportText(report: ComputerReport): string {
     }
 }
 
+/**
+ * Whether a report's message holds words that came off the computer: why it could not go on, what it is ready to put where, where a step went, or the names of files.
+ * The chat keeps such a message marked, so what the computer wrote cannot steer a later reply (ai/ComputerLook).
+ */
+export function carriesComputerWords(report: ComputerReport): boolean {
+    return report.kind !== 'late' && (!!report.why || !!report.ready || report.files.length > 0 || report.handed.length > 0 || report.effects.some((effect) => !!effect.where));
+}
+
 /** The "Worked on its computer · 9 min" line a finished job shows above its message, in the field the game already draws for a reply's steps. */
 export function workedLine(report: Pick<ComputerReport, 'title' | 'seconds'>, now: number = Date.now()): { field: StepsField; text: string } {
     const secs = Math.max(1, report.seconds);
@@ -441,7 +449,7 @@ export interface ComputerSpeaker {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; computerWords?: boolean }
     ): Promise<ComputerSpoke>;
 }
 
@@ -537,6 +545,7 @@ export class ComputerReports {
             // Back to the conversation the job began in: never a chat made or picked for it
             ...(report.origin ? { room: report.origin.ref } : {}),
             ...(report.kind === 'done' ? { steps: workedLine(report), ...(files.length > 0 ? { files } : {}) } : {}),
+            ...(carriesComputerWords(report) ? { computerWords: true } : {}),
         });
         if ('eventId' in spoke) {
             for (const id of spoke.files?.attached ?? []) sent.add(id);
@@ -550,7 +559,8 @@ export class ComputerReports {
             }
             if (missed.length > 0) {
                 // Said once, as its own message, so nobody waits for a card that will not come: the file is in Files
-                const noted = await this.speaker.say(report.botId, report.matrixUserId, missedText(missed), `${report.key}:missed`, report.origin ? { room: report.origin.ref } : undefined);
+                // It names files the computer made
+                const noted = await this.speaker.say(report.botId, report.matrixUserId, missedText(missed), `${report.key}:missed`, { ...(report.origin ? { room: report.origin.ref } : {}), computerWords: true });
                 if (!('eventId' in noted) && noted.reason === 'unsure') return false;
                 // It is said: these files are not tried again, even when the report stays open for a mark Orbit has not taken yet
                 const given = this.givenUp.get(report.key) ?? new Set<string>();

@@ -158,6 +158,26 @@ describe('MatrixDmBridge', () => {
         expect(client.sendMessage.mock.calls.map((call: any[]) => call[2]).filter((c: any) => c?.msgtype === 'm.notice')).toEqual([]);
     });
 
+    it('says nothing more when the answer is a card already in the chat: that is not a failed answer', async () => {
+        await bridge.onEvent(invite());
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        deps.reply.mockResolvedValue({ text: '', media: [], cardOnly: true });
+        await bridge.onEvent(message('read my passwords file'));
+        expect(client.sendText).not.toHaveBeenCalledWith(BOT_USER, ROOM, expect.anything());
+        expect(client.sendMessage.mock.calls.filter((call: any[]) => call[1] === ROOM)).toEqual([]);
+        expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('could not answer'));
+        warn.mockRestore();
+    });
+
+    it('keeps a card that is the whole answer as the proof they were answered', async () => {
+        await bridge.onEvent(invite());
+        const answered = vi.fn(async () => undefined);
+        deps.reply.mockResolvedValue({ text: '', media: [], cardOnly: true, cardEvent: '$read-card' });
+        await bridge.onEvent(message('read my passwords file'), { paid: vi.fn(async () => undefined), answered });
+        expect(answered).toHaveBeenCalledWith('$read-card');
+        expect(client.sendText).not.toHaveBeenCalledWith(BOT_USER, ROOM, expect.anything());
+    });
+
     // GPT's sixth answer, finding 9: the durable inbox hands an event out again only while nothing of it was paid for.
     it('says the person is paying as the turn is asked for, and not before (finding 9)', async () => {
         await bridge.onEvent(invite());
@@ -5249,6 +5269,19 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The budget file is now on the computer.');
     });
 
+    it('says nothing after a tap when the answer read their computer and someone else is in the chat by then', async () => {
+        await bridge.onEvent(message('hello'));
+        const keep = vi.fn();
+        deps.reply.mockImplementationOnce(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, content: { membership: 'join' } } as any);
+            return { text: 'The file says port 4100.', media: [], fromComputer: true, keep };
+        });
+        client.sendText.mockClear();
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Read files on the computer', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(keep).not.toHaveBeenCalled();
+    });
+
     it('marks that line as a note from the system, so nothing is learned about the person from it', async () => {
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
         expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true });
@@ -5472,6 +5505,30 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         expect(keepWarning).toHaveBeenCalledWith(SOMEONE_JOINED_REVIEW_LINE, '$evt');
     });
 
+    it('says nothing of an answer made from a look at their computer once someone else has joined', async () => {
+        await bridge.onEvent(invite());
+        const keep = vi.fn();
+        const card = { id: 'a1', title: 'Shop setup', kind: 'html' };
+        deps.reply.mockImplementationOnce(async () => {
+            await joins();
+            return { text: 'Your shop runs on port 4100.', media: [], artifacts: [card], fromComputer: true, newJob: { title: 'Start again' }, keep, bricks: [offerNote] };
+        });
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        await bridge.onEvent(message('how is my shop set up?'));
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage.mock.calls.filter((call: any[]) => call[2]?.msgtype !== 'm.notice')).toEqual([]);
+        expect(JSON.stringify(client.sendMessage.mock.calls)).not.toContain('4100');
+        expect(keep).not.toHaveBeenCalled();
+    });
+
+    it('sends an answer made from a look as usual while the chat is still theirs alone', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValueOnce({ text: 'Your shop runs on port 4100.', media: [], fromComputer: true });
+        await bridge.onEvent(message('how is my shop set up?'));
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Your shop runs on port 4100.');
+    });
+
     it('sends no new-job card and no offer when someone joins while the words are being sent', async () => {
         await bridge.onEvent(invite());
         client.sendText.mockImplementationOnce(async () => {
@@ -5487,6 +5544,23 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         expect(sentWith('universe.app_offer')).toHaveLength(0);
         expect(claimOffer).not.toHaveBeenCalled();
         expect(claimApp).not.toHaveBeenCalled();
+    });
+
+    it('tries no card again once someone has joined while the first try failed', async () => {
+        await bridge.onEvent(invite());
+        const tries: string[] = [];
+        const send = client.sendMessage.getMockImplementation();
+        client.sendMessage.mockImplementation(async (...args: any[]) => {
+            const key = ['universe.computer_new_job_offer', 'universe.brick_offer', 'universe.app_offer'].find((one) => args[2]?.[one]);
+            if (!key) return send ? send(...args) : '$evt';
+            tries.push(key);
+            await joins();
+            throw new Error('timeout');
+        });
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        deps.reply.mockResolvedValueOnce({ text: 'Two totals differ.', media: [], usedReviewNotes: true, bricks: [offerNote], claimOffer: vi.fn(async () => 'topic'), releaseOffer: vi.fn(async () => undefined) });
+        await bridge.onEvent(message('report so far'));
+        expect(tries).toEqual(['universe.brick_offer']);
     });
 
     it('gives a claimed offer back, and sends no card, when someone joins while Orbit is asked', async () => {

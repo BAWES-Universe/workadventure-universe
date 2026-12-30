@@ -25,6 +25,7 @@ import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
+import { closedFilesOf, READ_CLOSED_FINGERPRINT, type ClosedFile } from './ComputerLookCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
@@ -37,6 +38,8 @@ export const GRANT_IDLE_MINUTES = Math.max(1, Number(process.env.BOT_GRANT_IDLE_
 export const GRANT_ABSOLUTE_MINUTES = Math.max(GRANT_IDLE_MINUTES, Number(process.env.BOT_GRANT_ABSOLUTE_MINUTES) || 8 * 60);
 
 const MAX_CARDS = 2000;
+/** Said when a card could not be put in the chat. */
+export const CARD_NOT_SHOWN_LINE = "I couldn't show the card. Try again in a moment.";
 /** The longest how a card ended waits for the line that says the bot asks (a reply that never says it must not hold it back). */
 const ASK_LINE_WAIT_MS = 20_000;
 
@@ -92,6 +95,8 @@ export interface Outcome {
     result?: string;
     /** The title names the person's file (a file card): the reply written about it goes only while the chat is still only theirs, checked right before it is sent. */
     namesFile?: boolean;
+    /** The card about files that mention a password: what they tapped, and the files it named. The reply that follows may read them (yes) or must leave them (not now). */
+    look?: { yes: boolean; files: ClosedFile[] };
 }
 
 export interface ApprovalDeps {
@@ -152,6 +157,8 @@ export interface ProposeInput {
      * shown to them, as it would be from a direct call. Left out (anyone else asked, or the card was rebuilt after a restart), none is.
      */
     ownersCard?: boolean;
+    /** Told the id of the card's event in a direct chat: the card just sent, or the same one still waiting. */
+    shown?: (eventId: string) => void;
 }
 
 export type Proposed =
@@ -195,6 +202,9 @@ interface Card {
     /** What a bubble's lines call this card when its title holds an amount: the tool's own title. */
     lineTitle?: string;
 }
+
+/** The card that asks before files that mention a password are read (ComputerLookCard). */
+const isReadCard = (card: Card): boolean => card.facts.action.toolFingerprint === READ_CLOSED_FINGERPRINT;
 
 /** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
 const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
@@ -350,6 +360,7 @@ export class ToolApprovals {
                     // Not while the tool is still running: the end of that run draws the card, and no answer is known yet
                     if (!sameCard.waiting && !this.dispatching.has(sameCard.facts.action.id)) await this.redraw(sameCard.facts.action.id, sameCard, undefined, sameCard.lastAnswer).catch(() => undefined);
                 }
+                if (sameCard.eventId) input.shown?.(sameCard.eventId);
                 return { kind: 'waiting', result: task ? ALREADY_ASKED_TASK_RESULT : nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
             }
             // Making more than the limit is asked every time: nothing allowed before covers it. A goal's step asks every time too.
@@ -389,6 +400,7 @@ export class ToolApprovals {
                 waitMinutes: wait,
                 ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : {}),
                 ...(said.unfolded ? { unfolded: true } : {}),
+                ...(said.quiet ? { quiet: true } : {}),
                 ...appOf(entry, botId),
             };
             const card: Card = {
@@ -433,7 +445,10 @@ export class ToolApprovals {
                 else if (task) await this.cardShown(action.id);
                 return { kind: 'failed', result: NO_CARD_RESULT };
             }
-            if (!nearby) return { kind: 'waiting', result: task ? WAITING_TASK_RESULT : WAITING_RESULT };
+            if (!nearby) {
+                if (card.eventId) input.shown?.(card.eventId);
+                return { kind: 'waiting', result: task ? WAITING_TASK_RESULT : WAITING_RESULT };
+            }
             this.scheduleExpiry(action.id, card);
             // One line for everyone: the bot needs an OK, or it changed what it asks (the person said something else)
             const moment: Moment = this.takeChange(botId, roomId, person.uuid, toolName) ? 'changed' : 'ask';
@@ -616,6 +631,7 @@ export class ToolApprovals {
             lines: withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
             ...(said.buttons ? { buttons: said.buttons } : {}),
             ...(said.unfolded ? { unfolded: true } : {}),
+                ...(said.quiet ? { quiet: true } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
             waitMinutes: wait,
@@ -680,6 +696,8 @@ export class ToolApprovals {
                     card.waiting = false;
                     if (option === 'decline') {
                         await this.redraw(id, card, answer.action, { option: 'decline' });
+                        // "Not now" still gets an answer, from the other files
+                        if (isReadCard(card)) return void this.afterRead(card, false);
                         return void (await this.endLine(card, 'notDone'));
                     }
                     const allowedMore = option === 'approveAndRemember' && answer.grantId ? allowedMoreLine(times) : undefined;
@@ -766,7 +784,7 @@ export class ToolApprovals {
             // The card it replaces could show GitHub's card to this person, so the new one can too (a card rebuilt after a restart never can)
             ...(card.ownersCard ? { ownersCard: true } : {}),
         });
-        if (proposed.kind === 'failed') await this.tell(botId, roomId, person, "I couldn't show the card. Try again in a moment.");
+        if (proposed.kind === 'failed') await this.tell(botId, roomId, person, CARD_NOT_SHOWN_LINE);
         // In a bubble there is no reply to carry the line, so it is said here
         else if (proposed.kind === 'waiting' && proposed.line) {
             await this.say(card, proposed.line);
@@ -893,7 +911,7 @@ export class ToolApprovals {
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
         // A card that names the person's own file, job or brief goes into a direct chat only while it is still only theirs and the Brick's, asked again right
         // before EVERY send of it (the first, a change, how it ended, and the new notice after a failed change): someone who joined meanwhile reads none of it
-        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) {
+        if (!card.nearby && (isFileCard(card) || isReadCard(card)) && !this.fileRoomIsTheirs(card)) {
             throw new Error('The chat is not only theirs any more: a card that names their file is not sent');
         }
         if (card.nearby) {
@@ -961,15 +979,29 @@ export class ToolApprovals {
     /** After an approved action ran: a direct message's bot says how it ended in its own words; a bubble gets one plain line. */
     /** Whether a file card's chat is still only theirs: by their chat id when the card has one, else by the person the chat was made for. A check that cannot be made is not passed. */
     private fileRoomIsTheirs(card: Card): boolean {
-        const { botId, roomId, person } = card;
+        return this.roomIsTheirs(card.botId, card.roomId, card.person);
+    }
+
+    /** After a tap on the card about files that mention a password: the reply that reads them, or that answers without them. It names files, so only while the chat is still only theirs. */
+    private async afterRead(card: Card, yes: boolean): Promise<void> {
+        const { botId, roomId, person, facts } = card;
+        const files = closedFilesOf(facts.action.arguments.files);
+        if (card.nearby || !files.length || !this.roomIsTheirs(botId, roomId, person)) return;
+        await this.deps.followUp?.({ botId, roomId, person, title: facts.title, state: 'done', namesFile: true, look: { yes, files } }).catch(() => undefined);
+    }
+
+    /** Whether a direct chat is still only this person's and the Brick's, as far as this server can tell. A check that cannot be made is not passed. */
+    roomIsTheirs(botId: string, roomId: string, person: Asker): boolean {
         if (person.matrixUserId) return this.deps.roomStillTheirs?.(botId, roomId, person.matrixUserId) === true;
         return this.deps.roomIsOnlyTheirs?.(botId, roomId, person.uuid) === true;
     }
 
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
-        // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
-        if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
-        if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
+        if (isReadCard(card) && outcome.state === 'done') return this.afterRead(card, true);
+        // The follow-up reply is told the card's title, which names the file: for a file card or a read card it goes only while the chat is still only theirs
+        const namesFiles = isFileCard(card) || isReadCard(card);
+        if (!card.nearby && namesFiles && !this.fileRoomIsTheirs(card)) return;
+        if (!card.nearby) return void (await this.deps.followUp?.(namesFiles ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');

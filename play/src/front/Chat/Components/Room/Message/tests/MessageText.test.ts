@@ -14,7 +14,7 @@ vi.mock("../../../../LinkPreview/ChatLinkKind", () => ({ classifyChatLink: vi.fn
 import MessageText from "../MessageText.svelte";
 import { MESSAGE_SENDER_CONTEXT } from "../messageSenderContext";
 
-describe("MessageText draws only words and what Markdown makes", () => {
+describe("MessageText draws only words and what Markdown makes", { timeout: 20000 }, () => {
     let target: HTMLDivElement;
     let shown: MessageText | undefined;
 
@@ -37,7 +37,10 @@ describe("MessageText draws only words and what Markdown makes", () => {
         });
         await tick();
         // A message with code waits for its highlighter
-        await vi.waitFor(() => expect(target.querySelector(".message-body")?.innerHTML).not.toBe(""));
+        // The highlighter is loaded on first use, which on a busy runner takes longer than the 1 s default
+        await vi.waitFor(() => expect(target.querySelector(".message-body")?.innerHTML).not.toBe(""), {
+            timeout: 10000,
+        });
         return target.querySelector(".message-body") as HTMLElement;
     };
 

@@ -156,6 +156,14 @@ describe('what a Brick posts on its own is part of the conversation', () => {
         await vi.waitFor(() => expect(lines()).toEqual(['bot: Two parcels left the shop.', 'bot: One parcel left the shop.']));
     });
 
+    it('keeps a post made of words from their computer as such, so the limits after a look hold on the answer to it', async () => {
+        const { dm, memory } = service();
+        const { bridge } = chat(dm);
+        const kept = () => memory.getMemory(BRICK, dm.playerIdFor(SARA))?.conversationHistory.at(-1);
+        await bridge.speakInDirectChat(BRICK, SARA, 'Visa form is done. I made letter.pdf.', 'computer-job:1', { computerWords: true });
+        await vi.waitFor(() => expect(kept()?.fromComputer).toBeGreaterThan(0));
+    });
+
     it('keeps nothing for a message that did not go out', async () => {
         const { dm } = service();
         const { bridge, client, deps } = chat(dm);
