@@ -46,19 +46,21 @@ type Busy = Pick<ChatMessage, "date"> & {
 
 const asksJobAloud = (message: ChatMessage): boolean => !!(message.newJobOffer?.ask && message.newJobOffer.sayYes);
 
-/** The steps lines and cards of the bot's latest messages in the chat, as they change. */
+/**
+ * The steps lines and cards of the bot's messages in the chat, as they change. Every message is watched, however many
+ * came after it: any message holds both stores, mostly empty, so counting the latest few would let plain lines push out
+ * a card still waiting or a job still running.
+ */
 function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[]> {
     return derived(
         [messages],
         ([$messages], set: (value: Busy[]) => void) => {
             const newest = $messages[$messages.length - 1];
-            const mine = $messages
-                .filter(
-                    (message) =>
-                        !message.isMyMessage &&
-                        (message.steps || message.ask || (message === newest && asksJobAloud(message)))
-                )
-                .slice(-10);
+            const mine = $messages.filter(
+                (message) =>
+                    !message.isMyMessage &&
+                    (message.steps || message.ask || (message === newest && asksJobAloud(message)))
+            );
             if (mine.length === 0) {
                 set([]);
                 return;
@@ -77,7 +79,7 @@ function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[
                         })
                     )
                 ),
-                (all) => all
+                (all) => all.filter((busy) => busy.steps || busy.ask || busy.jobCard)
             ).subscribe(set);
         },
         [] as Busy[]
@@ -126,7 +128,10 @@ export function carryCall(deps: CallChatDeps): () => void {
 
     let held = false;
     let over = false;
+    // Stopped: the store may already hold the next call, which nothing of this one may end or write for
+    let disposed = false;
     const unavailable = (): void => {
+        if (disposed) return;
         over = true;
         store.send({ type: "end", by: "unavailable" });
     };
@@ -148,7 +153,7 @@ export function carryCall(deps: CallChatDeps): () => void {
         sent.add(draft.turnId);
         sending = sending
             .then(async () => {
-                if (over) return;
+                if (over || disposed) return;
                 // False: someone else is in the chat now, so the words were not sent. No chat to send to is the same
                 if (!room?.sendSpoken || (await room.sendSpoken(draft.text, draft.turnId)) === false) unavailable();
             })
@@ -213,10 +218,13 @@ export function carryCall(deps: CallChatDeps): () => void {
         const call = get(store as Readable<{ state: { phase: string; startedAt: number } } | undefined>);
         if (call?.state.phase !== "on") return;
         const now = deps.now();
-        const inCall = (message: Busy): boolean =>
-            !message.date || message.date.getTime() >= call.state.startedAt - CLOCK_SLACK_MS;
-        const cards = latest.flatMap((message) =>
-            message.ask && isWaiting(message.ask, now) && inCall(message) ? [message.ask] : []
+        const inCall = (date: Busy["date"]): boolean =>
+            !date || date.getTime() >= call.state.startedAt - CLOCK_SLACK_MS;
+        // A card from before the call that the bot asks again in it counts too: what it last said arrived during the call
+        const cards = latest.flatMap(({ ask, date }) =>
+            ask && isWaiting(ask, now) && (inCall(date) || writtenInCall(ask.receivedAt, call.state.startedAt))
+                ? [ask]
+                : []
         );
         const waiting = cards.length > 0;
         // A spoken yes answers it: the card says so, and the bar must too. A waiting card hides the new job card
@@ -272,6 +280,7 @@ export function carryCall(deps: CallChatDeps): () => void {
     });
 
     return () => {
+        disposed = true;
         drafts.unsubscribe();
         statuses.unsubscribe();
         clearTimeout(gone);

@@ -74,7 +74,8 @@ export async function loadSong(
 
 /**
  * Opens a Music artifact in the music player (game #1643), playing. The one that is open comes back as it is, unless
- * another version of it was asked for.
+ * another version of it was asked for, or it is now opened from Your artifacts or from elsewhere: only the first lists
+ * your songs.
  */
 export function openSong(
     opened: { id: string; title: string; maker: string; version: number },
@@ -87,7 +88,8 @@ export function openSong(
         (coWebsite): coWebsite is FileViewerCoWebsite =>
             coWebsite instanceof FileViewerCoWebsite && coWebsite.source.key === key
     );
-    if (existing && existing.source.audio?.song?.version === opened.version) {
+    const open = existing?.source.audio?.song;
+    if (existing && open && open.version === opened.version && !!open.yourMusic === fromYours) {
         if (get(coWebsites).length > 1) {
             coWebsites.remove(existing);
             coWebsites.add(existing);

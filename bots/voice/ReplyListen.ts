@@ -90,7 +90,9 @@ export class ReplyListen {
         // Read after the keys were served: it says which key spoke, named back with the report
         const { providerId, owner, keyVersion } = active.providers.speech;
         const version = keyVersion ? [keyVersion] : [];
-        const cacheKey = helloCacheKey({ speechProviderId: providerId, speech: session.speech, expression: session.expression, text: words });
+        // How long this Brick's replies may be cuts the audio, so it is part of what is kept
+        const maxSeconds = active.replyLimits?.maxSeconds ?? this.ports.limits.maxSeconds;
+        const cacheKey = helloCacheKey({ speechProviderId: providerId, speech: session.speech, expression: session.expression, text: words, maxSeconds });
         const kept = this.ports.cache.get(cacheKey);
         if (kept) return { ok: true, wav: kept.wav, ms: kept.ms };
 
@@ -104,7 +106,6 @@ export class ReplyListen {
                 if (verdict.allowed === false) return fail({ status: 429, error: 'used_up', resetsAt: verdict.resetsAt });
                 counted = true;
             }
-            const maxSeconds = active.replyLimits?.maxSeconds ?? this.ports.limits.maxSeconds;
             const answer = await this.ports.preview(
                 { speech: session.speech, text: words, ...(active.profile.language ? { lang: active.profile.language } : {}), expression: session.expression, maxSeconds, reply: true },
                 maxSeconds * 1000 + SPEAK_WAIT_MS

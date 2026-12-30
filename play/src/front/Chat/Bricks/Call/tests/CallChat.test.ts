@@ -163,6 +163,19 @@ describe("what a call carries besides its sound", () => {
         t.stop();
     });
 
+    it("counts a card from before the call once the bot asks it again in the call, and not before", async () => {
+        const t = setup();
+        const old = { expiresAt: 2_000_000, sayYes: true, receivedAt: 900_000 };
+        const ask = writable<Record<string, unknown>>(old);
+        t.messages.set([bot({ date: new Date(900_000), ask })]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state.doing).toBe("listening");
+        ask.set({ ...old, receivedAt: 1_000_100 });
+        expect(get(t.store)?.state).toMatchObject({ doing: "waiting", yesByVoice: true });
+        t.stop();
+    });
+
     it("says no yes is listened for on cards written before this call, which a restarted bot may have forgotten", async () => {
         const t = setup();
         const ask = writable<Record<string, unknown>>({ expiresAt: 2_000_000, sayYes: true, receivedAt: 900_000 });
@@ -196,6 +209,41 @@ describe("what a call carries besides its sound", () => {
         t.store.send({ type: "tick", now: 1_000_000 + 11 * 60_000, quietMs: 5 * 60_000 });
         expect(get(t.store)?.state.phase).toBe("ended");
         t.stop();
+    });
+
+    it("keeps a waiting card and a running job however many plain messages come after them", async () => {
+        const t = setup();
+        t.connect();
+        const plain = () => bot({ steps: writable(undefined), ask: writable(undefined) });
+        const card = writable<unknown>({ expiresAt: 2_000_000 });
+        const line = steps("working", "Writing the email");
+        const early = [bot({ steps: writable(undefined), ask: card }), bot({ steps: line, ask: writable(undefined) })];
+        t.messages.set(early);
+        await vi.advanceTimersByTimeAsync(0);
+        t.messages.set([...early, ...Array.from({ length: 30 }, plain)]);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(get(t.store)?.state).toMatchObject({ doing: "waiting", workLine: "Writing the email" });
+        card.set({ expiresAt: 2_000_000, answer: { closed: true } });
+        line.set({ ...get(line), state: "done" });
+        expect(get(t.store)?.state).toMatchObject({ waitingNow: false, doing: "listening" });
+        t.stop();
+    });
+
+    it("lets nothing of a call that was hung up write for, or end, the next one", async () => {
+        const t = setup();
+        let answer!: (sent: boolean) => void;
+        t.sendSpoken.mockReturnValueOnce(new Promise<boolean>((resolve) => (answer = resolve)));
+        t.draft("t1", "final", "first");
+        t.draft("t2", "final", "second");
+        await vi.advanceTimersByTimeAsync(0);
+        t.stop();
+        t.store.send({ type: "end", by: "me" });
+        t.store.send({ type: "clear" });
+        t.store.start("b1", "Brick");
+        answer(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(t.sendSpoken.mock.calls).toEqual([["first", "t1"]]);
+        expect(get(t.store)?.state.phase).toBe("connecting");
     });
 
     it("keeps the mood of the bot's last answer for its face, and lets go of everything when the call ends", () => {

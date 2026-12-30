@@ -119,6 +119,16 @@ describe("a Music artifact in the player (#1643)", () => {
         expect(mocks.refresh).not.toHaveBeenCalled();
     });
 
+    it("has your songs when the open one is asked for from Your artifacts, and not when asked from a chat", () => {
+        openSong(desert, { kind: "dm", ref: "!r" }, false);
+        openSong(desert, undefined, true);
+        expect(open()).toHaveLength(1);
+        expect(open()[0].source.audio?.song?.yourMusic).toBeDefined();
+        openSong(desert, { kind: "dm", ref: "!r" }, false);
+        expect(open()).toHaveLength(1);
+        expect(open()[0].source.audio?.song?.yourMusic).toBeUndefined();
+    });
+
     it("downloads the file it plays, read once", async () => {
         openSong(desert, undefined, true);
         const source = open()[0].source;
