@@ -1,7 +1,7 @@
 <script lang="ts">
     import { onDestroy, onMount } from "svelte";
     import { get } from "svelte/store";
-    import type { CompanionTexture } from "@workadventure/messages";
+    import type { CompanionTexture, CompanionTextureCollection } from "@workadventure/messages";
     import { LL } from "../../../i18n/i18n-svelte";
     import type { Game } from "../../Phaser/Game/Game";
     import type { SelectCompanionScene } from "../../Phaser/Login/SelectCompanionScene";
@@ -31,7 +31,11 @@
     const fromRefusal = get(refusedPickerStore) === "companion";
     const canGoBack = inRoom || gameManager.canResumeGame || fromRefusal;
 
-    $: collections = $companionCollectionsStore ?? [];
+    // In the room the list is this screen's own, never the store: an answer that comes after the screen closed (another
+    // room may be open by then) changes nothing. Before the first join, the Phaser scene puts it in the store.
+    let roomList: CompanionTextureCollection[] | undefined;
+    $: loaded = inRoom ? roomList : $companionCollectionsStore;
+    $: collections = loaded ?? [];
 
     function findCompanion(id: string | null): { collectionIndex: number; texture: CompanionTexture } | undefined {
         if (!id) return undefined;
@@ -47,7 +51,7 @@
     let initialised = false;
 
     // Opens on the companion you have (or None) once the catalog is in; it is no longer cleared when the screen opens
-    $: if (!initialised && $companionCollectionsStore) {
+    $: if (!initialised && loaded) {
         initialised = true;
         const current = findCompanion(localUserStore.getCompanionTextureId());
         collectionIndex = current?.collectionIndex ?? 0;
@@ -58,17 +62,13 @@
     function loadList() {
         loadFailed = false;
         fetchCompanionList()
-            .then((list) => companionCollectionsStore.set(list))
+            .then((list) => (roomList = list))
             .catch((e) => {
                 console.warn("Could not load the companions", e);
                 loadFailed = true;
             });
     }
-    if (inRoom) {
-        // Not the list of an earlier visit: the screen opens on what is allowed here now
-        companionCollectionsStore.set(undefined);
-        loadList();
-    }
+    if (inRoom) loadList();
 
     let saving = false;
     let closed = false;
