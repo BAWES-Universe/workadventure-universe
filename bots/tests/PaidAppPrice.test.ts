@@ -74,4 +74,45 @@ describe('the price of a paid App', () => {
         expect(orbit.calls).toHaveLength(1);
         expect(orbit.calls[0]).toMatchObject({ callId: 'attempt-1', priceMicros: 400_000, taskKey: 'instant-turn-1' });
     });
+
+    const link = (priceMicros: number) => ({ orbitUrl: 'http://orbit.test', botId: 'bot-ack', serverId: 'paid-ack', callId: 'call-1', takesWait: true, priceMicros });
+    const call = (priceMicros: number, signal?: AbortSignal) =>
+        MCPConnector.executeToolCall('paid-ack', 'https://never.invalid/mcp', 'maker_make_song', {}, 'none', undefined, undefined, undefined, signal, 30_000, link(priceMicros));
+    const posted = () => vi.mocked(axios.post).mock.calls.map(([, payload]) => payload as { message: { method: string }; callId?: string });
+    const received = () => posted().filter((payload) => payload.message.method === 'universe/received');
+
+    it('tells Orbit the paid answer is here, under the same call id, once', async () => {
+        fakeOrbit('paid-ack');
+        await call(400_000);
+        expect(received()).toEqual([expect.objectContaining({ botId: 'bot-ack', serverId: 'paid-ack', callId: 'call-1' })]);
+        expect(posted().at(-1)!.message.method).toBe('universe/received');
+    });
+
+    it('says nothing for a free call, or when the task was stopped while the answer was on its way', async () => {
+        fakeOrbit('paid-ack');
+        await call(0);
+        expect(received()).toHaveLength(0);
+        const stop = new AbortController();
+        const orbit = vi.mocked(axios.post).getMockImplementation()!;
+        vi.mocked(axios.post).mockImplementation((async (url: string, payload: { message: { method: string } }) => {
+            const answer = await orbit(url, payload);
+            if (payload.message.method === 'tools/call') stop.abort();
+            return answer;
+        }) as never);
+        await call(400_000, stop.signal);
+        expect(received()).toHaveLength(0);
+    });
+
+    it('tries again when Orbit does not take the word, and never loses the answer over it', async () => {
+        fakeOrbit('paid-ack');
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const orbit = vi.mocked(axios.post).getMockImplementation()!;
+        vi.mocked(axios.post).mockImplementation((async (url: string, payload: { message: { method: string } }) => {
+            if (payload.message.method === 'universe/received') throw new Error('down');
+            return orbit(url, payload);
+        }) as never);
+        const result = await call(400_000);
+        expect(received()).toHaveLength(3);
+        expect(JSON.stringify(result)).toContain('ok');
+    }, 15_000);
 });

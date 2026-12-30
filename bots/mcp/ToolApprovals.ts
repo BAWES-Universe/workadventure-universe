@@ -17,7 +17,7 @@
  * is shown again as a new notice instead of being edited.
  */
 import { isMailTool } from '../server/BrickAppAnswer';
-import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
+import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, pricedTitle, rememberOffer, resultLine, resultText, withoutPrice, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
@@ -344,7 +344,8 @@ export class ToolApprovals {
         // A paid call is always asked under a task, the chat turn's or the goal's, and that is saved with the action: the approved call counts
         // there even after a restart. With no chat to take one from, the card is a task of its own.
         const taskKey = entry.takesWait ? (input.taskKey ?? (task ? taskKeyOf(task.itemId) : `card:${randomKey()}`)) : undefined;
-        const keeps = taskKey ? { taskKey } : {};
+        const price = entry.takesWait ? entry.priceMicros : undefined;
+        const keeps = { ...(taskKey ? { taskKey } : {}), ...(price !== undefined ? { priceMicros: price } : {}) };
         try {
             // The same call asked for again while its card still waits (a turn asked again, or the model repeating itself)
             // is that card: no second card, so one tap can never run it twice
@@ -387,10 +388,12 @@ export class ToolApprovals {
             }
             // A batch call of the App link ("run these tools") is named by what its tools do. The card before making more than the
             // limit keeps its own title and buttons.
-            const said = cardWords(toolName, words ? words.title : input.toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
+            // A paid card ends its title with the price saved with it, whatever the words before it are (a long title, a batch)
+            const toolTitle = typeof action.priceMicros === 'number' ? withoutPrice(input.toolTitle) : input.toolTitle;
+            const said = cardWords(toolName, words ? words.title : toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
             const facts: CardFacts = {
                 action,
-                title: words ? cardTitle(toolName, words.title) : said.title,
+                title: pricedTitle(words ? cardTitle(toolName, words.title) : said.title, action.priceMicros),
                 ...(entry.serverName ? { actsAs: entry.serverName } : {}),
                 lines: withWorkflowLine([...(words?.lines ?? []), ...said.lines], decision.coversWorkflows === true, decision.workflowUnchecked === true),
                 offer,
@@ -618,10 +621,12 @@ export class ToolApprovals {
                       .catch(() => ({ notReviewed: false, unchecked: false }))
                 : { notReviewed: false, unchecked: false };
         const notReviewed = again.notReviewed;
-        const said = cardWords(action.toolName, entry?.title, action.arguments, entry?.inputSchema, entry?.serverName, entry?.serverId ?? action.connectionRef);
+        // The price the card was saved with, never the one the App has now
+        const toolTitle = typeof action.priceMicros === 'number' ? withoutPrice(entry?.title) : entry?.title;
+        const said = cardWords(action.toolName, toolTitle, action.arguments, entry?.inputSchema, entry?.serverName, entry?.serverId ?? action.connectionRef);
         const facts: CardFacts = {
             action,
-            title: said.title,
+            title: pricedTitle(said.title, action.priceMicros),
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
             lines: withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
             ...(said.buttons ? { buttons: said.buttons } : {}),
@@ -852,7 +857,9 @@ export class ToolApprovals {
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
-            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}), ...(taskKey ? { taskKey } : {}) });
+            // A paid call goes with the price its card showed: a higher one now is refused by Orbit, never charged
+            const shown = entry.takesWait ? { ...entry, priceMicros: action.priceMicros ?? undefined } : entry;
+            const result = await this.deps.tools.run(botId, shown, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}), ...(taskKey ? { taskKey } : {}) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
             if (access && card.ownersCard && this.deps.gitHubCard) {

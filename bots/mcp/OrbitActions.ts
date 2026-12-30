@@ -39,6 +39,8 @@ export interface SavedAction {
     coversWorkflows?: boolean;
     /** A paid App's call only: the task it was asked in. Older Orbits leave it out. */
     taskKey?: string | null;
+    /** A paid App's call only: what its card said one use costs, in millionths of a dollar. */
+    priceMicros?: number | null;
     /** When the card closes if nobody answers, on Orbit's clock. */
     reviewExpiresAt: string;
     /** When the person's tap was saved, on Orbit's clock (kept with the action, so it is the same on every replay and after a restart). Older Orbits leave it out. */
@@ -60,6 +62,8 @@ export interface NewAction {
     coversWorkflows?: true;
     /** A paid App's call only: the task it is asked in, kept with the action so a restart does not lose it. */
     taskKey?: string;
+    /** A paid App's call only: what its card says one use costs, kept with the action so it is said and sent the same. */
+    priceMicros?: number;
     reviewMinutes?: number;
 }
 

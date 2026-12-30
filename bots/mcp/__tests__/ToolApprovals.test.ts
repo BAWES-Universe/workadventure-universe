@@ -1012,3 +1012,52 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         expect(t.orbit.actions.get('act_1')!.rememberScope).toBeNull();
     });
 });
+
+describe('a paid card says the price it was saved with', () => {
+    const paid = (title: string, micros: number): ToolServerEntry => ({ ...ENTRY, takesWait: true, priceMicros: micros, serverName: 'Music maker', title });
+    const PAID = paid('Make a song · $0.40 a use', 400_000);
+    const AMOUNT = ' · $0.40 a use';
+    const ask = (entry: ToolServerEntry, args: Record<string, unknown> = ARGS) => input({ entry, toolName: 'maker_make_song', toolTitle: entry.title, args, taskKey: 'instant-turn-1' });
+
+    it('saves the price with the action and ends the title with it once', async () => {
+        await s.approvals.propose(ask(PAID));
+        expect(s.orbit.actions.get('act_1')).toMatchObject({ priceMicros: 400_000 });
+        expect(field(s.sent[0].content).title).toBe(`Make a song${AMOUNT}`);
+    });
+
+    it.each([180, 194, 200, 400])('keeps the whole amount after a title of %i characters, on the card and on its button', async (length) => {
+        await s.approvals.propose(ask(paid(`${'x'.repeat(length)}${AMOUNT}`, 400_000)));
+        const card = field(s.sent[0].content);
+        expect(card.title.length).toBeLessThanOrEqual(200);
+        expect(card.title.endsWith(`…${AMOUNT}`) || card.title === `${'x'.repeat(length)}${AMOUNT}`).toBe(true);
+        expect(card.title.split('$')).toHaveLength(2);
+        expect(card.options[0].label.length).toBeLessThanOrEqual(80);
+        expect(card.options[0].label.endsWith(AMOUNT)).toBe(true);
+    });
+
+    it('keeps the amount when a batch of actions names the card', async () => {
+        await s.approvals.propose(ask(PAID, { tools: [{ tool_slug: 'MAKER_MAKE_SONG', arguments: { prompt: 'rain' } }, { tool_slug: 'MAKER_SHARE_SONG', arguments: {} }] }));
+        expect(field(s.sent[0].content).title.endsWith(AMOUNT)).toBe(true);
+    });
+
+    it('after a restart says the saved price, not the App’s price now, and its tap goes with the saved price', async () => {
+        await s.approvals.propose(ask(PAID));
+        const restarted = setup({ entry: paid('Make a song · $0.90 a use', 900_000) });
+        restarted.orbit.actions = s.orbit.actions;
+        await restarted.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        const last = field(restarted.sent.at(-1)!.content);
+        expect(last.title).toBe(`Make a song${AMOUNT}`);
+        expect(JSON.stringify(restarted.sent.at(-1)!.content)).not.toContain('0.90');
+        const [, ranOn] = restarted.run.mock.calls[0] as [string, ToolServerEntry];
+        expect(ranOn.priceMicros).toBe(400_000);
+    });
+
+    it('leaves the words of a free action and of an App nobody pays for as they are', async () => {
+        await s.approvals.propose(ask(paid('Make a song', 0)));
+        await s.approvals.propose(input());
+        expect(field(s.sent[0].content).title).toBe('Make a song');
+        expect(s.orbit.actions.get('act_2')).not.toHaveProperty('priceMicros');
+        expect(field(s.sent[1].content).title).toBe('Create issue');
+    });
+});

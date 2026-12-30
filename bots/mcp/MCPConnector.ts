@@ -452,6 +452,32 @@ const LINK_TIMEOUT_MS = 60_000;
  */
 const LINK_SESSION_IDLE_CHECK_MS = 15_000;
 
+/** How long to wait between the tries of telling Orbit a paid call's answer arrived. */
+const RECEIVED_RETRY_MS = [500, 2_000];
+const RECEIVED_TIMEOUT_MS = 5_000;
+
+/**
+ * Tells Orbit that the answer of a paid call is here: only then is it charged. Without this word Orbit gives the credit back, so it is
+ * tried again when it is not taken (saying it twice charges once), and a failure never loses the answer.
+ */
+async function sayReceived(link: OrbitLink, serviceToken: string): Promise<void> {
+    const who = { ...(link.requesterKey ? { requesterKey: link.requesterKey } : {}), ...(link.forOwner ? { forOwner: true } : {}) };
+    for (let attempt = 0; attempt <= RECEIVED_RETRY_MS.length; attempt++) {
+        try {
+            await axios.post(
+                `${link.orbitUrl}/api/ready-made/link`,
+                { botId: link.botId, serverId: link.serverId, ...who, message: { jsonrpc: '2.0', method: 'universe/received' }, callId: link.callId },
+                { headers: { Authorization: `Bearer ${serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, timeout: RECEIVED_TIMEOUT_MS, maxRedirects: 0 }
+            );
+            return;
+        } catch {
+            const wait = RECEIVED_RETRY_MS[attempt];
+            if (wait !== undefined) await new Promise((resolve) => setTimeout(resolve, wait));
+        }
+    }
+    console.warn('[MCPConnector] Orbit was not told that a paid answer arrived, so it gives the credit back');
+}
+
 /**
  * One JSON-RPC message to a ready-made App, sent by Orbit (POST /api/ready-made/link). The stored link answers 401 without
  * the provider's key, and that key never leaves Orbit, so the bot server never calls the link itself. Opening a session
@@ -537,6 +563,8 @@ async function sendViaOrbit(link: OrbitLink, serverUrl: string, method: string, 
             // A session that went idle is caught before the call (see LINK_SESSION_IDLE_CHECK_MS), so this is only a race.
             return { data: null, neverRan: answer.status === 404 && sessionId !== undefined, retryable: false, status: answer.status };
         }
+        // A paid answer is here, and the task was not stopped while it was on its way
+        if (method === 'tools/call' && link.priceMicros && !signal?.aborted) await sayReceived(link, serviceToken);
         const kept = mcpSessionInitCache.get(key);
         if (kept && kept === used) kept.usedAt = Date.now();
         // The link's answer comes as text: a stream is read as a stream, anything else as JSON (what a direct call would have parsed)
