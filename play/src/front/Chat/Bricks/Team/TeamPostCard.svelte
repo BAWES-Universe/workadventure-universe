@@ -9,18 +9,27 @@
     export let postId: string;
     export let posts: ReturnType<typeof teamPosts>;
     export let messages: readonly ChatMessage[];
+    export let onSignIn: ((id: string) => void) | undefined = undefined;
+    let loaded: string | undefined;
+    let later: number | undefined;
     let editing: { revision: number; text: string } | undefined;
     $: t = $LL.chat.brick.team;
     $: post = $posts.data?.posts.find((item) => item.id === postId);
     $: runners = joinNames($posts.data?.runners ?? [], $locale);
     $: runs = $posts.data?.part === "runs";
     $: mayChange = !!post && (post.mine || runs) && (post.status === "pending" || post.status === "approved");
-    $: mayStop = mayChange || (!!post && post.status === "paused" && (post.mine || runs));
+    $: mayStop =
+        mayChange ||
+        (!!post &&
+            (post.status === "paused" || (post.status === "sending" && post.canStop === true)) &&
+            (post.mine || runs));
     $: picture = postImage(messages, post?.imageEventId);
     $: media = picture?.content ?? readable(undefined);
     $: deleted = picture?.isDeleted ?? readable(true);
     $: preview = !$deleted && $media?.url?.startsWith("blob:") ? $media.url : undefined;
     $: app = $posts.data?.apps.find((entry) => entry.id === post?.appId);
+    $: needsPicture = app?.key === "instagram" || !!post?.imageEventId;
+    $: mayApprove = app && app.post !== "off" && (!needsPicture || (!!preview && loaded === preview));
     $: if (editing && (!mayChange || post?.revision !== editing.revision)) editing = undefined;
     $: labels = {
         pending: t.needsYes(),
@@ -65,7 +74,12 @@
             </div>
             <small role="status">{labels[post.status]}</small>
         </div>
-        {#if preview}<img src={preview} alt={t.postOn({ app: post.app })} />{/if}
+        {#if preview}<img
+                on:load={(event) => (loaded = event.currentTarget.getAttribute("src") ?? undefined)}
+                on:error={() => (loaded = undefined)}
+                src={preview}
+                alt={t.postOn({ app: post.app })}
+            />{/if}
         {#if editing}
             <textarea
                 class="bkt-field"
@@ -93,6 +107,19 @@
             {:else if runs && post.status === "pending"}
                 <span class="bkt-note">{t.exactPost()} {runners ? t.othersYes({ names: runners }) : ""}</span>
             {/if}
+            {#if runs && post.status === "paused" && app?.needsSignIn && onSignIn && later !== post.revision}
+                <small>{t.waitingOnYou()}</small>
+                <strong>{t.keepPosting({ app: post.app })}</strong>
+                <span class="bkt-note">{t.savedPost()}</span>
+                <div class="bkt-actions">
+                    <button type="button" class="bkt-pill bkt-yes" on:click={() => onSignIn?.(shown.appId)}
+                        >{t.teamSignIn()}</button
+                    >
+                    <button type="button" class="bkt-pill" on:click={() => (later = shown.revision)}
+                        >{t.signInLater()}</button
+                    >
+                </div>
+            {/if}
             {#if mayStop}
                 <div class="bkt-actions">
                     {#if runs && post.status === "pending"}
@@ -100,8 +127,7 @@
                             type="button"
                             class="bkt-pill bkt-yes"
                             on:click={() => decide(shown, "approve")}
-                            disabled={$posts.busy || (!!post.imageEventId && !preview) || app?.post === "off"}
-                            >{t.yesPost()}</button
+                            disabled={$posts.busy || !mayApprove}>{t.yesPost()}</button
                         >
                     {:else if runs && post.status === "paused" && app && !app.needsSignIn && app.post !== "off"}
                         <button

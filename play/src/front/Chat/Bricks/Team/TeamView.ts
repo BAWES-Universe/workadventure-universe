@@ -7,8 +7,8 @@ export const teamAccess = z.object({
     holder: z.boolean(),
 });
 
-export type TeamPanel = "notes";
-export const teamPanel = writable<{ id: string; page: TeamPanel } | undefined>();
+export type TeamPanel = "notes" | "apps";
+export const teamPanel = writable<{ id: string; page: TeamPanel; appId?: string } | undefined>();
 
 type View<T> = { data?: T; busy?: boolean; failed?: boolean; removed?: boolean };
 export type TeamView<T, A> = Readable<View<T>> & {

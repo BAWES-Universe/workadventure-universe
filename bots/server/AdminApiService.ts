@@ -4,6 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import { appsOf } from '../ai/TeamAppTools';
 import type { TeamDraft, TeamPosts } from '../ai/TeamPostTools';
 import { notesOf } from '../ai/TeamNoteTools';
 import { teamRosterOf, type TeamRoster } from '../matrix/TeamRooms';
@@ -1616,6 +1617,12 @@ export class AdminApiService {
     /** The person tapped yes on a change to a shared Brick: Orbit does each step it lets them do, and says which. */
     async changeTeam(viaBotId: string, userId: string, change: Record<string, unknown>): Promise<unknown> {
         return (await this.brickCall<unknown>('post', `api/bots/${encodeURIComponent(viaBotId)}/team`, { userId, ...change })).data;
+    }
+
+    async teamApps(botId: string, userUuid: string, roomId?: string) {
+        const params = { userUuid, ...(roomId ? { roomId } : {}) };
+        const result = await this.brickCall<unknown>('get', `api/bots/${encodeURIComponent(botId)}/team-apps`, undefined, params);
+        return appsOf(botId, result.data);
     }
 
     async teamPosts(botId: string, userUuid: string, roomId: string, draft?: TeamDraft): Promise<TeamPosts> {

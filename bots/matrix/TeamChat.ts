@@ -9,7 +9,7 @@
  * a file with a question) and keeps quiet while people talk among themselves. Alone in the chat, a person is always answered.
  */
 import { forwardedOf } from './Forwarded';
-import type { PostTurn } from '../ai/TeamPostTools';
+import { postAnswer, type PostTurn, type TeamDraft, type TeamPosts } from '../ai/TeamPostTools';
 import { TEAM_CARD_KEY, type TeamCard } from '../ai/TeamNoteTools';
 import type { BotConfiguration } from '../server/AdminApiService';
 import type { ReplyLimitReached } from '../ai/types';
@@ -76,6 +76,7 @@ export interface TeamChatBridge {
     read(botId: string, content: Record<string, any>): Promise<{ text: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }>;
     /** The words of a voice note, heard on the sender's own allowance; null when it could not be heard. */
     hear(botId: string, event: MatrixEvent, note: { data: Buffer; filename: string; seconds?: number }, sender: { userId: string }): Promise<string | null>;
+    teamPosts?(botId: string, userUuid: string, roomId: string, draft: TeamDraft): Promise<TeamPosts>;
     reply(botId: string, ask: TeamAsk): Promise<TeamAnswer | null>;
 }
 
@@ -90,6 +91,21 @@ const repliedId = (content: Record<string, any>): string | undefined => {
 };
 
 const isFile = (event: MatrixEvent): boolean => event.type === 'm.room.message' && !!FILE_TYPES[event.content?.msgtype] && typeof event.content?.url === 'string';
+
+const teamPhoto = (event: MatrixEvent, roomId: string): boolean => event.room_id === roomId && isFile(event) &&
+    event.content.msgtype === 'm.image' && event.content.url.startsWith('mxc://') && !event.unsigned?.redacted_because;
+
+/** Only plain words typed as a direct reply to a photo. No quotes, formatted substitutions, forwards or edits. */
+function requestedCaption(event: MatrixEvent, photo: MatrixEvent | undefined): string | null {
+    const c = event.content;
+    if (!photo || !teamPhoto(photo, event.room_id) || !photo.event_id || repliedId(c) !== photo.event_id ||
+        !event.event_id || event.type !== 'm.room.message' || event.unsigned?.redacted_because || event.unsigned?.['m.relations']?.['m.replace'] ||
+        c.msgtype !== 'm.text' || typeof c.body !== 'string' || (c.formatted_body !== undefined && c.formatted_body !== c.body) ||
+        Object.keys(c).some((key) => !['msgtype', 'body', 'formatted_body', 'm.relates_to'].includes(key)) ||
+        Object.keys(c['m.relates_to']).length !== 1 || Object.keys(c['m.relates_to']['m.in_reply_to']).length !== 1) return null;
+    const caption = /^(?:Post on Instagram|انشر على إنستغرام): (.{1,4000})$/iu.exec(c.body)?.[1];
+    return caption && caption.trim() === caption && caption.length <= 4000 ? caption : null;
+}
 
 /** The words a person typed: a file's name is not words, its caption is. */
 export function typedWords(content: Record<string, any>): string {
@@ -183,7 +199,7 @@ export class TeamChat {
         const config = await this.bridge.getBotConfig(botId);
         if (!config?.brick || config.brick.deleted) return;
         const state = await this.rooms.check(botId, roomId);
-        if (!state) return;
+        if (!state || state.roster.botId !== botId) return;
         const speaker = state.roster.people.find((person) => person.chatId === event.sender);
         if (!speaker) return;
         const language = detectLanguage(String(content.body ?? ''));
@@ -202,7 +218,8 @@ export class TeamChat {
         const replied = repliedTo ? (before.find((one) => one.event_id === repliedTo) ?? (await this.bridge.event(botId, roomId, repliedTo)) ?? undefined) : undefined;
         // Alone in the chat (nobody else has come in yet), everything said is said to the Brick
         const alone = state.joined.every((member) => member === event.sender);
-        if (!spokenTo({ event, before, botUserId, name, alone, repliedSender: replied?.sender })) return;
+        const caption = this.bridge.isBot(event.sender) ? null : requestedCaption(event, replied);
+        if (!caption && !spokenTo({ event, before, botUserId, name, alone, repliedSender: replied?.sender })) return;
         if (state.blocked) {
             await this.say(botId, roomId, TEAM_HELD_LINE, {}, 'm.notice');
             return;
@@ -216,6 +233,27 @@ export class TeamChat {
             return;
         }
 
+        if (caption && replied && this.bridge.teamPosts) {
+            // The command bypasses the model. Re-read the exact reply, photo and current standing before committing it.
+            const [original, photo] = await Promise.all([
+                this.bridge.event(botId, roomId, event.event_id),
+                this.bridge.event(botId, roomId, replied.event_id),
+            ]);
+            if (!original || !photo || original.sender !== event.sender || original.event_id !== event.event_id ||
+                original.room_id !== roomId || photo.event_id !== replied.event_id || photo.content?.url !== replied.content.url ||
+                requestedCaption(original, photo) !== caption || all.some((one) => one.sender === event.sender &&
+                    one.content?.['m.relates_to']?.rel_type === 'm.replace' && one.content['m.relates_to'].event_id === event.event_id)) return;
+            const current = await this.rooms.check(botId, roomId);
+            const actor = current?.roster.people.find((one) => one.chatId === event.sender && one.uuid === speaker.uuid);
+            if (!actor || !current || current.roster.botId !== botId || current.blocked || !current.roster.shared || !current.joined.includes(event.sender)) return;
+            const draft: TeamDraft = {
+                action: 'draft', appId: 'instagram', text: caption, imageEventId: photo.event_id, requestId: original.event_id,
+                ...(speaker.part === 'runs' && actor.part === 'runs' ? { confirmed: true } : {}),
+            };
+            const answer = await this.bridge.teamPosts(botId, actor.uuid, roomId, draft)
+                .then((view) => postAnswer(botId, view), () => ({ failed: true } as const));
+            return this.respond(botId, event, speaker, answer, hooks);
+        }
         await this.bridge.typing(botId, roomId, true);
         const typing = setInterval(() => void this.bridge.typing(botId, roomId, true), 20_000);
         try {
@@ -240,15 +278,14 @@ export class TeamChat {
                 return;
             }
             // A photo can be selected only from the event, a direct reply or this speaker's preceding files.
-            const photos = [event, ...about].filter((one) => one.room_id === roomId && one.content?.msgtype === 'm.image' &&
-                isFile(one) && one.content.url.startsWith('mxc://') && !one.unsigned?.redacted_because);
+            const photos = [event, ...about].filter((one) => teamPhoto(one, roomId));
             const postTurn: PostTurn | undefined = asked.trim() && event.event_id ? {
                 eventId: event.event_id,
                 at: event.origin_server_ts ?? Date.now(),
                 ...(photos.length === 1 ? { imageEventId: photos[0].event_id } : {}),
                 stillAllowed: async () => {
                     const current = await this.rooms.check(botId, roomId);
-                    return !!current && !current.blocked && current.roster.shared && current.joined.includes(event.sender)
+                    return current?.roster.botId === botId && !current.blocked && current.roster.shared && current.joined.includes(event.sender)
                         && current.roster.people.some((person) => person.uuid === speaker.uuid && person.chatId === event.sender);
                 },
             } : undefined;
@@ -267,31 +304,36 @@ export class TeamChat {
                 attachments,
                 ...(replyingTo ? { replyingTo } : {}),
             });
-            let sent: string | undefined;
-            if (!answer || 'failed' in answer) sent = await this.say(botId, roomId, TEAM_TROUBLE_LINE, {}, 'm.notice');
-            else if ('limit' in answer) {
-                const resets = new Date(answer.limit.resetsAt);
-                const time = `${String(resets.getUTCHours()).padStart(2, '0')}:${String(resets.getUTCMinutes()).padStart(2, '0')} UTC`;
-                sent = await this.say(botId, roomId, `${speaker.name}, you've used your replies for now. Ask me again at ${time}.`, {}, 'm.notice');
-            } else {
-                // Who is in the chat is looked at again right before the words go: someone may have left the Brick meanwhile
-                const now = await this.rooms.check(botId, roomId);
-                if (!now) return;
-                if (now.blocked) sent = await this.say(botId, roomId, TEAM_HELD_LINE, {}, 'm.notice');
-                else if (now.roster.people.some((person) => person.chatId === event.sender && person.uuid === speaker.uuid)) {
-                    const card = 'card' in answer && answer.card?.botId === botId ? answer.card : undefined;
-                    const shown = card?.kind === 'note' ? { ...card, askedBy: event.sender } : card;
-                    sent = await this.say(botId, roomId, 'resting' in answer ? answer.resting : answer.text, {
-                        [TEAM_FOR_KEY]: event.sender,
-                        ...(shown ? { [TEAM_CARD_KEY]: shown } : {}),
-                    });
-                }
-            }
-            if (sent) await hooks?.answered?.(sent);
+            await this.respond(botId, event, speaker, answer, hooks);
         } finally {
             clearInterval(typing);
             await this.bridge.typing(botId, roomId, false);
         }
+    }
+
+    private async respond(botId: string, event: MatrixEvent, speaker: TeamPerson, answer: TeamAnswer | null, hooks?: EventHooks): Promise<void> {
+        const roomId = event.room_id;
+        let sent: string | undefined;
+        if (!answer || 'failed' in answer) sent = await this.say(botId, roomId, TEAM_TROUBLE_LINE, {}, 'm.notice');
+        else if ('limit' in answer) {
+            const resets = new Date(answer.limit.resetsAt);
+            const time = `${String(resets.getUTCHours()).padStart(2, '0')}:${String(resets.getUTCMinutes()).padStart(2, '0')} UTC`;
+            sent = await this.say(botId, roomId, `${speaker.name}, you've used your replies for now. Ask me again at ${time}.`, {}, 'm.notice');
+        } else {
+            // Who is in the chat is looked at again right before the words go: someone may have left the Brick meanwhile
+            const now = await this.rooms.check(botId, roomId);
+            if (!now) return;
+            if (now.blocked) sent = await this.say(botId, roomId, TEAM_HELD_LINE, {}, 'm.notice');
+            else if (now.roster.people.some((person) => person.chatId === event.sender && person.uuid === speaker.uuid)) {
+                const card = 'card' in answer && answer.card?.botId === botId ? answer.card : undefined;
+                const shown = card?.kind === 'note' ? { ...card, askedBy: event.sender } : card;
+                sent = await this.say(botId, roomId, 'resting' in answer ? answer.resting : answer.text, {
+                    [TEAM_FOR_KEY]: event.sender,
+                    ...(shown ? { [TEAM_CARD_KEY]: shown } : {}),
+                });
+            }
+        }
+        if (sent) await hooks?.answered?.(sent);
     }
 
     /* -------------------------- from a person's own chat -------------------------- */

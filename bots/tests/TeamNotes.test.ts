@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DRAFT_POST, offerPost, type TeamPosts } from '../ai/TeamPostTools';
+import { OPEN_APPS, READ_APPS, appsOf } from '../ai/TeamAppTools';
+import { ASK_FOR_PHOTO, DRAFT_POST, offerPost, type TeamPosts } from '../ai/TeamPostTools';
 import { AIService } from '../ai/AIService';
 import { runTeamChatTool } from '../ai/TeamChatTools';
 import { noteCard, notesOf, OFFER_NOTE, OPEN_NOTES, READ_NOTES } from '../ai/TeamNoteTools';
@@ -88,9 +89,9 @@ describe('a proposal for a team post', () => {
 
     it('never saves after access is lost or from a picture, website or command to approve', async () => {
         const save = vi.fn(async () => wrote);
-        expect(await offerPost({ ...turn, stillAllowed: async () => false }, 'brick', { text: 'draft' }, save)).toEqual({ failed: true });
-        expect(await offerPost({ ...turn, imageEventId: undefined }, 'brick', { text: 'draft', includePhoto: true }, save)).toEqual({ failed: true });
-        expect(await offerPost(turn, 'brick', { text: 'draft', scheduledAt: 'Thursday' }, save)).toEqual({ failed: true });
+        expect(await offerPost({ ...turn, stillAllowed: async () => false }, 'brick', { text: 'draft', includePhoto: true }, save)).toEqual({ failed: true });
+        expect(await offerPost({ ...turn, imageEventId: undefined }, 'brick', { text: 'draft', includePhoto: true }, save)).toEqual({ text: ASK_FOR_PHOTO });
+        expect(await offerPost(turn, 'brick', { text: 'draft', includePhoto: true, scheduledAt: 'Thursday' }, save)).toEqual({ failed: true });
         expect(save).not.toHaveBeenCalled();
         for (const name of [DRAFT_POST, 'approve', 'send_post', 'add_person']) {
             const { service, admin } = serviceForTeam(name, { text: 'caption', confirmed: true });
@@ -101,8 +102,57 @@ describe('a proposal for a team post', () => {
         }
     });
 
+    it('asks for a team photo if it is missing, including for someone who runs the Brick', async () => {
+        const { service, admin } = serviceForTeam(DRAFT_POST, { text: 'caption', confirmed: true, imageEventId: '$wrong' });
+        admin.teamNotes.mockResolvedValue({ part: 'runs', notes: [] });
+        const teamPosts = vi.fn();
+        Object.assign(admin, { teamPosts });
+        expect(await service.runTeamReply({ ...input, postTurn: { ...turn, imageEventId: undefined } })).toEqual({ text: ASK_FOR_PHOTO });
+        expect(teamPosts).not.toHaveBeenCalled();
+    });
+
+    it('requires a tap for every model-generated post, including a runner’s proposed caption', async () => {
+        const { service, admin } = serviceForTeam(DRAFT_POST, { text: 'Proposed', includePhoto: true, confirmed: true });
+        admin.teamNotes.mockResolvedValue({ part: 'runs', notes: [] });
+        const teamPosts = vi.fn(async (..._args: unknown[]) => ({ ...wrote, part: 'runs' }));
+        Object.assign(admin, { teamPosts });
+        expect(await service.runTeamReply({ ...input, postTurn: turn })).toMatchObject({ text: 'Here is a draft.' });
+        expect(teamPosts).toHaveBeenCalledOnce();
+        expect(teamPosts.mock.calls[0][3]).not.toHaveProperty('confirmed');
+    });
+
     it('does not claim success for a stale or rejected draft', async () => {
-        expect(await offerPost(turn, 'brick', { text: 'draft' }, async () => ({ ...wrote, postId: 'stale' }))).toEqual({ failed: true });
-        expect(await offerPost(turn, 'brick', { text: 'draft' }, async () => { throw new Error('not allowed'); })).toEqual({ failed: true });
+        expect(await offerPost(turn, 'brick', { text: 'draft', includePhoto: true }, async () => ({ ...wrote, postId: 'stale' }))).toEqual({ failed: true });
+        expect(await offerPost(turn, 'brick', { text: 'draft', includePhoto: true }, async () => { throw new Error('not allowed'); })).toEqual({ failed: true });
+    });
+});
+
+describe('team sign-ins by talking', () => {
+    it('opens the Apps screen without an account or sign-in URL in either chat', async () => {
+        const show = vi.fn(async () => true);
+        const apps = vi.fn(async () => []);
+        const context = { botId: 'brick', roomId: '!dm', userId: 'omar', port: { apps, show, available: vi.fn(), read: vi.fn() }, propose: vi.fn() };
+        const card = { kind: 'open', page: 'apps', botId: 'brick' };
+        expect(await runTeamChatTool(OPEN_APPS, { botId: 'other', action: 'disconnect' }, context)).toEqual({ shown: true, shared: false });
+        expect(show).toHaveBeenCalledWith('brick', '!dm', 'omar', card);
+        const { service, admin } = serviceForTeam(OPEN_APPS, { action: 'connect' });
+        Object.assign(admin, { teamApps: apps });
+        expect(await service.runTeamReply(input)).toEqual({ text: 'Apps', card });
+        expect(apps).not.toHaveBeenCalled();
+        expect(context.propose).not.toHaveBeenCalled();
+    });
+
+    it('reads only the current Brick’s visible team account and omits a past sign-in and private fields', async () => {
+        const slot = { name: 'Instagram', id: 'slot', key: 'instagram', account: '@team', post: 'asksFirst', canPost: true, needsSignIn: false, secret: 'never' };
+        const data = { botId: 'brick', apps: [slot, { ...slot, account: '@past', needsSignIn: true }], url: 'private' };
+        const apps = vi.fn(async () => appsOf('brick', data));
+        const context = { botId: 'brick', roomId: '!dm', userId: 'omar', port: { apps, available: vi.fn(), read: vi.fn() }, propose: vi.fn() };
+        const answer = await runTeamChatTool(READ_APPS, { userId: 'other' }, context);
+        expect(apps).toHaveBeenCalledWith('brick', 'omar');
+        expect(answer).toEqual({ team_apps: [
+            { name: 'Instagram', account: '@team', post: 'asksFirst', needsSignIn: false },
+            { name: 'Instagram', account: '', post: 'asksFirst', needsSignIn: true },
+        ] });
+        expect(appsOf('wrong', data)).toBeNull();
     });
 });

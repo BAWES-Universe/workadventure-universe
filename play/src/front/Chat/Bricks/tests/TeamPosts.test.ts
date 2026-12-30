@@ -37,7 +37,7 @@ const data = {
     holder: false,
     runners: ["Sara"],
     posts: [post],
-    apps: [{ id: "ig", needsSignIn: false, post: "asksFirst" }],
+    apps: [{ id: "ig", key: "instagram", needsSignIn: false, post: "asksFirst" }],
 };
 const approved = { ...post, status: "approved", approvedBy: "Sara", approvedAt: "2026-12-14T14:12:00Z", revision: 3 };
 const settle = async () => {
@@ -86,10 +86,12 @@ describe("a team post in the shared timeline", () => {
     });
     it("submits one revision once and shows the actual winner of two concurrent yeses", async () => {
         api.teamPosts
-            .mockResolvedValueOnce(data)
+            .mockResolvedValueOnce({ ...data, posts: [{ ...post, imageEventId: "$photo" }] })
             .mockRejectedValueOnce({ status: 409 })
             .mockResolvedValue({ ...data, posts: [approved] });
-        await show();
+        await show([image("$photo", "blob:https://play.test/photo")]);
+        document.querySelector("img")?.dispatchEvent(new Event("load"));
+        await tick();
         const yes = button("Yes, post it");
         yes?.click();
         yes?.click();
@@ -139,7 +141,45 @@ describe("a team post in the shared timeline", () => {
         component.$set({ messages: [image("$picture", "blob:https://play.test/team")] });
         await tick();
         expect(document.querySelector("img")?.getAttribute("src")).toBe("blob:https://play.test/team");
+        expect(button("نعم، انشره")?.disabled).toBe(true);
+        document.querySelector("img")?.dispatchEvent(new Event("load"));
+        await tick();
         expect(button("نعم، انشره")?.disabled).toBe(false);
+    });
+    it("never approves Instagram without a photo", async () => {
+        await show();
+        expect(button("Yes, post it")?.disabled).toBe(true);
+        button("Yes, post it")?.click();
+        expect(api.teamPosts).toHaveBeenCalledTimes(1);
+    });
+    it("allows Stop until Orbit starts the final publish, including while sending", async () => {
+        api.teamPosts
+            .mockResolvedValueOnce({ ...data, posts: [{ ...approved, status: "sending", canStop: true }] })
+            .mockResolvedValue({ ...data, posts: [{ ...approved, status: "sending", canStop: false }] });
+        await show();
+        expect(button("Change")).toBeUndefined();
+        button("Stop this post")?.click();
+        expect(api.teamPosts).toHaveBeenLastCalledWith("social", { action: "stop", id: "p", revision: 3 });
+        await settle();
+        expect(button("Stop this post")).toBeUndefined();
+    });
+    it("opens the team app for a paused plan without signing in or taking over yet", async () => {
+        const onSignIn = vi.fn();
+        api.teamPosts.mockResolvedValue({
+            ...data,
+            apps: [{ ...data.apps[0], needsSignIn: true }],
+            posts: [{ ...post, status: "paused" }],
+        });
+        await show();
+        component.$set({ onSignIn });
+        await tick();
+        expect(button("Take over this post")).toBeUndefined();
+        button("Sign in")?.click();
+        expect(onSignIn).toHaveBeenCalledWith("ig");
+        button("Later")?.click();
+        await tick();
+        expect(button("Sign in")).toBeUndefined();
+        expect(api.teamPosts).toHaveBeenCalledTimes(1);
     });
     it("a paused plan needs a runner to take it over, and cannot be approved directly", async () => {
         api.teamPosts.mockResolvedValue({ ...data, posts: [{ ...post, status: "paused" }] });

@@ -22,12 +22,18 @@ const post = z.object({
     approvedBy: z.string().nullable(),
     approvedAt: z.string().nullable(),
     mine: z.boolean(),
+    canStop: z.boolean().optional(),
 });
 const posts = teamAccess.extend({
     posts: z.array(post),
     runners: z.array(z.string()),
     apps: z.array(
-        z.object({ id: z.string(), needsSignIn: z.boolean(), post: z.enum(["rightAway", "asksFirst", "off"]) })
+        z.object({
+            id: z.string(),
+            key: z.string().min(1),
+            needsSignIn: z.boolean(),
+            post: z.enum(["rightAway", "asksFirst", "off"]),
+        })
     ),
 });
 export type TeamPost = z.infer<typeof post>;

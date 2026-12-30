@@ -369,12 +369,18 @@ async function setupMatrix(): Promise<void> {
     // From a person's own chat, a shared Brick can read its team chat
     const teamBridge = matrixBridge;
     aiService.teamChatPort = {
+        access: (botId, userUuid) => teamBridge.teamAccess(botId, userUuid),
         available: (botId, userUuid) => teamBridge.hasTeamChat(botId, userUuid),
         read: (botId, userUuid) => teamBridge.readTeamChat(botId, userUuid),
+        apps: (botId, userUuid) => adminApiService.teamApps(botId, userUuid),
         notes: (botId, userUuid) => adminApiService.teamNotes(botId, userUuid),
         show: (botId, roomId, userUuid, card) => teamBridge.showTeamCard(botId, roomId, userUuid, card),
     };
-    teamChat = { open: (botId, userUuid) => teamBridge.openTeamChat(botId, userUuid), sync: (botId) => teamBridge.syncTeamChat(botId) };
+    teamChat = {
+        open: (botId, userUuid) => teamBridge.openTeamChat(botId, userUuid),
+        sync: (botId) => teamBridge.syncTeamChat(botId),
+        postImage: (botId, job) => teamBridge.postImage(botId, job, (id, uuid, roomId) => adminApiService.teamPosts(id, uuid, roomId)),
+    };
     // An answer one person got in nearby chat, with others around, is found again in their direct messages (#1993)
     const answersBridge = matrixBridge;
     aiService.keepPrivateAnswersIn({

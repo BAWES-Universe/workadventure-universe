@@ -17,7 +17,7 @@
     import { brickUndoDays, changeMyBrick, deleteMyBrick, myTeamBricksStore } from "./MyBricksStore";
     import PeoplePage from "./Team/PeoplePage.svelte";
     import { teamPanel } from "./Team/TeamView";
-    import { IconFileText, IconUsers } from "@wa-icons";
+    import { IconApps, IconFileText, IconUsers } from "@wa-icons";
 
     /**
      * A Brick's own page (game #1996), opened by a tap on its row on the Bricks page: the bot page every bot has (mock
@@ -143,6 +143,14 @@
                             brief={teamText.notesAll()}
                             link
                             onToggle={() => teamPanel.set({ id: brick.id, page: "notes" })}
+                        />
+                        <PageGroup
+                            id="teamApps"
+                            icon={IconApps}
+                            title={teamText.teamAppsTitle()}
+                            brief={$LL.chat.brick.team.appsHeading()}
+                            link
+                            onToggle={() => teamPanel.set({ id: brick.id, page: "apps" })}
                         />
                     {/if}
                 </svelte:fragment>

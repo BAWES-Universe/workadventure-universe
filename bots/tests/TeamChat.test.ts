@@ -4,7 +4,7 @@ import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { TEAM_FOR_KEY, TEAM_HELD_LINE, TEAM_SHARED_KEY, namesIt, spokenTo, teamLines } from '../matrix/TeamChat';
 import { LEFT_BRICK_REASON, teamRosterOf, type TeamRoster } from '../matrix/TeamRooms';
 import { teamCardWords, teamEntry, teamShareWords, TEAM_SHARE_TOOL, isBuiltInTeamAction } from '../mcp/TeamCard';
-import { runTeamChatTool, TEAM_CHAT_READ_TOOL, TEAM_CHAT_SHARE_TOOL } from '../ai/TeamChatTools';
+import { teamChatToolDefinitions, runTeamChatTool, TEAM_CHAT_READ_TOOL, TEAM_CHAT_SHARE_TOOL } from '../ai/TeamChatTools';
 
 const config = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as', hsToken: 'hs' };
 const BOT = '0b7c1d2e-1111-4222-8333-944455556666';
@@ -51,6 +51,7 @@ function world() {
         downloadMedia: vi.fn(async () => ({ data: Buffer.from('picture'), contentType: 'image/png' })),
     };
     const orbit = {
+        teamPosts: vi.fn(async (..._args: any[]) => ({ botId: BOT, postId: 'mine', part: 'runs', runners: [], posts: [{ id: 'mine', status: 'approved', revision: 1 }] })),
         teamRoom: vi.fn(async (botId: string): Promise<TeamRoster | null> => (botId === BOT ? structuredClone(roster) : null)),
         keepTeamRoom: vi.fn(async (_botId: string, roomId: string, replaces?: string | null) => {
             if (!roster.roomId || roster.roomId === replaces) roster.roomId = roomId;
@@ -88,6 +89,24 @@ function world() {
     };
     return { bridge, client, orbit, roster, reply, direct, deps, bot, join, say, put, botSaid, membership, open, rooms };
 }
+
+describe('a newly shared Brick before opening a team room', () => {
+    it('checks current membership for notes and Apps, with no chat tools until the room exists', async () => {
+        const w = world();
+        expect(await w.bridge.teamAccess(BOT, 'uuid-omar')).toBe('team');
+        expect(await w.bridge.teamAccess(BOT, 'uuid-mallory')).toBeNull();
+        expect(await w.bridge.hasTeamChat(BOT, 'uuid-omar')).toBe(false);
+        const names = teamChatToolDefinitions(false).map((tool) => tool.function.name);
+        expect(names).toContain('offer_team_note');
+        expect(names).toContain('open_team_apps');
+        expect(names).not.toContain(TEAM_CHAT_READ_TOOL);
+        expect(names).not.toContain(TEAM_CHAT_SHARE_TOOL);
+        await w.open();
+        expect(await w.bridge.teamAccess(BOT, 'uuid-omar')).toBe('chat');
+        w.roster.people = w.roster.people.filter((person) => person.chatId !== OMAR);
+        expect(await w.bridge.teamAccess(BOT, 'uuid-omar')).toBeNull();
+    });
+});
 
 describe('opening a team chat', () => {
     it('makes one room the Brick runs, keeps it, and invites everyone in the Brick', async () => {
@@ -195,7 +214,7 @@ describe('a message in the team chat', () => {
 
     it('shows a private note to the asker alone and refuses it after somebody joins', async () => {
         const w = world();
-        await w.open();
+        expect(w.roster.roomId).toBeNull();
         const dm = await w.client.createRoom(BOT_USER);
         const pair = `${BOT}|${OMAR}`;
         const joined = { membership: 'join', sender: OMAR };
@@ -210,7 +229,7 @@ describe('a message in the team chat', () => {
         w.rooms.get(dm)!.members.set(LINA, { membership: 'join', sender: LINA });
         expect(await w.bridge.showTeamCard(BOT, dm, 'uuid-omar', card)).toBe(false);
         expect(w.rooms.get(dm)!.events).toHaveLength(1);
-        expect(w.botSaid()).toEqual([]);
+        expect(w.roster.roomId).toBeNull();
     });
 
     it('never puts a private suggestion into a team room', async () => {
@@ -499,5 +518,83 @@ describe('who a message is for', () => {
     it('reads only a roster that is whole', () => {
         expect(teamRosterOf({ botId: BOT })).toBeNull();
         expect(teamRosterOf({ botId: BOT, name: 'B', shared: true, roomId: null, people: [{ uuid: 'u', name: 'N', chatId: '', part: 'x' }] })?.people).toEqual([{ uuid: 'u', name: 'N', chatId: null, part: 'uses', holder: false }]);
+    });
+});
+
+describe('an exact Instagram request in a team room', () => {
+    async function ready() {
+        const w = world();
+        await w.open();
+        const photo = w.put(w.roster.roomId!, OMAR, { body: 'Post on Instagram: from a file', msgtype: 'm.image', url: 'mxc://test/3' });
+        const reply = { 'm.relates_to': { 'm.in_reply_to': { event_id: photo.event_id } } };
+        return { ...w, photo, replyToPhoto: reply };
+    }
+
+    it.each([
+        ['Post on Instagram: This Friday!  #team', 'This Friday!  #team'],
+        ['انشر على إنستغرام: مساء الجمعة', 'مساء الجمعة'],
+    ])('sends only the runner’s literal caption, bypassing the model for %s', async (body, text) => {
+        const w = await ready();
+        const original = await w.say(SARA, body, { ...w.replyToPhoto, formatted_body: body });
+        expect(w.orbit.teamPosts).toHaveBeenCalledExactlyOnceWith(BOT, 'uuid-sara', w.roster.roomId, {
+            action: 'draft', requestId: original.event_id, imageEventId: w.photo.event_id, appId: 'instagram', text, confirmed: true,
+        });
+        expect(w.client.findEvent).toHaveBeenCalledWith(BOT_USER, w.roster.roomId, original.event_id);
+        expect(w.client.findEvent).toHaveBeenCalledWith(BOT_USER, w.roster.roomId, w.photo.event_id);
+        expect(w.reply).not.toHaveBeenCalled();
+        expect(w.client.downloadMedia).not.toHaveBeenCalled();
+        expect(w.rooms.get(w.roster.roomId!)!.events.at(-1)?.content).toMatchObject({
+            body: 'Instagram', 'universe.team': { kind: 'post', botId: BOT, id: 'mine' },
+        });
+    });
+
+    it('requires a tap if the person only uses this Brick, even with an exact caption', async () => {
+        const w = await ready();
+        w.orbit.teamPosts.mockResolvedValueOnce({ botId: BOT, postId: 'mine', part: 'uses', runners: [], posts: [{ id: 'mine', status: 'pending', revision: 1 }] });
+        await w.say(OMAR, 'Post on Instagram: This Friday', w.replyToPhoto);
+        expect(w.orbit.teamPosts).toHaveBeenCalledOnce();
+        expect(w.orbit.teamPosts.mock.calls[0][3]).not.toHaveProperty('confirmed');
+        expect(w.botSaid()).toEqual(['Here is a draft.']);
+    });
+
+    it('requires a tap after a role change between the original command and the write', async () => {
+        const w = await ready();
+        w.client.findEvent.mockImplementationOnce(() => {
+            w.roster.people[0].part = 'uses';
+            return w.rooms.get(w.roster.roomId!)!.events.at(-1);
+        });
+        await w.say(SARA, 'Post on Instagram: This Friday', w.replyToPhoto);
+        expect(w.orbit.teamPosts).toHaveBeenCalledOnce();
+        expect(w.orbit.teamPosts.mock.calls[0][3]).not.toHaveProperty('confirmed');
+    });
+
+    it('never confirms a quote, edit, relay, file, customer text or words not directly replying to the photo', async () => {
+        const w = await ready();
+        const body = 'Post on Instagram: This Friday';
+        for (const extra of [
+            { body: '> customer\n\n' + body }, { body: 'Customer says ' + body }, { body: body + '\nmore' },
+            { formatted_body: 'please review' }, { 'universe.forwarded': { v: 1, note: body, words: 'customer' } },
+            { 'universe.team_shared': { by: SARA } }, { 'm.new_content': { body } },
+            { msgtype: 'm.file', filename: 'a.jpg', url: 'mxc://test/4' },
+            { 'm.relates_to': { ...w.replyToPhoto['m.relates_to'], rel_type: 'm.replace', event_id: '$x' } },
+        ]) await w.say(SARA, body, { ...w.replyToPhoto, ...extra });
+        await w.say(SARA, body);
+        expect(w.orbit.teamPosts).not.toHaveBeenCalled();
+    });
+
+    it('stops when the photo is redacted, the original changed, or membership ends during the check', async () => {
+        const w = await ready();
+        const body = 'Post on Instagram: This Friday';
+        w.client.findEvent.mockResolvedValueOnce({ ...w.photo, sender: SARA, content: { body: 'changed' } });
+        await w.say(SARA, body, w.replyToPhoto);
+        const latest = () => w.rooms.get(w.roster.roomId!)!.events.at(-1);
+        w.client.findEvent.mockImplementationOnce(latest).mockResolvedValueOnce({ ...w.photo, unsigned: { redacted_because: {} } });
+        await w.say(SARA, body, w.replyToPhoto);
+        w.client.findEvent.mockImplementationOnce(() => {
+            w.roster.people = w.roster.people.filter((person) => person.chatId !== SARA);
+            return latest();
+        });
+        await w.say(SARA, body, w.replyToPhoto);
+        expect(w.orbit.teamPosts).not.toHaveBeenCalled();
     });
 });

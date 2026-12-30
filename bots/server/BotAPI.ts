@@ -2,6 +2,7 @@
  * BotAPI - REST API server for bot CRUD operations
  */
 
+import { imageRequest, type ImageRequest } from './TeamPostImage';
 import express, { type Request, type Response, type NextFunction } from 'express';
 import { timingSafeEqual } from 'crypto';
 import type { IncomingMessage } from 'http';
@@ -284,6 +285,7 @@ export interface BotAPIOptions {
     /** The team chats of shared Bricks (matrix/TeamRooms.ts): opening one, and matching it to the Brick's people after they change. */
     teamChat?: {
         open(botId: string, userUuid: string): Promise<{ roomId: string } | { refused: 'not_found' | 'not_member' | 'not_shared' | 'no_chat' }>;
+        postImage?(botId: string, job: ImageRequest): Promise<string | null>;
         sync(botId: string): Promise<void>;
     };
     /**
@@ -1149,6 +1151,24 @@ export class BotAPI {
             } catch (error) {
                 console.error(`[BotAPI] Error opening the team chat of bot ${botId}:`, error);
                 res.status(503).json({ error: 'Could not open the team chat', code: 'cannot_check' });
+            }
+        });
+
+        // Only Orbit's delivery worker can turn a team room image into a public link.
+        this.app.post('/api/bots/:botId/team-chat/post-image', requireOperator, async (req: BotAPIRequest, res: Response) => {
+            res.set('Cache-Control', 'no-store');
+            const { botId } = req.params;
+            const job = imageRequest(req.body);
+            if (!job || !/^[A-Za-z0-9_-]{1,64}$/.test(botId)) {
+                res.sendStatus(400);
+                return;
+            }
+            try {
+                const url = await this.teamChat?.postImage?.(botId, job);
+                if (url) res.json({ url });
+                else res.sendStatus(409);
+            } catch {
+                res.sendStatus(503);
             }
         });
 

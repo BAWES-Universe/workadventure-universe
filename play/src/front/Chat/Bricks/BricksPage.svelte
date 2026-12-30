@@ -30,6 +30,7 @@
     import NewBrickDialog from "./NewBrickDialog.svelte";
     import InviteCard from "./Team/InviteCard.svelte";
     import { teamPanel } from "./Team/TeamView";
+    import TeamAppsPage from "./Team/TeamAppsPage.svelte";
     import TeamNotesPage from "./Team/TeamNotesPage.svelte";
     import SharedBrickPage from "./Team/SharedBrickPage.svelte";
     import { openTeamChat } from "./Team/TeamChatStore";
@@ -318,6 +319,17 @@
         receiptRequest={usageReceiptRequest}
         looks={brickLooks}
     />
+{:else if activeTeamBrick && $teamPanel?.id === activeTeamBrick.id && $teamPanel.page === "apps"}
+    {#key activeTeamBrick.id}
+        <TeamAppsPage
+            brickId={activeTeamBrick.id}
+            name={activeTeamBrick.name}
+            ownApps={myApps}
+            appId={$teamPanel.appId}
+            onBack={closePart}
+            onRemoved={noAccess}
+        />
+    {/key}
 {:else if activeTeamBrick && $teamPanel?.id === activeTeamBrick.id && $teamPanel.page === "notes"}
     {#key activeTeamBrick.id}
         <TeamNotesPage

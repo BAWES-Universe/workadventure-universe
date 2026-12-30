@@ -10,7 +10,7 @@
     import PeoplePage from "./PeoplePage.svelte";
     import { parseSharedSettings, type SharedBrickCard, type SharedSettings } from "./Team";
     import { teamPanel } from "./TeamView";
-    import { IconFileText, IconUsers } from "@wa-icons";
+    import { IconApps, IconFileText, IconUsers } from "@wa-icons";
     import "./team.css";
 
     /**
@@ -138,6 +138,14 @@
                 brief={t.notesAll()}
                 link
                 onToggle={() => teamPanel.set({ id: brick.id, page: "notes" })}
+            />
+            <PageGroup
+                id="teamApps"
+                icon={IconApps}
+                title={$LL.chat.brick.team.appsHeading()}
+                brief={t.teamAppsTitle()}
+                link
+                onToggle={() => teamPanel.set({ id: brick.id, page: "apps" })}
             />
             {#if runs}
                 {#if failed}

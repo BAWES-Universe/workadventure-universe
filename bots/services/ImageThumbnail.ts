@@ -296,7 +296,7 @@ export const decoderSetup = {
  * child still counts until it has exited, so no more than the cap run at the same time), or `KILL_GRACE_MS` after the kill
  * when it does not go. It is called exactly once, whatever happens.
  */
-function decodeInChild(input: Buffer, timeoutMs: number, release: () => void, signal?: AbortSignal): Promise<Thumbnail> {
+function decodeInChild(input: Buffer, timeoutMs: number, release: () => void, side: number, signal?: AbortSignal): Promise<Thumbnail> {
     return new Promise((resolve, reject) => {
         const fail = () => reject(new PictureRefused('decode_failed'));
         let released = false;
@@ -315,7 +315,7 @@ function decodeInChild(input: Buffer, timeoutMs: number, release: () => void, si
         let child: ChildProcessByStdio<Writable, Readable, null>;
         try {
             // Looking the decoder package up can fail too (the package missing): the place is given back and the picture is `decode_failed`, as for a spawn that fails
-            const args = ['-e', CHILD_SOURCE, decoderSetup.canvasEntry(), String(THUMBNAIL_SIDE_PX), String(JPEG_QUALITY)];
+            const args = ['-e', CHILD_SOURCE, decoderSetup.canvasEntry(), String(side), String(JPEG_QUALITY)];
             logDecoderModeOnce();
             child = spawnDecoder(args);
         } catch {
@@ -369,7 +369,7 @@ function decodeInChild(input: Buffer, timeoutMs: number, release: () => void, si
                 const width = data.readUInt32BE(0);
                 const height = data.readUInt32BE(4);
                 const jpeg = data.subarray(8);
-                if (sniffType(jpeg) !== 'jpeg' || width < 1 || height < 1 || Math.max(width, height) > THUMBNAIL_SIDE_PX) return fail();
+                if (sniffType(jpeg) !== 'jpeg' || width < 1 || height < 1 || Math.max(width, height) > side) return fail();
                 resolve({ data: jpeg, mime: 'image/jpeg', width, height });
             })
         );
@@ -443,7 +443,7 @@ export function headerSize(data: Buffer, type: PictureType): { width: number; he
 }
 
 export interface Thumbnail {
-    /** A JPEG, longest side `THUMBNAIL_SIDE_PX` at most. */
+    /** A JPEG within the side limit of the requested output. */
     data: Buffer;
     mime: 'image/jpeg';
     width: number;
@@ -455,6 +455,15 @@ export interface Thumbnail {
  * it must agree with the file's own bytes.
  */
 export async function makeThumbnail(input: Buffer, declaredType: string, deadline?: number, signal?: AbortSignal): Promise<Thumbnail> {
+    return renderJpeg(input, declaredType, THUMBNAIL_SIDE_PX, deadline, signal);
+}
+
+/** The approved photo, without metadata or cropping. Reuse the isolated decoder and the same resource limits. */
+export async function makePostImage(input: Buffer, declaredType: string): Promise<Thumbnail> {
+    return renderJpeg(input, declaredType, 1440);
+}
+
+async function renderJpeg(input: Buffer, declaredType: string, side: number, deadline?: number, signal?: AbortSignal): Promise<Thumbnail> {
     const type = sniffType(input);
     if (!type) throw new PictureRefused('unsupported_type');
     if (DECLARED[declaredType.toLowerCase()] !== type) throw new PictureRefused('type_mismatch');
@@ -485,5 +494,5 @@ export async function makeThumbnail(input: Buffer, declaredType: string, deadlin
     // The child gets what is left of the caller's time, not a fresh allowance, and ends with the caller's run. The place goes back when the
     // child is gone, not when the answer is: decodeInChild gives it back
     const allowance = deadline === undefined ? DECODE_TIMEOUT_MS : Math.min(DECODE_TIMEOUT_MS, deadline - Date.now());
-    return decodeInChild(input, allowance, () => decoders.release(), signal);
+    return decodeInChild(input, allowance, () => decoders.release(), side, signal);
 }

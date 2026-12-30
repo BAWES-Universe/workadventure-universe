@@ -158,7 +158,7 @@
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
     import BrickChatTabs from "../../Bricks/Team/BrickChatTabs.svelte";
-    import { teamPanel } from "../../Bricks/Team/TeamView";
+    import { teamPanel, type TeamPanel } from "../../Bricks/Team/TeamView";
     import { teamPosts } from "../../Bricks/Team/TeamPosts";
     import TeamPostCard from "../../Bricks/Team/TeamPostCard.svelte";
     import { teamNotes } from "../../Bricks/Team/TeamNotes";
@@ -733,8 +733,8 @@
         if (teamBrick) leaveChat();
         void reloadAfterTeamChange();
     }
-    function openTeamNotes(id: string) {
-        teamPanel.set({ id, page: "notes" });
+    function openTeamPart(id: string, page: TeamPanel, appId?: string) {
+        teamPanel.set({ id, page, appId });
         openBrickPage(id, { backToChat: true });
     }
     function showTeamChat() {
@@ -1992,13 +1992,20 @@
                                             notes={notesForTeam}
                                         />
                                     {:else if card.kind === "post" && postsForTeam && $currentNotes?.data}
-                                        <TeamPostCard posts={postsForTeam} postId={card.id} messages={$messages} />
+                                        <TeamPostCard
+                                            posts={postsForTeam}
+                                            postId={card.id}
+                                            messages={$messages}
+                                            onSignIn={(appId) => openTeamPart(card.botId, "apps", appId)}
+                                        />
                                     {:else if card.kind === "open" && $currentNotes?.data}
                                         <button
                                             type="button"
                                             class="bkt-pill"
-                                            on:click={() => openTeamNotes(card.botId)}
-                                            >{$LL.chat.brick.team.knows()}</button
+                                            on:click={() => openTeamPart(card.botId, card.page)}
+                                            >{card.page === "apps"
+                                                ? $LL.chat.brick.team.appsHeading()
+                                                : $LL.chat.brick.team.knows()}</button
                                         >
                                     {/if}
                                 </div>

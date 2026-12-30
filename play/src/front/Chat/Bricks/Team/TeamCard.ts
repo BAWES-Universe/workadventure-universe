@@ -9,7 +9,7 @@ const card = z.discriminatedUnion("kind", [
         text: z.string().min(1).max(4000),
         askedBy: z.string().optional(),
     }),
-    z.object({ kind: z.literal("open"), botId: z.string(), page: z.literal("notes") }),
+    z.object({ kind: z.literal("open"), botId: z.string(), page: z.enum(["notes", "apps"]) }),
 ]);
 export type TeamCard = z.infer<typeof card>;
 

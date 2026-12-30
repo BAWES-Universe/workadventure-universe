@@ -43,12 +43,15 @@ const adminApiService = {
     deleteBotConfiguration: vi.fn(),
 };
 
+const postImage = vi.fn(async () => 'https://media.test/photo');
 let server: Server;
 let base: string;
 
 beforeAll(async () => {
     process.env.SECRET_KEY = SECRET_KEY;
-    const api = new BotAPI(botManager as never, adminApiService as never, {} as never);
+    const api = new BotAPI(botManager as never, adminApiService as never, {} as never, [], {
+        teamChat: { open: vi.fn(), sync: vi.fn(), postImage },
+    });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const app = (api as any).app;
     server = await new Promise<Server>((resolve) => {
@@ -86,6 +89,33 @@ function post(path: string, body: unknown, session?: string) {
         body: JSON.stringify(body),
     });
 }
+
+describe('team post delivery', () => {
+    it('takes only the operator token and only the post and picture identifiers', async () => {
+        const prior = process.env.BOT_SERVICE_TOKEN;
+        process.env.BOT_SERVICE_TOKEN = 'operator-test';
+        try {
+            const path = '/api/bots/b1/team-chat/post-image';
+            const job = { userUuid: 'person', postId: 'post', revision: 1, imageEventId: '$event' };
+            expect((await post(path, job, SESSION)).status).toBe(403);
+            expect(postImage).not.toHaveBeenCalled();
+            const send = (body: unknown) => fetch(base + path, {
+                method: 'POST', body: JSON.stringify(body),
+                headers: { 'Content-Type': 'application/json', 'x-bot-service-token': 'operator-test' },
+            });
+            expect((await send({ ...job, imageEventId: 'https://outside.test' })).status).toBe(400);
+            const delivered = await send(job);
+            expect(delivered.status).toBe(200);
+            expect(delivered.headers.get('cache-control')).toBe('no-store');
+            expect(await delivered.json()).toEqual({ url: 'https://media.test/photo' });
+            expect(postImage).toHaveBeenCalledTimes(1);
+            expect(postImage).toHaveBeenCalledWith('b1', job);
+        } finally {
+            if (prior === undefined) delete process.env.BOT_SERVICE_TOKEN;
+            else process.env.BOT_SERVICE_TOKEN = prior;
+        }
+    });
+});
 
 describe('bot server control routes', () => {
     it.each([

@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { MatrixAppServiceClient } from './MatrixAppServiceClient';
 import type { EventHooks, MatrixEvent, MatrixEventHandler, NoticeDelivery, NoticeOutcome } from './MatrixAppServiceRouter';
 import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppServiceConfig } from './MatrixConfig';
-import type { BotConfiguration } from '../server/AdminApiService';
+import type { BotConfiguration, AdminApiService } from '../server/AdminApiService';
 import type { KeyFailure } from '../ai/keyRefusal';
 import { STARTER_IDEAS, type DmAttachment, type DmPerson, type DmReply, type DmReplyHooks, type OfferedBrick } from '../server/DmReplyService';
 import { MAX_OUTGOING_MEDIA_BYTES, type PendingMedia } from '../memory/ConversationMemory';
@@ -41,6 +41,8 @@ import type { AnswersNote } from '../ai/AnswerTools';
 import { ANSWERS_FIELD, ANSWERS_UNDO_EVENT, ANSWERS_VERSION, answersTitle, parseAnswersCard, parseAnswersUndo, type AnswersCard, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { TeamRooms, type TeamOpen, type TeamRoomsOrbit } from './TeamRooms';
+import { publishPostImage, type ImageRequest } from '../server/TeamPostImage';
+import type { TeamPosts } from '../ai/TeamPostTools';
 import { TEAM_CARD_KEY, cardLine, type TeamCard } from '../ai/TeamNoteTools';
 import { TeamChat, namesIt, typedWords, type TeamAnswer, type TeamAsk } from './TeamChat';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
@@ -262,7 +264,7 @@ function answersCardOf(note: AnswersNote): AnswersCard {
 
 export interface MatrixDmBridgeDeps {
     /** The team chats of shared Bricks (TeamChat.ts): the room of each is kept in Orbit, and `reply` answers in it. */
-    team?: { orbit: TeamRoomsOrbit; reply(botId: string, ask: TeamAsk): Promise<TeamAnswer | null> };
+    team?: { orbit: TeamRoomsOrbit & Partial<Pick<AdminApiService, 'teamPosts'>>; reply(botId: string, ask: TeamAsk): Promise<TeamAnswer | null> };
     /** "Undo" on the card of a change to how much the Brick says (Orbit saves it): `changed` when it was changed again since. */
     undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'>;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
@@ -901,6 +903,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 return heard;
             },
+            teamPosts: team.orbit.teamPosts?.bind(team.orbit),
             reply: (botId, ask) => team.reply(botId, ask),
         });
     }
@@ -953,10 +956,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
         await this.teamRooms?.look(botId);
     }
 
-    /** Whether this person is in this Brick and it has a team chat. */
-    async hasTeamChat(botId: string, userUuid: string): Promise<boolean> {
+    /** A shared Brick already has notes and Apps before its first team chat is opened. */
+    async teamAccess(botId: string, userUuid: string): Promise<'team' | 'chat' | null> {
         const roster = await this.deps.team?.orbit.teamRoom(botId);
-        return !!roster?.roomId && roster.shared && roster.people.some((person) => person.uuid === userUuid);
+        if (roster?.botId !== botId || !roster.shared || !roster.people.some((person) => person.uuid === userUuid)) return null;
+        return roster.roomId ? 'chat' : 'team';
+    }
+
+    async hasTeamChat(botId: string, userUuid: string): Promise<boolean> {
+        return (await this.teamAccess(botId, userUuid)) === 'chat';
     }
 
     /** A proposal in Just you must stay there. Verify the person, room and current membership before sending. */
@@ -964,10 +972,20 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (card.botId !== botId || !this.roomIsOnlyBrickAnd(botId, roomId, userUuid)) return false;
         const roster = await this.deps.team?.orbit.teamRoom(botId);
         const person = roster?.people.find((one) => one.uuid === userUuid);
-        if (!roster?.shared || roster.roomId === roomId || !person?.chatId) return false;
+        if (roster?.botId !== botId || !roster.shared || roster.roomId === roomId || !person?.chatId) return false;
         if ((await this.isOnlyTheTwoOf(botId, person.chatId, roomId)) !== true || !this.roomIsOnlyBrickAnd(botId, roomId, userUuid)) return false;
         const content = { msgtype: 'm.notice', body: cardLine(card, person.part), [TEAM_CARD_KEY]: card };
         return !!(await this.say(botId, () => this.client.sendMessage(this.botUserId(botId), roomId, content)));
+    }
+
+    async postImage(botId: string, job: ImageRequest, posts: (botId: string, uuid: string, roomId: string) => Promise<TeamPosts>) {
+        if (!this.teamRooms || this.saysNothing(botId)) return null;
+        return publishPostImage(botId, job, {
+            rooms: this.teamRooms,
+            botUserId: this.botUserId(botId),
+            client: this.client,
+            orbit: { teamPosts: posts },
+        });
     }
 
     readTeamChat(botId: string, userUuid: string): ReturnType<TeamChat['read']> {

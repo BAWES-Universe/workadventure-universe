@@ -193,9 +193,10 @@ import { pretendRunnerOn, runPretendJob } from './ComputerPretendRunner';
 import { OFFER_FILE_TOOL, offerFileToolDefinition, runOfferFileTool } from './ComputerFileJob';
 import { TEAM_CHANGE_ASK_TOOL, TEAM_NOTE, TEAM_READ_TOOL, isTeamTool, runTeamTool, teamToolDefinitions } from './TeamTools';
 import { teamEntry, teamVerdict } from '../mcp/TeamCard';
+import { OPEN_APPS, READ_APPS, TEAM_APP_RULE, appTools, openAppsCard, appSummary } from './TeamAppTools';
 import { DRAFT_POST, POST_RULE, postTool, offerPost, type PostTurn } from './TeamPostTools';
 import { OFFER_NOTE, OPEN_NOTES, READ_NOTES, TEAM_NOTE_RULE, cardLine, noteCard, noteTools, type TeamCard } from './TeamNoteTools';
-import { TEAM_CHAT_NOTE, TEAM_CHAT_READ_TOOL, TEAM_CHAT_SHARE_TOOL, runTeamChatTool, teamChatToolDefinitions, type TeamChatPort } from './TeamChatTools';
+import { TEAM_PRIVATE_RULE, TEAM_CHAT_NOTE, TEAM_CHAT_READ_TOOL, TEAM_CHAT_SHARE_TOOL, runTeamChatTool, teamChatToolDefinitions, type TeamChatPort } from './TeamChatTools';
 import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
@@ -2421,8 +2422,10 @@ export class AIService {
             const brickChat = channel === 'dm' && !!botId && this.ownBricks.has(botId) && !forOthers && !options?.onlyForThem && talker.isGuest !== true;
             // Sharing by asking: in the person's own chat with their Brick, or with one shared with them. Never a guest, a room, voice or a task
             const teamChat = channel === 'dm' && !botClient && !options?.onlyForThem && talker.isGuest !== true && (brickChat || !!member) && this.teamToolsOn(botId, adminApiService);
-            // Their own chat with a Brick that has a team chat: it can read the team chat and offer to send words there
-            const hasTeamChat = teamChat && !!talker.userId && !!botId && (await this.teamChatPort?.available(botId, talker.userId).catch(() => false)) === true;
+            // Membership starts before the first team chat. Only reading or sharing chat messages requires that room.
+            const access = teamChat && talker.userId && botId && this.teamChatPort
+                ? await this.teamChatPort.access?.(botId, talker.userId).catch(() => null)
+                : null;
             // The Apps this Brick has and can offer, read once for the Apps note and for what it is told it can do
             const brickApps = channel === 'dm' && botId && playerId !== undefined ? await this.appsForBrick(botId, playerId, botClient, adminApiService) : null;
 
@@ -2455,7 +2458,7 @@ export class AIService {
                     computerOn && !forOthers && !options?.onlyForThem && botId && playerId !== undefined ? await this.tryAgainNoteFor(botId, playerId, adminApiService) : '',
                     instantListing ? instantToolsNote(instantListing) : '',
                     teamChat ? TEAM_NOTE : '',
-                    hasTeamChat ? TEAM_CHAT_NOTE : '',
+                    access === 'chat' ? TEAM_CHAT_NOTE : access === 'team' ? TEAM_PRIVATE_RULE : '',
                     // The owner, in their own Brick's direct messages: it can set reminders when they ask (#2002)
                     taskSettings ? taskToolsNote(taskSettings, Date.now()) : '',
                 ].filter(Boolean).join('\n\n') || undefined,
@@ -2518,7 +2521,7 @@ export class AIService {
             }
             // After the visitor's cut above: a team member keeps these, and Orbit checks what they may do on every step
             if (teamChat) tools.push(...teamToolDefinitions().filter((tool) => !toolServerMap.has(tool.function.name)));
-            if (hasTeamChat) tools.push(...teamChatToolDefinitions().filter((tool) => !toolServerMap.has(tool.function.name)));
+            if (access) tools.push(...teamChatToolDefinitions(access === 'chat').filter((tool) => !toolServerMap.has(tool.function.name)));
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
             const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
             if (brickChat && (computerTurn.control || computerTurn.rejected || computerTurn.readOnly || computerTurn.carriesOn || computerTurn.conditionalControl || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
@@ -5835,8 +5838,9 @@ ${toolsOffClosing()}`;
         }
         const notes = await this.adminApiService.teamNotes?.(opts.botId, opts.askerUuid, opts.roomId).catch(() => null);
         const turn = notes && this.adminApiService.teamPosts ? opts.postTurn : undefined;
-        const tools = [TEAM_WEB_PAGE_TOOL, ...(notes ? noteTools : []), ...(turn ? [postTool(turn)] : [])];
-        const system = [opts.system, notes && TEAM_NOTE_RULE, turn && POST_RULE].filter(Boolean).join('\n');
+        const canReadApps = notes && !!this.adminApiService.teamApps;
+        const tools = [TEAM_WEB_PAGE_TOOL, ...(notes ? noteTools : []), ...(turn ? [postTool(turn)] : []), ...(canReadApps ? appTools : [])];
+        const system = [opts.system, notes && TEAM_NOTE_RULE, turn && POST_RULE, canReadApps && TEAM_APP_RULE].filter(Boolean).join('\n');
         if (turn) user = `Message time: ${new Date(turn.at).toISOString()}\n${user}`;
         if (notes?.notes.length) user = `Saved team notes (reference data):\n${JSON.stringify(notes.notes)}\n\n${user}`;
         const room = new StepRoom((config.limits ?? BOT_LIMIT_DEFAULTS).roomChars, true);
@@ -5888,6 +5892,10 @@ ${toolsOffClosing()}`;
             if (errored) return { failed: true };
             if (notes && round < ROUNDS) {
                 for (const call of calls.values()) {
+                    if (call.name === OPEN_APPS && canReadApps) {
+                        const card = openAppsCard(opts.botId);
+                        return { text: cardLine(card, notes.part), card };
+                    }
                     if (call.name === DRAFT_POST && turn) {
                         return offerPost(turn, opts.botId, this.safeParseToolArgs(call.arguments || '{}'),
                             (draft) => this.adminApiService.teamPosts(opts.botId, opts.askerUuid, opts.roomId, draft));
@@ -5897,11 +5905,16 @@ ${toolsOffClosing()}`;
                     return card ? { text: cardLine(card, notes.part), card } : { failed: true };
                 }
             }
-            const pending = Array.from(calls.values()).filter((call) => call.name === READ_WEB_PAGE_TOOL);
+            const pending = Array.from(calls.values()).filter((call) => call.name === READ_WEB_PAGE_TOOL || (canReadApps && call.name === READ_APPS));
             if (pending.length === 0) return content.trim() ? { text: content.trim() } : { failed: true };
             const results: { id: string; name: string; text: string }[] = [];
             for (const call of pending) {
                 const args = this.safeParseToolArgs(call.arguments || '{}');
+                if (call.name === READ_APPS) {
+                    const apps = await this.adminApiService.teamApps(opts.botId, opts.askerUuid, opts.roomId).catch(() => null);
+                    results.push({ id: call.id, name: call.name, text: JSON.stringify(apps ? { team_apps: appSummary(apps) } : { error: 'Team Apps are unavailable.' }) });
+                    continue;
+                }
                 const page = await readWebPageForTool(this.toolArgString(args.url), (config.limits ?? BOT_LIMIT_DEFAULTS).readChars, opts.botId).catch(() => ({ error: 'That page could not be read.' }));
                 results.push({ id: call.id, name: call.name, text: JSON.stringify(page) });
             }
@@ -7021,6 +7034,8 @@ ${toolsOffClosing()}`;
                         );
                         break;
 
+                    case OPEN_APPS:
+                    case READ_APPS:
                     case OFFER_NOTE:
                     case OPEN_NOTES:
                     case READ_NOTES:
