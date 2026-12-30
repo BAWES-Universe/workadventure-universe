@@ -575,7 +575,7 @@ export class BotApiService {
 
         // Build headers
         const headers: Record<string, string> = {
-            "Content-Type": "application/json",
+            ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
             ...(options.headers as Record<string, string>),
         };
         if (sessionToken) {
@@ -2311,6 +2311,11 @@ export class BotApiService {
     async getDrive(words?: string): Promise<unknown> {
         const query = words === undefined ? "" : `?${new URLSearchParams({ q: words }).toString()}`;
         return await this.brickWrite(`/api/bricks/drive${query}`, {});
+    }
+
+    /** A first page, when this Orbit has a converter. Full files from chat readers never take this route. */
+    async filePreview(body: FormData, signal: AbortSignal): Promise<Response> {
+        return this.fetch("/api/bricks/drive/preview", { method: "POST", body, signal, redirect: "error" });
     }
 
     /** What "Free up space" can clear. */

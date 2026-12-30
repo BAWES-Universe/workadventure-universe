@@ -115,3 +115,28 @@ describe("a Matrix audio file that could not be fetched", () => {
         again();
     });
 });
+
+describe("an oversized attachment", () => {
+    it.each(["m.file", "m.image", "m.audio", "m.video"])(
+        "holds %s until the person asks to load it",
+        async (msgtype) => {
+            const message = new MatrixChatMessage(
+                fakeEvent({
+                    msgtype,
+                    body: "Sample",
+                    url: "mxc://matrix.test/large",
+                    info: { size: 21 * 1024 * 1024 },
+                }),
+                room
+            );
+            vi.mocked(holdMatrixMedia).mockClear();
+            const unsubscribe = message.content.subscribe(() => undefined);
+            expect(holdMatrixMedia).not.toHaveBeenCalled();
+            get(message.content).loadFile?.();
+            expect(holdMatrixMedia).toHaveBeenCalledOnce();
+            await vi.waitFor(() => expect(get(message.content).url).toBeDefined());
+            expect(get(message.content).loadFile).toBeUndefined();
+            unsubscribe();
+        }
+    );
+});

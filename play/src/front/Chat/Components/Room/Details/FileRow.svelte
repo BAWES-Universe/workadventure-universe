@@ -3,16 +3,18 @@
     import type { Readable, Unsubscriber } from "svelte/store";
     import LL, { locale } from "../../../../../i18n/i18n-svelte";
     import type { ChatMessage } from "../../../Connection/ChatConnection";
-    import { badgeOfKind, chatFileOpensInViewer, fileKindOf, formatFileSize } from "../../../../FileViewer/fileKinds";
+    import { chatFileOpensInViewer, fileKindOf, formatFileSize } from "../../../../FileViewer/fileKinds";
     import { openChatFileInViewer, openFileViewerKeys } from "../../../../FileViewer/openFileViewer";
     import { saveMessageFiles } from "../MessageActions/availableActions";
     import { audioFileTitle } from "../Message/audioFileTitle";
+    import FilePreview from "../../../../FileViewer/FilePreview.svelte";
+    import { detailsOf, byteLimit, type Preview } from "../../../../FileViewer/preview/preview";
     import { sentLabel, type SharedItem } from "./SharedItems";
     import { sharedSender } from "./sharedSender";
 
     /**
      * A file the chat shared: its badge, name, kind, size, who sent it and when. A tap opens it beside the map, in the
-     * same viewer as its card in the chat; a file the viewer can't read is saved instead. Nothing is downloaded before.
+     * same viewer as its card in the chat; a file the viewer can't read is saved instead. Only files near the visible rows are read for their small picture.
      */
     export let message: ChatMessage;
     /** Shared in a proximity chat (#1615). */
@@ -36,10 +38,26 @@
     $: kind = fileKindOf(name);
     // A song shows the chat player's title: a random name says nothing, and the line under it says who sent it.
     $: shownName = kind === "audio" ? audioFileTitle(name) ?? $LL.chat.audioFile.untitled() : name;
-    $: badge = kind ? badgeOfKind(kind, name) : { color: "#757575", label: "FILE", kindName: "File" };
+    let preview: Preview | undefined;
+    let thumbnail: string | undefined;
+    function near() {
+        if (!src && size !== undefined && size > 0 && size <= byteLimit()) listen();
+    }
+    function listen() {
+        unsubscribe ??= message.content.subscribe((content) => {
+            if (waiting) content.loadFile?.();
+            url = content.url;
+            thumbnail = content.thumbnail;
+            if (url && waiting) {
+                waiting = false;
+                clearTimeout(waitTimeout);
+                openWith(url);
+            }
+        });
+    }
     $: sender = sharedSender(message, $LL.chat.details.you());
     $: details = [
-        badge.kindName,
+        detailsOf(name, preview, $locale),
         size !== undefined ? formatFileSize(size) : undefined,
         sender,
         sentLabel(message.date, $locale),
@@ -71,14 +89,7 @@
         if (waiting) return;
         waiting = true;
         waitTimeout = setTimeout(stopWaiting, FILE_WAIT_MS);
-        unsubscribe ??= message.content.subscribe((content) => {
-            url = content.url;
-            if (url && waiting) {
-                waiting = false;
-                clearTimeout(waitTimeout);
-                openWith(url);
-            }
-        });
+        listen();
     }
 
     function stopWaiting() {
@@ -102,12 +113,15 @@
     on:click={open}
     data-testid="sharedFile"
 >
-    <span
-        class="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-[10px] font-bold tracking-wide text-white"
-        style="background: {badge.color};"
-    >
-        {badge.label}
-    </span>
+    <FilePreview
+        tiny
+        {name}
+        href={url}
+        {thumbnail}
+        sizeBytes={size ?? null}
+        on:near={near}
+        on:ready={(event) => (preview = event.detail)}
+    />
     <span class="flex min-w-0 flex-1 flex-col">
         <span class="truncate text-sm text-white/90">{shownName}</span>
         <span class="truncate text-[11px] text-white/45">{details}</span>
