@@ -2980,7 +2980,12 @@ export class AIService {
                         const reviewedApps = new Set<string>();
                         // Notes to the Universe team in this reply: the steps it ran (what they were and how they ended, never what they gave back),
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
-                        const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
+                        const reportMemory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                        const reportTurn: ReportTurn = newReportTurn(
+                            channel === 'dm' ? reportMemory?.dmEventId : undefined,
+                            reportMemory?.userUuid ? `${botId}|${channel}|${reportMemory.userUuid}` : undefined,
+                            isRetry
+                        );
                         // What the model said, and its reasoning, in the call that asked for this round's tools
                         let roundContent = firstCallContent || '';
                         let roundReasoning = chunk.reasoning;
@@ -3028,6 +3033,7 @@ export class AIService {
                                     parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
                                 }
                             }
+                            reportTurn.model = config.model ?? undefined;
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
@@ -5792,7 +5798,12 @@ ${toolsOffClosing()}`;
             ...(where.turn ? { turn: where.turn } : {}),
             // The line under the answer, with what was sent and the key to take it back
             notes: (memory.pendingBricks ??= []),
-            context: { ownKey: where.source === 'own-key', ...(release ? { gameVersion: release.slice(0, 40) } : {}) },
+            context: {
+                ownKey: where.source === 'own-key',
+                ...(release ? { gameVersion: release.slice(0, 40) } : {}),
+                // Only a plain model id: Orbit refuses anything else, and keeps it on an owner's own key only when Universe runs that model
+                ...(where.turn?.model && /^[A-Za-z0-9._:/@+-]{1,255}$/.test(where.turn.model) ? { model: where.turn.model } : {}),
+            },
         });
     }
 

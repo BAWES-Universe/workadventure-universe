@@ -173,6 +173,45 @@ describe('The send_to_universe_team tool', () => {
         expect(JSON.stringify(sentOf(ctx))).not.toContain('Sam');
     });
 
+    describe('what failed earlier in the chat (a note sent a reply later, or after the automatic second try)', () => {
+        const sources = { apps: new Map(), offered: new Set(['make_artifact', 'use_computer']) };
+        const failed = (chat: string, result: unknown = { error: 'cut', cutOff: true }) => {
+            const turn = newReportTurn('$first', chat);
+            noteWhatRan(turn, [{ name: 'make_artifact', result }], sources);
+            return turn;
+        };
+        const later = async (chat: string, over: Record<string, unknown> = {}, again = false) => {
+            const ctx = context({ turn: newReportTurn('$later', chat, again) });
+            await runReportTool({ kind: 'problem', area: 'pages', effect: 'stopped', ...over }, ctx);
+            return sentOf(ctx);
+        };
+
+        it('a cut-off page has its own reason, and a later note still names it', async () => {
+            const turn = failed('brick|dm|a');
+            expect(turn.steps[0]).toMatchObject({ operation: 'make_artifact', failure: 'failed', code: 'make_artifact_cut_off' });
+            expect(await later('brick|dm|a')).toMatchObject({ operation: 'make_artifact', failure: 'failed', code: 'make_artifact_cut_off', retried: false });
+            expect(await later('brick|dm|a', {}, true)).toMatchObject({ code: 'make_artifact_cut_off', retried: true });
+        });
+
+        it('is never pinned on another part of Universe, another person, or a note that is no problem', async () => {
+            failed('brick|dm|b');
+            expect(await later('brick|dm|b', { area: 'computer' })).toMatchObject({ operation: 'none' });
+            expect(await later('brick|dm|someone-else')).toMatchObject({ operation: 'none' });
+            expect(await later('brick|dm|b', { kind: 'idea', effect: 'idea' })).toMatchObject({ operation: 'none' });
+        });
+
+        it('ends when the same tool works in a new reply, not in the second try, and after half an hour', async () => {
+            failed('brick|dm|c');
+            noteWhatRan(newReportTurn('$retry', 'brick|dm|c', true), [{ name: 'make_artifact', result: { saved: true } }], sources);
+            expect(await later('brick|dm|c')).toMatchObject({ code: 'make_artifact_cut_off' });
+            noteWhatRan(newReportTurn('$next', 'brick|dm|c'), [{ name: 'make_artifact', result: { saved: true } }], sources);
+            expect(await later('brick|dm|c')).toMatchObject({ operation: 'none' });
+            failed('brick|dm|d');
+            vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31 * 60 * 1000);
+            expect(await later('brick|dm|d')).toMatchObject({ operation: 'none' });
+        });
+    });
+
     it('with no step, how it failed comes from the kind', async () => {
         for (const [kind, failure] of [['cant_do', 'missing_ability'], ['friction', 'corrected'], ['idea', 'idea']] as const) {
             const ctx = context();

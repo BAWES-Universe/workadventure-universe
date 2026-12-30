@@ -129,10 +129,78 @@ export interface ReportTurn {
     steps: ReportStep[];
     /** What makes this reply's notes its own: the chat's message it answers, or a random id when there is none. */
     replyRef: string;
+    /** This person's chat with this Brick, so a note in a later reply can still name what failed. */
+    chat?: string;
+    /** This reply is one written again (the automatic second try, or asked for again). */
+    again?: boolean;
+    /** The model id the reply is running on. */
+    model?: string;
 }
 
-export function newReportTurn(eventId?: string): ReportTurn {
-    return { steps: [], replyRef: eventId ? `event:${eventId}` : `reply:${randomUUID()}` };
+export function newReportTurn(eventId?: string, chat?: string, again?: boolean): ReportTurn {
+    return { steps: [], replyRef: eventId ? `event:${eventId}` : `reply:${randomUUID()}`, ...(chat ? { chat } : {}), ...(again ? { again } : {}) };
+}
+
+/**
+ * The step that failed last in a chat: a note sent in a later reply, or after the automatic second try, has no failed step of its own.
+ * Only what a note may carry anyway is kept, in this server's memory, for EARLIER_MS; the same tool working in a new reply ends it.
+ */
+export const EARLIER_MS = 30 * 60 * 1000;
+export const EARLIER_CHATS = 5_000;
+const earlier = new Map<string, { step: ReportStep; retried: boolean; at: number }>();
+
+function keepFailure(turn: ReportTurn, step: ReportStep): void {
+    if (!turn.chat) return;
+    // Nothing back can be a right answer (an empty list): it is not remembered as a failure
+    if (step.failure && step.failure !== 'no_result') {
+        const retried = turn.steps.slice(0, -1).some((other) => other.name === step.name && other.failure !== null);
+        earlier.delete(turn.chat);
+        earlier.set(turn.chat, { step, retried, at: Date.now() });
+        if (earlier.size > EARLIER_CHATS) earlier.delete(earlier.keys().next().value as string);
+    } else if (!step.failure && !turn.again && earlier.get(turn.chat)?.step.name === step.name) earlier.delete(turn.chat);
+}
+
+/** Which part of Universe a tool belongs to, where that is plain. */
+const AREA_OF_TOOL: Record<string, readonly string[]> = {
+    app: ['apps'],
+    offer_app: ['apps'],
+    use_computer: ['computer'],
+    computer_jobs: ['computer'],
+    pause_computer_job: ['computer'],
+    resume_computer_job: ['computer'],
+    computer_job_first: ['computer'],
+    cancel_computer_job: ['computer'],
+    stop_computer: ['computer'],
+    tell_computer_job: ['computer'],
+    make_artifact: ['pages'],
+    change_artifact: ['pages'],
+    read_artifact: ['pages'],
+    list_artifacts: ['pages'],
+    make_file: ['files', 'pages'],
+    find_files: ['files'],
+    open_file: ['files'],
+    send_again: ['files'],
+    set_reminder: ['tasks'],
+    my_tasks: ['tasks'],
+    change_task: ['tasks'],
+    set_briefing: ['tasks'],
+    set_watch: ['tasks'],
+    set_goal: ['tasks'],
+    what_i_remember: ['memory'],
+    forget_memory: ['memory'],
+};
+
+/** The chat's last failed step, if it is recent and the note is about that part of Universe (never pinned on an unrelated note). */
+function earlierFailure(chat: string | undefined, area: string): { step: ReportStep; retried: boolean } | undefined {
+    if (!chat) return undefined;
+    const kept = earlier.get(chat);
+    if (!kept) return undefined;
+    if (Date.now() - kept.at > EARLIER_MS) {
+        earlier.delete(chat);
+        return undefined;
+    }
+    const areas = AREA_OF_TOOL[reportTool(kept.step.operation)];
+    return !areas || areas.includes(area) || area === 'other' ? kept : undefined;
 }
 
 /** Where a tool came from: an App (with its connection), or one the Brick was offered of its own. */
@@ -176,6 +244,9 @@ export function failureOf(result: unknown): ReportFailure | null {
     return 'failed';
 }
 
+/** The tools whose call a cut-off reply can leave half written. */
+const CAN_BE_CUT_OFF: ReadonlySet<string> = new Set(['make_artifact', 'change_artifact', 'make_file']);
+
 /** Keeps what one round's tools were and how they ended (never what they gave back), for notes later in this reply. */
 export function noteWhatRan(
     turn: ReportTurn,
@@ -204,13 +275,18 @@ export function noteWhatRan(
         const computer = operation === 'use_computer' && result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
         const appResult = operation === 'app' && result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
         const status = appResult?.status ?? appResult?.statusCode;
-        const code = status === 400 ? 'app_http_400'
+        // The bot server marks a write it refused because the reply was cut off before the call was whole
+        const cutOff = CAN_BE_CUT_OFF.has(operation) && !!result && typeof result === 'object' && (result as Record<string, unknown>).cutOff === true;
+        const code = cutOff ? `${operation}_cut_off`
+            : status === 400 ? 'app_http_400'
             : status === 429 ? 'app_rate_limited'
             : computer?.started !== false ? undefined
             : computer.earlier === true && (computer.done === true || computer.ended === true) ? 'stale_job'
             : computer.unknown === true || computer.unconfirmed === true ? 'start_unknown'
             : computer.reason === 'expired' ? 'start_expired' : undefined;
-        turn.steps.push({ name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: 'failed' as const } : { failure: failureOf(result) }) });
+        const step: ReportStep = { name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: 'failed' as const } : { failure: failureOf(result) }) };
+        turn.steps.push(step);
+        keepFailure(turn, step);
     }
 }
 
@@ -312,7 +388,10 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     // the note names that this reply ran is what it is about instead; an App named beside a step that merely failed last is the App's note.
     const namesAStep = typeof args.step === 'string' && !!args.step && (context.turn?.steps ?? []).some((one) => one.name === args.step);
     const about = !repeated && !namesAStep && (kind === 'problem' || kind === 'cant_do') ? await appAboutNote(args.app, context) : undefined;
-    const step = repeated || about ? undefined : stepOf(context.turn, kind, args.step);
+    const ran = repeated || about ? undefined : stepOf(context.turn, kind, args.step);
+    // A problem with no failed step in this reply: the one that failed in this chat just before, if the note is about that part
+    const before = !ran && !about && !repeated && kind === 'problem' && !namesAStep ? earlierFailure(context.turn?.chat, oneOf(args.area, AREAS) ?? 'other') : undefined;
+    const step = ran ?? before?.step;
     const area = repeated ? 'tasks' : about ? 'apps' : oneOf(args.area, AREAS) ?? 'other';
     const operation = step?.operation ?? about?.operation ?? 'none';
     const failure = repeated ? 'repeated' : step?.failure ?? about?.failure ?? FAILURE_OF_KIND[kind];
@@ -335,7 +414,9 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     }
     // Tried again: the same tool failed earlier in this reply (the same tool run twice on different things is not trying again)
     const steps = context.turn?.steps ?? [];
-    const retried = !!step && steps.slice(0, steps.indexOf(step)).some((other) => other.name === step.name && other.failure !== null);
+    const retried = before
+        ? before.retried || !!context.turn?.again
+        : !!step && steps.slice(0, steps.indexOf(step)).some((other) => other.name === step.name && other.failure !== null);
     const draftWords = typeof args.words === 'string' && args.words.trim() ? hideSecrets(args.words).trim().slice(0, WORDS_MAX) : undefined;
     const replyRef = context.turn?.replyRef ?? `reply:${randomUUID()}`;
     // Every App is "app" to Orbit, so which App it was (its connection; the Apps a batch's parts ran on; its tool for one with none) keeps
