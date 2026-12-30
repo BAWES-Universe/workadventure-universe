@@ -41,7 +41,7 @@ import type { AnswersNote } from '../ai/AnswerTools';
 import { ANSWERS_FIELD, ANSWERS_UNDO_EVENT, ANSWERS_VERSION, answersTitle, parseAnswersCard, parseAnswersUndo, type AnswersCard, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { TeamRooms, type TeamOpen, type TeamRoomsOrbit } from './TeamRooms';
-import { TeamChat, type TeamAnswer, type TeamAsk } from './TeamChat';
+import { TeamChat, namesIt, typedWords, type TeamAnswer, type TeamAsk } from './TeamChat';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import { hideSecretsInContent } from '../server/hideSecretsInChat';
@@ -888,6 +888,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             getBotConfig: (botId) => this.deps.getBotConfig(botId),
             sendNote: (botId, roomId, state, language, config) => this.sendNoteNowAndThen(botId, roomId, state, language, config),
             history: (botId, roomId, limit) => this.client.getRecentMessages(this.botUserId(botId), roomId, limit, { types: ['m.room.message'] }),
+            event: (botId, roomId, eventId) => this.client.findEvent(this.botUserId(botId), roomId, eventId),
             read: (botId, content) => this.readMessage(this.botUserId(botId), content),
             hear: async (botId, event, note, sender) => {
                 const heard = await this.hearNote(this.botUserId(botId), botId, event, note, sender);
@@ -903,16 +904,41 @@ export class MatrixDmBridge implements MatrixEventHandler {
         });
     }
 
-    /** A message in a room that is no chat with a Brick: answered when it is a shared Brick's team chat. */
-    private async onTeamMessage(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
-        const botId = await this.teamChat?.botFor(event.room_id);
-        if (!botId || this.purgedBots.has(botId)) return;
+    /**
+     * A message in a room that is no chat with a Brick: answered when it is a shared Brick's team chat. Only a room Orbit says
+     * is no team chat is left alone: what cannot be looked up is tried again, as for a direct message. `holds`: a durable
+     * entry holds the event, so it can wait here for Orbit.
+     */
+    private async onTeamMessage(event: MatrixEvent, holds: boolean, hooks?: EventHooks): Promise<void> {
+        const teamChat = this.teamChat;
+        if (!teamChat) return;
+        const lookup = () => teamChat.botFor(event.room_id);
+        let botId: string | null;
         try {
-            await this.teamChat!.onMessage(botId, event, hooks);
+            botId = holds ? await this.holdWhileDown('look up the team chat', event.room_id, lookup) : await lookup();
         } catch (error: any) {
-            if (error instanceof PaidFenceError) throw error;
-            console.error(`[MatrixDmBridge] Bot ${botId} could not handle a team message in ${event.room_id}:`, error?.message ?? error);
+            console.warn(`[MatrixDmBridge] Could not tell whether ${event.room_id} is a team chat, will try again:`, error?.message ?? error);
+            if (holds) throw error;
+            this.keepUnplaced(event);
+            return;
         }
+        if (!botId || this.purgedBots.has(botId)) return;
+        // A failure before anything was paid for goes back for another try (handledOnce); after that it is never run again
+        await teamChat.onMessage(botId, event, hooks);
+    }
+
+    /**
+     * The Brick of a team chat whose unanswered message is owed a word: one that had begun paid work, or that named the Brick.
+     * What people say to each other there is told nothing.
+     */
+    private async teamBotToTell(event: MatrixEvent, why: ClosedWhy): Promise<string | null> {
+        const botId = await this.teamChat?.botFor(event.room_id);
+        if (!botId) return null;
+        if (why === 'paid') return botId;
+        const mentioned = event.content?.['m.mentions']?.user_ids;
+        if (Array.isArray(mentioned) && mentioned.includes(this.botUserId(botId))) return botId;
+        const config = await this.deps.getBotConfig(botId);
+        return namesIt(typedWords(event.content ?? {}), config?.name ?? '') ? botId : null;
     }
 
     /** The signed-in person opens the team chat of a Brick they are in (the server has checked who they are). */
@@ -2850,7 +2876,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (!botId) {
             // Not a chat with a Brick: it may be a shared Brick's team chat. A message that waited for a resting Brick is only ever from a direct chat
-            if (!catchUp && this.teamChat) await this.onTeamMessage(event, hooks);
+            if (!catchUp) await this.onTeamMessage(event, holds, hooks);
             return;
         }
         // A Brick whose chats are being purged answers nothing and writes nothing more
@@ -3766,7 +3792,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // is found in the room before it is sent again. Nothing paid for runs to send it (a fixed note, never a model turn)
         if (event.type !== 'm.room.message' || botIdFromMatrixId(this.config.domain, event.sender)) return 'nothing';
         try {
-            const botId = await this.botForRoom(event.room_id, true);
+            const botId = (await this.botForRoom(event.room_id, true)) ?? (await this.teamBotToTell(event, why));
             if (!botId || this.purgedBots.has(botId)) return 'nothing';
             // Read fresh (a copy kept up to a minute may not know the owner deleted the Brick). A notice that is kept for a retry is NOT sent when the deletion cannot be checked: it is tried again
             // after the back-off (CodeRabbit on the round 10 head); a note sent once, with no outbox, goes on as before

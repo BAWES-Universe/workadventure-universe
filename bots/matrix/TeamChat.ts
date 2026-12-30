@@ -13,7 +13,7 @@ import type { ReplyLimitReached } from '../ai/types';
 import type { MatrixEvent, EventHooks } from './MatrixAppServiceRouter';
 import { detectLanguage, type BotNoteState, type NoteLanguage } from './BotStatusNotes';
 import { holdsAKeyAnywhere, keyInChatReply, KEY_REDACTED_FIELD } from './KeyInChat';
-import type { TeamPerson, TeamRooms, TeamState } from './TeamRooms';
+import type { TeamPerson, TeamRooms } from './TeamRooms';
 import type { DmAttachment } from '../server/DmReplyService';
 
 /** On an answer of the Brick: whose message it answers, so their next words are taken as meant for it. */
@@ -65,6 +65,8 @@ export interface TeamChatBridge {
     sendNote(botId: string, roomId: string, state: BotNoteState, language: NoteLanguage, config: BotConfiguration): Promise<unknown>;
     /** The last messages of the room, oldest first. */
     history(botId: string, roomId: string, limit: number): Promise<MatrixEvent[]>;
+    /** One message of the room by its id: null when there is none, throws when it cannot be asked just now. */
+    event(botId: string, roomId: string, eventId: string): Promise<MatrixEvent | null>;
     /** A message's words and files, as the Brick reads them. */
     read(botId: string, content: Record<string, any>): Promise<{ text: string; attachments: DmAttachment[]; failed?: boolean; note?: { data: Buffer; filename: string; seconds?: number } }>;
     /** The words of a voice note, heard on the sender's own allowance; null when it could not be heard. */
@@ -160,35 +162,22 @@ export function teamLines(events: MatrixEvent[], people: TeamPerson[], botUserId
 export class TeamChat {
     constructor(private rooms: TeamRooms, private bridge: TeamChatBridge) {}
 
-    /** The Brick whose team chat this room is, or null (also when Orbit cannot say just now). */
-    async botFor(roomId: string): Promise<string | null> {
-        try {
-            return await this.rooms.botFor(roomId);
-        } catch (error) {
-            console.warn('[TeamChat] Could not tell whether a room is a team chat:', error instanceof Error ? error.message : error);
-            return null;
-        }
+    /** The Brick whose team chat this room is, or null. Throws when Orbit cannot say just now: that is not a "no". */
+    botFor(roomId: string): Promise<string | null> {
+        return this.rooms.botFor(roomId);
     }
 
     private say(botId: string, roomId: string, body: string, extra: Record<string, unknown> = {}, msgtype = 'm.text'): Promise<string | undefined> {
         return this.bridge.send(botId, roomId, { msgtype, body, ...extra });
     }
 
+    /** Whatever cannot be looked up before the model is asked throws, so the message is tried again. */
     async onMessage(botId: string, event: MatrixEvent, hooks?: EventHooks): Promise<void> {
         const roomId = event.room_id;
         const content = event.content ?? {};
-        let config: BotConfiguration | null;
-        let state: TeamState | null;
-        try {
-            config = await this.bridge.getBotConfig(botId);
-            if (!config?.brick || config.brick.deleted) return;
-            state = await this.rooms.check(botId, roomId);
-        } catch (error) {
-            console.warn(`[TeamChat] Could not look at the team chat of bot ${botId}:`, error instanceof Error ? error.message : error);
-            // Said only to a message that named it: the rest may well be people talking to each other
-            if (typedWords(content).toLocaleLowerCase().includes('brick')) await this.say(botId, roomId, TEAM_TROUBLE_LINE, {}, 'm.notice').catch(() => undefined);
-            return;
-        }
+        const config = await this.bridge.getBotConfig(botId);
+        if (!config?.brick || config.brick.deleted) return;
+        const state = await this.rooms.check(botId, roomId);
         if (!state) return;
         const speaker = state.roster.people.find((person) => person.chatId === event.sender);
         if (!speaker) return;
@@ -204,7 +193,8 @@ export class TeamChat {
         const at = all.findIndex((one) => one.event_id === event.event_id);
         const before = at >= 0 ? all.slice(0, at) : all.filter((one) => (one.origin_server_ts ?? 0) <= (event.origin_server_ts ?? Date.now()));
         const repliedTo = repliedId(content);
-        const replied = repliedTo ? before.find((one) => one.event_id === repliedTo) : undefined;
+        // A reply can point further back than the history an answer reads
+        const replied = repliedTo ? (before.find((one) => one.event_id === repliedTo) ?? (await this.bridge.event(botId, roomId, repliedTo)) ?? undefined) : undefined;
         // Alone in the chat (nobody else has come in yet), everything said is said to the Brick
         const alone = state.joined.every((member) => member === event.sender);
         if (!spokenTo({ event, before, botUserId, name, alone, repliedSender: replied?.sender })) return;

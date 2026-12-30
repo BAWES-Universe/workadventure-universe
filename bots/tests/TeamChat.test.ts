@@ -44,6 +44,7 @@ function world() {
         getJoinedMembers: vi.fn(async (_bot: string, roomId: string) => [...rooms.get(roomId)!.members].filter(([, m]) => m.membership === 'join').map(([id]) => id)),
         getRecentMessages: vi.fn(async (_bot: string, roomId: string, limit: number) => rooms.get(roomId)!.events.slice(-limit)),
         getEvent: vi.fn(async () => null),
+        findEvent: vi.fn(async (_bot: string, roomId: string, eventId: string) => rooms.get(roomId)!.events.find((event) => event.event_id === eventId) ?? null),
         sendMessage: vi.fn(async (bot: string, roomId: string, content: Record<string, unknown>) => put(roomId, bot, content).event_id),
         sendText: vi.fn(async (bot: string, roomId: string, body: string) => put(roomId, bot, { msgtype: 'm.text', body }).event_id),
         setTyping: vi.fn(async () => undefined),
@@ -255,6 +256,90 @@ describe('a message in the team chat', () => {
         w.roster.roomId = null;
         const event = w.put(old, OMAR, { msgtype: 'm.text', body: 'Social Brick?' });
         await w.bridge.onEvent(event);
+        expect(w.reply).not.toHaveBeenCalled();
+    });
+});
+
+describe('a team chat message that cannot be looked up just now', () => {
+    const hooks = () => ({ paid: vi.fn(async () => undefined), durable: false as const });
+    const asked = async () => {
+        const w = world();
+        await w.open();
+        const event = w.put(w.roster.roomId!, OMAR, { msgtype: 'm.text', body: 'Social Brick, what did we post?' });
+        return { ...w, event };
+    };
+
+    it.each(['the people', 'the history'])('answers once when %s can be read again', async (what) => {
+        const w = await asked();
+        // A bridge that has not seen this room yet has to ask Orbit whose it is
+        const bridge = new MatrixDmBridge(config, w.client, w.deps);
+        const down = new Error('down');
+        if (what === 'the people') w.orbit.teamRoom.mockRejectedValueOnce(down);
+        else w.client.getRecentMessages.mockRejectedValueOnce(down);
+        // It goes back to the inbox, with nothing said and nothing paid for
+        await expect(bridge.onEvent(w.event, hooks())).rejects.toThrow('down');
+        expect(w.reply).not.toHaveBeenCalled();
+        expect(w.botSaid()).toEqual([]);
+        // The same event again, as the inbox hands it back
+        await bridge.onEvent(w.event, hooks());
+        expect(w.reply).toHaveBeenCalledTimes(1);
+        expect(w.botSaid()).toEqual(['Here is a draft.']);
+        await bridge.onEvent(w.event, hooks());
+        expect(w.reply).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits for Orbit to say whose room it is, then answers once', async () => {
+        vi.useFakeTimers();
+        try {
+            const w = await asked();
+            const bridge = new MatrixDmBridge(config, w.client, w.deps);
+            w.orbit.teamRooms.mockRejectedValueOnce(new Error('down'));
+            const handled = bridge.onEvent(w.event, { ...hooks(), durable: true as const });
+            await vi.advanceTimersByTimeAsync(60_000);
+            await handled;
+            expect(w.reply).toHaveBeenCalledTimes(1);
+            expect(w.botSaid()).toEqual(['Here is a draft.']);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('leaves a room that is no team chat alone', async () => {
+        const w = await asked();
+        w.orbit.teamRooms.mockResolvedValue([]);
+        const bridge = new MatrixDmBridge(config, w.client, w.deps);
+        await bridge.onEvent(w.event, hooks());
+        expect(w.reply).not.toHaveBeenCalled();
+    });
+
+    it('is told "send it again" once given up on, only when it named the Brick', async () => {
+        const w = await asked();
+        await w.bridge.onGaveUp(w.event, 'tries');
+        expect(w.botSaid()).toHaveLength(1);
+        const chatter = w.put(w.roster.roomId!, OMAR, { msgtype: 'm.text', body: 'see you all tonight' });
+        await w.bridge.onGaveUp(chatter, 'tries');
+        expect(w.botSaid()).toHaveLength(1);
+    });
+});
+
+describe('a reply to something said long ago', () => {
+    it('is answered with the old message as what is being asked about', async () => {
+        const w = world();
+        await w.open();
+        const old = w.put(w.roster.roomId!, BOT_USER, { msgtype: 'm.text', body: 'Friday at six works.' });
+        for (let i = 0; i < 45; i++) w.put(w.roster.roomId!, LINA, { msgtype: 'm.text', body: `note ${i}` });
+        await w.say(OMAR, 'can we move it an hour?', { 'm.relates_to': { 'm.in_reply_to': { event_id: old.event_id } } });
+        expect(w.reply).toHaveBeenCalledTimes(1);
+        expect(w.reply.mock.calls[0][1].replyingTo).toEqual({ who: 'Social Brick', text: 'Friday at six works.' });
+    });
+
+    it('between teammates stays between them, and a message that is gone is no reply', async () => {
+        const w = world();
+        await w.open();
+        const old = w.put(w.roster.roomId!, LINA, { msgtype: 'm.text', body: 'I will bring the camera' });
+        for (let i = 0; i < 45; i++) w.put(w.roster.roomId!, SARA, { msgtype: 'm.text', body: `note ${i}` });
+        await w.say(OMAR, 'can you bring the charger too?', { 'm.relates_to': { 'm.in_reply_to': { event_id: old.event_id } } });
+        await w.say(OMAR, 'did you see this?', { 'm.relates_to': { 'm.in_reply_to': { event_id: '$gone' } } });
         expect(w.reply).not.toHaveBeenCalled();
     });
 });

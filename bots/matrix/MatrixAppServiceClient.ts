@@ -250,6 +250,18 @@ export class MatrixAppServiceClient {
         }
     }
 
+    /** `getEvent` for a caller that must tell "no such event" (null) from "could not ask just now" (throws). */
+    async findEvent(userId: string, roomId: string, eventId: string): Promise<MatrixEvent | null> {
+        try {
+            const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(eventId)}`, { params: { user_id: userId } });
+            return (response.data as MatrixEvent) ?? null;
+        } catch (error) {
+            const status = (error as { response?: { status?: number } })?.response?.status;
+            if (status === 400 || status === 403 || status === 404) return null;
+            throw error;
+        }
+    }
+
     /**
      * The latest messages in a room, oldest first, read as a bot that is in it. `filter`: a Matrix room event filter (e.g. only some types or senders), so `limit` counts only those.
      * A homeserver may answer a filtered page with an empty `chunk` and an `end` token while more events remain (Matrix client-server API, /messages), so the pages are followed until `limit`
