@@ -13,6 +13,7 @@ import { DriveCoWebsite } from "../../WebRtc/CoWebsite/DriveCoWebsite";
 import { DRIVE_ICON, DRIVE_ICON_BACKGROUND } from "../../Chat/Bricks/Drive/driveIcon";
 import { artifactBadge, YOUR_ARTIFACTS_ICON, YOUR_ARTIFACTS_ICON_BACKGROUND } from "../../Artifacts/artifactBadge";
 import { yourArtifactsList } from "../../Artifacts/chatArtifactsList";
+import { artifactCredit } from "../../Artifacts/artifactCredit";
 import { badgeOfKind, extensionOf, fileKindOf } from "../../FileViewer/fileKinds";
 import { audioFileTitle } from "../../Chat/Components/Room/Message/audioFileTitle";
 import meetingIcon from "../images/meeting.svg";
@@ -43,10 +44,10 @@ export function fileBadgeFor(name: string): { label: string; color: string } {
 export function describeCoWebsite(coWebsite: CoWebsite, texts: TranslationFunctions = get(LL)): CoWebsiteDescription {
     const line = coWebsite.getHideUrl() ? "" : coWebsite.getUrl().hostname;
     if (coWebsite instanceof ArtifactCoWebsite) {
-        const { title, kind, makerName } = get(coWebsite.summary);
+        const { title, kind, makerName, ownerName, yours } = get(coWebsite.summary);
         return {
             name: title,
-            line: makerName ? texts.chat.artifacts.by({ maker: makerName }) : "",
+            line: makerName ? artifactCredit({ maker: makerName, owner: ownerName, yours }, texts.chat.artifacts) : "",
             badge: artifactBadge(kind, texts),
         };
     }

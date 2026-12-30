@@ -171,7 +171,7 @@
                 title={opened.version.title}
                 frameTitle={$LL.chat.artifacts.frameTitle({
                     title: opened.version.title,
-                    maker: opened.item.makerName,
+                    by: $LL.chat.artifacts.by({ maker: opened.item.makerName }),
                 })}
             />
         {:else if state === "opening"}
