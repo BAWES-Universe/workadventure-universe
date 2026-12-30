@@ -60,7 +60,7 @@
     let observer: IntersectionObserver | undefined;
 
     function watch(node: HTMLElement) {
-        // A browser that cannot say what is on screen asks at once: the picture's place is not held for nothing
+        // A browser that cannot say what is on screen asks at once
         if (typeof IntersectionObserver === "undefined") {
             near = true;
             return;
@@ -99,8 +99,11 @@
     $: current = answer?.id === card.id && answer.version === shownCard.version ? answer : undefined;
     $: updatedAt = current?.date;
     $: picture = pictured && current?.picture !== broken ? current?.picture : undefined;
-    /* The picture's place is held from the start, so the chat doesn't jump when it arrives. */
-    $: hasPicture = pictured && (current === undefined || picture !== undefined);
+    /** The artifact whose picture has loaded here. */
+    let loadedFor: string | undefined;
+    /* A plain card until its picture has loaded, so it never opens a place for one that does not come. From then on the
+       place stays while a newer version's picture is on its way. */
+    $: pictureShown = pictured && loadedFor === shownCard.id && (current === undefined || picture !== undefined);
     $: sub = line(kindName, fromLink ? linkMaker : undefined, updatedAt, shownCard.version, $LL);
 
     function line(
@@ -134,14 +137,15 @@
 </script>
 
 <div class="artifact-card" class:open={isOpen} class:mine use:watch>
-    {#if hasPicture}
-        <div class="picture">
+    {#if picture || pictureShown}
+        <div class="picture" hidden={!pictureShown}>
             {#if picture}
                 <img
                     src={picture}
                     alt=""
                     draggable="false"
                     data-testid="artifactCardPicture"
+                    on:load={() => (loadedFor = shownCard.id)}
                     on:error={() => (broken = picture)}
                 />
             {/if}
@@ -200,6 +204,9 @@
         aspect-ratio: 370 / 221;
         overflow: hidden;
         background: linear-gradient(150deg, #2f2845, #1d1a2a);
+    }
+    .picture[hidden] {
+        display: none;
     }
     .picture img {
         display: block;
