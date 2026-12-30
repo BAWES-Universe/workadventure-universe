@@ -82,7 +82,8 @@ interface Turn {
     recording: Buffer;
     held: number;
     frames: number;
-    state: "receiving" | "sent" | "answered" | "over";
+    /** `sending`: on its way to the bot server, which has not taken it yet. A board that comes back only attaches. */
+    state: "receiving" | "sending" | "sent" | "answered" | "over";
     ticket: string;
     ticketAt: number;
     /** Every ticket the sound went to the bot server with: each is told of a stop, whatever it answered. */
@@ -209,12 +210,13 @@ export class Turns {
             this.no(port, name, "failed");
             return this.end(turn);
         }
+        turn.state = "sending";
         const reason = await this.handOver(turn, port);
         // Stopped while the sound was on its way
         if (this.byDevice.get(turn.publicKey) !== turn) return;
         // Says only that the sound could not be taken, nothing of the Brick
         if (reason) {
-            this.no(port, name, reason);
+            this.no(turn.port ?? port, name, reason);
             return this.end(turn);
         }
         turn.state = "sent";
@@ -342,7 +344,7 @@ export class Turns {
     private async handOver(turn: Turn, port: DevicePort): Promise<string | null> {
         for (let attempt = 1; ; attempt++) {
             if (Date.now() - turn.ticketAt >= this.timings.ticketFreshMs || !turn.ticket) {
-                const fresh = await this.ticket(port, {
+                const fresh = await this.ticket(turn.port ?? port, {
                     seat: turn.seat,
                     sha256: turn.sha256,
                     seconds: turn.seconds,
@@ -400,7 +402,8 @@ export class Turns {
 
     /** Looks at the turn at the bot server and passes on what changes, while the board is there. */
     private follow(turn: Turn): void {
-        if (!turn.port) return;
+        // A sound still on its way is followed once it has arrived, on whichever connection the board is on by then
+        if (!turn.port || turn.state === "sending") return;
         const look = ++turn.look;
         turn.told = undefined;
         void this.watch(turn, look).catch(() => {
@@ -422,12 +425,12 @@ export class Turns {
                 if (found.kind === "gone" && !turn.resubmitted) {
                     turn.resubmitted = true;
                     turn.ticket = "";
-                    const reason = await this.handOver(turn, port);
-                    if (!current()) return;
-                    if (!reason) {
-                        after = 0;
-                        continue;
-                    }
+                    turn.state = "sending";
+                    await this.handOver(turn, port);
+                    if (this.byDevice.get(turn.publicKey) !== turn) return;
+                    turn.state = "sent";
+                    // The board may be on another connection by now. A sound that was not taken is not found, which says so
+                    return this.follow(turn);
                 } else if (found.kind === "down" && ++trouble < TRIES) {
                     await this.pause();
                     continue;

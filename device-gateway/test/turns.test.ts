@@ -293,6 +293,46 @@ describe("a spoken turn", () => {
         expect(bot.told).toEqual(["stop"]);
     });
 
+    it.each(["asks how it stands", "sends the turn again"])(
+        "is answered to a board that comes back while the sound is on its way and %s",
+        async (how) => {
+            bot.submitDelayMs = 300;
+            const first = await linked();
+            first.send(turnMessage());
+            await first.next("turn_go");
+            sendSound(first);
+            first.send({ t: "turn_end", turn: TURN });
+            await until(() => bot.arriving === 1);
+            first.drop();
+            const again = await linked();
+            if (how === "asks how it stands") again.send({ t: "turn_ask", turn: TURN });
+            else {
+                again.send(turnMessage());
+                expect(await again.next("turn_go")).toEqual({ t: "turn_go", turn: TURN, have: SOUND.byteLength });
+                again.send({ t: "turn_end", turn: TURN });
+            }
+            await until(() => bot.submitted.length === 1);
+            finished();
+            await answered(again);
+            expect(bot.arriving).toBe(1);
+        }
+    );
+
+    it("is answered to a board that comes back while the sound is handed over once more", async () => {
+        const first = await linked();
+        await spoken(first);
+        bot.submitDelayMs = 300;
+        bot.forget();
+        await until(() => bot.arriving === 2);
+        first.drop();
+        const again = await linked();
+        again.send({ t: "turn_ask", turn: TURN });
+        await until(() => bot.submitted.length === 2);
+        finished();
+        await answered(again);
+        expect(bot.arriving).toBe(2);
+    });
+
     it("leaves a failed turn to the look that started when the board came back", async () => {
         const who = await linked();
         await spoken(who);
