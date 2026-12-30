@@ -6,6 +6,7 @@ import {
     readPointer,
     resolve,
     sendShown,
+    tidyQuestion,
     type Ask,
     type Connection,
     type Overview,
@@ -134,5 +135,16 @@ describe("Friends' Bricks cards", () => {
         expect(words("ar-SA").sendTo("نور")).toBe("ترسلين هذا الرد إلى نور؟");
         expect(words("fr-FR")).toBe(words("en-US"));
         expect(direction("fr-FR")).toBe("ltr");
+    });
+});
+
+describe("a typed question", () => {
+    it("is folded to the words Orbit accepts", () => {
+        expect(tidyQuestion("  Free on  Friday? ")).toBe("Free on Friday?");
+        expect(tidyQuestion("Free\u200b on\u202e Friday?\n")).toBe("Free on Friday?");
+        expect(tidyQuestion("\u{1f3f4}\u{e0067}\u{e0062}\u{e007f} game?")).toBe(
+            "\u{1f3f4}\u{e0067}\u{e0062}\u{e007f} game?"
+        );
+        expect(tidyQuestion("   ")).toBe("");
     });
 });

@@ -8,6 +8,7 @@
     import { lastSeenDay } from "../../Components/UserList/Friends";
     import { friendInbox, act } from "./FriendInbox";
     import { direction, words } from "./words";
+    import { QUESTION_MAX, tidyQuestion } from "./FriendAsk";
     import type { Dialog, Command, Share } from "./FriendAsk";
     import FriendCard from "./FriendCard.svelte";
     import Pair from "./Pair.svelte";
@@ -56,6 +57,7 @@
         ) ?? [];
     $: records = data?.asks.filter((a) => a.connectionId === c?.id) ?? [];
     $: disabled = busy || !!$friendInbox.offline;
+    $: tidied = tidyQuestion(question);
     $: title =
         view.screen === "new"
             ? c
@@ -184,12 +186,19 @@
                             <button type="button" {disabled} on:click={close}>{w.notNow}</button>
                         </div>
                     {:else}
-                        <input type="text" dir="auto" aria-label={c ? w.question : w.first} bind:value={question} />
+                        <input
+                            type="text"
+                            dir="auto"
+                            maxlength={QUESTION_MAX}
+                            aria-label={c ? w.question : w.first}
+                            bind:value={question}
+                        />
                         <button
                             type="button"
                             class="fb-primary"
-                            disabled={disabled || !mine || !question.trim()}
+                            disabled={disabled || !mine || !tidied}
                             on:click={() => {
+                                question = tidied;
                                 requestKey = crypto.randomUUID();
                                 reviewing = true;
                             }}>{w.review}</button

@@ -1,5 +1,23 @@
 import { botIdFromChatId } from "../../Bots/BotChatStatus";
 
+/** The most characters a question may carry, as Orbit counts them. */
+export const QUESTION_MAX = 300;
+
+const FLAG_OR_UNSAFE =
+    /(\u{1f3f4}[\u{e0030}-\u{e0039}\u{e0061}-\u{e007a}]{2,6}\u{e007f})|[\p{Cc}\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u206f\ufeff\u{e0000}-\u{e007f}]/gu;
+
+/**
+ * A typed question as Orbit accepts it: one line, no invisible marks, no space at either end. Orbit refuses text that
+ * differs from this rather than change what was approved, so it is folded before the person reviews it.
+ */
+export function tidyQuestion(value: string): string {
+    return value
+        .replace(/\s+/g, " ")
+        .replace(FLAG_OR_UNSAFE, (_mark, flag: string | undefined) => flag ?? "")
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
 export type Person = {
     uuid: string;
     name: string | null;
