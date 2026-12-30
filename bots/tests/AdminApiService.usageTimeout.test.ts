@@ -26,8 +26,8 @@ describe('the report of what a model call used', () => {
         expect(options.timeout).toBeGreaterThan(0);
     });
 
-    it('does not throw when the time runs out', async () => {
+    it('does not throw when the time runs out, and says Orbit may still take it', async () => {
         post.mockRejectedValue(Object.assign(new Error('timeout of 10000ms exceeded'), { code: 'ECONNABORTED' }));
-        await expect(new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash' })).resolves.toBeUndefined();
+        await expect(new AdminApiService('http://orbit.test', 'admin-token').trackAIUsage({ botId: 'brick-1', providerId: 'deepseek-flash' })).resolves.toBe(false);
     });
 });

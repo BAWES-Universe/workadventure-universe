@@ -69,6 +69,12 @@ export function chatRefusedForGood(error: unknown): boolean {
     return status === 400 || status === 403 || status === 413 || failure?.code === 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED';
 }
 
+/** The file was turned down for its size, so a smaller one can go. */
+export function fileTooBig(error: unknown): boolean {
+    const failure = error as { response?: { status?: number }; code?: string } | null;
+    return failure?.response?.status === 413 || failure?.code === 'ERR_FR_MAX_BODY_LENGTH_EXCEEDED';
+}
+
 /** The field of a reply that names the bot's room: the game shows a card under it to go there. */
 export const ROOM_LINK_KEY = 'universe.room_link';
 /** The words of a voice note the bot heard, carried by a notice that points at the note: `{ v: 1, for, state, text }`. */
@@ -1513,6 +1519,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
         const attached: string[] = [];
         const missed: FilesAnswer['missed'] = [];
         for (const file of files) {
+            if (file.alreadyIn?.(roomId)) {
+                attached.push(file.id);
+                continue;
+            }
             let data: Buffer | null;
             try {
                 data = await file.load();
@@ -1545,10 +1555,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!sent) throw new Error('The chat server did not say the file was sent');
                 attached.push(file.id);
                 // Said at once, file by file: a restart between two files never uploads the first one again. A mark that is lost is made again when the report is done.
-                await file.delivered().catch((error: any) => console.warn(`[MatrixDmBridge] Could not keep that a computer file reached the chat of bot ${botId}:`, error?.message ?? error));
+                await file.delivered(roomId).catch((error: any) => console.warn(`[MatrixDmBridge] Could not keep that a computer file reached the chat of bot ${botId}:`, error?.message ?? error));
             } catch (error: any) {
                 console.warn(`[MatrixDmBridge] Could not put a computer file in the direct chat of bot ${botId}:`, error?.message ?? error);
-                missed.push({ id: file.id, name: file.name, again: !chatRefusedForGood(error) });
+                missed.push({ id: file.id, name: file.name, again: !chatRefusedForGood(error), ...(fileTooBig(error) ? { tooBig: true } : {}) });
             }
         }
         return { attached, missed };

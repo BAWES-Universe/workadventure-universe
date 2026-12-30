@@ -13,6 +13,8 @@
     import BrickDidPage from "./BrickDidPage.svelte";
     import BrickPicture from "./BrickPicture.svelte";
     import BrickVisitCard from "./BrickVisitCard.svelte";
+    import BrickVisitorsPage from "./BrickVisitorsPage.svelte";
+    import BrickWebsitePage from "./BrickWebsitePage.svelte";
     import { brickUndoDays, changeMyBrick, deleteMyBrick } from "./MyBricksStore";
 
     /**
@@ -40,9 +42,14 @@
     let didOpen = false;
     // The Brick's Apps screen (the apps it can use and what it may do with each), open over the page the same way
     let appsOpen = false;
+    // Its website and its visitors' chats (item 73), each a screen over the page too
+    let websiteOpen = false;
+    let visitorsOpen = false;
     $: if (brick.id !== loadedFor) {
         didOpen = false;
         appsOpen = false;
+        websiteOpen = false;
+        visitorsOpen = false;
     }
 
     $: if (brick.id !== loadedFor) load(brick);
@@ -74,6 +81,12 @@
         openBrickApps: () => {
             appsOpen = true;
         },
+        openWebsite: () => {
+            websiteOpen = true;
+        },
+        openVisitors: () => {
+            visitorsOpen = true;
+        },
         undoLine: undoUntil ? $LL.chat.brick.undoUntil({ day: undoUntil }) : $LL.chat.brick.undoLater(),
         // Its computer's files are offered here once a Brick has a computer (game #2000)
         files: undefined,
@@ -100,7 +113,17 @@
 {#if appsOpen}
     <BrickAppsPage botId={brick.id} botName={brick.name} onBack={() => (appsOpen = false)} />
 {/if}
-<div class="bkp flex h-full min-h-0 flex-col" class:hidden={didOpen || appsOpen} data-testid="brickPage">
+{#if websiteOpen}
+    <BrickWebsitePage botId={brick.id} name={brick.name} onBack={() => (websiteOpen = false)} />
+{/if}
+{#if visitorsOpen}
+    <BrickVisitorsPage botId={brick.id} name={brick.name} onBack={() => (visitorsOpen = false)} />
+{/if}
+<div
+    class="bkp flex h-full min-h-0 flex-col"
+    class:hidden={didOpen || appsOpen || websiteOpen || visitorsOpen}
+    data-testid="brickPage"
+>
     <PanelHeader
         title={backTitle ?? $LL.chat.brick.bricks()}
         {onBack}

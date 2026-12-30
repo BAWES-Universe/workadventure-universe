@@ -123,4 +123,12 @@ describe("AIProviderRegistry – non-streaming fallback", () => {
         expect(chunks[1].metadata.truncated).toBe(true);
         expect(chunks[1].metadata.error).toBe(false);
     });
+
+    it("says when a failed call's cost is not known, so it is not priced as free", async () => {
+        const provider = createNonStreamingProvider();
+        provider.generate.mockResolvedValue({ content: "", tokensUsed: 0, latency: 50, error: true, costUnknown: true });
+        registry.registerProvider("test-provider", provider as any);
+        const chunks = await drain(registry.generateStream("test-provider", "system", "user", buildConfig()));
+        expect(chunks[1].metadata).toMatchObject({ error: true, costUnknown: true });
+    });
 });

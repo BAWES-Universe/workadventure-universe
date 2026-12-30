@@ -116,6 +116,7 @@ export class AIProviderRegistry {
                     ...(response.usage?.costUsd !== undefined ? { costUsd: response.usage.costUsd } : {}),
                     latency: response.latency,
                     error: response.error,
+                    ...(response.costUnknown ? { costUnknown: true } : {}),
                     truncated: response.truncated,
                 },
             };
