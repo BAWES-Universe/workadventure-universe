@@ -448,7 +448,7 @@ export class BotSpeech {
 }
 
 /** The person a reply is for, from the id the behaviours give it ("bot-<bot>-player-<id>-<uuid>"). */
-export function playerOf(responseId: string): number | undefined {
+function playerOf(responseId: string): number | undefined {
     const at = responseId.lastIndexOf('-player-');
     if (at < 0) return undefined;
     const digits = /^\d+/.exec(responseId.slice(at + '-player-'.length));

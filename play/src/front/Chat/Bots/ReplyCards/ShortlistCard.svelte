@@ -5,7 +5,7 @@
     import CardPicture from "./CardPicture.svelte";
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "./replyCardsContext";
     import { compareWords, pickWords, shownSource, shownTitle, siteOfLink, type PickTemplates } from "./replyCardWords";
-    import { messageCardTaps, sendCardTap, tapLine, tapsOf, type MessageCardTaps } from "./cardTaps";
+    import { changeTaps, currentTaps, messageCardTaps, tapsOf, type MessageCardTaps } from "./cardTaps";
     import { IconExternalLink } from "@wa-icons";
 
     export let card: ShortlistCard;
@@ -43,8 +43,39 @@
     } as PickTemplates;
     $: canAct = !stale && actions !== undefined && botName.trim() !== "";
 
-    const send = (key: string, words: string, pick: { item?: number; compare?: true }) =>
-        sendCardTap({ taps, cardIndex, actions, drawnFor, stale, messageId }, key, words, pick);
+    async function send(key: string, words: string, pick: { item?: number; compare?: true }) {
+        // A second tap while one is on its way, a card of an edited message, or a chat that is no longer this account's: nothing is sent
+        const now = currentTaps(taps, cardIndex);
+        if (now.pending !== undefined || !actions || stale || now.sent.has(key)) return;
+        if (!actions.usable() || actions.accountId() !== drawnFor) {
+            changeTaps(taps, cardIndex, (before) => ({ ...before, failed: key }));
+            return;
+        }
+        changeTaps(taps, cardIndex, (before) => ({ ...before, pending: key, failed: undefined }));
+        try {
+            await actions.send(words, messageId ? { event: messageId, card: cardIndex, ...pick } : undefined);
+            changeTaps(taps, cardIndex, (before) => ({ ...before, sent: new Set(before.sent).add(key) }));
+        } catch (error) {
+            console.warn("A card's choice could not be sent", error instanceof Error ? error.name : "error");
+            changeTaps(taps, cardIndex, (before) => ({ ...before, failed: key }));
+        } finally {
+            // Only this tap ever set `pending` (a second tap returned at the top)
+            changeTaps(taps, cardIndex, (before) => ({ ...before, pending: undefined }));
+        }
+    }
+
+    /** The line under a button: what is being sent, what went, or what could not. Its inputs are passed in so the card redraws when they change. */
+    function lineOf(
+        key: string,
+        sending: string | undefined,
+        done: ReadonlySet<string>,
+        notSent: string | undefined,
+        words: { sending: () => string; sent: () => string; failed: () => string }
+    ): string {
+        if (sending === key) return words.sending();
+        if (done.has(key)) return words.sent();
+        return notSent === key ? words.failed() : "";
+    }
 </script>
 
 <section
@@ -113,9 +144,9 @@
                             </button>
                         </span>
                     {/if}
-                    {#if tapLine(key, pending, sent, failed, $LL.chat.replyCards)}
+                    {#if lineOf(key, pending, sent, failed, $LL.chat.replyCards)}
                         <span class="state" role="status"
-                            >{tapLine(key, pending, sent, failed, $LL.chat.replyCards)}</span
+                            >{lineOf(key, pending, sent, failed, $LL.chat.replyCards)}</span
                         >
                     {/if}
                 </div>
@@ -132,8 +163,8 @@
         >
             {$LL.chat.replyCards.compare({ name: botName, count: card.items.length })}
         </button>
-        {#if tapLine("compare", pending, sent, failed, $LL.chat.replyCards)}
-            <span class="state" role="status">{tapLine("compare", pending, sent, failed, $LL.chat.replyCards)}</span>
+        {#if lineOf("compare", pending, sent, failed, $LL.chat.replyCards)}
+            <span class="state" role="status">{lineOf("compare", pending, sent, failed, $LL.chat.replyCards)}</span>
         {/if}
     {/if}
     {#if stale}<span class="state">{$LL.chat.replyCards.gone()}</span>{/if}
@@ -152,9 +183,6 @@
     }
     .head {
         margin: 0 0 6px;
-        /* The app gives every heading its poster font in capitals; a card's title is written as it was said */
-        font-family: inherit;
-        text-transform: none;
         font-size: 13px;
         line-height: 1.3;
         display: flex;

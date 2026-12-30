@@ -20,7 +20,6 @@ import { blackListManager } from "../../WebRtc/BlackListManager";
 import { audioContextManager } from "../../WebRtc/AudioContextManager";
 import {
     choiceHearsBot,
-    choiceSpeaksToBot,
     parseBotVoiceStatus,
     voiceBarFor,
     voiceModeOf,
@@ -265,9 +264,7 @@ class VoiceSpaceWatcher {
             return;
         }
         // A bar is about the change it came with: any other change in listening ends it
-        if ((before?.listening ?? "") !== status.listening || before?.listeningReason !== status.listeningReason) {
-            this.bars.delete(botSpaceUserId);
-        }
+        if ((before?.listening ?? "") !== status.listening) this.bars.delete(botSpaceUserId);
     }
 
     private sendChoiceToBots(): void {
@@ -279,13 +276,7 @@ class VoiceSpaceWatcher {
         this.space.emitPrivateMessage(
             {
                 $case: "voiceModeChoice",
-                voiceModeChoice: {
-                    mode: voiceModeOf(get(voiceChoiceStore)),
-                    listen,
-                    stopSpeaking,
-                    // The languages only help the hearing: a choice that sends the bot no voice sends none
-                    languages: stopSpeaking || !choiceSpeaksToBot(get(voiceChoiceStore)) ? [] : voiceLanguages(),
-                },
+                voiceModeChoice: { mode: voiceModeOf(get(voiceChoiceStore)), listen, stopSpeaking },
             },
             botSpaceUserId
         );
@@ -426,23 +417,4 @@ export function watchBotAudio(botSpaceUserId: string, element: HTMLMediaElement)
 export function resumeBotSound(botSpaceUserId: string): void {
     audioContextManager.resumeAll().catch((error) => console.warn("Could not resume the audio context", error));
     for (const element of audioElements.get(botSpaceUserId) ?? []) startSound(botSpaceUserId, element);
-}
-
-/** setCurrentLocale updates the page's lang when the game language changes. Only base codes leave the browser. */
-export function voiceLanguages(
-    game = globalThis.document?.documentElement.lang,
-    browser = globalThis.navigator?.languages ?? []
-): string[] {
-    const codes = new Set<string>();
-    for (const locale of [game, ...browser]) {
-        if (!locale) continue;
-        try {
-            const code = new Intl.Locale(locale.replace(/_/g, "-")).language;
-            if (/^[a-z]{2,3}$/.test(code) && code !== "und") codes.add(code);
-        } catch {
-            // An unsupported browser locale contributes no hint.
-        }
-        if (codes.size === 5) break; // Same short list as the voice bridge schema.
-    }
-    return [...codes];
 }

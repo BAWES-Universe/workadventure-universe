@@ -239,7 +239,7 @@
             if (!open) onToggle("mind");
             if (wish === "pick-model") {
                 if (row?.kind === "choose") choosing = { keyId: ref || options.current || "", pending: false };
-            } else {
+            } else if (wish === "universe-ai") {
                 const universeAiCard = cards.find((c) => c.kind === "universe-ai");
                 askUniverseAi = !!universeAiCard && canPick(options, universeAiCard);
             }

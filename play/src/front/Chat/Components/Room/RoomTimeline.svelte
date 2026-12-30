@@ -331,8 +331,8 @@
     }
     onDestroy(() => voiceWordsSubscription?.unsubscribe());
     onDestroy(() => callBarInChatStore.set(false));
-    function editVoiceDraft(turnId: string, botId: string) {
-        const words = proximityRoom?.editVoiceDraft(turnId, botId);
+    function editVoiceDraft(turnId: string) {
+        const words = proximityRoom?.editVoiceDraft(turnId);
         if (words !== undefined) messageInputBarRef?.putText(words);
     }
     $: matrixRoom = room instanceof MatrixChatRoom ? room : undefined;
@@ -2031,8 +2031,8 @@
                     <VoiceDraftCard
                         draft={voiceDraftCard}
                         onEdit={editVoiceDraft}
-                        onSend={(turnId, botId) => proximityRoom?.sendVoiceDraft(turnId, botId)}
-                        onDiscard={(turnId, botId) => proximityRoom?.discardVoiceDraft(turnId, botId)}
+                        onSend={(turnId) => proximityRoom?.sendVoiceDraft(turnId)}
+                        onDiscard={(turnId) => proximityRoom?.discardVoiceDraft(turnId)}
                     />
                 {/if}
                 {#key room.id}

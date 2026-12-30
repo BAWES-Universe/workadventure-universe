@@ -1,6 +1,5 @@
 import { createHash } from 'crypto';
 import { isOwnUpload, noteOwnUpload } from '../services/OurUploads';
-import { roomPictures } from '../services/RoomPictures';
 import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
@@ -850,8 +849,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
     ) {
         const draw = deps.wokaPicture;
         this.avatars = draw ? new BotWokaAvatar(client, (botConfig) => draw(botConfig)) : undefined;
-        // Room card pictures are copied to this chat server, as the bot that shows the room
-        roomPictures.useUploader((botId, data, mime) => this.client.uploadMedia(this.botUserId(botId), data, mime, 'room.jpg'));
     }
 
     /** Keeps each bot's chat picture its Woka, for chat apps outside the game (Element). */
@@ -1567,6 +1564,36 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (!('reason' in room)) return { ok: true, roomId: room.roomId };
         // Without a conversation to hold to there is no "origin gone"
         return { ok: false, reason: room.reason === 'origin_gone' ? 'unsure' : room.reason };
+    }
+
+    /** Whether Orbit lets this person message this bot now, asked as for a typed message. Null when it can't be asked. */
+    async mayTalk(botId: string, matrixUserId: string): Promise<boolean | null> {
+        const access = await this.access(botId, matrixUserId, true);
+        return accessCheckFailed(access) ? null : mayChat(access);
+    }
+
+    /**
+     * Puts the answer to a turn spoken on a linked device into the owner's own chat with the Brick, in a room `roomToSpeakIn`
+     * gave: the words, or the reply limit card. A device turn is talk only, so there is nothing else to send, and the person's
+     * spoken words are not written there. Nothing goes once a purge has begun, or once `stillOn` says the turn is over, or
+     * once the room holds anyone but `ownerId` and the Brick.
+     */
+    async deliverSpokenReply(
+        botId: string,
+        roomId: string,
+        ownerId: string,
+        config: BotConfiguration,
+        reply: Pick<DmReply, 'text' | 'replyLimit'>,
+        stillOn?: () => Promise<boolean>
+    ): Promise<void> {
+        const botUserId = this.botUserId(botId);
+        const card = reply.replyLimit ? replyLimitContent(reply.replyLimit, await this.botName(botId, config)) : null;
+        if (stillOn && !(await stillOn())) return;
+        // Asked as the request starts: someone may have joined while the turn was asked about
+        const toOwnerAlone = (send: () => Promise<unknown>) =>
+            this.say(botId, async () => (this.stillTheirs(roomId, botUserId, ownerId) ? send() : undefined));
+        if (card) await toOwnerAlone(() => this.client.sendMessage(botUserId, roomId, card));
+        else if (reply.text) await toOwnerAlone(() => this.client.sendText(botUserId, roomId, reply.text));
     }
 
     /**

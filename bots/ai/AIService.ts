@@ -15,7 +15,7 @@ import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCred
 import { KEY_NOT_LENT_LINE, reachFor } from '../server/AdminApiService';
 import { BotAccessGate } from '../server/BotAccessGate';
 import { BotClient } from '../client/BotClient';
-import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ToolCall, UsageSoFar } from './types';
+import type { AIProviderConfig, AIResponse, AIStreamChunk, AIUsageMetadata, BotLimits, ReplyLimitReached, ToolCall, UsageSoFar } from './types';
 import { BOT_LIMIT_DEFAULTS, readBotLimits } from './types';
 import { setZipSizeGate, setZipSizeLimits, zipSizeAsk, zipSizesHeard } from '../services/filereading/limits';
 import type { AIProvider } from './AIProvider';
@@ -44,9 +44,7 @@ import { cardTitle, outcomeOf } from '../mcp/ApprovalCard';
 import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
-import { SHOW_CARDS_TOOL, goalIdsAsked, isShowCardsTool, linkKey, linksIn, rememberCardLinks, reportLine, runShowCards, showCardsDefinition, stepsCardOf } from './ReplyCards';
-import { SHOW_ROOM_TOOL, chooseRoom, isShowRoomTool, showRoomDefinition } from './RoomCards';
-import { roomPictures } from '../services/RoomPictures';
+import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
@@ -197,7 +195,7 @@ import { fileJobEntry, fileJobVerdict } from '../mcp/ComputerFileCard';
 import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
-import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
+import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, replyUse, reportToolDefinition, runReportTool } from './ReportTools';
 import {
     InstantOffers,
     endInstantTask,
@@ -350,6 +348,10 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
 /** Where a reply was given and who it was for, sent with its usage (Orbit #491). */
+/** What a talk-only answer came to (`talkOnly`). */
+/** `unasked`: the model was never asked, so nothing was bought. */
+export type TalkAnswer = { text: string } | { replyLimit: ReplyLimitReached } | { failed: true; unasked?: true };
+
 type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean };
 
 /**
@@ -1164,6 +1166,19 @@ export class AIService {
     }
 
     /**
+     * As `replySource`, for a turn spoken on a device, asked for the person speaking. A Brick whose key is down asks no model
+     * (it only says so), so it is never held against Universe AI. Null only when it can't be told: nothing is paid for then.
+     */
+    async deviceReplySource(providerId: string, botId: string, userId: string): Promise<'universe-ai' | 'provider' | 'own-key' | null> {
+        try {
+            const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
+            return 'source' in resolved ? resolved.source : 'own-key';
+        } catch {
+            return null;
+        }
+    }
+
+    /**
      * How a Brick's computer reaches its AI (the model relay): the same answer a reply gets from Orbit, by Brick, with the key still
      * encrypted. Null when Orbit does not know the Brick; `restingOwnKey` when its own key is down and the owner chose Stop replying (nothing is called then). Kept for the same short
      * time as a reply's, so a run of calls does not ask Orbit each time; a Brick moved to another AI is followed within seconds.
@@ -1239,6 +1254,24 @@ export class AIService {
     /** How much of a file or web page this bot reads ("Reads from a page or file", Orbit #666). */
     readCharsFor(botId?: string): number {
         return this.limitsFor(botId).readChars;
+    }
+
+    /**
+     * What a health report says the reply went out on. The key always goes when it is short text: a reply on a key lent to the
+     * Brick's room must be dropped by Orbit as another key's, never counted against the owner's. The model and the number go
+     * only for the Brick's own choice, never for a reply served to someone else. Health is kept for each model of a key, so
+     * every reply names the one it went out on, and which version of the key. Orbit refuses the whole report when the key or
+     * model is not short text (a key with no saved model has none), so each goes only when it is.
+     */
+    private healthSentOn(config: AIProviderConfig, servedToOthers: boolean) {
+        const ownChoice = config.ownKey?.assignment !== undefined && !servedToOthers;
+        return {
+            ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
+            ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
+            ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
+            ...(shortText(config.providerId, 100) && shortText(config.model, 255) ? { sentModel: config.model } : {}),
+            ...(config.ownKey?.keyVersion ? { keyVersion: config.ownKey.keyVersion } : {}),
+        };
     }
 
     private resolvedFromAnswer(answer: BotAiCredentialsAnswer): ResolvedProvider {
@@ -1513,10 +1546,7 @@ export class AIService {
         // A reply written again is the same turn, running again
         if (instantTurn) instantTurn.over = false;
         // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
-        if (isRetry && memory) {
-            delete memory.pendingCards;
-            delete memory.pendingRoom;
-        }
+        if (isRetry && memory) delete memory.pendingCards;
         try {
             yield* this.streamBotResponse(...args);
         } finally {
@@ -1656,10 +1686,7 @@ export class AIService {
             const again: CutOffOutcome = { dropped: false };
             // The held first try's words are dropped with its cards, so the second try may show its own (show_cards refuses a second set)
             const heldAttempt = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-            if (heldAttempt) {
-                delete heldAttempt.pendingCards;
-                delete heldAttempt.pendingRoom;
-            }
+            if (heldAttempt) delete heldAttempt.pendingCards;
             const secondTry =this.heldWhenCutOff(this.heldForGroup(attempt(wrote.file ? fileCutOffRetryMessage(wrote.artifact ? cutOffRetryMessage(message) : message) : cutOffRetryMessage(message), true, retried, { ...shared, keepJobs: true }), retried, abortSignal), retried, again, abortSignal);
             for await (const chunk of secondTry) {
                 if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
@@ -1710,10 +1737,7 @@ export class AIService {
         const second: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false, fileDerived: turn.fileDerived };
         // The cards of the superseded attempt are dropped with it, so the retry may show its own (show_cards refuses a second set)
         const superseded = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-        if (superseded) {
-            delete superseded.pendingCards;
-            delete superseded.pendingRoom;
-        }
+        if (superseded) delete superseded.pendingCards;
         for await (const chunk of this.heldForGroup(attempt(nothingSavedRetryMessage(message, said), true, second), second, abortSignal)) {
             if (chunk.reset) hearing?.botClient.holdSpeech(hearing.spaceName, playerId);
             if (chunk.done) hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
@@ -2442,7 +2466,7 @@ export class AIService {
                         tools[at] = narrowedToInputs(tools[at], sharedJob.inputs);
                         continue;
                     }
-                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name) || isShowRoomTool(name) || isAnswerTool(name)) tools.splice(at, 1);
+                    if (toolServerMap.has(name) || isArtifactTool(name) || isFileTool(name) || isMakeFileTool(name) || isComputerTool(name) || isKeyTool(name) || isShowCardsTool(name) || isAnswerTool(name)) tools.splice(at, 1);
                 }
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
@@ -2660,6 +2684,8 @@ export class AIService {
                 // so the AI always knows about pending items at turn start.
 
                 firstCallStartTime = Date.now();
+                // How long until the model's first word or call, for a note about this reply
+                let firstWordMs: number | undefined;
 
                 for await (const chunk of this.meteredStream(
                     ledger,
@@ -2679,6 +2705,7 @@ export class AIService {
                         streamCompleted = false;
                         break;
                     }
+                    if (firstWordMs === undefined && (chunk.content || chunk.toolCalls?.length)) firstWordMs = Date.now() - startTime;
                     // Collect tool calls first (before yielding content)
                     // Tool calls may be streamed with partial arguments, so we need to accumulate them by ID
                     if (chunk.toolCalls && chunk.toolCalls.length > 0) {
@@ -2991,7 +3018,17 @@ export class AIService {
                         const reviewedApps = new Set<string>();
                         // Notes to the Universe team in this reply: the steps it ran (what they were and how they ended, never what they gave back),
                         // and the chat's message it answers, which with what a note is about is the note's reference (sent again, the same note)
-                        const reportTurn: ReportTurn = newReportTurn(channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.dmEventId : undefined);
+                        const reportMemory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+                        const reportTurn: ReportTurn = newReportTurn(
+                            channel === 'dm' ? reportMemory?.dmEventId : undefined,
+                            reportMemory?.userUuid ? `${botId}|${channel}|${reportMemory.userUuid}` : undefined,
+                            isRetry
+                        );
+                        reportTurn.startedAt = startTime;
+                        reportTurn.firstMs = firstWordMs;
+                        // The kind of model only, and only on the owner's own key: its name is not sent for a note
+                        const aiType = config.type;
+                        if (config.ownKey && (aiType === 'openai' || aiType === 'anthropic' || aiType === 'lmstudio')) reportTurn.ai = { type: aiType, custom: config.ownKey.addressTyped };
                         // What the model said, and its reasoning, in the call that asked for this round's tools
                         let roundContent = firstCallContent || '';
                         let roundReasoning = chunk.reasoning;
@@ -3039,6 +3076,11 @@ export class AIService {
                                     parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
                                 }
                             }
+                            reportTurn.model = config.model ?? undefined;
+                            const cutUse = followUpIterations === 1 ? chunk.metadata : lastFollowUpDoneChunk?.metadata;
+                            // Who set the limit is said only while the limit used is the one Orbit served
+                            const limitSetBy = config.maxTokens === config.limits?.replyTokens ? config.limits?.replyBy : undefined;
+                            reportTurn.cutReply = replyCutOff ? replyUse(cutUse?.completionTokens, config.maxTokens, cutUse?.reasoningTokens, limitSetBy) : undefined;
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
@@ -4121,17 +4163,7 @@ ${toolsOffClosing()}`;
                     // `config`, not from a fresh answer), so Orbit can drop a report for a choice the Brick has since moved away from
                     // Orbit refuses the whole report when the key or model is not short text (a key with no saved model has none), so each goes only when it is
                     // A reply served to someone else names no model (and so changes no run of the owner's): see where `servedToOthers` is set
-                    // The key always goes when it is short text: a reply on a key lent to the Brick's room must be dropped by Orbit as another key's, never
-                    // counted against the owner's. The model and the number go only for the Brick's own choice, never for a reply served to someone else
-                    const ownChoice = config.ownKey?.assignment !== undefined && !servedToOthers;
-                    const sentOn = {
-                        ...(shortText(config.providerId, 100) ? { providerId: config.providerId } : {}),
-                        ...(ownChoice && shortText(config.model, 255) ? { model: config.model } : {}),
-                        ...(ownChoice ? { assignment: config.ownKey!.assignment } : {}),
-                        // Health is kept for each model of a key, so every reply names the one it went out on, and which version of the key
-                        ...(shortText(config.providerId, 100) && shortText(config.model, 255) ? { sentModel: config.model } : {}),
-                        ...(config.ownKey?.keyVersion ? { keyVersion: config.ownKey.keyVersion } : {}),
-                    };
+                    const sentOn = this.healthSentOn(config, servedToOthers);
                     this.adminApiService
                         .reportAiHealth(botId, { ...(failed ? { ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } : { ok: true }), ...sentOn })
                         .catch(() => {});
@@ -4705,11 +4737,7 @@ ${toolsOffClosing()}`;
         }
 
         // Tool: answer with words and a card (reply cards). A Brick's direct messages only: a bot that is not a Brick (a room bot, one Orbit let chat in a direct message) gets no cards
-        if (channel === 'dm' && !botClient && this.cardsAllowedFor(botId)) {
-            tools.push(showCardsDefinition());
-            // And to show a room as a card (the same Bricks, the same chats), with Orbit to say which rooms the person may enter
-            if (adminApiService?.isConfigured?.()) tools.push(showRoomDefinition());
-        }
+        if (channel === 'dm' && !botClient && this.cardsAllowedFor(botId)) tools.push(showCardsDefinition());
 
         // Tool: ask which way to go on a card (#1661). Only for a signed-in person (a guest has no cards), with question cards
         // set up, and not when the bot's setting is Never.
@@ -4773,7 +4801,7 @@ ${toolsOffClosing()}`;
                 // for the built-in tool, and an App's own tool called show_cards is a different tool that stays offered and callable beside it.
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || isShowRoomTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -5803,11 +5831,16 @@ ${toolsOffClosing()}`;
             botId: where.botId,
             ...(personKey ? { personKey } : {}),
             // Only the Brick's owner's list answers; a guest, or a bot that is no Brick of a person, is not asked, so no call goes for nothing
-            ...(uuid && !uuid.startsWith('temp-') && memory.isGuest === false && this.ownBricks.has(where.botId) && !this.talkerIsNotOwner(where.botId, uuid) ? { userId: uuid } : {}),
+            ...(uuid && !uuid.startsWith('temp-') && memory.isGuest === false && this.ownBricks.has(where.botId) && this.talkerIsOwner(where.botId, uuid) ? { userId: uuid } : {}),
             ...(where.turn ? { turn: where.turn } : {}),
             // The line under the answer, with what was sent and the key to take it back
             notes: (memory.pendingBricks ??= []),
-            context: { ownKey: where.source === 'own-key', ...(release ? { gameVersion: release.slice(0, 40) } : {}) },
+            context: {
+                ownKey: where.source === 'own-key',
+                ...(release ? { gameVersion: release.slice(0, 40) } : {}),
+                // Only a plain model id: Orbit refuses anything else, and keeps it on an owner's own key only when Universe runs that model
+                ...(where.turn?.model && /^[A-Za-z0-9._:/@+-]{1,255}$/.test(where.turn.model) ? { model: where.turn.model } : {}),
+            },
         });
     }
 
@@ -5815,6 +5848,11 @@ ${toolsOffClosing()}`;
     private talkerIsNotOwner(botId: string, uuid: string): boolean {
         const room = this.roomBricks.get(botId);
         return !!room && room.ownerUuid !== uuid;
+    }
+
+    /** The talker is the owner recorded for this Brick (in a room or not). Unknown owner: no. */
+    private talkerIsOwner(botId: string, uuid: string): boolean {
+        return !this.talkerIsNotOwner(botId, uuid) && (this.brickOwnerUuids.get(botId) ?? this.roomBricks.get(botId)?.ownerUuid) === uuid;
     }
 
     /** Runs offer_app for the person in this direct message. What the game shows for it waits with the reply. */
@@ -6405,7 +6443,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || ((isShowCardsTool(toolCall.name) || isShowRoomTool(toolCall.name)) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6853,17 +6891,7 @@ ${toolsOffClosing()}`;
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             botId,
                             playerId,
-                            validToolCalls.length === 1,
-                            adminApiService
-                        );
-                        break;
-
-                    case SHOW_ROOM_TOOL:
-                        result = await this.showRoom(
-                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            botId,
-                            playerId,
-                            adminApiService
+                            validToolCalls.length === 1
                         );
                         break;
 
@@ -7032,7 +7060,18 @@ ${toolsOffClosing()}`;
         // Each step this round ran (never a note itself), kept for a note later in this round or this reply
         const recorded = Promise.all(toolPromises.filter((_, index) => validToolCalls[index].name !== REPORT_TOOL))
             .then((results) => {
-                if (reportTurn && reportSources) noteWhatRan(reportTurn, results.map((ran) => (ranOn.has(ran.id) ? { ...ran, ranOn: ranOn.get(ran.id) } : ran)), reportSources);
+                if (!reportTurn || !reportSources) return;
+                // What each call was asked with tells a retry from another job (kept hashed, never sent); arguments nobody can read tell nothing
+                const askedWith = new Map(validToolCalls.map((call) => [call.id, call.arguments]));
+                const argsOf = (id: string): unknown => {
+                    const raw: unknown = askedWith.get(id);
+                    try {
+                        return typeof raw === 'string' ? this.safeParseToolArgs(raw) : raw;
+                    } catch {
+                        return undefined;
+                    }
+                };
+                noteWhatRan(reportTurn, results.map((ran) => ({ ...ran, args: argsOf(ran.id), ...(ranOn.has(ran.id) ? { ranOn: ranOn.get(ran.id) } : {}) })), reportSources);
             })
             .finally(othersRecorded);
 
@@ -7106,7 +7145,7 @@ ${toolsOffClosing()}`;
      * carries it as the line everyone reads, so the turn ends there with no second model call. The cards wait in the turn's memory until
      * the reply is sent. Never throws; a reply that cannot be cards is told to the model, which answers in words.
      */
-    private async showCards(args: Record<string, unknown>, botId: string | undefined, playerId: number | undefined, alone: boolean, adminApiService?: AdminApiService): Promise<Record<string, unknown>> {
+    private async showCards(args: Record<string, unknown>, botId: string | undefined, playerId: number | undefined, alone: boolean): Promise<Record<string, unknown>> {
         const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         if (!memory) return { success: false, error: 'Cards cannot be shown here. Answer in words.' };
         // What the model needs from another call of this round (an App's answer, a file) is lost when the turn ends with the cards
@@ -7120,45 +7159,10 @@ ${toolsOffClosing()}`;
                 success: false,
                 error: 'Cards were already shown in this reply. Write nothing more.',
             };
-        // What this turn's lookups showed, and what an earlier card of this chat was already allowed to look up (a compare of the same things)
-        const seen = new Set([...(memory.linksSeen ?? []), ...(memory.cardLinks ?? [])]);
-        // A steps card is read from the goal itself. Orbit keeps whose goals they are and refuses anyone else
-        let stepsOf: Parameters<typeof runShowCards>[2];
-        const admin = adminApiService ?? this.adminApiService;
-        if (goalIdsAsked(args).length > 0 && admin && botId && memory.userUuid) {
-            try {
-                const answer = await admin.listBrickItems(botId, memory.userUuid);
-                if ('items' in answer) stepsOf = (goal) => stepsCardOf(answer.items, goal);
-            } catch (error) {
-                console.warn('[ReplyCards] Goals could not be read for a steps card:', error instanceof Error ? error.name : 'error');
-            }
-        }
-        const outcome = await runShowCards(args, seen, stepsOf);
+        const outcome = await runShowCards(args, memory.linksSeen);
         console.log(reportLine(outcome.report));
-        if (outcome.cards) {
-            memory.pendingCards = outcome.cards;
-            rememberCardLinks((memory.cardLinks ??= new Set<string>()), outcome.cards.wanted.map((entry) => linkKey(entry.link)));
-        }
+        if (outcome.cards) memory.pendingCards = outcome.cards;
         return outcome.result;
-    }
-
-    /**
-     * The model shows a room as a card. Orbit is asked which rooms this person may enter, and only those reach the model. The chosen room
-     * waits in the turn's memory until the reply is sent; its picture is copied into Universe meanwhile. Never throws.
-     */
-    private async showRoom(args: Record<string, unknown>, botId: string | undefined, playerId: number | undefined, adminApiService?: AdminApiService): Promise<Record<string, unknown>> {
-        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
-        const admin = adminApiService ?? this.adminApiService;
-        if (!memory?.userUuid || !botId || !admin) return { success: false, error: 'A room cannot be shown here. Answer in words.' };
-        const query = typeof args.query === 'string' ? args.query.slice(0, 200) : '';
-        const places = await admin.findPlaces(botId, memory.userUuid, { query, signedIn: memory.isGuest === false });
-        if (!places) return { success: false, error: 'Rooms cannot be looked up right now. Say so, without naming a room you did not look up.' };
-        const chosen = chooseRoom(places, query);
-        if (chosen.show) {
-            memory.pendingRoom = { ...chosen.show, ...(args.later === true ? { later: true } : {}) };
-            if (chosen.show.pictureUrl) void roomPictures.warm(botId, chosen.show.pictureUrl);
-        }
-        return chosen.result;
     }
 
     /**
@@ -7680,8 +7684,7 @@ ${toolsOffClosing()}`;
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
                 isTaskTool(tr.name) ||
-                isShowCardsTool(tr.name) ||
-                isShowRoomTool(tr.name)
+                isShowCardsTool(tr.name)
             ) {
                 continue;
             }
@@ -7764,8 +7767,7 @@ ${toolsOffClosing()}`;
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
                 isTaskTool(tr.name) ||
-                isShowCardsTool(tr.name) ||
-                isShowRoomTool(tr.name)
+                isShowCardsTool(tr.name)
             ) {
                 continue;
             }
@@ -8722,6 +8724,70 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
             return { action: trimmed as InterruptionAction, message: '' };
         }
         return { action: 'queue', message: '' };
+    }
+
+    /**
+     * The answer to something said aloud on a linked device: talk only. No tool is offered to the model, so nothing can be run,
+     * changed, sent or bought by what was said, and nothing is read from or added to memory, history, files, Apps or a room.
+     * It is otherwise a reply like any other: the same provider and key, the same reply limit, one usage row, also when it
+     * was stopped on the way (the provider was asked, so it counts).
+     */
+    async talkOnly(input: {
+        botId: string;
+        providerId: string;
+        instructions: string;
+        words: string;
+        userId: string;
+        signal: AbortSignal;
+        /** Asked right before the model is: false once the turn may not be worked on any more. */
+        stillOn?: () => Promise<boolean>;
+    }): Promise<TalkAnswer> {
+        const { botId, providerId, userId, signal } = input;
+        const startedAt = Date.now();
+        const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
+        // Narrowed by the field: the compiler here does not narrow on `resting`
+        if ('line' in resolved) return { text: resolved.line };
+        const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source });
+        if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
+        if (signal.aborted || (input.stillOn && !(await input.stillOn()))) return { failed: true, unasked: true };
+
+        const { config } = resolved;
+        const ledger = new UsageLedger();
+        let text = '';
+        let counts: { tokensUsed: number; promptTokens: number; completionTokens: number } = { tokensUsed: 0, promptTokens: 0, completionTokens: 0 };
+        let failed = false;
+        let status: number | undefined;
+        try {
+            for await (const chunk of this.meteredStream(ledger, providerId, input.instructions, input.words, config, undefined, signal)) {
+                if (signal.aborted) break;
+                if (chunk.content) text = appendStreamedChunk(text, chunk.content);
+                const said = chunk.metadata;
+                counts = {
+                    tokensUsed: said?.tokensUsed || counts.tokensUsed,
+                    promptTokens: said?.promptTokens || counts.promptTokens,
+                    completionTokens: said?.completionTokens || counts.completionTokens,
+                };
+                if (said?.error) failed = true;
+                status = (said as { errorStatus?: number } | undefined)?.errorStatus ?? status;
+                if (chunk.done) break;
+            }
+        } catch {
+            failed = !signal.aborted;
+        }
+
+        // A call stopped before the provider said what it used is still a reply that was asked for: its cost is not known, not nothing
+        const cost: TurnCost | null =
+            ledger.summary() ??
+            (signal.aborted
+                ? { basis: 'unknown', micros: null, source: null, version: null, usage: { inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 } }
+                : null);
+        await this.trackUsage(botId, config.providerId, { ...counts, latency: Date.now() - startedAt, error: failed }, cost, { channel: 'dm', userId, isGuest: false });
+        if (resolved.source === 'own-key' && !signal.aborted) {
+            // 401 and 403 mean the provider turned the key down
+            const report = failed ? ({ ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } as const) : ({ ok: true } as const);
+            this.adminApiService.reportAiHealth(botId, { ...report, ...this.healthSentOn(config, !!resolved.forOthers) }).catch(() => {});
+        }
+        return failed || signal.aborted ? { failed: true } : { text: text.trim() };
     }
 
     /**

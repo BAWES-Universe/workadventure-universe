@@ -655,7 +655,7 @@ class BridgeConnection {
         }
         switch (msg.type) {
             case 'lane.open':
-                await session.openLane(msg.participantId, msg.epoch, msg.mode, msg.languages);
+                await session.openLane(msg.participantId, msg.epoch, msg.mode);
                 break;
             case 'lane.signal':
                 await session.signal(msg.participantId, msg.epoch, msg.signal);
@@ -671,9 +671,6 @@ class BridgeConnection {
                 break;
             case 'room.people':
                 session.setRoomPeople(msg.epoch, msg.people);
-                break;
-            case 'recognition.languages':
-                session.setLanguages(msg.participantId, msg.epoch, msg.languages);
                 break;
             case 'mode.set':
                 session.setMode(msg.mode, msg.participantId, msg.requestId);

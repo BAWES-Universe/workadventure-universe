@@ -33,16 +33,13 @@ function watchAccount(): void {
     });
 }
 
-/**
- * What Orbit says of the room at this path. Undefined when it doesn't answer; that is asked again next time.
- * `fresh` asks now, whatever was read before: for the moment of going there.
- */
-export function roomCardAnswer(path: string, { fresh = false } = {}): Promise<RoomCardAnswer | undefined> {
+/** What Orbit says of the room at this path. Undefined when it doesn't answer; that is asked again next time. */
+export function roomCardAnswer(path: string): Promise<RoomCardAnswer | undefined> {
     watchAccount();
     // Kept apart for a guest and a signed-in person: what they may see differs
     const key = `${botApiService.signedIn ? "in" : "guest"} ${botApiService.adminOrigin ?? ""}${path}`;
     const kept = answers.get(key);
-    if (!fresh && kept && Date.now() - kept.at < ANSWER_KEPT_MS) return kept.answer;
+    if (kept && Date.now() - kept.at < ANSWER_KEPT_MS) return kept.answer;
 
     const answer = botApiService.getRoomCard(path).then((value) => {
         const parsed = parseRoomCardAnswer(value);

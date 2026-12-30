@@ -158,6 +158,12 @@ function randomPageLoadId(): string {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/** Where a report stands, as Orbit says it to the person who sent it: one line each in the report's sheet. */
+const REPORT_STATUSES = ["new", "working", "fixed", "not_a_problem", "not_working", "no_longer", "built"] as const;
+type ReportStatus = (typeof REPORT_STATUSES)[number];
+const isReportStatus = (status: unknown): status is ReportStatus =>
+    (REPORT_STATUSES as readonly unknown[]).includes(status);
+
 export class BotApiService {
     private accessToken: string | null = null;
     /** The game's token this service signs in with; renewed in place when its OIDC access token runs out. */
@@ -816,23 +822,65 @@ export class BotApiService {
     /** What became of a note (taken back on another device, words already sent), with its key alone. Null when Orbit could not say. */
     async brickReportStatus(
         id: string,
-        key: string
-    ): Promise<{ state: "live" | "taken_back" | "not_found"; words: string } | null> {
-        const data = await this.brickReportCall<{ state?: unknown; words?: unknown }>("status", { id, key });
+        key: string,
+        language?: string
+    ): Promise<{
+        state: "live" | "taken_back" | "not_found";
+        words: string;
+        receipt?: {
+            symptom?: "stale_job" | "start_failed" | "start_unknown" | "start_expired";
+            reference: string;
+            status: ReportStatus;
+            frequency: "recorded" | "recurring";
+        };
+    } | null> {
+        const data = await this.brickReportCall<{
+            state?: unknown;
+            words?: unknown;
+            receipt?: { symptom?: unknown; reference?: unknown; status?: unknown; frequency?: unknown };
+        }>("status", { id, key }, language);
         if (data?.state !== "live" && data?.state !== "taken_back" && data?.state !== "not_found") return null;
-        return { state: data.state, words: typeof data.words === "string" ? data.words : "" };
+        const basic = { state: data.state, words: typeof data.words === "string" ? data.words : "" } as const;
+        const { reference, status, frequency, symptom } = data.receipt ?? {};
+        if (
+            data.state === "live" &&
+            typeof reference === "string" &&
+            /^RC-[A-F0-9]{8}$/.test(reference) &&
+            isReportStatus(status) &&
+            (frequency === "recorded" || frequency === "recurring")
+        ) {
+            const reason =
+                symptom === "stale_job" ||
+                symptom === "start_failed" ||
+                symptom === "start_unknown" ||
+                symptom === "start_expired"
+                    ? symptom
+                    : undefined;
+            return { ...basic, receipt: { reference, status, frequency, symptom: reason } };
+        }
+        return basic;
     }
 
     /** One call to Orbit's note routes, with the key alone (no sign-in, no cookies). Null when Orbit can't be asked or did not answer. */
-    private async brickReportCall<T>(route: "words" | "status", body: Record<string, string>): Promise<T | null> {
+    private async brickReportCall<T>(
+        route: "words" | "status",
+        body: Record<string, string>,
+        language?: string
+    ): Promise<T | null> {
         const adminUrl = this.adminUrl;
         if (!adminUrl) return null;
         try {
             // The answer's body is read within the deadline too: headers that come with a body that never ends still fail in time
             return await this.withDeadline("Orbit did not answer in time", BRICK_WRITE_TIMEOUT_MS, async (signal) => {
-                const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}`, {
+                // `states=2`: this game has a line for every state below. An older Orbit ignores it
+                const query = route === "status" ? "?states=2" : "";
+                const response = await fetch(`${adminUrl}/api/me/brick-reports/${route}${query}`, {
                     method: "POST",
-                    headers: { "Content-Type": "application/json" },
+                    // The language the game is shown in, so a later word about this report comes in it
+                    headers: {
+                        "Content-Type": "application/json",
+                        ...(language ? { "Accept-Language": language } : {}),
+                    },
                     credentials: "omit",
                     body: JSON.stringify(body),
                     signal,
@@ -1598,6 +1646,11 @@ export class BotApiService {
     /** Stop on a job. Answers with `{ status }`, how the job stands now. */
     async stopBrickWork(workId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/work-cards/${encodeURIComponent(workId)}/stop`, { method: "POST" });
+    }
+
+    /** "Ask for more" on a job that stopped for want of replies. Nothing is charged or given by asking. */
+    async askMoreForBrickWork(workId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/work-cards/${encodeURIComponent(workId)}/more`, { method: "POST" });
     }
 
     /**

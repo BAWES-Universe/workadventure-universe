@@ -28,8 +28,7 @@ import type { ParsedFile } from '../services/FileParser';
 import { cutWithNote } from './BrickAppAnswer';
 import { withoutNoteIds, type ChatUpload } from '../services/ChatFiles';
 import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
-import type { BotConfiguration, PlaceView } from './AdminApiService';
-import { roomPictures } from '../services/RoomPictures';
+import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
@@ -248,10 +247,6 @@ export interface DmRoomLink {
     room: string;
     world: string;
     universe: string;
-    /** The room's picture, already copied to our chat server (`mxc://`). Without one the card shows a plain tile. */
-    picture?: string;
-    /** They will go there later: the card does not count who is there now. */
-    later?: boolean;
 }
 
 /** How a resting bot words "not now", so it still sounds like itself. */
@@ -809,7 +804,6 @@ export class DmReplyService extends BaseBehavior {
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply
             delete turnMemory.pendingCards;
-            delete turnMemory.pendingRoom;
             // What the web lookups of an earlier turn showed is not this turn's
             delete turnMemory.linksSeen;
             delete turnMemory.newJobAskedLine;
@@ -1073,8 +1067,6 @@ export class DmReplyService extends BaseBehavior {
         // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
-        const pendingRoom = playerMemory?.pendingRoom;
-        if (playerMemory) delete playerMemory.pendingRoom;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
@@ -1113,12 +1105,10 @@ export class DmReplyService extends BaseBehavior {
         const releaseOffer = this.offerRelease(bricks, botId, person.uuid);
         const releaseApp = this.appRelease(bricks, botId, person.uuid);
         const reportsDelivered = this.reportReceipts(bricks, botId);
-        // A room the Brick chose to show wins; else its own. Someone already standing in the bot's room gets no card asking them to come visit it
-        const ownRoomLink =
-            pendingRoom || this.isInBotRoom(botId, person.uuid)
-                ? undefined
-                : await this.roomLinkFor(config.roomUrl, replyText, askedForRoom, `${botId}:${person.matrixUserId}`);
-        const roomLink = pendingRoom && replyText.trim() ? this.placeLink(pendingRoom) : ownRoomLink && (await this.withRoomPicture(ownRoomLink, botId, person));
+        // Someone already standing in the bot's room gets no card asking them to come visit it
+        const roomLink = this.isInBotRoom(botId, person.uuid)
+            ? undefined
+            : await this.roomLinkFor(config.roomUrl, replyText, askedForRoom, `${botId}:${person.matrixUserId}`);
         // Each file the tools made goes on this person's list once it reached them, with the tool that made it
         const mediaSent = (item: PendingMedia) => {
             const admin = this.adminApiService;
@@ -1284,25 +1274,6 @@ export class DmReplyService extends BaseBehavior {
         this.roomCards.delete(chat);
         this.roomCards.set(chat, Date.now());
         if (this.roomCards.size > MAX_TRACKED_PEOPLE) this.roomCards.delete(this.roomCards.keys().next().value!);
-        return link;
-    }
-
-    /** The card of a room the Brick chose to show (Orbit answered it for this person, so they may enter it). */
-    private placeLink(place: PlaceView & { later?: boolean }): DmRoomLink {
-        const picture = place.pictureUrl ? roomPictures.ready(place.pictureUrl) : undefined;
-        return { url: place.roomUrl, room: place.room, world: place.world, universe: place.universe, ...(picture ? { picture } : {}), ...(place.later ? { later: true } : {}) };
-    }
-
-    /**
-     * The bot's own room card with its picture, only for a person who may enter the room (Orbit says). The words never wait for a copy:
-     * one not made yet is made now for the next card.
-     */
-    private async withRoomPicture(link: DmRoomLink, botId: string, person: { uuid: string; isGuest: boolean }): Promise<DmRoomLink> {
-        const [place] = (await this.adminApiService?.findPlaces?.(botId, person.uuid, { roomUrl: link.url, signedIn: !person.isGuest })) ?? [];
-        if (!place?.pictureUrl) return link;
-        const picture = roomPictures.ready(place.pictureUrl);
-        if (picture) return { ...link, picture };
-        void roomPictures.warm(botId, place.pictureUrl);
         return link;
     }
 

@@ -24,7 +24,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { AdminApiService, BrickReportSend, OfferableApp } from '../server/AdminApiService';
 import type { BrickNote, ReportSentNote } from './BrickTools';
-import { isInstantTool } from './InstantTools';
+import { isInstantTool, stableJson } from './InstantTools';
+import { REPORT_TOOLS, reasonsFor, reportTool } from './ReportCodes';
 import { hideSecrets } from '../server/hideSecretsInChat';
 
 export const REPORT_TOOL = 'send_to_universe_team';
@@ -33,11 +34,11 @@ export function isReportTool(name: string): boolean {
     return name === REPORT_TOOL;
 }
 
-const KINDS = ['problem', 'cant_do', 'friction', 'idea'] as const;
+export const KINDS = Object.freeze(['problem', 'cant_do', 'friction', 'idea'] as const);
 type Kind = (typeof KINDS)[number];
-const AREAS = ['apps', 'computer', 'pages', 'chat', 'voice', 'map', 'memory', 'files', 'credit', 'tasks', 'other'] as const;
+export const AREAS = Object.freeze(['apps', 'computer', 'pages', 'chat', 'voice', 'map', 'memory', 'files', 'credit', 'tasks', 'other'] as const);
 const EFFECTS = ['stopped', 'slowed', 'idea'] as const;
-export const REPORT_FAILURES = ['failed', 'signed_out', 'timed_out', 'not_allowed', 'no_result', 'missing_ability', 'corrected', 'idea', 'repeated'] as const;
+export const REPORT_FAILURES = Object.freeze(['failed', 'signed_out', 'timed_out', 'not_allowed', 'no_result', 'missing_ability', 'corrected', 'idea', 'repeated'] as const);
 export type ReportFailure = (typeof REPORT_FAILURES)[number];
 /** The one closed reason a note can carry besides its kind and area (mock "tell once", frame 6): a check told the person what it had already told them. */
 const REASONS = ['repeated_alert'] as const;
@@ -57,6 +58,7 @@ export function reportToolDefinition(): ToolDefinition {
         function: {
             name: REPORT_TOOL,
             description:
+                'For a status question only, use lookup with a tool and symptom code to read a shared case without sending anything. ' +
                 'Send a note to the Universe team, the people who build Universe and you, so they can fix it for every Brick. Use it on your own, without asking, when: ' +
                 '(1) you cannot do something someone asked because you lack the ability; (2) a tool or App failed, signed out or gave nothing back; ' +
                 '(3) someone corrected you or was unhappy with your answer; (4) you have a clear idea that would make you more useful. ' +
@@ -75,6 +77,14 @@ export function reportToolDefinition(): ToolDefinition {
                     },
                     area: { type: 'string', enum: [...AREAS], description: 'Where it happened.' },
                     effect: { type: 'string', enum: [...EFFECTS], description: 'stopped: it stopped the work. slowed: it slowed it. idea: just an idea.' },
+                    lookup: {
+                        type: 'object',
+                        description: 'Read a case by symptom, without filing a report. Match its effect. Never supply free text.',
+                        properties: {
+                            tool: { type: 'string', enum: REPORT_TOOLS },
+                            code: { type: 'string', description: 'For example stale_job, start_failed or app_signed_out. Use the known code or a recent failed step.' },
+                        },
+                    },
                     reason: {
                         type: 'string',
                         enum: [...REASONS],
@@ -110,6 +120,88 @@ export interface ReportStep {
     /** For an App's batch whose parts ran on more than one App: those Apps' connections, only to keep two such notes apart (never sent). */
     apps?: string;
     failure: ReportFailure | null;
+    code?: string;
+    /** For a write the reply's length limit cut off: how that reply was used. */
+    reply?: ReplyUse;
+    /** For a step that did not work: times, the service's status and the steps before it. */
+    run?: StepRun;
+    /** On the owner's own key: the kind of model, never its name. */
+    ai?: AiKind;
+    /** Which piece of work the call was, only to tell a retry from another job. */
+    work?: Work;
+    /** Nobody knows whether this call did its work. */
+    unknown?: boolean;
+}
+
+/** A call's identity, as hashes of what it was asked with. Kept in this server's memory and never sent. */
+export interface Work {
+    /** The whole call. */
+    call: string;
+    /** What a write writes: a new page by its title, a changed one by its id, a file by its name. */
+    thing?: string;
+}
+
+/** The argument that names what each of these writes. */
+const WRITTEN_THING: Record<string, string> = { make_artifact: 'title', change_artifact: 'id', make_file: 'name' };
+
+const hashOf = (value: string) => createHash('sha256').update(value).digest('base64');
+
+function workOf(name: string, args: unknown): Work | undefined {
+    if (!args || typeof args !== 'object') return undefined;
+    const value = WRITTEN_THING[name] ? (args as Record<string, unknown>)[WRITTEN_THING[name]] : undefined;
+    const thing = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().toLowerCase() : '';
+    return { call: hashOf(stableJson(args)), ...(thing ? { thing: hashOf(thing) } : {}) };
+}
+
+/**
+ * Whether two steps were the same piece of work: the same tool asked the very same thing, or, within one request (a reply and that reply
+ * written again), writing the same thing. A tool's name alone never says so: page A not saving and page B saving are two jobs.
+ */
+function sameWork(one: ReportStep, other: ReportStep, oneRequest: boolean): boolean {
+    if (one.name !== other.name || !one.work || !other.work) return false;
+    return one.work.call === other.work.call || (oneRequest && !!one.work.thing && one.work.thing === other.work.thing);
+}
+
+/**
+ * Whether a step that did not work was done after all, later among these. Never one whose outcome nobody knows: no call carries a receipt
+ * for another's, so a later success, even of the same title or the very same ask, is its own work and says nothing about that one.
+ */
+const workedAfter = (steps: ReportStep[], step: ReportStep, oneRequest = true): boolean =>
+    !step.unknown && steps.slice(steps.indexOf(step) + 1).some((other) => other.failure === null && sameWork(step, other, oneRequest));
+
+/** A call's own answer that says nobody can tell whether it did its work. */
+function outcomeUnknown(result: unknown): boolean {
+    if (!result || typeof result !== 'object') return false;
+    const r = result as Record<string, unknown>;
+    return r.unconfirmed === true || r.unknown === true || r.uncertain === true || r.outcome === 'uncertain';
+}
+
+/** Numbers and the Brick's own tool names only (`app` for any App). */
+export interface StepRun {
+    /** From the start of the reply until the step stopped. */
+    ms?: number;
+    /** From the start of the reply to the model's first word or call. */
+    firstMs?: number;
+    /** The HTTP status the failed call answered with. */
+    http?: number;
+    before?: string[];
+    /** A save got no answer: it may or may not have been kept. */
+    unconfirmed?: boolean;
+}
+
+/** The kind of service the owner's model is on. `custom`: at an address the owner typed. */
+export interface AiKind {
+    type: 'openai' | 'anthropic' | 'lmstudio';
+    custom: boolean;
+}
+
+/** Counts only: tokens the cut reply used, the longest it was allowed, and how many went on thinking when the provider says. */
+export interface ReplyUse {
+    used: number;
+    limit?: number;
+    thinking?: number;
+    /** Who set that longest reply. */
+    by?: 'universe' | 'key' | 'brick';
 }
 
 /** This reply's own record for its notes, shared by its rounds. */
@@ -118,10 +210,124 @@ export interface ReportTurn {
     steps: ReportStep[];
     /** What makes this reply's notes its own: the chat's message it answers, or a random id when there is none. */
     replyRef: string;
+    /** This person's chat with this Brick, so a note in a later reply can still name what failed. */
+    chat?: string;
+    /** This reply is one written again (the automatic second try, or asked for again). */
+    again?: boolean;
+    /** The model id the reply is running on. */
+    model?: string;
+    /** How this round's reply was used, when it was cut off at its length limit. */
+    cutReply?: ReplyUse;
+    /** When this reply began, and how long until the model's first word or call. */
+    startedAt?: number;
+    firstMs?: number;
+    /** On the owner's own key: the kind of model this reply ran on. */
+    ai?: AiKind;
 }
 
-export function newReportTurn(eventId?: string): ReportTurn {
-    return { steps: [], replyRef: eventId ? `event:${eventId}` : `reply:${randomUUID()}` };
+/** The counts of a cut-off reply, only those that are whole numbers above nothing; nothing at all without the tokens used. */
+export function replyUse(used: unknown, limit: unknown, thinking: unknown, by?: ReplyUse['by']): ReplyUse | undefined {
+    const count = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000 ? value : undefined);
+    const tokens = count(used);
+    if (!tokens) return undefined;
+    const most = count(limit);
+    const thought = count(thinking);
+    return { used: tokens, ...(most ? { limit: most } : {}), ...(thought && thought <= tokens ? { thinking: thought } : {}), ...(most && by ? { by } : {}) };
+}
+
+/** A time Orbit takes: whole milliseconds, up to an hour. */
+const spent = (ms: number) => Math.max(0, Math.min(Math.round(ms), 3_600_000));
+
+/** What Orbit is told about a step that did not work: only what this reply measured or the call itself answered. */
+function runOf(turn: ReportTurn, result: unknown, status: unknown): StepRun {
+    const before = turn.steps.slice(-8).map((step) => reportTool(step.operation));
+    const unconfirmed = !!result && typeof result === 'object' && (result as Record<string, unknown>).unconfirmed === true;
+    return {
+        ...(turn.startedAt !== undefined ? { ms: spent(Date.now() - turn.startedAt) } : {}),
+        ...(turn.firstMs !== undefined ? { firstMs: spent(turn.firstMs) } : {}),
+        ...(typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? { http: status } : {}),
+        ...(before.length ? { before } : {}),
+        ...(unconfirmed ? { unconfirmed } : {}),
+    };
+}
+
+export function newReportTurn(eventId?: string, chat?: string, again?: boolean): ReportTurn {
+    return { steps: [], replyRef: eventId ? `event:${eventId}` : `reply:${randomUUID()}`, ...(chat ? { chat } : {}), ...(again ? { again } : {}) };
+}
+
+/**
+ * The steps that failed last in a chat: a note sent in a later reply, or after the automatic second try, has no failed step of its own.
+ * Only what a note may carry anyway is kept, in this server's memory, for EARLIER_MS; the same work done in a new reply ends it.
+ */
+export const EARLIER_MS = 30 * 60 * 1000;
+export const EARLIER_CHATS = 5_000;
+const EARLIER_STEPS = 4;
+type Earlier = { step: ReportStep; retried: boolean; at: number; replyRef: string };
+const earlier = new Map<string, Earlier[]>();
+
+/** Whether this reply answers the same request as the one that kept the failure. */
+const sameRequest = (turn: ReportTurn, kept: Earlier) => !!turn.again || kept.replyRef === turn.replyRef;
+
+function keepFailure(turn: ReportTurn, step: ReportStep): void {
+    if (!turn.chat) return;
+    const kept = earlier.get(turn.chat) ?? [];
+    // Nothing back can be a right answer (an empty list): it is not remembered as a failure
+    if (step.failure && step.failure !== 'no_result') {
+        const retried = turn.steps.slice(0, -1).some((other) => other.failure !== null && sameWork(other, step, true));
+        // Trying the same work again replaces what is remembered of it, but never an outcome that is still unknown
+        const others = kept.filter((one) => (one.step.unknown && !step.unknown) || !sameWork(one.step, step, sameRequest(turn, one)));
+        earlier.delete(turn.chat);
+        earlier.set(turn.chat, [...others, { step, retried, at: Date.now(), replyRef: turn.replyRef }].slice(-EARLIER_STEPS));
+        if (earlier.size > EARLIER_CHATS) earlier.delete(earlier.keys().next().value as string);
+    } else if (!step.failure && !turn.again) {
+        const left = kept.filter((one) => one.step.unknown || !sameWork(one.step, step, sameRequest(turn, one)));
+        if (left.length) earlier.set(turn.chat, left);
+        else earlier.delete(turn.chat);
+    }
+}
+
+/** Which part of Universe a tool belongs to, where that is plain. */
+const AREA_OF_TOOL: Record<string, readonly string[]> = {
+    app: ['apps'],
+    offer_app: ['apps'],
+    use_computer: ['computer'],
+    computer_jobs: ['computer'],
+    pause_computer_job: ['computer'],
+    resume_computer_job: ['computer'],
+    computer_job_first: ['computer'],
+    cancel_computer_job: ['computer'],
+    stop_computer: ['computer'],
+    tell_computer_job: ['computer'],
+    make_artifact: ['pages'],
+    change_artifact: ['pages'],
+    read_artifact: ['pages'],
+    list_artifacts: ['pages'],
+    make_file: ['files', 'pages'],
+    find_files: ['files'],
+    open_file: ['files'],
+    send_again: ['files'],
+    set_reminder: ['tasks'],
+    my_tasks: ['tasks'],
+    change_task: ['tasks'],
+    set_briefing: ['tasks'],
+    set_watch: ['tasks'],
+    set_goal: ['tasks'],
+    what_i_remember: ['memory'],
+    forget_memory: ['memory'],
+};
+
+/** The chat's last failed step about that part of Universe, if it is recent (never pinned on an unrelated note). */
+function earlierFailure(chat: string | undefined, area: string): Earlier | undefined {
+    if (!chat) return undefined;
+    const recent = (earlier.get(chat) ?? []).filter((one) => Date.now() - one.at <= EARLIER_MS);
+    if (!recent.length) {
+        earlier.delete(chat);
+        return undefined;
+    }
+    return recent.reverse().find((one) => {
+        const areas = AREA_OF_TOOL[reportTool(one.step.operation)];
+        return !areas || areas.includes(area) || area === 'other';
+    });
 }
 
 /** Where a tool came from: an App (with its connection), or one the Brick was offered of its own. */
@@ -165,13 +371,16 @@ export function failureOf(result: unknown): ReportFailure | null {
     return 'failed';
 }
 
+/** The tools whose call a cut-off reply can leave half written. */
+const CAN_BE_CUT_OFF: ReadonlySet<string> = new Set(['make_artifact', 'change_artifact', 'make_file']);
+
 /** Keeps what one round's tools were and how they ended (never what they gave back), for notes later in this reply. */
 export function noteWhatRan(
     turn: ReportTurn,
-    results: Array<{ name: string; result: unknown; ranOn?: string | null | string[] }>,
+    results: Array<{ name: string; result: unknown; ranOn?: string | null | string[]; args?: unknown }>,
     sources: StepSources
 ): void {
-    for (const { name, result, ranOn } of results) {
+    for (const { name, result, ranOn, args } of results) {
         if (!name || isReportTool(name)) continue;
         const listed = sources.apps.get(name);
         // The App that ran the call when the bot server knows it (several Apps can share a tool name; a list: parts ran on more than one, so
@@ -189,7 +398,34 @@ export function noteWhatRan(
         // A tool the reply was not offered (a name the model made up) is not a step a note can be about
         else continue;
         const apps = operation === 'app' && several ? several.join(',') : undefined;
-        turn.steps.push({ name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), failure: failureOf(result) });
+        // Interpret only the booleans actually returned by ComputerTools. An App can never impersonate a computer result.
+        const computer = operation === 'use_computer' && result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
+        const appResult = operation === 'app' && result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
+        const status = appResult?.status ?? appResult?.statusCode;
+        // The bot server marks a write it refused because the reply was cut off before the call was whole
+        const cutOff = CAN_BE_CUT_OFF.has(operation) && !!result && typeof result === 'object' && (result as Record<string, unknown>).cutOff === true;
+        // A page write that may or may not have saved says so (ArtifactTools)
+        const unconfirmed = (operation === 'make_artifact' || operation === 'change_artifact') && !!result && typeof result === 'object' && (result as Record<string, unknown>).unconfirmed === true;
+        const code = cutOff ? `${operation}_cut_off`
+            : unconfirmed ? `${operation}_unconfirmed`
+            : status === 400 ? 'app_http_400'
+            : status === 429 ? 'app_rate_limited'
+            : computer?.started !== false ? undefined
+            : computer.earlier === true && (computer.done === true || computer.ended === true) ? 'stale_job'
+            : computer.unknown === true || computer.unconfirmed === true ? 'start_unknown'
+            : computer.reason === 'expired' ? 'start_expired' : undefined;
+        const step: ReportStep = { name, operation, ...(appConnectionId ? { appConnectionId } : {}), ...(apps ? { apps } : {}), ...(code ? { code, failure: unconfirmed && failureOf(result) === 'timed_out' ? ('timed_out' as const) : ('failed' as const) } : { failure: failureOf(result) }), ...(cutOff && turn.cutReply ? { reply: turn.cutReply } : {}) };
+        const work = workOf(name, args);
+        if (work) step.work = work;
+        if (step.failure && outcomeUnknown(result)) step.unknown = true;
+        if (step.failure) {
+            const answered = result && typeof result === 'object' ? (result as Record<string, unknown>) : undefined;
+            const run = runOf(turn, result, answered?.status ?? answered?.statusCode);
+            if (Object.keys(run).length) step.run = run;
+            if (turn.ai) step.ai = turn.ai;
+        }
+        turn.steps.push(step);
+        keepFailure(turn, step);
     }
 }
 
@@ -198,14 +434,18 @@ const FAILURE_OF_KIND: Record<Kind, ReportFailure> = { problem: 'failed', cant_d
 /** The step a note is about: the one it names, or for a problem the last step that failed; none for anything else. */
 function stepOf(turn: ReportTurn | undefined, kind: Kind, named: unknown): ReportStep | undefined {
     const steps = turn?.steps ?? [];
+    const last = (of: ReportStep[], is: (step: ReportStep) => boolean) => [...of].reverse().find(is);
+    // For a problem: a failure still open comes before one done after all, so another job's success never stands in for it
+    const failedOf = (of: ReportStep[]) =>
+        last(of, (step) => !!step.failure && step.failure !== 'no_result' && !workedAfter(steps, step)) ??
+        // A step that failed comes before one that only gave nothing back (an empty list can be a right answer)
+        last(of, (step) => !!step.failure && step.failure !== 'no_result') ??
+        last(of, (step) => !!step.failure);
     if (typeof named === 'string' && named) {
-        for (let i = steps.length - 1; i >= 0; i--) if (steps[i].name === named) return steps[i];
+        const called = steps.filter((step) => step.name === named);
+        if (called.length) return (kind === 'problem' ? failedOf(called) : undefined) ?? called[called.length - 1];
     }
-    if (kind !== 'problem') return undefined;
-    // A step that failed comes before one that only gave nothing back (an empty list can be a right answer)
-    for (let i = steps.length - 1; i >= 0; i--) if (steps[i].failure && steps[i].failure !== 'no_result') return steps[i];
-    for (let i = steps.length - 1; i >= 0; i--) if (steps[i].failure) return steps[i];
-    return undefined;
+    return kind === 'problem' ? failedOf(steps) : undefined;
 }
 
 /** What a note says about an App the Brick could not use, from Orbit's list for this Brick: never from the model's words. */
@@ -243,7 +483,7 @@ export function aboutAnApp(key: unknown, apps: readonly OfferableApp[]): AppAbou
 }
 
 export interface ReportToolContext {
-    admin: Pick<AdminApiService, 'sendBrickReport'> & Partial<Pick<AdminApiService, 'appsOfferableFor'>>;
+    admin: Pick<AdminApiService, 'sendBrickReport'> & Partial<Pick<AdminApiService, 'appsOfferableFor' | 'lookupReportCase'>>;
     botId: string;
     /** The person's game uuid, to ask Orbit which Apps this Brick may use (only to name the App a note is about). */
     userId?: string;
@@ -280,6 +520,25 @@ function perReply<T>(lists: WeakMap<BrickNote[], Map<string, T>>, notes: BrickNo
 const NOT_CONFIRMED =
     'Could not confirm the note reached the Universe team. Do not send it again in this reply and never say it was sent; if the person asked you to report it, say in one short sentence that you could not confirm it went.';
 
+/** What goes with the note about its step: what the bot server knows, and whether the same work has been done since. */
+function noteContext(context: ReportToolContext, step: ReportStep | undefined, oneRequest: boolean): { context?: BrickReportSend['context'] } {
+    if (!context.context && !step?.reply && !step?.run) return {};
+    // A step kept from an earlier reply is not in this one: every step here came after it
+    const workedLater = !!step && workedAfter(context.turn?.steps ?? [], step, oneRequest);
+    const run = { ...step?.run, ...(workedLater ? { workedLater } : {}) };
+    return {
+        context: {
+            ...context.context,
+            ...(step?.reply ? { reply: step.reply } : {}),
+            ...(step?.ai ? { ai: step.ai } : {}),
+            ...(Object.keys(run).length ? { run } : {}),
+        },
+    };
+}
+
+/** The number on the receipt (the game and Orbit make it from the same id), so a report can be followed through both logs. */
+const referenceOf = (id: string) => `RC-${createHash('sha256').update(id).digest('hex').slice(0, 8).toUpperCase()}`;
+
 /** Runs send_to_universe_team. Never throws: the Brick is told in plain words what happened. */
 export async function runReportTool(args: Record<string, unknown>, context: ReportToolContext): Promise<Record<string, unknown>> {
     const repeated = oneOf(args.reason, REASONS) === 'repeated_alert';
@@ -291,19 +550,41 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     // the note names that this reply ran is what it is about instead; an App named beside a step that merely failed last is the App's note.
     const namesAStep = typeof args.step === 'string' && !!args.step && (context.turn?.steps ?? []).some((one) => one.name === args.step);
     const about = !repeated && !namesAStep && (kind === 'problem' || kind === 'cant_do') ? await appAboutNote(args.app, context) : undefined;
-    const step = repeated || about ? undefined : stepOf(context.turn, kind, args.step);
+    const ran = repeated || about ? undefined : stepOf(context.turn, kind, args.step);
+    // A problem with no failed step in this reply: the one that failed in this chat just before, if the note is about that part
+    const before = !ran && !about && !repeated && kind === 'problem' && !namesAStep ? earlierFailure(context.turn?.chat, oneOf(args.area, AREAS) ?? 'other') : undefined;
+    const step = ran ?? before?.step;
     const area = repeated ? 'tasks' : about ? 'apps' : oneOf(args.area, AREAS) ?? 'other';
     const operation = step?.operation ?? about?.operation ?? 'none';
     const failure = repeated ? 'repeated' : step?.failure ?? about?.failure ?? FAILURE_OF_KIND[kind];
-    // Tried again: the same tool failed earlier in this reply (the same tool run twice on different things is not trying again)
+    const code = step?.code ?? reasonsFor(operation, failure)[0];
+    if ('lookup' in args) {
+        // What is known across everyone's reports is read only in the Brick owner's own chat: `userId` is set only there (an owner, not a guest, not someone else in a room Brick)
+        if (!context.userId) return { sent: false, found: false };
+        const lookup = args.lookup as { tool?: unknown; code?: unknown } | null;
+        const tool = oneOf(lookup?.tool ?? reportTool(operation), REPORT_TOOLS);
+        const symptom = lookup?.code ?? code;
+        if (!tool || typeof symptom !== 'string' || !REPORT_FAILURES.some((f) => reasonsFor(tool, f).includes(symptom))) return { sent: false, found: false };
+        try {
+            const known = await context.admin.lookupReportCase?.(tool, symptom, effect);
+            const status = oneOf(known?.status, ['new', 'working', 'fixed', 'not_a_problem'] as const);
+            const frequency = oneOf(known?.frequency, ['recurring', 'recorded'] as const);
+            return status && frequency ? { sent: false, found: true, tool, code: symptom, effect, status, frequency, cameBack: known?.cameBack === true } : { sent: false, found: false };
+        } catch {
+            return { sent: false, unavailable: true };
+        }
+    }
+    // Tried again: the same work failed earlier in this reply (the same tool run twice on different things is not trying again)
     const steps = context.turn?.steps ?? [];
-    const retried = !!step && steps.slice(0, steps.indexOf(step)).some((other) => other.name === step.name && other.failure !== null);
+    const retried = before
+        ? before.retried || !!context.turn?.again
+        : !!step && steps.slice(0, steps.indexOf(step)).some((other) => other.failure !== null && sameWork(other, step, true));
     const draftWords = typeof args.words === 'string' && args.words.trim() ? hideSecrets(args.words).trim().slice(0, WORDS_MAX) : undefined;
     const replyRef = context.turn?.replyRef ?? `reply:${randomUUID()}`;
     // Every App is "app" to Orbit, so which App it was (its connection; the Apps a batch's parts ran on; its tool for one with none) keeps
     // two Apps' notes apart
     const which = about ? about.which : operation === 'app' ? (step?.appConnectionId ?? (step?.apps ? `apps:${step.apps}` : undefined) ?? step?.name ?? '') : '';
-    const ref = createHash('sha256').update([replyRef, context.botId, kind, area, operation, failure, which].join('|')).digest('hex');
+    const ref = createHash('sha256').update([replyRef, context.botId, kind, area, operation, failure, which, code].join('|')).digest('hex');
 
     const report: BrickReportSend = {
         botId: context.botId,
@@ -314,10 +595,11 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
         operation,
         ...((step?.appConnectionId ?? about?.appConnectionId) ? { appConnectionId: step?.appConnectionId ?? about?.appConnectionId } : {}),
         failure,
+        code,
         retried,
         effect,
         ...(draftWords ? { draftWords } : {}),
-        ...(context.context ? { context: context.context } : {}),
+        ...noteContext(context, step, !before || (!!context.turn && sameRequest(context.turn, before))),
     };
 
     // The notes this reply already sent, and the ones being sent right now (tool calls of one round run side by side)
@@ -371,8 +653,8 @@ function appAboutNote(key: unknown, context: ReportToolContext): Promise<AppAbou
 async function readAppAbout(key: string, appsOfferableFor: NonNullable<ReportToolContext['admin']['appsOfferableFor']>, botId: string, userId: string): Promise<AppAboutNote | undefined> {
     try {
         return aboutAnApp(key, await appsOfferableFor(botId, userId));
-    } catch (error) {
-        console.warn('[ReportTools] Could not read the Apps to name one in a note:', error instanceof Error ? error.message : error);
+    } catch {
+        console.warn('[ReportTools] report_apps_unavailable');
         return undefined;
     }
 }
@@ -384,8 +666,8 @@ async function sendNew(report: BrickReportSend, context: ReportToolContext): Pro
     for (let attempt = 0; attempt < 2 && !outcome; attempt++) {
         try {
             outcome = await context.admin.sendBrickReport(report);
-        } catch (error) {
-            console.warn('[ReportTools] Could not send a note to the Universe team:', error instanceof Error ? error.message : error);
+        } catch {
+            console.warn('[ReportTools] report_send_unavailable');
         }
     }
     if (!outcome) {
@@ -398,6 +680,7 @@ async function sendNew(report: BrickReportSend, context: ReportToolContext): Pro
         if (outcome.reason === 'refused') return { sent: false, note: 'The note could not be sent. Do not send it again in this reply and do not say it was sent; carry on helping.' };
         return { sent: false, note: 'This chat cannot send notes to the Universe team. Do not say it was sent; carry on helping.' };
     }
+    console.info(`[ReportTools] sent ${referenceOf(outcome.id)}`);
     if (outcome.takenBack) return { sent: false, note: 'Someone in this chat took this note back. Do not send it again and do not say it was sent.' };
     const kept: ReportSentNote = {
         kind: 'report',
@@ -434,8 +717,8 @@ async function addDraftWords(note: ReportSentNote, report: BrickReportSend, cont
     for (let attempt = 0; attempt < 2 && !outcome; attempt++) {
         try {
             outcome = await context.admin.sendBrickReport(report);
-        } catch (error) {
-            console.warn('[ReportTools] Could not add words to a note:', error instanceof Error ? error.message : error);
+        } catch {
+            console.warn('[ReportTools] report_draft_unavailable');
         }
     }
     if (outcome?.sent === true && !outcome.takenBack && outcome.id === note.id && outcome.wordsPreview) {
