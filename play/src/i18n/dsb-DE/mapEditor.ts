@@ -2,6 +2,30 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
+    edit: {
+        bots: {
+            page: {
+                say: {
+                    howMuch: "Kak wjele dej {name} powědaś?",
+                    orInChat: "Móžoš to {name} teke kuždy cas w chaśe groniś.",
+                    answerMatch: "Se mě pśiměriś",
+                    answerMatchTag: "Nowe Bricks how startuju",
+                    answerMatchHint: "Zachopina krotko a pótom nawuknjo, kak wjele rad cytaš.",
+                    answerShort: "Krotko",
+                    answerShortHint: "Jadna do tśich sadow. Wěcej, gaž se pšašaš.",
+                    answerFull: "Wšykno rozkłasć",
+                    answerFullHint: "Ceło wótegrono, z pśicynami a kšacami.",
+                    exampleWith: "Pśikład z „{choice}“",
+                    exampleQuestion: "Jo muzej pónjeźele wócynjony?",
+                    exampleMatch:
+                        "Ně, pónjeźele jo zacynjony. Wócynja se wałtoru w 10 góź. Mam woglěd za ten cas planowaś?",
+                    exampleShort: "Ně, pónjeźele jo zacynjony. Wócynja se wałtoru w 10.",
+                    exampleFull:
+                        "Ně, pónjeźele jo zacynjony, dokulaž se rumy rěše. Wócynja se wałtoru w 10 góź. a zacynja se w 18 góź. Aby tam šeł: wubjeŕ se źeń wót wałtory do njeźele, pśiź až do 16 góź., aby wšykno wiźeł, a pśekontrolěruj do wótjězda wócynjeńske case na swětych dnjach.",
+                },
+            },
+        },
+    },
     sideBar: {
         areaEditor: "Areal wobźěłaś",
         entityEditor: "Entitu wobźěłaś",

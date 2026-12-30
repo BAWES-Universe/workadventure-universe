@@ -5642,9 +5642,9 @@ describe('how much a Brick says: the card and its Undo', () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         try {
             deps.reply.mockImplementation(async (...args: any[]) => {
-                const hooks = args.find((one) => one?.answersSaved);
+                const hooks = args.find((one) => one?.answersOwed);
                 // Saved, and then the reply never brought the card back
-                await hooks.answersSaved(note);
+                await hooks.answersOwed.saved(note);
                 return { text: 'Full details for travel from now on.', media: [] };
             });
             await bridge.onEvent(message("you're too brief about travel"));
@@ -5669,6 +5669,86 @@ describe('how much a Brick says: the card and its Undo', () => {
         await bridge.checkWaiting();
         expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'universe.answers': card }), 'txn-1');
         expect(stored.size).toBe(0);
+    });
+
+    const sharedStore = (entries: [string, object][] = []) => {
+        const stored = new Map(entries.map(([id, value]) => [id, JSON.stringify(value)]));
+        deps.rooms = {
+            ...deps.rooms,
+            rememberOwedAnswerCard: vi.fn(async (txnId: string, value: string) => void stored.set(txnId, value)),
+            owedAnswerCards: vi.fn(async () => [...stored].map(([txnId, value]) => ({ txnId, value }))),
+            clearOwedAnswerCard: vi.fn(async (txnId: string) => void stored.delete(txnId)),
+        };
+        return stored;
+    };
+    const asked = (value: object = {}) => ({ botId: BOT, roomId: ROOM, matrixUserId: ALICE, userUuid: 'uuid-alice', at: Date.now() - OWED_ANSWERS_AFTER_MS - 1000, ...value });
+
+    it('writes down that a save is being asked for, and drops it when nothing was saved', async () => {
+        const stored = sharedStore();
+        deps.reply.mockImplementation(async (...args: any[]) => {
+            const hooks = args.find((one) => one?.answersOwed);
+            await hooks.answersOwed.asking('save-1');
+            expect(JSON.parse(stored.get('save-1')!)).toMatchObject({ botId: BOT, roomId: ROOM, userUuid: 'uuid-alice' });
+            await hooks.answersOwed.notSaved('save-1');
+            return { text: 'I could not save that.', media: [] };
+        });
+        await bridge.onEvent(message('shorter please'));
+        expect(deps.reply).toHaveBeenCalled();
+        expect(stored.size).toBe(0);
+    });
+
+    it('makes the card from the receipt of a save that never answered', async () => {
+        const stored = sharedStore([['save-1', asked()]]);
+        deps.answersReceipt = vi.fn().mockRejectedValueOnce(new Error('down')).mockResolvedValue({ length: 'full', topic: 'travel', before, after });
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        await bridge.checkWaiting();
+        // Orbit could not say: still owed
+        expect(cards()).toEqual([]);
+        expect(stored.size).toBe(1);
+        await bridge.checkWaiting();
+        expect(deps.answersReceipt).toHaveBeenCalledWith(BOT, 'uuid-alice', 'save-1');
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'universe.answers': card }), 'save-1');
+        expect(stored.size).toBe(0);
+    });
+
+    it('owes nothing when the receipt says nothing was saved', async () => {
+        const stored = sharedStore([['save-1', asked()]]);
+        deps.answersReceipt = vi.fn(async () => null);
+        await bridge.checkWaiting();
+        expect(cards()).toEqual([]);
+        expect(stored.size).toBe(0);
+    });
+
+    it('keeps an Undo whose card could not be changed, and changes it later without asking again', async () => {
+        const stored = sharedStore();
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        client.sendMessage.mockRejectedValueOnce(new Error('the homeserver did not answer'));
+        await bridge.onEvent(tap());
+        expect(stored.has('answers-edit-$card')).toBe(true);
+        client.sendMessage.mockClear();
+        await bridge.onEvent({ ...tap(), event_id: '$tap-again' });
+        expect(deps.undoAnswers).toHaveBeenCalledTimes(1);
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'm.relates_to': { rel_type: 'm.replace', event_id: '$card' } }), 'answers-edit-$card');
+        expect(stored.size).toBe(0);
+    });
+
+    it('sends an owed change of a card on its own, once it has waited', async () => {
+        const stored = sharedStore([['answers-edit-$card', asked({ card: { ...card, state: 'undone' }, editOf: '$card' })]]);
+        await bridge.checkWaiting();
+        expect(sentContents().find((content: any) => content?.['m.new_content'])?.['m.new_content']).toMatchObject({ 'universe.answers': { state: 'undone' } });
+        expect(stored.size).toBe(0);
+    });
+
+    it('takes the cards owed to a cleared chat, and no others, out of the shared store', async () => {
+        const stored = sharedStore([['save-1', asked({ card })], ['save-2', asked({ card, roomId: '!other:matrix.test' })]]);
+        const drop = () => (bridge as any).dropOwedAnswersIn(ROOM);
+        deps.rooms.clearOwedAnswerCard.mockRejectedValueOnce(new Error('down'));
+        await expect(drop()).rejects.toThrow('down');
+        deps.rooms.clearOwedAnswerCard.mockImplementationOnce(async () => undefined);
+        await expect(drop()).rejects.toThrow('still there');
+        await drop();
+        expect([...stored.keys()]).toEqual(['save-2']);
     });
 
     it('sends no owed card when someone joins while the room is searched for it', async () => {

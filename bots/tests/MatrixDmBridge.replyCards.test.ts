@@ -3,7 +3,7 @@
  * words and carries no word (agreed rules D5). Nothing here waits for a picture, and a picture that is late or refused leaves the tiles as they were.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import { MatrixDmBridge, BRICK_REPORT_UNCONFIRMED_KEY } from '../matrix/MatrixDmBridge';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { CARD_PICTURES_EVENT, applyCardPictures, buildReplyBlocks, type ReplyCard } from '../../libs/shared-utils/src/ReplyCards';
 import { lampShortlist } from '../../libs/shared-utils/src/ReplyCards/fixtures';
@@ -233,6 +233,18 @@ describe('a Brick card reply on Matrix', () => {
         await new Promise((resolve) => setTimeout(resolve, 100));
         expect(client.uploadMedia).not.toHaveBeenCalled();
         expect(pictureEvents()).toHaveLength(0);
+    });
+
+    it('marks a reply whose note to the team could not be confirmed only while the chat is the person’s alone', async () => {
+        deps.reply.mockResolvedValue({ text: 'Done.', media: [], bricks: [{ kind: 'report_unconfirmed' }] });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('tell the team'));
+        expect(client.sendMessage.mock.calls.at(-1)[2]).toMatchObject({ body: 'Done.', [BRICK_REPORT_UNCONFIRMED_KEY]: true });
+        client.sendMessage.mockClear();
+        vi.spyOn(bridge as any, 'stillTheirs').mockReturnValue(false);
+        await bridge.onEvent(message('tell the team again'));
+        expect(client.sendText.mock.calls.at(-1)[2]).toBe('Done.');
+        expect(client.sendMessage).not.toHaveBeenCalled();
     });
 
     it('keeps the pictures event small however long the words are (it carries none of them)', async () => {

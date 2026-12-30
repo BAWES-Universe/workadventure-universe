@@ -1,6 +1,30 @@
 import type { BaseTranslation } from "../i18n-types";
 
 const mapEditor: BaseTranslation = {
+    edit: {
+        bots: {
+            page: {
+                say: {
+                    howMuch: "Quanto {name} deve falar?",
+                    orInChat: "Você também pode dizer a {name} no chat, quando quiser.",
+                    answerMatch: "Do meu jeito",
+                    answerMatchTag: "Bricks novos começam aqui",
+                    answerMatchHint: "Começa curto e depois aprende quanto você gosta de ler.",
+                    answerShort: "Respostas curtas",
+                    answerShortHint: "De uma a três frases. Mais se você pedir.",
+                    answerFull: "Explicar tudo",
+                    answerFullHint: "A resposta completa, com motivos e passos.",
+                    exampleWith: "Exemplo com “{choice}”",
+                    exampleQuestion: "O museu abre na segunda-feira?",
+                    exampleMatch:
+                        "Não, ele fecha às segundas. Abre na terça às 10h. Quer que eu programe a visita para esse dia?",
+                    exampleShort: "Não, ele fecha às segundas. Abre na terça às 10h.",
+                    exampleFull:
+                        "Não, ele fecha às segundas, quando limpam as salas. Abre na terça às 10h e fecha às 18h. Para ir: escolha um dia de terça a domingo, chegue até as 16h para ver tudo e confira o horário de feriados antes de sair.",
+                },
+            },
+        },
+    },
     map: {
         refreshPrompt: "Nova versão do mapa detectada. Atualização necessária",
     },

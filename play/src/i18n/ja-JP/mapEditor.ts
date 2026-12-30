@@ -2,6 +2,30 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
+    edit: {
+        bots: {
+            page: {
+                say: {
+                    howMuch: "{name}はどのくらい話せばよいですか？",
+                    orInChat: "チャットでいつでも{name}に伝えることもできます。",
+                    answerMatch: "自分に合わせる",
+                    answerMatchTag: "新しいBrickはここから始まります",
+                    answerMatchHint: "最初は短く、そのあと読みたい量を学びます。",
+                    answerShort: "短くする",
+                    answerShortHint: "1〜3文。頼まれたらもっと詳しく。",
+                    answerFull: "すべて説明する",
+                    answerFullHint: "理由や手順も含めた完全な回答。",
+                    exampleWith: "「{choice}」の例",
+                    exampleQuestion: "博物館は月曜日に開いていますか？",
+                    exampleMatch:
+                        "いいえ、月曜日は休館です。火曜日の午前10時に開きます。その日に予定を入れましょうか？",
+                    exampleShort: "いいえ、月曜日は休館です。火曜日の10時に開きます。",
+                    exampleFull:
+                        "いいえ、月曜日は館内清掃のため休館です。火曜日は午前10時に開き、午後6時に閉まります。行くときは、火曜日から日曜日の中で日を選び、全部見るには午後4時までに着くようにして、出かける前に祝日の開館時間を確認してください。",
+                },
+            },
+        },
+    },
     map: {
         refreshPrompt: "新しいバージョンの地図が検出されました。更新してください。",
     },

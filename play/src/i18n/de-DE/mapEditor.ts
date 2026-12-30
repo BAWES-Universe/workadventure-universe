@@ -2,6 +2,30 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const mapEditor: DeepPartial<Translation["mapEditor"]> = {
+    edit: {
+        bots: {
+            page: {
+                say: {
+                    howMuch: "Wie viel soll {name} sagen?",
+                    orInChat: "Du kannst es {name} auch jederzeit im Chat sagen.",
+                    answerMatch: "An mich anpassen",
+                    answerMatchTag: "Neue Bricks starten hier",
+                    answerMatchHint: "Beginnt kurz und lernt dann, wie viel du gern liest.",
+                    answerShort: "Kurz halten",
+                    answerShortHint: "Ein bis drei Sätze. Mehr, wenn du fragst.",
+                    answerFull: "Alles erklären",
+                    answerFullHint: "Die ganze Antwort, mit Gründen und Schritten.",
+                    exampleWith: "Beispiel mit „{choice}“",
+                    exampleQuestion: "Ist das Museum am Montag geöffnet?",
+                    exampleMatch:
+                        "Nein, montags ist es geschlossen. Es öffnet am Dienstag um 10 Uhr. Soll ich den Besuch dann einplanen?",
+                    exampleShort: "Nein, montags ist es geschlossen. Es öffnet am Dienstag um 10.",
+                    exampleFull:
+                        "Nein, montags ist es geschlossen, dann werden die Säle gereinigt. Es öffnet am Dienstag um 10 Uhr und schließt um 18 Uhr. So klappt der Besuch: Wähle einen Tag von Dienstag bis Sonntag, komm bis 16 Uhr, um alles zu sehen, und prüfe vorher die Öffnungszeiten an Feiertagen.",
+                },
+            },
+        },
+    },
     map: {
         refreshPrompt: "Neue Version der Karte erkannt. Aktualisierung erforderlich",
     },

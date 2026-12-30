@@ -335,6 +335,7 @@ async function setupMatrix(): Promise<void> {
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
         appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
         undoAnswers: (botId, userUuid, from, to, change) => adminApiService.undoAnswerLength(botId, userUuid, from, to, change),
+        answersReceipt: (botId, userUuid, ref) => adminApiService.answerLengthReceipt(botId, userUuid, ref),
         readyApps: (botId, userUuid) => adminApiService.claimReadyAppAsks(botId, userUuid),
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),

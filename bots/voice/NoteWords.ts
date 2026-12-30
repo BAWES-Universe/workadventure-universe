@@ -5,7 +5,7 @@
  * which languages the person writes to this bot in: a hint that leans it, never a limit, so any other language is still heard. And
  * words the provider itself is unsure of are not answered: the person is asked to say it again or type it.
  */
-import { PERSIAN_URDU_LETTERS, inferLanguage } from '../utils/inferLanguage';
+import { PERSIAN_URDU_LETTERS, inferLanguage, type NoteLanguage } from '../utils/inferLanguage';
 
 /** The words of a voice note as they are kept in a chat's history, after anything typed with it. */
 const HEARD_MARK = /\[(?:Voice note|They forwarded a voice note)\b[\s\S]*$/i;
@@ -90,9 +90,27 @@ export function mainLanguage(tokens: unknown): string | undefined {
     return [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
 }
 
-/** What a bot says to a note it did not hear well. Arabic when they write Arabic or the note sounded Arabic. Fixed words, no model. */
+const ASK_AGAIN: Record<NoteLanguage, string> = {
+    en: "I didn't hear it well. Can you say it again or type it?",
+    ar: 'ما سمعت المقطع زين. ممكن تعيده أو تكتبه؟',
+    ca: 'No ho he sentit bé. Ho pots repetir o escriure?',
+    de: 'Ich habe das nicht gut verstanden. Kannst du es noch einmal sagen oder schreiben?',
+    es: 'No lo he oído bien. ¿Puedes repetirlo o escribirlo?',
+    fr: "Je n'ai pas bien entendu. Pouvez-vous le redire ou l'écrire ?",
+    it: 'Non ho sentito bene. Puoi ripeterlo o scriverlo?',
+    ja: 'うまく聞き取れませんでした。もう一度話すか、入力してもらえますか？',
+    ko: '잘 듣지 못했어요. 다시 말하거나 입력해 주시겠어요?',
+    nl: 'Ik heb het niet goed verstaan. Kun je het nog eens zeggen of typen?',
+    pt: 'Não ouvi bem. Pode repetir ou digitar?',
+    zh: '我没听清楚。可以再说一遍，或者打字告诉我吗？',
+};
+
+/**
+ * What a bot says to a note it did not hear well: Arabic when they write Arabic or the note sounded Arabic, else the language they
+ * last wrote in, else the one the note sounded like, else English. Fixed words, no model.
+ */
 export function askAgainLine(expected: readonly string[], heardAs?: string): string {
-    return expected.includes('ar') || heardAs === 'ar'
-        ? 'ما سمعت المقطع زين. ممكن تعيده أو تكتبه؟'
-        : "I didn't hear it well. Can you say it again or type it?";
+    if (expected.includes('ar') || heardAs === 'ar') return ASK_AGAIN.ar;
+    const language = [...expected, heardAs].find((one): one is NoteLanguage => !!one && Object.prototype.hasOwnProperty.call(ASK_AGAIN, one));
+    return ASK_AGAIN[language ?? 'en'];
 }

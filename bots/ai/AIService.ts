@@ -8,7 +8,7 @@
  * - Usage tracking
  */
 
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { pointedArtifactIds, universeArtifactIdOf } from './ArtifactReferences';
 import type { ConversationMemory } from '../memory/ConversationMemory';
 import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCredentialsAnswer, BotVisionPlan, InstantListing } from '../server/AdminApiService';
@@ -5715,11 +5715,18 @@ ${toolsOffClosing()}`;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
         const notes = (memory.pendingBricks ??= []) as { kind: string }[];
-        const { saved, card, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes });
+        const owed = memory.answersOwed;
+        const ref = owed ? randomUUID() : undefined;
+        // Written down before the save is asked for: a server that stops now still finds out what became of it
+        if (ref) await owed?.asking(ref).catch(() => undefined);
+        const { saved, card, unconfirmed, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes, ref });
         if (saved && card) {
             this.noteAnswerLength(where.botId, { answerLength: saved.length, answerTopics: saved.topics });
             // Saved: from here on its card is owed, whether or not this reply gets as far as sending it
-            if (memory.answersSaved) card.txnId = await memory.answersSaved(card).catch(() => undefined);
+            if (ref) card.txnId = ref;
+            await owed?.saved(card).catch(() => undefined);
+        } else if (ref && !unconfirmed) {
+            await owed?.notSaved(ref).catch(() => undefined);
         }
         return result;
     }

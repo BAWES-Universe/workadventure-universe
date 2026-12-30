@@ -12,7 +12,7 @@ describe('saying how much to say, in chat', () => {
         const changeAnswerLength = vi.fn().mockResolvedValue({ before, after });
         const notes: { kind: string }[] = [];
         const result = await runAnswerTool({ length: 'full', topic: ' travel ' }, { admin: { changeAnswerLength }, botId: 'b1', userId: 'u1', notes });
-        expect(changeAnswerLength).toHaveBeenCalledWith('b1', 'u1', { length: 'full', topic: 'travel' });
+        expect(changeAnswerLength).toHaveBeenCalledWith('b1', 'u1', { length: 'full', topic: 'travel' }, undefined);
         expect(result).toMatchObject({ ok: true, saved: after });
         expect(notes).toEqual([{ kind: 'answers', length: 'full', topic: 'travel', before, after }]);
         expect(answerToolDefinition().function.name).toBe(ANSWER_LENGTH_TOOL);
@@ -29,7 +29,7 @@ describe('saying how much to say, in chat', () => {
         // Orbit's own "no" is a failure; a lost answer may have come after the save, and is not called one
         const refused = Object.assign(new Error('forbidden'), { response: { status: 403 } });
         expect(await runAnswerTool({ length: 'short' }, context(vi.fn().mockRejectedValue(refused)))).toEqual({ error: expect.stringContaining('could not be saved') });
-        expect(await runAnswerTool({ length: 'short' }, context(vi.fn().mockRejectedValue(new Error('down'))))).toEqual({ error: expect.stringContaining('may or may not') });
+        expect(await runAnswerTool({ length: 'short' }, context(vi.fn().mockRejectedValue(new Error('down'))))).toEqual({ error: expect.stringContaining('may or may not'), unconfirmed: true });
         expect(notes).toEqual([]);
     });
 
@@ -93,6 +93,14 @@ describe('a reply after how much to say was saved', () => {
         const reply = await replies('', true, note, [report], (memory) => (held = memory));
         expect(reply?.bricks).toEqual([note]);
         expect((held as { pendingBricks?: unknown[] }).pendingBricks).toEqual([report]);
+    });
+
+    it('still says a report could not be confirmed when making the reply fails', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const reply = await replies('', true, { kind: 'report_unconfirmed' });
+        expect(reply?.text).toBe(REPORT_UNCONFIRMED_TEXT);
+        expect(reply?.failed).toBeUndefined();
+        expect(reply?.bricks).toEqual([]);
     });
 
     it('says a report could not be confirmed when the model says nothing else, once', async () => {
