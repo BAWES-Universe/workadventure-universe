@@ -146,7 +146,12 @@ class AreaEditor {
     writeRights: string[],
     readRights: string[]
   ) {
-    await page.getByTestId("restrictedRightsPropertyData").click();
+    // Restoring the camera can move this row between pointer down and up. Activate the
+    // visible button with the keyboard so the action stays with it as the panel moves.
+    const rights = page.getByTestId("restrictedRightsPropertyData");
+    await expect(rights).toBeVisible();
+    await expect(rights).toBeEnabled();
+    await rights.press("Space");
     const writeRightsInput = page.getByTestId("writeTags");
     for (const writeRight of writeRights) {
       await this.fullFillAreaRight(writeRightsInput, writeRight);

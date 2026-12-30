@@ -53,6 +53,14 @@ Note: in the Docker image, the `STORAGE_DIRECTORY` defaults to `/maps` at the ro
 
 Take a look at `src/Enum/EnvironmentVariables.ts` for a complete list of supported configuration parameters.
 
+### Replacing maps at the root of an S3 bucket
+
+With `USE_DOMAIN_NAME_IN_PATH=false`, a ZIP uploaded at the root replaces the files of the whole bucket. It removes
+only files that carry map-storage's mark (`written-by: map-storage` in their object metadata), so other services'
+files in the same bucket are left alone, as is any file that cannot be read. A second map-storage writes the same mark:
+do not share the bucket with one, or a root upload removes its files too. Files written before this mark existed have
+none and stay until removed by hand.
+
 ### Configuring authentication
 
 The `/upload` endpoint MUST be protected by authentication.
