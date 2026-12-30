@@ -92,9 +92,12 @@
     import { askForNotifications, replyMoment } from "../../../Notification/Push/NotificationAsk";
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
     import { universeEmojisByName } from "../../../Components/EmojiPicker/customEmoji";
+    import { loadedEmojis } from "../../../Components/EmojiPicker/emojiData";
+    import { skinTone } from "../../../Components/EmojiPicker/emojiUsage";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
     import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
+    import { namesAsEmoji } from "./EmojiNameTyping";
     import { composerWords, drawComposerEmojis } from "./ComposerEmojis";
     import { withoutBlankEdges } from "./BlankEdges";
     import { withWordsAdded } from "./ComposerWords";
@@ -424,8 +427,12 @@
         if (keyHeld) return;
         // Every send path (Enter, the Send button, files) ends the typing status.
         stopTypingNow();
-        let messageToSend = withoutBlankEdges(
-            closedLinkPreviews.length > 0 ? withoutPreview(typedMessage, closedLinkPreviews) : typedMessage
+        let messageToSend = namesAsEmoji(
+            withoutBlankEdges(
+                closedLinkPreviews.length > 0 ? withoutPreview(typedMessage, closedLinkPreviews) : typedMessage
+            ),
+            loadedEmojis() ?? [],
+            get(skinTone)
         );
 
         // Where this message is meant to go, captured now: an upload may finish after the bubble has changed.

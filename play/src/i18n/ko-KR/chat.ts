@@ -944,6 +944,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     emojiPicker: {
         title: "이모지 선택기",
+        matching: "{query}에 맞는 이모지",
         search: "이모지 검색",
         results: "검색 결과",
         noResults: "이모지를 찾을 수 없습니다",

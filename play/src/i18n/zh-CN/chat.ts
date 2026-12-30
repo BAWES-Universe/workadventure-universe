@@ -453,6 +453,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     emojiPicker: {
         title: "表情符号选择器",
+        matching: "匹配 {query} 的表情",
         search: "搜索表情",
         results: "搜索结果",
         noResults: "未找到表情",

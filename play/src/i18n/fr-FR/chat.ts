@@ -1108,6 +1108,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     emojiPicker: {
         title: "Sélecteur d’emojis",
+        matching: "Emojis correspondant à {query}",
         search: "Rechercher un emoji",
         results: "Résultats",
         noResults: "Aucun emoji trouvé",

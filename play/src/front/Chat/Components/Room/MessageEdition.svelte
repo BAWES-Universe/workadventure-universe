@@ -4,7 +4,10 @@
     import { selectedChatMessageToEdit } from "../../Stores/ChatStore";
     import LL from "../../../../i18n/i18n-svelte";
     import { linksAfterEditing, linksForEditing } from "../../LinkPreview/ChatLinks";
+    import { loadedEmojis } from "../../../Components/EmojiPicker/emojiData";
+    import { skinTone } from "../../../Components/EmojiPicker/emojiUsage";
     import MessageInput from "./MessageInput.svelte";
+    import { namesAsEmoji } from "./EmojiNameTyping";
 
     export let message: ChatMessage;
     let messageInput: HTMLDivElement;
@@ -15,7 +18,8 @@
 
     async function editMessage(newContent: string) {
         try {
-            await message.edit(linksAfterEditing(newContent, written));
+            const words = namesAsEmoji(newContent, loadedEmojis() ?? [], get(skinTone));
+            await message.edit(linksAfterEditing(words, written));
             selectedChatMessageToEdit.set(null);
         } catch (error) {
             console.error(error);
@@ -28,13 +32,16 @@
 </script>
 
 <div>
-    <MessageInput
-        bind:message={inputValue}
-        bind:messageInput
-        dataTestid="editMessageInput"
-        inputClass=" p-1  !m-0 px-2 max-h-36 overflow-auto w-full h-full rounded-md !leading-6 block !text-sm !text-white !bg-white/20 placeholder:text-sm  !text-black border  resize-none  shadow-none focus:ring-0"
-        dataText={$LL.chat.enter()}
-    />
+    <!-- The emoji names listed while typing open above the field -->
+    <div class="relative min-w-48">
+        <MessageInput
+            bind:message={inputValue}
+            bind:messageInput
+            dataTestid="editMessageInput"
+            inputClass=" p-1  !m-0 px-2 max-h-36 overflow-auto w-full h-full rounded-md !leading-6 block !text-sm !text-white !bg-white/20 placeholder:text-sm  !text-black border  resize-none  shadow-none focus:ring-0"
+            dataText={$LL.chat.enter()}
+        />
+    </div>
 
     {#if editError}
         <p class="text-red-500 text-xxs p-0 m-0">{$LL.chat.messageEditedError()}</p>

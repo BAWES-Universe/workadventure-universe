@@ -2,6 +2,7 @@
     import { createEventDispatcher } from "svelte";
     import { universeEmojisByName } from "../../../Components/EmojiPicker/customEmoji";
     import { composerWords, drawComposerEmojis } from "./ComposerEmojis";
+    import EmojiNames from "./EmojiNames.svelte";
 
     export let message: string;
     export let inputClass = "";
@@ -73,14 +74,25 @@
         onInput();
     }
 
+    // ":sm" lists emoji names and ":smile:" becomes the emoji, in every box words are written in
+    let emojiNames: EmojiNames | undefined;
+
+    function takeEmojiName() {
+        message = composerWords(messageInput);
+        onInput();
+    }
+
     const handleInput = (event: Event) => {
         composing = event instanceof InputEvent && event.isComposing;
         message = composerWords(messageInput);
         emptyIfBlank(event);
         onInput();
+        emojiNames?.readTyping(event instanceof InputEvent && event.isComposing);
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
+        // While the emoji names are listed they take the arrows, Enter, Tab and Esc
+        if (emojiNames?.handleKey(event)) return;
         if (onKeyDown) {
             onKeyDown(event);
         }
@@ -151,7 +163,10 @@
         on:keydown={handleKeyDown}
         on:input={handleInput}
         on:compositionstart={() => (composing = true)}
-        on:compositionend={onCompositionEnd}
+        on:compositionend={() => {
+            onCompositionEnd();
+            emojiNames?.readTyping();
+        }}
         on:copy={onCopy}
         on:cut={onCopy}
         on:paste={onPasteHandler}
@@ -164,6 +179,7 @@
         dir="auto"
         lang=""
     />
+    <EmojiNames bind:this={emojiNames} box={messageInput} onReplace={takeEmojiName} />
 {:else}
     <div
         data-testid={dataTestid}
