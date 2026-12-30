@@ -79,7 +79,7 @@
             <progress aria-label={w.copy} />
         {:else if copy === "byHand"}
             <code class="whole" dir="ltr" data-testid="savedAddress" bind:this={field}>{address}</code>
-            <p class="hint" role="status">{touch ? w.holdToCopy : w.keysToCopy.replace("{keys}", keys)}</p>
+            <p class="hint how" role="status">{touch ? w.holdToCopy : w.keysToCopy.replace("{keys}", keys)}</p>
         {:else}
             <div class="field">
                 <span dir="ltr" data-testid="savedAddress">{address.replace(/^https?:\/\//, "")}</span>
@@ -179,7 +179,14 @@
         gap: 7px;
         flex: none;
     }
-    .field .done {
-        background: #16a34a;
+    /* Also under the pointer, which is where it is right after the click */
+    .field button.done,
+    .field button.done:hover:not(:disabled) {
+        background: #16a34a38;
+        color: #86efac;
+    }
+    .hint.how {
+        color: #fff;
+        font-weight: 600;
     }
 </style>
