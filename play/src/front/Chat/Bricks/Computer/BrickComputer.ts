@@ -421,6 +421,19 @@ export function parseJobBackgroundAt(value: unknown): string | undefined {
     return typeof at === "string" && !Number.isNaN(new Date(at).getTime()) ? at : undefined;
 }
 
+/**
+ * The step the runner reported with its last report (`job.backgroundStep`), read by Orbit from the same job row as `backgroundAt`: the words and the time
+ * always belong together, even when that step's own line in the list is late or was never added. Undefined when Orbit did not say (an older Orbit): the
+ * latest step's line is used instead.
+ */
+export function parseJobBackgroundStep(value: unknown): string | undefined {
+    const root = value as { job?: unknown } | null;
+    const job =
+        root && typeof root === "object" ? (root.job as { backgroundStep?: unknown } | null | undefined) : undefined;
+    const step = job && typeof job === "object" ? job.backgroundStep : undefined;
+    return typeof step === "string" && step.trim() !== "" ? step : undefined;
+}
+
 /** The latest step the computer reported (not a note or a pause), the one "Background activity" names. Undefined when it has reported none. */
 export function latestStepOf(steps: readonly ComputerStep[] | undefined): ComputerStep | undefined {
     if (!steps) return undefined;

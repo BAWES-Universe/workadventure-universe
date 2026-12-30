@@ -17,6 +17,7 @@
         jobActivities,
         jobBackgrounds,
         jobBackgroundAts,
+        jobBackgroundSteps,
         loadBrickComputer,
     } from "./BrickComputerStore";
     import {
@@ -108,6 +109,8 @@
             ? ""
             : when.toLocaleTimeString($locale || undefined, { hour: "numeric", minute: "2-digit" });
     }
+    // The step of the last report, from the same Orbit row as its time: a step line that is late, or never came, cannot pair this time with the step before
+    $: latestStep = (followedJob ? $jobBackgroundSteps.get(followedJob) : undefined) ?? latest?.label;
     // The last report, not the last new step: the same terminal step again adds no step, so its own time can be older
     $: latestTime = timeOf((followedJob ? $jobBackgroundAts.get(followedJob) : undefined) ?? latest?.at);
 
@@ -284,8 +287,8 @@
                 <div class="bs-bg" role="status" data-testid="brickScreenBackground">
                     <span class="bs-bg-ic"><IconDeviceDesktopAnalytics font-size="30" /></span>
                     <span class="bs-bg-cap">{$LL.chat.brick.computer.screenBackground()}</span>
-                    {#if latest}
-                        <span class="bs-bg-step" data-testid="brickScreenBackgroundStep">{latest.label}</span>
+                    {#if latestStep}
+                        <span class="bs-bg-step" data-testid="brickScreenBackgroundStep">{latestStep}</span>
                         {#if latestTime}
                             <span class="bs-bg-at" data-testid="brickScreenBackgroundAt"
                                 ><IconClock font-size="14" />{$LL.chat.brick.computer.screenBackgroundAt({

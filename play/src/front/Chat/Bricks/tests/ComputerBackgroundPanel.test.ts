@@ -25,7 +25,12 @@ import { setLocale } from "../../../../i18n/i18n-svelte";
 import BrickScreen from "../Computer/BrickScreen.svelte";
 import { loadBrickComputer, loadJobActivity } from "../Computer/BrickComputerStore";
 import arabic from "../../../../i18n/ar-SA/chat";
-import { latestStepOf, parseJobBackground, parseJobBackgroundAt } from "../Computer/BrickComputer";
+import {
+    latestStepOf,
+    parseJobBackground,
+    parseJobBackgroundAt,
+    parseJobBackgroundStep,
+} from "../Computer/BrickComputer";
 
 const BRICK = "5a1e0c9d-1111-4222-8333-123412341234";
 const brick = { id: BRICK, name: "Taxi Brick" };
@@ -53,7 +58,8 @@ const AT = "2026-12-17T14:18:00.000Z";
 const activity = (
     background: boolean | undefined,
     steps: Array<Record<string, unknown>> = [],
-    backgroundAt?: string
+    backgroundAt?: string,
+    backgroundStep?: string
 ) => ({
     job: {
         id: "j1",
@@ -61,6 +67,7 @@ const activity = (
         status: "running",
         ...(background === undefined ? {} : { background }),
         ...(backgroundAt === undefined ? {} : { backgroundAt }),
+        ...(backgroundStep === undefined ? {} : { backgroundStep }),
     },
     steps,
 });
@@ -151,6 +158,26 @@ describe("Background activity in Watch (#2170)", () => {
         expect(ar.screenBackgroundAt).toContain("{time}");
     });
 
+    it("names the step of the last report with its time when that step has no line in the list yet, never the step before it", async () => {
+        const reportAt = "2026-12-17T15:42:00.000Z";
+        await open(
+            computer(),
+            activity(
+                true,
+                [step(1, "Opening the form", "2026-12-17T14:10:00.000Z")],
+                reportAt,
+                "Working on the computer"
+            )
+        );
+        expect(words(target.querySelector('[data-testid="brickScreenBackgroundStep"]'))).toBe(
+            "Working on the computer"
+        );
+        expect(words(panel())).not.toContain("Opening the form");
+        expect(words(target.querySelector('[data-testid="brickScreenBackgroundAt"]'))).toBe(
+            `Last update at ${new Date(reportAt).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
+        );
+    });
+
     it("says No current progress when the computer has reported no step, never a step of its own", async () => {
         await open(computer(), activity(true, [step(1, "You asked it to hurry", AT, "note")]));
         expect(words(panel())).toContain("Background activity");
@@ -229,6 +256,18 @@ describe("Background activity in Watch (#2170)", () => {
             { job: { backgroundAt: "soon" } },
         ])
             expect(parseJobBackgroundAt(bad)).toBeUndefined();
+        expect(parseJobBackgroundStep({ job: { backgroundStep: "Working on the computer" } })).toBe(
+            "Working on the computer"
+        );
+        for (const bad of [
+            undefined,
+            null,
+            {},
+            { job: {} },
+            { job: { backgroundStep: 5 } },
+            { job: { backgroundStep: "  " } },
+        ])
+            expect(parseJobBackgroundStep(bad)).toBeUndefined();
         expect(parseJobBackground({ job: { background: true } })).toBe(true);
         expect(parseJobBackground({ job: { background: false } })).toBe(false);
         for (const bad of [{ job: { background: "yes" } }, { job: {} }, { job: null }, null, undefined, 1]) {

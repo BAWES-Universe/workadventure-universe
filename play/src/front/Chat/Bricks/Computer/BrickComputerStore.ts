@@ -6,6 +6,7 @@ import {
     parseJobActivity,
     parseJobBackground,
     parseJobBackgroundAt,
+    parseJobBackgroundStep,
     parseJobAnswer,
     holdsComputer,
     inLine,
@@ -330,6 +331,9 @@ export const jobBackgrounds: Readable<Map<string, boolean>> = { subscribe: backg
 /** When the runner last reported for each job, as its Activity said last (an older Orbit says none: the latest step's time is used). */
 const backgroundAts = writable<Map<string, string>>(new Map());
 export const jobBackgroundAts: Readable<Map<string, string>> = { subscribe: backgroundAts.subscribe };
+/** The step the runner reported with that last report, as its Activity said (an older Orbit says none: the latest step's line is used). */
+const backgroundSteps = writable<Map<string, string>>(new Map());
+export const jobBackgroundSteps: Readable<Map<string, string>> = { subscribe: backgroundSteps.subscribe };
 const activityAsked = new Map<string, number>();
 const activityShown = new Map<string, number>();
 
@@ -357,6 +361,14 @@ export async function loadJobActivity(brickId: string, jobId: string): Promise<C
             const next = new Map(all);
             if (reportedAt === undefined) next.delete(jobId);
             else next.set(jobId, reportedAt);
+            return next;
+        });
+        const reportedStep = parseJobBackgroundStep(answer);
+        backgroundSteps.update((all) => {
+            if (all.get(jobId) === reportedStep) return all;
+            const next = new Map(all);
+            if (reportedStep === undefined) next.delete(jobId);
+            else next.set(jobId, reportedStep);
             return next;
         });
         return steps;
