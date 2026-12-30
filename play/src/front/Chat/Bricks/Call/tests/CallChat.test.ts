@@ -164,6 +164,16 @@ describe("what a call carries besides its sound", () => {
         t.stop();
     });
 
+    it("does not take up a line left working long before the call", async () => {
+        const t = setup();
+        const lost = bot({ date: new Date(100_000), steps: steps("working", "Writing the email") });
+        t.messages.set([lost, ...Array.from({ length: 10 }, () => bot({ date: new Date(200_000) }))]);
+        t.connect();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(get(t.store)?.state.doing).toBe("listening");
+        t.stop();
+    });
+
     it("lets nothing of a call that was hung up write for, or end, the next one", async () => {
         const t = setup();
         let answer!: (sent: boolean) => void;

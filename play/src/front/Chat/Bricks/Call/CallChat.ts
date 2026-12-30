@@ -32,18 +32,23 @@ export const VOICE_GONE_MS = 5000;
 /** A card raised this long before the call began, by the chat server's clock, still counts as raised in it. */
 const CLOCK_SLACK_MS = 60_000;
 
-type Busy = Pick<ChatMessage, "date"> & { steps: BotSteps | undefined; ask: BotAsk | undefined };
+/** A steps line older than the call is followed only among this many of the bot's latest messages. */
+const RECENT_MESSAGES = 10;
+
+type Busy = Pick<ChatMessage, "date"> & { recent: boolean; steps: BotSteps | undefined; ask: BotAsk | undefined };
 
 /**
  * The steps lines and cards of the bot's messages in the chat, as they change. Every message is watched, however many
  * came after it: any message holds both stores, mostly empty, so counting the latest few would let plain lines push out
- * a card still waiting or a job still running.
+ * a card still waiting or a job still running. Which steps lines still count is decided as the bar is drawn.
  */
 function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[]> {
     return derived(
         [messages],
         ([$messages], set: (value: Busy[]) => void) => {
-            const mine = $messages.filter((message) => !message.isMyMessage && (message.steps || message.ask));
+            const theirs = $messages.filter((message) => !message.isMyMessage);
+            const recent = new Set(theirs.slice(-RECENT_MESSAGES));
+            const mine = theirs.filter((message) => message.steps || message.ask);
             if (mine.length === 0) {
                 set([]);
                 return;
@@ -52,7 +57,7 @@ function botMessages(messages: Readable<readonly ChatMessage[]>): Readable<Busy[
                 mine.map((message) =>
                     derived(
                         [message.steps ?? readable(undefined), message.ask ?? readable(undefined)],
-                        ([steps, ask]): Busy => ({ date: message.date, steps, ask })
+                        ([steps, ask]): Busy => ({ date: message.date, recent: recent.has(message), steps, ask })
                     )
                 ),
                 (all) => all.filter((busy) => busy.steps || busy.ask)
@@ -175,14 +180,16 @@ export function carryCall(deps: CallChatDeps): () => void {
         const call = get(store as Readable<{ state: { phase: string; startedAt: number } } | undefined>);
         if (call?.state.phase !== "on") return;
         const now = deps.now();
-        const waiting = latest.some(
-            (message) =>
-                !!message.ask &&
-                isWaiting(message.ask, now) &&
-                (!message.date || message.date.getTime() >= call.state.startedAt - CLOCK_SLACK_MS)
-        );
+        const inCall = (message: Busy): boolean =>
+            !message.date || message.date.getTime() >= call.state.startedAt - CLOCK_SLACK_MS;
+        const waiting = latest.some((message) => !!message.ask && isWaiting(message.ask, now) && inCall(message));
         const steps = latest
-            .flatMap((message) => (message.steps ? [stoppedIfStale(message.steps, now).steps] : []))
+            // An old line whose last edit was lost must not hold a later call open
+            .flatMap((message) =>
+                message.steps && (message.recent || inCall(message))
+                    ? [stoppedIfStale(message.steps, now).steps]
+                    : []
+            )
             .reverse()
             .find((line) => line.state === "working");
         const work = steps ? workKindOf(steps) : undefined;
