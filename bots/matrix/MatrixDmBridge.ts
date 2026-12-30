@@ -41,7 +41,8 @@ import type { AnswersNote } from '../ai/AnswerTools';
 import { ANSWERS_FIELD, ANSWERS_UNDO_EVENT, ANSWERS_VERSION, answersTitle, parseAnswersCard, parseAnswersUndo, type AnswersCard, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { toolSignInContent } from '../mcp/ToolSignInCard';
 import { TeamRooms, type TeamOpen, type TeamRoomsOrbit } from './TeamRooms';
-import { TeamChat, namesIt, typedWords, type TeamAnswer, type TeamAsk } from './TeamChat';
+import { TeamChat, TEAM_FOR_KEY, namesIt, typedWords, type TeamAnswer, type TeamAsk } from './TeamChat';
+import type { TeamMade } from '../ai/TeamReplyTools';
 import { gitHubAccessContent, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { ReadyAppChecks, appReadyLine, readyAnswerOf } from './AppReadyNotice';
 import { hideSecretsInContent } from '../server/hideSecretsInChat';
@@ -901,7 +902,27 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 return heard;
             },
             reply: (botId, ask) => team.reply(botId, ask),
+            attach: (botId, roomId, made, forSender) => this.sendTeamMade(botId, roomId, made, forSender),
         });
+    }
+
+    /** What a team chat answer made, after its words. One that cannot go is said once in the log: the words are there. */
+    private async sendTeamMade(botId: string, roomId: string, made: TeamMade, forSender: string): Promise<void> {
+        const botUserId = this.botUserId(botId);
+        const send = (content: Record<string, unknown>) => this.say(botId, () => this.client.sendMessage(botUserId, roomId, { ...content, [TEAM_FOR_KEY]: forSender }));
+        const lost = (error: unknown) => console.warn(`[MatrixDmBridge] Could not send what bot ${botId} made to its team chat:`, error instanceof Error ? error.message : error);
+        for (const card of made.artifacts) {
+            const { body, field } = artifactDirectMessage(card);
+            await send({ msgtype: 'm.text', body, [ARTIFACT_KEY]: field }).catch(lost);
+        }
+        for (const file of made.files) {
+            try {
+                const ready = (await this.prepareMedia(botUserId, { url: file.url, originalUrl: file.url, mediaType: 'file', mimeType: file.mimeType, name: file.name, caption: file.name, createdAt: Date.now(), retryCount: 0 }))!;
+                await send({ msgtype: 'm.file', body: ready.filename, filename: ready.filename, url: ready.mxc, info: { mimetype: ready.mimeType, size: ready.size } });
+            } catch (error) {
+                lost(error);
+            }
+        }
     }
 
     /**

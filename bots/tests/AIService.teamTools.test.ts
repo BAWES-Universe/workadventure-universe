@@ -1,0 +1,94 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+vi.mock('../matrix/uploadAttachment', () => ({ uploadAttachmentWithLink: vi.fn(async () => ({ location: 'https://files.test/made.md' })) }));
+
+import { AIService } from '../ai/AIService';
+import { BOT_LIMIT_DEFAULTS } from '../ai/types';
+import { isOwnUpload } from '../services/OurUploads';
+
+/** One reply of a shared Brick's team chat, with a model that calls what each round says and an Orbit that records what it is asked. */
+function team(rounds: Array<Array<{ name: string; args: Record<string, unknown> }> | string>) {
+    const orbit = {
+        isConfigured: () => true,
+        checkReplyAllowance: vi.fn(async () => ({ allowed: true })),
+        instantTools: vi.fn(async () => ({ ready: true, reason: null, tools: [{ name: 'EXA_SEARCH', toolkit: 'exa', description: 'Searches.', inputSchema: { type: 'object', properties: { query: {} } }, fromMicros: 7000, app: 'Exa', kind: 'research', strength: 'Papers' }] })),
+        instantRun: vi.fn(async () => ({ status: 'done', data: { hits: ['one'] }, chargedMicros: 7000 })),
+        openTaskReceipt: vi.fn(async () => ({ link: '[What it used](#usage=abc)', paidBy: 'Paid by you' })),
+        renewTaskReceipt: vi.fn(async () => null),
+        closeTaskReceipt: vi.fn(async () => true),
+        makeArtifact: vi.fn(async () => ({ artifact: { id: '11111111-2222-4333-8444-555555555555', title: 'Plan', kind: 'page', latestVersion: 1, makerName: 'Social' }, version: { number: 1 }, hidden: false })),
+        listArtifactsInChat: vi.fn(async () => ({ artifacts: [], hidden: false })),
+    };
+    const ai = new AIService(null!, null!, '');
+    const inner = ai as unknown as Record<string, any>;
+    inner.adminApiService = orbit;
+    vi.spyOn(inner, 'resolveProvider').mockResolvedValue({ resting: false, source: 'universe-ai', config: { providerId: 'p', limits: BOT_LIMIT_DEFAULTS } } as never);
+    vi.spyOn(inner, 'trackUsage').mockResolvedValue(undefined as never);
+    const seen: Array<{ system: string; tools: string[]; steps: string }> = [];
+    let round = 0;
+    vi.spyOn(inner, 'meteredStream').mockImplementation((async function* (...args: any[]) {
+        const [, , system, , , tools, , , replySteps] = args;
+        seen.push({ system, tools: (tools ?? []).map((tool: any) => tool.function.name), steps: JSON.stringify(replySteps ?? null) });
+        const next = rounds[round++];
+        if (typeof next === 'string') yield { content: next };
+        else for (const [i, call] of (next ?? []).entries()) yield { toolCalls: [{ id: `c${round}-${i}`, name: call.name, arguments: JSON.stringify(call.args) }] };
+        yield { done: true, metadata: {} };
+    }) as never);
+    const ask = () => ai.runTeamReply({ botId: 'bot1', providerId: 'p', askerUuid: 'uuid-omar', askerName: 'Omar', roomId: '!team:matrix.test', system: 'You are Social.', user: 'Omar says now:\nfind it' });
+    return { ai, orbit, seen, ask };
+}
+
+beforeEach(() => {
+    vi.stubEnv('BOT_ARTIFACTS_ENABLED', 'true');
+});
+
+describe('the tools of a team chat reply', () => {
+    it('runs an Instant App for whoever asked, on their own receipt, and closes it', async () => {
+        const t = team([[{ name: 'instant_app_exa_search', args: { query: 'autumn' } }], 'Found one, with Exa.']);
+        expect(await t.ask()).toEqual({ text: 'Found one, with Exa.' });
+        expect(t.orbit.instantTools).toHaveBeenCalledWith('bot1', 'uuid-omar');
+        expect(t.seen[0].tools).toEqual(expect.arrayContaining(['read_web_page', 'instant_app_exa_search', 'make_file', 'make_artifact', 'change_artifact']));
+        expect(t.seen[0].system).toContain("Omar's own Instant Apps credit");
+        expect(t.orbit.openTaskReceipt).toHaveBeenCalledWith('bot1', 'uuid-omar', expect.objectContaining({ category: 'apps', team: true }));
+        expect(t.orbit.instantRun).toHaveBeenCalledWith('bot1', expect.objectContaining({ requesterKey: 'uuid-omar', team: true, tool: 'EXA_SEARCH', arguments: { query: 'autumn' } }));
+        expect(t.orbit.closeTaskReceipt).toHaveBeenCalledWith('bot1', 'uuid-omar', expect.objectContaining({ state: 'done' }));
+        // The receipt's link is the asker's alone: the chat is never given it
+        expect(t.seen[1].steps).not.toContain('#usage=abc');
+    });
+
+    it("never tells the team what a spending rule of theirs says", async () => {
+        const t = team([[{ name: 'instant_app_exa_search', args: { query: 'a' } }], [{ name: 'instant_app_exa_search', args: { query: 'b' } }], 'Stopped.']);
+        t.orbit.instantRun.mockResolvedValueOnce({ status: 'refused', reason: 'rule', message: 'No more than $1 a month.', stop: true } as never);
+        await t.ask();
+        expect(t.orbit.instantRun).toHaveBeenCalledTimes(1);
+        expect(t.seen[2].steps).toContain("spending rule of Omar's");
+        expect(t.seen[2].steps).not.toContain('$1');
+    });
+
+    it('offers no Instant App when Orbit offers this person none', async () => {
+        const t = team(['Hello.']);
+        t.orbit.instantTools.mockResolvedValueOnce({ ready: true, reason: null, tools: [] });
+        await t.ask();
+        expect(t.seen[0].tools).not.toContain('instant_app_exa_search');
+        expect(t.seen[0].system).not.toContain('Instant Apps credit');
+    });
+
+    it('makes a file and a page in the team chat, and hands both back to be sent', async () => {
+        const t = team([
+            [
+                { name: 'make_file', args: { name: 'Plan', format: 'md', content: '# Plan' } },
+                { name: 'make_artifact', args: { title: 'Plan', kind: 'page', content: '<h1>Plan</h1>' } },
+                { name: 'list_artifacts', args: {} },
+            ],
+            '',
+        ]);
+        expect(await t.ask()).toEqual({
+            text: 'Here it is.',
+            made: { files: [{ url: 'https://files.test/made.md', name: 'Plan.md', mimeType: 'text/markdown' }], artifacts: [expect.objectContaining({ id: '11111111-2222-4333-8444-555555555555', title: 'Plan' })] },
+        });
+        expect((t.orbit.makeArtifact.mock.calls as unknown[][])[0][0]).toEqual({ botId: 'bot1', chat: { kind: 'dm', ref: '!team:matrix.test' }, person: { signedIn: true, identifier: 'uuid-omar', name: 'Omar' } });
+        // Read and listed as for a chat others read: never anyone's "Just you"
+        expect(t.orbit.listArtifactsInChat).toHaveBeenCalledWith(expect.objectContaining({ everyoneHere: true }));
+        expect(isOwnUpload('https://files.test/made.md', 'bot1', 'uuid-omar')).toBe(true);
+    });
+});

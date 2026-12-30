@@ -10,6 +10,9 @@
  */
 import type { BotConfiguration } from '../server/AdminApiService';
 import type { ReplyLimitReached } from '../ai/types';
+import { artifactIdOfCard, artifactIdsIn } from '../ai/ArtifactReferences';
+import { ARTIFACT_KEY } from '../ai/ArtifactTools';
+import type { TeamMade } from '../ai/TeamReplyTools';
 import type { MatrixEvent, EventHooks } from './MatrixAppServiceRouter';
 import { detectLanguage, type BotNoteState, type NoteLanguage } from './BotStatusNotes';
 import { holdsAKeyAnywhere, keyInChatReply, KEY_REDACTED_FIELD } from './KeyInChat';
@@ -44,6 +47,10 @@ export interface TeamAsk {
     botId: string;
     config: BotConfiguration;
     asker: { uuid: string; name: string; matrixUserId: string };
+    /** The team chat's room. */
+    roomId: string;
+    /** Artifacts they pointed at themselves: a pasted link, or a card they replied to. */
+    pointed: string[];
     /** Everyone in the Brick, by name. */
     team: string[];
     history: TeamLine[];
@@ -53,7 +60,7 @@ export interface TeamAsk {
     replyingTo?: TeamLine;
 }
 
-export type TeamAnswer = { text: string } | { limit: ReplyLimitReached } | { resting: string } | { failed: true };
+export type TeamAnswer = { text: string; made?: TeamMade } | { limit: ReplyLimitReached } | { resting: string } | { failed: true };
 
 export interface TeamChatBridge {
     botUserId(botId: string): string;
@@ -72,6 +79,8 @@ export interface TeamChatBridge {
     /** The words of a voice note, heard on the sender's own allowance; null when it could not be heard. */
     hear(botId: string, event: MatrixEvent, note: { data: Buffer; filename: string; seconds?: number }, sender: { userId: string }): Promise<string | null>;
     reply(botId: string, ask: TeamAsk): Promise<TeamAnswer | null>;
+    /** Sends what an answer made (files, artifact cards) after its words, each marked as answering `forSender`. */
+    attach(botId: string, roomId: string, made: TeamMade, forSender: string): Promise<void>;
 }
 
 const clip = (text: string): string => (text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)}…` : text);
@@ -252,10 +261,14 @@ export class TeamChat {
             const replyingTo = replied ? teamLines([asEdited(replied, all)], state.roster.people, botUserId, name)[0] : undefined;
             // From here whoever asked pays for this message, so it is never handled a second time
             await hooks?.paid();
+            const pointed = artifactIdsIn(typedWords(content));
+            const card = replied ? artifactIdOfCard(replied.content?.[ARTIFACT_KEY]) : undefined;
             const answer = await this.bridge.reply(botId, {
                 botId,
                 config,
                 asker: { uuid: speaker.uuid, name: speaker.name, matrixUserId: event.sender },
+                roomId,
+                pointed: card ? [...new Set([...pointed, card])] : pointed,
                 team: state.roster.people.map((person) => person.name),
                 history: teamLines(before, state.roster.people, botUserId, name),
                 text,
@@ -273,7 +286,10 @@ export class TeamChat {
                 const now = await this.rooms.check(botId, roomId);
                 if (!now) return;
                 if (now.blocked) sent = await this.say(botId, roomId, TEAM_HELD_LINE, {}, 'm.notice');
-                else sent = await this.say(botId, roomId, 'resting' in answer ? answer.resting : answer.text, { [TEAM_FOR_KEY]: event.sender });
+                else {
+                    sent = await this.say(botId, roomId, 'resting' in answer ? answer.resting : answer.text, { [TEAM_FOR_KEY]: event.sender });
+                    if ('text' in answer && answer.made) await this.bridge.attach(botId, roomId, answer.made, event.sender);
+                }
             }
             if (sent) await hooks?.answered?.(sent);
         } finally {
