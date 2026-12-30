@@ -63,8 +63,6 @@ const DIRECT_CHAT_TIMEOUT_MS = 5000;
 const SESSION_EXCHANGE_MS = 15_000;
 /** How long a change to one of the person's Bricks may take before it counts as failed, so no switch or button hangs. */
 const BRICK_WRITE_TIMEOUT_MS = 20_000;
-/** How long a save that makes Orbit read public pages may take. */
-const WEBSITE_PAGES_TIMEOUT_MS = 120_000;
 /**
  * The header a control of a computer job carries its own id in (GPT's sixth answer, finding 4): Orbit does that control once per id and answers a repeat with what it did the first
  * time, so a tap whose request is sent again (the sign-in was renewed in the middle of it) pauses once, cancels once and makes one note.
@@ -1774,31 +1772,6 @@ export class BotApiService {
         });
     }
 
-    /**
-     * The MCP link for what a person typed, a website or the link itself ("App website or MCP link"). Nothing is saved and no key
-     * is sent: the person confirms the address first. An Orbit without it answers 404 and the sheet checks the link itself.
-     */
-    async findAppLink(address: string, signal?: AbortSignal): Promise<unknown> {
-        if (!this.isInitialized()) throw new Error("BotApiService not initialized");
-        const response = await this.fetch("/api/me/apps/find-link", {
-            method: "POST",
-            body: JSON.stringify({ address }),
-            signal,
-        });
-        const body = await response.text();
-        return body ? (JSON.parse(body) as unknown) : undefined;
-    }
-
-    /** The words for "Start with {Brick}" on an App's page in Orbit: Orbit writes them, for the token its button carried. */
-    async getRegisterHelp(token: string): Promise<string> {
-        const answer = (await this.appsCall("/api/me/apps/register-help", {
-            method: "POST",
-            body: JSON.stringify({ token }),
-        })) as { words?: unknown } | undefined;
-        if (typeof answer?.words !== "string" || !answer.words) throw new Error("Orbit sent no words");
-        return answer.words;
-    }
-
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
     async getMyApps(): Promise<unknown> {
         return await this.appsCall("/api/me/apps");
@@ -1919,11 +1892,10 @@ export class BotApiService {
      * "Connect" on an app of the list a super admin keeps (by its key): makes the person's connection to it, or answers
      * the one they already have. Nothing signs in yet and no Brick uses it yet. Answers its id.
      */
-    async connectListedApp(key: string, secret?: string): Promise<string> {
+    async connectListedApp(key: string): Promise<string> {
         const answer = (await this.appsCall("/api/me/apps", {
             method: "POST",
-            // Each person's own key goes with it, for an App that takes one; it is never read back
-            body: JSON.stringify({ catalogKey: key, ...(secret ? { key: secret } : {}) }),
+            body: JSON.stringify({ catalogKey: key }),
         })) as { id?: unknown } | undefined;
         if (typeof answer?.id !== "string" || !answer.id) throw new Error("The app was not connected");
         return answer.id;
@@ -2290,61 +2262,6 @@ export class BotApiService {
         );
     }
 
-    /** A Brick's website as its owner sees it (item 73): sites, what visitors get, who pays, limits and counts. */
-    async getBrickWebsite(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/website`, {});
-    }
-
-    /** Saves what the owner changed on the Website screen; answers the screen again. */
-    async saveBrickWebsite(brickId: string, change: object): Promise<unknown> {
-        const options = { method: "PUT", body: JSON.stringify(change) };
-        const endpoint = `/api/bricks/${encodeURIComponent(brickId)}/website`;
-        // Saving public pages makes Orbit read each of them first, which takes longer than a switch
-        if (!("pages" in change)) return await this.brickWrite(endpoint, options);
-        return await this.withDeadline("Orbit did not answer in time", WEBSITE_PAGES_TIMEOUT_MS, async (signal) => {
-            const response = await this.fetch(endpoint, { ...options, signal });
-            return (await response.json()) as unknown;
-        });
-    }
-
-    /** Looks at one of the sites for the bubble's line of code. */
-    async checkBrickWebsiteSite(brickId: string, site: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/website/check`, {
-            method: "POST",
-            body: JSON.stringify({ site }),
-        });
-    }
-
-    /** The visitors' chats, newest first; `before` reads the ones older than it. */
-    async getBrickWebsiteChats(brickId: string, before?: string): Promise<unknown> {
-        const query = before ? `?before=${encodeURIComponent(before)}` : "";
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/website/chats${query}`, {});
-    }
-
-    /** One visitor's chat. */
-    async getBrickWebsiteChat(brickId: string, visitorId: string): Promise<unknown> {
-        return await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/website/chats/${encodeURIComponent(visitorId)}`,
-            {}
-        );
-    }
-
-    /** "Let Brick carry on": the visitor's request for a person is dealt with. */
-    async carryOnBrickWebsiteChat(brickId: string, visitorId: string): Promise<unknown> {
-        return await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/website/chats/${encodeURIComponent(visitorId)}`,
-            { method: "POST" }
-        );
-    }
-
-    /** "Ask for more" Universe AI replies when the website ran out of them. */
-    async askBrickWebsiteReplies(brickId: string, lang: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/website/ask-for-more`, {
-            method: "POST",
-            body: JSON.stringify({ lang }),
-        });
-    }
-
     /** What a person's Bricks' computers made, whose Brick is gone: theirs, with "A deleted Brick" on them. */
     async getDeletedBrickResults(cursor?: string | null): Promise<unknown> {
         return await this.brickWrite(
@@ -2377,13 +2294,20 @@ export class BotApiService {
     }
 
     /** The look before creating a Brick from a template (`{ template }`). Rejects with status 404 when it is not there. */
-    async getTemplatePreview(templateId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}`, {});
+    async getTemplatePreview(templateId: string, fromDiscover = false): Promise<unknown> {
+        // From Discover, Orbit credits the maker by their public name only
+        const from = fromDiscover ? "?from=discover" : "";
+        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}${from}`, {});
     }
 
     /** "Create Brick": the person's own new Brick from a template. Answers with its card and where it came from. */
-    async useTemplate(templateId: string, name?: string): Promise<unknown> {
-        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}/use`, {
+    async useTemplate(templateId: string, name?: string, fromDiscover = false, version?: number): Promise<unknown> {
+        const query = new URLSearchParams();
+        if (fromDiscover) query.set("from", "discover");
+        // The version they read: Orbit refuses ("changed") when the maker has shared a newer one since
+        if (version !== undefined) query.set("version", String(version));
+        const asked = query.toString() ? `?${query.toString()}` : "";
+        return await this.brickWrite(`/api/brick-templates/${encodeURIComponent(templateId)}/use${asked}`, {
             method: "POST",
             body: JSON.stringify(name ? { name } : {}),
         });
@@ -3445,10 +3369,6 @@ export class BotApiService {
         name?: string;
         signsInWith?: string;
         revocationUrl?: string | null;
-        /** Who the sign-in says it is, and whether the code is sent to another site than the sign-in page's (`tokenHost`) */
-        issuer?: string | null;
-        tokenHost?: string;
-        tokenElsewhere?: boolean;
     }> {
         if (!this.isInitialized()) throw new Error("BotApiService not initialized");
         const response = await this.fetch(

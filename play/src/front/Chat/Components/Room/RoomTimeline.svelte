@@ -108,7 +108,6 @@
     } from "../../Bricks/BrickHello";
     import { connectFromCard } from "../../Bricks/Apps/ChatConnect";
     import { connectApp } from "../../Bricks/Apps/ConnectApp";
-    import { askListedKey } from "../../Bricks/Apps/ListedKey";
     import { openAppsPage } from "../../Bricks/Apps/OpenApps";
     import { signInInPopup } from "../../Bricks/Apps/Reconnect";
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
@@ -131,7 +130,6 @@
     } from "../../Bricks/GuestBrick";
     import { guestChatCarrying } from "../../Bricks/GuestBrickCarry";
     import { drawnGuestChats } from "../../Bricks/GuestBrickMessages";
-    import { retiredReviews } from "../../Bots/BotReview";
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
@@ -156,7 +154,6 @@
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
-    import { composerWordsRequestStore } from "../../Stores/ComposerWordsRequestStore";
     import Message from "./Message.svelte";
     import { sentAt, withNotSent } from "./withNotSent";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
@@ -169,7 +166,6 @@
         stillPinnedToBottom,
     } from "./TimelinePin";
     import MessageInputBar from "./MessageInputBar.svelte";
-    import { composerWordsKey, keepWords } from "./KeptComposerWords";
     import DropPickedReply from "./DropPickedReply.svelte";
     import MessageSystem from "./MessageSystem.svelte";
     import CopiedPill from "./MessageActions/CopiedPill.svelte";
@@ -239,15 +235,6 @@
             room instanceof MatrixChatRoom
                 ? room.sendMessageConfirmed(words, pick)
                 : Promise.reject(new Error("no chat")),
-        pickFiles: () => messageInputBarRef?.openFilePicker(),
-        stopReview: (review, cardEventId) =>
-            room instanceof MatrixChatRoom
-                ? room.stopReview(review, cardEventId)
-                : Promise.reject(new Error("no chat")),
-        reviewedFile: (name, bytes, cardMessageId, sourceEventId) =>
-            room instanceof MatrixChatRoom
-                ? room.reviewedFile(name, bytes, cardMessageId, sourceEventId)
-                : Promise.resolve(undefined),
         holdPicture: (reference) =>
             room instanceof MatrixChatRoom
                 ? room.holdCardPicture(reference)
@@ -338,24 +325,15 @@
     let voiceWordsSubscription: { unsubscribe(): void } | undefined;
     $: {
         voiceWordsSubscription?.unsubscribe();
-        voiceWordsSubscription = proximityRoom?.voiceWordsForComposer.subscribe(wordsIntoBox);
+        voiceWordsSubscription = proximityRoom?.voiceWordsForComposer.subscribe((words) =>
+            messageInputBarRef?.putText(words)
+        );
     }
     onDestroy(() => voiceWordsSubscription?.unsubscribe());
     onDestroy(() => callBarInChatStore.set(false));
     function editVoiceDraft(turnId: string) {
         const words = proximityRoom?.editVoiceDraft(turnId);
-        if (words !== undefined) wordsIntoBox(words);
-    }
-    // Into this chat's box, or kept for it while it has none: the words are already taken from where they were
-    function wordsIntoBox(words: string) {
-        if (messageInputBarRef) messageInputBarRef.putText(words).catch((error: unknown) => console.error(error));
-        else keepWords(composerWordsKey(room), words);
-    }
-    // Words asked for in this chat from outside it (an App to register with their Brick's help): into the box, unsent
-    $: if ($composerWordsRequestStore?.roomId === room.id && messageInputBarRef) {
-        const { words } = $composerWordsRequestStore;
-        composerWordsRequestStore.set(undefined);
-        messageInputBarRef.putText(words).catch((error: unknown) => console.error(error));
+        if (words !== undefined) messageInputBarRef?.putText(words);
     }
     $: matrixRoom = room instanceof MatrixChatRoom ? room : undefined;
     // The Brick for guests (#1997): a chat this device keeps, drawn by the same timeline as every chat
@@ -452,9 +430,6 @@
         : messages;
     $: drawnStore = drawnGuestChats(allMessages, LL, () => gameManager.getPlayerName());
     $: drawnMessages = $drawnStore;
-    // The card that counted a long file review leaves the chat once its finished card is there
-    $: retiredStore = retiredReviews(drawnMessages);
-    $: retired = $retiredStore;
     $: timelineEntries = (
         shownSession
             ? (shownSession.entries as TimelineEntry<ChatMessage & { session?: ProximitySessionMarker }>[])
@@ -462,13 +437,7 @@
                   drawnMessages as (ChatMessage & { session?: ProximitySessionMarker })[],
                   $spaceJoinedAt
               )
-    ).filter(
-        (entry) =>
-            !entry.message.transcriptNotice &&
-            !entry.message.toolSignIn &&
-            !entry.message.githubAccess &&
-            !retired.has(entry.message.id)
-    );
+    ).filter((entry) => !entry.message.transcriptNotice && !entry.message.toolSignIn && !entry.message.githubAccess);
     function isNoticeEntry(entry: TimelineEntry<ChatMessage & { session?: ProximitySessionMarker }>): boolean {
         return (
             ((entry.role === "start" || entry.role === "resume") && entry.message.session !== undefined) ||
@@ -504,10 +473,6 @@
         drawnForStay = shownSession?.id;
         firstDrawDone = false;
         drawnFromId = undefined;
-    }
-    // A counting card that left was the oldest drawn: drawing starts at the one after it, not back at the top
-    $: if (drawnFromId !== undefined && retired.has(drawnFromId)) {
-        drawnFromId = drawnMessages[drawnMessages.findIndex((message) => message.id === drawnFromId) + 1]?.id;
     }
     $: entryIds = timelineEntries.map((entry) => entry.message.id);
     $: if (!firstDrawDone && entryIds.length > 0) {
@@ -926,7 +891,6 @@
         const text = $LL.chat.brick.appCard;
         return connectFromCard(offer, brickId, {
             connectListedApp: (key) => botApiService.connectListedApp(key),
-            connectWithKey: askListedKey,
             signIn: (makeApp, alreadyConnected) => signInInPopup(makeApp, { alreadyConnected }),
             connectReadyMade: ({ key, name }) =>
                 connectApp({ kind: "readyMade", key, name, blurb: "", connectionId: null }),

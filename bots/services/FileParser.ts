@@ -28,10 +28,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
-import { isZipType, zipSizesForRead } from './filereading/limits';
-import type { ZipSizeLimits } from './filereading/types';
+import { READ_LIMITS, zipReadingOn } from './filereading/limits';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
+import type { SheetCheckOp, SheetCheckResult, SheetOp, SheetOpResult } from './filereading/sheetOpTypes';
+import { MAX_MADE_FILE_BYTES } from '../ai/MakeFileTool';
 
 /** How much of a file or page is read when the caller does not say: the recommended "Reads from a page or file" (Orbit #666). */
 const MAX_FILE_CHARS = 50_000;
@@ -72,8 +73,6 @@ export interface ParseOptions {
     priority?: Priority;
     /** Ends the read (a Forget): its process is stopped and nothing is kept. */
     signal?: AbortSignal;
-    /** The bot the read is for: Orbit is asked by it for the ZIP sizes before a ZIP is opened. */
-    botId?: string;
 }
 
 /** Files whose bytes were already read and checked, by their link: inside `FileParser.withLoadedFiles`, the only ones that can be read. */
@@ -162,12 +161,18 @@ export class FileParser {
             return FileParser.readWithPool('presentation', url, base, maxChars, options);
         }
 
-        // ZIP archives: never read on this thread
-        if (isZipType(mt)) {
-            const zip = await zipSizesForRead(options.botId);
-            // Not opened under sizes that may not be Orbit's; only the model is told
-            if (!zip) return { ...base, type: 'document', summary: 'ZIP file not read: it could not be read just now', outcome: 'cancelled' };
-            return FileParser.readWithPool('archive', url, base, maxChars, options, zip);
+        // ZIP archives: switchable on their own (BOT_ZIP_READING=off), and never read on this thread
+        if (mt === 'application/zip' || mt === 'application/x-zip-compressed' || mt === 'application/x-zip') {
+            if (!zipReadingOn()) {
+                return {
+                    ...base,
+                    type: 'document',
+                    text: "[Couldn't read this ZIP file: reading ZIP files is switched off for now. Ask them to send the files one by one]",
+                    summary: 'ZIP file — reading is switched off',
+                    outcome: 'unsupported',
+                };
+            }
+            return FileParser.readWithPool('archive', url, base, maxChars, options);
         }
 
         // Web pages (HTML) — extract with Readability + Turndown
@@ -205,9 +210,7 @@ export class FileParser {
         url: string,
         base: { url: string; mimeType: string },
         maxChars: number,
-        options: ParseOptions,
-        /** The ZIP sizes this read was let in under: what Orbit says while the file downloads is for the next one. */
-        zip?: ZipSizeLimits
+        options: ParseOptions
     ): Promise<ParsedFile> {
         const pool = ParserPool.shared();
         let ticket: Ticket | null = null;
@@ -219,13 +222,78 @@ export class FileParser {
             const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived));
             ticket.setBytes(buffer.byteLength);
             const output = await ticket.run(
-                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), ...(zip ? { zip } : {}) },
+                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8) },
                 new Uint8Array(buffer),
                 options.signal
             );
             return { ...base, ...output };
         } catch (error: any) {
             return FileParser.unread(kind, error, base);
+        } finally {
+            ticket?.release();
+        }
+    }
+
+    /**
+     * Copy, split or change a workbook (#2200) through the same pool: the file is fetched once, and one run of the parser
+     * process does the whole operation on those bytes. Room is held for the file, what is made from it and the copy of that
+     * opened again to be checked, before anything is downloaded. Throws `PoolRefusal`; there is no other way to run it.
+     */
+    static async runSheetOp(url: string, op: SheetOp, options: ParseOptions = {}): Promise<SheetOpResult> {
+        const pool = ParserPool.shared();
+        // A split answers with many files at once, up to what a reader may write back; a copy or a change with one
+        const made = op.op === 'split' ? READ_LIMITS.maxOutputBytes : 2 * MAX_MADE_FILE_BYTES;
+        let ticket: Ticket | null = null;
+        try {
+            if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
+            await FileParser.validateUrl(url);
+            ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive', reserveBytes: DOWNLOAD_CAP_BYTES + made });
+            const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived + made));
+            ticket.setBytes(buffer.byteLength + made);
+            const output = await ticket.run(
+                { kind: 'spreadsheet', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', maxChars: 0, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), op },
+                new Uint8Array(buffer),
+                options.signal
+            );
+            if (!output.op) throw new PoolRefusal('crashed', 'the file reader gave no usable answer');
+            return output.op;
+        } finally {
+            ticket?.release();
+        }
+    }
+
+    /**
+     * Count a workbook, or compare it with a second one (#2200), in one run of the parser process on the bytes fetched here.
+     * Room is held for every file before anything is downloaded. Throws `PoolRefusal`; there is no other way to run it.
+     */
+    static async runSheetCheck(urls: readonly string[], check: SheetCheckOp, options: ParseOptions = {}): Promise<SheetCheckResult> {
+        const pool = ParserPool.shared();
+        let ticket: Ticket | null = null;
+        try {
+            if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
+            for (const url of urls) await FileParser.validateUrl(url);
+            ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive', reserveBytes: DOWNLOAD_CAP_BYTES * urls.length });
+            const files: Uint8Array[] = [];
+            let held = 0;
+            for (const url of urls) {
+                const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(held + arrived));
+                files.push(new Uint8Array(buffer));
+                held += buffer.byteLength;
+                ticket.setBytes(held);
+            }
+            const output = await ticket.run(
+                {
+                    kind: 'spreadsheet',
+                    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    maxChars: 0,
+                    timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8),
+                    check: { ...check, ...(files.length > 1 ? { secondAt: files[0].byteLength } : {}) },
+                },
+                files.length > 1 ? Buffer.concat(files) : files[0],
+                options.signal
+            );
+            if (!output.check) throw new PoolRefusal('crashed', 'the file reader gave no usable answer');
+            return output.check;
         } finally {
             ticket?.release();
         }

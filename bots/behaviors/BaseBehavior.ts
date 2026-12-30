@@ -2,7 +2,6 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
-import { rememberReviewSource, type ReviewNews } from '../ai/ReviewCards';
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -20,6 +19,7 @@ import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
 import type { ResponseProcessor, ProcessedResponse } from '../ai/ResponseProcessor';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd } from '../ai/EmotionParser';
 import { universeArtifactIdOf } from '../ai/ArtifactReferences';
+import { artifactsEnabled } from '../ai/ArtifactTools';
 import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { BotBusyError } from '../utils/summonErrors';
 import type { ParsedFile } from '../services/FileParser';
@@ -1888,7 +1888,7 @@ export abstract class BaseBehavior {
          * answer (an attempt may make cards of its own), and `restore` puts them back into what the checks gave. Without it the checks see the text as it is.
          */
         shieldReplacement?: (replacement: string) => { text: string; restore: (checked: string) => string };
-    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean; reviewNews?: ReviewNews[] }> {
+    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean }> {
         const {
             botId,
             playerId,
@@ -1929,8 +1929,6 @@ export abstract class BaseBehavior {
         let toolsRan = false;
         // A retry's own tool rounds read a file review's notes: the reply that is sent is made from them, so it is checked again right before it goes (the first try's flag does not cover it)
         let usedReviewNotes = false;
-        // What a retry's own tools did to a long review, for its cards
-        const reviewNews: ReviewNews[] = [];
         const maxRegenerationAttempts = 3;
         const repetitionThreshold = 0.85; // Block at 85% similarity, not just exact duplicates
         let currentRepetitionScore = initialProcessed.metrics.repetitionScore;
@@ -1980,10 +1978,6 @@ export abstract class BaseBehavior {
                 ), spaceName, botId, playerId, abortSignal)) {
                     if (chunk.usedReviewNotes) {
                         usedReviewNotes = true;
-                        continue;
-                    }
-                    if (chunk.reviewNews) {
-                        reviewNews.push(chunk.reviewNews);
                         continue;
                     }
                     if (chunk.githubAccess) {
@@ -2151,7 +2145,7 @@ export abstract class BaseBehavior {
             }
         }
 
-        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}), ...(reviewNews.length ? { reviewNews } : {}) };
+        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}) };
     }
 
     /**
@@ -2678,10 +2672,7 @@ export abstract class BaseBehavior {
                     maxTextChars,
                     ...(where.others?.length ? { others: where.others } : {}),
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
-                    onRef: (ref) => {
-                        if (file.upload.eventId) rememberReviewSource(where.botId, ref, file.upload.eventId);
-                        nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds }));
-                    },
+                    onRef: (ref) => nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds })),
                 };
             });
             void chatFileKeeper.keepAll(admin, jobs);
@@ -2764,9 +2755,9 @@ export abstract class BaseBehavior {
         const linked = [...new Set([url, ...(galleryUrls || [])])];
         // A Universe share address (`<Orbit>/a/<id>`) is an artifact, not a page to fetch: its page is only a frame around it,
         // so reading it gave the bot a title and nothing inside (10 Dec). The bot is told to read it with read_artifact, where
-        // Orbit still decides what it may see. read_artifact is not offered in every turn (a visitor's,
+        // Orbit still decides what it may see. Only where artifacts are on; read_artifact is not offered in every turn (a visitor's,
         // a guest's), so the line says what to do without it too.
-        const orbitUrls = this.adminApiService?.isConfigured?.() ? this.adminApiService.orbitUrls?.() : undefined;
+        const orbitUrls = artifactsEnabled() && this.adminApiService?.isConfigured?.() ? this.adminApiService.orbitUrls?.() : undefined;
         const artifactLinks = linked.map((link) => universeArtifactIdOf(link, orbitUrls)).filter((id): id is string => !!id);
         const allUrls = linked.filter((link) => !universeArtifactIdOf(link, orbitUrls));
         const readChars = readCharsOverride ?? this.aiService?.readCharsFor(botId ?? this.bot?.getBotId());

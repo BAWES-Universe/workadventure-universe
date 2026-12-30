@@ -24,16 +24,6 @@
     export let onConnected: (appId: string, abandoned: boolean) => void;
     /** Orbit says the App needs its one-time setup first: the page reads the App again, which then asks for the setup */
     export let onSetupNeeded: () => void;
-    /** Sends what was typed and answers the connection's id; an App of the directory unless said otherwise */
-    export let connectWith: (body: Record<string, string>) => Promise<string> = (body) =>
-        botApiService.connectAppWithKey(appKey, body);
-    /** What is said about where the key goes, when it is not the directory's own way */
-    export let safeLine: string | undefined = undefined;
-    /**
-     * Nothing closes the sheet while the key is being checked, for a caller that would report a closed sheet as "stopped": a
-     * request already on its way cannot be called back, and the App may well connect
-     */
-    export let holdWhileSending = false;
 
     $: text = $LL.chat.brick.apps.directory;
     let values: Record<string, string> = {};
@@ -49,14 +39,6 @@
     });
 
     $: canSend = !busy && fields !== null && fields.length > 0;
-    $: held = holdWhileSending && busy;
-
-    /** Cancel, Escape and a tap outside */
-    function close() {
-        // Asked here as well as of `held`: a tap can land before the button is redrawn
-        if (holdWhileSending && busy) return;
-        onClose();
-    }
 
     function words(which: KeyProblem): string {
         switch (which) {
@@ -84,7 +66,7 @@
         problem = undefined;
         const body = fieldsBody(fields, values);
         try {
-            const id = await connectWith(body);
+            const id = await botApiService.connectAppWithKey(appKey, body);
             // What was typed leaves this window the moment it is sent
             // eslint-disable-next-line require-atomic-updates
             values = {};
@@ -101,7 +83,7 @@
 <AppSheet
     title={text.keySheetTitle({ app: appName })}
     sub={text.keySheetSub({ app: appName })}
-    onClose={close}
+    {onClose}
     testId="keyConnectSheet"
     stickyButtons
 >
@@ -146,11 +128,9 @@
             </p>
         {/if}
     {/if}
-    <p class="kc-help" data-testid="keyConnectSafe">{safeLine ?? text.keySafe({ app: appName })}</p>
+    <p class="kc-help" data-testid="keyConnectSafe">{text.keySafe({ app: appName })}</p>
     <svelte:fragment slot="buttons">
-        <PageButton tall disabled={held} testId="keyConnectCancel" on:click={close}
-            >{$LL.chat.brick.apps.cancel()}</PageButton
-        >
+        <PageButton tall testId="keyConnectCancel" on:click={onClose}>{$LL.chat.brick.apps.cancel()}</PageButton>
         {#if problem === "setup"}
             <PageButton tall go testId="keyConnectSetup" on:click={onSetupNeeded}>{text.keySetupButton()}</PageButton>
         {:else if fields && fields.length > 0}

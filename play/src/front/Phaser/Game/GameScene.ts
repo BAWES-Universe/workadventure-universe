@@ -39,6 +39,7 @@ import Debug from "debug";
 import { userMessageManager } from "../../Administration/UserMessageManager";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { urlManager } from "../../Url/UrlManager";
+import { openDiscover } from "../../Artifacts/Discover/open";
 import { mediaManager } from "../../WebRtc/MediaManager";
 import { iceServersManager } from "../../WebRtc/IceServersManager";
 import { UserInputManager } from "../UserInput/UserInputManager";
@@ -2299,7 +2300,7 @@ export class GameScene extends DirtyScene {
                 this.initExtensionModule();
 
                 this.tryOpenMapEditorWithToolEditorParameter();
-                this.tryAskBrickWithConnectHelpParameter();
+                this.tryOpenDiscoverWithParameter();
 
                 this.subscribeToStores();
 
@@ -3823,16 +3824,6 @@ export class GameScene extends DirtyScene {
         this.MapPlayersByKey.clear();
     }
 
-    /** "Start with {Brick}" in Orbit (an App that wants Universe registered first) opens the game with #connectHelp. */
-    private tryAskBrickWithConnectHelpParameter(): void {
-        const token = urlManager.getHashParameter("connectHelp");
-        if (!token) return;
-        urlManager.clearHashParameter();
-        import("../../Chat/Bricks/ConnectHelp")
-            .then(({ startConnectHelp }) => startConnectHelp(token))
-            .catch((error) => console.error(error));
-    }
-
     private tryOpenMapEditorWithToolEditorParameter(): void {
         const toolEditorParam = urlManager.getHashParameter("mapEditor");
         if (toolEditorParam) {
@@ -3887,6 +3878,13 @@ export class GameScene extends DirtyScene {
             }
             urlManager.clearHashParameter();
         }
+    }
+
+    /** "#discover=1": a public page's "Explore Discover" link lands here. */
+    private tryOpenDiscoverWithParameter(): void {
+        if (!urlManager.getHashParameter("discover")) return;
+        openDiscover();
+        urlManager.clearHashParameter();
     }
 
     /**

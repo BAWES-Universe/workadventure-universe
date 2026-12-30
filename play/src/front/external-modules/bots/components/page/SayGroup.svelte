@@ -17,11 +17,11 @@
     $: page = $LL.mapEditor.edit.bots.page;
     $: brief = sayBrief(bot.chatInstructions, page.say.none());
 
-    // "How much your Brick says" (approved 25 Dec 2026). A Brick with no saved choice counts as "Match me", as the bot server reads it.
+    // "How much your Brick says" (approved 25 Dec 2026). A Brick that never had the setting has none picked: it answers as before.
     type Length = "match" | "short" | "full";
-    let length: Length;
+    let length: Length | undefined;
     $: saved = bot.behaviorConfig?.answerLength;
-    $: length = saved === "short" || saved === "full" ? saved : "match";
+    $: length = saved === "match" || saved === "short" || saved === "full" ? saved : undefined;
     $: name = bot.name || "Brick";
     $: lengths = [
         {
@@ -95,7 +95,7 @@
                     class="bp-choice"
                     class:on={option.value === length}
                     aria-checked={option.value === length}
-                    tabindex={option.value === length ? 0 : -1}
+                    tabindex={option.value === length || (!length && index === 0) ? 0 : -1}
                     data-testid="bot-answer-{option.value}"
                     on:click={() => pickLength(option.value)}
                     on:keydown={(event) => moveChoice(event, index)}

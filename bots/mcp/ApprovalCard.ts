@@ -77,28 +77,6 @@ export function tidyName(name: string): string {
     return words ? words.charAt(0).toUpperCase() + words.slice(1) : 'Use a tool';
 }
 
-/** How Orbit ends the title of a paid action: " · $0.40 a use". */
-const PRICE_END = / · \$\d+(?:\.\d+)? a use$/;
-
-/** "$0.40", "$0.007", "$12": the amount as Orbit writes it. */
-function dollars(micros: number): string {
-    const [whole, cents = ''] = (micros / 1_000_000).toFixed(6).replace(/0+$/, '').split('.');
-    return `$${whole}${cents ? `.${cents.padEnd(2, '0')}` : ''}`;
-}
-
-/** A tool's title without the price it ends with now: a paid card says the price it was saved with instead. */
-export const withoutPrice = (title: string | undefined): string | undefined => title?.replace(PRICE_END, '');
-
-/**
- * A paid action's title, ending in the price saved with its card. When both don't fit, the words before are cut, never the amount.
- * A call with no saved price (nothing Universe pays for, or a free one) keeps its words.
- */
-export function pricedTitle(title: string, priceMicros: number | null | undefined, max: number = TITLE_MAX): string {
-    if (!priceMicros) return clip(title, max);
-    const end = ` · ${dollars(priceMicros)} a use`;
-    return `${clip(title.replace(PRICE_END, ''), max - end.length)}${end}`;
-}
-
 /** The action in the tool's own words: its title when it gave one, else its name tidied. The provider's name never shows in it. */
 export function cardTitle(toolName: string, toolTitle?: string): string {
     const words = withoutProvider((toolTitle?.trim() || tidyName(toolName)).replace(/\s+/g, ' '));
@@ -280,8 +258,7 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         title: facts.title,
         ...(facts.actsAs ? { actsAs: clip(facts.actsAs, 120) } : {}),
         lines: facts.lines,
-        // The button keeps the amount too when its words are cut to fit
-        options: cardOptions(pricedTitle(facts.title, facts.action.priceMicros, LABEL_MAX), everyTime ? null : facts.offer, facts.buttons),
+        options: cardOptions(facts.title, everyTime ? null : facts.offer, facts.buttons),
         ...(everyTime ? { everyTime: true } : {}),
         ...(facts.notReviewed ? { notReviewed: true } : {}),
         ...(facts.unfolded ? { unfolded: true } : {}),

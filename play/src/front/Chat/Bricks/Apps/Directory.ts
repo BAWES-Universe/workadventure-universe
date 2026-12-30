@@ -64,8 +64,6 @@ export interface DirectoryDetail extends DirectoryApp {
     /** Only for an App that takes the person's own key; null while Orbit could not say */
     keyFields: KeyField[] | null;
     guideUrl: string | null;
-    /** Set when new sign-ins go straight to the App's own sign-in: the address they go to, and whether it is https */
-    ownSignIn: { host: string; secure: boolean } | null;
 }
 
 export interface Ask {
@@ -162,13 +160,6 @@ const guide = (value: unknown): string | null => {
     return url && /^https:\/\/[^\s]+$/i.test(url) ? url : null;
 };
 
-/** An address that was not said to be secure is treated as not secure */
-const ownSignIn = (value: unknown): DirectoryDetail["ownSignIn"] => {
-    if (!isRaw(value)) return null;
-    const host = text(value.host);
-    return host ? { host, secure: value.secure === true } : null;
-};
-
 /** `GET /api/me/apps/directory/:key`: undefined when it is not that. */
 export function parseDirectoryDetail(value: unknown): DirectoryDetail | undefined {
     const row = parseDirectoryApp(value);
@@ -212,7 +203,6 @@ export function parseDirectoryDetail(value: unknown): DirectoryDetail | undefine
         allActionsCut: value.cut === true,
         keyFields,
         guideUrl: guide(value.guideUrl),
-        ownSignIn: ownSignIn(value.ownSignIn),
     };
 }
 
@@ -332,21 +322,10 @@ export function fieldsBody(
     return out;
 }
 
-/**
- * No answer came from Orbit itself (a timeout, a dropped connection, a gateway's 502 or 504): it may still have saved what
- * was sent.
- */
-export function answerLost(error: unknown): boolean {
-    const status = (error as { status?: unknown } | null)?.status;
-    return typeof status !== "number" || status === 502 || status === 504;
-}
-
 /** Why connecting an App with a key did not work, by what Orbit answered (the key itself is never in an answer). */
 export type KeyProblem = "refused" | "missing" | "unavailable" | "setup" | "failed";
 
 export function keyProblemOf(error: unknown): KeyProblem {
-    // Nothing can be said about what was saved, so it is never said that nothing was
-    if (answerLost(error)) return "unavailable";
     const status = (error as { status?: unknown } | null)?.status;
     switch (status) {
         case 422:

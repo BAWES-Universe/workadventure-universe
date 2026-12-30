@@ -11,8 +11,8 @@ RUN npm run tag-version && npm run ts-proto
 FROM node:20.18-bookworm-slim
 
 # curl for the healthcheck; ffmpeg measures a voice note's real length before anything is paid and writes the copy a hearing
-# provider gets (bots/voice/NoteLength.ts); prlimit (util-linux, already in the image) bounds it
-RUN apt-get update && apt-get install -y curl && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+# provider gets (bots/voice/NoteLength.ts); prlimit (util-linux) bounds it
+RUN apt-get update && apt-get install -y curl && apt-get install -y --no-install-recommends util-linux ffmpeg && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /usr/src/app
 
@@ -53,6 +53,8 @@ COPY bots/tsconfig.json ./bots/tsconfig.json
 
 WORKDIR /usr/src/app/bots
 
+# Build just the disposable reader and its dependencies once. A plain checkout uses parserChild.cjs.
+RUN command -v prlimit && ../node_modules/.bin/tsc -p tsconfig.parser.json && test -s dist/parser/services/filereading/parserChild.js
 
 # Expose REST API port
 EXPOSE 3001
