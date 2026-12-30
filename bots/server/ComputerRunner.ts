@@ -1002,6 +1002,8 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
         const onStop = () => turnController.abort();
         signal.addEventListener('abort', onStop, { once: true });
         let renewTimer: ReturnType<typeof setTimeout> | undefined;
+        // One retry of the background state that was not sent, at the end of the progress interval after a failed report: a step that starts inside the interval is not sent then, and a long command may say nothing more for minutes. Cleared when it is confirmed and when the turn ends
+        let backgroundRetry: ReturnType<typeof setTimeout> | undefined;
         let lost = false;
         // A superseded answer to a request outside this turn's own (the note acknowledgement) stops the reader the same way one to a renew does: the provider turn is the replacement's
         accepted.stop = () => {
@@ -1213,10 +1215,16 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                 await orbit
                     .action(job.botId, job.jobId, fenced({ action: 'progress', stepDone, label, ...(background === null ? {} : { background }) }, generation, ids.epoch))
                     .then((answer) => {
-                        if (answer.ok === false) backgroundFailedAt = at;
-                        else {
+                        if (answer.ok === false) {
+                            backgroundFailedAt = at;
+                            retryBackground();
+                        } else {
                             reportedBackground = sentBackground;
                             backgroundFailedAt = 0;
+                            if (background === reportedBackground && backgroundRetry) {
+                                clearTimeout(backgroundRetry);
+                                backgroundRetry = undefined;
+                            }
                         }
                         // Another worker owns the job: this turn stops, and nothing is cancelled (the machine and the turn are the replacement's)
                         if (answer.ok === false && runStaleOf(answer) && !turnController.signal.aborted) {
@@ -1227,6 +1235,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                     })
                     .catch(async (error) => {
                         backgroundFailedAt = at;
+                        retryBackground();
                         if (turnController.signal.aborted) return;
                         if (staleForOrbit(error) && runStaleOf(error)) {
                             superseded.add(ids.run);
@@ -1240,6 +1249,18 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
                         turnController.abort();
                         await cancelTurn();
                     });
+            };
+
+            const retryBackground = () => {
+                if (backgroundRetry || background === reportedBackground || lost || turnController.signal.aborted) return;
+                backgroundRetry = setTimeout(
+                    () => {
+                        backgroundRetry = undefined;
+                        if (lost || turnController.signal.aborted || background === reportedBackground) return;
+                        void report(true);
+                    },
+                    Math.max(0, timing.progressMs - (Date.now() - backgroundFailedAt))
+                );
             };
 
             // A turn that was stopped here (the pool had no room, the job's room was gone, a stop) before its stream opened, or while it waited to
@@ -1344,6 +1365,7 @@ export function createComputerRunner(deps: RunnerDeps): ComputerRunner {
             }
         } finally {
             if (renewTimer) clearTimeout(renewTimer);
+            if (backgroundRetry) clearTimeout(backgroundRetry);
             if (poolTimer) clearTimeout(poolTimer);
             if (poolWatch) clearTimeout(poolWatch);
             signal.removeEventListener('abort', onStop);

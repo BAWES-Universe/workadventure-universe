@@ -298,6 +298,42 @@ describe('a job that runs', () => {
         expect(told[1].stepDone).toBe(0);
     });
 
+    it('retries an unsent terminal flag at the end of the progress interval, even when another step started inside it and nothing completes for a while (game #2170)', async () => {
+        const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+        let told = -1;
+        const turn = (): TurnOpened => ({
+            ok: true,
+            events: (async function* () {
+                yield { type: 'created', id: 'r', sessionId: 's' } as RunnerEvent;
+                yield { type: 'tool', state: 'started', tool: 'terminal', label: 'npm install' } as RunnerEvent;
+                // another long command starts inside the interval after the lost report, and then nothing completes for a good while
+                await wait(10);
+                yield { type: 'tool', state: 'started', tool: 'terminal', label: 'npm run build' } as RunnerEvent;
+                await wait(250);
+                told = seen.actions.filter((a) => a.action === 'progress' && a.background === true).length;
+                yield { type: 'tool', state: 'completed', tool: 'terminal' } as RunnerEvent;
+                yield { type: 'completed', outputText: '[[done]]', usage: null } as RunnerEvent;
+            })(),
+        });
+        const { orbit, seen } = fakeOrbit([turn]);
+        const action = orbit.action;
+        let lost = 1;
+        orbit.action = async (botId, jobId, body) => {
+            if (body.action === 'progress' && lost > 0) {
+                lost--;
+                seen.actions.push(body);
+                throw new Error('Orbit could not be reached');
+            }
+            return action(botId, jobId, body);
+        };
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, timing: { waitMs: 0, progressMs: 40, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [JOB];
+        await runner.tick();
+        await runner.idle();
+        // The lost report and its retry were both before the long step ended (nothing had completed yet)
+        expect(told).toBeGreaterThanOrEqual(2);
+    });
+
     it('sends no `background` before any step has been named, so Orbit keeps it unsaid', async () => {
         const events: RunnerEvent[] = [
             { type: 'created', id: 'r', sessionId: 's' },
