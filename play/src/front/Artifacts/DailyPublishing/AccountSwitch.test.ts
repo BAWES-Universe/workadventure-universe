@@ -1,0 +1,89 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { tick } from "svelte";
+import type * as SvelteRuntime from "svelte";
+import { readable } from "svelte/store";
+import { wordsFor } from "../../../i18n/dailyPublishing";
+import { loadPersonal, saveNote } from "./api";
+import DailyPublishing from "./DailyPublishing.svelte";
+
+// The tests run Svelte's server build, where onMount does nothing: the view reloads on return from onMount.
+vi.mock("svelte", async (importOriginal) => {
+    const actual = await importOriginal<typeof SvelteRuntime>();
+    // eslint-disable-next-line svelte/no-svelte-internal
+    const internal = await import("svelte/internal");
+    return {
+        ...actual,
+        onMount: (run: () => unknown) => {
+            internal.get_current_component().$$.on_mount.push(run);
+        },
+    };
+});
+vi.mock("../../../i18n/i18n-svelte", () => ({ locale: readable("en-US") }));
+// The token is what another tab replaces. Here it is just the account's name.
+const stored = vi.hoisted(() => ({ token: "sara" }));
+vi.mock("../../Connection/LocalUserStore", () => ({
+    localUserStore: {
+        isLogged: () => true,
+        getAuthToken: () => stored.token,
+        identifierOf: (token: string) => token,
+    },
+}));
+vi.mock("../chatArtifactsList", () => ({ yourArtifactsList: () => readable({ artifacts: [] }) }));
+vi.mock("../../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "https://play.example/" }));
+
+const words = wordsFor("en-US");
+const personal = (note: string) => ({
+    userId: stored.token,
+    today: "2026-12-15",
+    week: [],
+    teams: [],
+    days: [{ date: "2026-12-14", note, items: [] }],
+    pins: [],
+});
+const request = vi.fn<(url: string, init: { headers: Record<string, string> }) => Promise<Response>>();
+const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body)));
+const later = () =>
+    new Promise<void>((resolve) => {
+        setTimeout(resolve);
+    });
+
+describe("Another tab signs in as someone else", () => {
+    let shell: DailyPublishing | undefined;
+    beforeEach(() => {
+        stored.token = "sara";
+        vi.stubGlobal("fetch", request);
+    });
+    afterEach(() => {
+        shell?.$destroy();
+        shell = undefined;
+        request.mockReset();
+        vi.unstubAllGlobals();
+        document.body.replaceChildren();
+    });
+
+    it("sends writing only as the account that loaded the view", async () => {
+        request.mockImplementation(() => answer(personal("Sara's note")));
+        const view = await loadPersonal();
+        stored.token = "noor";
+        await expect(saveNote("2026-12-14", "Sara's note", view.account)).rejects.toThrow("Session changed");
+        expect(request).toHaveBeenCalledOnce();
+    });
+
+    it("takes the first account's day off the screen, even when the new one cannot be read", async () => {
+        request.mockImplementation(() => answer(personal("Sara's note")));
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await later();
+        await tick();
+        document.querySelector<HTMLButtonElement>(".calendar button.published")?.click();
+        await tick();
+        expect(document.querySelector("textarea")?.value).toBe("Sara's note");
+
+        stored.token = "noor";
+        request.mockImplementation(() => Promise.reject(new Error("offline")));
+        window.dispatchEvent(new Event("focus"));
+        await later();
+        await tick();
+        expect(document.querySelector("textarea")).toBeNull();
+        expect(document.body.textContent).toContain(words.failed);
+    });
+});

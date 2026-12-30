@@ -5,7 +5,7 @@
     import { wordsFor } from "../../../i18n/dailyPublishing";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { yourArtifactsList } from "../chatArtifactsList";
-    import { loadPersonal, type Draft, type Personal, type Pin } from "./api";
+    import { accountNow, loadPersonal, type Draft, type Personal, type Pin } from "./api";
     import { byDate, dayDone, label, monthGrid, moveMonth, openProject, receipt, type ShareResult } from "./calendar";
     import DayEditor from "./DayEditor.svelte";
     import TeamActivity from "./TeamActivity.svelte";
@@ -81,6 +81,14 @@
         draft = value;
     }
 
+    // Another tab signed in as someone else: the view in hand is not theirs to read or to save.
+    function dropOtherAccount() {
+        if (!me?.account || me.account === accountNow()) return;
+        me = undefined;
+        share = undefined;
+        draft = false;
+    }
+
     // A reload keeps the last view, Library included, while it runs and if it fails: nothing half done is lost. Closing the
     // window forgets the answer, and an answer that says they are in no team takes Library away.
     async function refresh() {
@@ -93,6 +101,7 @@
             access = "none";
             return;
         }
+        dropOtherAccount();
         const now = new Date();
         const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
         timer = setTimeout(() => {
@@ -230,6 +239,7 @@
             day={selected}
             pins={me.pins}
             userId={me.userId}
+            account={me.account}
             onNote={updateNote}
             onPins={updatePins}
             onOpen={openProject}
