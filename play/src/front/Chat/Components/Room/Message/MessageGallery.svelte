@@ -143,7 +143,7 @@
 
 <div class="gallery-container" class:gallery-capped={capped}>
     <!-- IMAGE ZONE: images + videos in a grid -->
-    {#each $content.deferredFiles ?? [] as file}
+    {#each $content.deferredFiles ?? [] as file (file.loadFile)}
         <MessageFile content={readable({ ...file, body: file.filename ?? "" })} />
     {/each}
     {#if allItems.length === 0 && !$content.deferredFiles}
