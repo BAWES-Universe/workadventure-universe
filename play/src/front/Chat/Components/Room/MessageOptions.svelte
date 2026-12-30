@@ -35,6 +35,7 @@
     $: hasMore =
         forwardInMore ||
         $actions.copyText !== undefined ||
+        $actions.code !== undefined ||
         $actions.pin !== undefined ||
         $actions.edit ||
         $actions.delete;

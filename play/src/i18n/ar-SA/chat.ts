@@ -29,6 +29,24 @@ const chat: DeepPartial<Translation["chat"]> = {
         visitCard: "بطاقة الزيارة",
         addFriend: "إضافة صديق",
     },
+    directChat: {
+        // Arabic says one and two members in a word, with no number: the type asks for {count} where `??` puts it.
+        members: "{{count: لا أعضاء|عضو واحد|عضوان|?? أعضاء|?? عضوًا|?? عضو}}" as unknown as "{count}",
+    },
+    fileViewer: {
+        webPageFile: "ملف صفحة ويب",
+        loadSize: "تحميل {size}",
+        notDownloaded: "ملف كبير. لم يتم تنزيل أي شيء بعد.",
+        largeFile: "ملف كبير.",
+        pagesFull: "هناك صفحتان قيد التشغيل. إذا شغّلت هذه الصفحة، فستُغلق صفحة \u2066{name}\u2069.",
+        closePageTitle: "هل تريد إغلاق \u2066{name}\u2069 لتشغيل \u2066{next}\u2069؟",
+        closePageBody:
+            "سبق أن استخدمت هذه الصفحة. إذا أغلقتها، فستبدأ من جديد عند فتحها مرة أخرى. كما أن مغادرة المحادثة تغلقها.",
+        closePageKeep: "إبقاء الصفحة مفتوحة",
+        closePageRun: "إغلاقها وتشغيل الصفحة الجديدة",
+        run: "تشغيل",
+        stop: "إيقاف",
+    },
     loader: "جار التحميل...",
     typing: "يكتب...",
     users: "المستخدمون",
