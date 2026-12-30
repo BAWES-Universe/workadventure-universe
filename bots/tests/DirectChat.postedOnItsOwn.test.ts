@@ -314,6 +314,48 @@ describe('keeping what a Brick posted', () => {
         vi.useRealTimers();
     });
 
+    it('keeps an already delivered post after a temporary read failure, without sending it again', async () => {
+        vi.useFakeTimers();
+        const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const { bridge, client, deps, loadMemories, lines, persistent } = unread(async () => []);
+            const save = vi.spyOn(persistent.getMemoryStorage(), 'saveMemory');
+            // Before the send and on its first attempt to add the line, Orbit is unavailable.
+            loadMemories.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new Error('offline'));
+            expect(await bridge.speakInDirectChat(BRICK, SARA, REMINDER, 'brick-run:run-1')).toEqual({ ok: true, eventId: '$posted-1' });
+            expect(await deps.keepPosted.mock.results[0].value).toBe(false);
+            expect(lines()).toEqual([]);
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(lines()).toEqual([`bot: ${REMINDER}`]);
+            expect(save).toHaveBeenCalledWith(BRICK, expect.objectContaining({ userUuid: sara.uuid }), 'periodic', expect.any(Function), expect.any(Function));
+            expect(deps.keepPosted.mock.calls[1]).toEqual(deps.keepPosted.mock.calls[0]);
+            expect(deps.keepPosted).toHaveBeenCalledTimes(2);
+            expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        } finally {
+            warning.mockRestore();
+            vi.useRealTimers();
+        }
+    });
+
+    it('retries only the memory write after a rejection and honours Forget during the wait', async () => {
+        vi.useFakeTimers();
+        const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const { bridge, client, deps, lines, persistent } = unread(async () => []);
+            deps.keepPosted.mockRejectedValueOnce(new Error('offline'));
+            await bridge.speakInDirectChat(BRICK, SARA, REMINDER, 'brick-run:run-1');
+            await vi.advanceTimersByTimeAsync(0);
+            forgetSara(persistent);
+            await vi.advanceTimersByTimeAsync(60_000);
+            expect(deps.keepPosted).toHaveBeenCalledTimes(2);
+            expect(lines()).toEqual([]);
+            expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        } finally {
+            warning.mockRestore();
+            vi.useRealTimers();
+        }
+    });
+
     it('offers a post again when it could not be kept the first time', async () => {
         const { dm } = service();
         const { bridge, deps } = chat(dm);

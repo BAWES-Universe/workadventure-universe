@@ -372,5 +372,31 @@ describe("Locale Detection", () => {
             const result = detectorFunction();
             expect(result).toEqual(["de-DE"]);
         });
+
+        it("ignores a slower language load after a later choice has been applied", async () => {
+            vi.doMock("../../../src/i18n/i18n-util.async", () => ({
+                loadLocaleAsync: vi.fn().mockResolvedValue(undefined),
+            }));
+            vi.doMock("../../../src/i18n/i18n-svelte", () => ({ setLocale: vi.fn() }));
+            vi.doMock("../../../src/front/Enum/EnvironmentVariable", () => ({ FALLBACK_LOCALE: "en-US" }));
+            const { setCurrentLocale } = await import("../../../src/front/Utils/locales");
+            const { loadLocaleAsync } = await import("../../../src/i18n/i18n-util.async");
+            const { setLocale } = await import("../../../src/i18n/i18n-svelte");
+            let release: () => void = () => undefined;
+            vi.mocked(loadLocaleAsync).mockImplementationOnce(
+                () =>
+                    new Promise<void>((resolve) => {
+                        release = resolve;
+                    })
+            );
+            const first = setCurrentLocale("ar-SA");
+            await setCurrentLocale("en-US");
+            release();
+            await first;
+            expect(setLocale).toHaveBeenCalledTimes(1);
+            expect(setLocale).toHaveBeenCalledWith("en-US");
+            expect(document.documentElement.lang).toBe("en-US");
+            expect(document.documentElement.dir).toBe("ltr");
+        });
     });
 });
