@@ -82,9 +82,10 @@ function position(ref: string): { r: number; c: number } {
  * row: one anywhere else is a slip, and dropping it would name another cell.
  */
 export function cellRef(written: string): string | null {
-    const match = /^\$?([A-Z]{1,3})\$?([1-9]\d{0,6})$/.exec(written.trim().toUpperCase());
+    // Plain letters only, checked before upper-casing: "ß1" upper-cased is another cell, "SS1"
+    const match = /^\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})$/.exec(written.trim());
     if (!match) return null;
-    const ref = `${match[1]}${match[2]}`;
+    const ref = `${match[1].toUpperCase()}${match[2]}`;
     const at = position(ref);
     return at.c < LAST_COLUMN && at.r < LAST_ROW ? ref : null;
 }
@@ -1050,7 +1051,7 @@ function editsOf(source: Source, changes: readonly CellChange[]): Edit[] | Probl
     const seen = new Set<string>();
     const withData = source.book.tabs.flatMap((tab, at) => (!tab.hidden && [...tab.cells.values()].some(hasContent) ? [at] : []));
     for (const change of changes) {
-        const written = String(change.cell ?? '').trim().toUpperCase();
+        const written = String(change.cell ?? '').trim();
         const ref = cellRef(written);
         const found = change.tab?.trim() ? findTab(source, change.tab) : withData.length === 1 ? withData[0] : ({ reason: 'no_such_tab' } as Problem);
         if (typeof found !== 'number') {
