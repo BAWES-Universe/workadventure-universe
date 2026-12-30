@@ -6,7 +6,10 @@
     export let title: string;
     export let format: Format;
     export let compact = false;
+    // A Brick template's checked "first thing to try". Text only: no picture or Brick look is drawn from a user's data.
+    export let line: string | null | undefined = null;
     $: words = discoverWords($locale);
+    $: quotes = $locale.startsWith("ar") ? ["«", "»"] : ["“", "”"];
     // A plain cover uses only the title approved for this card. Never load the app or its draft as a thumbnail.
     $: tone = Array.from(title).reduce((n, c) => (n * 31 + c.charCodeAt(0)) % 5, 0);
 </script>
@@ -16,7 +19,8 @@
         <span class="kind">{format === "brick_template" ? words.brick : words[format]}</span>
     {/if}
     {#if format === "brick_template"}
-        <span class="brick"><i /><i /></span>
+        <span class="brick" class:above={!!line && !compact}><i /><i /></span>
+        {#if line && !compact}<span class="first" dir="auto">{quotes[0]}{line}{quotes[1]}</span>{/if}
     {:else if format === "app"}
         <span class="pixels">
             {#each [0, 1, 2, 3, 4, 5, 6, 7] as index (index)}
@@ -24,7 +28,7 @@
             {/each}
         </span>
     {/if}
-    {#if !compact}<bdi>{title}</bdi>{/if}
+    {#if !compact && format !== "brick_template"}<bdi>{title}</bdi>{/if}
 </span>
 
 <style>
@@ -122,6 +126,24 @@
     }
     .compact .brick {
         margin-top: 0;
+    }
+    .brick.above {
+        margin-top: 4%;
+        margin-bottom: 8%;
+    }
+    .first {
+        position: absolute;
+        inset-block-end: 6px;
+        inset-inline: 6px;
+        border-radius: 999px;
+        padding: 3px 7px;
+        font: 400 10px/1.4 Inter, system-ui, sans-serif;
+        text-align: center;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: white;
+        background: #0000008c;
     }
     .brick i {
         background: #211a33;
