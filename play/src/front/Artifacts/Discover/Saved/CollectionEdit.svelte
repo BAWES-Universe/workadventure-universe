@@ -169,6 +169,7 @@
             {#if !row.from?.unavailable}
                 <span class="thumb">
                     <Cover
+                        passive
                         compact
                         item={row.from ?? row}
                         format={row.kind === "brick_template" ? row.kind : row.artifactKind ?? "page"}

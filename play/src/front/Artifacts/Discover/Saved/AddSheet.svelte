@@ -54,6 +54,7 @@
                 <button type="button" data-testid="addChoice" on:click={() => add(choice)}>
                     <span class="thumb">
                         <Cover
+                            passive
                             compact
                             item={choice}
                             format={choice.kind === "brick_template" ? choice.kind : choice.artifactKind ?? "page"}

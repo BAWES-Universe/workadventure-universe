@@ -86,6 +86,7 @@
 >
     <span class="thumb">
         <Cover
+            chatRow
             compact
             item={{ subjectId: artifact.id, version: artifact.version, pictures: artifact.pictures }}
             format={kind ?? "page"}

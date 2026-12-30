@@ -1,6 +1,7 @@
 <script lang="ts">
     import type { ArtifactChat } from "../ArtifactApi";
     import { watchPreview, type Preview, type PreviewItem } from "../cardPreview";
+    import { previewMotion } from "../previewMotion";
     import type { Format } from "./api";
 
     export let item: PreviewItem;
@@ -8,6 +9,8 @@
     export let compact = false;
     export let chat: ArtifactChat | undefined = undefined;
     export let chatCard = false;
+    export let passive = false;
+    export let chatRow = false;
     export let blocked = false;
     export let date: string | undefined = undefined;
 
@@ -32,6 +35,12 @@
 
 <span
     use:watch={item}
+    use:previewMotion={{
+        key: item.subjectId + ":" + item.version,
+        clip: blocked ? undefined : shown.clip,
+        chat: chatCard || chatRow,
+        passive,
+    }}
     class="cover"
     class:compact
     class:chat={chatCard}
@@ -52,6 +61,9 @@
             data-testid={chatCard ? "artifactCardPicture" : "previewPicture"}
             on:error={() => (shown = {})}
         />
+        {#if shown.clip && !passive}
+            <video muted playsinline preload="none" width="480" height="288" />
+        {/if}
     {/if}
 </span>
 
@@ -75,6 +87,7 @@
     .blocked {
         display: none;
     }
+    video,
     img {
         position: absolute;
         inset: 0;
@@ -83,6 +96,31 @@
         object-fit: cover;
         object-position: center top;
         pointer-events: none;
+    }
+    video {
+        opacity: 0;
+        object-position: center;
+        transition: opacity 0.2s;
+    }
+    :global([data-playing]) video {
+        opacity: 1;
+    }
+    :global([data-preview-button="list"]) {
+        touch-action: manipulation;
+        user-select: none;
+        -webkit-user-select: none;
+        -webkit-touch-callout: none;
+        transition: transform 0.18s;
+    }
+    :global([data-preview-button="list"][data-looking]) {
+        position: relative;
+        z-index: 2;
+        outline: 2px solid var(--wa-color-primary, #a78bfa);
+    }
+    @media (prefers-reduced-motion: no-preference) {
+        :global([data-preview-button="list"][data-looking]) {
+            transform: scale(1.045);
+        }
     }
     .center img {
         object-position: center;

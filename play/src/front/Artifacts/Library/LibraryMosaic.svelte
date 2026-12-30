@@ -37,6 +37,7 @@
 <span class="mosaic" aria-hidden="true" use:visible>
     {#each tiles as item (item.id)}
         <Cover
+            passive
             item={{ subjectId: item.id, version: item.latestVersion, pictures: item.pictures, team: true }}
             compact
             format={artifactKindOf(item.kind) ?? "page"}
