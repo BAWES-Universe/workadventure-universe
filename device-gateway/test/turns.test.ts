@@ -211,15 +211,28 @@ describe("a spoken turn", () => {
         await who.quiet();
     });
 
-    it("gives the answer when the board asks again after Orbit could not be asked", async () => {
+    it("sends the answer once Orbit can be asked again, also to a board that asked meanwhile", async () => {
         const who = await linked();
         await spoken(who);
-        orbit.faults.set("turn-live", { status: 500, times: 3 });
+        orbit.faults.set("turn-live", { status: 500 });
         finished();
         await until(() => orbit.of("turn-live").length === 3);
         await who.quiet();
         who.send({ t: "turn_ask", turn: TURN });
+        await who.quiet();
+        orbit.faults.delete("turn-live");
         await answered(who);
+    });
+
+    it("keeps each stop of a turn that Orbit has not yet answered for", async () => {
+        const who = await linked();
+        orbit.faults.set("turn", { delayMs: 150, times: 1 });
+        const next = "dev:BBBBBBBBBBBBBBBBBBBBBB";
+        who.send(turnMessage());
+        who.send({ t: "turn_stop", turn: TURN });
+        who.send(turnMessage({ turn: next }));
+        who.send({ t: "turn_stop", turn: next });
+        await who.quiet(500);
     });
 
     it("closes a connection that sends an empty frame", async () => {

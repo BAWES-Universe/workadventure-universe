@@ -96,3 +96,25 @@ describe("a device turn's sound at Orbit", () => {
         await vi.waitFor(() => expect(asked).toHaveLength(5));
     });
 });
+
+describe("whether a device turn may still be worked on", () => {
+  it("is Orbit's own yes or no, and anything else is no answer", async () => {
+    for (const [body, live] of [
+      ['{"live":true}', true],
+      ['{"live":false}', false],
+      ["{}", null],
+      ["<html>gateway page</html>", null],
+      ['{"live":"yes"}', null],
+    ] as const) {
+      answers = [{ status: 200, body }];
+      expect(await service.deviceTurnLive("dev:d:s:t", 2000), body).toBe(live);
+    }
+  });
+
+  it("is not asked over plain http to a public address", async () => {
+    const open = new AdminApiService("http://orbit.example.com", "admin-token");
+    expect(await open.deviceTurnLive("dev:d:s:t", 200)).toBeNull();
+    await expect(open.redeemDeviceTurn("bdu_x", 200)).rejects.toThrow("could not take a device turn");
+    await expect(open.getVoiceActive("bot", 200)).rejects.toThrow("use https");
+  });
+});

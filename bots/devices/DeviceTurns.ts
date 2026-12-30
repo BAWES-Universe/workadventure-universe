@@ -435,15 +435,21 @@ export class DeviceTurns {
         } else {
             wordsSent = inOwnChat('the spoken words', (chat, roomId, ownerId) => chat.deliverSpokenWords(botId, roomId, ownerId, heard.turnId, words, stillOn));
             this.set(turn, { state: 'thinking' });
-            answer = await this.ports.talk({
-                botId,
-                providerId,
-                instructions: `${instructionsFor(config)}${SPOKEN_TURN}${TALK_ONLY}`,
-                words,
-                userId: held.person.uuid,
-                signal: turn.stop.signal,
-                stillOn,
-            });
+            answer = await this.ports
+                .talk({
+                    botId,
+                    providerId,
+                    instructions: `${instructionsFor(config)}${SPOKEN_TURN}${TALK_ONLY}`,
+                    words,
+                    userId: held.person.uuid,
+                    signal: turn.stop.signal,
+                    stillOn,
+                })
+                // The talk call throws only before the model is asked: nothing is bought, so the stage is given back below
+                .catch((error: unknown): TalkAnswer => {
+                    this.log(`could not ask for a spoken answer (${error instanceof Error ? error.name : 'unknown'})`);
+                    return { failed: true, unasked: true };
+                });
         }
         await wordsSent;
 
