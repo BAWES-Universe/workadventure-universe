@@ -5616,6 +5616,19 @@ describe('a turn spoken on a linked device, in the chat (device link part 8)', (
         expect(JSON.stringify(sends)).toContain('It is noon.');
     });
 
+    it('writes what was said on the device as a notice of the Brick, marked as the person\'s own, once per turn', async () => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenWords(BOT, ROOM, ALICE, 'turn-1', ' what is the time ');
+        expect(client.sendMessage).toHaveBeenCalledExactlyOnceWith(BOT_USER, ROOM, { msgtype: 'm.notice', body: 'what is the time', 'universe.from_device': true }, 'words-turn-1');
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenWords(BOT, ROOM, ALICE, 'turn-2', 'what is the time', async () => false);
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
     it('puts nothing in the chat once the turn is over, also while the name for a card was looked up', async () => {
         const client = makeClient();
         const bridge = new MatrixDmBridge(config, client as never, makeDeps());
@@ -5647,6 +5660,23 @@ describe('a turn spoken on a linked device, in the chat (device link part 8)', (
         expect(stillOn).toHaveBeenCalledTimes(1);
         expect(client.sendText).not.toHaveBeenCalled();
         expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('writes nothing of what was said once someone else has joined while the turn was asked about', async () => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        const stillOn = vi.fn(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', event_id: '$cj', state_key: '@carol:matrix.test', content: { membership: 'join' } });
+            return true;
+        });
+        await bridge.deliverSpokenWords(BOT, ROOM, ALICE, 'turn-1', 'what is the time', stillOn);
+        expect(stillOn).toHaveBeenCalledTimes(1);
+        expect(client.sendMessage).not.toHaveBeenCalled();
+        expect(client.sendText).not.toHaveBeenCalled();
     });
 
     it('says whether the person may talk to the Brick, or that it cannot tell', async () => {
