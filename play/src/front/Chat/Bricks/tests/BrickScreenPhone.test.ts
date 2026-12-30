@@ -139,7 +139,12 @@ beforeEach(() => {
     target = document.createElement("div");
     document.body.appendChild(target);
     // The drawn screen has a size, as in a browser: what is inside it can be told from what is beside it
-    vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 0, top: 0, width: 390, height: 244 } as DOMRect);
+    vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        top: 0,
+        width: 390,
+        height: 244,
+    } as DOMRect);
 });
 
 afterEach(() => {
