@@ -16,6 +16,12 @@ export type Event =
     | "over_limit"
     | "timed_out"
     | "replaced"
+    | "turn_started"
+    | "turn_refused"
+    | "turn_sent"
+    | "turn_answered"
+    | "turn_failed"
+    | "turn_stopped"
     | "failed";
 
 export class Counts {
