@@ -25,7 +25,8 @@ import { s3UploadConcurrencyLimit } from "../Services/S3Client";
 import { FileNotFoundError } from "./FileNotFoundError";
 import { UnsafeUpdateError } from "./UnsafeUpdateError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
-import { isRecoveryCopy, RECOVERY_COPY } from "./RecoveryCopy";
+import { isHistoryCopy, isRecoveryCopy, RECOVERY_COPY } from "./RecoveryCopy";
+import { keepRoomHistory } from "./RoomHistory";
 
 /* eslint-disable no-await-in-loop */
 
@@ -271,6 +272,7 @@ export class S3FileSystem implements FileSystemInterface {
         if (!path.endsWith("/")) {
             // The path might be a single file
             if (await this.isFile(path)) {
+                await keepRoomHistory(this, path);
                 await this.s3.send(new DeleteObjectCommand({ Bucket: this.bucketName, Key: path }));
                 removed?.(path);
                 return;
@@ -371,6 +373,9 @@ export class S3FileSystem implements FileSystemInterface {
                     }
                     return true;
                 });
+                for (const { Key } of filteredObjects) {
+                    if (Key) await keepRoomHistory(this, Key);
+                }
                 if (filteredObjects.length > 0) {
                     await this.deleteBatch(filteredObjects, removed);
                 }
@@ -605,6 +610,7 @@ export class S3FileSystem implements FileSystemInterface {
         if (condition && !condition.etag && !condition.absent) {
             throw new Error("Cannot update a map without its S3 ETag");
         }
+        await keepRoomHistory(this, virtualPath, content);
         const written = await s3UploadConcurrencyLimit(() =>
             this.s3.send(
                 new PutObjectCommand({
@@ -745,6 +751,8 @@ export class S3FileSystem implements FileSystemInterface {
                     if (!file.Key || !Body) {
                         throw new Error("Failed to get file from S3");
                     }
+                    // Earlier versions stay here: a download is the folder as it is now.
+                    if (isHistoryCopy(file.Key)) continue;
                     if (file.Key.endsWith("/")) {
                         // a directory. Let's bypass this.
                         continue;

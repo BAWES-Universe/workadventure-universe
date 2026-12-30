@@ -163,7 +163,14 @@ describe("a disk write that stops partway", () => {
         const real = await fs.promises.stat(file);
         const copy = Object.create(Object.getPrototypeOf(real) as object) as fs.Stats;
         const other = Object.assign(copy, real, { gid: real.gid + 1 });
-        vi.spyOn(fs.promises, "stat").mockResolvedValueOnce(other);
+        const stat = fs.promises.stat.bind(fs.promises);
+        let answered = false;
+        // Once, and only for the room's file: its history is written first, and looks at other paths.
+        vi.spyOn(fs.promises, "stat").mockImplementation((async (target: string) => {
+            if (target !== file || answered) return stat(target);
+            answered = true;
+            return other;
+        }) as typeof fs.promises.stat);
         return { file, real };
     };
 

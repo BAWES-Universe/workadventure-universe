@@ -12,6 +12,7 @@ import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
 import { RECOVERY_COPY } from "./RecoveryCopy";
+import { keepRoomHistory } from "./RoomHistory";
 
 const TEMPORARY_NAME = /^\.wam-create-[0-9a-f-]{36}\.tmp$/;
 
@@ -28,6 +29,7 @@ export class DiskFileSystem implements FileSystemInterface {
                 // Special case: if root dir, empty the directory but don't try to remove it (we might not have the right to do so)
                 await fs.emptyDir(fullPath);
             } else {
+                if ((await fs.stat(fullPath)).isFile()) await keepRoomHistory(this, path);
                 await fs.rm(fullPath, { recursive: true, force: true });
             }
             removed?.();
@@ -54,6 +56,8 @@ export class DiskFileSystem implements FileSystemInterface {
                         continue;
                     }
                 }
+                // eslint-disable-next-line no-await-in-loop
+                await keepRoomHistory(this, path.posix.join(directory, file).replace(/^\/+/, ""));
                 promises.push(
                     fs.promises.unlink(path.resolve(fullPath, file)).then(
                         () => {
@@ -247,6 +251,7 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async writeStringAsFile(virtualPath: string, content: string, _version?: FileVersion): Promise<void> {
+        await keepRoomHistory(this, virtualPath, content);
         return this.replaceFile(this.getFullPath(virtualPath), (file, flag, mode) =>
             fs.promises.writeFile(file, content, { encoding: "utf-8", flag, mode })
         );
@@ -337,7 +342,7 @@ export class DiskFileSystem implements FileSystemInterface {
 
     archiveDirectory(archiver: Archiver, virtualPath: string): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
-        archiver.glob("**/*", { cwd: fullPath, ignore: MapListService.CACHE_NAME });
+        archiver.glob("**/*", { cwd: fullPath, ignore: [MapListService.CACHE_NAME, "**/*.wam.history-*.bak"] });
         return Promise.resolve();
     }
 

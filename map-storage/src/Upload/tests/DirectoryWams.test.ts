@@ -18,6 +18,7 @@ import {
     PutObjectCommand,
     S3ServiceException,
     GetObjectCommand,
+    NoSuchKey,
 } from "@aws-sdk/client-s3";
 
 vi.hoisted(() => {
@@ -105,7 +106,9 @@ describe("folder changes and unsaved edits", () => {
                         command instanceof ListObjectsV2Command ? { Contents: names.map((Key) => ({ Key })) } : {}
                     )
                 );
-                const s3 = new S3FileSystem({ send } as unknown as S3, "bucket");
+                // A removed room is read first, for its history. This bucket holds nothing to keep.
+                const getObject = vi.fn(() => Promise.reject(new NoSuchKey({ message: "none", $metadata: {} })));
+                const s3 = new S3FileSystem({ send, getObject } as unknown as S3, "bucket");
                 await s3.deleteFilesExceptWAM("rooms/a", zip, (name) => removed.push(name));
             }
             const kept = zip.length ? [key] : [];

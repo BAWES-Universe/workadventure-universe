@@ -145,3 +145,27 @@ version without recovery copies, move or delete the `.bak` copies.
 A single recovery copy cannot be deleted or moved through the API. To remove one, delete that file directly in the
 storage (under `STORAGE_DIRECTORY` on disk, or the object in the S3 bucket). Deleting the whole folder through the API
 also removes the copies in it, along with everything else there.
+
+## Room history
+
+Before a room's file is overwritten or deleted, what it held is copied to
+`__history/<folder>/<room>.wam.history-<UTC time>.bak`. Ordinary edits keep one copy in ten minutes; a save that removes
+an area or an object always keeps one, and does not happen if the copy cannot be made. Copies older than 30 days are
+removed, and the last ten of a room stay. Deleting a room's folder leaves its history in place.
+
+To restore a room, take everyone out of it and put a copy back with `POST /copy` (delete the current `.wam` first).
+
+This is kept by map-storage and not by bucket versioning on purpose: Hetzner lists conditional writes on versioned
+buckets as an exception, and saving a room depends on them.
+
+## Release check
+
+No deploy should leave a room with fewer areas or objects. In the map-storage container, before and after:
+
+```
+tsx src/Scripts/RoomAreas.ts > /tmp/rooms-before.json
+tsx src/Scripts/RoomAreas.ts /tmp/rooms-before.json
+```
+
+The second run exits 1 and names each room that lost something, is gone, or cannot be read. It only reads. A room
+someone edited on purpose in between is named too: check it against its history.
