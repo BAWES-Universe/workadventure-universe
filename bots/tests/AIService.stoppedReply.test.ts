@@ -50,12 +50,12 @@ const done = (extra: object = {}) => ({
 const cancelled = { content: "", done: true, metadata: { tokensUsed: 0, latency: 1, error: false, cancelled: true } };
 const callsTool = { content: "", done: false, toolCalls: [{ id: "c1", name: "lookup", arguments: "{}" }] };
 
-function adminApiMock(settings: object = { costPerToken: 0.000002 }, type = "openai") {
+function adminApiMock(settings: object = { costPerToken: 0.000002 }, type = "openai", model = "unlisted-model") {
     return {
         adminApiToken: "service-token",
         getAIProviderCredentials: vi.fn().mockResolvedValue({
             providerId: "test-provider", name: "TestBot", type, enabled: true, endpoint: "https://api.example.test/v1",
-            apiKeyEncrypted: "x", model: "unlisted-model", temperature: 0.7, maxTokens: 512, supportsStreaming: true,
+            apiKeyEncrypted: "x", model, temperature: 0.7, maxTokens: 512, supportsStreaming: true,
             settings,
         }),
         trackAIUsage: vi.fn().mockResolvedValue(undefined),
@@ -66,9 +66,9 @@ function adminApiMock(settings: object = { costPerToken: 0.000002 }, type = "ope
     } as any;
 }
 
-async function reply(stop?: { controller: AbortController; after: string }, settings?: object, type?: string) {
+async function reply(stop?: { controller: AbortController; after: string }, settings?: object, type?: string, model?: string) {
     const { AIService } = await import("../ai/AIService");
-    const adminApi = adminApiMock(settings, type);
+    const adminApi = adminApiMock(settings, type, model);
     const memory: any = { getMemory: vi.fn(() => null), getPendingMediaNotice: vi.fn(() => "") };
     const service = new AIService(memory, adminApi, "http://admin.local");
     const stream = service.generateBotResponseStream("bot-1", 42, "hi", "You are a bot.", "test-provider", "space-1", "", undefined, undefined, stop?.controller.signal);
@@ -181,14 +181,40 @@ describe("AIService: a stopped or failed reply", () => {
                 yield done({ truncated: true });
                 return;
             }
-            yield done({ tokensUsed: 0, promptTokens: 0, completionTokens: 0, error: true, errorStatus: 500 });
+            yield done({ tokensUsed: 0, promptTokens: 0, completionTokens: 0, error: true, errorStatus: 429 });
         });
-        const rows = await reply();
+        const rows = await reply(undefined, undefined, undefined, "llama3");
 
         expect(hoisted.generateStream).toHaveBeenCalledTimes(2);
         expect(rows).toHaveLength(1);
         expect(rows[0].error).toBe(false);
+        // Counted, and still says why the call to finish it failed
+        expect(rows[0]).toMatchObject({ errorReason: "busy", model: "llama3" });
         expect(rows[0].price.costMicros).toBe(2200);
+    });
+
+    it("says nothing about a failed call that a retry made up for", async () => {
+        let call = 0;
+        hoisted.generateStream.mockImplementation(async function* () {
+            call += 1;
+            if (call === 1) {
+                yield callsTool;
+                yield done();
+                return;
+            }
+            if (call === 2) {
+                yield done({ tokensUsed: 0, promptTokens: 0, completionTokens: 0, error: true, errorStatus: 429 });
+                return;
+            }
+            yield { content: "Here is what I found", done: false };
+            yield done();
+        });
+        const rows = await reply(undefined, undefined, undefined, "llama3");
+
+        expect(hoisted.generateStream).toHaveBeenCalledTimes(3);
+        expect(rows).toHaveLength(1);
+        expect(rows[0].error).toBe(false);
+        expect(rows[0]).not.toHaveProperty("errorReason");
     });
 
     it("keeps what the finished calls cost when the cut-off one has no price to estimate with", async () => {

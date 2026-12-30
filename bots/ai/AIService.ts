@@ -4083,10 +4083,12 @@ ${toolsOffClosing()}`;
                     cacheWriteTokens: cacheLedger.write + (before?.cacheWriteTokens ?? 0),
                     error: error || ourFault,
                 };
-                // How the last call ended is what the ledger keeps, and a row that failed says why. A follow-up that failed for good
-                // says why too, without making the row a failed one. One a retry made up for says nothing
-                const failure = figures.error || (followUpFailedForHealth && ledger.lastOutcome()?.failed)
-                    ? usageFailureOf(ledger.lastOutcome()?.failed ? ledger.lastOutcome() : null, config.model)
+                // How the last call ended is what the ledger keeps, and a row that failed says why. A counted reply says why too when
+                // its last call failed (finishing a cut-off answer, say), whatever the key's health is told. One a retry made up for,
+                // or one the person stopped, says nothing
+                const lastFailed = ledger.lastOutcome()?.failed ? ledger.lastOutcome() : null;
+                const failure = figures.error || (abortSignal?.aborted !== true && lastFailed)
+                    ? usageFailureOf(lastFailed, config.model)
                     : undefined;
                 if (options?.usage?.hold && !replyThrew) {
                     // A second answer follows: it records both
