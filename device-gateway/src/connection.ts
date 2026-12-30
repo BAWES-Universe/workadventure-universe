@@ -66,7 +66,8 @@ interface Linked {
     tokenEnds: number;
     /** What the device was last told, to send only changes. */
     shown: string;
-    askedAt: number;
+    /** From when the device may be asked to sign in. */
+    askFrom: number;
 }
 
 export class Connection {
@@ -453,7 +454,7 @@ export class Connection {
             token,
             tokenEnds: Date.parse(String(expiresAt)) || Date.now() + 60 * 60_000,
             shown: JSON.stringify(shown),
-            askedAt: 0,
+            askFrom: 0,
         };
         this.greeted = true;
         clearTimeout(this.deadline);
@@ -504,8 +505,10 @@ export class Connection {
     }
 
     private async askToSignIn(linked: Linked): Promise<void> {
-        if (Date.now() - linked.askedAt < this.host.timings.askAgainMs) return;
-        linked.askedAt = Date.now();
-        await this.challenge(true);
+        if (Date.now() < linked.askFrom) return;
+        const retryIn = await this.challenge(true);
+        // The long wait is for the device's answer: with nothing sent, only as long as Orbit asked for
+        const wait = retryIn === undefined ? this.host.timings.askAgainMs : retryIn * this.host.timings.secondMs;
+        linked.askFrom = Date.now() + wait;
     }
 }

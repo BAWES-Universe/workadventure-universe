@@ -145,6 +145,19 @@ describe("the whole path", () => {
     });
 });
 
+describe("a sign-in the gateway asks for", () => {
+    it("asks again soon when no challenge could be had", async () => {
+        await startGateway({ timings: { renewBeforeMs: 60 * 60_000 } });
+        const who = device();
+        const first = await who.hello();
+        orbit.faults.set("challenge", { status: 500, times: 1 });
+        who.signIn(first);
+        await who.next("linked");
+        await who.next("challenge");
+        expect(orbit.of("challenge")).toHaveLength(3);
+    });
+});
+
 describe("lost answers and drops", () => {
     it("takes a pairing up again after a drop", async () => {
         const first = await pairing();
@@ -538,10 +551,40 @@ describe("what goes out and what is written down", () => {
         ).toBeNull();
     });
 
+    it("takes an http address only on its own machine or network", () => {
+        const problem = (url: string) =>
+            startupProblem(optionsFromEnv({ BRICK_DEVICE_GATEWAY_TOKEN: "t", ADMIN_API_URL: url }));
+        for (const url of [
+            "http://orbit.example.test",
+            "http://Orbit.Example.Test.:3000",
+            "http://203.0.113.9",
+            "http://user@198.51.100.7:8",
+            "http://172.32.0.1",
+            "http://[2001:db8::1]:3000",
+        ])
+            expect(problem(url)).toContain("Use https");
+        for (const url of [
+            "https://orbit.example.test",
+            "http://orbit:3000",
+            "http://localhost:3000",
+            "http://app.localhost",
+            "http://127.0.0.1",
+            "http://10.0.0.4",
+            "http://172.20.0.2",
+            "http://192.168.1.5",
+            "http://100.101.1.2",
+            "http://[::1]:8",
+            "http://[fd00::2]",
+            "http://host.docker.internal:3000",
+            "http://orbit.local",
+        ])
+            expect(problem(url)).toBeNull();
+    });
+
     it("starts on plain http to another machine, and says so", () => {
         const warning = (url: string) =>
             startupWarning(optionsFromEnv({ BRICK_DEVICE_GATEWAY_TOKEN: "t", ADMIN_API_URL: url }));
-        for (const url of ["http://orbit:3000", "HTTP://10.0.0.4", "http://localhost.example.test"])
+        for (const url of ["http://orbit:3000", "HTTP://10.0.0.4", "http://orbit.internal"])
             expect(warning(url)).toContain("plain http");
         for (const url of ["https://orbit.example.test", "http://localhost:3000", "http://127.0.0.1", "http://[::1]:8"])
             expect(warning(url)).toBeNull();

@@ -11,7 +11,7 @@ address only, Orbit's device routes. What Orbit does and what a device signs is 
 
 | Setting                          | Needed | Meaning                                                                               |
 | -------------------------------- | ------ | ------------------------------------------------------------------------------------- |
-| `ADMIN_API_URL`                  | yes    | Orbit's address                                                                       |
+| `ADMIN_API_URL`                  | yes    | Orbit's address: `https`, or `http` only on this machine or its own network           |
 | `BRICK_DEVICE_GATEWAY_TOKEN`     | yes    | The same value as in Orbit. It opens the device routes and nothing else               |
 | `DEVICE_GATEWAY_TRUSTED_PROXIES` | no     | Proxies of ours in front (1 behind a reverse proxy), so limits count devices by their own address |
 | `DEVICE_GATEWAY_PORT`            | no     | 8840                                                                                  |
