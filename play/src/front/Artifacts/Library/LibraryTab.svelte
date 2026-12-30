@@ -4,7 +4,6 @@
     import { fill, libraryWords } from "../../../i18n/library";
     import { LIBRARY_QUERY_MAX, SHELF_NAME_MAX } from "../../../common/Library";
     import { artifactBadge } from "../artifactBadge";
-    import LibraryMosaic from "./LibraryMosaic.svelte";
     import Cover from "../Discover/Cover.svelte";
     import { artifactKindOf } from "../artifactCard";
     import {
@@ -31,6 +30,7 @@
     import { defaultTeam, isNew, libraryChanges, libraryHeader, rememberTeam, seenChanges } from "./state";
     import { whenWords } from "./when";
     import { overWindow } from "./portal";
+    import LibraryMosaic from "./LibraryMosaic.svelte";
     import LibraryCover from "./LibraryCover.svelte";
     import TeamBadge from "./TeamBadge.svelte";
     import Sheet from "./Sheet.svelte";
