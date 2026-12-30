@@ -30,11 +30,18 @@ export function plainWords(text: string): string {
         .join('\n');
 }
 
-/** Cut at a word, with an ellipsis, counting characters as a person sees them (never through the middle of one). */
-export function cutAtWord(text: string, max: number): string {
+/**
+ * Cut at a word, with an ellipsis, counting characters as a person sees them (never through the middle of one). `maxUnits` is a
+ * second bound, in what `length` counts, where some characters are two.
+ */
+export function cutAtWord(text: string, max: number, maxUnits = Infinity): string {
     const characters = Array.from(text);
-    if (characters.length <= max) return text;
-    const head = characters.slice(0, max - 1).join('');
+    if (characters.length <= max && text.length <= maxUnits) return text;
+    let head = '';
+    for (const character of characters.slice(0, max - 1)) {
+        if (head.length + character.length >= maxUnits) break;
+        head += character;
+    }
     const space = head.lastIndexOf(' ');
     return `${(space > head.length / 2 ? head.slice(0, space) : head).trimEnd()}…`;
 }
