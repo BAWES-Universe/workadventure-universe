@@ -272,13 +272,22 @@ describe("what a job used, and when the replies run out", () => {
         expect(game.warn).not.toHaveBeenCalled();
     });
 
-    it("reads the job again when the ask does not go through", async () => {
+    it("reads the job again when the ask does not go through, and says so while replies are still out", async () => {
+        game.askMoreForBrickWork.mockRejectedValue(Object.assign(new Error("no"), { status: 500 }));
+        const out = await card(outOf());
+        one(out, "brickWorkAskMore")?.click();
+        await settle();
+        expect(game.warn).toHaveBeenCalledWith("Couldn't send it. Try again.");
+        expect(one(out, "brickWorkUsedUp")).not.toBeNull();
+    });
+
+    it("warns of nothing when the replies are back by the time it asks", async () => {
         game.askMoreForBrickWork.mockRejectedValue(Object.assign(new Error("no"), { status: 409 }));
         const out = await card(outOf());
         game.getBrickWorkRecord.mockResolvedValue({ record: job("ended", { reason: "usage" }) });
         one(out, "brickWorkAskMore")?.click();
         await settle();
-        expect(game.warn).toHaveBeenCalledWith("Couldn't send it. Try again.");
+        expect(game.warn).not.toHaveBeenCalled();
         expect(one(out, "brickWorkUsedUp")).toBeNull();
     });
 
