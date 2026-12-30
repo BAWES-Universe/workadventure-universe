@@ -33,6 +33,25 @@ function lookOf(message: DoorBackMessage): DoorLook {
     };
 }
 
+const turns = new Map<string, Promise<unknown>>();
+
+/**
+ * One at a time for each room: two people asking together must not each find no door there and both add one. A room
+ * is served by one back, so this holds for everyone who asks about it.
+ */
+function inTurn<T>(roomUrl: string, task: () => Promise<T>): Promise<T> {
+    const result = (turns.get(roomUrl) ?? Promise.resolve()).then(task);
+    // A failure must not stop the requests that follow.
+    const settled = result.catch(() => undefined);
+    turns.set(roomUrl, settled);
+    settled
+        .then(() => {
+            if (turns.get(roomUrl) === settled) turns.delete(roomUrl);
+        })
+        .catch(() => undefined);
+    return result;
+}
+
 /**
  * Looks for, adds or takes away the door that leads from a room back to the one the person is in. Their rights in
  * that room were asked of the admin by the pusher; map-storage checks them again for each edit.
@@ -41,10 +60,18 @@ export async function handleDoorBack(
     message: DoorBackMessage,
     openRoom: (roomUrl: string) => Promise<GameRoom | undefined>
 ): Promise<DoorBackAnswer> {
-    const refused = { allowed: false, present: false, removable: false };
     const query = message.query;
     if (!query || !message.userCanEdit) return refused;
+    return inTurn(query.roomUrl, () => doorBack(message, query, openRoom));
+}
 
+const refused: DoorBackAnswer = { allowed: false, present: false, removable: false };
+
+async function doorBack(
+    message: DoorBackMessage,
+    query: NonNullable<DoorBackMessage["query"]>,
+    openRoom: (roomUrl: string) => Promise<GameRoom | undefined>
+): Promise<DoorBackAnswer> {
     const saved = await GameRoom.readSavedMap(query.roomUrl);
     if (!saved) return refused;
 
@@ -70,11 +97,14 @@ export async function handleDoorBack(
 
     if (query.action === DoorBackAction.DOOR_BACK_ADD && !state.present) {
         const look = lookOf(message);
+        const spot = doorBackArea(look, areas, saved.map);
+        // Nowhere free to stand it: the room stays as it is, and the editor says it could not be added.
+        if (!spot) return state;
         const area: AreaData = {
             id: uuidv4(),
             name: look.label ? `Door to ${look.label}` : "Door back",
             visible: true,
-            ...doorBackArea(look, areas, saved.map),
+            ...spot,
             properties: [{ id: uuidv4(), type: "exit", url: message.fromPath, areaName: "", door: look }],
         };
         await save({
