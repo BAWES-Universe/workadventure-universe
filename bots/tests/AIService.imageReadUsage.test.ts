@@ -201,12 +201,23 @@ describe("a look Universe AI's vision takes at an image", () => {
         expect(reports(admin).filter((entry: any) => entry.imageRead)).toEqual([]);
     });
 
-    it("is not reported when the look was stopped (the reply was cut short), as a stopped reply is not", async () => {
+    it("is reported when the reply was stopped after the look answered, as it was paid for", async () => {
         const { admin, memory } = buildMocks();
         const service: any = new AIService(memory, admin, "http://admin.local");
         const stopped = new AbortController();
         stopped.abort();
         service.trackImageRead({ botId: "bot-1", talker: { channel: "dm" } }, { config: visionProvider, response: looked, sentAt: new Date() }, stopped.signal);
+        await settle();
+        expect(admin.trackAIUsage).toHaveBeenCalledTimes(1);
+        expect(admin.trackAIUsage.mock.calls[0][0]).toMatchObject({ imageRead: true, error: false });
+    });
+
+    it("is not reported when the look was stopped before it answered, as there is no figure", async () => {
+        const { admin, memory } = buildMocks();
+        const service: any = new AIService(memory, admin, "http://admin.local");
+        const stopped = new AbortController();
+        stopped.abort();
+        service.trackImageRead({ botId: "bot-1", talker: { channel: "dm" } }, { config: visionProvider, response: null, sentAt: new Date() }, stopped.signal);
         await settle();
         expect(admin.trackAIUsage).not.toHaveBeenCalled();
     });
