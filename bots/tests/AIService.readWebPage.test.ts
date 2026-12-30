@@ -34,7 +34,7 @@ describe('readWebPageForTool', () => {
         const result = await readWebPageForTool('bawes.net', 80_000);
 
         // The bot's "Reads from a page or file" limit (Orbit #666) goes to the parser
-        expect(FileParser.parseFile).toHaveBeenCalledWith('https://bawes.net/', 'text/html', 80_000);
+        expect(FileParser.parseFile).toHaveBeenCalledWith('https://bawes.net/', 'text/html', 80_000, { botId: undefined });
         expect(result).toEqual({
             url: 'https://bawes.net/',
             title: 'BAWES',
@@ -54,7 +54,7 @@ describe('readWebPageForTool', () => {
         const result = await readWebPageForTool('https://example.com');
 
         // No limit given: the parser's own (50,000 characters)
-        expect(FileParser.parseFile).toHaveBeenCalledWith('https://example.com/', 'text/html', undefined);
+        expect(FileParser.parseFile).toHaveBeenCalledWith('https://example.com/', 'text/html', undefined, { botId: undefined });
         expect(result).toEqual({ url: 'https://example.com/', summary: 'Failed to fetch web page' });
     });
 
