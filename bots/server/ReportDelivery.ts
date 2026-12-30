@@ -19,8 +19,8 @@ interface FixNotice {
     key: string;
     botId: string;
     address: string;
-    /** Null when a setting fixed it: there is no version to name. */
-    release: string | null;
+    /** Left out when a setting fixed it: there is no version to name. */
+    release?: string;
     idea?: boolean;
     /** The problem's name from Orbit's own fixed list, never words of a report or a chat. */
     title?: { en: string; ar: string };
@@ -39,7 +39,7 @@ const isTitle = (title: unknown): title is string => typeof title === 'string' &
 /** What the chat says once the fix is live: in the reader's language alone, or in both when it is not known. */
 export function fixNoticeWords({ release, idea, title, lang }: Pick<FixNotice, 'release' | 'idea' | 'title' | 'lang'>): string {
     const named = !idea && title && isTitle(title.en) && isTitle(title.ar) ? title : undefined;
-    if (release === null) {
+    if (!release) {
         const en = idea ? 'Your suggestion is now available.' : 'A problem you reported is fixed.';
         const ar = idea ? 'أصبح اقتراحك متاحًا.' : 'تم إصلاح مشكلة أبلغت عنها.';
         if (lang === 'ar') return ar;
@@ -184,7 +184,7 @@ export async function deliverReports(
     const { diagnostic, notice } = batch;
     const event = diagnostic && diagnosticEvent(diagnostic);
     if (event?.event_id) await deliverDiagnostic({ ...event, event_id: event.event_id }, work, send);
-    if (notice && (notice.release === null || VERSION.test(notice.release)) && /^[0-9a-f]{64}$/.test(notice.key)) {
+    if (notice && (!notice.release || VERSION.test(notice.release)) && /^[0-9a-f]{64}$/.test(notice.key)) {
         const words = fixNoticeWords(notice);
         let done = await said.has(notice.key).catch(() => false);
         if (!done && (await say(notice.botId, notice.address, words, notice.key).catch(() => false))) {

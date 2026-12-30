@@ -187,3 +187,14 @@ it('remembers a notice another server said, so it is not said again while the sh
     away = true;
     expect(await said.has('f'.repeat(64))).toBe(true);
 });
+
+it('says a fix by a setting with no version, and tells Orbit it was said', async () => {
+    forgetReportTries();
+    // Orbit leaves the version out when there is none
+    const notice = { key: 'f'.repeat(64), address: 'fixture', botId: 'first' };
+    const work = vi.fn().mockResolvedValue({ notice });
+    const say = vi.fn().mockResolvedValue(true);
+    await deliverReports(work, say, vi.fn(), 'v1.44.3', saidNotices());
+    expect(say.mock.calls[0][2]).toBe('A problem you reported is fixed.\nتم إصلاح مشكلة أبلغت عنها.');
+    expect(work.mock.calls.at(-1)).toEqual([{ action: 'notice', key: notice.key }]);
+});

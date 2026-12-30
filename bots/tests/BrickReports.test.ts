@@ -1013,6 +1013,6 @@ describe('A reply made from a file review\'s notes', () => {
 });
 
 it('a fix by a setting names no version', () => {
-    expect(fixNoticeWords({ release: null, lang: 'en', title: { en: 'Opening a file', ar: 'فتح ملف' } })).toBe('A problem you reported is fixed.');
-    expect(fixNoticeWords({ release: null, idea: true })).toBe('Your suggestion is now available.\nأصبح اقتراحك متاحًا.');
+    expect(fixNoticeWords({ lang: 'en', title: { en: 'Opening a file', ar: 'فتح ملف' } })).toBe('A problem you reported is fixed.');
+    expect(fixNoticeWords({ idea: true })).toBe('Your suggestion is now available.\nأصبح اقتراحك متاحًا.');
 });
