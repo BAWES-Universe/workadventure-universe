@@ -684,7 +684,9 @@ describe('the bot server asks Orbit only for what it can run', () => {
 
 describe('the server’s speaker for reminders and checks', () => {
     it('hands the chat what a message carries, the check it came from among it (the server cannot be started in a test, so its source is read)', () => {
-        const source = readFileSync(join(__dirname, '..', 'server', 'index.ts'), 'utf8');
+        const entry = readFileSync(join(__dirname, '..', 'server', 'index.ts'), 'utf8');
+        expect(entry).toContain('brickSpeaker(bridge)');
+        const source = readFileSync(join(__dirname, '..', 'server', 'BrickSpeaker.ts'), 'utf8');
         expect(source).toContain('say: async (brickId, matrixUserId, text, transactionId, extra) => {');
         expect(source).toContain('bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra)');
     });

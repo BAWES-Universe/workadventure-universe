@@ -68,6 +68,29 @@ describe("a Brick's message decrypted after it was made", () => {
         expect(message.guestChat).toEqual([expect.objectContaining({ from: "guest", text: "Hello" })]);
     });
 
+    it("attaches check item labels to the original direct message even on late decryption", () => {
+        const { event, decrypt } = encryptedFromBrick();
+        const message = new MatrixChatMessage(event, room, false, true);
+        const changed = vi.fn();
+        message.onCardsChanged = changed;
+        expect(message.check).toBeUndefined();
+        decrypt({
+            msgtype: "m.text",
+            body: "A new item.",
+            "net.bawes.universe.alone": true,
+            "universe.check": {
+                v: 1,
+                itemId: "0b7c1d2e-1111-4222-8333-944455556667",
+                runId: "0b7c1d2e-1111-4222-8333-944455556668",
+                items: [{ name: "Postline key alert" }],
+            },
+        });
+        expect(message.check?.names).toEqual(["Postline key alert"]);
+        expect(changed).toHaveBeenCalledOnce();
+        expect(new MatrixChatMessage(event, room, false, true).check).toEqual(message.check);
+        expect(new MatrixChatMessage(event, room, false, false).check).toBeUndefined();
+    });
+
     it("reads that it is the one private copy of an answer given nearby", () => {
         const { event, decrypt } = encryptedFromBrick();
         const message = new MatrixChatMessage(event, room, false, true);

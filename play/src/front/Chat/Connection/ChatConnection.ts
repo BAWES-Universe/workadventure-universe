@@ -13,6 +13,7 @@ import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
+import type { BotCheck } from "../Bots/BotCheck";
 import type { BotSteps } from "../Bots/BotSteps";
 import type { NoteTranscript } from "../Bots/BotTranscript";
 import type { ArtifactCard } from "../../Artifacts/artifactCard";
@@ -257,6 +258,8 @@ export interface ChatMessage {
     voiceReply?: { responseId: string; botSpaceUserId: string };
     /** Set when a bot's direct message carries an artifact it made: drawn as a card the person taps to open. */
     artifact?: ArtifactCard;
+    /** A delivered check in a direct chat. Only its own event can supply its item names. */
+    check?: BotCheck;
     /** A Brick's message in a direct chat: its text and link card ask no outside site for anything on their own (reply cards, F9). */
     brickDirect?: boolean;
     /** The cards a Brick's direct-message reply carries (reply cards), when the game draws them and the message is unedited. */
