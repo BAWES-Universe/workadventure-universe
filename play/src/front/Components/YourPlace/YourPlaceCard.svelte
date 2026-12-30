@@ -1,14 +1,17 @@
 <script lang="ts">
     import { fly } from "svelte/transition";
     import { LL } from "../../../i18n/i18n-svelte";
-    import { requestOrbitPage } from "../../external-modules/admin-api/index";
+    import { canOpenOrbit, requestOrbitPage } from "../../external-modules/admin-api/index";
     import { gameManager } from "../../Phaser/Game/GameManager";
     import { mapEditorModeStore } from "../../Stores/MapEditorStore";
+    import { adminDashboardActivatedStore } from "../../Stores/MenuStore";
     import { mobileLayoutStore } from "../../Stores/MobileLayoutStore";
     import { closeYourPlaceCard, yourPlaceStore } from "../../Stores/YourPlaceStore";
     import { IconX } from "@wa-icons";
 
     $: canEdit = $yourPlaceStore ? gameManager.getCurrentGameScene().connection?.userCanEdit === true : false;
+    // Members are invited in Orbit: no button where Orbit cannot be opened, rather than one that does nothing.
+    $: canInvite = $adminDashboardActivatedStore && canOpenOrbit();
 
     function edit() {
         mapEditorModeStore.switchMode(true);
@@ -42,9 +45,11 @@
                 {$LL.yourPlace.edit()}
             </button>
         {/if}
-        <button type="button" class="place-button bg-secondary hover:brightness-110" on:click={invite}>
-            {$LL.yourPlace.invite()}
-        </button>
+        {#if canInvite}
+            <button type="button" class="place-button bg-secondary hover:brightness-110" on:click={invite}>
+                {$LL.yourPlace.invite()}
+            </button>
+        {/if}
     </div>
     <button
         type="button"
