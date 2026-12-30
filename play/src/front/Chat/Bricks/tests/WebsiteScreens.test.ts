@@ -175,6 +175,18 @@ describe("the owner's website screens (item 73)", () => {
         expect(byId("websiteEditFileSpace")?.textContent).toContain("50 MB per visitor");
     });
 
+    it("leaves files off when they are switched off with the space still open", async () => {
+        await website({ filesOn: true, fileMbPerVisitor: 50, fileMbTotal: 500 });
+        byId("websiteEditFileSpace")?.click();
+        await settle();
+        expect(byId("websiteFileMbTotal")).not.toBeNull();
+        game.saveBrickWebsite.mockResolvedValue(view({ filesOn: false, fileMbPerVisitor: 50, fileMbTotal: 500 }));
+        byId<HTMLInputElement>("websiteFiles")?.click();
+        await settle();
+        expect(byId("websiteFileMbTotal")).toBeNull();
+        expect(game.saveBrickWebsite.mock.calls.map((call) => call[1])).toEqual([{ filesOn: false }]);
+    });
+
     it("picks nobody to pay until the owner does", async () => {
         await website(total);
         expect(byId<HTMLInputElement>("websitePayUniverse")?.checked).toBe(false);

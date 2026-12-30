@@ -204,7 +204,9 @@
             problem = $LL.chat.brick.website.badNumber();
             return;
         }
-        saveNumbers({ filesOn: true, fileMbPerVisitor, fileMbTotal }).catch((error) => console.error(error));
+        // Only the first time turns them on: changing the space of files that are on never touches the switch
+        const turnOn = view?.filesOn ? {} : { filesOn: true };
+        saveNumbers({ ...turnOn, fileMbPerVisitor, fileMbTotal }).catch((error) => console.error(error));
     }
 
     function switchFiles(filesOn: boolean) {
@@ -214,6 +216,8 @@
             redraw += 1;
             return;
         }
+        // Switched off: a space left open would be saved as if files were still wanted
+        if (!filesOn && editing === "files") edit("");
         save({ filesOn }).catch((error) => console.error(error));
     }
 
