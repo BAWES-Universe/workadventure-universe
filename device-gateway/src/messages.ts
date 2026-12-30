@@ -1,4 +1,4 @@
-// The messages between a device and the gateway (build brief step 3, section 2). From a device only these types with
+// The messages between a device and the gateway (build briefs steps 3 and 4). From a device only these types with
 // exactly these fields are taken. To a device goes plain text, cleaned and cut, in frames of at most 4 KB.
 import type { Seat } from "./orbit.ts";
 
@@ -32,7 +32,13 @@ export type DeviceMessage =
           nextDigest: string;
           signature: string;
       }
-    | { t: "again"; deviceCode: string };
+    | { t: "again"; deviceCode: string }
+    // A spoken turn: what is coming, then (as binary frames) the sound, then that it is whole
+    | { t: "turn"; turn: string; seat: string; bytes: number; sha256: string; seconds: number }
+    | { t: "turn_end"; turn: string }
+    | { t: "turn_ask"; turn: string }
+    | { t: "turn_stop"; turn: string }
+    | { t: "turn_done"; turn: string };
 
 const FIELDS: Record<DeviceMessage["t"], string[]> = {
     hello: ["v", "publicKey"],
@@ -40,7 +46,16 @@ const FIELDS: Record<DeviceMessage["t"], string[]> = {
     answer: ["deviceCode", "answer", "approval", "nextDigest", "signature"],
     signin: ["firmwareVersion", "challenge", "secret", "nextDigest", "signature"],
     again: ["deviceCode"],
+    turn: ["turn", "seat", "bytes", "sha256", "seconds"],
+    turn_end: ["turn"],
+    turn_ask: ["turn"],
+    turn_stop: ["turn"],
+    turn_done: ["turn"],
 };
+/** The fields that are whole numbers above zero; every other field is text. */
+const NUMBERS = new Set(["bytes", "seconds"]);
+/** A turn's name, made on the board: 16 random bytes in base64url. */
+const TURN = /^dev:[A-Za-z0-9_-]{22}$/;
 
 /** The message, or null for anything that is not exactly one of the above. */
 export function readDeviceMessage(text: string): DeviceMessage | null {
@@ -60,19 +75,29 @@ export function readDeviceMessage(text: string): DeviceMessage | null {
         const given = message[field];
         if (field === "v") {
             if (given !== 1) return null;
+        } else if (NUMBERS.has(field)) {
+            if (typeof given !== "number" || !Number.isSafeInteger(given) || given < 1) return null;
         } else if (typeof given !== "string" || given.length > FIELD_MAX) return null;
     }
     if (type === "answer" && message.answer !== "link" && message.answer !== "refuse") return null;
+    if (typeof message.turn === "string" && !TURN.test(message.turn)) return null;
+    if (type === "turn") {
+        const { seat, sha256 } = message as { seat: string; sha256: string };
+        if (!seat || seat.length > 64 || !/^[0-9a-f]{64}$/.test(sha256)) return null;
+    }
     return message as unknown as DeviceMessage;
 }
 
 // Controls, line and paragraph separators, the marks that change the direction of text, and half characters
 const UNSHOWN = /[\p{Cc}\p{Cs}\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]/gu;
 
-export function cleanName(value: unknown): string {
+/** Plain text, cleaned and cut. */
+export function cleanText(value: unknown, max: number): string {
     if (typeof value !== "string") return "";
-    return Array.from(value.replace(UNSHOWN, "").trim()).slice(0, NAME_MAX).join("").trim();
+    return Array.from(value.replace(UNSHOWN, "").trim()).slice(0, max).join("").trim();
 }
+
+export const cleanName = (value: unknown): string => cleanText(value, NAME_MAX);
 
 const cleanLook = (value: unknown): string | null =>
     typeof value === "string" && /^[\x20-\x7e]{1,80}$/.test(value) ? value : null;

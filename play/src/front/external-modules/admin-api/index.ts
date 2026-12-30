@@ -65,6 +65,11 @@ let unsubscribeModal: (() => void) | null = null;
 let unsubscribeFullScreen: (() => void) | null = null;
 let extensionOptions: ExtensionModuleOptions | null = null;
 let adminOrigin: string | null = null;
+/**
+ * The device link page was asked of Orbit and Orbit has not said it is up yet. The square's secret stays kept until it
+ * does, so a connection lost in between opens the page again.
+ */
+let deviceLinkOpening = false;
 /** A name you saved in your Orbit profile, shown in the game once Orbit closes. */
 let pendingPlayerName: string | null = null;
 const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
@@ -278,6 +283,8 @@ function handleAdminAuthMessage(event: MessageEvent<unknown>) {
     // After signing in, Orbit's bridge says it is ready and answers requests (see orbitBridge.ts).
     if (isOrbitBridgeReadyMessage(event.data)) {
         clearResumeReadyWait();
+        // Orbit is up on the link page and keeps the secret itself from here
+        finishDeviceLink();
         bridge?.onReady();
         return;
     }
@@ -463,6 +470,9 @@ function openAdminModal(
         return;
     }
 
+    // Another page asked for before the link page was up: the person went elsewhere
+    finishDeviceLink();
+
     const modalEvent: ModalEvent = {
         title: "Orbit",
         src: adminDashboardUrl,
@@ -587,6 +597,8 @@ function closeAdminModal() {
  */
 function onOrbitClosed() {
     clearResumeReadyWait();
+    // Closed by the person before the link page was up: they do not want it
+    finishDeviceLink();
     bridge?.onClosed();
     dropHistoryEntry();
     const target = launcher;
@@ -769,9 +781,16 @@ async function openDeviceLink(options: ExtensionModuleOptions): Promise<void> {
     await whenRoomIsShown();
     // Read again: the ten minutes may have run out while the room loaded
     const secret = pendingDeviceLink();
-    if (!secret || extensionOptions !== options || !canOpenOrbit()) return;
-    forgetDeviceLink();
+    if (!secret || deviceLinkOpening || extensionOptions !== options || !canOpenOrbit()) return;
     openOrbitPage("/admin/devices/link", `device=${secret}`);
+    deviceLinkOpening = adminModalOpen;
+}
+
+/** The link page has what it needs, or is no longer wanted: the game drops the square's secret. */
+function finishDeviceLink() {
+    if (!deviceLinkOpening) return;
+    deviceLinkOpening = false;
+    forgetDeviceLink();
 }
 
 const adminExtensionModule: ExtensionModule = {
@@ -842,6 +861,8 @@ const adminExtensionModule: ExtensionModule = {
         window.removeEventListener("popstate", handlePopState);
         unsubscribeFullScreen?.();
         unsubscribeFullScreen = null;
+        // A link page that was not up yet is asked for again by the next room
+        deviceLinkOpening = false;
         closeAdminModal();
         // The room is changing: its history entry stays behind and is stepped over later (see handlePopState).
         historyEntryId = null;

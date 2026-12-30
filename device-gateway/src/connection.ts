@@ -3,12 +3,15 @@
 //   hello ─▶ greeted ──start / again──▶ pairing ──press──▶ linked
 //                └──────────────signin────────────────────▶ linked
 //
+// A linked device may also speak: a turn's messages and its sound go to `turns.ts`.
+//
 // A device forgets its link on `refused` and `unlinked`, so those are sent only for Orbit's own refusal. The token
 // Orbit gives stays here, in memory, and ends with the connection.
 import type { RawData, WebSocket } from "ws";
 import type { Counts } from "./log.ts";
 import { cleanBricks, cleanName, cleanSeats, type DeviceMessage, frame, readDeviceMessage } from "./messages.ts";
 import { type Orbit, type OrbitAnswer, RETRY_SECONDS, type Route } from "./orbit.ts";
+import type { DevicePort, Turns } from "./turns.ts";
 
 export interface Timings {
     /** For the first message. */
@@ -47,6 +50,7 @@ export interface Host {
     readonly orbit: Orbit;
     readonly counts: Counts;
     readonly timings: Timings;
+    readonly turns: Turns;
     /**
      * This connection now holds this device: an older one for the same key is closed. False when a newer one already
      * holds it; then this one is closed instead.
@@ -87,6 +91,9 @@ export class Connection {
     /** Called once, when the connection is linked or gone: it no longer counts against the unlinked limits. */
     onSettled?: () => void;
 
+    /** This connection as a spoken turn sees it. */
+    private readonly port: DevicePort;
+
     constructor(
         private readonly host: Host,
         private readonly ws: WebSocket,
@@ -94,6 +101,22 @@ export class Connection {
         /** Later connections count higher. */
         readonly order: number
     ) {
+        this.port = {
+            address,
+            publicKey: () => this.publicKey ?? "",
+            open: () => !this.closed,
+            send: (message) => this.send(message),
+            sendSound: (chunk) =>
+                new Promise((resolve) => {
+                    if (this.closed) return resolve(false);
+                    this.ws.send(chunk, { binary: true }, (error) => resolve(!error && !this.closed));
+                }),
+            token: () => this.linked?.token,
+            tokenRefused: () => {
+                const linked = this.linked;
+                if (linked) this.run(() => this.askToSignIn(linked));
+            },
+        };
         this.arm(host.timings.firstMessageMs);
         ws.on("message", (data, isBinary) => this.receive(data, isBinary));
         ws.on("close", () => this.gone());
@@ -113,7 +136,10 @@ export class Connection {
         clearTimeout(this.deadline);
         clearTimeout(this.poll);
         clearTimeout(this.recovery);
-        if (this.publicKey) this.host.release(this.publicKey, this);
+        if (this.publicKey) {
+            this.host.turns.gone(this.port);
+            this.host.release(this.publicKey, this);
+        }
         this.linked = undefined;
         this.settle();
         this.host.counts.add("closed");
@@ -143,15 +169,23 @@ export class Connection {
 
     private receive(data: RawData, isBinary: boolean): void {
         if (this.closed) return;
+        // A turn's sound, in order, between `turn` and `turn_end`: not one of the messages a minute holds
+        if (isBinary) {
+            const chunk = Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data as Buffer);
+            if (!this.linked || !this.host.turns.sound(this.port, chunk)) this.reject();
+            return;
+        }
         const now = Date.now();
         if (now - this.windowStart >= 60_000) [this.windowStart, this.inWindow] = [now, 0];
-        const message = isBinary ? null : readDeviceMessage(data.toString());
+        const message = readDeviceMessage(data.toString());
         if (!message || ++this.inWindow > MAX_PER_MINUTE || this.waiting >= MAX_WAITING) return this.reject();
         if (!this.publicKey) {
             if (message.t !== "hello") return this.reject();
             this.publicKey = message.publicKey;
             this.arm(this.host.timings.signInMs);
         }
+        // Heard at once, so nothing of a stopped turn goes out while this waits its turn
+        if (message.t === "turn_stop" && this.linked) this.host.turns.halt(this.port, message.turn);
         this.waiting++;
         this.run(async () => {
             this.waiting--;
@@ -200,6 +234,21 @@ export class Connection {
             case "signin":
                 if (this.pairing) return this.reject();
                 return this.signIn(message);
+            case "turn":
+                if (!this.linked) return this.reject();
+                return this.host.turns.start(this.port, message);
+            case "turn_end":
+                if (!this.linked) return this.reject();
+                return this.host.turns.finish(this.port, message.turn);
+            case "turn_ask":
+                if (!this.linked) return this.reject();
+                return this.host.turns.ask(this.port, message.turn);
+            case "turn_stop":
+                if (!this.linked) return this.reject();
+                return;
+            case "turn_done":
+                if (!this.linked) return this.reject();
+                return this.host.turns.done(this.port, message.turn);
         }
     }
 
@@ -400,14 +449,32 @@ export class Connection {
         return this.notTaken(deviceCode);
     }
 
-    /** Orbit did not take the press. It may have taken it before, and the answer was lost. */
+    /**
+     * Orbit did not take the press. It may have taken it before and the answer was lost, or the owner picked again while
+     * it was on its way: then the link being made is still open.
+     */
     private async notTaken(deviceCode: string): Promise<void> {
-        const state = await this.ask("state", { deviceCode });
-        if (state.kind !== "ok") return this.busy();
-        if (state.data.state !== "linked") return this.ended();
+        const answer = await this.ask("state", { deviceCode });
+        if (answer.kind !== "ok") return this.busy();
+        const { state } = answer.data;
+        if (state === "show_code" || state === "confirm") return this.askAgain(deviceCode, answer.data);
+        if (state !== "linked") return this.ended();
         this.stopPairing();
         this.send({ t: "pairing_state", state: "linked" });
         await this.challenge();
+    }
+
+    /** The press counted for nothing: the device is shown where the link stands now, and it is watched on. */
+    private askAgain(deviceCode: string, data: Record<string, unknown>): void {
+        let pairing = this.pairing;
+        if (!pairing) {
+            pairing = { deviceCode, interval: 5 };
+            this.watch(pairing, 600 * this.host.timings.secondMs);
+        }
+        // Also the question it has already had: it is waiting on the press it made
+        pairing.shownApproval = undefined;
+        if (data.state === "confirm") return this.showConfirm(pairing, data);
+        this.send({ t: "pairing_state", state: "show_code" });
     }
 
     private async signIn(message: Extract<DeviceMessage, { t: "signin" }>): Promise<void> {
