@@ -103,6 +103,33 @@ describe('the price of a paid App', () => {
         expect(received()).toHaveLength(0);
     });
 
+    const whole = JSON.stringify({ jsonrpc: '2.0', id: '2', result: { content: [{ type: 'text', text: 'ok' }] } });
+    /** The paid call is answered 200 with this body in place of the usual one. */
+    function answerWith(body: string, contentType: string) {
+        fakeOrbit('paid-ack');
+        const orbit = vi.mocked(axios.post).getMockImplementation()!;
+        vi.mocked(axios.post).mockImplementation((async (url: string, payload: { message: { method: string } }) =>
+            payload.message.method === 'tools/call' ? { data: { status: 200, contentType, sessionId: null, body } } : orbit(url, payload)) as never);
+    }
+
+    it.each([
+        ['cut off', whole.slice(0, 40), 'application/json'],
+        ['not JSON', '<html>Bad gateway</html>', 'application/json'],
+        ['empty', '', 'application/json'],
+        ['a stream cut off', `event: message\ndata: ${whole.slice(0, 40)}`, 'text/event-stream'],
+        ['a stream that ends before the answer', 'event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress"}\n\n', 'text/event-stream'],
+    ])('says nothing, so nothing is charged, for an answer that is %s', async (_what, body, contentType) => {
+        answerWith(body, contentType);
+        await call(400_000);
+        expect(received()).toHaveLength(0);
+    });
+
+    it('tells Orbit about a whole answer that came as a stream', async () => {
+        answerWith(`event: message\ndata: ${whole}\n\n`, 'text/event-stream');
+        await call(400_000);
+        expect(received()).toHaveLength(1);
+    });
+
     it('tries again when Orbit does not take the word, and never loses the answer over it', async () => {
         fakeOrbit('paid-ack');
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);

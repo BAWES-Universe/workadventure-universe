@@ -563,8 +563,6 @@ async function sendViaOrbit(link: OrbitLink, serverUrl: string, method: string, 
             // A session that went idle is caught before the call (see LINK_SESSION_IDLE_CHECK_MS), so this is only a race.
             return { data: null, neverRan: answer.status === 404 && sessionId !== undefined, retryable: false, status: answer.status };
         }
-        // A paid answer is here, and the task was not stopped while it was on its way
-        if (method === 'tools/call' && link.priceMicros && !signal?.aborted) await sayReceived(link, serviceToken);
         const kept = mcpSessionInitCache.get(key);
         if (kept && kept === used) kept.usedAt = Date.now();
         // The link's answer comes as text: a stream is read as a stream, anything else as JSON (what a direct call would have parsed)
@@ -579,6 +577,8 @@ async function sendViaOrbit(link: OrbitLink, serverUrl: string, method: string, 
             }
         }
         const parsed = parseMcpResponse({ headers: { 'content-type': answer.contentType || '' }, data, status: answer.status }, requestId);
+        // Said only once the paid result has been read whole, and the task was not stopped meanwhile: an answer cut off or unreadable is not charged
+        if (method === 'tools/call' && link.priceMicros && parsed.data?.result !== undefined && !signal?.aborted) await sayReceived(link, serviceToken);
         return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
     } catch (error: any) {
         forgetUsed();
