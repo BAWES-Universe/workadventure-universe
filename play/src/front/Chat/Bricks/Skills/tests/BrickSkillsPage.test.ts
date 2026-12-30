@@ -191,6 +191,31 @@ describe("a Brick's Skills", () => {
         expect(byId("skillRow")).not.toBeNull();
     });
 
+    it("goes on asking after an answer that came while the files were open", async () => {
+        await settle();
+        game.changeBrickSkills.mockResolvedValue({ id: "d1" });
+        const draft = { ...skill, id: "d1", reason: null, files: [{ path: "SKILL.md", text: "# PDF" }] };
+        let answer: (value: unknown) => void = () => undefined;
+        game.brickSkill.mockResolvedValueOnce({ ...draft, status: "checking" });
+        await paste("github.com/anthropics/skills/pdf");
+        game.brickSkill.mockReturnValueOnce(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+        // The next look, two seconds on, is still on its way when the files are opened
+        await vi.waitFor(() => expect(game.brickSkill).toHaveBeenCalledTimes(2), { timeout: 4_000 });
+        byId("skillReadFiles")?.click();
+        await tick();
+        answer({ ...draft, status: "checked" });
+        await settle();
+        game.brickSkill.mockResolvedValue({ ...draft, status: "checked" });
+        byId("edit-panel-back")?.click();
+        await settle();
+        expect(byId("skillChecked")).not.toBeNull();
+        expect(byId("skillReading")).toBeNull();
+    });
+
     it("offers no Add for a refused one, and says why", async () => {
         await settle();
         game.changeBrickSkills.mockResolvedValue({ id: "d2" });
@@ -237,5 +262,58 @@ describe("the Brick's offer to keep the steps", () => {
         expect(holder.querySelector(`[data-testid="brickSkillOffer"]`)).toBeNull();
         card.$destroy();
         holder.remove();
+    });
+
+    const offer = { botId: "brick-1", title: skill.title, steps: "Add up the lines.\nList anything odd." };
+    const taught = (steps: string) => ({
+        ...skill,
+        status: "added",
+        reason: null,
+        files: [{ path: "SKILL.md", text: `---\nname: x\ndescription: "y"\n---\n\n# ${skill.title}\n\n${steps}\n` }],
+    });
+    async function offerCard() {
+        const holder = document.createElement("div");
+        document.body.appendChild(holder);
+        const card = new BrickSkillOfferCard({ target: holder, props: { offer, messageId: "$m2" } });
+        await settle();
+        const find = <T extends HTMLElement = HTMLElement>(id: string) =>
+            holder.querySelector<T>(`[data-testid="${id}"]`);
+        const done = () => {
+            card.$destroy();
+            holder.remove();
+        };
+        return { find, done };
+    }
+
+    it("says saved only when these very steps are the ones kept", async () => {
+        game.brickSkill.mockResolvedValue(taught(offer.steps));
+        const same = await offerCard();
+        expect(same.find("skillOfferSaved")).not.toBeNull();
+        expect(same.find("skillOfferSave")).toBeNull();
+        same.done();
+
+        game.brickSkill.mockResolvedValue(taught("Add up the lines."));
+        const other = await offerCard();
+        expect(other.find("skillOfferSaved")).toBeNull();
+        expect(other.find("skillOfferSave")).not.toBeNull();
+        other.done();
+    });
+
+    it("holds the offer still while it is being saved", async () => {
+        game.brickSkills.mockResolvedValue({ skills: [], universe: [] });
+        const card = await offerCard();
+        card.find("skillOfferChange")?.click();
+        await tick();
+        game.changeBrickSkills.mockReturnValueOnce(
+            new Promise(() => {
+                // Never answered: the save stays on its way
+            })
+        );
+        card.find("skillOfferSave")?.click();
+        await settle();
+        for (const id of ["skillOfferTitle", "skillOfferSteps", "skillOfferSave", "skillOfferNo"]) {
+            expect(card.find<HTMLButtonElement>(id)?.disabled).toBe(true);
+        }
+        card.done();
     });
 });

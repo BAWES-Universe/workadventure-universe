@@ -112,6 +112,8 @@
         if (view.at === "universe") return show({ at: "add" });
         if (view.at === "files") {
             view = view.from;
+            // An answer that came while the files were open was dropped, and the asking stopped with it
+            if (view.at === "draft") void read(view.id);
             return;
         }
         if (view.at === "draft") {
