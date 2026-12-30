@@ -98,11 +98,25 @@ export function readAsJoined(text: string): string {
     return fold(text.normalize('NFKC').replace(HIDDEN, ''));
 }
 
-const plain = (value: unknown, max: number, oneLine = true): string | null => {
+export const plain = (value: unknown, max: number, oneLine = true): string | null => {
     if (typeof value !== 'string') return null;
     // A name, a job or a place is one line of the card: a line break in it is a space
     const cleaned = (oneLine ? value.replace(/\s+/g, ' ') : value).replace(UNSAFE, ' ');
     const text = (oneLine ? cleaned.replace(/ {2,}/g, ' ') : cleaned).trim();
+    return text && text.length <= max ? text : null;
+};
+
+// What ordinary writing carries and `plain` would space out: the joiners inside an emoji or a word, and the direction marks of
+// Arabic and Hebrew. Overrides and isolates, which can turn a line's order around, still come out
+const UNSAFE_IN_WRITING = new RegExp(
+    '[' + '\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f' + [0x200b, 0x2028, 0x2029, 0xfeff].map((code) => String.fromCharCode(code)).join('') + String.fromCharCode(0x202a) + '-' + String.fromCharCode(0x202e) + String.fromCharCode(0x2066) + '-' + String.fromCharCode(0x2069) + ']',
+    'g'
+);
+
+/** A text of several lines that is saved as the person wrote it: `plain`, keeping what their own writing needs. */
+export const written = (value: unknown, max: number): string | null => {
+    if (typeof value !== 'string') return null;
+    const text = value.replace(UNSAFE_IN_WRITING, ' ').trim();
     return text && text.length <= max ? text : null;
 };
 
@@ -149,7 +163,10 @@ const line = (label: string, text: string): AskLine => ({ label, text });
  * in code), so a quote in the words is plainly a quote and never the end of the card's quotation, and the person can read back exactly the characters that are sent.
  * What goes to the computer is the same words without the added backslashes (`BRIEF_MAX` at most, so the card shows ALL of what is sent: a longer job text is never accepted).
  */
-export const quoted = (text: string): string => `"${asOneLine(text).replace(/\\/g, '\\\\').replace(LOOK_ALIKE_QUOTES, (mark) => '\\' + mark)}"`;
+export const quoted = (text: string): string => quotedAsWritten(asOneLine(text));
+
+/** The same for a text that is saved with its lines and spaces (a Brick's instructions): the card shows every one of them. */
+export const quotedAsWritten = (text: string): string => `"${text.replace(/\\/g, '\\\\').replace(LOOK_ALIKE_QUOTES, (mark) => '\\' + mark)}"`;
 
 /** The card words of the two tools (null for any other tool). The first card is the approved mock's review sheet, as one card with one tap. */
 export function fileCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {

@@ -149,9 +149,13 @@
         loadMyBricksAfterPending,
         myBricksByChatId,
         myBricksStore,
+        myTeamBricksStore,
+        sharedBricksByChatId,
+        formerBricksByChatId,
         withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
+    import { someoneElseIn } from "../../Bricks/Team/Team";
     import { openDirectChatRoom } from "../../Utils";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
     import Message from "./Message.svelte";
@@ -685,6 +689,16 @@
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
     // while it is the newest message. All of it is the game's own words: nothing is sent until the person taps or writes.
     $: ownBrick = partner ? $myBricksByChatId.get(partner.id) : pendingRoom ? $pendingBrick : guestBrick;
+    // A shared Brick's own chat says that only the person can see it, unless somebody else was brought into it; one they
+    // are no longer in says that it is over
+    $: someoneElse = someoneElseIn($members, [myChatID, partner?.id]);
+    $: teamNote =
+        partner &&
+        !$someoneElse &&
+        ($sharedBricksByChatId.has(partner.id) || (ownBrick && $myTeamBricksStore.ownShared.has(ownBrick.id)))
+            ? $LL.chat.brick.team.onlyYouSee()
+            : undefined;
+    $: formerBrick = partner ? $formerBricksByChatId.get(partner.id) : undefined;
     $: brickAnswers = botState !== "resting" && botState !== "unready" && !botClosed;
     // A chat that is being brought along from the guest's time says its own words: the hello waits for them
     $: brickChatEmpty =
@@ -1607,6 +1621,7 @@
                             bot={partnerBotId !== undefined}
                             botState={shownBotState}
                             botDotState={botState}
+                            note={teamNote}
                             on:openProfile={() => openProfileRoomIdStore.set(room.id)}
                         />
                     {:else}
@@ -1843,7 +1858,7 @@
                             <MessageSystem message={entry.message} />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
-                                <BotReplyLimitCard replyLimit={entry.message.replyLimit} />
+                                <BotReplyLimitCard replyLimit={entry.message.replyLimit} cardId={entry.message.id} />
                             {/if}
                         {:else if askById.has(entry.message.id)}
                             <!-- A waiting card is pinned above the message box, so the chat never repeats it. Once it
@@ -2034,6 +2049,11 @@
                         onSend={(turnId) => proximityRoom?.sendVoiceDraft(turnId)}
                         onDiscard={(turnId) => proximityRoom?.discardVoiceDraft(turnId)}
                     />
+                {/if}
+                {#if formerBrick}
+                    <p class="m-0 px-4 py-2 text-center text-xs text-white/60" data-testid="brickNoLonger">
+                        {$LL.chat.brick.team.noLonger({ name: formerBrick.name })}
+                    </p>
                 {/if}
                 {#key room.id}
                     <MessageInputBar
