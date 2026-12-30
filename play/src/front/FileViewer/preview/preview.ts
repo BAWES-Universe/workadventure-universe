@@ -120,13 +120,18 @@ export function queuePreview(
     run: () => Promise<Preview>
 ): Promise<Preview> {
     const existing = key && session.get(key);
-    if (existing) return existing;
+    if (existing) {
+        // The first tile owns its fetch. If it leaves, a visible row can take its turn with its own controller.
+        return existing.then((preview) =>
+            !preview.picture && !preview.reason && visible() ? queuePreview(key, visible, run) : preview
+        );
+    }
     const task = turn.then(async (): Promise<Preview> => {
         if (!visible()) return {};
         try {
             return await run();
         } catch {
-            return { reason: "damaged" };
+            return visible() ? { reason: "damaged" } : {};
         }
     });
     turn = task;

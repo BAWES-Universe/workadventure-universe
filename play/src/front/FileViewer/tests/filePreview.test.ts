@@ -63,6 +63,31 @@ describe("one local file preview", () => {
         expect(draw).toHaveBeenCalledTimes(2);
         expect(peak).toBe(1);
     });
+    it.each(["queued", "reading"])("retries for a visible row when the tile leaves while %s", async (phase) => {
+        let visible = true;
+        let start!: () => void;
+        const started = new Promise<void>((resolve) => (start = resolve));
+        let stop!: () => void;
+        const reading = new Promise<never>((_, reject) => (stop = () => reject(new Error("cancelled"))));
+        const first = queuePreview(
+            "same",
+            () => visible,
+            () => {
+                start();
+                return reading;
+            }
+        );
+        if (phase === "reading") await started;
+        const draw = vi.fn(() => Promise.resolve({ picture: "row" }));
+        const second = queuePreview("same", () => true, draw);
+        const third = queuePreview("same", () => true, draw);
+        visible = false;
+        if (phase === "reading") stop();
+        expect(await first).toEqual({});
+        expect(await second).toEqual({ picture: "row" });
+        expect(await third).toEqual({ picture: "row" });
+        expect(draw).toHaveBeenCalledTimes(1);
+    });
     it("never mistakes a web page for a raster thumbnail", () => {
         expect(rasterType(new TextEncoder().encode("<svg></svg>"))).toBeUndefined();
         expect(rasterType(new Uint8Array([255, 216, 255]))).toBe("image/jpeg");

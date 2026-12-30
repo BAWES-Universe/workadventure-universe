@@ -3,7 +3,7 @@
     import { createEventDispatcher } from "svelte";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import FilePreview from "../../../FileViewer/FilePreview.svelte";
-    import { detailsOf, type Preview } from "../../../FileViewer/preview/preview";
+    import { detailsOf, reasonLabel, type Preview } from "../../../FileViewer/preview/preview";
     import { IconDots, IconFolder, IconFile } from "@wa-icons";
 
     export let name: string;
@@ -33,7 +33,9 @@
         }}
     >
         <span class="drv-shot"
-            >{#if type === "file"}
+            >{#if type === "file" && !href && !result}
+                <span class="px-2 text-center text-xs text-white/80">{reasonLabel("unknown", $locale)}</span>
+            {:else if type === "file"}
                 <FilePreview
                     bind:this={face}
                     {name}
