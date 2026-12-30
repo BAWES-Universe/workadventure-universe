@@ -153,7 +153,6 @@
                         type={item.type}
                         href={item.type === "file" ? previewLink(item.store) : undefined}
                         sizeBytes={item.type === "file" ? item.sizeBytes : null}
-                        driveId={item.type === "file" && item.fromEncryptedChat === false ? item.id : undefined}
                         line={lineOf(item, $LL, $locale, names.get(item.botId) ?? "Brick")}
                         testId="driveFound"
                         on:open={() => open(item)}
@@ -196,7 +195,6 @@
                         type={item.type}
                         href={item.type === "file" ? previewLink(item.store) : undefined}
                         sizeBytes={item.type === "file" ? item.sizeBytes : null}
-                        driveId={item.type === "file" && item.fromEncryptedChat === false ? item.id : undefined}
                         line={lineOf(item, $LL, $locale, names.get(item.botId) ?? "Brick")}
                         testId="driveRecent"
                         on:open={() => open(item)}

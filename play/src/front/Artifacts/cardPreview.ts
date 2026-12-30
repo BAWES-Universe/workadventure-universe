@@ -14,6 +14,8 @@ export interface Preview {
     card?: string;
     clip?: string;
     createdAt?: string;
+    /** Settled: there is no picture to wait for, so a chat card gives its place back. */
+    none?: boolean;
 }
 
 // Supplied exclusively by Orbit's version/listing endpoints. A raw sender, a page and a Brick can never supply these.
@@ -54,7 +56,7 @@ async function refresh(
     const answer = await versionPicture(subjectId, version, chat, false);
     if (!answer) return;
     return {
-        ...media(answer.pictures ?? { card: answer.picture, clip: null }),
+        ...media({ card: answer.pictures?.card ?? answer.picture, clip: answer.pictures?.clip ?? null }),
         createdAt: answer.createdAt,
     };
 }
@@ -80,6 +82,8 @@ export function watchPreview(
     let step = item.pictures || item.listingId ? 0 : -1;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let start = Date.now();
+    let last = initial;
+    let none = false;
     const current = () => !disposed && token === localUserStore.getAuthToken();
     function schedule() {
         if (!visible || !current() || finished || inFlight || step >= RETRY_AT.length || timer !== undefined) return;
@@ -94,13 +98,24 @@ export function watchPreview(
         try {
             const answer = await refresh(item, chat, template);
             if (!current()) return;
-            if (answer) show(answer);
+            if (answer) {
+                last = answer;
+                // Asked again after it was settled: the place stays given back until there is a picture for it
+                none &&= !answer.card;
+                show(none ? { ...answer, none } : answer);
+            }
             finished = !answer || !!answer.card;
         } catch (error) {
             finished = (error as { status?: number })?.status === 404;
         } finally {
             inFlight = false;
             if (step === 0) start = Date.now();
+            // A list keeps its cards in line, with or without a picture
+            const alone = !item.listingId && !item.team;
+            if (alone && current() && !none && !last.card && (finished || step >= RETRY_AT.length)) {
+                none = true;
+                show({ ...last, none });
+            }
             schedule();
         }
     }

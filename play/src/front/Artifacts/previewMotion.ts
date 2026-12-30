@@ -24,6 +24,8 @@ let hold:
 let hover: Timer | undefined, settle: Timer | undefined;
 let scroller: EventTarget | null = null;
 let over: Card | undefined;
+/** The pointer has rested on the card long enough to play: a clip that comes later starts at once. */
+let rested = false;
 let fingers = 0;
 let swallow: Card | undefined;
 
@@ -98,6 +100,7 @@ function play(card: Card) {
 
 function clearHover() {
     over = undefined;
+    rested = false;
     clearTimeout(hover);
 }
 function release(cancel: boolean) {
@@ -189,7 +192,12 @@ function move(event: PointerEvent) {
         clearHover();
         stop();
         over = card;
-        if (card && !calm()) hover = setTimeout(() => play(card), HOVER);
+        if (card && !calm()) {
+            hover = setTimeout(() => {
+                rested = true;
+                play(card);
+            }, HOVER);
+        }
         return;
     }
     if (hold?.id === event.pointerId && Math.hypot(event.clientX - hold.x, event.clientY - hold.y) > SLIP)
@@ -277,12 +285,13 @@ export function previewMotion(box: HTMLElement, options: Motion) {
         update(next: Motion) {
             if (next.key !== card.key) remove();
             else if (next.clip !== card.clip) {
-                // A preview can arrive under a stationary finger. Keep both the timers and
+                // A preview can arrive under a stationary finger or pointer. Keep both the timers and
                 // any pending click suppression, and wait for Svelte to mount the video.
                 if (active?.card === card) stop();
-                if (next.clip && hold?.card === card && hold.ready) {
+                const waiting = () => (hold?.card === card && hold.ready) || (over === card && rested);
+                if (next.clip && waiting()) {
                     queueMicrotask(() => {
-                        if (hold?.card === card && hold.ready) play(card);
+                        if (waiting()) play(card);
                     });
                 }
             }

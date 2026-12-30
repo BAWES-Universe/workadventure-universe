@@ -1,4 +1,3 @@
-import type { CardPictures } from "../../../common/ArtifactPictures";
 import type {
     LibraryItem,
     LibraryOpened,
@@ -56,8 +55,6 @@ export const listItems = (
 ) => request<Page>("list", { teamId, ...options });
 export const listShelves = (teamId: string) =>
     request<{ shelves: LibraryShelf[]; you: LibraryRights }>("shelves", { teamId });
-export const itemPicture = (itemId: string, version: number) =>
-    request<{ pictures?: CardPictures }>("picture", { itemId, version });
 export const openItem = (itemId: string, version?: number) => request<LibraryOpened>("open", { itemId, version });
 export const listVersions = async (itemId: string) =>
     (await request<{ versions: LibraryVersion[] }>("versions", { itemId })).versions;

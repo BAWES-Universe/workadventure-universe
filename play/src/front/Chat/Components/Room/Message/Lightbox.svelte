@@ -20,8 +20,6 @@
     } from "./lightboxGestures";
 
     export let src: string | undefined;
-    /** Local display copy for images the browser cannot decode. Save always keeps the original. */
-    export let imagePreview: string | undefined = undefined;
     export let alt: string | undefined;
     export let show: boolean;
     export let hasPrev: boolean = false;
@@ -581,7 +579,7 @@
                     {:else}
                         <img
                             bind:this={imgEl}
-                            src={imagePreview ?? src}
+                            {src}
                             {alt}
                             draggable="false"
                             class="object-contain rounded-sm"

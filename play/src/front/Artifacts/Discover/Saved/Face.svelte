@@ -8,7 +8,7 @@
     <span class="face" aria-hidden="true">
         {#each layers as layer, position (position)}
             {@const src = imageSource(layer)}
-            {#if src}<img {src} alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" />{/if}
+            {#if src}<img {src} alt="" referrerpolicy="no-referrer" />{/if}
         {/each}
     </span>
 {/if}

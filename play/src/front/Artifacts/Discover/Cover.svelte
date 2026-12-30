@@ -15,6 +15,8 @@
     export let date: string | undefined = undefined;
 
     let shown: Preview = {};
+    /** A picture that would not load: not tried, nor its place opened, each time the card is back on screen. */
+    let broken: string | undefined;
     function watch(node: HTMLElement, initial: PreviewItem) {
         function start(value: PreviewItem) {
             // A chat can render ordinary links without initializing the artifact client.
@@ -27,7 +29,10 @@
                 .then(({ watchPreview }) => {
                     if (disposed) return;
                     stopWatching = watchPreview(node, value, chat, format === "brick_template", (answer) => {
-                        shown = answer;
+                        shown =
+                            answer.card && answer.card === broken
+                                ? { createdAt: answer.createdAt, none: true }
+                                : answer;
                         date = answer.createdAt;
                     });
                 })
@@ -61,6 +66,7 @@
     class:chat={chatCard}
     class:center={format === "app"}
     class:blocked
+    class:none={chatCard && shown.none}
     aria-hidden="true"
 >
     {#if shown.card && !blocked}
@@ -74,7 +80,10 @@
             draggable="false"
             referrerpolicy="no-referrer"
             data-testid={chatCard ? "artifactCardPicture" : "previewPicture"}
-            on:error={() => (shown = {})}
+            on:error={() => {
+                broken = shown.card;
+                shown = { none: true };
+            }}
         />
         {#if shown.clip && !passive}
             <video muted playsinline preload="none" width="480" height="288" />
@@ -101,6 +110,12 @@
     }
     .blocked {
         display: none;
+    }
+    /* Still laid out, so it is seen coming back on screen and asks again. */
+    .none {
+        height: 0;
+        aspect-ratio: auto;
+        box-shadow: none;
     }
     video,
     img {

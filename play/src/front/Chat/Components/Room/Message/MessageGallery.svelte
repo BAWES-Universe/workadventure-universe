@@ -20,6 +20,9 @@
     let showLightbox = false;
     let lightboxIndex = 0;
     const previews: Record<string, string | undefined> = {};
+    /** The pictures no browser shows by itself (PSD, HEIC), each drawn by its own reader. */
+    const faces: Record<string, FilePreview | null> = {};
+    const drawnHere = (item: GalleryItem | undefined) => !!item && /\.(psd|heic|heif)$/i.test(item.filename);
 
     // --- Type detection from URL extension ---
     type MediaType = "image" | "video" | "audio" | "file";
@@ -136,6 +139,9 @@
     }
 
     function openLightbox(index: number) {
+        // Too large to be read unasked: this tap loads it, the next one opens it
+        const item = lightboxItems[index];
+        if (drawnHere(item) && faces[item.url]?.loadLarge()) return;
         lightboxIndex = index;
         showLightbox = true;
     }
@@ -203,8 +209,9 @@
                     sizeBytes={lightboxItems[0].sizeBytes ?? null}
                     galleryVideo
                 />
-            {:else if /\.(psd|heic|heif)$/i.test(lightboxItems[0].filename)}
+            {:else if drawnHere(lightboxItems[0])}
                 <FilePreview
+                    bind:this={faces[lightboxItems[0].url]}
                     name={lightboxItems[0].filename}
                     href={lightboxItems[0].url}
                     optedIn={lightboxItems[0].optedIn}
@@ -239,8 +246,9 @@
                             sizeBytes={item.sizeBytes ?? null}
                             galleryVideo
                         />
-                    {:else if /\.(psd|heic|heif)$/i.test(item.filename)}
+                    {:else if drawnHere(item)}
                         <FilePreview
+                            bind:this={faces[item.url]}
                             name={item.filename}
                             href={item.url}
                             optedIn={item.optedIn}
@@ -279,8 +287,9 @@
                         sizeBytes={lightboxItems[0].sizeBytes ?? null}
                         galleryVideo
                     />
-                {:else if /\.(psd|heic|heif)$/i.test(lightboxItems[0].filename)}
+                {:else if drawnHere(lightboxItems[0])}
                     <FilePreview
+                        bind:this={faces[lightboxItems[0].url]}
                         name={lightboxItems[0].filename}
                         href={lightboxItems[0].url}
                         optedIn={lightboxItems[0].optedIn}
@@ -315,8 +324,9 @@
                             sizeBytes={item.sizeBytes ?? null}
                             galleryVideo
                         />
-                    {:else if /\.(psd|heic|heif)$/i.test(item.filename)}
+                    {:else if drawnHere(item)}
                         <FilePreview
+                            bind:this={faces[item.url]}
                             name={item.filename}
                             href={item.url}
                             optedIn={item.optedIn}
@@ -356,8 +366,9 @@
                             sizeBytes={item.sizeBytes ?? null}
                             galleryVideo
                         />
-                    {:else if /\.(psd|heic|heif)$/i.test(item.filename)}
+                    {:else if drawnHere(item)}
                         <FilePreview
+                            bind:this={faces[item.url]}
                             name={item.filename}
                             href={item.url}
                             optedIn={item.optedIn}
@@ -408,7 +419,7 @@
     {/if}
 
     <!-- A file of the send that could not be fetched, beside files that could: a line that says so, never silently missing -->
-    {#if allItems.length > 0 && $content.unavailable}
+    {#if (allItems.length > 0 || $content.deferredFiles) && $content.unavailable}
         <div class="px-2 pb-1 space-y-0.5" data-testid="messageGalleryUnavailable">
             {#each $content.unavailable as missing, i (i)}
                 <div class="text-sm text-white/60 truncate">
@@ -426,7 +437,8 @@
 
 <Lightbox
     src={currentLightboxItem?.url}
-    imagePreview={previews[currentLightboxItem?.url]}
+    imagePreview={previews[currentLightboxItem?.url] ??
+        (drawnHere(currentLightboxItem) ? currentLightboxItem.thumbnail : undefined)}
     alt={unwrapLinks($content.body)}
     show={showLightbox}
     thumbnails={lightboxThumbnails}

@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { cardPreview } from "./ArtifactPictures";
 
 // Match Orbit's title, summary and identifier bounds. No page size is sent by the client.
 export const SEARCH_MAX = 500;
@@ -13,7 +12,6 @@ export type Shelf = z.infer<typeof shelf>;
 const format = z.enum(["app", "page", "markdown", "svg", "brick_template"]);
 export type Format = z.infer<typeof format>;
 const card = z.object({
-    ...cardPreview,
     listingId: z.string(), // empty only for an openable, unlisted item in Starred
     kind,
     subjectId: id,

@@ -141,6 +141,7 @@
                 {:else if $controller.shelvesFailed}
                     <button on:keydown={keys} type="button" on:click={controller.shelves}>{words.retryShelves}</button>
                 {/if}
+                <!-- Only the plain cover exists in the current listing contract. -->
                 <div class="cover"><small>{words.picture}</small>{words.cover}</div>
                 <small class="help">{words.check} {words.privateEdits}</small>
             {:else}

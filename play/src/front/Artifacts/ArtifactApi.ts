@@ -1,9 +1,3 @@
-import {
-    PICTURE_EDIT_TYPE,
-    type CardPictures,
-    type PictureChange,
-    type VersionPictureAnswer,
-} from "../../common/ArtifactPictures";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { ADMIN_URL } from "../Enum/EnvironmentVariable";
@@ -83,8 +77,6 @@ export interface OpenedArtifact {
 
 /** One artifact made in a chat, as its Artifacts group and list show it (game #1474). */
 export interface ChatArtifact {
-    pictures?: CardPictures;
-    line?: string | null;
     id: string;
     title: string;
     kind: string;
@@ -121,17 +113,12 @@ export class ArtifactRequestError extends Error {
     }
 }
 
-export async function post<T>(
-    path: string,
-    body: Record<string, unknown>,
-    signal?: AbortSignal,
-    contentType = "application/json"
-): Promise<T> {
+export async function post<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
     let response: Response;
     try {
         response = await fetch(`${ABSOLUTE_PUSHER_URL}artifacts/${path}`, {
             method: "POST",
-            headers: { "Content-Type": contentType, Authorization: localUserStore.getAuthToken() ?? "" },
+            headers: { "Content-Type": "application/json", Authorization: localUserStore.getAuthToken() ?? "" },
             body: JSON.stringify(body),
             signal,
         });
@@ -281,31 +268,18 @@ export function fetchArtifactCode(
 }
 
 /** What a chat card asks of one version: when it was made, and the picture Orbit took of it, if it has one. */
-export type ArtifactVersionPicture = VersionPictureAnswer;
+export interface ArtifactVersionPicture {
+    createdAt: string;
+    picture: string | null;
+}
 
 /** Not counted as opening it. */
 export function fetchArtifactPicture(
     id: string,
     number: number,
-    chat: ArtifactChat | undefined,
-    locale?: "ar" | "en"
+    chat: ArtifactChat | undefined
 ): Promise<ArtifactVersionPicture> {
-    return post(`${encodeURIComponent(id)}/versions/${number}/picture`, { chat, locale });
-}
-
-export function saveArtifactPicture(
-    id: string,
-    number: number,
-    chat: ArtifactChat | undefined,
-    edit: PictureChange,
-    locale: "ar" | "en"
-): Promise<ArtifactVersionPicture> {
-    return post(
-        `${encodeURIComponent(id)}/versions/${number}/picture/edit`,
-        { chat, ...edit, locale },
-        undefined,
-        PICTURE_EDIT_TYPE
-    );
+    return post(`${encodeURIComponent(id)}/versions/${number}/picture`, { chat });
 }
 
 /** The payment side of a page that takes payments (game #2044): nothing but what the page's window may know. */

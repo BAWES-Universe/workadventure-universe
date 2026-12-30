@@ -18,13 +18,15 @@
  *   When the voice cannot keep it to them (others would hear it), it is not said, and `onKeptQuiet` says so.
  */
 import { NOTHING_SAVED_LINE } from '../ai/ArtifactTools';
+import { ReplyDelivery } from './ReplyDelivery';
+import type { VoiceExpression } from './protocol';
 import { spokenVersion } from './SpokenText';
 import { DEFAULT_REPLY_LIMITS, type ReplyLimits } from './settings';
 
 /** What the voice relay gives this class. */
 export interface SpeechVoice {
     /** `onlyFor`: the one person the reply is for. Their audio alone carries it, or it is not said (false). */
-    say(spaceName: string, segmentId: string, text: string, maxMs?: number, onlyFor?: string): boolean;
+    say(spaceName: string, segmentId: string, text: string, maxMs?: number, onlyFor?: string, expression?: VoiceExpression): boolean;
     /** Whether someone's audio is connected so the bot is heard. With `onlyFor`: whether that person's is. */
     hasAudience(spaceName: string, onlyFor?: string): boolean;
     /** Whether a reply for this person alone would be heard by others if it were said now, so it must not be. */
@@ -66,6 +68,7 @@ const MAX_REMEMBERED = 200;
 
 interface Waiting {
     responseId: string;
+    expression?: VoiceExpression;
     /** The reply in full: the words are cut from it when it is said, with the limits of that moment. */
     reply: string;
     since: number;
@@ -96,6 +99,19 @@ export class BotSpeech {
         private readonly now: () => number = () => performance.now()
     ) {
         this.limits = baseLimits;
+    }
+
+    // A cue is live only while the corresponding generator runs. Delayed permission
+    // checks and parked replies use an immutable snapshot taken at final(), never a profile.
+    private readonly deliveries = new Map<string, ReplyDelivery>();
+
+    prepareDelivery(spaceName: string, playerId: number, question: string) {
+        const key = `${spaceName}\n${playerId}`;
+        const cue = new ReplyDelivery(question);
+        this.deliveries.set(key, cue);
+        return { cue, end: () => {
+            if (this.deliveries.get(key) === cue) this.deliveries.delete(key);
+        } };
     }
 
     /** A reply began to be written (its first words). */
@@ -132,11 +148,13 @@ export class BotSpeech {
             remember(this.said, responseId);
             return 'overtaken';
         }
+        const expression = person === undefined || reply.includes(NOTHING_SAVED_LINE) ? undefined
+            : this.deliveries.get(`${spaceName}\n${person}`)?.forReply(reply);
         if (!(onlyFor === undefined ? this.voice.hasAudience(spaceName) : this.voice.hasAudience(spaceName, onlyFor))) {
-            this.park(spaceName, { responseId, reply, since: this.now(), ...(onlyFor !== undefined ? { onlyFor } : {}) });
+            this.park(spaceName, { responseId, reply, expression, since: this.now(), ...(onlyFor !== undefined ? { onlyFor } : {}) });
             return 'waiting';
         }
-        return this.speak(spaceName, responseId, reply, onlyFor);
+        return this.speak(spaceName, responseId, reply, onlyFor, expression);
     }
 
     /** Someone's audio has just connected in this bubble: a reply that was waiting for it is said now, once. */
@@ -156,7 +174,7 @@ export class BotSpeech {
             this.giveUp(spaceName, waiting.responseId);
             return;
         }
-        this.speak(spaceName, waiting.responseId, waiting.reply, waiting.onlyFor);
+        this.speak(spaceName, waiting.responseId, waiting.reply, waiting.onlyFor, waiting.expression);
     }
 
     /**
@@ -327,11 +345,13 @@ export class BotSpeech {
             this.unfinished.delete(segmentId);
             this.quiet(segmentId);
         }
+        for (const key of this.deliveries.keys()) if (key.startsWith(`${spaceName}\n`)) this.deliveries.delete(key);
         for (const key of this.held) if (key.startsWith(`${spaceName}\n`)) this.held.delete(key);
     }
 
     /** The bot is going away: whatever was waiting for someone to hear it will not be said. */
     shutdown(): void {
+        this.deliveries.clear();
         for (const spaceName of [...this.waiting.keys()]) this.spaceLeft(spaceName);
     }
 
@@ -374,7 +394,7 @@ export class BotSpeech {
         return spokenVersion(reply, this.limits.maxChars);
     }
 
-    private speak(spaceName: string, responseId: string, reply: string, onlyFor?: string): SpeechOutcome {
+    private speak(spaceName: string, responseId: string, reply: string, onlyFor?: string, expression?: VoiceExpression): SpeechOutcome {
         if (this.voice.crowded?.(spaceName)) {
             remember(this.said, responseId);
             // A reply that waited for its audience may already be counted: it is given back (nothing happens if it was not)
@@ -382,18 +402,18 @@ export class BotSpeech {
             return 'unsaid';
         }
         const ask = this.voice.beforeSpeaking;
-        if (!ask) return this.say(spaceName, responseId, reply, onlyFor);
+        if (!ask) return this.say(spaceName, responseId, reply, onlyFor, expression);
         const askedAt = this.now();
         this.checking.add(responseId);
         ask.call(this.voice, spaceName, { turnId: responseId, playerId: playerOf(responseId) }).then(
-            (decision) => this.decided(spaceName, responseId, reply, askedAt, decision, onlyFor),
+            (decision) => this.decided(spaceName, responseId, reply, askedAt, decision, onlyFor, expression),
             // Orbit could not be asked: the reply stays in the chat
-            () => this.decided(spaceName, responseId, reply, askedAt, { action: 'text' }, onlyFor)
+            () => this.decided(spaceName, responseId, reply, askedAt, { action: 'text' }, onlyFor, expression)
         );
         return 'checking';
     }
 
-    private decided(spaceName: string, responseId: string, reply: string, askedAt: number, decision: TurnDecision, onlyFor?: string): void {
+    private decided(spaceName: string, responseId: string, reply: string, askedAt: number, decision: TurnDecision, onlyFor?: string, expression?: VoiceExpression): void {
         this.checking.delete(responseId);
         if (decision.action === 'text') {
             remember(this.said, responseId);
@@ -402,7 +422,7 @@ export class BotSpeech {
             return;
         }
         if (decision.action === 'wait') {
-            this.park(spaceName, { responseId, reply, since: this.now(), ...(onlyFor !== undefined ? { onlyFor } : {}) });
+            this.park(spaceName, { responseId, reply, expression, since: this.now(), ...(onlyFor !== undefined ? { onlyFor } : {}) });
             return;
         }
         // The answer took a moment: a person who started talking meanwhile wins, as for any reply
@@ -412,10 +432,10 @@ export class BotSpeech {
             return;
         }
         this.limits = { ...this.baseLimits, ...decision.limits };
-        this.say(spaceName, responseId, reply, onlyFor);
+        this.say(spaceName, responseId, reply, onlyFor, expression);
     }
 
-    private say(spaceName: string, responseId: string, reply: string, onlyFor?: string): SpeechOutcome {
+    private say(spaceName: string, responseId: string, reply: string, onlyFor?: string, expression?: VoiceExpression): SpeechOutcome {
         const words = this.wordsFor(reply);
         if (!words) {
             remember(this.said, responseId);
@@ -432,7 +452,8 @@ export class BotSpeech {
         const segmentId = `s${++this.seq}`;
         remember(this.said, responseId);
         const maxMs = Math.max(1000, this.limits.maxSeconds * 1000);
-        const sent = onlyFor === undefined ? this.voice.say(spaceName, segmentId, words, maxMs) : this.voice.say(spaceName, segmentId, words, maxMs, onlyFor);
+        const sent = expression ? this.voice.say(spaceName, segmentId, words, maxMs, onlyFor, expression)
+            : onlyFor === undefined ? this.voice.say(spaceName, segmentId, words, maxMs) : this.voice.say(spaceName, segmentId, words, maxMs, onlyFor);
         if (!sent) {
             this.giveUp(spaceName, responseId);
             return 'unsaid';
@@ -448,7 +469,7 @@ export class BotSpeech {
 }
 
 /** The person a reply is for, from the id the behaviours give it ("bot-<bot>-player-<id>-<uuid>"). */
-function playerOf(responseId: string): number | undefined {
+export function playerOf(responseId: string): number | undefined {
     const at = responseId.lastIndexOf('-player-');
     if (at < 0) return undefined;
     const digits = /^\d+/.exec(responseId.slice(at + '-player-'.length));

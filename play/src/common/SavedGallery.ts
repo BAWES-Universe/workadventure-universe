@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { cardPreview } from "./ArtifactPictures";
 
 // Only the gallery's public-facing fields cross the game boundary. Keep the
 // action and answer paired so even a malformed public read cannot return me.
@@ -18,7 +17,7 @@ const entry = subject.extend({
     brickName: z.string().nullable(),
     // The picture beside the maker's name, and a template's public line under its title. An older Orbit sends neither.
     makerPicture: z.array(z.string()).optional(),
-    ...cardPreview,
+    line: z.string().optional(),
     reviewReplacement: z.boolean(),
     unavailable: z.boolean(),
     // Only the owner of a private collection is sent these: the version they saved, or a newer one they can open.
@@ -49,14 +48,7 @@ const maker = z.object({
     items: z.array(entry),
     collections: z.array(visible),
     pin: z
-        .object({
-            ...cardPreview,
-            artifactId: id,
-            version,
-            why: z.string().nullable(),
-            title: z.string(),
-            kind: z.string(),
-        })
+        .object({ artifactId: id, version, why: z.string().nullable(), title: z.string(), kind: z.string() })
         .nullable(),
 });
 const page = z.object({ maker });

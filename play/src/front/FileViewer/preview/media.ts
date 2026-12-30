@@ -19,8 +19,50 @@ function artwork(bytes: Uint8Array) {
     }
     return undefined;
 }
+/**
+ * Decoding holds a whole track in memory as raw sound, by its length and not by the size of its file: a small file of
+ * silence can be hours. A longer one than this shows its cover and its length, without the wave.
+ */
+export const MAX_WAVE_SECONDS = 10 * 60;
+
+/** The length the file itself gives, read without decoding it. */
+async function trackLength(file: Blob): Promise<number> {
+    const el = document.createElement("audio");
+    const url = URL.createObjectURL(file);
+    try {
+        el.preload = "metadata";
+        await new Promise<void>((resolve, reject) => {
+            const timeout = setTimeout(() => reject(new Error("audio")), 4000);
+            const end = (settle: () => void) => () => {
+                clearTimeout(timeout);
+                settle();
+            };
+            el.onloadedmetadata = end(resolve);
+            el.onerror = end(() => reject(new Error("audio")));
+            el.src = url;
+        });
+        return el.duration;
+    } finally {
+        el.onloadedmetadata = el.onerror = null;
+        el.removeAttribute("src");
+        el.load();
+        URL.revokeObjectURL(url);
+    }
+}
+
+function note(): string {
+    const ctx = sheet("#251d38");
+    ctx.fillStyle = "#e2d6ff";
+    ctx.font = "160px sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText("♪", WIDTH / 2, HEIGHT / 2);
+    return imageOf(ctx.canvas);
+}
+
 let decoder: OfflineAudioContext | undefined;
-export async function audio(bytes: ArrayBuffer): Promise<Preview> {
+export async function audio(file: Blob, bytes: ArrayBuffer): Promise<Preview> {
+    const length = await trackLength(file);
     const cover = artwork(new Uint8Array(bytes));
     const ctx = sheet("#251d38");
     ctx.fillStyle = "#e2d6ff";
@@ -35,6 +77,8 @@ export async function audio(bytes: ArrayBuffer): Promise<Preview> {
             album = undefined;
         }
     }
+    // A recording that doesn't say how long it is counts as long
+    if (!(length <= MAX_WAVE_SECONDS)) return { picture: album ?? note(), duration: length, cover: album };
     decoder ??= new OfflineAudioContext(1, 1, 22050);
     const track = await decoder.decodeAudioData(bytes);
     const samples = track.getChannelData(0);

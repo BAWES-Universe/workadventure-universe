@@ -4,7 +4,6 @@
     import { fill, libraryWords } from "../../../i18n/library";
     import { LIBRARY_QUERY_MAX, SHELF_NAME_MAX } from "../../../common/Library";
     import { artifactBadge } from "../artifactBadge";
-    import Cover from "../Discover/Cover.svelte";
     import { artifactKindOf } from "../artifactCard";
     import {
         clearReports,
@@ -30,7 +29,6 @@
     import { defaultTeam, isNew, libraryChanges, libraryHeader, rememberTeam, seenChanges } from "./state";
     import { whenWords } from "./when";
     import { overWindow } from "./portal";
-    import LibraryMosaic from "./LibraryMosaic.svelte";
     import LibraryCover from "./LibraryCover.svelte";
     import TeamBadge from "./TeamBadge.svelte";
     import Sheet from "./Sheet.svelte";
@@ -484,15 +482,7 @@
                     {#each start.slice(0, HOME_SHELF) as item, index (item.id)}
                         <article class="lib-card">
                             <button type="button" class="face" data-testid="libraryCard" on:click={() => open(item)}>
-                                <LibraryCover
-                                    preview={{
-                                        subjectId: item.id,
-                                        version: item.latestVersion,
-                                        pictures: item.pictures,
-                                        team: true,
-                                    }}
-                                    kind={item.kind}
-                                />
+                                <LibraryCover title={item.title} kind={item.kind} />
                                 <span class="name" dir="auto">{item.title}</span>
                                 <span class="by">
                                     <TeamBadge name={item.addedByName} round size={18} />
@@ -527,7 +517,7 @@
                 <div class="tiles">
                     {#each collections.slice(0, HOME_COLLECTIONS) as one (one.id)}
                         <button type="button" class="tile" on:click={() => openShelfView(one.id)}>
-                            {#key team.id + one.id}<LibraryMosaic teamId={team.id} shelf={one} recent={shown} />{/key}
+                            <span class="mosaic" aria-hidden="true"><i /><i /><i /><i /></span>
                             <span
                                 ><b dir="auto">{one.name}</b><small
                                     >{count(one.itemCount, words.item, words.items)}</small
@@ -543,7 +533,7 @@
             <div class="tiles">
                 {#each collections as one (one.id)}
                     <button type="button" class="tile" on:click={() => openShelfView(one.id)}>
-                        {#key team.id + one.id}<LibraryMosaic teamId={team.id} shelf={one} recent={shown} />{/key}
+                        <span class="mosaic" aria-hidden="true"><i /><i /><i /><i /></span>
                         <span
                             ><b dir="auto">{one.name}</b><small>{count(one.itemCount, words.item, words.items)}</small
                             ></span
@@ -563,7 +553,7 @@
                         <li>
                             {#if view.kind === "removed"}
                                 <span class="row">
-                                    <span class="kind">{badge.label}</span>
+                                    <span class="kind" style="background:{badge.color}">{badge.label}</span>
                                     <span class="text"
                                         ><b dir="auto">{item.title}</b><small>{item.addedByName}</small>
                                         {#if item.removedByUniverse}<small class="why"
@@ -585,18 +575,7 @@
                                 {/if}
                             {:else}
                                 <button type="button" class="row" data-testid="libraryRow" on:click={() => open(item)}>
-                                    <span class="kind"
-                                        ><Cover
-                                            item={{
-                                                subjectId: item.id,
-                                                version: item.latestVersion,
-                                                pictures: item.pictures,
-                                                team: true,
-                                            }}
-                                            format={artifactKindOf(item.kind) ?? "page"}
-                                            compact
-                                        /></span
-                                    >
+                                    <span class="kind" style="background:{badge.color}">{badge.label}</span>
                                     <span class="text">
                                         <b dir="auto">{item.title}</b>
                                         <small>
@@ -706,11 +685,7 @@
     {@const item = sheet.item}
     <Sheet title={words.aboutTitle} {rtl} on:close={() => (sheet = undefined)}>
         <div class="thumb">
-            <LibraryCover
-                preview={{ subjectId: item.id, version: item.latestVersion, pictures: item.pictures, team: true }}
-                kind={item.kind}
-                small
-            />
+            <LibraryCover title={item.title} kind={item.kind} small />
             <span
                 ><b dir="auto">{item.title}</b><small
                     >{fill(words.version, { number: numbers.format(item.latestVersion) })}</small
@@ -1132,6 +1107,28 @@
         font-size: 11.5px;
         color: #ffffff8c;
     }
+    .mosaic {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 2px;
+        width: 40px;
+        height: 40px;
+        flex: none;
+        border-radius: 8px;
+        overflow: hidden;
+    }
+    .mosaic i {
+        background: #2f5bea;
+    }
+    .mosaic i:nth-child(2) {
+        background: #f6f3ee;
+    }
+    .mosaic i:nth-child(3) {
+        background: #7c3aed;
+    }
+    .mosaic i:nth-child(4) {
+        background: #f97316;
+    }
     .rows {
         list-style: none;
         margin: 0;
@@ -1157,13 +1154,9 @@
         gap: 12px;
         padding: 8px 4px;
     }
-    .kind :global(.cover) {
-        height: 100%;
-        aspect-ratio: 1;
-    }
     .kind {
-        width: 40px;
-        height: 40px;
+        width: 36px;
+        height: 36px;
         flex: none;
         display: grid;
         place-items: center;

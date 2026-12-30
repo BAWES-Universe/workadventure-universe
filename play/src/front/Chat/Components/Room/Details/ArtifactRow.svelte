@@ -3,8 +3,7 @@
     import { coWebsites } from "../../../../Stores/CoWebsiteStore";
     import { ArtifactCoWebsite } from "../../../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat, ChatArtifact } from "../../../../Artifacts/ArtifactApi";
-    import Cover from "../../../../Artifacts/Discover/Cover.svelte";
-    import { artifactKindName } from "../../../../Artifacts/artifactBadge";
+    import { artifactBadge, artifactKindName } from "../../../../Artifacts/artifactBadge";
     import { artifactKindOf } from "../../../../Artifacts/artifactCard";
     import { artifactCredit } from "../../../../Artifacts/artifactCredit";
     import { publishLineOf } from "../../../../Artifacts/publishState";
@@ -22,6 +21,7 @@
     export let showMaker = false;
 
     $: kind = artifactKindOf(artifact.kind);
+    $: badge = artifactBadge(kind, $LL);
     // Your artifacts say who sees each one (Publish round 2): "By Scout · Published · Unpublished changes", "By Scout · Just you"
     $: publishKind = showMaker
         ? publishLineOf({
@@ -84,17 +84,15 @@
     on:click={open}
     data-testid="chatArtifact"
 >
-    <span class="thumb">
-        <Cover
-            chatRow
-            compact
-            item={{ subjectId: artifact.id, version: artifact.version, pictures: artifact.pictures }}
-            format={kind ?? "page"}
-            {chat}
-        />
+    <span
+        class="grid h-10 w-10 shrink-0 place-items-center rounded-lg text-[10px] font-bold tracking-wide text-white"
+        style="background: {badge.color};"
+        aria-hidden="true"
+    >
+        {badge.label}
     </span>
     <span class="flex min-w-0 flex-1 flex-col">
-        <span class="truncate text-sm text-white/90" dir="auto">{artifact.title}</span>
+        <span class="truncate text-sm text-white/90">{artifact.title}</span>
         <span class="text-[11px] text-white/45 [overflow-wrap:anywhere]" data-testid="chatArtifactLine"
             >{details}{#if publishKind === "publishedChanges"}&nbsp;·&nbsp;<span
                     class="dot"
@@ -105,16 +103,6 @@
 </button>
 
 <style>
-    .thumb {
-        display: block;
-        width: 40px;
-        height: 40px;
-        flex: none;
-    }
-    .thumb :global(.cover) {
-        height: 100%;
-        aspect-ratio: 1;
-    }
     .artifact-row {
         font-family: inherit;
         background: transparent;

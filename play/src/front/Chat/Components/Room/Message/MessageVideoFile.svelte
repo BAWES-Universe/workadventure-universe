@@ -11,12 +11,18 @@
     let poster: string | undefined;
     let player: HTMLVideoElement;
     let hover = false;
+    let muted = false;
     function stop() {
         if (!hover) return;
         hover = false;
+        if (player.paused) paused();
         player.pause();
         player.currentTime = 0;
-        player.muted = false;
+        player.muted = muted;
+    }
+    // Its "play" is told after the fact, so the mark is only taken off once it has stopped
+    function paused() {
+        if (!hover) delete player.dataset.peek;
     }
     function play(event: PointerEvent) {
         if (
@@ -29,6 +35,8 @@
         )
             return;
         hover = true;
+        muted = player.muted;
+        player.dataset.peek = "";
         player.muted = true;
         player.play().catch(stop);
     }
@@ -55,6 +63,7 @@
             on:pointerenter={play}
             on:pointerleave={stop}
             on:pointerdown={stop}
+            on:pause={paused}
             poster={poster ?? $content.thumbnail}
             class="w-full block rounded aspect-[5/3]"
         >

@@ -9,21 +9,62 @@ async function dataImage(url: string): Promise<string> {
     if (!url.startsWith("blob:")) return "";
     const blob = await (await fetch(url)).blob();
     if (!blob.type.startsWith("image/")) return "";
+    const data = await dataAddress(blob);
+    return picture.test(data) ? data : "";
+}
+
+function dataAddress(blob: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
         const reader = new FileReader();
-        reader.onload = () =>
-            resolve(typeof reader.result === "string" && picture.test(reader.result) ? reader.result : "");
-        reader.onerror = () => reject(reader.error);
+        reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+        reader.onerror = () => reject(reader.error ?? new Error("read"));
         reader.readAsDataURL(blob);
     });
 }
 
-/** Keep charts and pictures when the original view is disposed. The cleaned copy goes into an empty sandbox. */
-export async function snapshotSlide(element: HTMLElement, media: Map<string, string>): Promise<string> {
-    const local = new Map<string, string>();
-    for (const url of media.values()) {
-        if (!local.has(url)) local.set(url, await dataImage(url));
+/** A font the deck carries, unpacked and checked by the renderer. */
+export interface SlideFont {
+    /** The name the renderer made up for it, never the deck's own words. */
+    family: string;
+    bold: boolean;
+    italic: boolean;
+    data: Blob;
+    /** Its style rule, made once for all the slides that use it. */
+    rule?: Promise<string>;
+}
+
+/** The most font data one slide's copy carries: each slide and small picture on screen holds its own. */
+const MAX_SLIDE_FONTS = 4 * 1024 * 1024;
+
+/** The fonts this slide really uses. One that doesn't fit is left to the device's own, as before. */
+async function fontRules(markup: string, fonts: Iterable<SlideFont>): Promise<string> {
+    let room = MAX_SLIDE_FONTS;
+    const rules: Promise<string>[] = [];
+    for (const font of fonts) {
+        if (font.data.size > room || !new RegExp(font.family + "(?!\\d)").test(markup)) continue;
+        room -= font.data.size;
+        font.rule ??= dataAddress(font.data.slice(0, font.data.size, "font/ttf")).then(
+            (address) =>
+                `@font-face{font-family:"${font.family}";font-weight:${font.bold ? 700 : 400};font-style:${
+                    font.italic ? "italic" : "normal"
+                };src:url(${address})}`
+        );
+        rules.push(font.rule);
     }
+    return (await Promise.all(rules)).join("");
+}
+
+/** Keep charts and pictures when the original view is disposed. The cleaned copy goes into an empty sandbox. */
+export async function snapshotSlide(
+    element: HTMLElement,
+    media: Map<string, string>,
+    fonts: Iterable<SlideFont> = []
+): Promise<string> {
+    const local = new Map(
+        await Promise.all(
+            Array.from(new Set(media.values()), async (url): Promise<[string, string]> => [url, await dataImage(url)])
+        )
+    );
     const copy = element.cloneNode(true) as HTMLElement;
     const canvases = element.querySelectorAll("canvas");
     copy.querySelectorAll("canvas").forEach((canvas, index) => {
@@ -103,5 +144,6 @@ export async function snapshotSlide(element: HTMLElement, media: Map<string, str
     }
     const template = document.createElement("template");
     template.content.append(fragment);
-    return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${WORD_PAGE_POLICY}; base-uri 'none'; form-action 'none'"><style>html,body{margin:0;overflow:hidden;background:white}a{color:inherit;text-decoration:none}</style></head><body>${template.innerHTML}</body></html>`;
+    const rules = await fontRules(template.innerHTML, fonts);
+    return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${WORD_PAGE_POLICY}; base-uri 'none'; form-action 'none'"><style>html,body{margin:0;overflow:hidden;background:white}a{color:inherit;text-decoration:none}${rules}</style></head><body>${template.innerHTML}</body></html>`;
 }

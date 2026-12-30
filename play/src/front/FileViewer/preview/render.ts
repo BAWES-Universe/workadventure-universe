@@ -79,7 +79,7 @@ async function inside(file: File, convert?: Conversion): Promise<Preview> {
     }
     if (kind === "excel" || kind === "csv") return table(bytes, kind === "csv");
     if (/^(zip|pages|numbers|key)$/.test(ext)) return archive(bytes, ext);
-    if (kind === "audio") return (await import("./media")).audio(bytes);
+    if (kind === "audio") return (await import("./media")).audio(file, bytes);
     if (/^(webm|mp4|m4v|mov)$/.test(ext)) {
         if (!signature.startsWith("\x1aE\xdf\xa3") && signature.slice(4, 8) !== "ftyp") return { reason: "damaged" };
         return (await import("./media")).video(file);

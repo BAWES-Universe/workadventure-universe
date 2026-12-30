@@ -1376,6 +1376,16 @@
                         />
                     </PageField>
 
+                    {#if voice.checkCompany}
+                        <!-- Every Brick checks who a line said in a group was for. The words go to this company, so its maker is told.
+                             The name is isolated, so a Latin name keeps its place in a right-to-left line. -->
+                        <p class="bp-note" data-testid="bot-voice-check-company">
+                            <IconInfoCircle font-size="14" /><span
+                                >{v.groupCheck({ company: `\u2068${voice.checkCompany}\u2069` })}</span
+                            >
+                        </p>
+                    {/if}
+
                     {#if !moreOpen}
                         <p class="bp-note" data-testid="bot-voice-payer">
                             {#if payerKindNow === "universe-ai"}<IconSparkles

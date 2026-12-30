@@ -23,7 +23,6 @@ export type DriveItem =
           at: number;
           from: "you" | "brick";
           store: FileStore;
-          fromEncryptedChat?: boolean;
       }
     | { type: "page"; id: string; botId: string; name: string; at: number }
     | { type: "folder"; botId: string; name: string; files: number; at: number };
@@ -92,7 +91,6 @@ export function parseDriveItems(value: unknown): DriveItem[] {
                 at,
                 from: one.from === "you" ? "you" : "brick",
                 store,
-                ...(typeof one.fromEncryptedChat === "boolean" ? { fromEncryptedChat: one.fromEncryptedChat } : {}),
             },
         ];
     });

@@ -1,6 +1,6 @@
 import type { SlideRendererOptions } from "@aiden0z/pptx-renderer";
 import { assertUnpackedWithin, MAX_UNPACKED_BYTES, zipUnpackedSize } from "./zipSize";
-import { snapshotSlide } from "./slidesFrame";
+import { snapshotSlide, type SlideFont } from "./slidesFrame";
 
 export type SlideFailure = "password" | "size" | "unsupported" | "invalid";
 
@@ -41,6 +41,33 @@ export interface Slides {
     render: (page: number) => Promise<string>;
 }
 
+function parseXml(xml: string): XMLDocument {
+    if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new SlideError("invalid");
+    const document = new DOMParser().parseFromString(xml, "application/xml");
+    if (document.querySelector("parsererror")) throw new SlideError("invalid");
+    return document;
+}
+
+/** The renderer skips what its author hid (cNvPr@hidden, with everything grouped in it) but still finds its words. Taken
+ * out before the deck is read, so a search never points at something that isn't on the slide. */
+function dropHidden(parts: Map<string, string>, template = false) {
+    for (const [path, xml] of parts) {
+        if (!/\shidden\s*=/.test(xml)) continue;
+        const document = parseXml(xml);
+        let changed = false;
+        for (const properties of Array.from(document.getElementsByTagNameNS("*", "cNvPr"))) {
+            if (!/^(1|true)$/.test(properties.getAttribute("hidden")?.trim() ?? "")) continue;
+            const node = properties.parentElement?.parentElement;
+            // The slide's own root group stays, and a layout's hidden placeholder still says where its text goes
+            if (!node || node.localName === "spTree" || node.localName === "cSld") continue;
+            if (template && node.getElementsByTagNameNS("*", "ph").length) continue;
+            node.remove();
+            changed = true;
+        }
+        if (changed) parts.set(path, new XMLSerializer().serializeToString(document));
+    }
+}
+
 /** PptxGenJS writes even a single label row as multiLvlStrRef. The 1.4.0 renderer otherwise drops that axis.
  * Preserve the exact cached points and formula. Never guess which row to use if there really are several.
  * https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.charts.multilevelstringcache */
@@ -48,9 +75,7 @@ function normalizeCategories(charts: Map<string, string>) {
     const ns = "http://schemas.openxmlformats.org/drawingml/2006/chart";
     for (const [path, xml] of charts) {
         if (!xml.includes("multiLvlStrRef")) continue;
-        if (/<!DOCTYPE|<!ENTITY/i.test(xml)) throw new SlideError("invalid");
-        const document = new DOMParser().parseFromString(xml, "application/xml");
-        if (document.querySelector("parsererror")) throw new SlideError("invalid");
+        const document = parseXml(xml);
         for (const ref of Array.from(document.getElementsByTagNameNS(ns, "multiLvlStrRef"))) {
             const levels = ref.getElementsByTagNameNS(ns, "lvl");
             const cache = ref.getElementsByTagNameNS(ns, "multiLvlStrCache")[0];
@@ -66,6 +91,30 @@ function normalizeCategories(charts: Map<string, string>) {
         }
         charts.set(path, new XMLSerializer().serializeToString(document));
     }
+}
+
+const EMBEDDED_FAMILY = /^__pptx_embedded_\d+_\d+$/;
+
+/**
+ * Keeps the bytes of each embedded font as the library makes its FontFace. It unpacks and checks them (licence bits and
+ * sizes too) inside the drawing call and hands them out nowhere else, and a FontFace doesn't give its bytes back.
+ * Drawing is synchronous, so nothing else on the page meets the stand-in. Returns what puts the browser's own back.
+ */
+function keepFonts(fonts: Map<string, SlideFont>): () => void {
+    const Native = globalThis.FontFace;
+    if (typeof Native !== "function") return () => undefined;
+    globalThis.FontFace = class extends Native {
+        constructor(family: string, source: string | BufferSource, descriptors?: FontFaceDescriptors) {
+            super(family, source, descriptors);
+            if (typeof source === "string" || !EMBEDDED_FAMILY.test(family)) return;
+            const bold = descriptors?.weight === "700";
+            const italic = descriptors?.style === "italic";
+            fonts.set(`${family} ${bold} ${italic}`, { family, bold, italic, data: new Blob([source]) });
+        }
+    };
+    return () => {
+        globalThis.FontFace = Native;
+    };
 }
 
 function checkCancelled(signal?: AbortSignal): void {
@@ -90,6 +139,9 @@ export async function readSlides(bytes: ArrayBuffer, signal?: AbortSignal): Prom
     checkCancelled(signal);
     // Parse the model up front. The library's lazy models do not know hidden state until materialized.
     normalizeCategories(files.charts);
+    dropHidden(files.slides);
+    dropHidden(files.slideLayouts, true);
+    dropHidden(files.slideMasters, true);
     const presentation = buildPresentation(files);
     const { width, height } = presentation;
     const visible = presentation.slides.filter((slide) => !slide.hidden);
@@ -109,6 +161,8 @@ export async function readSlides(bytes: ArrayBuffer, signal?: AbortSignal): Prom
     const pageFor = new Map(visible.map((slide, index) => [slide, index + 1]));
     // Share work between a thumbnail and the slide currently loading. Release snapshots when no longer in view.
     const pending = new Map<number, Promise<string>>();
+    // The deck's own fonts, as the library unpacked them: a snapshot in its sandbox can't use the ones it adds to this page
+    const fonts = new Map<string, SlideFont>();
     async function renderPage(page: number) {
         checkCancelled(signal);
         const slide = visible[page - 1];
@@ -116,7 +170,8 @@ export async function readSlides(bytes: ArrayBuffer, signal?: AbortSignal): Prom
         let incomplete = false;
         const media = new Map<string, string>();
         const chartInstances: NonNullable<SlideRendererOptions["chartInstances"]> = new Set();
-        const handle = renderSlide(presentation, slide, {
+        const stopKeeping = keepFonts(fonts);
+        const options: SlideRendererOptions = {
             chartInstances,
             externalMedia: "block",
             pdfjs: false,
@@ -124,7 +179,13 @@ export async function readSlides(bytes: ArrayBuffer, signal?: AbortSignal): Prom
             onNodeError: () => {
                 incomplete = true;
             },
-        });
+        };
+        let handle: ReturnType<typeof renderSlide>;
+        try {
+            handle = renderSlide(presentation, slide, options);
+        } finally {
+            stopKeeping();
+        }
         // Charts initialize on the next animation frame, and only if the slide has real dimensions.
         // https://github.com/aiden0z/pptx-renderer/blob/v1.4.0/src/renderer/ChartRenderer.ts
         const stage = document.createElement("div");
@@ -141,7 +202,7 @@ export async function readSlides(bytes: ArrayBuffer, signal?: AbortSignal): Prom
                 chart.setOption({ animation: false });
                 chart.getZr().flush();
             }
-            return await snapshotSlide(handle.element, media);
+            return await snapshotSlide(handle.element, media, fonts.values());
         } finally {
             stage.remove();
             handle.dispose();

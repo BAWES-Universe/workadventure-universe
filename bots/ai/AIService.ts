@@ -8,7 +8,7 @@
  * - Usage tracking
  */
 
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { pointedArtifactIds, universeArtifactIdOf } from './ArtifactReferences';
 import type { ConversationMemory } from '../memory/ConversationMemory';
 import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCredentialsAnswer, BotVisionPlan, InstantListing } from '../server/AdminApiService';
@@ -138,6 +138,7 @@ const sentrySetSpan: ((scope: any, span: any) => void) | undefined =
 import { captureAiGeneration, captureAiTrace, flushPostHog } from './PostHogClient';
 import { priceCall } from './pricing/costing';
 import { UsageLedger, priceMetadata, estimateStoppedCall, hasFigure, type TurnCost } from './pricing/ledger';
+import { DELIVERY_NOTE, type ReplyDelivery } from '../voice/ReplyDelivery';
 import { buildRecentFilesLine, buildSystemPromptWithEnds, visitingRule } from './systemPrompt';
 import { answerRule, answerSettingOf } from './answerLength';
 import { ANSWER_LENGTH_TOOL, answerToolDefinition, isAnswerTool, runAnswerTool } from './AnswerTools';
@@ -184,6 +185,8 @@ import { noteOwnUpload } from '../services/OurUploads';
 import { appActionMakesFiles, appFileLinksOf, fileLinksOf } from './ToolFileLinks';
 import { FORGET_MEMORY_TOOL, WHAT_I_REMEMBER_TOOL, isMemoryTool, memoryToolDefinitions, memoryToolsNote, runMemoryTool } from './MemoryTools';
 import type { StartKeyStore } from '../server/ComputerStartKeys';
+import { ASK_FRIEND_DEFINITION, ASK_FRIEND_TOOL, takeFriendAsk } from '../server/FriendAskTool';
+import { draftFor, type FriendQuestion, type Preview } from '../server/FriendAskDraft';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
@@ -1504,7 +1507,7 @@ export class AIService {
      * corrected, or an acknowledgement ahead of the work, is never said.
      */
     async *generateBotResponseStream(...args: Parameters<AIService['streamBotResponse']>): AsyncGenerator<AIStreamChunk> {
-        const [botId, playerId, , , , , , , adminApiService, , , , , , , isRetry] = args;
+        const [botId, playerId, message, , , spaceName, , botClient, adminApiService, signal, , channel = 'world', , , , isRetry, personSaid, greeting] = args;
         // The turn's Instant tasks are its own: a newer turn starting meanwhile never ends them, and this one never ends the newer turn's
         const memory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         const instantTurn = isRetry ? (memory ? (memory.instantTurn ??= { tasks: [] }) : undefined) : this.startInstantTurn(botId, memory, adminApiService);
@@ -1512,13 +1515,23 @@ export class AIService {
         if (instantTurn) instantTurn.over = false;
         // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
         if (isRetry && memory) delete memory.pendingCards;
+        // Only turns with their own cancellation scope can carry a delivery cue.
+        const delivery = signal && !signal.aborted && channel === 'world' && (personSaid || isRetry) && !greeting && spaceName && playerId !== undefined
+            ? botClient?.prepareSpeechDelivery?.(spaceName, playerId, message) : undefined;
+        if (delivery && signal) this.speechDeliveries.set(signal, delivery.cue);
         try {
             yield* this.streamBotResponse(...args);
         } finally {
+            if (delivery && signal) {
+                if (this.speechDeliveries.get(signal) === delivery.cue) this.speechDeliveries.delete(signal);
+                delivery.end();
+            }
             // However the turn ends, the Instant tasks it ran get their receipts closed once (game #2053)
             await this.endInstantTurn(botId, memory?.userUuid, instantTurn, adminApiService);
         }
     }
+
+    private readonly speechDeliveries = new WeakMap<AbortSignal, ReplyDelivery>();
 
     /** The answer itself: `generateBotResponseStream` is this, followed by the end of the turn's Instant task. */
     async *streamBotResponse(
@@ -2436,13 +2449,19 @@ export class AIService {
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
-            const canAnnounce = (name: string) => canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
+            const canAnnounce = (name: string) => name !== ASK_FRIEND_TOOL && canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
             if (brickChat && (computerTurn.control || computerTurn.rejected || computerTurn.readOnly || computerTurn.carriesOn || computerTurn.conditionalControl || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
                 for (let at = tools.length - 1; at >= 0; at--) {
                     if (!canOffer(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
                 }
             }
             if (taskSettings && !forOthers) this.offerTaskTools(tools, toolServerMap);
+            // Asking a friend's Brick: only in a turn its own person typed or said (FriendAskTool.ts), and only in the first round, so
+            // nothing a tool, a file or a page brought back can start one
+            const friendAsk = brickChat && !isRetry && !botClient && !options?.shared && turnMemory?.friendAsk &&
+                turnMemory.friendAsk.botId === botId && turnMemory.friendAsk.eventId === turnMemory.dmEventId &&
+                turnMemory.friendAsk.ownerUuid === talker.userId && !toolServerMap.has(ASK_FRIEND_TOOL) ? turnMemory.friendAsk : undefined;
+            if (friendAsk) tools.push(ASK_FRIEND_DEFINITION);
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
             // Never for an answer for one person alone or for a Brick standing in for others: they use none of the owner's apps (#1993, #2005)
             const toolSignIn = options?.onlyForThem || forOthers ? undefined : await this.toolSignInFor(botId, toolIssues, channel, botClient, spaceName, playerId);
@@ -2471,7 +2490,7 @@ export class AIService {
                       canOffer: !!brickApps?.apps && this.appToolsOn(botId, botClient, adminApiService),
                   })
                 : '';
-            const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
+            const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? []), abortSignal && this.speechDeliveries.has(abortSignal) ? DELIVERY_NOTE : ''].filter(Boolean).join('\n\n');
             if (turn) turn.artifactTools = tools.some((tool) => writesArtifact(tool?.function?.name ?? ''));
             if (turn) turn.fileTools = tools.some((tool) => tool?.function?.name === MAKE_FILE_TOOL);
 
@@ -2746,6 +2765,20 @@ export class AIService {
                     const begun = this.beginSteps(toolCallAccumulator, toolServerMap, canAnnounce);
                     if (begun.length) yield {content: '', done: false, toolSteps: begun};
 
+                    // The friend's question only makes a card, so it never needs a second model call
+                    if (chunk.done && friendAsk) {
+                        const at = tools.indexOf(ASK_FRIEND_DEFINITION);
+                        if (at >= 0) tools.splice(at, 1);
+                        const asked = takeFriendAsk(toolCallAccumulator, !!(chunk.metadata?.truncated || chunk.metadata?.error || chunk.metadata?.cancelled));
+                        if (asked) {
+                            friendAsk.asked = asked;
+                            if (!toolCallAccumulator.size && !accumulatedContent && !chunk.content) {
+                                // Replaced by the card, or by why there is none, before anything is sent
+                                accumulatedContent = firstCallContent = asked.question;
+                                yield { content: asked.question, done: false };
+                            }
+                        }
+                    }
                     // If we have tool calls and chunk is done, execute them BEFORE yielding any content
                     if (chunk.done && toolCallAccumulator.size > 0) {
                         // This done chunk carries the initial call's token usage. Read it
@@ -4265,6 +4298,51 @@ ${toolsOffClosing()}`;
     }
 
     /**
+     * The draft a Brick writes for its own person when a friend's Brick asks them something: one call with no tools,
+     * nothing saved to memory. It runs on what the Brick runs on for its owner and counts, under the Brick's limit per
+     * person, for the friend who asked. At a limit, or with the key down, nothing is called and there is no draft.
+     */
+    async draftForFriend(botId: string, providerId: string, ownerUuid: string, job: FriendQuestion): Promise<Preview> {
+        return draftFor({ ...job, brickName: this.brickNameOf(botId) }, async (system, user) => {
+            try {
+                const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, ownerUuid));
+                if (resolved.resting || !job.askerUuid) return null;
+                const talker = { userId: job.askerUuid, isGuest: false };
+                const allowance = await this.adminApiService.checkReplyAllowance(botId, { ...talker, source: resolved.source });
+                if (allowance && 'limit' in allowance) return null;
+                const config = resolved.config;
+                const ledger = new UsageLedger();
+                const startedAt = Date.now();
+                let content = '';
+                let meta: AIStreamChunk['metadata'] | undefined;
+                // Well inside Orbit's lease on the delivery
+                for await (const chunk of this.meteredStream(ledger, config.providerId, system, user, config, [], AbortSignal.timeout(30_000))) {
+                    content += chunk.content ?? '';
+                    if (chunk.done) meta = chunk.metadata;
+                }
+                const failed = !meta || !!meta.error || !!meta.cancelled;
+                await this.trackUsage(
+                    botId,
+                    config.providerId,
+                    {
+                        tokensUsed: meta?.tokensUsed ?? 0,
+                        promptTokens: meta?.promptTokens ?? 0,
+                        completionTokens: meta?.completionTokens ?? 0,
+                        latency: Date.now() - startedAt,
+                        error: failed,
+                    },
+                    ledger.summary(),
+                    { channel: 'dm', ...talker, eventId: `friend-ask-${job.askId}` }
+                );
+                return failed ? null : content;
+            } catch (error) {
+                console.warn(`[AIService] No draft for a friend's question: ${providerErrorText(error)}`);
+                return null;
+            }
+        });
+    }
+
+    /**
      * One call to a provider, priced as it finishes and added to the reply's ledger (#1173). Passes every chunk through
      * unchanged. The time the call was sent picks DeepSeek's peak or off-peak price; the call's own context picks a
      * long-context tier. A call that is stopped before the provider said what it used is added as an estimate from the
@@ -4287,6 +4365,10 @@ ${toolsOffClosing()}`;
         let added = false;
         let received = '';
         const soFar: UsageSoFar = {};
+        // Strip controls after accounting for the raw provider output and before
+        // display, speech, tool follow-ups, transcript capture or memory.
+        const cue = signal && systemPrompt.endsWith(DELIVERY_NOTE) ? this.speechDeliveries.get(signal) : undefined;
+        cue?.begin();
         // Only a call that can be stopped needs telling what it has used before it ends
         const watched: AIProviderConfig = signal ? { ...config, onUsageSoFar: (now) => Object.assign(soFar, now) } : config;
         try {
@@ -4300,7 +4382,7 @@ ${toolsOffClosing()}`;
                     const meta = chunk.metadata;
                     ledger.noteOutcome(meta?.error ? { failed: true, status: meta.errorStatus, errorText: meta.errorText, refusal: meta.refusal } : { failed: false });
                 }
-                yield chunk;
+                yield cue && chunk.content ? { ...chunk, content: cue.read(chunk.content) } : chunk;
             }
         } catch (error) {
             if (!signal?.aborted) ledger.noteOutcome({ failed: true, errorText: providerErrorText(error), refusal: refusalReason(error instanceof Error ? error.message : undefined) });
@@ -5715,11 +5797,18 @@ ${toolsOffClosing()}`;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
         const notes = (memory.pendingBricks ??= []) as { kind: string }[];
-        const { saved, card, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes });
+        const owed = memory.answersOwed;
+        const ref = owed ? randomUUID() : undefined;
+        // Written down before the save is asked for: a server that stops now still finds out what became of it
+        if (ref) await owed?.asking(ref).catch(() => undefined);
+        const { saved, card, unconfirmed, ...result } = await runAnswerTool(args, { admin, botId: where.botId, userId: memory.userUuid, notes, ref });
         if (saved && card) {
             this.noteAnswerLength(where.botId, { answerLength: saved.length, answerTopics: saved.topics });
             // Saved: from here on its card is owed, whether or not this reply gets as far as sending it
-            if (memory.answersSaved) card.txnId = await memory.answersSaved(card).catch(() => undefined);
+            if (ref) card.txnId = ref;
+            await owed?.saved(card).catch(() => undefined);
+        } else if (ref && !unconfirmed) {
+            await owed?.notSaved(ref).catch(() => undefined);
         }
         return result;
     }

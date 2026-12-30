@@ -40,8 +40,19 @@
     $: shownName = kind === "audio" ? audioFileTitle(name) ?? $LL.chat.audioFile.untitled() : name;
     let preview: Preview | undefined;
     let thumbnail: string | undefined;
+    /** The address its small picture was drawn from: scrolled back to, the picture is not drawn a second time. */
+    let drawn: string | undefined;
     function near() {
         if (!src && size !== undefined && size > 0 && size <= byteLimit()) listen();
+    }
+    // Out of sight, its file may be let go. One being opened, or open in the viewer, is kept.
+    function far() {
+        if (!src && !waiting && !isOpen) forget();
+    }
+    function forget() {
+        unsubscribe?.();
+        unsubscribe = undefined;
+        url = src;
     }
     function listen() {
         unsubscribe ??= message.content.subscribe((content) => {
@@ -89,14 +100,14 @@
         if (waiting) return;
         waiting = true;
         waitTimeout = setTimeout(stopWaiting, FILE_WAIT_MS);
+        // The fetch for its small picture may have failed: asked for afresh, or carried on when it is still on its way
+        forget();
         listen();
     }
 
     function stopWaiting() {
         waiting = false;
-        if (url) return;
-        unsubscribe?.();
-        unsubscribe = undefined;
+        if (!url) forget();
     }
 
     onDestroy(() => {
@@ -116,11 +127,15 @@
     <FilePreview
         tiny
         {name}
-        href={url}
+        href={url ?? drawn}
         {thumbnail}
         sizeBytes={size ?? null}
         on:near={near}
-        on:ready={(event) => (preview = event.detail)}
+        on:far={far}
+        on:ready={(event) => {
+            preview = event.detail;
+            drawn = preview.picture ? url : undefined;
+        }}
     />
     <span class="flex min-w-0 flex-1 flex-col">
         <span class="truncate text-sm text-white/90">{shownName}</span>

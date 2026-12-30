@@ -11,6 +11,8 @@ import type { Latency } from './latency.ts';
 import type { Expression, LeaveReason, Mode, ProviderPart, RecognitionConfig, Signal, SpeechConfig, WorkerToBot } from './protocol.ts';
 import { modeListens } from './protocol.ts';
 import { Recognition } from './recognition.ts';
+import { baseLanguage } from './kit/signIn.ts';
+import { measuredRules } from './transcript.ts';
 import type { Recognizer, RecognizerEvents, RecognizerFactory } from './recognizer.ts';
 import { RoomTransport } from './roomTransport.ts';
 import { Speaker } from './speaker.ts';
@@ -108,6 +110,7 @@ export class Session {
     /** Where a person's permitted audio goes: through recognition when there is a recognizer, else straight to the tap. */
     private readonly input: InputSink;
     private readonly recognition?: Recognition;
+    private readonly languages = new Map<string, readonly string[]>();
     /** Only when the worker was started with the speech observer. */
     private readonly observer?: SessionObserver;
     /** Only for a bot in the owner rollout, with the speech observer on. */
@@ -157,6 +160,8 @@ export class Session {
         this.recognition = hearing
             ? new Recognition({
                   factory: hearing.factory,
+                  languagesFor: (id) => settings.recognition?.language ? [baseLanguage(settings.recognition.language)] : this.languages.get(id) ?? [],
+                  calibration: settings.recognition ? measuredRules.get(settings.recognition.adapter) : undefined,
                   provider: hearing.provider,
                   maxUtteranceMs: settings.turnSeconds !== undefined ? settings.turnSeconds * 1000 : host.maxUtteranceMs,
                   counters: host.counters,
@@ -184,15 +189,24 @@ export class Session {
                   observer.frame(frame, this.room !== undefined && frame.epoch === this.room.epoch ? 'room' : 'lane');
               }
             : heard;
+        const speech = this.speakingFor(settings.speech, settings.expression);
         this.speaker = new Speaker({
             counters: host.counters,
-            ...this.speakingFor(settings.speech, settings.expression),
+            ...speech,
+            voice: {
+                speak: (request) => this.speakParts(speech.voice, request),
+                prepare: () => speech.voice.prepare?.(),
+                release: () => speech.voice.release?.(),
+            },
             maxReplyMs: host.maxReplyMs,
             speechTimeoutMs: host.speechTimeoutMs,
             targets: () => (this.room ? [...this.lanes.values(), this.room] : [...this.lanes.values()]),
             active: () => this.voice === 'active',
             progress: (message) => {
-                if (message.finished) this.answering.delete(message.segmentId);
+                if (message.finished) {
+                    this.answering.delete(message.segmentId);
+                    this.forgetParts(message.segmentId);
+                }
                 host.send({ type: 'playback.progress', ...message });
             },
             firstFrame: ({ segmentId, speakMs, playMs, sentAt }) => this.firstFrame(settings.recognition?.adapter, settings.speech?.adapter, segmentId, speakMs, playMs, sentAt),
@@ -219,7 +233,6 @@ export class Session {
     /** Hearing for this bubble: the provider it names, else the worker's own engine. An adapter the worker does not have hears nothing and says so. */
     private hearingFor(config?: RecognitionConfig): { factory: RecognizerFactory; provider?: ProviderReporter } | undefined {
         if (!config) return this.host.recognizer ? { factory: this.host.recognizer } : undefined;
-        const names = () => this.terms;
         const settings: RecognitionSettings = {
             adapter: config.adapter,
             model: config.model,
@@ -227,16 +240,12 @@ export class Session {
             endpoint: config.endpoint,
             region: config.region,
             language: config.language,
-            // Read when a stretch of speech opens, so a bot that joins the bubble is expected from the next one
-            get terms() {
-                return names();
-            },
         };
         const connector = this.host.connectors.recognition(config.adapter);
-        const factory: RecognizerFactory = (events) => {
+        const factory: RecognizerFactory = (events, languages) => {
             if (!connector) return failingRecognizer(events);
             try {
-                return guardedRecognizer(connector.listen(settings, events), events);
+                return guardedRecognizer(connector.listen({ ...settings, terms: this.terms, languages }, events), events);
             } catch (error) {
                 return failingRecognizer(events, error);
             }
@@ -248,14 +257,14 @@ export class Session {
     private speakingFor(config?: SpeechConfig, expression?: Expression): { voice: Voice; provider?: ProviderReporter } {
         if (!config) {
             const speech = this.host.defaultSpeech;
-            return { voice: { speak: (request) => speech.speak({ ...request, settings: FAKE_SPEECH_SETTINGS, expression }) } };
+            return { voice: { speak: (request) => speech.speak({ ...request, settings: FAKE_SPEECH_SETTINGS, expression: this.expressionForReply(expression) }) } };
         }
         const settings: SpeechSettings = { adapter: config.adapter, model: config.model, voiceId: config.voiceId, key: new Secret(config.key ?? ''), endpoint: config.endpoint, region: config.region, language: config.language };
         const connector = this.host.connectors.speech(config.adapter);
         const voice: Voice = {
             speak: (request) =>
                 connector
-                    ? connector.speak({ ...request, lang: request.lang ?? settings.language, settings, expression })
+                    ? connector.speak({ ...request, lang: request.lang ?? settings.language, settings, expression: this.expressionForReply(expression) })
                     : (async function* (): AsyncGenerator<Int16Array> {
                           throw new Error('no such speech adapter');
                       })(),
@@ -279,7 +288,7 @@ export class Session {
     }
 
     /** Starts a connection with a person. A newer epoch replaces the one before it; an older or equal one is refused. */
-    async openLane(participantId: string, epoch: number, mode: Mode = this.defaultMode): Promise<void> {
+    async openLane(participantId: string, epoch: number, mode: Mode = this.defaultMode, languages: string[] = []): Promise<void> {
         const c = this.host.counters;
         if (epoch <= Math.max(this.newest.get(participantId) ?? 0, this.newestRoom)) {
             c.inc('stale_dropped');
@@ -317,6 +326,7 @@ export class Session {
             },
             () => this.voice === 'active'
         );
+        this.languages.set(participantId, languages);
         this.lanes.set(participantId, lane);
         c.inc('lanes_opened');
         c.max('peak_lanes', this.host.laneCount());
@@ -360,7 +370,10 @@ export class Session {
         this.clearTimer(lane);
         // gone is set first: from here on nothing more is heard from or sent to this path
         lane.gone = true;
-        if (current) this.lanes.delete(lane.participantId);
+        if (current) {
+            this.languages.delete(lane.participantId);
+            this.lanes.delete(lane.participantId);
+        }
         // What they were saying is offered back to them (they left on purpose: dropped)
         this.recognition?.interrupt(lane.participantId, lane.epoch, reason === 'left' ? 'cleared' : 'lost');
         this.observer?.drop((participantId, epoch) => participantId === lane.participantId && epoch === lane.epoch);
@@ -416,12 +429,20 @@ export class Session {
         await this.dropRoom(this.room, 'closed', true);
     }
 
-    setRoomPeople(epoch: number, people: { participantId: string; mode: Mode }[]): void {
+    setLanguages(participantId: string, epoch: number, languages: string[]): void {
+        const current = this.lanes.get(participantId)?.epoch === epoch || (this.room?.epoch === epoch && this.room.names(participantId));
+        if (current) this.languages.set(participantId, languages);
+        else this.host.counters.inc('stale_dropped');
+    }
+
+    setRoomPeople(epoch: number, people: { participantId: string; mode: Mode; languages?: string[] }[]): void {
         if (!this.room || this.room.epoch !== epoch) {
             this.host.counters.inc('stale_dropped');
             this.host.send({ type: 'error', code: 'stale_epoch', message: 'no current room for that epoch', epoch });
             return;
         }
+        this.languages.clear();
+        for (const person of people) this.languages.set(person.participantId, person.languages ?? []);
         this.room.setPeople(people);
         // Someone no longer named, or not in a mode that listens, is no longer heard: their unfinished words go nowhere
         const heard = new Set(people.filter((person) => modeListens(person.mode)).map((person) => person.participantId));
@@ -433,7 +454,10 @@ export class Session {
         if (room.gone) return;
         const current = this.room === room;
         room.gone = true;
-        if (current) this.room = undefined;
+        if (current) {
+            this.languages.clear();
+            this.room = undefined;
+        }
         this.recognition?.interruptEpoch(room.epoch, 'lost');
         this.observer?.drop((_, epoch) => epoch === room.epoch);
         this.host.counters.inc('rooms_closed');
@@ -467,8 +491,79 @@ export class Session {
         this.sendStatus();
     }
 
-    /** `onlyFor`: the reply is for this person alone, and is sent on a path only they hear (see Speaker). */
-    say(segmentId: string, text: string, maxMs?: number, lang?: string, onlyFor?: string): void {
+    // One queue slot per reply. Speaker enforces the same privacy, abort signal and time cap across
+    // every sentence. Its existing provider timeout also bounds a wait for a missing continuation.
+    private readonly replies = new Map<string, {
+        parts: string[]; count: number; characters: number; onlyFor?: string; lang?: string; maxMs?: number;
+        wake?: () => void;
+    }>();
+
+    // The speaker may queue several replies before it opens the connector. Resolve
+    // the override by the playing reply, never the last one enqueued for this session.
+    private readonly replyExpressions = new Map<string, Expression>();
+
+    private expressionForReply(fallback?: Expression): Expression | undefined {
+        const id = this.speaker.playingId;
+        return (id ? this.replyExpressions.get(id) : undefined) ?? fallback;
+    }
+
+    private forgetParts(id: string): void {
+        this.replyExpressions.delete(id);
+        const reply = this.replies.get(id);
+        this.replies.delete(id);
+        reply?.wake?.();
+    }
+
+    private async *speakParts(voice: Voice, request: Parameters<Voice['speak']>[0]): AsyncGenerator<Int16Array> {
+        if (request.signal.aborted) return;
+        const id = this.speaker.playingId;
+        const reply = id && this.replies.get(id);
+        if (!reply) return yield* voice.speak(request);
+        for (let index = 0; index < reply.count; index++) {
+            if (request.signal.aborted) return;
+            if (!reply.parts[index]) await new Promise<void>((wake) => (reply.wake = wake));
+            if (request.signal.aborted || !reply.parts[index]) return;
+            let heard = false;
+            for await (const pcm of voice.speak({ ...request, text: reply.parts[index] })) {
+                if (request.signal.aborted) return;
+                if (pcm.length) heard = true;
+                yield pcm;
+            }
+            if (!heard) throw new Error('No audio for this sentence');
+        }
+    }
+
+    /** The first committed part starts the reply. Later parts never start one on their own. */
+    say(segmentId: string, text: string, maxMs?: number, lang?: string, onlyFor?: string, expression?: Expression): void {
+        const part = /^(s\d+):(\d+):(\d+)$/.exec(segmentId);
+        if (part) {
+            const [, id, position, total] = part;
+            const index = Number(position);
+            const count = Number(total);
+            // Keep the existing whole-reply text budget (voice bridge v1).
+            // https://github.com/BAWES-Universe/workadventure-universe/blob/universe-develop/voice-worker/schema.json#L87
+            const limit = 4000;
+            const size = [...text].length;
+            const reply = this.replies.get(id);
+            if (reply) {
+                if (index !== reply.parts.length || count !== reply.count || index >= count ||
+                    onlyFor !== reply.onlyFor || lang !== reply.lang || maxMs !== reply.maxMs ||
+                    reply.characters + size + 1 > limit) {
+                    this.speaker.retract(id);
+                    return;
+                }
+                reply.parts.push(text);
+                reply.characters += size + 1;
+                reply.wake?.();
+                reply.wake = undefined;
+                return;
+            }
+            if (index !== 0 || count < 2 || count > limit || size > limit) return;
+            this.replies.set(id, { parts: [text], characters: size, count, maxMs, lang, onlyFor });
+            segmentId = id;
+        }
+        // Only the first segment reaches here. A late cue cannot change a queued sentence.
+        if (expression) this.replyExpressions.set(segmentId, expression);
         this.pairReply(segmentId);
         this.speaker.enqueue(segmentId, text, maxMs, lang, onlyFor);
     }
@@ -554,11 +649,14 @@ export class Session {
         this.recognition?.dispose();
         this.observer?.close();
         await this.speaker.shutdown();
+        this.replyExpressions.clear();
+        for (const id of this.replies.keys()) this.forgetParts(id);
         const room = this.room;
         this.room = undefined;
         if (room) room.gone = true;
         const lanes = [...this.lanes.values()];
         this.lanes.clear();
+        this.languages.clear();
         for (const lane of lanes) this.clearTimer(lane);
         await Promise.allSettled([...lanes.map((lane) => ((lane.gone = true), lane.stop())), ...(room ? [room.stop()] : [])]);
     }

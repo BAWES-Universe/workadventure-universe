@@ -1,20 +1,15 @@
 <script lang="ts">
     // A file, Page or folder of the Drive as a tile: its real look, its name and where it came from
     import { createEventDispatcher } from "svelte";
-    import LL, { locale } from "../../../../i18n/i18n-svelte";
-    import FilePreview from "../../../FileViewer/FilePreview.svelte";
-    import { detailsOf, reasonLabel, type Preview } from "../../../FileViewer/preview/preview";
-    import { IconDots, IconFolder, IconFile } from "@wa-icons";
+    import LL from "../../../../i18n/i18n-svelte";
+    import DrivePreview from "./DrivePreview.svelte";
+    import { IconDots } from "@wa-icons";
 
     export let name: string;
     export let line: string;
     export let type: "file" | "page" | "folder" = "file";
     export let href: string | undefined = undefined;
     export let sizeBytes: number | null = null;
-    export let result: { botId: string; id: string } | undefined = undefined;
-    export let driveId: string | undefined = undefined;
-    let face: FilePreview | undefined;
-    let preview: Preview | undefined;
     export let testId = "driveTile";
     /** What can be done with it besides opening it; without any there is no menu. */
     export let actions: { id: string; label: string; testId: string; run: () => void; danger?: boolean }[] = [];
@@ -24,34 +19,13 @@
 </script>
 
 <div class="drv-tile" data-testid={testId}>
-    <button
-        type="button"
-        class="drv-tap drv-face"
-        aria-label={name}
-        on:click={() => {
-            if (!face?.loadLarge()) open("open");
-        }}
-    >
-        <span class="drv-shot"
-            >{#if type === "file" && !href && !result}
-                <span class="px-2 text-center text-xs text-white/80">{reasonLabel("unknown", $locale)}</span>
-            {:else if type === "file"}
-                <FilePreview
-                    bind:this={face}
-                    {name}
-                    {href}
-                    {sizeBytes}
-                    {driveId}
-                    {result}
-                    on:ready={(event) => (preview = event.detail)}
-                />
-            {:else if type === "folder"}<IconFolder font-size="34" />{:else}<IconFile font-size="34" />{/if}</span
-        >
+    <button type="button" class="drv-tap drv-face" aria-label={name} on:click={() => open("open")}>
+        <span class="drv-shot"><DrivePreview {name} {type} {href} {sizeBytes} /></span>
     </button>
     <div class="drv-under">
         <button type="button" class="drv-tap drv-words" on:click={() => open("open")}>
             <span class="drv-t" dir="auto">{name}</span>
-            <span class="drv-u">{type === "file" ? detailsOf(name, preview, $locale) + " · " : ""}{line}</span>
+            <span class="drv-u">{line}</span>
         </button>
         {#if actions.length > 0}
             <button
@@ -106,10 +80,8 @@
         width: 100%;
     }
     .drv-shot {
-        aspect-ratio: 5/3;
-        display: grid;
-        place-items: center;
-        background: #211e30;
+        display: block;
+        height: 108px;
         overflow: hidden;
         border: 1px solid rgba(255, 255, 255, 0.08);
         border-radius: 14px;

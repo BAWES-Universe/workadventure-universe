@@ -74,10 +74,13 @@
 
     function followScroll() {
         if (!area.clientHeight || !deck) return;
-        const pitch = (area.firstElementChild as HTMLElement | null)?.offsetHeight;
-        if (!pitch) return;
-        const anchor = compact ? area.scrollTop : area.scrollTop + area.clientHeight / 2;
-        select(Math.min(deck.count, Math.floor(anchor / pitch) + 1));
+        // Where each slide starts, as go() scrolls to it: a height rounded to whole pixels would add up to a wrong slide.
+        // A scroll can stop part of a pixel short.
+        const anchor = (compact ? area.scrollTop : area.scrollTop + area.clientHeight / 2) + 1;
+        const articles = Array.from(area.children) as HTMLElement[];
+        let page = 1;
+        while (page < articles.length && articles[page].offsetTop <= anchor) page++;
+        select(Math.min(deck.count, page));
     }
 
     function onKey(event: KeyboardEvent) {

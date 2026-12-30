@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { tick } from "svelte";
     import { artifactKindOf } from "../artifactCard";
     import Cover from "../Discover/Cover.svelte";
     import { listItems, type LibraryItem, type LibraryShelf } from "./api";
@@ -12,29 +13,47 @@
         .filter((item) => !item.withdrawn)
         .slice(0, 4);
 
-    function visible(node: HTMLElement) {
-        if (typeof IntersectionObserver === "undefined" || tiles.length >= Math.min(4, shelf.itemCount)) return;
-        let disposed = false;
-        const observer = new IntersectionObserver((entries) => {
-            if (!entries.some((entry) => entry.isIntersecting)) return;
-            observer.disconnect();
-            void listItems(teamId, { shelfId: shelf.id })
-                .then(({ items }) => {
-                    if (!disposed) loaded = items;
-                })
-                .catch(() => undefined);
-        });
-        observer.observe(node);
+    function visible(node: HTMLElement, first: LibraryShelf) {
+        let read = first;
+        let turn = 0;
+        let observer: IntersectionObserver | undefined;
+        function watch() {
+            const mine = ++turn;
+            observer?.disconnect();
+            if (typeof IntersectionObserver === "undefined" || tiles.length >= Math.min(4, shelf.itemCount)) return;
+            const seen = new IntersectionObserver((entries) => {
+                if (!entries.some((entry) => entry.isIntersecting)) return;
+                seen.disconnect();
+                void listItems(teamId, { shelfId: shelf.id })
+                    .then(({ items }) => {
+                        if (mine === turn) loaded = items;
+                    })
+                    .catch(() => undefined);
+            });
+            observer = seen;
+            seen.observe(node);
+        }
+        watch();
         return {
+            // The shelves were read again: what was fetched for this one may have been taken out since
+            update(next: LibraryShelf) {
+                if (next === read) return;
+                read = next;
+                const mine = ++turn;
+                loaded = undefined;
+                void tick().then(() => {
+                    if (mine === turn) watch();
+                });
+            },
             destroy() {
-                disposed = true;
-                observer.disconnect();
+                turn++;
+                observer?.disconnect();
             },
         };
     }
 </script>
 
-<span class="mosaic" aria-hidden="true" use:visible>
+<span class="mosaic" aria-hidden="true" use:visible={shelf}>
     {#each tiles as item (item.id)}
         <Cover
             passive

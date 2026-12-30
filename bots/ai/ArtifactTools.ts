@@ -150,6 +150,13 @@ function previewArguments(args: Record<string, unknown>) {
     };
 }
 
+/** The same two for a change: Orbit keeps them with the version a change makes, so sent alone they have nothing to go with. */
+const WITH_A_CHANGE = 'Only together with edits, content or media: sent alone, nothing is saved.';
+const changedPreviewParameters = {
+    line: { ...previewParameters.line, description: `${previewParameters.line.description} ${WITH_A_CHANGE}` },
+    play: { ...previewParameters.play, description: `${previewParameters.play.description} ${WITH_A_CHANGE}` },
+};
+
 export function artifactToolDefinitions(
     options: { findWith?: string; /** make_file is offered too: a file is asked for with it, never with make_artifact. */ fileWith?: boolean } = {}
 ): Array<{ type: 'function'; function: { name: string; description: string; parameters: object } }> {
@@ -223,7 +230,7 @@ export function artifactToolDefinitions(
                             },
                         },
                         content: { type: 'string', description: 'The whole new file, instead of edits. In Markdown, write each paragraph on one line and never wrap lines by hand at a width: start a new line only where a line really ends (one item per line, a list of fields).' },
-                        ...previewParameters,
+                        ...changedPreviewParameters,
                         summary: { type: 'string', description: 'One short line about what changed, shown in the version list.' },
                         title: { type: 'string', description: 'A new name, only if it should change.' },
                         baseVersion: { type: 'number', description: 'The version you read before editing, if you read one.' },
@@ -675,7 +682,7 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                 if (!dropMedia && given(args.dropMedia)) return { result: { error: 'dropMedia must be a list of media names. Nothing was saved.' } };
                 const media = await gatherMedia(args.media, context);
                 if (!edits && !hasContent && !dropMedia && media.uploads.length === 0) {
-                    return { result: { error: 'Send edits (each with old and new), the whole new file in content, or media to add or drop.' } };
+                    return { result: { error: 'Send edits (each with old and new), the whole new file in content, or media to add or drop. A title, line, play or summary is only saved together with one of these.' } };
                 }
                 const pointed = new Set<string>();
                 const changed = await context.admin.changeArtifact(id, reach, {

@@ -79,8 +79,6 @@ export function asCard(entry: Entry): DiscoverCard {
         listedAt: "",
         shelfId: null,
         starred: entry.starred ?? false,
-        pictures: entry.pictures,
-        line: entry.line,
     };
 }
 

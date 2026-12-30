@@ -25,7 +25,7 @@
     // Only populated when Orbit explicitly identified an eligible Drive file.
     export let driveId: string | undefined = undefined;
     export let result: { botId: string; id: string } | undefined = undefined;
-    const emit = createEventDispatcher<{ ready: Preview; near: void }>();
+    const emit = createEventDispatcher<{ ready: Preview; near: void; far: void }>();
     let box: HTMLElement;
     let seen = false;
     let preview: Preview = {};
@@ -114,7 +114,7 @@
                 let blob: Blob | undefined;
                 if (stored) {
                     const { botApiService } = await import("../external-modules/bots/services/BotApiService");
-                    blob = await botApiService.getBrickResult(stored.botId, stored.id);
+                    blob = await botApiService.getBrickResult(stored.botId, stored.id, controller.signal);
                 } else if (url) {
                     const uploader = url.startsWith("blob:")
                         ? undefined
@@ -173,6 +173,7 @@
                     previous = "";
                     release();
                 }
+                emit("far");
             }
         };
         if (typeof IntersectionObserver === "undefined") visit(true);

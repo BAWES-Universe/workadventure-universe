@@ -287,7 +287,7 @@
                                         <span class="thumb">
                                             <Cover
                                                 compact
-                                                item={entry}
+                                                title={entry.title}
                                                 format={entry.kind === "brick_template"
                                                     ? entry.kind
                                                     : entry.artifactKind ?? "page"}
@@ -484,7 +484,8 @@
         width: 92px;
     }
     .thumb :global(.cover) {
-        aspect-ratio: 5 / 3;
+        height: 62px;
+        aspect-ratio: auto;
         border-radius: 11px;
     }
     .words {

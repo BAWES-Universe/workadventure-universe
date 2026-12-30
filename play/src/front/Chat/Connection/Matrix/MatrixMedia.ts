@@ -1,7 +1,6 @@
 import type { MatrixClient } from "matrix-js-sdk";
 import type { Readable } from "svelte/store";
 import { derived, readable } from "svelte/store";
-import { MAX_THUMB, cappedBlob, forgetPreviews } from "../../../FileViewer/preview/preview";
 import { createAttachmentUrl, revokeAttachmentUrl } from "../../../Utils/AttachmentUrls";
 
 interface KeptFile {
@@ -29,7 +28,6 @@ function revoke(url: Promise<string | undefined>): void {
 
 /** Drops every downloaded file, for when the chat signs out: the next person never sees the files of the last. */
 export function clearMatrixMedia(): void {
-    forgetPreviews();
     for (const kept of keptFiles.values()) revoke(kept.url);
     keptFiles.clear();
     for (const url of thumbnailUrls.values()) revoke(url);
@@ -347,49 +345,22 @@ async function fetchEncryptedMatrixMedia(
                 return undefined;
             }
         }
-        const decrypted = await decryptBytes(encrypted, file);
+        const key = await crypto.subtle.importKey(
+            "jwk",
+            { kty: "oct", k: file.key.k, alg: "A256CTR", ext: true, key_ops: ["encrypt", "decrypt"] },
+            { name: "AES-CTR" },
+            false,
+            ["decrypt"]
+        );
+        const decrypted = await crypto.subtle.decrypt(
+            { name: "AES-CTR", counter: base64ToBytes(file.iv), length: 64 },
+            key,
+            encrypted
+        );
         return createAttachmentUrl(decrypted, mimetype);
     } catch (error) {
         console.error("Could not load an encrypted chat file", error);
         forget();
         return undefined;
     }
-}
-
-async function decryptBytes(encrypted: ArrayBuffer, file: EncryptedMatrixFile) {
-    const key = await crypto.subtle.importKey(
-        "jwk",
-        { kty: "oct", k: file.key.k, alg: "A256CTR", ext: true, key_ops: ["encrypt", "decrypt"] },
-        { name: "AES-CTR" },
-        false,
-        ["decrypt"]
-    );
-    return crypto.subtle.decrypt({ name: "AES-CTR", counter: base64ToBytes(file.iv), length: 64 }, key, encrypted);
-}
-
-/** Fetch a sender hint separately from the full media cache, with a strict byte ceiling even for chunked responses. */
-export async function matrixPreview(
-    client: MatrixClient,
-    source: unknown,
-    signal: AbortSignal
-): Promise<string | undefined> {
-    const file = parseEncryptedMatrixFile(source);
-    const url = file?.url ?? source;
-    if (typeof url !== "string" || !url.startsWith("mxc://")) return undefined;
-    const endpoint = authenticatedMediaUrl(client, url);
-    const token = client.getAccessToken();
-    if (!endpoint || !token) return undefined;
-    const response = await fetch(endpoint, {
-        signal,
-        redirect: "error",
-        headers: { Authorization: "Bearer " + token },
-    });
-    const blob = await cappedBlob(response, MAX_THUMB);
-    if (!blob || signal.aborted) return undefined;
-    const { thumbImage } = await import("../../../FileViewer/preview/canvas");
-    if (!file) return thumbImage(blob);
-    const bytes = await blob.arrayBuffer();
-    if (bytesToUnpaddedBase64(await crypto.subtle.digest("SHA-256", bytes)) !== file.hashes?.sha256?.replace(/=+$/, ""))
-        return undefined;
-    return thumbImage(new Blob([await decryptBytes(bytes, file)]));
 }

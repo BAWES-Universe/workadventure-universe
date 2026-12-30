@@ -150,7 +150,7 @@ export async function archive(bytes: ArrayBuffer, ext: string): Promise<Preview>
     if (source) {
         const words = (await source.async("text"))
             .slice(0, 50000)
-            .replace(/<[^>]+>/g, " ")
+            .replace(/<[^<>]+>/g, " ")
             .replace(/\s+/g, " ")
             .trim();
         if (words) return { picture: textPage(words) };
