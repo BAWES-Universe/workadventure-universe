@@ -6,7 +6,7 @@
  * A tab, column or file name is the file's own words. Each one goes through `fileWord` before it is put in a sentence, so that a
  * cell can't end the sentence, start an instruction of its own or turn the letters around.
  */
-import type { DeclineReason, Loss, Problem, SheetFacts } from '../services/filereading/sheetOpTypes';
+import type { DeclineReason, Difference, Loss, Problem, SheetCheckResult, SheetComparison, SheetFacts, TabCount } from '../services/filereading/sheetOpTypes';
 
 export interface Line {
     en: string;
@@ -257,23 +257,25 @@ export function askColumn(options: readonly string[]): Line {
 }
 
 /** Which of the rows that could be the column names holds them: each row with its number and the first things it says. */
-export function askHeaderRow(rows: ReadonlyArray<{ row: number; names: string[] }>, asked: { none?: boolean } = {}): Line {
+export function askHeaderRow(rows: ReadonlyArray<{ row: number; names: string[] }>, asked: { none?: boolean; tab?: string; file?: string } = {}): Line {
     const shown = rows.slice(0, MAX_HEADER_CHOICES).map(({ row, names }) => {
         const some = names.slice(0, MAX_HEADER_NAMES).map(fileWord);
         const rest = names.length > some.length ? ', …' : '';
         return { en: `row ${row} (${some.join(', ')}${rest})`, ar: `الصف ${row} (${some.map(q).join('، ')}${rest})` };
     });
     const more = unlisted(Math.max(0, rows.length - shown.length));
+    // A check reads two files, so its question says which one it is about
+    const of = asked.tab ? { en: `On ${asked.tab} in ${asked.file ?? ''}, `, ar: `في ${q(asked.tab)} في ${q(asked.file ?? '')}، ` } : { en: '', ar: '' };
     if (asked.none && shown.length === 1) {
         return {
-            en: `Does ${shown[0].en} have the column names, or are there none?`,
-            ar: `هل ${shown[0].ar} فيه أسماء الأعمدة، أم لا توجد أسماء أعمدة؟`,
+            en: `${of.en}${of.en ? 'does' : 'Does'} ${shown[0].en} have the column names, or are there none?`,
+            ar: `${of.ar}هل ${shown[0].ar} فيه أسماء الأعمدة، أم لا توجد أسماء أعمدة؟`,
         };
     }
     const orNone = asked.none ? { en: ' Or say there are none.', ar: ' أو قل إنه لا توجد أسماء أعمدة.' } : { en: '', ar: '' };
     return {
-        en: `Which row has the column names: ${enList(shown.map((one) => one.en), 'or')}?${more.en}${orNone.en}`,
-        ar: `أي صف فيه أسماء الأعمدة: ${arList(shown.map((one) => one.ar), 'أم')}؟${more.ar}${orNone.ar}`,
+        en: `${of.en}${of.en ? 'which' : 'Which'} row has the column names: ${enList(shown.map((one) => one.en), 'or')}?${more.en}${orNone.en}`,
+        ar: `${of.ar}أي صف فيه أسماء الأعمدة: ${arList(shown.map((one) => one.ar), 'أم')}؟${more.ar}${orNone.ar}`,
     };
 }
 
@@ -397,4 +399,314 @@ export const READER_STOPPED: Record<'busy' | 'timeout' | 'safety_limit' | 'other
     timeout: { en: 'It took too long, so I haven’t sent anything.', ar: 'استغرق الأمر وقتاً طويلاً، لذلك لم أرسل شيئاً.' },
     safety_limit: { en: 'It needs more memory than is safe to use here, so I haven’t sent anything.', ar: 'يحتاج ذلك إلى ذاكرة أكثر من الحد الآمن هنا، لذلك لم أرسل شيئاً.' },
     other: { en: 'Something stopped part-way, so I haven’t sent anything.', ar: 'توقف شيء في منتصف العملية، لذلك لم أرسل شيئاً.' },
+};
+
+// --------------------------------------------------------------------------------------------- check (#2200 step 3)
+
+/** Arabic counts its nouns by one, two, a few (3 to 10) and many. */
+const arCount = (n: number, one: string, two: string, few: string, many: string): string => (n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`);
+
+/** What the person asked to have counted; left out, both. */
+export type CountOf = 'links' | 'rows' | undefined;
+
+/** The cells that mention an address among other words: said beside the count, so "none" is never said of a tab that has one. */
+function mentions({ name, mentioned: m, addressCells: n }: TabCount): Line {
+    const more = n > 0 ? { en: `${m} more`, ar: 'أخرى ' } : { en: `${m}`, ar: '' };
+    return {
+        en: `${more.en} ${m === 1 ? 'cell' : 'cells'} on ${name} ${m === 1 ? 'mentions' : 'mention'} a web address among other words; I didn’t count ${m === 1 ? 'it' : 'them'}.`,
+        ar: `في ${q(name)} خلايا ${more.ar}تذكر عنوان ويب ضمن نص آخر (${m})، ولم أحتسبها.`,
+    };
+}
+
+function linkCounts(tab: TabCount): Line[] {
+    const { name, addressCells: n, clickable: k } = tab;
+    if (n === 0 && tab.mentioned > 0) {
+        return [{ en: `No cell on ${name} is a web address on its own or a clickable link.`, ar: `لا توجد في ${q(name)} خلية هي عنوان ويب وحده أو رابط قابل للنقر.` }, mentions(tab)];
+    }
+    const least = tab.uncountedCount > 0;
+    if (n === 0) {
+        return least
+            ? [{ en: `I counted no cells with web addresses on ${name}.`, ar: `لم أعدّ في ${q(name)} أي خلية فيها عنوان ويب.` }]
+            : [{ en: `${name} has no cells with web addresses.`, ar: `لا توجد في ${q(name)} خلايا فيها عناوين ويب.` }];
+    }
+    const cells = arCount(n, 'خلية واحدة فيها عنوان ويب', 'خليتان فيهما عنوان ويب', 'خلايا فيها عناوين ويب', 'خلية فيها عناوين ويب');
+    const lines: Line[] = [
+        {
+            en: `${name} has ${least ? 'at least ' : ''}${n} ${n === 1 ? 'cell with a web address' : 'cells with web addresses'}.`,
+            ar: `في ${q(name)} ${least ? 'على الأقل ' : ''}${cells}.`,
+        },
+    ];
+    // Arabic has its own pronoun for exactly two
+    const them = n === 2 ? 'منهما' : 'منها';
+    const some = `${k === 1 ? 'واحدة' : k} ${them}`;
+    if (least) {
+        if (k > 0) lines.push({ en: `At least ${k} of them ${k === 1 ? 'is' : 'are'} clickable.`, ar: `على الأقل ${some} قابلة للنقر.` });
+    } else if (n === 1) {
+        lines.push(k === 1 ? { en: 'It is clickable.', ar: 'وهي قابلة للنقر.' } : { en: 'It isn’t clickable.', ar: 'وهي غير قابلة للنقر.' });
+    } else if (k === 0) {
+        lines.push({ en: 'None of them is clickable.', ar: `ولا واحدة ${them} قابلة للنقر.` });
+    } else if (k === n) {
+        lines.push({ en: 'All of them are clickable.', ar: n === 2 ? 'كلتاهما قابلتان للنقر.' : 'كلها قابلة للنقر.' });
+    } else {
+        lines.push({ en: `${k} of them ${k === 1 ? 'is' : 'are'} clickable.`, ar: `${some} قابلة للنقر.` });
+    }
+    if (tab.mentioned > 0) lines.push(mentions(tab));
+    if (tab.destinations < n) lines.push({ en: `They hold ${tab.destinations} different ${tab.destinations === 1 ? 'address' : 'addresses'}.`, ar: `وعدد العناوين المختلفة ${n === 2 ? 'فيهما' : 'فيها'}: ${tab.destinations}.` });
+    return lines;
+}
+
+function rowCount({ name, rows: n }: TabCount): Line {
+    if (n === 0) return { en: `${name} is empty.`, ar: `${q(name)} فارغة.` };
+    return {
+        en: `${name} has ${n} ${n === 1 ? 'row' : 'rows'} with data, headings included.`,
+        ar: `في ${q(name)} ${arCount(n, 'صف واحد فيه بيانات', 'صفان فيهما بيانات', 'صفوف فيها بيانات', 'صفاً فيه بيانات')}، بما في ذلك صف العناوين.`,
+    };
+}
+
+const hiddenNotChecked = (n: number): Line => ({ en: `I didn’t check ${n} hidden ${n === 1 ? 'tab' : 'tabs'}.`, ar: `لم أتحقق من الأوراق المخفية (${n}).` });
+const tabNotChecked = (tab: string): Line => ({ en: `I couldn’t check ${tab}.`, ar: `لم أستطع التحقق من ${q(tab)}.` });
+
+export function counted(result: Extract<SheetCheckResult, { status: 'counted' }>, of: CountOf): Line {
+    const lines: Line[] = [];
+    const names = [...result.tabs.map((tab) => tab.name), ...result.uncheckedTabs];
+    const more = result.tabCount - names.length;
+    if (of !== 'links' && result.tabCount > 1) {
+        lines.push({
+            en: `It has ${result.tabCount} tabs: ${more > 0 ? `${names.join(', ')} and ${more} more` : enList(names)}.`,
+            ar: `فيه ${arCount(result.tabCount, 'ورقة واحدة', 'ورقتان', 'أوراق', 'ورقة')}: ${more > 0 ? `${names.map(q).join('، ')} و${more} غيرها` : arList(names.map(q))}.`,
+        });
+    }
+    for (const tab of result.tabs) {
+        if (of !== 'links') lines.push(rowCount(tab));
+        // An empty tab has been said to be empty
+        if (of !== 'rows' && (of === 'links' || tab.rows > 0)) lines.push(...linkCounts(tab));
+        if (of !== 'rows' && tab.uncountedCount) {
+            const list = tab.uncounted;
+            const extra = tab.uncountedCount - list.length;
+            lines.push({
+                en: `I couldn’t work out ${enList(list)}${extra > 0 ? `, and ${extra} more,` : ''} on ${tab.name}: a formula there has no saved value, or builds its link itself.`,
+                ar: `لم أستطع احتساب ${arList(list)}${extra > 0 ? `، و${extra} غيرها،` : ''} في ${q(tab.name)}: فيها صيغة بلا قيمة محفوظة، أو صيغة تبني الرابط بنفسها.`,
+            });
+        }
+    }
+    lines.push(...result.uncheckedTabs.map(tabNotChecked));
+    if (more > 0) lines.push({ en: `I counted only the first ${names.length} tabs.`, ar: `عددت أول ${names.length} ورقة فقط.` });
+    if (result.hiddenTabs > 0) lines.push(hiddenNotChecked(result.hiddenTabs));
+    if (!lines.length) return checkDeclined([{ reason: 'empty_tab' }], []);
+    return join(lines);
+}
+
+/** The two files' names; no `source` when a file's tabs are compared with each other. */
+export interface Compared {
+    file: string;
+    source?: string;
+}
+
+/** What each side of a comparison is called: a tab, a tab in a file, or a file. */
+function sides(result: Pick<SheetComparison, 'pairs'>, names: Compared): { file: Line; source: Line } {
+    const [pair] = result.pairs;
+    if (names.source === undefined) return { file: { en: pair.file, ar: q(pair.file) }, source: { en: pair.source, ar: q(pair.source) } };
+    const other = names.source === names.file ? { en: `the other ${names.source}`, ar: `${q(names.source)} الآخر` } : { en: names.source, ar: q(names.source) };
+    if (result.pairs.length === 1) {
+        return { file: { en: `${pair.file} in ${names.file}`, ar: `${q(pair.file)} في ${q(names.file)}` }, source: { en: `${pair.source} in ${other.en}`, ar: `${q(pair.source)} في ${other.ar}` } };
+    }
+    return { file: { en: names.file, ar: q(names.file) }, source: other };
+}
+
+/** "B7 and D12 on Orders". */
+const cellsOn = (cells: ReadonlyArray<{ tab: string; cell: string }>): Line => places(cells);
+
+function differenceLines(shown: readonly Difference[], side: { file: Line; source: Line }, names: Compared): Line[] {
+    const lines: Line[] = [];
+    /** Each kind of difference names some of these. */
+    type Found = { kind: Difference['kind']; tab: string; cell?: string; key?: string; column?: string };
+    const of = (kind: Difference['kind']) => (shown as readonly Found[]).filter((one) => one.kind === kind);
+    // Two files are told apart by name; two tabs of one file by the tab's
+    const fileName: Line = names.source === undefined ? side.file : { en: names.file, ar: q(names.file) };
+    const sourceName: Line =
+        names.source === undefined
+            ? side.source
+            : names.source === names.file
+              ? { en: `the other ${names.source}`, ar: `${q(names.source)} الآخر` }
+              : { en: names.source, ar: q(names.source) };
+    for (const [kind, where] of [['tab_added', fileName], ['tab_removed', sourceName]] as const) {
+        for (const one of of(kind)) lines.push({ en: `Only in ${where.en}: the tab ${one.tab}.`, ar: `موجودة فقط في ${where.ar}: ورقة ${q(one.tab)}.` });
+    }
+    for (const [kind, where] of [['column_added', fileName], ['column_removed', sourceName]] as const) {
+        const list = of(kind).map((one) => one.column ?? '');
+        if (list.length) {
+            lines.push({
+                en: `Only in ${where.en}: the ${list.length === 1 ? 'column' : 'columns'} ${enList(list)}.`,
+                ar: `موجود فقط في ${where.ar}: ${list.length === 1 ? 'عمود' : 'أعمدة'} ${arList(list.map(q))}.`,
+            });
+        }
+    }
+    for (const [kind, where] of [['row_added', fileName], ['row_removed', sourceName]] as const) {
+        const list = of(kind).map((one) => one.key ?? '');
+        if (list.length) {
+            lines.push({
+                en: `Only in ${where.en}: the ${list.length === 1 ? 'row' : 'rows'} for ${enList(list)}.`,
+                ar: `موجود فقط في ${where.ar}: ${list.length === 1 ? 'صف' : 'صفوف'} ${arList(list.map(q))}.`,
+            });
+        }
+    }
+    for (const [kind, label] of [
+        ['value', { en: 'Different', ar: 'خلايا مختلفة' }],
+        ['link', { en: 'Different link address', ar: 'عنوان الرابط مختلف' }],
+    ] as const) {
+        const atCells = of(kind).flatMap((one) => (one.cell ? [{ tab: one.tab, cell: one.cell }] : []));
+        if (atCells.length) {
+            const where = cellsOn(atCells);
+            lines.push({ en: `${label.en}: ${where.en}.`, ar: `${label.ar}: ${where.ar}.` });
+        }
+        const atRows = of(kind).flatMap((one) => (one.key !== undefined ? [{ key: one.key, column: one.column ?? '' }] : []));
+        if (atRows.length) {
+            lines.push({
+                en: `${label.en}: ${enList(atRows.map((one) => `${one.column} for ${one.key}`))}.`,
+                ar: `${label.ar}: ${arList(atRows.map((one) => `${q(one.column)} لـ${q(one.key)}`))}.`,
+            });
+        }
+    }
+    for (const [kind, where] of [['added', fileName], ['removed', sourceName]] as const) {
+        const list = of(kind).flatMap((one) => (one.cell ? [{ tab: one.tab, cell: one.cell }] : []));
+        if (list.length) {
+            const cells = cellsOn(list);
+            lines.push({ en: `Only in ${where.en}: ${cells.en}.`, ar: `موجود فقط في ${where.ar}: ${cells.ar}.` });
+        }
+    }
+    return lines;
+}
+
+export function compared(result: SheetComparison, names: Compared): Line {
+    if (result.identical && names.source !== undefined) {
+        const other = names.source === names.file ? { en: `the other ${names.source}`, ar: `${q(names.source)} الآخر` } : { en: names.source, ar: q(names.source) };
+        return { en: `${names.file} and ${other.en} are identical, byte for byte.`, ar: `${q(names.file)} و${other.ar} متطابقان تماماً، بايتاً ببايت.` };
+    }
+    const lines: Line[] = [];
+    // Nothing at all was compared: said plainly, with no word about matching
+    if (result.total === 0 && result.pairs.length === result.uncheckedTabs.length) {
+        return join([...result.uncheckedTabs.map(tabNotChecked), { en: 'So I can’t say whether it matches.', ar: 'لذلك لا أستطيع القول إن كان مطابقاً.' }]);
+    }
+    const side = sides(result, names);
+    const how: Line = result.keyColumn
+        ? { en: `, matching rows by ${result.keyColumn}`, ar: `، وطابقت الصفوف حسب ${q(result.keyColumn)}` }
+        : { en: ' cell by cell', ar: ' خلية بخلية' };
+    lines.push({ en: `I compared ${side.file.en} with ${side.source.en}${how.en}.`, ar: `قارنت ${side.file.ar} مع ${side.source.ar}${how.ar}.` });
+
+    if (result.verdict === 'incomplete') lines.push({ en: 'I couldn’t check everything.', ar: 'لم أستطع التحقق من كل شيء.' });
+    if (result.verdict === 'matched') {
+        const what: Line = result.links ? { en: 'values and link addresses', ar: 'القيم وعناوين الروابط' } : { en: 'values', ar: 'القيم' };
+        lines.push(
+            result.keyColumn
+                ? { en: `Every row has the same ${what.en}.`, ar: `كل الصفوف فيها ${what.ar} نفسها.` }
+                : { en: `All ${what.en} match.`, ar: `كل ${what.ar} متطابقة.` }
+        );
+    } else if (result.verdict === 'expected_edits_only') {
+        const where = cellsOn(result.shown.flatMap((one) => ('cell' in one ? [one] : [])).filter((one, i, all) => all.findIndex((other) => other.cell === one.cell) === i));
+        lines.push({ en: `Only cells you named are different: ${where.en}.`, ar: `المختلف فقط هو من الخلايا التي ذكرتها: ${where.ar}.` }, { en: 'Everything else matches.', ar: 'وكل ما عدا ذلك متطابق.' });
+    } else if (result.total > 0) {
+        const n = result.total;
+        const least = result.verdict === 'incomplete';
+        lines.push({
+            en: `I found ${least ? 'at least ' : ''}${n} ${n === 1 ? 'difference' : 'differences'}.`,
+            ar: `وجدت ${arCount(n, 'اختلافاً واحداً', 'اختلافين', 'اختلافات', 'اختلافاً')}${least ? ' على الأقل' : ''}.`,
+        });
+        lines.push(...differenceLines(result.shown, side, names));
+        // A cell that differs in value and in link is listed under both, and counted once
+        const listedCount = new Set(result.shown.map((one) => JSON.stringify({ ...one, kind: one.kind === 'link' ? 'value' : one.kind }))).size;
+        if (n > listedCount) lines.push({ en: `I listed only the first ${listedCount}.`, ar: `ذكرت أول ${listedCount} فقط.` });
+    } else {
+        lines.push({ en: 'I found no difference in what I could check.', ar: 'لم أجد اختلافاً في ما استطعت التحقق منه.' });
+    }
+
+    if (result.expectedSame.length) {
+        const where = cellsOn(result.expectedSame);
+        lines.push({ en: `No difference in ${where.en}.`, ar: `لا يوجد اختلاف في ${where.ar}.` });
+    }
+    lines.push(...result.uncheckedTabs.map(tabNotChecked));
+    if (result.uncheckedCount > 0) {
+        const where = cellsOn(result.uncheckedCells);
+        const more = result.uncheckedCount - result.uncheckedCells.length;
+        lines.push({
+            en: `I couldn’t check ${where.en}${more > 0 ? `, and ${more} more` : ''}: a formula there has no saved value, or builds its link itself.`,
+            ar: `لم أستطع التحقق من ${where.ar}${more > 0 ? `، و${more} غيرها` : ''}: فيها صيغة بلا قيمة محفوظة، أو صيغة تبني الرابط بنفسها.`,
+        });
+    }
+    if (result.shownDifferently.length) {
+        const where = cellsOn(result.shownDifferently);
+        const more = result.shownDifferentlyCount - result.shownDifferently.length;
+        lines.push({
+            en: `Same number, shown differently: ${where.en}${more > 0 ? `, and ${more} more` : ''}.`,
+            ar: `الرقم نفسه لكنه يظهر بشكل مختلف: ${where.ar}${more > 0 ? `، و${more} غيرها` : ''}.`,
+        });
+    }
+    if (result.formulas) lines.push({ en: 'Formulas were compared by their saved values, not recalculated.', ar: 'قارنت الصيغ بقيمها المحفوظة دون إعادة حساب.' });
+    if (result.reordered) lines.push({ en: 'The rows are in a different order.', ar: 'ترتيب الصفوف مختلف.' });
+    if (result.repeatedHeaders) {
+        const n = result.repeatedHeaders;
+        lines.push({ en: `I didn’t count ${n} repeated heading ${n === 1 ? 'row' : 'rows'}.`, ar: `لم أحتسب صفوف العناوين المكررة (${n}).` });
+    }
+    if (result.hiddenTabs > 0) lines.push(hiddenNotChecked(result.hiddenTabs));
+    return join(lines);
+}
+
+export function cannotMatchRows(result: Extract<SheetCheckResult, { status: 'unsupported' }>, names: Compared): Line {
+    const tab = result.tab;
+    const fileName = result.side === 'file' ? names.file : names.source;
+    const where: Line = names.source === undefined || fileName === undefined ? { en: tab, ar: q(tab) } : { en: `${tab} in ${fileName}`, ar: `${q(tab)} في ${q(fileName)}` };
+    if (result.reason === 'unclear_key') return why({ reason: 'unclear_key', tab, cell: result.cell }, []);
+    const instead: Line = { en: 'I can compare them cell by cell instead.', ar: 'يمكنني مقارنتهما خلية بخلية بدلاً من ذلك.' };
+    const column = result.column;
+    const reasons: Record<'duplicate_key' | 'blank_key' | 'duplicate_heading', Line> = {
+        duplicate_key: {
+            en: `${result.value} is under ${column} more than once on ${where.en}, so I can’t match rows by that column.`,
+            ar: `${q(result.value ?? '')} مكرر تحت ${q(column)} في ${where.ar}، لذلك لا أستطيع مطابقة الصفوف بهذا العمود.`,
+        },
+        blank_key: {
+            en: `${where.en} has rows with no ${column}, so I can’t match rows by that column.`,
+            ar: `في ${where.ar} صفوف بدون ${q(column)}، لذلك لا أستطيع مطابقة الصفوف بهذا العمود.`,
+        },
+        duplicate_heading: {
+            en: `Two columns on ${where.en} are both called ${column}, so I can’t match rows by their headings.`,
+            ar: `في ${where.ar} عمودان باسم ${q(column)}، لذلك لا أستطيع مطابقة الصفوف حسب العناوين.`,
+        },
+    };
+    return join([reasons[result.reason], instead]);
+}
+
+/** Why a check could not start. The copy's own words for an empty or unreadable tab speak of a copy, so a check has its own. */
+export function checkDeclined(problems: readonly Problem[], tabs: readonly string[]): Line {
+    const [problem] = problems;
+    if (problem?.reason === 'unreliable_read') return { en: 'I couldn’t check it.', ar: 'لم أستطع التحقق منه.' };
+    if (problem?.reason === 'empty_tab') return { en: 'There’s nothing I can check in it.', ar: 'لا يوجد فيه ما يمكنني التحقق منه.' };
+    return declinedLine(problems, [], tabs);
+}
+
+export function askCompareTab(options: readonly string[], file: string): Line {
+    const { shown, more } = few(options);
+    return { en: `Which tab of ${file} should I compare: ${enList(shown, 'or')}?${unlisted(more).en}`, ar: `أي ورقة من ${q(file)} أقارن: ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}` };
+}
+
+export function askMatchColumn(options: readonly string[], asked: { tab: string; file: string; letters?: boolean }): Line {
+    const { shown, more } = few(options);
+    const where = { en: `${asked.tab} in ${asked.file}`, ar: `${q(asked.tab)} في ${q(asked.file)}` };
+    if (asked.letters) {
+        return {
+            en: `${where.en} has no column names, so which column letter should I match its rows by: ${enList(shown, 'or')}?${unlisted(more).en}`,
+            ar: `لا توجد أسماء أعمدة في ${where.ar}، فبأي حرف عمود أطابق صفوفه: ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}`,
+        };
+    }
+    return {
+        en: `On ${where.en}, should I match the rows by ${enList(shown, 'or')}?${unlisted(more).en}`,
+        ar: `في ${where.ar}، هل أطابق الصفوف حسب ${arList(shown.map(q), 'أم')}؟${unlisted(more).ar}`,
+    };
+}
+
+export const CHECK_ACCESS_LOST: Line = { en: 'I can’t use that file any more, so I can’t tell you what’s in it.', ar: 'لم يعد بإمكاني استخدام ذلك الملف، لذلك لا أستطيع إخبارك بما فيه.' };
+
+export const CHECK_STOPPED: Record<'busy' | 'timeout' | 'safety_limit' | 'other', Line> = {
+    busy: READER_STOPPED.busy,
+    timeout: { en: 'It took too long, so I couldn’t check it.', ar: 'استغرق الأمر وقتاً طويلاً، لذلك لم أستطع التحقق منه.' },
+    safety_limit: { en: 'It needs more memory than is safe to use here, so I couldn’t check it.', ar: 'يحتاج ذلك إلى ذاكرة أكثر من الحد الآمن هنا، لذلك لم أستطع التحقق منه.' },
+    other: { en: 'Something stopped part-way, so I couldn’t check it.', ar: 'توقف شيء في منتصف العملية، لذلك لم أستطع التحقق منه.' },
 };

@@ -562,6 +562,7 @@ describe('in the bot server', () => {
     it('holds the words about a spreadsheet for the group, like other reads of a file', () => {
         expect(readsForTheGroup('copy_spreadsheet')).toBe(true);
         expect(readsForTheGroup('edit_spreadsheet_copy')).toBe(true);
+        expect(readsForTheGroup('check_spreadsheet')).toBe(true);
     });
 
     it('takes a yes to a values-only copy for the values it was asked about, and no other', async () => {

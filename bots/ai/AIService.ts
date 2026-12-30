@@ -153,6 +153,7 @@ import {
 import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
+import { CHECK_SPREADSHEET_TOOL } from './SpreadsheetCheckTool';
 import { COPY_SPREADSHEET_TOOL, EDIT_SPREADSHEET_TOOL, SPREADSHEET_CUT_OFF_MESSAGE, isSpreadsheetTool, queueSheetPart, sheetContextFor, waitingSheetParts, type SheetToolContext } from './SpreadsheetTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
@@ -324,8 +325,9 @@ const SOMEONE_CAME_READING = "Someone else just joined, so I'm not going to say 
  * still the two of theirs.
  */
 export const readsForThePerson = (name: string): boolean =>
-    name === START_REVIEW_TOOL || name === KEEP_NOTE_TOOL || name === FINISH_REVIEW_TOOL || name === READ_REVIEW_TOOL || isSpreadsheetTool(name);
-export const readsForTheGroup = (name: string): boolean => name === FIND_FILES_TOOL || name === OPEN_FILE_TOOL || name === READ_ARTIFACT_TOOL || name === LIST_ARTIFACTS_TOOL || isSpreadsheetTool(name);
+    name === START_REVIEW_TOOL || name === KEEP_NOTE_TOOL || name === FINISH_REVIEW_TOOL || name === READ_REVIEW_TOOL || name === CHECK_SPREADSHEET_TOOL || isSpreadsheetTool(name);
+export const readsForTheGroup = (name: string): boolean =>
+    name === FIND_FILES_TOOL || name === OPEN_FILE_TOOL || name === READ_ARTIFACT_TOOL || name === LIST_ARTIFACTS_TOOL || name === CHECK_SPREADSHEET_TOOL || isSpreadsheetTool(name);
 /**
  * The tool names an analytics event may carry (#1841): only the bot's own tools, which are named here and reviewed. The name of a tool
  * from an App or another tool server is the server's to choose, and a name the model made up is the model's: a name that is a valid
@@ -5424,6 +5426,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
         const sheets = isSpreadsheetTool(name) && this.makeFileOn() ? this.sheetContext({ botClient, spaceName, botId, playerId, abortSignal, present }) : undefined;
         return runFileTool(name, args, {
             ...(sheets ? { sheets } : {}),
+            reader: { owner: `${botId}:${playerId}`, signal: abortSignal },
             admin,
             // With other people reading, Orbit answers with only the files all of them were there for (#1993)
             call: { botId, ...who, ...reachFor(present) },
@@ -6178,6 +6181,7 @@ Based on ALL of the above, provide a complete, coherent answer to the user's que
                         );
                         break;
 
+                    case CHECK_SPREADSHEET_TOOL:
                     case COPY_SPREADSHEET_TOOL:
                     case EDIT_SPREADSHEET_TOOL:
                         // A list of tabs or cells that may be cut short is never acted on
