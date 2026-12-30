@@ -22,15 +22,24 @@ vi.mock("../Stores/ChatStore", async () => ({
 }));
 
 import { selectedChatMessageToReply } from "../Chat/Stores/ChatStore";
-import { askToChange, newestCardMessage, watchChangeTarget, type ChangeTarget } from "./askToChange";
+import { readArtifactLine } from "./artifactCard";
+import { askToChange, cardToReplyTo, watchChangeTarget, type ChangeTarget } from "./askToChange";
 import { changingArtifactStore } from "./changingArtifact";
 
 const ART = "0b7c1d2e-1111-4222-8333-944455556666";
 
-function message(id: string, body: string, options: { bot?: boolean; canReply?: boolean; from?: string } = {}) {
+function message(
+    id: string,
+    body: string,
+    options: { bot?: boolean; canReply?: boolean; from?: string; name?: string } = {}
+) {
     return {
         id,
-        sender: { isBot: options.bot ?? true, spaceUserId: options.from ?? "room_1" },
+        sender: {
+            isBot: options.bot ?? true,
+            spaceUserId: options.from ?? "room_1",
+            username: options.name ?? "Scout",
+        },
         content: writable({ body }),
         isDeleted: writable(false),
         canReply: writable(options.canReply ?? true),
@@ -39,14 +48,28 @@ function message(id: string, body: string, options: { bot?: boolean; canReply?: 
 const card = (version: number) => `::artifact:${ART}:${version}:app::Quests board`;
 
 describe("the card a change is asked on", () => {
-    it("is the newest card of that artifact a bot sent, that can be replied to and whose bot is here", () => {
+    const shown = (version: number) => ({ id: ART, version, maker: "Scout" });
+
+    it("is a card of the version on show, never another version's", () => {
         const first = message("1", card(1));
-        const second = message("2", card(2), { from: "room_2" });
-        const all = [first, second, message("3", card(3), { bot: false }), message("4", "hello")];
-        expect(newestCardMessage(all, ART)).toBe(second);
-        expect(newestCardMessage(all, ART, (m) => m.sender?.spaceUserId === "room_1")).toBe(first);
-        expect(newestCardMessage([message("5", card(1), { canReply: false })], ART)).toBeUndefined();
-        expect(newestCardMessage(all, "1c8d2e3f-2222-4333-9444-a55566667777")).toBeUndefined();
+        const second = message("2", card(2));
+        const picked = cardToReplyTo([first, second], shown(1));
+        expect(picked).toBe(first);
+        // The bot reads the version off the line it is quoted: it is the one on show
+        expect(readArtifactLine(get(picked!.content).body, true)?.version).toBe(1);
+        expect(cardToReplyTo([first, second], shown(2))).toBe(second);
+        // Restored, or changed somewhere else: this chat has no card for it, so nothing is offered
+        expect(cardToReplyTo([first, second], shown(3))).toBeUndefined();
+    });
+
+    it("is the maker's own when another bot sent the same version, else the newest one that will do", () => {
+        const makers = message("1", card(2));
+        const others = message("2", card(2), { from: "room_2", name: "Nora" });
+        const all = [makers, others, message("3", card(2), { bot: false }), message("4", "hello")];
+        expect(cardToReplyTo(all, shown(2))).toBe(makers);
+        expect(cardToReplyTo(all, shown(2), (m) => m.sender?.spaceUserId === "room_2")).toBe(others);
+        expect(cardToReplyTo([message("5", card(2), { canReply: false })], shown(2))).toBeUndefined();
+        expect(cardToReplyTo(all, { ...shown(2), id: "1c8d2e3f-2222-4333-9444-a55566667777" })).toBeUndefined();
     });
 
     it("is offered in nearby chat only while this tab is in that bubble and the bot is in it", () => {
@@ -55,7 +78,7 @@ describe("the card a change is asked on", () => {
         const room = { messages, currentSpaceName: "bubble-1", isHere: () => here };
         mocks.scene.mockReturnValue({ proximityChatRoom: room });
         const found: (ChangeTarget | undefined)[] = [];
-        const stop = watchChangeTarget({ kind: "nearby", ref: "bubble-1" }, ART, (target) => found.push(target));
+        const stop = watchChangeTarget({ kind: "nearby", ref: "bubble-1" }, shown(1), (target) => found.push(target));
         expect(found.at(-1)?.message.id).toBe("1");
         // The bot walks away: the chat says so, and there is nobody to ask
         here = false;
@@ -72,12 +95,13 @@ describe("the card a change is asked on", () => {
         const room = { messages: writable([message("1", card(1))]) };
         mocks.connection.mockResolvedValue({ getRoomByID: () => room });
         const found: (ChangeTarget | undefined)[] = [];
-        watchChangeTarget({ kind: "dm", ref: "!a:b" }, ART, (target) => found.push(target));
+        watchChangeTarget({ kind: "dm", ref: "!a:b" }, shown(1), (target) => found.push(target));
         await tick();
         await tick();
         expect(found.at(-1)?.room).toBe(room);
+        expect(found.at(-1)?.bot).toBe("Scout");
         const none: (ChangeTarget | undefined)[] = [];
-        watchChangeTarget(undefined, ART, (target) => none.push(target));
+        watchChangeTarget(undefined, shown(1), (target) => none.push(target));
         expect(none).toEqual([undefined]);
     });
 });

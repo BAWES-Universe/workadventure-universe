@@ -341,28 +341,30 @@
     });
 
     // "Ask <bot> to change it" (live artifacts mock, 26 Oct): offered while this person may ask and the bot that made it
-    // is there, in the chat the artifact was opened from
+    // is there, in the chat the artifact was opened from and has a card there for the version on show
     let changeTarget: ChangeTarget | undefined;
     let watchedChange = "";
     let stopChangeWatch: (() => void) | undefined;
-    function followChangeTarget(may: boolean) {
-        const chat = may ? actualCowebsite.chat : undefined;
-        const key = chat ? `${chat.kind}:${chat.ref}` : "";
+    function followChangeTarget(may: boolean, version: number | undefined, maker: string) {
+        const chat = may && version !== undefined ? actualCowebsite.chat : undefined;
+        const key = chat ? `${chat.kind}:${chat.ref}:${version}:${maker}` : "";
         if (key === watchedChange) return;
         watchedChange = key;
         stopChangeWatch?.();
         stopChangeWatch = undefined;
         changeTarget = undefined;
-        if (!chat) return;
+        if (!chat || version === undefined) return;
         // Loaded only when there is a chat to ask in: it reaches the chat and the game, which the window alone does not
         import("../../Artifacts/askToChange")
             .then(({ watchChangeTarget }) => {
                 if (destroyed || watchedChange !== key) return;
-                stopChangeWatch = watchChangeTarget(chat, id, (target) => (changeTarget = target));
+                stopChangeWatch = watchChangeTarget(chat, { id, version, maker }, (target) => (changeTarget = target));
             })
             .catch((error) => console.error("Could not offer to ask for a change:", error));
     }
-    $: followChangeTarget(phase === "ready" && opened?.you.change === true);
+    $: followChangeTarget(phase === "ready" && opened?.you.change === true, opened?.version.number, makerName);
+    // The button names the bot that will really be asked
+    $: askedBot = changeTarget?.bot || makerName;
     // Only over the latest page on show, and never over a list, a question or the payment line
     $: showAskToChange =
         phase === "ready" &&
@@ -382,7 +384,7 @@
     function askForChange() {
         if (!changeTarget || !opened) return;
         const target = changeTarget;
-        const about = { title, version: opened.version.number, maker: makerName, kind };
+        const about = { title, version: opened.version.number, maker: askedBot, kind };
         import("../../Artifacts/askToChange")
             .then(({ askToChange }) => askToChange(target, about))
             .catch((error) => console.error("Could not open the chat to ask for a change:", error));
@@ -2293,7 +2295,7 @@
     {#if showAskToChange && changeTarget && opened}
         <button type="button" class="ask-change" data-testid="artifactAskToChange" on:click={askForChange}
             ><IconSparkles font-size="18" />
-            <span>{$LL.chat.artifacts.askToChange({ maker: makerName })}</span></button
+            <span>{$LL.chat.artifacts.askToChange({ maker: askedBot })}</span></button
         >
     {/if}
 

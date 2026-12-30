@@ -13,23 +13,37 @@ import { cardOfMessage, changingArtifactStore, type ChangingArtifact } from "./c
 export interface ChangeTarget {
     room: ChatRoom;
     message: ChatMessage;
+    /** The name of the bot that sent the card, so the one who is asked, when the chat says it. */
+    bot: string | undefined;
+}
+
+/** The version on the window's screen, and the name of the bot that made the artifact. */
+export interface ShownArtifact {
+    id: string;
+    version: number;
+    maker: string;
 }
 
 /**
- * The newest card of this artifact that can be replied to, or undefined. `present` says whether the bot that sent it is
- * still there to read the reply.
+ * The card to reply to: a card of the version on show (a bot reads the version off the card, so no other will do) that
+ * can be replied to. The maker's own is preferred over another bot's, then the newest. `present` says whether the bot
+ * that sent it is still there to read the reply.
  */
-export function newestCardMessage(
+export function cardToReplyTo(
     messages: readonly ChatMessage[],
-    artifactId: string,
+    shown: ShownArtifact,
     present: (message: ChatMessage) => boolean = () => true
 ): ChatMessage | undefined {
+    let anothers: ChatMessage | undefined;
     for (let i = messages.length - 1; i >= 0; i--) {
         const message = messages[i];
-        if (cardOfMessage(message)?.id !== artifactId) continue;
-        if (get(message.canReply) && present(message)) return message;
+        const card = cardOfMessage(message);
+        if (card?.id !== shown.id || card.version !== shown.version) continue;
+        if (!get(message.canReply) || !present(message)) continue;
+        if (message.sender?.username === shown.maker) return message;
+        anothers ??= message;
     }
-    return undefined;
+    return anothers;
 }
 
 /**
@@ -38,12 +52,14 @@ export function newestCardMessage(
  */
 export function watchChangeTarget(
     chat: ArtifactChat | undefined,
-    artifactId: string,
+    shown: ShownArtifact,
     found: (target: ChangeTarget | undefined) => void
 ): Unsubscriber {
     let stopped = false;
     let unsubscribe: Unsubscriber | undefined;
     found(undefined);
+    const offer = (room: ChatRoom, message: ChatMessage | undefined) =>
+        found(message ? { room, message, bot: message.sender?.username } : undefined);
 
     const watch = async (): Promise<void> => {
         if (!chat) return;
@@ -52,18 +68,15 @@ export function watchChangeTarget(
             unsubscribe = room.messages.subscribe((messages) => {
                 const message =
                     room.currentSpaceName === chat.ref
-                        ? newestCardMessage(messages, artifactId, (card) => room.isHere(card.sender?.spaceUserId))
+                        ? cardToReplyTo(messages, shown, (card) => room.isHere(card.sender?.spaceUserId))
                         : undefined;
-                found(message ? { room, message } : undefined);
+                offer(room, message);
             });
             return;
         }
         const room = (await gameManager.getChatConnection()).getRoomByID(chat.ref);
         if (stopped || !room) return;
-        unsubscribe = room.messages.subscribe((messages) => {
-            const message = newestCardMessage(messages, artifactId);
-            found(message ? { room, message } : undefined);
-        });
+        unsubscribe = room.messages.subscribe((messages) => offer(room, cardToReplyTo(messages, shown)));
     };
     // A chat that cannot be read here only means there is nothing to offer
     watch().catch(() => undefined);

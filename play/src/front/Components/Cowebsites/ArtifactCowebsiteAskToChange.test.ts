@@ -113,12 +113,16 @@ describe("Ask the bot to change it", () => {
     });
 
     it("floats over the page while its bot is in the chat, and asks with the version on show", async () => {
-        change.watchChangeTarget.mockImplementation((_chat, _id, found: (t: unknown) => void) => {
+        change.watchChangeTarget.mockImplementation((_chat, _shown, found: (t: unknown) => void) => {
             found(target);
             return () => undefined;
         });
         const { view, button } = await open(true, chat);
-        expect(change.watchChangeTarget).toHaveBeenCalledWith(chat, "d1", expect.any(Function));
+        expect(change.watchChangeTarget).toHaveBeenCalledWith(
+            chat,
+            { id: "d1", version: 2, maker: "Scout" },
+            expect.any(Function)
+        );
         expect(button()?.textContent).toContain("Ask Scout to change it");
         button()?.click();
         await settle();
@@ -132,7 +136,7 @@ describe("Ask the bot to change it", () => {
     });
 
     it("is not there with nobody to ask, for someone who may not ask, or with no chat", async () => {
-        change.watchChangeTarget.mockImplementation((_chat, _id, found: (t: unknown) => void) => {
+        change.watchChangeTarget.mockImplementation((_chat, _shown, found: (t: unknown) => void) => {
             found(undefined);
             return () => undefined;
         });
@@ -150,5 +154,18 @@ describe("Ask the bot to change it", () => {
         expect(noChat.button()).toBeNull();
         expect(change.watchChangeTarget).not.toHaveBeenCalled();
         noChat.view.$destroy();
+    });
+
+    it("names the bot whose card will be replied to", async () => {
+        change.watchChangeTarget.mockImplementation((_chat, _shown, found: (t: unknown) => void) => {
+            found({ ...target, bot: "Nora" });
+            return () => undefined;
+        });
+        const { view, button } = await open(true, chat);
+        expect(button()?.textContent).toContain("Ask Nora to change it");
+        button()?.click();
+        await settle();
+        expect(change.askToChange).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ maker: "Nora" }));
+        view.$destroy();
     });
 });
