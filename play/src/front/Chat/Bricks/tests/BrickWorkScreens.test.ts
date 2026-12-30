@@ -261,6 +261,13 @@ describe("what a job used, and when the replies run out", () => {
         expect(one(out, "brickWorkUsedUp")).toBeNull();
     });
 
+    it("drops the used-up card when that time comes while it is on screen", async () => {
+        const out = await card(outOf({ resumesAt: new Date(Date.now() + 60_000).toISOString() }));
+        expect(one(out, "brickWorkUsedUp")).not.toBeNull();
+        await settle(60_000);
+        expect(one(out, "brickWorkUsedUp")).toBeNull();
+    });
+
     it("asks for more once, and shows that it did", async () => {
         game.askMoreForBrickWork.mockResolvedValue({ asked: true });
         const out = await card(outOf());
