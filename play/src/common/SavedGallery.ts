@@ -45,6 +45,8 @@ const maker = z.object({
     handle: id,
     name: z.string(),
     bio: z.string(),
+    // An Orbit from before one profile sends none
+    links: z.array(z.object({ label: z.string(), url: z.string() })).optional(),
     picture: z.array(z.string()),
     items: z.array(entry),
     collections: z.array(visible),
@@ -94,6 +96,7 @@ const collections = {
     delete: action(target, z.object({ deleted: z.literal(true) })),
 };
 const makers = {
+    // `me` and `save` are asked only by a game window opened before the profile form moved to Orbit
     me: action(empty, settings),
     save: action(profile, settings),
     get: action(z.object({ handle: id }), page, true),
@@ -105,7 +108,6 @@ export type Subject = z.infer<typeof subject>;
 export type Entry = z.infer<typeof entry>;
 export type Collection = z.infer<typeof collection>;
 export type Maker = z.infer<typeof maker>;
-export type Profile = z.infer<typeof profile>;
 
 export function galleryRequest(endpoint: GalleryEndpoint, raw: unknown, signedIn: boolean) {
     const parsed = z.object({ action: id }).passthrough().safeParse(raw);
