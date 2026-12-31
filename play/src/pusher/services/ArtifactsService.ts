@@ -1,6 +1,12 @@
 import type { AxiosRequestConfig } from "axios";
 import axios, { isAxiosError } from "axios";
 import { z } from "zod";
+import {
+    cardPreview,
+    versionPictureAnswer,
+    type PictureChange,
+    type VersionPictureAnswer,
+} from "../../common/ArtifactPictures";
 import { ADMIN_API_TOKEN, ADMIN_API_URL } from "../enums/EnvironmentVariable";
 
 /**
@@ -63,11 +69,6 @@ const ArtifactView = z.object({
     version: z.number(),
     openScope: z.string(),
     changeScope: z.string(),
-    // Whether the page its link opens names the owner beside the Brick: null until its owner is offered the choice, and
-    // missing from an Orbit that has no such choice
-    nameOnLink: z.boolean().nullable().optional(),
-    // Told to its owner: the name the link would show, or null when none may be shown. Missing from an older Orbit
-    linkName: z.string().nullable().optional(),
     chatKind: z.string().nullable(),
     expiresAt: z.string().nullable(),
     // What the owner published (game #2115), or none. `available` is told to its owner only: false when that version is gone.
@@ -186,11 +187,10 @@ export const CHANGE_SCOPES = ["owner", "openers"] as const;
 export interface ArtifactSharing {
     openScope?: (typeof OPEN_SCOPES)[number];
     changeScope?: (typeof CHANGE_SCOPES)[number];
-    nameOnLink?: boolean;
 }
 
 /** A row of a chat's list (game #1474): also when it last changed and whether it is the asking person's own. */
-const ChatArtifactView = ArtifactView.extend({ yours: z.boolean(), updatedAt: z.string() });
+const ChatArtifactView = ArtifactView.extend({ ...cardPreview, yours: z.boolean(), updatedAt: z.string() });
 const ChatArtifactPage = z.object({
     artifacts: z.array(ChatArtifactView),
     total: z.number().int().min(0),
@@ -209,8 +209,7 @@ export type OwnedArtifactPage = z.infer<typeof OwnedArtifactPage>;
 
 const VersionList = z.object({ versions: z.array(VersionView) });
 const VersionCode = z.object({ version: VersionView, content: z.string() });
-const VersionPicture = z.object({ createdAt: z.string(), picture: z.string().nullable() });
-export type ArtifactVersionPicture = z.infer<typeof VersionPicture>;
+export type ArtifactVersionPicture = VersionPictureAnswer;
 export type ArtifactVersionCode = z.infer<typeof VersionCode>;
 
 const OrbitErrorBody = z.object({
@@ -466,9 +465,35 @@ export class ArtifactsService {
     }
 
     /** The picture of one version for its chat card, which Orbit takes the first time, and when it was made. */
-    readPicture(id: string, number: number, viewer: ArtifactViewer): Promise<ArtifactVersionPicture> {
+    readPicture(
+        id: string,
+        number: number,
+        viewer: ArtifactViewer,
+        locale?: "ar" | "en"
+    ): Promise<ArtifactVersionPicture> {
         const path = `/api/artifacts/${encodeURIComponent(id)}/versions/${number}/picture`;
-        return this.call(path, { viewer }, VersionPicture);
+        return this.call(path, { viewer, ...(locale ? { locale } : {}) }, versionPictureAnswer).catch(
+            (err: unknown) => {
+                // Old Orbit accepts only the viewer. Only retry that read, never a mutation or a denial.
+                if (locale && err instanceof ArtifactsError && err.status === 400)
+                    return this.call(path, { viewer }, versionPictureAnswer);
+                throw err;
+            }
+        );
+    }
+
+    editPicture(
+        id: string,
+        number: number,
+        viewer: ArtifactViewer,
+        edit: PictureChange & { locale?: "ar" | "en" }
+    ): Promise<ArtifactVersionPicture> {
+        return this.call(
+            `/api/artifacts/${encodeURIComponent(id)}/versions/${number}/picture`,
+            { ...edit, viewer },
+            versionPictureAnswer,
+            "put"
+        );
     }
 
     /** The code of one version, for the Code view. */
