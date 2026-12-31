@@ -1377,7 +1377,7 @@
                     </PageField>
 
                     {#if voice.checkCompany}
-                        <!-- Every Brick checks who a line said in a group was for. The words go to this company, so its maker is told.
+                        <!-- Every Brick checks who a spoken line was for. The words go to this company, so its maker is told.
                              The name is isolated, so a Latin name keeps its place in a right-to-left line. -->
                         <p class="bp-note" data-testid="bot-voice-check-company">
                             <IconInfoCircle font-size="14" /><span

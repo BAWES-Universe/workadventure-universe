@@ -215,10 +215,10 @@ export class VoiceCalls {
     checkAddressed: (input: AddressInput, signal: AbortSignal) => AddressDecision | Promise<AddressDecision> =
         () => ({ outcome: 'review', reason: 'unavailable' });
     replyFacts?: (spaceName: string, personId: string) => Pick<AddressInput, 'askedQuestion' | 'secondsSinceReply'>;
-    /** Whether this bot checks who a line spoken in a group is for: its maker's choice, read from Orbit. Without Orbit it does not. */
+    /** Whether this bot checks who a spoken line is for, alone or in a group: what Orbit says is in use. Without Orbit it does not. */
     sideTalkCheck: () => boolean | Promise<boolean> = () => (this.settings ? this.readSideTalkCheck() : false);
     private lastSideTalkCheck?: boolean;
-    onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'alone' | 'not_checked' | 'access_denied' | 'cancelled') => void;
+    onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'not_checked' | 'access_denied' | 'cancelled') => void;
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
@@ -1662,10 +1662,9 @@ export class VoiceCalls {
             if (!access) return denied();
             let decision: AddressDecision;
             const stop = standaloneStop(text);
-            // Nobody else is here (one person alone with the bot, or a call of two): there is no side talk to tell apart, so the line goes on
-            // as it always did and nothing leaves for the decision. The words of the person are not sent anywhere for this.
+            // Asked for one person too: others in the same room or car can be heard through their microphone without being in the game
             let asks = false;
-            if (!stop && group) {
+            if (!stop) {
                 const chosen = this.sideTalkCheck();
                 if (chosen instanceof Promise) {
                     hold();
@@ -1710,7 +1709,7 @@ export class VoiceCalls {
                 if (!eligible()) return;
             }
             this.endCheck(id, check);
-            this.onAddressDecision?.(stop ? 'standalone_stop' : !group ? 'alone' : !asks ? 'not_checked' : decision.reason);
+            this.onAddressDecision?.(stop ? 'standalone_stop' : !asks ? 'not_checked' : decision.reason);
             if (decision.outcome === 'clear') return this.notAddressed(spaceName, message, group);
             // Unsure, late or down never sends by itself: the speaker is asked. Only "there is no check in use" sends as before (NO_DECISION).
             if (decision.outcome === 'review' && !NO_DECISION.has(decision.reason)) {

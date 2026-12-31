@@ -21,6 +21,14 @@ const examples: Example[] = [
     ['reading', ['ar', 'en'], 'الفصل الأول the garden', 'reading', 'clear'],
     ['noise', ['ar'], '', 'noise', 'clear'],
     ['gulf', ['ar'], 'شلونك اليوم؟', 'brick', 'send'],
+    // One player, others heard through the same microphone (people stays 1: it counts players, not voices)
+    ['showcase-request', ['en'], 'Nova show my friends the map', 'brick', 'send'],
+    ['showcase-narration', ['en'], 'you can ask it to open any file and it just does it', 'about', 'clear'],
+    ['car-request', ['ar', 'en'], 'يا Nova give us three names for the shop', 'brick', 'send'],
+    ['car-talk', ['ar'], 'خلونا نفكر فيها بعد الغدا', 'room', 'clear'],
+    ['television', ['en'], 'and now the weather for the weekend', 'room', 'clear'],
+    ['phone-call', ['ar'], 'إي بشوفك باجر إن شاء الله', 'phone', 'clear'],
+    ['child', ['ar', 'en'], 'بابا I want juice', 'room', 'clear'],
 ];
 
 function syntheticRows(): Sample[] {
