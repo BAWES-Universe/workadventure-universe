@@ -3303,6 +3303,7 @@ const chat: BaseTranslation = {
     },
     emojiPicker: {
         title: "Emoji picker",
+        matching: "Emoji matching {query}",
         search: "Search emojis",
         results: "Results",
         noResults: "No emoji found",

@@ -832,6 +832,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     emojiPicker: {
         title: "絵文字ピッカー",
+        matching: "{query} に一致する絵文字",
         search: "絵文字を検索",
         results: "検索結果",
         noResults: "絵文字が見つかりません",

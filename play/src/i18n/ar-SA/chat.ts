@@ -1728,6 +1728,7 @@ const chat: DeepPartial<Translation["chat"]> = {
     },
     emojiPicker: {
         title: "منتقي رموز المشاعر",
+        matching: "رموز تطابق {query}",
         search: "ابحث عن رمز",
         results: "النتائج",
         noResults: "لا توجد رموز مطابقة",
