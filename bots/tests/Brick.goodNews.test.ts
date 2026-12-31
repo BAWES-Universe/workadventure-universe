@@ -26,12 +26,29 @@ describe('good news from Orbit', () => {
         expect(goodNewsOf({ ...news(), news: 'nothing' })).toBeNull();
     });
 
-    it('is said with no name and no time, in the language of the title', () => {
-        expect(goodNewsText(news())).toBe('Good news: "Moon Maze" got its first star.');
-        expect(goodNewsText(news({ news: 'people', count: 25 }))).toBe('Good news: 25 people have opened "Moon Maze".');
-        expect(goodNewsText(news({ news: 'made', count: 5 }))).toBe('Good news: 5 Bricks have been made from your template "Moon Maze".');
-        expect(goodNewsText(news({ news: 'trending' }))).toBe('Good news: "Moon Maze" is in Trending this week.');
-        expect(goodNewsText(news({ title: 'متاهة القمر' }))).toBe('خبر سار: حصل «متاهة القمر» على أول نجمة.');
+    it('keeps copies and the day counting began only on a people milestone', () => {
+        const more = { copies: 6, since: '2026-12-31T12:00:00.000Z', timeZone: 'Asia/Kuwait' };
+        expect(goodNewsOf(news({ news: 'people', count: 25, ...more }))).toEqual(news({ news: 'people', count: 25, ...more }));
+        expect(goodNewsOf(news({ news: 'people', count: 25, copies: 4, since: 'soon' }))).toEqual(news({ news: 'people', count: 25 }));
+        expect(goodNewsOf(news({ news: 'made', count: 25, copies: 6, since: more.since }))).toEqual(news({ news: 'made', count: 25 }));
+    });
+
+    it('is said in the approved words, with no name and no time, in the language of the title', () => {
+        expect(goodNewsText(news())).toBe('"Moon Maze" just got its first star.');
+        expect(goodNewsText(news({ news: 'people', count: 25 }))).toBe('"Moon Maze" just reached 25 people.');
+        expect(goodNewsText(news({ news: 'people', count: 100, copies: 6 }))).toBe('"Moon Maze" just reached 100 people. 6 of them made their own copy.');
+        expect(goodNewsText(news({ news: 'people', count: 25, since: '2026-12-31T22:00:00.000Z' }))).toBe('"Moon Maze" just reached 25 people since Dec 31.');
+        // The person's own date: in Kuwait that hour is already the next day
+        expect(goodNewsText(news({ news: 'people', count: 25, since: '2026-12-31T22:00:00.000Z', timeZone: 'Asia/Kuwait' }))).toBe('"Moon Maze" just reached 25 people since Jan 1.');
+        expect(goodNewsText(news({ news: 'made', title: 'Language tutor', count: 25 }))).toBe('Your template "Language tutor" just reached 25 Bricks.');
+        expect(goodNewsText(news({ news: 'trending' }))).toBe('"Moon Maze" is in Trending this week.');
+
+        const title = 'متاهة القمر';
+        expect(goodNewsText(news({ title }))).toBe('حصل «متاهة القمر» على نجمته الأولى.');
+        expect(goodNewsText(news({ title, news: 'people', count: 25, copies: 6 }))).toBe('وصل عدد من فتحوا «متاهة القمر» إلى ٢٥. وصنع ٦ منهم نسخة خاصة بهم.');
+        expect(goodNewsText(news({ title, news: 'people', count: 25, since: '2026-12-31T12:00:00.000Z' }))).toBe('وصل عدد من فتحوا «متاهة القمر» إلى ٢٥ منذ ٣١ ديسمبر.');
+        expect(goodNewsText(news({ title, news: 'made', count: 25 }))).toBe('وصل عدد «البريكات» المصنوعة من قالبك «متاهة القمر» إلى ٢٥.');
+        expect(goodNewsText(news({ title, news: 'trending' }))).toBe('«متاهة القمر» ضمن «صاعد الآن» هذا الأسبوع.');
         expect(goodNewsText(news({ title: `Long\n${'x'.repeat(200)}` })).length).toBeLessThan(120);
     });
 
