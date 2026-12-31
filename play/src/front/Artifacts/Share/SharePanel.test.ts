@@ -366,6 +366,26 @@ describe("stopping the link", () => {
     });
 });
 
+describe("stopping while Discover is still saving", () => {
+    it("waits for the answer, so that the choice to list can be turned off too", async () => {
+        const { client, discovery } = await show();
+        await press("shareAccess");
+        await press("artifactOpenChat");
+        let answer: (value: unknown) => void = () => undefined;
+        client.setDiscover.mockReturnValue(
+            new Promise((resolve) => {
+                answer = resolve;
+            })
+        );
+        void discovery.save({ on: true });
+        await flush();
+        expect((byTestId("shareStopYes") as HTMLButtonElement).disabled).toBe(true);
+        answer({ discover: checking });
+        await flush();
+        expect((byTestId("shareStopYes") as HTMLButtonElement).disabled).toBe(false);
+    });
+});
+
 describe("stopping while the Libraries are not known", () => {
     it("waits for them to answer, and says one may still keep it when they could not be read", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
