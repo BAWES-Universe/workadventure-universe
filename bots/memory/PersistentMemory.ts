@@ -9,7 +9,7 @@
  */
 
 import { withoutFileNotes } from '../services/ChatFiles';
-import { ConversationMemory, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type EmotionalWound, type PendingMedia, type PersonalInfo, type FeltChange } from './ConversationMemory';
+import { ConversationMemory, KEPT_WORK_MAX, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type EmotionalWound, type PendingMedia, type PersonalInfo, type FeltChange, type PeopleMark } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
 import type { HeldClaim, HeldSave, HeldSaves } from './HeldSaves';
@@ -122,7 +122,7 @@ export class PersistentMemory extends ConversationMemory {
     // Saves being sent now: still reached by a Forget until they are gone
     private readonly beingSaved: Set<{ botId: string; userUuid: string; memory: BotPlayerMemory }> = new Set();
     /** The save each person's memory with a bot was last begun for: an earlier one is not tried again after it. */
-    private readonly newestSave = new Map<string, object>();
+    private readonly newestSave = new Map<string, { replacedBy?: { outcome: Promise<boolean> } }>();
     /** The save of each person that Orbit has not answered yet. */
     private readonly underWay = new Map<string, Promise<void>>();
     // UUID tracking - map "botId_playerId" to { userUuid, isLogged }
@@ -567,6 +567,16 @@ export class PersistentMemory extends ConversationMemory {
     }
 
     /**
+     * Says whether a Forget reaches this person (all of them, or one thing) from now until `done` is called (game #2277): for words
+     * that are written down only after a wait, so a Forget in between is not undone by them.
+     */
+    watchForgets(botId: string, userUuid: string): { happened: () => boolean; done: () => void } {
+        // Every way a Forget arrives moves this count, one read from the shared store included
+        const since = this.forgetCount;
+        return { happened: () => this.forgottenSince(botId, userUuid, since), done: () => undefined };
+    }
+
+    /**
      * Drop forgotten people from everything held in memory: what is active, what was loaded for them to join later,
      * and any save still waiting. Orbit has already deleted them and skipped them in the save it just answered, so
      * after this the bot does not remember them and nothing saves them again. Someone who is still talking to the
@@ -1005,13 +1015,19 @@ export class PersistentMemory extends ConversationMemory {
             const base = freshest.lastUpdated > (snapshot?.lastUpdated || 0) ? freshest : snapshot!;
             // A copy, so neither the cached snapshot nor another chat changes with what follows
             loadedMemory = this.cloneMemory(base);
+            // Someone a Brick is shared with keeps their own limits from chat to chat, so no line their replies read is cut here
+            const theirs = base.replyLimits ?? [...others, snapshot].find((one) => one?.replyLimits)?.replyLimits;
+            if (theirs) loadedMemory.replyLimits = theirs;
+            if (theirs || [...others, snapshot].some((one) => one?.hadReplyLimits)) loadedMemory.hadReplyLimits = true;
+            const keep = this.keeps(botId, base, ...others, ...(snapshot ? [snapshot] : []));
             // Lines from every chat of this person (and the snapshot), so none is lost when they have several
             for (const source of [snapshot, ...others]) {
                 if (!source || source === base) continue;
+                PersistentMemory.keepAllWork(loadedMemory, source);
                 loadedMemory.conversationHistory = PersistentMemory.mergeHistories(
                     loadedMemory.conversationHistory,
                     source.conversationHistory ?? [],
-                    this.historyLimit(botId)
+                    keep
                 );
             }
         }
@@ -1050,6 +1066,9 @@ export class PersistentMemory extends ConversationMemory {
                 console.log(`[PM-TRACE] before restore: liveLen=${livePM.length} liveUrls=[${livePM.map(p => p.url.substring(0, 60)).join(', ')}] snapLen=${snapPM.length} snapUrls=[${snapPM.map(p => p.url.substring(0, 60)).join(', ')}] histLen=${existingOrNew?.conversationHistory?.length ?? 0} existingUuid=${existingOrNew?.userUuid ?? 'none'}`);
             }
             if (existingOrNew) {
+                // Whichever side wins below, a request already handed over stays known
+                PersistentMemory.keepAllWork(loadedMemory, existingOrNew);
+                PersistentMemory.keepAllWork(existingOrNew, loadedMemory);
                 // Merge: keep current memory but restore loaded data (preserve any new messages)
                 // Only restore if existing memory is empty (just joined, no conversation yet)
                 const existingIsNew = existingOrNew.conversationHistory.length === 0;
@@ -1099,8 +1118,10 @@ export class PersistentMemory extends ConversationMemory {
                     existingOrNew.conversationHistory = PersistentMemory.mergeHistories(
                         existingOrNew.conversationHistory,
                         loadedMemory.conversationHistory ?? [],
-                        Math.max(this.historyLimit(botId), existingOrNew.maxHistorySize || 0)
+                        this.keeps(botId, existingOrNew, loadedMemory)
                     );
+                    existingOrNew.replyLimits ??= loadedMemory.replyLimits;
+                    if (loadedMemory.hadReplyLimits) existingOrNew.hadReplyLimits = true;
                 }
             } else {
                 // Create new memory with loaded data
@@ -1215,7 +1236,8 @@ export class PersistentMemory extends ConversationMemory {
         // Two chats of one person (two tabs) end one after the other: the newer copy stands, with the lines of both
         const [newer, older] = kept && kept.lastUpdated > memory.lastUpdated ? [kept, memory] : [memory, kept];
         const copy = { ...this.cloneMemory(newer), userUuid: owner };
-        if (older) copy.conversationHistory = PersistentMemory.mergeHistories(copy.conversationHistory, older.conversationHistory, Math.max(this.historyLimit(botId), copy.maxHistorySize || 0));
+        if (older) copy.conversationHistory = PersistentMemory.mergeHistories(copy.conversationHistory, older.conversationHistory, this.keeps(botId, copy, older));
+        if (older) PersistentMemory.keepAllWork(copy, older);
         copy.pendingMedia = this.waitingFiles(botId, owner, newer, older ? [older] : []);
         // A thing forgotten since one of the two was written does not come back with its lines
         this.dropRecordedForgets(botId, copy, owner);
@@ -1258,7 +1280,7 @@ export class PersistentMemory extends ConversationMemory {
      */
     private keepLateLine(botId: string, owner: string, line: ConversationMessage, held: BotPlayerMemory, learn: boolean, started: boolean): void {
         const add = (memory: BotPlayerMemory) => {
-            memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, [line], Math.max(this.historyLimit(botId), memory.maxHistorySize || 0));
+            memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, [line], this.keeps(botId, memory));
             // It counts, with the conversation it began, and says what it says about them, as it did for the turn's own copy
             if (started) this.countConversation(memory, line.timestamp);
             memory.relationship.totalMessages++;
@@ -1438,13 +1460,17 @@ export class PersistentMemory extends ConversationMemory {
         // Orbit has the files of each from here on: one that waits there no more was sent, and the next save leaves it out
         for (const [name, other] of active) this.noteShared(name, other);
         const others = [...active.map(([, other]) => other), ...(snapshot ? [snapshot] : [])];
-        const max = Math.max(this.historyLimit(botId), memory.maxHistorySize || 0);
+        const max = this.keeps(botId, memory, ...others);
         let lines = memory.conversationHistory;
         for (const other of others) if (other !== memory) lines = PersistentMemory.mergeHistories(lines, other.conversationHistory, max);
         const files = this.waitingFiles(botId, userUuid, memory, others);
         // The whole of each file: how often and how lately it was tried may differ between the chats
-        if (lines === memory.conversationHistory && JSON.stringify(files) === JSON.stringify(memory.pendingMedia ?? [])) return memory;
-        return { ...this.cloneMemory(memory), conversationHistory: lines.map((line) => ({ ...line })), pendingMedia: files };
+        const handled = memory.relationship?.keptWork ?? [];
+        const moreWork = others.some((other) => other.relationship?.keptWork?.some((id) => !handled.includes(id)));
+        if (!moreWork && lines === memory.conversationHistory && JSON.stringify(files) === JSON.stringify(memory.pendingMedia ?? [])) return memory;
+        const copy = { ...this.cloneMemory(memory), conversationHistory: lines.map((line) => ({ ...line })), pendingMedia: files };
+        for (const other of others) PersistentMemory.keepAllWork(copy, other);
+        return copy;
     }
 
     /** False only when Orbit was asked and did not take it. */
@@ -1456,10 +1482,20 @@ export class PersistentMemory extends ConversationMemory {
             return true;
         }
         let taken = true;
-        const saving = { botId, userUuid, memory };
+        // Set when a newer save of theirs takes this one's place before it was sent: how that one ends is how this one did
+        let replaced = false;
+        let settle: (ok: boolean) => void = () => undefined;
+        const saving: { botId: string; userUuid: string; memory: BotPlayerMemory; outcome: Promise<boolean>; replacedBy?: { outcome: Promise<boolean> } } = {
+            botId,
+            userUuid,
+            memory,
+            outcome: new Promise<boolean>((resolve) => (settle = resolve)),
+        };
         this.beingSaved.add(saving);
         // An earlier save that Orbit was slow to answer holds less than one begun since, and must not land on top of it
         const key = savedKey(botId, userUuid);
+        const previous = this.newestSave.get(key);
+        if (previous) previous.replacedBy = saving;
         this.newestSave.set(key, saving);
         this.noteFiles(key, memory);
         const newest = () => this.newestSave.get(key) === saving;
@@ -1486,6 +1522,7 @@ export class PersistentMemory extends ConversationMemory {
                 const claims = this.claims.get(key) ?? [];
                 if (!(await this.memoryStorage.saveMemory(botId, memory, saveType, () => stands() && newest(), refused))) {
                     // Not sent because it was forgotten meanwhile, or because a newer save goes in its place, is not a refusal
+                    replaced = stands() && !newest();
                     taken = !stands() || !newest();
                     return;
                 }
@@ -1497,12 +1534,18 @@ export class PersistentMemory extends ConversationMemory {
                     console.log(`[PersistentMemory] Saved memory (${saveType}) for bot ${botId}, player ${memory.playerId}`);
                 }
             });
+        } catch (error) {
+            settle(false);
+            throw error;
         } finally {
             this.beingSaved.delete(saving);
             if (newest()) this.newestSave.delete(key);
             answered();
             if (this.underWay.get(key) === mine) this.underWay.delete(key);
         }
+        // Asked only after this save let the line go: the newer one waits for it
+        if (replaced && saving.replacedBy) taken = await saving.replacedBy.outcome;
+        settle(taken);
         return taken;
     }
 
@@ -1519,7 +1562,8 @@ export class PersistentMemory extends ConversationMemory {
         learn = true,
         arrived?: { heard: Heard | undefined },
         /** The line was made from a file review's notes: kept marked, so a later reply that reads it from the history is held to the same check. */
-        fromReview = false
+        fromReview: boolean | PeopleMark = false,
+        asks?: { ask: string; room?: string }
     ): void {
         // The number has been let go since this turn began: nothing is written under it. The person's own words stay
         // theirs; the rest of an unfinished answer is not kept
@@ -1554,7 +1598,7 @@ export class PersistentMemory extends ConversationMemory {
         const oldImportantEventsCount = memory.relationship.importantEvents.length;
 
         // Call parent implementation (updates emotions, extracts personal info)
-        super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview);
+        super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview, asks);
 
         // Get updated state
         const updatedMemory = this.getOrCreateMemory(botId, playerId);
@@ -1740,6 +1784,17 @@ export class PersistentMemory extends ConversationMemory {
         return (memory as any).conversationPurpose || 'unknown';
     }
 
+    /** Saves this person's memory now instead of after the usual wait. False when Orbit did not take it. */
+    async saveNow(botId: string, playerId: number): Promise<boolean> {
+        // While Orbit has not been read for this Brick a save only waits, so it is not saved yet
+        if (this.unread.has(botId)) await this.readAgain(botId);
+        if (this.unread.has(botId)) return false;
+        const memory = this.getMemory(botId, playerId);
+        if (!memory) return true;
+        this.pendingSaves.set(`${botId}_${playerId}`, memory);
+        return this.flushDebouncedSave(botId, playerId);
+    }
+
     /**
      * A check for a save about to be sent: false once a Forget of this person, or of everyone, has been applied since this
      * was called, so what the save holds is not written back.
@@ -1800,12 +1855,12 @@ export class PersistentMemory extends ConversationMemory {
     /**
      * Flush a debounced save
      */
-    private async flushDebouncedSave(botId: string, playerId: number): Promise<void> {
+    private async flushDebouncedSave(botId: string, playerId: number): Promise<boolean> {
         const key = `${botId}_${playerId}`;
         const memory = this.pendingSaves.get(key);
         
         if (!memory) {
-            return;
+            return true;
         }
 
         // Clear timer and pending save
@@ -1827,19 +1882,22 @@ export class PersistentMemory extends ConversationMemory {
                 console.warn(`[PersistentMemory] UUID not found for player ${playerId} when saving memory. Skipping save.`);
             }
             // Don't save without UUID - memory cannot be stored correctly
-            return;
+            return true;
         }
 
         // Save to storage (periodic save for conversation history)
         // What Orbit does not take waits, also while they are still here: they may leave without another word to save
         const unsent = () => this.waitToSend(botId, uuidInfo.userUuid);
         try {
-            if (!(await this.send(botId, uuidInfo.userUuid, memory, 'periodic'))) unsent();
+            const taken = await this.send(botId, uuidInfo.userUuid, memory, 'periodic');
+            if (!taken) unsent();
+            return taken;
         } catch (error) {
             unsent();
             if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.error('[PersistentMemory] Error flushing debounced save:', error);
             }
+            return false;
         }
     }
 
@@ -2046,7 +2104,7 @@ export class PersistentMemory extends ConversationMemory {
      * Send what still waits, and wait for every save on its way (for shutdown)
      */
     async flushAllPendingSaves(): Promise<void> {
-        const promises: Promise<void>[] = [...new Set([...this.waitingForRead.values()].map((waiting) => waiting.botId))].map(async (botId) => {
+        const promises: Promise<unknown>[] = [...new Set([...this.waitingForRead.values()].map((waiting) => waiting.botId))].map(async (botId) => {
             if (this.unread.has(botId)) await this.readAgain(botId);
             else this.startWaiting(botId);
         });
@@ -2143,7 +2201,7 @@ export class PersistentMemory extends ConversationMemory {
                     const sentBefore =
                         !!left &&
                         memory.lastUpdated >= left.lastUpdated &&
-                        PersistentMemory.hasEveryLine(memory.conversationHistory, left.conversationHistory, this.historyLimit(botId)) &&
+                        PersistentMemory.hasEveryLine(memory.conversationHistory, left.conversationHistory, this.keeps(botId, left)) &&
                         this.activeOf(botId, memory.userUuid).length === 0;
                     const startedBlank = late && !this.heldFromRead.delete(loadedMemoryKey) && !sentBefore;
                     // Left by the last server, while another one saved them too: each holds what the other does not
@@ -2305,7 +2363,7 @@ export class PersistentMemory extends ConversationMemory {
         let changed = saved.lastUpdated || 0;
         const known = new Set(this.filesHeld.get(key));
         for (const memory of [...held].sort((a, b) => a.lastUpdated - b.lastUpdated)) {
-            this.putUnder(memory, saved, Math.max(this.historyLimit(botId), memory.maxHistorySize || 0), begun, known);
+            this.putUnder(memory, saved, this.keeps(botId, memory, saved), begun, known);
             this.noteFiles(key, memory);
             if (memory.lastUpdated !== was) changed = Math.max(memory.lastUpdated, changed + 1);
             was = memory.lastUpdated;
@@ -2385,9 +2443,13 @@ export class PersistentMemory extends ConversationMemory {
         const shared = more.totalMessages - news;
         const totalHeard = counted.totalMessages;
         memory.personalInfo = joinPersonalInfo(newer, older);
+        // Whichever copy stands, a request already written down stays known (game #2277)
+        PersistentMemory.keepAllWork(memory, saved);
+        const { keptWork } = memory.relationship;
         const events = [...saved.relationship.importantEvents, ...memory.relationship.importantEvents];
         memory.relationship = {
             ...saved.relationship,
+            ...(keptWork ? { keptWork } : {}),
             totalConversations: blank && shared === 0 ? counted.totalConversations + more.totalConversations : Math.max(counted.totalConversations, more.totalConversations),
             totalMessages: Math.max(totalHeard + news, more.totalMessages),
             firstMet: Math.min(memory.relationship.firstMet, saved.relationship.firstMet),
@@ -2468,7 +2530,7 @@ export class PersistentMemory extends ConversationMemory {
             const freshest = copies.reduce((a, b) => (b.lastUpdated > a.lastUpdated ? b : a));
             const memory = { ...this.cloneMemory(freshest), userUuid: waiting.userUuid };
             for (const other of copies) {
-                if (other !== freshest) memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, other.conversationHistory, this.historyLimit(botId));
+                if (other !== freshest) memory.conversationHistory = PersistentMemory.mergeHistories(memory.conversationHistory, other.conversationHistory, this.keeps(botId, ...copies));
             }
             // Held until Orbit takes it
             const held = () => {
@@ -2516,6 +2578,14 @@ export class PersistentMemory extends ConversationMemory {
             if (samePerson(owner, userUuid)) others.push(memory);
         }
         return others;
+    }
+
+    /** Adds to `into` the requests `from` remembers as handed over, so a merge never adds an outcome twice. */
+    private static keepAllWork(into: BotPlayerMemory, from: BotPlayerMemory): void {
+        const theirs = from.relationship?.keptWork;
+        if (!theirs?.length) return;
+        const mine = into.relationship.keptWork ?? [];
+        into.relationship = { ...into.relationship, keptWork: [...new Set([...theirs, ...mine])].slice(-KEPT_WORK_MAX) };
     }
 
     /** `longer` is `shorter` plus vision notes (an image sent with no words starts out empty). */
@@ -2624,18 +2694,28 @@ export class PersistentMemory extends ConversationMemory {
                 importantEvents: memory.relationship.importantEvents.map(e => ({ ...e })),
             },
             pendingMedia: memory.pendingMedia ? memory.pendingMedia.map(item => ({ ...item })) : [],
+            ...(memory.skillHeld ? { skillHeld: memory.skillHeld.map(one => ({ ...one })) } : {}),
             // The turn being answered belongs to the chat it is in, never to a copy in another one
             pendingArtifacts: undefined,
             pendingBricks: undefined,
+            pendingSkillOffer: undefined,
             answersSaved: undefined,
             pendingNewJob: undefined,
             pendingCards: undefined,
             linksSeen: undefined,
             newJobAskedLine: undefined,
             newJobAsked: undefined,
+            meet: undefined,
+            metPeople: undefined,
             dmRoomId: undefined,
             dmEventId: undefined,
+            workRequest: undefined,
+            workTurn: undefined,
+            pendingWork: undefined,
             dmEventTs: undefined,
+            dmAsk: undefined,
+            worldAsk: undefined,
+            worldReplyAsk: undefined,
             pointedArtifacts: undefined,
             artifactCalls: undefined,
             instantCalls: undefined,

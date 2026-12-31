@@ -1,0 +1,37 @@
+name: Bot parser image proof
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/bot-parser-proof.yml"
+      - "bots/Dockerfile"
+      - "bots/tsconfig.parser.json"
+      - "bots/services/filereading/**"
+      - "bots/services/FileParser.ts"
+      - "bots/scripts/parser-*"
+      - "bots/scripts/file-reading-load.ts"
+      - "bots/tests/fixtures/parser/**"
+
+permissions:
+  contents: read
+
+jobs:
+  parser-image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Build the bot image at the PR head without publishing it
+        run: |
+          git rev-parse HEAD
+          docker build --file bots/Dockerfile --tag parser-proof .
+      - name: Prove the packaged worker limit and a reply during background reading
+        run: |
+          set -euo pipefail
+          docker image inspect parser-proof --format 'image_id={{.Id}}'
+          docker run --rm --network none parser-proof sh -ec '
+            node --import tsx scripts/file-reading-load.ts prepare
+            node --import tsx scripts/parser-image-proof.ts
+          '

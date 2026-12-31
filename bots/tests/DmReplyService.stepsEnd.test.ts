@@ -401,3 +401,19 @@ describe('the steps line and a review\'s notes (CodeRabbit round 11)', () => {
         expect([...(dm2 as any).playerIds.values()].some((id: number) => memory2.holdsReviewWords(BOT, id))).toBe(true);
     });
 });
+
+describe('a full chat with no limits of theirs known', () => {
+    it('asks for them before a line of text is added', async () => {
+        const readyReplyLimits = vi.fn(async () => undefined);
+        const dm = await service(async function* () {
+            yield answer;
+        });
+        (dm as any).aiService.readyReplyLimits = readyReplyLimits;
+        await lastLine(dm);
+        expect(readyReplyLimits).not.toHaveBeenCalled();
+        const memory = (dm as any).conversationMemory;
+        for (let i = 0; i < 30; i++) memory.addMessage(BOT, -1, `line ${i}`, 'bot', 'matrix-dm');
+        await lastLine(dm);
+        expect(readyReplyLimits).toHaveBeenCalledWith(BOT, -1, 'p', 'dm', 'uuid-alice');
+    });
+});

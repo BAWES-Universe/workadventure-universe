@@ -61,7 +61,13 @@ vi.mock("../MyBricksStore", async () => {
     const store = await import("svelte/store");
     game.bricks = store.writable(undefined);
     game.byChatId = store.writable(new Map());
-    return { myBricksStore: game.bricks, myBricksByChatId: game.byChatId };
+    return {
+        myBricksStore: game.bricks,
+        myBricksByChatId: game.byChatId,
+        // Nothing is shared with this person
+        myTeamBricksStore: store.readable({ shared: [] }),
+        sharedAsCard: (brick: unknown) => brick,
+    };
 });
 vi.mock("@sentry/svelte", () => ({ captureException: vi.fn() }));
 vi.mock("../../Services/DraftMessageService", () => ({ draftMessageService: { saveDraft: game.saveDraft } }));

@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/node";
 import { cleanSentryRequest, withoutConsoleLines } from "../libs/shared-utils/src/SentryRequest";
 import App from "./src/App";
+import { chatFileLimits } from "./src/Service/ChatFileLimits";
 import {
     SENTRY_DSN,
     RELEASE_VERSION,
@@ -31,6 +32,7 @@ if (SENTRY_DSN) {
     }
 }
 
+void chatFileLimits();
 App.listen(8080, () => {
     console.log(`WorkAdventure uploader starting on port 8080!`);
 })

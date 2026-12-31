@@ -6,6 +6,7 @@
  */
 
 import type { BotPlayerMemory } from './ConversationMemory';
+import type { HeldCall } from '../ai/BrickSkills';
 import axios from 'axios';
 import { forgetsAbove, parseForgetNotice, parseItemForgets, type ForgetsHeard, type ItemForgetHandler, type MemoryForgetHandler, type MemoryForgetNotice } from './ForgetNotice';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
@@ -225,7 +226,8 @@ export class MemoryStorage {
                     // Status and message only: the error also carries the request, and that is what the bot remembers
                     // (facts, recent messages). Error lines go to Sentry, private bots' too (#1166).
                     console.error(`[MemoryStorage] Failed to save memories for bot ${botId} after ${this.maxRetries} retries: ${describeSaveError(error)}`);
-                    // Don't throw - memory persistence shouldn't break bot functionality
+                    // Don't throw - memory persistence shouldn't break bot functionality. A caller that owes a receipt is told
+                    return false;
                 } else {
                     // Wait before retry (exponential backoff)
                     await new Promise(resolve => setTimeout(resolve, 1000 * retries));
@@ -454,6 +456,8 @@ export class MemoryStorage {
                 conversationHistory: memory.conversationHistory,
                 lastUpdated: memory.lastUpdated,
                 createdAt: memory.createdAt,
+                // What waits for their yes outlives a restart: forgetting it would let the call run unasked
+                ...(memory.skillHeld?.some((one) => one.until > Date.now()) ? { skillHeld: memory.skillHeld.filter((one) => one.until > Date.now()) } : {}),
                 revision,
             },
             
@@ -504,6 +508,14 @@ export class MemoryStorage {
             },
             lastUpdated: memoryData.lastUpdated || Date.now(),
             createdAt: memoryData.createdAt || Date.now(),
+            ...(Array.isArray(memoryData.skillHeld)
+                ? {
+                      // Read back after a restart, none can be answered: the copy may be from before its yes was used
+                      skillHeld: (memoryData.skillHeld as HeldCall[])
+                          .filter((one) => typeof one?.name === 'string' && typeof one.args === 'string' && one.until > Date.now())
+                          .map((one) => ({ ...one, asking: undefined, closed: true })),
+                  }
+                : {}),
         };
     }
 

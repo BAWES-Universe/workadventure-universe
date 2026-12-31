@@ -181,6 +181,10 @@ export interface ReplyLimitReached {
     resetsAt: string;
     /** Which button the card shows: Sign in (guest), Ask the maker (member) or Use my AI key (maker). */
     who: 'guest' | 'member' | 'maker';
+    /** Someone in a Brick a team shares, out of their own allowance (no key of the holder's is lent for them): the card offers "Ask for more". */
+    team?: boolean;
+    /** They have a Brick that answers them on an AI key of their own: the card says those still answer. */
+    ownKey?: boolean;
 }
 
 export interface AIStreamChunk {
@@ -190,6 +194,10 @@ export interface AIStreamChunk {
     toolSignInDelivery?: import('../mcp/ToolSignInCard').ToolSignInDelivery;
     /** The turn read a file review's notes (start/finish/read): the reply is only sent where the person is still alone with the Brick. */
     usedReviewNotes?: boolean;
+    /** The reply holds what a people lookup told this person (who they asked, who asked them): for them alone. */
+    usedPeople?: boolean;
+    /** Orbit's record of a long review after a step of it, for the cards the person sees (see `ReviewCards`). */
+    reviewNews?: import('./ReviewCards').ReviewNews;
     /** A direct message's GitHub card for the Brick's owner (GitHub said no, permission card 7 Dec 2026): sent after the reply. */
     githubAccess?: import('../mcp/GitHubAccessCard').GitHubAccessCard;
     /**

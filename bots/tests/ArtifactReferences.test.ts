@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_POINTED_ARTIFACTS, artifactIdOfCard, artifactIdsIn, pointedArtifactIds, universeArtifactIdOf } from '../ai/ArtifactReferences';
+import { MAX_POINTED_ARTIFACTS, artifactIdOfCard, artifactIdsIn, pointedArtifactIds, repliedCardOf, repliedCardOfQuote, universeArtifactIdOf, withRepliedCard } from '../ai/ArtifactReferences';
 
 const A = '0b7c1d2e-1111-4222-8333-944455556666';
 const B = '1c8d2e3f-2222-4333-9444-a55566667777';
@@ -119,5 +119,31 @@ describe('a Universe share address read with the artifact reader (10 Dec)', () =
         }
         // Either of Orbit's addresses may carry the path: the one share links are built with is matched with its own.
         expect(universeArtifactIdOf(`https://orbit.example/orbit/a/${A}`, ['http://admin:3000', 'https://orbit.example/orbit'])).toBe(A);
+    });
+});
+
+describe('the card a person replied to ("Ask to change it")', () => {
+    it('reads a quoted card line of nearby chat, with and without its kind', () => {
+        expect(repliedCardOfQuote(`::artifact:${A}:2:app::Quests board`)).toEqual({ id: A, version: 2, title: 'Quests board' });
+        expect(repliedCardOfQuote(`::artifact:${A}:1::Board`)).toEqual({ id: A, version: 1, title: 'Board' });
+    });
+
+    it('is nothing for a quote that is not a whole card', () => {
+        expect(repliedCardOfQuote(`look ::artifact:${A}:2:app::Board`)).toBeUndefined();
+        expect(repliedCardOfQuote(`::artifact:${A}:0:app::Board`)).toBeUndefined();
+        expect(repliedCardOfQuote('make it bigger')).toBeUndefined();
+        expect(repliedCardOfQuote(undefined)).toBeUndefined();
+    });
+
+    it('reads the card field of a direct message, on one line and without quotes in the title', () => {
+        expect(repliedCardOf({ id: A, version: 3, title: 'My "best"\nboard', kind: 'app' })).toEqual({ id: A, version: 3, title: 'My best board' });
+        expect(repliedCardOf({ id: A, title: 'No version' })).toBeUndefined();
+        expect(repliedCardOf({ id: 'art-1', version: 1, title: 'Board' })).toBeUndefined();
+    });
+
+    it('names the card under their words, and the id stays pointed at when the line is read back', () => {
+        const line = withRepliedCard('make the tiles bigger', { id: A, version: 2, title: 'Quests board' });
+        expect(line).toBe(`make the tiles bigger\n(Replying to the card of the artifact "Quests board", version 2, artifact id ${A}.)`);
+        expect(artifactIdsIn(line)).toEqual([A]);
     });
 });

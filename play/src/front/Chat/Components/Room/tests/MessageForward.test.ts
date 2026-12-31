@@ -298,6 +298,7 @@ describe("Forward on a message's menus", () => {
             reply: false,
             copyText: undefined,
             files: [],
+            code: undefined,
             edit: false,
             delete: false,
             pin: undefined,

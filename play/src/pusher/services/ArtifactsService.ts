@@ -86,7 +86,8 @@ const Rights = z.object({
     inChat: z.boolean().optional(),
 });
 
-const Opened = z.object({ artifact: ArtifactView, version: VersionView, you: Rights });
+// `seen`: proof for someone who opened it by its link, so a page taken back since can say so
+const Opened = z.object({ artifact: ArtifactView, version: VersionView, you: Rights, seen: z.string().optional() });
 /** Orbit's format: opening UUID, two positive JS integers and two base64url SHA-256 MACs. Orbit verifies both. */
 export const RenderToken = z
     .string()
@@ -257,21 +258,108 @@ export class ArtifactsService {
         return !!this.baseUrl && !!this.token;
     }
 
+    /**
+     * One question to Orbit's team Library (common/Library.ts). Orbit answers a refusal with a code ("maker_only",
+     * "shelf_full"); the game keeps it, so the screen can say which, and nothing else of the answer.
+     */
+    async libraryRequest(
+        path: string,
+        body: object,
+        person: ArtifactPerson,
+        answer: z.ZodTypeAny,
+        /** The browser's time zone, the day a team publish counts on. */
+        timeZone?: string
+    ): Promise<unknown> {
+        if (!this.baseUrl || !this.token) throw new ArtifactsError("unavailable", 503);
+        try {
+            const response = await this.http.post(
+                `${this.baseUrl}/api/library/${path}`,
+                { ...body, person },
+                // Adding a copy moves files in storage, so it may take longer than a read
+                {
+                    headers: { Authorization: this.token, ...(timeZone ? { "X-Time-Zone": timeZone } : {}) },
+                    maxRedirects: 0,
+                    timeout: 30_000,
+                }
+            );
+            return answer.parse(response.data);
+        } catch (error) {
+            const response = isAxiosError(error) ? error.response : undefined;
+            const refusal = OrbitErrorBody.safeParse(response?.data);
+            const code = refusal.success && /^[a-z_]{1,64}$/.test(refusal.data.error) ? refusal.data.error : undefined;
+            // "busy" (503) is told as itself: trying again in a moment works
+            if (response && code && ((response.status >= 400 && response.status < 500) || code === "busy")) {
+                throw new ArtifactsError(code, response.status);
+            }
+            if (response && response.status >= 400 && response.status < 500) {
+                throw new ArtifactsError("refused", response.status);
+            }
+            throw new ArtifactsError("unavailable", 502);
+        }
+    }
+
+    /** The controller supplies a fixed route and schema. A failed request must never log its search or report text. */
+    async discoverRequest(
+        path: string,
+        body: object,
+        viewer: ArtifactViewer,
+        answer: z.ZodTypeAny,
+        privacy?: { dnt: boolean; gpc: boolean },
+        // The reasons for a refusal that the game may be told. Every other refusal stays indistinguishable.
+        reasons: readonly string[] = []
+    ): Promise<unknown> {
+        if (!this.baseUrl || !this.token) throw new ArtifactsError("unavailable", 503);
+        try {
+            const response = await this.http.post(
+                `${this.baseUrl}${path}`,
+                { ...body, viewer },
+                // Same timeout as DailyPublishingController. Do not follow a redirect with our credential.
+                {
+                    headers: {
+                        Authorization: this.token,
+                        ...(privacy?.dnt ? { DNT: "1" } : {}),
+                        ...(privacy?.gpc ? { "Sec-GPC": "1" } : {}),
+                    },
+                    maxRedirects: 0,
+                    timeout: 10_000,
+                }
+            );
+            return answer.parse(response.data);
+        } catch (error) {
+            const status = isAxiosError(error) ? error.response?.status : undefined;
+            if (isAxiosError(error) && status && status >= 400 && status < 500) {
+                const body = OrbitErrorBody.safeParse(error.response?.data);
+                const reason = body.success && reasons.includes(body.data.error) ? body.data.error : "refused";
+                throw new ArtifactsError(reason, status);
+            }
+            throw new ArtifactsError("unavailable", 502);
+        }
+    }
+
     /** What the box opens on (the latest version unless one is asked for) and what this person may do with it. */
     async open(
         id: string,
         viewer: ArtifactViewer,
         version?: number,
         intent: "window" | "lookup" = "lookup",
-        measure = false
+        measure = false,
+        seen?: string
     ): Promise<OpenedArtifact> {
-        const answer = await this.call(
-            `/api/artifacts/${encodeURIComponent(id)}/open`,
-            { viewer, version },
-            OpenedAnswer,
-            "post",
-            { "X-Artifact-Intent": intent, ...measuredHeaders(measure) }
-        );
+        const ask = (proof: string | undefined) =>
+            this.call(
+                `/api/artifacts/${encodeURIComponent(id)}/open`,
+                { viewer, version, seen: proof },
+                OpenedAnswer,
+                "post",
+                { "X-Artifact-Intent": intent, ...measuredHeaders(measure) }
+            );
+        const answer = await ask(seen).catch((e: unknown) => {
+            // An Orbit from before proofs refuses the whole request for the field it does not know: ask without it
+            if (seen && e instanceof ArtifactsError && e.status === 400 && e.code === "invalid_request") {
+                return ask(undefined);
+            }
+            throw e;
+        });
         const { renderToken, ...opened } = answer;
         const { urlExpiresAt, media, ...shown } = answer.version;
         // An address that never stops (every artifact but a "Just you" one) has no life to tell

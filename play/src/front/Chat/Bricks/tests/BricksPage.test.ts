@@ -82,6 +82,8 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         setBrickEnabled: game.setBrickEnabled,
         deleteMyBrick: game.deleteMyBrick,
         undoMyBrick: game.undoMyBrick,
+        // The Skills row reads the Brick's skills (approved item 21); its screens are tested in Skills/tests
+        brickSkills: () => Promise.resolve({ skills: [], universe: [] }),
         tellBrickChanged: game.tellBrickChanged,
         getBot: game.getBot,
         changeMyBrick: game.changeMyBrick,
@@ -103,6 +105,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         getBrickItems: () => Promise.resolve({ items: [] }),
         getAllBrickItems: game.getAllBrickItems,
         onIdentityChange: () => () => undefined,
+        onInitialize: () => () => undefined,
         tapBrickItem: game.tapBrickItem,
         getMyMemory: () => Promise.resolve({ items: [] }),
         getBrickFiles: () => Promise.resolve({}),
@@ -494,6 +497,22 @@ describe("the Bricks page (#1995)", () => {
         expect(byId("brickPage")).not.toBeNull();
     });
 
+    it("leaves a Brick’s open skill draft behind when another Brick’s page is requested", async () => {
+        await open();
+        rows()[1].click();
+        await settle();
+        byId("bot-page-group-skills")?.querySelector("button")?.click();
+        await settle();
+        byId("skillAdd")?.click();
+        await settle();
+        expect(byId("skillLink")).not.toBeNull();
+        openBrickPage(BRICK);
+        await settle();
+        expect(game.getBot).toHaveBeenLastCalledWith(BRICK);
+        expect(byId("brickSkillsPage")).toBeNull();
+        expect(byId("brickPage")).not.toBeNull();
+    });
+
     it("turns a Brick off with its switch, without opening its page, and keeps the row where it is", async () => {
         game.setBrickEnabled.mockResolvedValue({ brick: made({ enabled: false }) });
         await open();
@@ -691,6 +710,8 @@ describe("the Bricks page (#1995)", () => {
                 (group) => group.dataset.testid
             );
             expect(groups).toEqual([
+                // Share sits under the name, with what else is about the Brick itself
+                "bot-page-group-people",
                 "bot-page-group-mind",
                 "bot-page-group-vision",
                 "bot-page-group-say",
@@ -699,6 +720,7 @@ describe("the Bricks page (#1995)", () => {
                 "bot-page-group-apps",
                 "bot-page-group-goals",
                 "bot-page-group-memory",
+                "bot-page-group-skills",
                 "bot-page-group-files",
                 "bot-page-group-access",
                 "bot-page-group-companion",
@@ -709,7 +731,7 @@ describe("the Bricks page (#1995)", () => {
             expect(byId("bot-page-group-mind")?.textContent).toContain("Universe AI");
             expect(byId("bot-page-group-voice")?.textContent).toContain("Off · Give Recipe Brick a voice");
             expect(byId("bot-page-group-behavior")?.textContent).toContain("Stays put · waits for people");
-            expect(byId("bot-page-group-access")?.textContent).toContain("Only you");
+            expect(byId("bot-page-group-access")?.textContent).toContain("You and your people");
             expect(byId("bot-page-group-companion")?.textContent).toContain("None yet");
             expect(byId("bot-page-group-advanced")?.textContent).toContain("Brick chat telemetry off");
             expect(target.querySelector(".bp-meta")?.textContent).toMatch(/^Made by Omar · .+ · Changed .+$/);
@@ -1035,14 +1057,14 @@ describe("the Bricks page (#1995)", () => {
                 expect(text()).not.toContain("this universe");
             });
 
-            it("says 'Only you' for Permissions, because it is on no map, and asks Orbit for no roles or rules", async () => {
+            it("says who it is for under Permissions, because it is on no map, and asks Orbit for no roles or rules", async () => {
                 await open();
                 await openPage();
                 expect(game.getBotPermissions).not.toHaveBeenCalled();
                 await openGroup("access");
-                expect(byId("brick-access")?.textContent).toContain("Only you for now");
-                expect(byId("brick-access")?.textContent).toContain("talks with you and nobody else");
-                expect(byId("brick-access")?.textContent).toContain("the place’s rules decide who can talk with");
+                expect(byId("brick-access")?.textContent).toContain("You and the people you add");
+                expect(byId("brick-access")?.textContent).toContain("talks with you and the people you share it with");
+                expect(byId("brick-access")?.textContent).toContain("the place’s rules decide who else can talk with");
                 // A visiting Brick has no rules of its own (Orbit #927): nothing promises a role editor here
                 expect(byId("brick-access")?.textContent).not.toContain("roles");
                 // No Private switch, no rows to add, no refused line: those are for people it can reach

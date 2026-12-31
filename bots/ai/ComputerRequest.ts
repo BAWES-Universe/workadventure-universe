@@ -184,7 +184,8 @@ const deliveredOffers = new WeakMap<ConversationMessage, { room: string; task: s
 
 /** `at`: when the offer reached the person's chat (the delivery callback's own clock); only a yes sent after it can accept it. */
 export function rememberComputerOffer(line: ConversationMessage | undefined, room: string | undefined, at = Date.now()): void {
-    if (!room || line?.sender !== 'bot' || line.fromReview) return;
+    // Only a file review's words make no offer: a reply that merely read a people lookup offers like any other
+    if (!room || line?.sender !== 'bot' || line.fromReview === true) return;
     const text = line.message.trim();
     if (/["“”«»`>]|[?؟][\s\S]+[?؟]/.test(text)) return;
     const offer = text.split(/(?:[.!]\s+|\n+)/).at(-1)?.trim() ?? '';
@@ -198,7 +199,7 @@ export function rememberComputerOffer(line: ConversationMessage | undefined, roo
 /** The card that asks “Start a new job?” was delivered with this line: a typed yes after it (sent after it, as always) starts that job, like the tap. The job is the card's own title. */
 export function rememberAskedNewJob(line: ConversationMessage | undefined, room: string | undefined, task: string, at = Date.now()): void {
     // The card's title is the model's own name for a FRESH job (“Retry policy review”): only the person's words can ask to try something again, never a title, so it is no reason to leave the offer out
-    if (!room || line?.sender !== 'bot' || line.fromReview || !task.trim()) return;
+    if (!room || line?.sender !== 'bot' || line.fromReview === true || !task.trim()) return;
     deliveredOffers.set(line, { room, task: task.trim(), at });
 }
 

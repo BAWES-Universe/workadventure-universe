@@ -318,7 +318,7 @@ describe('in a reply other people read (game #1993)', () => {
 describe('the tools', () => {
     it('find artifacts too when they are on here, and list_artifacts folds into find_files', () => {
         const names = (tools: Array<{ function: { name: string; description: string } }>) => tools.map((tool) => tool.function.name);
-        expect(names(fileToolDefinitions({ artifacts: true }))).toEqual(['find_files', 'open_file', 'send_again']);
+        expect(names(fileToolDefinitions({ artifacts: true }))).toEqual(['find_files', 'open_file', 'send_again', 'check_spreadsheet']);
         expect(JSON.stringify(fileToolDefinitions({ artifacts: true })[0])).toContain('"artifact"');
         expect(JSON.stringify(fileToolDefinitions({ artifacts: false })[0])).not.toContain('artifact');
         expect(names(artifactToolDefinitions())).toContain('list_artifacts');

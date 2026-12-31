@@ -250,6 +250,18 @@ export class MatrixAppServiceClient {
         }
     }
 
+    /** `getEvent` for a caller that must tell "no such event" (null) from "could not ask just now" (throws). */
+    async findEvent(userId: string, roomId: string, eventId: string): Promise<MatrixEvent | null> {
+        try {
+            const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/event/${encodeURIComponent(eventId)}`, { params: { user_id: userId } });
+            return (response.data as MatrixEvent) ?? null;
+        } catch (error) {
+            const status = (error as { response?: { status?: number } })?.response?.status;
+            if (status === 400 || status === 403 || status === 404) return null;
+            throw error;
+        }
+    }
+
     /**
      * The latest messages in a room, oldest first, read as a bot that is in it. `filter`: a Matrix room event filter (e.g. only some types or senders), so `limit` counts only those.
      * A homeserver may answer a filtered page with an empty `chunk` and an `end` token while more events remain (Matrix client-server API, /messages), so the pages are followed until `limit`
@@ -275,6 +287,35 @@ export class MatrixAppServiceClient {
         return found.slice(0, limit).reverse();
     }
 
+    /** A room this user makes and runs: the team chat of a shared Brick (TeamRooms). Answers its id. */
+    async createRoom(userId: string, body: Record<string, unknown>): Promise<string> {
+        const response = await this.http.post('/_matrix/client/v3/createRoom', body, { params: { user_id: userId } });
+        const roomId = response.data?.room_id;
+        if (typeof roomId !== 'string' || !roomId) throw new Error('Matrix made a room without saying which');
+        return roomId;
+    }
+
+    async invite(userId: string, roomId: string, invitee: string): Promise<void> {
+        await this.http.post(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/invite`, { user_id: invitee }, { params: { user_id: userId } });
+    }
+
+    /** Takes someone out of a room, or withdraws their invitation. */
+    async kick(userId: string, roomId: string, target: string, reason: string): Promise<void> {
+        await this.http.post(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/kick`, { user_id: target, reason }, { params: { user_id: userId } });
+    }
+
+    /** Everyone the room has a word about, with how they stand and who set it. Null when this user is not in the room (or it is gone). */
+    async getMemberships(userId: string, roomId: string): Promise<{ userId: string; membership: string; sender: string }[] | null> {
+        const response = await this.http.get(`/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/members`, { params: { user_id: userId }, validateStatus: () => true });
+        if (response.status === 403 || response.status === 404) return null;
+        if (response.status !== 200 || !Array.isArray(response.data?.chunk)) throw new Error(`Matrix members of ${roomId}: ${response.status} ${response.data?.errcode ?? ''}`);
+        return (response.data.chunk as { state_key?: unknown; sender?: unknown; content?: { membership?: unknown } }[]).flatMap((event) =>
+            typeof event.state_key === 'string' && typeof event.content?.membership === 'string'
+                ? [{ userId: event.state_key, membership: event.content.membership, sender: typeof event.sender === 'string' ? event.sender : '' }]
+                : []
+        );
+    }
+
     /** Upload bytes to the homeserver's media repository and return the mxc:// URI. */
     async uploadMedia(userId: string, data: Buffer, contentType: string, filename?: string, signal?: AbortSignal): Promise<string> {
         const response = await this.http.post('/_matrix/media/v3/upload', data, {
@@ -284,16 +325,19 @@ export class MatrixAppServiceClient {
             timeout: 60000,
             ...(signal ? { signal } : {}),
         });
-        return response.data?.content_uri;
+        // The server must give the file's address back: without it the upload is no file anyone can open (game #2247)
+        const uri = response.data?.content_uri;
+        if (typeof uri !== 'string' || !/^mxc:\/\/[^/\s]+\/[^/?#\s]+$/.test(uri)) throw new Error('The chat server gave no usable address for the uploaded file');
+        return uri;
     }
 
     /** Download a file someone sent in a room (authenticated media). */
-    async downloadMedia(userId: string, mxcUri: string): Promise<{ data: Buffer; contentType: string }> {
+    async downloadMedia(userId: string, mxcUri: string, maxBytes = 50 * 1024 * 1024): Promise<{ data: Buffer; contentType: string }> {
         const match = /^mxc:\/\/([^/]+)\/([^/?#]+)$/.exec(mxcUri);
         if (!match) throw new Error(`Not an mxc URI: ${mxcUri}`);
         const response = await this.http.get(
             `/_matrix/client/v1/media/download/${encodeURIComponent(match[1])}/${encodeURIComponent(match[2])}`,
-            { params: { user_id: userId }, responseType: 'arraybuffer', timeout: 60000, maxContentLength: 50 * 1024 * 1024 }
+            { params: { user_id: userId }, responseType: 'arraybuffer', timeout: 60000, maxContentLength: Math.min(maxBytes, 50 * 1024 * 1024) }
         );
         return { data: Buffer.from(response.data), contentType: String(response.headers['content-type'] || 'application/octet-stream') };
     }

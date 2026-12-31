@@ -104,7 +104,7 @@ for (const [name, make] of Object.entries(behaviors)) {
         }
 
         it('says it again on the next trip', async () => {
-            const { behavior, bot, said, finish, lead } = setUp(make);
+            const { behavior, said, finish, lead } = setUp(make);
             await lead('area', 'Game Zone');
             behavior.update(16);
             await finish();

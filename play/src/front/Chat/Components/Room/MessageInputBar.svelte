@@ -76,6 +76,7 @@
     import LazyEmote, { warmEmojiPicker } from "../../../Components/EmoteMenu/LazyEmote.svelte";
     import type { PickedEmoji } from "../../../Components/EmojiPicker/emojiData";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
+    import { composerSeedStore } from "../../Stores/ComposerSeedStore";
     import { draftMessageService } from "../../Services/DraftMessageService";
     import { composerStarterStore } from "../../Stores/ComposerStarterStore";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
@@ -90,6 +91,7 @@
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
     import TakeMeRow from "../../Bricks/TakeMeRow.svelte";
     import { myBricksByChatId } from "../../Bricks/MyBricksStore";
+    import { MB, freshenFileLimits, sendLimit } from "../../../FileViewer/FileLimits";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
     import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
@@ -101,6 +103,7 @@
     import { captureSendDestination, isSendDestinationOpen, spaceGenerationOf } from "./SendDestination";
     import { mainUploadFailure, UploadFailure } from "./UploadFailure";
     import { uploadToUploader } from "./UploadToUploader";
+    import { fewAtATime } from "./fewAtATime";
     import { TypingSignal } from "./TypingSignal";
     import TypingUsers from "./TypingUsers.svelte";
     import VoiceNoteComposer from "./VoiceNote/VoiceNoteComposer.svelte";
@@ -108,7 +111,6 @@
     import { IconGif, IconMoodSmile, IconPaperclip, IconSend, IconX } from "@wa-icons";
 
     // Frontend pre-check constants (server enforces the real limits)
-    const UPLOAD_MAX_FILESIZE = 10485760; // 10 MB — matches UPLOAD_MAX_FILESIZE env var
     const MAX_FILE_COUNT = 10;
     const UNSAFE_EXTENSIONS = [
         ".exe",
@@ -244,13 +246,19 @@
             : $LL.chat.fileAttachment.filesNotSent({ count });
         switch (main.reason) {
             case "tooBig":
+                // Something in front of the uploader refused it without saying its limit: no number is better than ours.
+                if (main.maxFileSize === undefined) return `${head} ${$LL.chat.fileAttachment.reasonOther()}`;
                 return `${head} ${$LL.chat.fileAttachment.reasonTooBig({
-                    size: Math.round((main.maxFileSize ?? UPLOAD_MAX_FILESIZE) / 1048576),
+                    size: Math.round(main.maxFileSize / 1048576),
                 })}`;
             case "disabled":
                 return `${head} ${$LL.chat.fileAttachment.reasonDisabled()}`;
             case "refused":
                 return `${head} ${$LL.chat.fileAttachment.reasonRefused()}`;
+            case "busy":
+                return `${head} ${$LL.chat.fileAttachment.reasonBusy()}`;
+            case "stalled":
+                return `${head} ${$LL.chat.fileAttachment.reasonStalled()}`;
             default:
                 return `${head} ${$LL.chat.fileAttachment.reasonOther()}`;
         }
@@ -259,7 +267,7 @@
     function reportUploadFailure(failures: UploadFailure[], count: number) {
         const main = mainUploadFailure(failures) ?? new UploadFailure("other");
         analyticsClient.chatUploadFailed(main.reason, main.status, count);
-        if (main.reason === "other") {
+        if (main.reason === "other" || main.reason === "busy" || main.reason === "stalled") {
             Sentry.captureMessage(`Chat upload failed: ${main.message}`, "warning");
         }
     }
@@ -320,6 +328,14 @@
         tick()
             .then(focusMessageInputAtEnd)
             .catch((error) => console.warn(error));
+    }
+
+    // Words another screen asked this chat's box to start with ("Teach it in chat"): put there once, never over what is typed
+    $: takeSeed($composerSeedStore, draftLoaded);
+    function takeSeed(seed: { roomId: string; text: string } | undefined, loaded: boolean) {
+        if (!loaded || seed?.roomId !== room.id) return;
+        composerSeedStore.set(undefined);
+        if (isEmptyMessage(message)) message = seed.text;
     }
 
     function restoreContinuedDraft(sessions: ProximitySession<ChatMessage>[], loaded: boolean) {
@@ -472,8 +488,8 @@
                     clearUploadError();
                     isUploading = true;
                     // Upload all files, tracking success/failure per file
-                    const uploadResults = await Promise.allSettled(
-                        pendingFiles.map(({ file }) => uploadToUploader(file, userToken))
+                    const uploadResults = await fewAtATime(pendingFiles, ({ file }) =>
+                        uploadToUploader(file, userToken)
                     );
                     if (!isSendDestinationOpen(destination)) {
                         // The conversation ended while uploading: nothing goes to the next bubble.
@@ -1192,6 +1208,13 @@
         focusMessageInputAtEnd();
     }
 
+    /** The paperclip, opened from elsewhere in the chat. Call it from the person's own tap: browsers open a picker for nothing else. */
+    export function openFilePicker(): boolean {
+        if (textOnly || !fileAttachementEnabled || !fileInputElement) return false;
+        fileInputElement.click();
+        return true;
+    }
+
     export function handleFiles(event: CustomEvent<FileList>) {
         if (textOnly) return;
         const incoming = [...event.detail];
@@ -1199,9 +1222,23 @@
         // Clear previous upload errors
         clearUploadError();
 
+        // The values held now; newer ones are read behind the selection.
+        freshenFileLimits();
+        let transport: number | undefined;
+        if (room instanceof MatrixChatRoom) {
+            transport = room.knownMediaCeiling;
+            void room.mediaUploadCeiling?.();
+        }
+        const brick =
+            keysHeldHere ||
+            (room instanceof MatrixChatRoom && room.includesBrick?.()) ||
+            (room instanceof ProximityChatRoom && get(room.participants).some((person) => person.bot));
+        const limit = sendLimit(brick, transport);
+        const maxCount = Math.min(limit.count, MAX_FILE_COUNT);
+
         // Pre-check: file count (hard rejection — no files added)
-        if (files.length + incoming.length > MAX_FILE_COUNT) {
-            showUploadError($LL.chat.fileAttachment.maxFileCount({ count: MAX_FILE_COUNT }));
+        if (files.length + incoming.length > maxCount) {
+            showUploadError($LL.chat.fileAttachment.maxFileCount({ count: maxCount }));
             return;
         }
 
@@ -1214,9 +1251,14 @@
                 reasons.push($LL.chat.fileAttachment.unsafeFileType({ name: file.name }));
                 continue;
             }
-            if (file.size > UPLOAD_MAX_FILESIZE) {
+            if (file.size > limit.bytes) {
                 reasons.push(
-                    $LL.chat.fileAttachment.fileTooLarge({ name: file.name, size: UPLOAD_MAX_FILESIZE / 1048576 })
+                    $LL.chat.fileAttachment.overSendLimit({
+                        name: file.name,
+                        actual: (file.size / MB).toLocaleString(),
+                        bytes: file.size.toLocaleString(),
+                        size: limit.bytes / MB,
+                    })
                 );
                 continue;
             }

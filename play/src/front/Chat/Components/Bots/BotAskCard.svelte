@@ -7,9 +7,11 @@
         type BotAsk,
         type BotAskApp,
         type BotAskDecision,
+        type BotAskMeet,
         type BotAskTap,
     } from "../../Bots/BotAsk";
     import LL, { locale } from "../../../../i18n/i18n-svelte";
+    import { HELLO_MAX } from "../../Bricks/Meet";
     import {
         IconAlertTriangle,
         IconCheck,
@@ -53,6 +55,14 @@
      * own Brick; the quiet link under the buttons shows while the card waits.
      */
     export let onOpenApp: ((app: BotAskApp) => void) | undefined = undefined;
+    /** Sends new words for the "Ask to meet" card: the Brick shows a new card with exactly these. No Edit without it. */
+    export let onEditMeet: ((meet: BotAskMeet) => Promise<boolean>) | undefined = undefined;
+    /** The viewer's friends, and how to open a chat with one: an "Ask to meet" card says when they said yes. */
+    export let friendUuids: ReadonlySet<string> = new Set();
+    export let onOpenFriend: (uuid: string) => void = () => undefined;
+
+    // A line break, a tab or a run of spaces: a line that holds one is drawn as it is written
+    const AS_WRITTEN = /[\n\t]| {2}/;
 
     // A new card, or the same card after the bot server changed it, starts folded and ready for a tap
     let showAll = false;
@@ -74,9 +84,46 @@
         ticked = [];
         sending = false;
         failed = false;
+        draft = undefined;
     }
 
+    // The words being edited on an "Ask to meet" card; undefined while they are not
+    let draft: string | undefined;
+    // Counted as the server counts it (code points, so an emoji is one; a textarea's own limit counts it as two).
+    // Too long is never cut: the words stay, and they cannot be saved until they fit
+    $: draftLength = [...(draft ?? "").replace(/\s+/g, " ").trim()].length;
+    $: draftTooLong = draftLength > HELLO_MAX;
+    function saveDraft() {
+        const meet = shown.meet;
+        const hello = draft?.replace(/\s+/g, " ").trim();
+        if (!meet || !hello || draftTooLong || !onEditMeet || sending) return;
+        if (hello === meet.hello) {
+            draft = undefined;
+            return;
+        }
+        sending = true;
+        failed = false;
+        // The new words close this card, and the Brick shows the next one
+        const notSent = () => {
+            sending = false;
+            failed = true;
+        };
+        const edited = ask;
+        onEditMeet({ ...meet, hello })
+            .then((sent) => {
+                if (edited !== ask) return;
+                if (!sent) notSent();
+                // As for a tap: with no new card, this one lets the person try again rather than staying shut
+                else editTimer = setTimeout(notSent, EDIT_WAIT_MS);
+            })
+            .catch(() => {
+                if (edited === ask) notSent();
+            });
+    }
     $: shown = endedAsk(ask, now);
+    // "Sent": once they say yes, the card says so and opens the chat
+    $: yesFrom =
+        shown.meet && shown.answer?.option === "approve" && friendUuids.has(shown.meet.uuid) ? shown.meet : undefined;
     $: answer = shown.answer;
     $: open = !answer;
     $: soon = open && closesSoon(shown, now);
@@ -167,7 +214,7 @@
                     >
                 {/if}
                 <b class="ask-title" dir="auto">{shown.title}</b>
-                {#if shown.actsAs || shown.everyTime}
+                {#if shown.actsAs || (shown.everyTime && !shown.meet)}
                     <span class="ask-acts" dir="auto" data-testid="botAskActs">
                         {#if shown.actsAs}{$LL.chat.botAsk.usesAccount({ account: shown.actsAs })}{/if}
                         {#if shown.actsAs && shown.everyTime}
@@ -210,8 +257,33 @@
             {/if}
         </div>
 
-        {#if shown.lines.length > 0 && open}
-            {#if expandable}
+        {#if draft !== undefined && open && shown.meet}
+            <textarea
+                class="ask-edit"
+                dir="auto"
+                rows="4"
+                aria-label={$LL.chat.meet.noteLabel({ name: shown.meet.name })}
+                data-testid="botAskMeetDraft"
+                aria-invalid={draftTooLong}
+                bind:value={draft}
+            />
+            {#if draftTooLong}
+                <span class="ask-over" role="status" data-testid="botAskMeetOver">{draftLength}/{HELLO_MAX}</span>
+            {/if}
+            <div class="ask-options">
+                <button
+                    type="button"
+                    class="ask-option main"
+                    disabled={sending || !draft.trim() || draftTooLong}
+                    data-testid="botAskMeetSave"
+                    on:click={saveDraft}>{$LL.chat.meet.save()}</button
+                >
+                <button type="button" class="ask-option" disabled={sending} on:click={() => (draft = undefined)}
+                    >{$LL.chat.meet.cancel()}</button
+                >
+            </div>
+        {:else if shown.lines.length > 0 && open}
+            {#if expandable && !shown.meet}
                 <!-- The whole details box is the tap area: tap anywhere on it to show or hide the rest -->
                 <button
                     type="button"
@@ -222,7 +294,7 @@
                     on:click={() => (showAll = !showAll)}
                 >
                     {#each shownLines as line, i (i)}
-                        <span class="ask-line" dir="auto"
+                        <span class="ask-line" class:as-written={AS_WRITTEN.test(line.text)} dir="auto"
                             >{#if line.label}<span class="ask-label">{line.label}</span> {/if}{line.text}</span
                         >
                     {/each}
@@ -236,7 +308,7 @@
             {:else}
                 <div class="ask-lines" data-testid="botAskDetails">
                     {#each shownLines as line, i (i)}
-                        <span class="ask-line" dir="auto"
+                        <span class="ask-line" class:as-written={AS_WRITTEN.test(line.text)} dir="auto"
                             >{#if line.label}<span class="ask-label">{line.label}</span> {/if}{line.text}</span
                         >
                     {/each}
@@ -244,7 +316,9 @@
             {/if}
         {/if}
 
-        {#if open}
+        {#if open && draft !== undefined}
+            <!-- While the words are edited, nothing can be sent -->
+        {:else if open}
             {#if question}
                 <div class="ask-options" role="group" aria-label={shown.title}>
                     {#each question.choices as choice (choice.id)}
@@ -297,6 +371,15 @@
                         >
                             {option.label}
                         </button>
+                        {#if option.id === "approve" && shown.meet && onEditMeet}
+                            <button
+                                type="button"
+                                class="ask-option"
+                                disabled={sending}
+                                data-testid="botAskMeetEdit"
+                                on:click={() => (draft = shown.meet?.hello)}>{$LL.chat.meet.edit()}</button
+                            >
+                        {/if}
                     {/each}
                 </div>
             {/if}
@@ -399,6 +482,14 @@
                     disabled={sending}
                     data-testid="botAskReviewAgain"
                     on:click={() => tap({ action: "reviewAgain" })}>{$LL.chat.botAsk.reviewAgain()}</button
+                >
+            </div>
+        {/if}
+        {#if yesFrom}
+            <div class="ask-row" data-testid="botAskMeetYes">
+                <span class="ask-done" dir="auto"><IconCheck />{$LL.chat.meet.saidYes({ name: yesFrom.name })}</span>
+                <button type="button" class="ask-small" on:click={() => yesFrom && onOpenFriend(yesFrom.uuid)}
+                    >{$LL.chat.meet.openChat()}</button
                 >
             </div>
         {/if}
@@ -517,6 +608,28 @@
         font-size: 12px;
         color: rgba(255, 255, 255, 0.6);
     }
+    .ask-edit {
+        width: 100%;
+        margin: 0;
+        padding: 8px 10px;
+        border: 1px solid rgba(167, 139, 250, 0.45);
+        border-radius: 10px;
+        background: rgba(255, 255, 255, 0.05);
+        font: inherit;
+        font-size: 13px;
+        line-height: 18px;
+        color: #fff;
+        resize: vertical;
+    }
+    .ask-edit[aria-invalid="true"] {
+        border-color: #fca5a5;
+    }
+    .ask-over {
+        align-self: flex-end;
+        font-size: 12px;
+        line-height: 17px;
+        color: #fca5a5;
+    }
     .ask-lines {
         display: flex;
         flex-direction: column;
@@ -548,6 +661,10 @@
     }
     .ask-line {
         display: block;
+    }
+    /* Words saved with their lines and spaces (a Brick's instructions) are drawn with them */
+    .ask-line.as-written {
+        white-space: pre-wrap;
     }
     /* Folded: each line keeps to two lines, so a long description never pushes the buttons away */
     .ask-lines-tap.clamped .ask-line {

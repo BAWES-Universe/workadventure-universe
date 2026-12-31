@@ -5,6 +5,7 @@
  * allowing bots to fully participate in the game world.
  */
 
+import { botFileLimits, MiB } from '../services/FileLimits';
 import { StreamHider, hideSecrets, hideSecretsInAsk } from '../server/hideSecretsInChat';
 import WebSocket from 'ws';
 import { activeMatrixConfig, botMatrixId } from '../matrix/MatrixConfig';
@@ -71,6 +72,7 @@ import { audioFileNameFor } from '../utils/audioFileName';
 import { isGreetingReply } from './GreetingReply';
 import { ReplyReaders } from './ReplyReaders';
 import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
+import { repliedCardOfQuote, withRepliedCard } from '../ai/ArtifactReferences';
 
 // Get the secret key from environment - must match pusher's SECRET_KEY
 const SECRET_KEY = process.env.SECRET_KEY || 'default-secret-key';
@@ -274,6 +276,14 @@ export class BotClient {
     private rememberMeetingPerson(spaceName: string, user: { spaceUserId?: string; tags?: string[]; uuid?: string }): void {
         const userId = this.personNumber(user.spaceUserId);
         if (userId) this.rememberPerson(spaceName, userId, user);
+    }
+
+    /**
+     * Whether this space user is a bot that is in the space now. Told apart by the uuid its token gives it, not by its
+     * number, which repeats from room to room.
+     */
+    private isBotHere(spaceName: string, spaceUserId: string): boolean {
+        return this.audience.whoIs(spaceName, spaceUserId)?.startsWith('bot-') ?? false;
     }
 
     /** The numeric player id in a space user id ("roomID_userID"), or 0. */
@@ -1804,7 +1814,7 @@ export class BotClient {
     /** Follow HTTP redirects with SSRF validation on each hop (max 5 hops). */
     private async fetchWithRedirectFollow(
         url: string,
-        init: RequestInit & { signal: AbortSignal },
+        init: RequestInit & { signal: AbortSignal; maxBytes: number },
         redirectCount = 0,
     ): Promise<Response> {
         if (redirectCount > 5) {
@@ -1828,7 +1838,7 @@ export class BotClient {
         // (never a second lookup that could answer with a private one). Redirects come back here to be checked as well.
         let response: Response;
         try {
-            response = await pinnedFetch(url, { signal: init.signal, timeoutMs: 30_000, maxBytes: 25 * 1024 * 1024 });
+            response = await pinnedFetch(url, { signal: init.signal, timeoutMs: 30_000, maxBytes: init.maxBytes });
         } catch (error) {
             if (error instanceof RefusedAddressError) {
                 throw new Error(`[BotClient] URL hostname '${parsedUrl.hostname}' resolves to a private/internal IP address or cannot be resolved`);
@@ -1871,17 +1881,19 @@ export class BotClient {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 30_000); // 30s timeout
 
-        const MAX_SIZE = 25 * 1024 * 1024;
+        const limits = botFileLimits();
+        const maxBytes = (mimeType?.startsWith('image/') ? limits.brickImageMb : limits.brickReadMb) * MiB;
 
         try {
-            const response = await this.fetchWithRedirectFollow(url, { signal: controller.signal });
+            const response = await this.fetchWithRedirectFollow(url, { signal: controller.signal, maxBytes });
             if (!response.ok) {
                 throw new Error(`[BotClient] Failed to fetch media from ${url}: ${response.status} ${response.statusText}`);
             }
 
-            // Stream the response body with a size cap (25 MB)
+            // Enforce the snapshot on the actual stream, including an image identified by the response.
             // Timeout remains active throughout streaming to prevent hung connections
             const contentType = mimeType || response.headers.get('content-type') || 'application/octet-stream';
+            const MAX_SIZE = contentType.startsWith('image/') ? Math.min(maxBytes, limits.brickImageMb * MiB) : maxBytes;
             const chunks: Buffer[] = [];
             let totalSize = 0;
 
@@ -2672,7 +2684,7 @@ export class BotClient {
      * Show one person, and only them, the fixed card for a reply limit they reached (#1159). Sent as a private event
      * to that person in the bot's nearby chat; the pusher passes it on only when a bot sends it.
      */
-    sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string }): void {
+    sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string; team?: boolean; ownKey?: boolean }): void {
         // The person's own id in this space (in a call, the caller's, not the bot's call-only one)
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return;
@@ -2685,7 +2697,7 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'botReplyLimit',
-                            botReplyLimit: { ...card, botId: this.config.botId, botName: this.config.name },
+                            botReplyLimit: { ...card, team: card.team === true, ownKey: card.ownKey === true, botId: this.config.botId, botName: this.config.name },
                         },
                     },
                 },
@@ -3084,7 +3096,7 @@ export class BotClient {
                 ...(spaceMessage.voiceDurationMs ? { seconds: spaceMessage.voiceDurationMs / 1000 } : {}),
                 ...(expect.length ? { expect } : {}),
             },
-            sender,
+            { ...sender, roomUrl: this.config.roomUrl },
             // "Listening…" once the note is on its way to be heard; never for a note refused before that
             () => this.sendTranscript(spaceName, note, 'listening')
         );
@@ -4147,7 +4159,20 @@ export class BotClient {
                         // is its clip ever sent to a hearing provider. A follow-up window alone never is (the note is then read as before).
                         const inTurn = this.turnFor(senderId);
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
-                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
+                        // A reply to an artifact's card ("Ask <bot> to change it") speaks to the bot whose card it is
+                        const repliedCard = repliedCardOfQuote(spaceMessage.replyTo?.message);
+                        // In a group, or with its bot here beside this one, another's card is that bot's to answer unless this one is named
+                        const cardBy = repliedCard ? spaceMessage.replyTo?.senderUserId : undefined;
+                        const toMyCard = cardBy !== undefined && cardBy === this.spaces.get(spaceName);
+                        if (toMyCard) this.attention.repliedTo(spaceName, senderId);
+                        else if (
+                            repliedCard &&
+                            !this.attention.isNamed(spaceMessage.message) &&
+                            (this.attention.inGroup(spaceName, senderId) || (cardBy !== undefined && this.isBotHere(spaceName, cardBy)))
+                        ) {
+                            break;
+                        }
+                        if (!toMyCard && !noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)
@@ -4163,6 +4188,7 @@ export class BotClient {
                             if (heard === 'unheard') break;
                             if (heard) lineText = lineText ? `${lineText}\n${heard}` : heard;
                         }
+                        if (repliedCard) lineText = withRepliedCard(lineText, repliedCard);
                         // Said out loud, not typed, to this bot and let through: a card waiting for an answer says so (#1661)
                         if (spaceMessage.spoken) this.noteSpoken(spaceName, senderId);
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {

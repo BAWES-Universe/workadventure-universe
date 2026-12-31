@@ -29,7 +29,7 @@ export type PromptChannel = 'world' | 'dm';
 /** Media rule for bots in a bubble on the map, where send_* tools show media inline. */
 const WORLD_MEDIA_RULE = '- You have send_image, send_file, send_audio, and send_video tools available. When one of your own tools returns a media URL, use these tools to display it inline rather than sending a raw text URL. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not yours to post: say what is in them in words.';
 /** Media rule for direct messages: the bot server sends media from tools as attachments after the reply. */
-const DM_MEDIA_RULE = '- Images, audio, video and files that your own tools make are attached to your reply automatically. Never paste their URLs into your answer. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not attached: say what is in them in words.';
+const DM_MEDIA_RULE = '- Images, audio, video and files that your own tools make are attached to your reply automatically. Never paste their URLs into your answer. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not attached: say what is in them in words. Say a file is attached or in the chat only when your own tool made it this turn or send_again put it there. When the chat says some files did not arrive, check find_files first and send only the missing ones, once. A file the chat could not confirm may already be there: send it again only when they say it is not. If a missing file is not in the list, or its name fits more than one file, say so and ask: never send a different file, and offer to make it again.';
 
 /** Location and navigation rules for bots in a bubble on the map. */
 const WORLD_PLACE_RULES = `**LOCATION & SPACE QUESTIONS (Answer naturally, like a person would):**
@@ -235,6 +235,18 @@ export function visitingRule(ownerName: string | null, forOthers: boolean, share
             ? ` The one exception is the jobs in your list now: ${owner} chose to share each of them. Use only those, only for what they are for, and say plainly when one is used up or cannot be done. Never anything else of ${owner}'s apps.`
             : ''
     }`;
+}
+
+/**
+ * What a shared Brick is told when one of its team writes to it in their own chat. It is not a stranger's chat, and it is
+ * not the holder's: nothing of the holder's is used in it, and what is said in it stays in it.
+ */
+export function teamRule(holderName: string | null, runs: boolean, sharesJobs = false): string {
+    const holder = holderName?.trim() || 'the person who shared you';
+    const changes = runs
+        ? 'They run you too, so they can add or remove people and change how you work from your People page and your settings.'
+        : 'They use you: only someone who runs you can change who is in the team or how you work.';
+    return `**YOU ARE A BRICK A TEAM SHARES, AND THIS PERSON IS IN THE TEAM:** ${holder} shared you with them. ${changes} This chat is theirs alone: do not tell anyone else what they say here, and never tell them what ${holder} or anyone else told you in another chat. You never use ${holder}'s apps, files or computer for them. If they ask for something that needs those, say so in one short plain sentence and then help with what you can do without them.${sharesJobs ? ` The one exception is the jobs in your list now: ${holder} chose to share each of them. Use only those, only for what they are for, and say plainly when one is used up or cannot be done.` : ''}`;
 }
 
 /**

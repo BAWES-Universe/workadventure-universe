@@ -623,6 +623,16 @@ describe('compound requests in the owner’s own words (#2249)', () => {
         expect(admin.startComputerJob.mock.calls[0][2]).not.toHaveProperty('continuesJobId');
     });
 
+    it.each([['people', true], [true, false]] as const)(
+        'takes a yes to an offer in a reply marked %s: %s (only a file review\'s words offer nothing)',
+        (fromReview, offers) => {
+            const line = { sender: 'bot' as const, message: 'Want me to start a new job to get the Lagoon links?', timestamp: toldAt + 1, fromReview };
+            rememberComputerOffer(line, 'dm', toldAt + 1);
+            const memory = { userUuid: user, dmRoomId: 'dm', dmEventTs: toldAt + 3, conversationHistory: [line, { sender: 'person', message: 'yes', timestamp: toldAt + 2 }] };
+            expect(computerRequest(memory as never, 'yes').offer !== undefined).toBe(offers);
+        }
+    );
+
     it.each([
         ['sent before the offer was delivered (it waited in the room queue)', toldAt + 1 - 5_000],
         ['sent at the very moment the offer was delivered', toldAt + 1],

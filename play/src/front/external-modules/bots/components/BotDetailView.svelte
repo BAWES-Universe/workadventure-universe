@@ -36,9 +36,10 @@
     import { UNIVERSE_AI_REF } from "../mindModel";
     import type { UsageScreen } from "../usageModel";
     import type { ToolsScreen } from "../toolsModel";
-    import BrickFilesGroup from "../../../Chat/Bricks/BrickFilesGroup.svelte";
+    import { openDrive } from "../../../Chat/Bricks/Drive/openDrive";
     import BrickGoalsGroup from "../../../Chat/Bricks/BrickGoalsGroup.svelte";
     import BrickMemoryGroup from "../../../Chat/Bricks/BrickMemoryGroup.svelte";
+    import BrickSkillsRow from "../../../Chat/Bricks/Skills/BrickSkillsRow.svelte";
     import BrickAppsRow from "../../../Chat/Bricks/Apps/BrickAppsRow.svelte";
     import ComputerGroup from "../../../Chat/Bricks/Computer/ComputerGroup.svelte";
     import BrickMadeFrom from "../../../Chat/Bricks/Templates/BrickMadeFrom.svelte";
@@ -80,7 +81,7 @@
         type BrickSaved,
     } from "./brickSaves";
     import { templateSync } from "./templateSync";
-    import { IconAdjustmentsHorizontal, IconCurrentLocation, IconPaw, IconPencil } from "@wa-icons";
+    import { IconAdjustmentsHorizontal, IconCurrentLocation, IconPaw, IconPencil, IconFolder } from "@wa-icons";
 
     export let bot: BotData | null = null;
     export let onSave: () => void;
@@ -1110,12 +1111,24 @@
                         onToggle={toggleGroup}
                     />
                 {/key}
+                <!-- How it does certain jobs: a row that opens the Brick's own Skills screen -->
+                {#if currentBot?.id && brick.openSkills}
+                    {#key currentBot.id}
+                        <BrickSkillsRow
+                            botId={currentBot.id}
+                            name={currentBot.name || "Brick"}
+                            onOpen={brick.openSkills}
+                        />
+                    {/key}
+                {/if}
                 {#key currentBot.id}
-                    <BrickFilesGroup
-                        brickId={currentBot.id}
-                        name={currentBot.name || "Brick"}
-                        open={openGroup === "files"}
-                        onToggle={toggleGroup}
+                    <PageGroup
+                        id="files"
+                        icon={IconFolder}
+                        title={$LL.chat.brick.files.title()}
+                        brief={$LL.chat.drive.inDrive()}
+                        link
+                        onToggle={() => openDrive(currentBot?.id)}
                     />
                 {/key}
                 <PermissionsGroup

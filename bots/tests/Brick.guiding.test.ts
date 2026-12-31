@@ -362,7 +362,10 @@ describe('the visit tools', () => {
         expect(result).toEqual({ success: false, message: 'Only the person you came with can end your visit. Say so in one short sentence, and stay.' });
     });
 
-    it('takes its owner somewhere from their chat when it is beside them, and offers to come when it is not', async () => {
+    it.each([
+        { message: 'Take me to the spice shop', arabic: false },
+        { message: 'خذني إلى محل التوابل', arabic: true },
+    ])('guides the owner in their language when nearby and offers to come when away ($message)', async ({ message, arabic }) => {
         const away = await runVisitTool('take_me_to', { targetType: 'area', targetName: 'spice' }, context(port()));
         expect(away.success).toBe(false);
         expect(away.message).toContain('offer to come');
@@ -371,9 +374,9 @@ describe('the visit tools', () => {
         client.getAllPeople.mockReturnValue([{ userId: 8, name: 'Khalid', position: AT }]);
         const bricks = port({ visitOf: vi.fn(() => ({ ownerUuid: KHALID, roomUrl: ROOM, client })) });
         const mapData = { getAreas: async () => [{ name: 'Spice shop', x: 880, y: 80, width: 40, height: 40 }] };
-        const result = await runVisitTool('take_me_to', { targetType: 'area', targetName: 'spice' }, context(bricks, { mapData }));
+        const result = await runVisitTool('take_me_to', { targetType: 'area', targetName: 'spice' }, context(bricks, { mapData, message }));
 
         expect(result.success).toBe(true);
-        expect(client.leadPersonToTarget).toHaveBeenCalledWith({ userId: 8, arabic: false, at: AT }, SHOP);
+        expect(client.leadPersonToTarget).toHaveBeenCalledWith({ userId: 8, arabic, at: AT }, SHOP);
     });
 });
