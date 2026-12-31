@@ -652,7 +652,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byPersonWith: "作成者: {person}（{maker}と）",
         byYouWith: "作成者: あなた（{maker}と）",
         yours: "あなたのアーティファクト",
-        yoursLine: "すべてのBrickとチャットから{count}件",
+        yoursLine: "作品 {count}件",
         opening: "開いています…",
         cantOpen: "開けません",
         cantOpenHelp: "削除されたか、ここから開く権限がない可能性があります。作成されたチャットから開いてください。",

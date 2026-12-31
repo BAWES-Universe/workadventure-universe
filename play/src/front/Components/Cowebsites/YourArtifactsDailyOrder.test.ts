@@ -22,9 +22,6 @@ vi.mock("../EmbedScreens/OpenHereRow.svelte", async () => ({
 vi.mock("../EmbedScreens/OpenHereItemIcon.svelte", async () => ({
     default: (await import("./ArtifactTestStub.svelte")).default,
 }));
-vi.mock("../../Chat/Components/Room/Details/ArtifactRow.svelte", async () => ({
-    default: (await import("./ArtifactTestStub.svelte")).default,
-}));
 // Exercise the real window mount. The gallery can host publishing alone or the Discover tabs.
 vi.mock("../../Artifacts/DailyPublishing/DailyPublishing.svelte", async () => ({
     default: (await import("./ArtifactTestStub.svelte")).default,
@@ -55,7 +52,7 @@ describe("The publishing tabs in Your artifacts", () => {
         target?.remove();
     });
 
-    it("stay above the rows when the first page arrives after they are placed", async () => {
+    it("fill the window under the header, which counts what was made once the first page arrives", async () => {
         let arrive: (page: ChatArtifactPage) => void = () => undefined;
         read.fetchPage.mockImplementation(
             () =>
@@ -87,11 +84,9 @@ describe("The publishing tabs in Your artifacts", () => {
             total: 1,
             next: null,
         });
-        await vi.waitFor(() => expect(panel.querySelector(".list > section")).not.toBeNull());
-
-        const tabs = panel.querySelector(".list > [data-stub]");
-        const rows = panel.querySelector(".list > section");
-        if (!tabs || !rows) throw new Error("Expected the tabs and the rows");
-        expect(tabs.compareDocumentPosition(rows) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        // What was made shows as cards on the person's page, inside the gallery: no list of rows under it
+        await vi.waitFor(() => expect(panel.querySelector(".list > [data-stub]")).not.toBeNull());
+        expect(panel.querySelector(".list > section")).toBeNull();
+        expect(panel.querySelectorAll(".list > [data-stub]")).toHaveLength(1);
     });
 });

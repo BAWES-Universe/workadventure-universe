@@ -1464,7 +1464,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         byPersonWith: "من {person} مع {maker}",
         byYouWith: "منك مع {maker}",
         yours: "أعمالك",
-        yoursLine: "{count} من كل Bricks والمحادثات",
+        yoursLine: "{count} {{أعمال|عمل|عملان|أعمال|عملًا|عمل}}",
         opening: "جارٍ الفتح…",
         cantOpen: "تعذّر فتحه",
         cantOpenHelp: "ربما تمت إزالته، أو ربما لا يُسمح لك بفتحه من هنا. افتحه من المحادثة التي أُنشئ فيها.",

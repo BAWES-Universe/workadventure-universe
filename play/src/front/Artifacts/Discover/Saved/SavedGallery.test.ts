@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { writable } from "svelte/store";
-import { galleryRequest } from "../../../../common/SavedGallery";
+import { galleryRequest, type Yours } from "../../../../common/SavedGallery";
 import { savedWords } from "../../../../i18n/savedGallery";
 import Discover from "../Discover.svelte";
 import OpenActions from "../OpenActions.svelte";
@@ -30,6 +30,8 @@ const fixture = vi.hoisted(() => ({
     gallery: vi.fn(),
     pin: vi.fn(),
     editProfile: vi.fn(),
+    savePin: vi.fn(),
+    sharePanel: vi.fn(),
     orbit: true,
     signedIn: true,
     token: "session",
@@ -42,8 +44,17 @@ vi.mock("../../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.
 vi.mock("../../../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "https://game.example/" }));
 vi.mock("../target", () => ({ openCard: fixture.open, signIn: fixture.signIn }));
 vi.mock("../open", () => ({ openDiscover: fixture.gallery }));
+// A Brick's picture may be a drawn avatar, which reaches much of the game
+vi.mock("../../../Chat/Bricks/BrickPicture.svelte", async () => ({
+    default: (await import("../../../Components/Cowebsites/ArtifactTestStub.svelte")).default,
+}));
 vi.mock("../../DailyPublishing/calendar", () => ({ openProject: fixture.pin }));
-vi.mock("../../DailyPublishing/api", () => ({ loadProfile: vi.fn() }));
+vi.mock("../../DailyPublishing/api", () => ({
+    loadProfile: vi.fn(),
+    savePin: fixture.savePin,
+    accountNow: () => "omar",
+}));
+vi.mock("../../Share/open", () => ({ openSharePanel: fixture.sharePanel }));
 vi.mock("../../../external-modules/admin-api/index", () => ({
     canOpenOrbit: () => fixture.orbit,
     openOrbitPage: fixture.editProfile,
@@ -90,6 +101,39 @@ const curated: Collection = {
     state: "public",
     title: "Friday Arcade",
     entries: [page],
+};
+const creation = (id: string, over: Partial<Yours["items"][number]> = {}): Yours["items"][number] => ({
+    id,
+    title: id,
+    kind: "app",
+    version: 4,
+    botId: "scout",
+    botName: "Scout",
+    openScope: "me",
+    published: false,
+    teams: [],
+    ...over,
+});
+const yours: Yours = {
+    handle: "omar",
+    name: "Omar",
+    bio: "I build quizzes.",
+    links: [],
+    picture: [],
+    open: true,
+    nameOff: false,
+    bricks: [{ id: "scout", name: "Scout", made: 3 }],
+    items: [
+        creation("Sky Harbor", {
+            openScope: "link",
+            published: true,
+            discover: { state: "on_discover", shelf: { en: "Games", ar: "ألعاب" }, version: 3 },
+        }),
+        creation("Lantern Run", { discover: { state: "not_listed" } }),
+        creation("Packing list", { teams: ["Studio"] }),
+    ],
+    total: 8,
+    next: 3,
 };
 const maker: Maker = {
     name: "Sara",
@@ -188,7 +232,7 @@ beforeEach(async () => {
         if (path === "discover/detail")
             return { item: asCard(body.listingId === template.listingId ? template : page), collections: [] };
         if (path === "makers") {
-            return { maker };
+            return body.action === "yours" ? { yours } : { maker };
         }
         if (path === "owned")
             return {
@@ -709,7 +753,6 @@ describe("Maker visibility", () => {
         await shown(maker.bio);
         expect(called("get")).toContainEqual({ action: "get", handle: maker.handle });
         expect(document.body.textContent).toContain("A new ending");
-        expect(document.querySelector("a")?.href).toBe("https://orbit.example/makers/sara");
         expect(document.querySelectorAll('[data-testid="publicMaker"] [data-testid="discoverCard"]')).toHaveLength(1);
         document.querySelector<HTMLButtonElement>("button.pin")?.click();
         expect(fixture.pin).toHaveBeenCalledWith(expect.objectContaining({ artifactId: "quiz", version: 3 }));
@@ -719,30 +762,34 @@ describe("Maker visibility", () => {
         await click("savedBack");
         expect(document.querySelector('[data-testid="discoverSearch"]')).toBeTruthy();
     });
-    it("opens your own page as others see it, and Edit opens your Orbit profile", async () => {
+    it("shows your own page on Yours, and Edit opens your Orbit profile", async () => {
         mountYours();
-        await click("myMakerPage");
-        await shown(maker.bio);
-        expect(called("preview")).toEqual([{ action: "preview" }]);
+        await shown(yours.bio);
+        expect(called("yours")).toEqual([{ action: "yours", limit: 6 }]);
         // Nothing is typed or saved in the game: the words are your Orbit profile
         expect(document.querySelector("input")).toBeNull();
-        expect(lookup(w.sharePage)).toBeUndefined();
-        expect(document.querySelector("a")).toBeNull();
         await click("editMyPage");
         await vi.waitFor(() => expect(fixture.editProfile).toHaveBeenCalledWith("/admin/profile"));
         expect(called("me")).toEqual([]);
         expect(called("save")).toEqual([]);
     });
+    it("shows what others see, with nothing to edit there", async () => {
+        mountYours();
+        await click("seeAsOthers");
+        await shown(maker.bio);
+        expect(called("preview")).toEqual([{ action: "preview" }]);
+        expect(lookup("editMyPage")).toBeUndefined();
+        await click("savedBack");
+        await shown(yours.bio);
+    });
     it("reads your own page again when Orbit closes, and nobody else's", async () => {
         mountYours();
-        await click("myMakerPage");
-        await shown(maker.bio);
+        await shown(yours.bio);
         modalVisibilityStore.set(true);
         await tick();
-        expect(called("preview")).toHaveLength(1);
+        expect(called("yours")).toHaveLength(1);
         modalVisibilityStore.set(false);
-        await vi.waitFor(() => expect(called("preview")).toHaveLength(2));
-        await shown(maker.bio);
+        await vi.waitFor(() => expect(called("yours")).toHaveLength(2));
         view?.$destroy();
         document.body.innerHTML = "";
         mount();
@@ -753,12 +800,12 @@ describe("Maker visibility", () => {
         modalVisibilityStore.set(false);
         await tick();
         expect(called("get")).toHaveLength(1);
+        expect(called("yours")).toHaveLength(2);
     });
     it("offers no Edit where Orbit can't be opened", async () => {
         fixture.orbit = false;
         mountYours();
-        await click("myMakerPage");
-        await shown(maker.bio);
+        await shown(yours.bio);
         expect(lookup("editMyPage")).toBeUndefined();
     });
     it("shows a person's web links, and nothing that is not one", async () => {
@@ -771,7 +818,7 @@ describe("Maker visibility", () => {
             body.action === "preview" ? { maker: { ...maker, links } } : orbit?.(path, body)
         );
         mountYours();
-        await click("myMakerPage");
+        await click("seeAsOthers");
         await shown("Site");
         const anchors = [...document.querySelectorAll<HTMLAnchorElement>('[data-testid="publicMaker"] .links a')];
         expect(anchors.map((a) => [a.textContent, a.href, a.rel, a.target])).toEqual([
@@ -835,5 +882,117 @@ describe("Maker visibility", () => {
         const ar = savedWords("ar-SA");
         expect(Object.keys(ar).sort()).toEqual(Object.keys(w).sort());
         for (const value of Object.values(ar)) expect(value).toMatch(/[\u0600-\u06ff]/);
+    });
+});
+
+describe("Your page", () => {
+    const states = () =>
+        [...document.querySelectorAll('[data-testid="madeState"]')].map((node) => node.textContent?.trim());
+    const menuOf = async (at: number) => {
+        await vi.waitFor(() => expect(document.querySelectorAll('[data-testid="madeMore"]')[at]).toBeDefined());
+        document.querySelectorAll<HTMLButtonElement>('[data-testid="madeMore"]')[at].click();
+        await tick();
+    };
+    const rows = () => [...document.querySelectorAll("dialog .rows button")].map((node) => node.textContent?.trim());
+
+    it("says who can see each creation in the Share panel's words, and the line opens Share", async () => {
+        mountYours();
+        await shown(yours.bio);
+        expect(states()).toEqual(["On Discover · Games", "Not listed", "Only you and Studio"]);
+        expect(document.body.textContent).toContain(w.othersSee);
+        expect(document.body.textContent).toContain("3 creations");
+        document.querySelector<HTMLButtonElement>('[data-testid="madeState"]')?.click();
+        expect(fixture.sharePanel).toHaveBeenCalledWith("Sky Harbor", "Sky Harbor");
+    });
+    it("opens a creation from its picture, and offers only what applies to it", async () => {
+        mountYours();
+        await shown(yours.bio);
+        document.querySelector<HTMLButtonElement>('[data-testid="madeCard"] button.open')?.click();
+        expect(fixture.pin).toHaveBeenCalledWith(expect.objectContaining({ artifactId: "Sky Harbor", version: 4 }));
+
+        await menuOf(0);
+        expect(rows()).toEqual([w.seeOnDiscover, "Change it with Scout", w.copy, w.pinTop]);
+        await click(w.seeOnDiscover);
+        expect(fixture.gallery).toHaveBeenCalledWith("Sky Harbor", undefined, true);
+        await menuOf(1);
+        expect(rows()).toEqual(["Change it with Scout", w.copy]);
+    });
+    it("pins the listed version, unpins a pinned one, and reads the page again", async () => {
+        mountYours();
+        await shown(yours.bio);
+        await menuOf(0);
+        await click(w.pinTop);
+        expect(fixture.savePin).toHaveBeenCalledWith(
+            expect.objectContaining({ artifactId: "Sky Harbor", version: 3 }),
+            "",
+            "omar"
+        );
+        await vi.waitFor(() => expect(called("yours")).toHaveLength(2));
+
+        const orbit = fixture.post.getMockImplementation();
+        const pinned = { ...yours, items: [{ ...yours.items[0], pin: { version: 2, why: "" } }] };
+        fixture.post.mockImplementation((path: string, body) =>
+            body.action === "yours" ? { yours: pinned } : orbit?.(path, body)
+        );
+        await click("seeAllMade");
+        await shown(w.youMade);
+        await menuOf(0);
+        await click(w.unpin);
+        expect(fixture.savePin).toHaveBeenLastCalledWith(
+            expect.objectContaining({ artifactId: "Sky Harbor", version: 2 }),
+            null,
+            "omar"
+        );
+    });
+    it("lists everything with a search by title, and goes back to your page", async () => {
+        mountYours();
+        await click("seeAllMade");
+        await vi.waitFor(() => expect(called("yours").at(-1)).toEqual({ action: "yours" }));
+        await input(0, "  lantern ");
+        await vi.waitFor(() => expect(called("yours").at(-1)).toEqual({ action: "yours", q: "lantern" }), {
+            timeout: 2000,
+        });
+        await click("madeMoreRows");
+        await vi.waitFor(() => expect(called("yours").at(-1)).toEqual({ action: "yours", q: "lantern", offset: 3 }));
+        await click("savedBack");
+        await shown(yours.bio);
+    });
+    it("holds Share until something is public, and says when your name is off", async () => {
+        const orbit = fixture.post.getMockImplementation();
+        const fresh = { ...yours, bio: "", open: false, nameOff: true, items: [], total: 0, next: null };
+        fixture.post.mockImplementation((path: string, body) =>
+            body.action === "yours" ? { yours: fresh } : orbit?.(path, body)
+        );
+        mountYours();
+        await shown(w.holdShare);
+        expect(document.body.textContent).toContain(w.nameOff);
+        expect(document.body.textContent).toContain(w.aboutYou);
+        expect(document.body.textContent).toContain(w.nothingMade);
+        expect(document.body.textContent).toContain("Make something with Scout");
+        expect(lookup("sharePage")).toBeUndefined();
+    });
+    it("gives a guest one sentence and Sign in, and asks nothing about them", async () => {
+        fixture.signedIn = false;
+        mountYours();
+        await shown(w.signInPage);
+        await click(w.signInAction);
+        expect(fixture.signIn).toHaveBeenCalled();
+        expect(called("yours")).toEqual([]);
+    });
+    it("shows a visitor the Bricks and work of the person, with no state line and nothing to manage", async () => {
+        const orbit = fixture.post.getMockImplementation();
+        fixture.post.mockImplementation((path: string, body) =>
+            body.action === "get"
+                ? { maker: { ...maker, bricks: [{ id: "scout", name: "Scout", line: "Plans trips" }] } }
+                : orbit?.(path, body)
+        );
+        mount();
+        await click("discoverMakerName");
+        await shown("Plans trips");
+        expect(document.body.textContent).toContain("Sara’s Bricks");
+        expect(document.body.textContent).toContain("What Sara made");
+        expect(document.querySelector('[data-testid="madeState"]')).toBeNull();
+        expect(document.querySelector('[data-testid="madeMore"]')).toBeNull();
+        expect(lookup("editMyPage")).toBeUndefined();
     });
 });

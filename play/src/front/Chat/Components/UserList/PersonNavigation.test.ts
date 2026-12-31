@@ -7,7 +7,8 @@ let scene: unknown;
 
 const canOpenOrbit = vi.fn(() => true);
 const openOrbitPage = vi.fn();
-const openOrbitProfile = vi.fn();
+const openYourPage = vi.fn();
+const isLogged = vi.fn(() => true);
 
 vi.mock("../../../Phaser/Game/GameManager", () => ({
     gameManager: {
@@ -16,7 +17,9 @@ vi.mock("../../../Phaser/Game/GameManager", () => ({
         myVisitCardUrl: "https://orbit.example/api/profile/me-uuid?embed=true",
     },
 }));
-vi.mock("../../../external-modules/admin-api/index", () => ({ canOpenOrbit, openOrbitPage, openOrbitProfile }));
+vi.mock("../../../external-modules/admin-api/index", () => ({ canOpenOrbit, openOrbitPage }));
+vi.mock("../../../Artifacts/Discover/Saved/navigation", () => ({ openYourPage }));
+vi.mock("../../../Connection/LocalUserStore", () => ({ localUserStore: { isLogged } }));
 vi.mock("../../../Api/ScriptUtils", () => ({ scriptUtils: { goToPage: vi.fn() } }));
 vi.mock("../../../Enum/EnvironmentVariable", () => ({ WOKA_SPEED: 9 }));
 
@@ -26,6 +29,8 @@ describe("showMyself", () => {
         emitAskPosition.mockClear();
         openOrbitPage.mockClear();
         canOpenOrbit.mockReturnValue(true);
+        isLogged.mockReturnValue(true);
+        openYourPage.mockClear();
         scene = {
             getCameraManager: () => ({ returnToPlayer }),
             connection: { emitAskPosition, getUserId: () => 42 },
@@ -56,8 +61,6 @@ describe("showMyself", () => {
     it("has View profile then Edit my profile, side by side", async () => {
         const { wokaMenuStore } = await import("../../../Stores/WokaMenuStore");
         const { showMyself } = await import("./PersonNavigation");
-        openOrbitProfile.mockClear();
-
         showMyself("me-uuid");
 
         const actions = get(wokaMenuStore)?.actions ?? [];
@@ -66,7 +69,7 @@ describe("showMyself", () => {
         // View profile sorts first (the card shows the highest priority first).
         expect(actions[0].priority).toBeGreaterThan(actions[1].priority ?? 0);
         actions[0].callback();
-        expect(openOrbitProfile).toHaveBeenCalledWith("me-uuid");
+        expect(openYourPage).toHaveBeenCalledTimes(1);
         expect(get(wokaMenuStore)).toBeUndefined();
     });
 
@@ -87,6 +90,8 @@ describe("showMyself", () => {
         const { wokaMenuStore } = await import("../../../Stores/WokaMenuStore");
         const { showMyself } = await import("./PersonNavigation");
         canOpenOrbit.mockReturnValue(false);
+
+        isLogged.mockReturnValue(false);
 
         showMyself("me-uuid");
 

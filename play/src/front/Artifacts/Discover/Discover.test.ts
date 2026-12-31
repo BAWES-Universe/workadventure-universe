@@ -21,6 +21,8 @@ const { post, session, open, showTemplate, signIn, showWindow } = vi.hoisted(() 
 vi.mock("../../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "https://test.example/" }));
 vi.mock("../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "" }));
 vi.mock("../openArtifact", () => ({ openArtifactFromCard: open }));
+// Your own page offers Edit only where Orbit opens; the module that opens it reaches much of the game
+vi.mock("../../external-modules/admin-api/index", () => ({ canOpenOrbit: () => false, openOrbitPage: vi.fn() }));
 vi.mock("../openYourArtifacts", () => ({ openYourArtifacts: showWindow }));
 vi.mock("../../Chat/Bricks/Templates/OpenTemplates", () => ({ openTemplateSheet: showTemplate }));
 vi.mock("../../Connection/ConnectionManager", () => ({ connectionManager: { goToSignIn: signIn } }));

@@ -2928,7 +2928,7 @@ const chat: BaseTranslation = {
         byPersonWith: "By {person} with {maker}",
         byYouWith: "By you with {maker}",
         yours: "Your artifacts",
-        yoursLine: "{count} from every Brick and chat",
+        yoursLine: "{count:number} {{creation|creations}}",
         opening: "Opening…",
         cantOpen: "Can't open this",
         cantOpenHelp:

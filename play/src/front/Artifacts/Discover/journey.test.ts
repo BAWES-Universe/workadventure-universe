@@ -74,6 +74,8 @@ vi.mock("../../../i18n/i18n-svelte", async () => {
     return { default: LL, LL, locale, setLocale: locale.set };
 });
 vi.mock("../openArtifact", () => ({ openArtifactFromCard: game.openArtifact }));
+// Your own page offers Edit only where Orbit opens; the module that opens it reaches much of the game
+vi.mock("../../external-modules/admin-api/index", () => ({ canOpenOrbit: () => false, openOrbitPage: vi.fn() }));
 vi.mock("../openYourArtifacts", () => ({ openYourArtifacts: game.showWindow }));
 vi.mock("../../Chat/Bricks/Templates/OpenTemplates", () => ({ openTemplateSheet: game.openTemplate }));
 vi.mock("../chatArtifactsList", () => ({ yourArtifactsList: () => writable({ artifacts: [] }) }));
@@ -748,11 +750,10 @@ describe("Discover, end to end in the game", () => {
         await onCard("Pixel Quiz", "discoverMakerName");
         await shows("I make small games.");
         expect(document.querySelector('[data-testid="publicMaker"]')).not.toBeNull();
-        expect(orbit.sent("makers")).toEqual([{ viewer: asked("omar"), action: "get", handle: "sara" }]);
-        const profile = Array.from(document.querySelectorAll<HTMLAnchorElement>("a")).find(
-            (link) => link.textContent?.trim() === saved.profile
-        );
-        expect(profile?.href).toBe("https://orbit.example/makers/sara");
+        // Yours, the tab the window starts on, reads your own page; the card then reads Sara's
+        expect(orbit.sent("makers").filter((asking) => (asking as { action: string }).action !== "yours")).toEqual([
+            { viewer: asked("omar"), action: "get", handle: "sara" },
+        ]);
         const page = document.querySelector('[data-testid="publicMaker"]');
         await vi.waitFor(() =>
             expect(

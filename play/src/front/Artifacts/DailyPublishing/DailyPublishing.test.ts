@@ -35,6 +35,8 @@ vi.mock("../chatArtifactsList", () => ({
     yourArtifactsList: () => readable({ artifacts: [{ id: "quiz", title: "Quiz" }] }),
 }));
 vi.mock("./api", () => ({ loadPersonal: vi.fn(), loadTeam: vi.fn() }));
+// Your own page offers Edit only where Orbit opens; the module that opens it reaches much of the game
+vi.mock("../../external-modules/admin-api/index", () => ({ canOpenOrbit: () => false, openOrbitPage: vi.fn() }));
 // The Discover maker page in this window reads Orbit's address from the game's settings (window.env in the browser)
 vi.mock("../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example/" }));
 
