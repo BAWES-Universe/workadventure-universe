@@ -73,7 +73,7 @@ const page: Entry = {
     epoch: 1,
     makerName: "Sara",
     makerHandle: "sara",
-    brickName: "Scout",
+    brickName: "Midas",
     artifactKind: "app",
     reviewReplacement: false,
     unavailable: false,
@@ -238,7 +238,7 @@ beforeEach(async () => {
         }
         if (path === "owned")
             return {
-                artifacts: [{ id: "maze", title: "Moon Maze", kind: "app", makerName: "Scout", owner: null }],
+                artifacts: [{ id: "maze", title: "Moon Maze", kind: "app", makerName: "Midas", owner: null }],
                 total: 1,
                 next: null,
             };
@@ -703,7 +703,7 @@ describe("Saving in Discover", () => {
         const credits = Array.from(document.querySelectorAll('[data-testid="collectionEntry"] small'), (node) =>
             node.textContent?.trim()
         );
-        expect(credits).toEqual(["Sara with Scout", "Scout", "Omar"]);
+        expect(credits).toEqual(["Sara with Midas Brick", "Midas Brick", "Omar"]);
     });
     it.each([
         ["full", w.full],

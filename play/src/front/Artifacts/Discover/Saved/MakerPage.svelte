@@ -101,11 +101,7 @@
                     {@const pin = maker.pin}
                     <h3 class="section">{w.pinned}</h3>
                     <div class="tiles">
-                        <button
-                            type="button"
-                            class="pin"
-                            on:click={() => openProject({ ...pin, makerName: maker.name })}
-                        >
+                        <button type="button" class="pin" on:click={() => openProject({ ...pin, makerName: "" })}>
                             <Cover
                                 item={{ subjectId: pin.artifactId, version: pin.version, pictures: pin.pictures }}
                                 format={pin.kind === "app" || pin.kind === "markdown" || pin.kind === "svg"

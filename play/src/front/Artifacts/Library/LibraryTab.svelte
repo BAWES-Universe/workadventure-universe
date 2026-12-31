@@ -4,6 +4,7 @@
     import { fill, libraryWords } from "../../../i18n/library";
     import { LIBRARY_QUERY_MAX, SHELF_NAME_MAX } from "../../../common/Library";
     import { artifactBadge } from "../artifactBadge";
+    import { brickCalled } from "../artifactCredit";
     import Cover from "../Discover/Cover.svelte";
     import { artifactKindOf } from "../artifactCard";
     import PageBar from "../Discover/PageBar.svelte";
@@ -747,7 +748,7 @@
                 })}</span
             >
         </div>
-        <div class="fact"><span>{fill(words.madeWith, { maker: item.makerName })}</span></div>
+        <div class="fact"><span>{fill(words.madeWith, { maker: brickCalled(item.makerName) })}</span></div>
         <div class="good">{fill(words.keeps, { team: team.name, name: item.addedByName })}</div>
         <p class="quiet">{fill(words.everyone, { team: team.name })}</p>
         {#if versions && versions.length > 1}
