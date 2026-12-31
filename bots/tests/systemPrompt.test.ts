@@ -158,3 +158,18 @@ describe('ending a follow-up (#1670)', () => {
         expect(END_FOLLOW_UP_RULE).toContain('never cancels');
     });
 });
+
+describe("Universe's own public code (30 Dec)", () => {
+    const code = "https://github.com/BAWES-Universe/workadventure-universe";
+
+    it.each([
+        ["a person's own Brick", { brick: true, channel: "dm" as const }],
+        ["a bot on the map", { channel: "world" as const }],
+        ["a guest's Brick", { channel: "dm" as const, noRoom: true }],
+    ])("tells %s where it is, and that reading it needs no GitHub App", (_who, parts) => {
+        const prompt = buildSystemPrompt(parts);
+        expect(prompt).toContain(code);
+        expect(prompt).toContain(`${code}-admin`);
+        expect(prompt).toContain("needs no GitHub App");
+    });
+});

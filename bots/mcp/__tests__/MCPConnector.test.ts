@@ -15,7 +15,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import axios from 'axios';
 import { lookup } from 'dns/promises';
-import { MCPConnector, REQUEST_TIMEOUT, toolTimeoutMs, unsendableHeader, type McpToolDefinition } from '../MCPConnector';
+import { MCPConnector, REQUEST_TIMEOUT, isOrbitStop, toolTimeoutMs, unsendableHeader, type McpToolDefinition } from '../MCPConnector';
 import { guardedLookup } from '../outboundGuard';
 
 // ---------------------------------------------------------------------------
@@ -448,6 +448,62 @@ describe('MCPConnector', () => {
             // test's .mockResolvedValueOnce/.mockRejectedValueOnce chain works
             // without a stale fallback disrupting the call sequence.
             mockedAxios.post.mockReset();
+        });
+
+        describe('a ready-made App, sent by Orbit: what counts as never sent (#2250)', () => {
+            const WHY = 'Apps are busy right now. Nothing was done. Try again in a moment.';
+            const failedBody = (extra: Record<string, unknown> = {}) =>
+                JSON.stringify({ jsonrpc: '2.0', id: '2', result: { isError: true, content: [{ type: 'text', text: WHY }], ...extra } });
+            let links = 0;
+
+            const callThrough = async (answer: () => unknown) => {
+                vi.stubEnv('BOT_SERVICE_TOKEN', 'fake-token');
+                // A link of its own each time, so no kept session is reused between cases
+                const link = { orbitUrl: 'https://orbit.example', botId: 'b', serverId: `stop-${links++}`, callId: 'attempt-1', requesterKey: 'sara' };
+                mockedAxios.post.mockImplementation(async (_url: string, sent: any) => (sent.message.method === 'tools/call' ? (answer() as never) : ({ data: { status: 200 } } as never)));
+                try {
+                    const result = await MCPConnector.executeToolCall(link.serverId, '', 'COMPOSIO_MULTI_EXECUTE_TOOL', {}, 'none', undefined, undefined, undefined, undefined, undefined, link);
+                    // Sent to Orbit once, never tried again
+                    expect(mockedAxios.post.mock.calls.filter(([, sent]: any) => sent.message.method === 'tools/call')).toHaveLength(1);
+                    return result;
+                } finally {
+                    vi.unstubAllEnvs();
+                }
+            };
+
+            it('is not sent when Orbit says it stopped the call, and the Brick still gets its reason', async () => {
+                const result = await callThrough(() => ({ data: { status: 200, body: failedBody(), dispatch: 'refused' } }));
+                expect(result).toEqual({ error: `Tool error: ${WHY}`, outcome: 'not_sent' });
+                expect(isOrbitStop(result)).toBe(true);
+            });
+
+            it('is not sent while Apps are paused, with nothing said about trying again', async () => {
+                const result = await callThrough(() => {
+                    throw makeAxiosError(503, { error: 'Apps are paused for a while', code: 'paused' });
+                });
+                expect(result).toEqual({ error: 'Apps are paused for a while', outcome: 'not_sent' });
+                expect(isOrbitStop(result)).toBe(true);
+            });
+
+            it('is a failure when the App answered one, even if its answer says it was refused', async () => {
+                const result = await callThrough(() => ({ data: { status: 200, body: failedBody({ dispatch: 'refused' }) } }));
+                expect(result).toEqual({ error: `Tool error: ${WHY}`, outcome: 'failed' });
+                expect(isOrbitStop(result)).toBe(false);
+            });
+
+            it.each([
+                ['the answer is lost', () => makeNetworkError('ECONNRESET')],
+                ['the call was already made', () => makeAxiosError(409, { code: 'already_asked' })],
+                ['the link cannot be reached', () => makeAxiosError(502, { code: 'unavailable' })],
+                ['a 503 that is not the pause', () => makeAxiosError(503, {})],
+                ['there is no answer in time', () => makeNetworkError('ECONNABORTED')],
+            ])('may have run when %s', async (_case, error) => {
+                const result = await callThrough(() => {
+                    throw error();
+                });
+                expect(result).toMatchObject({ outcome: 'uncertain' });
+                expect(isOrbitStop(result)).toBe(false);
+            });
         });
 
         it('sends correct JSON-RPC and returns content array', async () => {
