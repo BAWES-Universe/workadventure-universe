@@ -39,9 +39,9 @@ export function keepShowcase(universeId: string, view: ShowcaseView | null) {
 const PENDING = "showcase:offerAfterSignIn";
 const PENDING_MS = 15 * 60 * 1000;
 
-export function rememberOffer(universeId: string, collectionId?: string) {
+export function rememberOffer(universeId: string, collectionId?: string, offer = true) {
     try {
-        sessionStorage.setItem(PENDING, JSON.stringify({ universeId, collectionId, at: Date.now() }));
+        sessionStorage.setItem(PENDING, JSON.stringify({ universeId, collectionId, offer, at: Date.now() }));
     } catch {
         // Without storage they sign in and find the Showcase themselves
     }
@@ -52,8 +52,8 @@ export function resumeOffer() {
         const stored = sessionStorage.getItem(PENDING);
         if (!stored || !localUserStore.isLogged()) return;
         sessionStorage.removeItem(PENDING);
-        const { universeId, collectionId, at } = JSON.parse(stored) as ShowcaseDestination & { at: number };
-        if (universeId && Date.now() - at < PENDING_MS) openShowcase({ universeId, collectionId, offer: true });
+        const { universeId, collectionId, offer, at } = JSON.parse(stored) as ShowcaseDestination & { at: number };
+        if (universeId && Date.now() - at < PENDING_MS) openShowcase({ universeId, collectionId, offer });
     } catch {
         // Nothing to come back to
     }

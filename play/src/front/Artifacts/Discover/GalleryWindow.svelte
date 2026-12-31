@@ -13,6 +13,7 @@
     import { openCard } from "./target";
     import SavedTabs from "./Saved/SavedTabs.svelte";
     import Discover from "./Discover.svelte";
+    import LeftBehind from "./Showcase/LeftBehind.svelte";
 
     export let visible: boolean;
     let expanded = false;
@@ -63,6 +64,7 @@
 <DailyPublishing bind:this={shell} {visible} bind:tab savedExpanded={expanded && tab === "yours"} {openTeamCopy}>
     <svelte:fragment slot="saved">
         <LeftNote visible={visible && tab === "yours"} />
+        <LeftBehind visible={visible && tab === "yours"} />
         {#if failure}<p role="alert">{discoverWords($locale)[failure]}</p>{/if}
         <SavedTabs {visible} home yours onOpen={openSaved} bind:expanded />
     </svelte:fragment>

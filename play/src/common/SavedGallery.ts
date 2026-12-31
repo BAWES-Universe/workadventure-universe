@@ -94,7 +94,10 @@ const makers = {
     preview: action(empty, page),
 };
 // The Showcase: one public page per universe. An entry is a work on Discover, named as Discover names it.
-const showcaseEntry = entry.extend({ entryId: id, mine: z.boolean() });
+// Who sees something: the universe's members alone, or anyone. An older Orbit sends neither, and everything is for anyone.
+const audience = z.enum(["anyone", "members"]);
+// A members-only entry is its maker's own work at the version offered. It is opened through the Showcase (openEntry).
+const showcaseEntry = entry.extend({ entryId: id, mine: z.boolean(), membersOnly: z.boolean().optional() });
 const checking = z.enum(["checking", "needs_changes", "cant_verify"]).optional();
 const offered = z.object({
     entryId: id,
@@ -105,6 +108,8 @@ const offered = z.object({
 const showcase = z.object({
     universeId: id,
     universeName: z.string(),
+    // A private universe: the whole page is for its members
+    membersOnly: z.boolean().optional(),
     open: z.boolean(),
     organiser: z.boolean(),
     intro: z.string(),
@@ -115,6 +120,7 @@ const showcase = z.object({
     collections: z.array(
         z.object({
             id,
+            audience: audience.optional(),
             title: z.string(),
             intro: z.string(),
             state: checking,
@@ -131,25 +137,63 @@ const universe = z.object({ universeId: id });
 const entryTarget = universe.extend({ entryId: id });
 const words = z.object({ title: id, intro: z.string() });
 const arranged = { entries: z.array(id), removed: z.array(id) };
+const format = z.enum(["page", "app", "markdown", "svg"]);
+const opened = z.object({
+    title: z.string(),
+    kind: format,
+    makerName: z.string(),
+    version,
+    // An address made for this one opening; a text document has none and is sent as its text
+    url: z.string().url().nullable(),
+    urlExpiresAt: z.string().optional(),
+    content: z.string().nullable(),
+});
+// The person's work in Showcases they can no longer see
+const leftEntry = z.object({
+    universeId: id,
+    universeName: z.string(),
+    entryId: id,
+    kind: z.enum(["artifact", "brick_template"]),
+    title: z.string(),
+    artifactKind: format.nullable(),
+});
+const candidate = entry.extend({ onDiscover: z.boolean().optional(), justYou: z.boolean().optional() });
 const showcases = {
     // By the universe, or by the room a person stands in
     get: action(z.object({ universeId: id.optional(), roomUrl: z.string().max(2000).optional() }), page1, true),
     candidates: action(
         universe.extend({ collectionId: id.optional() }),
-        z.object({ items: z.array(entry), total: z.number().int().nonnegative() })
+        z.object({ items: z.array(candidate), total: z.number().int().nonnegative() })
     ),
     open: action(universe, changedShowcase),
     close: action(universe, changedShowcase),
     save: action(universe.extend({ intro: z.string(), ...arranged, collections: z.array(id) }), changedShowcase),
-    createCollection: action(universe.merge(words.partial({ intro: true })), changedShowcase),
+    createCollection: action(
+        universe.merge(words.partial({ intro: true })).extend({ audience: audience.optional() }),
+        changedShowcase
+    ),
     saveCollection: action(universe.merge(words).extend({ collectionId: id, ...arranged }), changedShowcase),
     deleteCollection: action(universe.extend({ collectionId: id }), changedShowcase),
-    offer: action(universe.merge(subject).extend({ collectionId: id.optional() }), changedShowcase),
+    // `audience` and `version` are what the offer screen showed: Orbit refuses a choice that has changed since
+    offer: action(
+        universe
+            .merge(subject)
+            .extend({ collectionId: id.optional(), audience: audience.optional(), version: version.optional() }),
+        changedShowcase
+    ),
+    // A maker moves their members-only work on to their newest version
+    update: action(entryTarget, changedShowcase),
+    openEntry: action(entryTarget, z.object({ opened })),
+    left: action(empty, z.object({ left: z.array(leftEntry) })),
     answer: action(entryTarget.extend({ collectionId: id.nullable(), add: z.boolean() }), changedShowcase),
     takeBack: action(entryTarget, changedShowcase),
     takeOut: action(entryTarget, changedShowcase),
 };
 export type ShowcaseView = z.infer<typeof showcase>;
+export type ShowcaseAudience = z.infer<typeof audience>;
+export type ShowcaseOpened = z.infer<typeof opened>;
+export type ShowcaseLeft = z.infer<typeof leftEntry>;
+export type ShowcaseCandidate = z.infer<typeof candidate>;
 export type ShowcaseEntry = z.infer<typeof showcaseEntry>;
 export type ShowcaseOffered = z.infer<typeof offered>;
 export type GalleryEndpoint = "collections" | "makers" | "showcases";

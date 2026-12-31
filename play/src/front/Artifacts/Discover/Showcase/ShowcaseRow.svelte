@@ -5,9 +5,12 @@
     import type { DiscoverCard } from "../api";
     import Card from "../Card.svelte";
     import type { ShowcaseDestination } from "../open";
-    import { changeShowcase, showcaseCard } from "./api";
+    import { savedWords } from "../../../../i18n/savedGallery";
+    import { creditLine } from "../credit";
+    import { changeShowcase, showcaseCard, type ShowcaseEntry } from "./api";
+    import { openShowcaseWork } from "./openWork";
     import { keepShowcase, roomShowcase } from "./state";
-    import { IconPlus } from "@wa-icons";
+    import { IconLock, IconPlus } from "@wa-icons";
 
     /* The first row of Discover's home: what the universe the player stands in picked to show. */
     export let onOpen: (card: DiscoverCard) => void;
@@ -16,7 +19,18 @@
     $: w = showcaseWords($locale);
     $: view = $roomShowcase;
     $: universe = view?.universeName ?? "";
-    $: cards = view?.open ? view.entries.slice(0, 8).map(showcaseCard) : [];
+    $: cards = view?.open ? view.entries.slice(0, 8).map((entry) => ({ entry, card: showcaseCard(entry) })) : [];
+
+    function open(entry: ShowcaseEntry, card: DiscoverCard) {
+        if (!entry.membersOnly || !view) return onOpen(card);
+        const credit = creditLine(entry, $locale);
+        void openShowcaseWork(
+            view.universeId,
+            universe,
+            entry,
+            credit ? savedWords($locale).byName.replace("{name}", () => credit) : ""
+        ).catch(() => (failed = true));
+    }
 
     let busy = false;
     let failed = false;
@@ -41,17 +55,27 @@
     <div class="head" data-testid="showcaseRow">
         <span>
             <h3><bdi>{w.name.replace("{universe}", () => universe)}</bdi></h3>
-            <small>{w.pickedBy.replace("{universe}", () => universe)}</small>
+            {#if view.membersOnly}
+                <small class="lock" data-testid="showcaseRowLock"><IconLock font-size="14" />{w.membersCanSee}</small>
+            {:else}
+                <small>{w.pickedBy.replace("{universe}", () => universe)}</small>
+            {/if}
         </span>
         <button type="button" data-testid="showcaseAll" on:click={() => view && show({ universeId: view.universeId })}
             >{discoverWords($locale).seeAll}</button
         >
     </div>
     <div class="rail">
-        {#each cards as card (card.kind + card.subjectId)}
-            <Card {card} {onOpen} />
+        {#each cards as { entry, card } (entry.entryId)}
+            <Card
+                {card}
+                onOpen={() => open(entry, card)}
+                plain={entry.membersOnly}
+                note={entry.membersOnly && !view.membersOnly ? w.onlyMembers : undefined}
+            />
         {/each}
     </div>
+    {#if failed}<p role="alert">{discoverWords($locale).offline}</p>{/if}
 {:else if view?.organiser}
     <button type="button" class="start" data-testid="showcaseStart" disabled={busy} on:click={start}>
         <span class="plus" aria-hidden="true"><IconPlus font-size="20" /></span>
@@ -88,6 +112,11 @@
         display: grid;
         min-width: 0;
         text-align: start;
+    }
+    .lock {
+        display: flex;
+        align-items: center;
+        gap: 6px;
     }
     h3 {
         font-family: inherit;

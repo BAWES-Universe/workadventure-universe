@@ -1,10 +1,27 @@
-import type { ShowcaseEntry, ShowcaseOffered, ShowcaseView, Subject } from "../../../../common/SavedGallery";
+import type {
+    ShowcaseAudience,
+    ShowcaseCandidate,
+    ShowcaseEntry,
+    ShowcaseLeft,
+    ShowcaseOffered,
+    ShowcaseOpened,
+    ShowcaseView,
+    Subject,
+} from "../../../../common/SavedGallery";
 import { showcaseWords } from "../../../../i18n/showcase";
 import { localUserStore } from "../../../Connection/LocalUserStore";
-import { asCard, type Collection, type Entry } from "../Saved/api";
+import { asCard, type Collection } from "../Saved/api";
 import type { DiscoverCard } from "../api";
 
-export type { ShowcaseEntry, ShowcaseOffered, ShowcaseView };
+export type {
+    ShowcaseAudience,
+    ShowcaseCandidate,
+    ShowcaseEntry,
+    ShowcaseLeft,
+    ShowcaseOffered,
+    ShowcaseOpened,
+    ShowcaseView,
+};
 export type ShowcaseCollection = ShowcaseView["collections"][number];
 
 async function send<T>(data: Record<string, unknown>): Promise<T> {
@@ -20,7 +37,7 @@ export const getShowcase = async (at: { universeId: string } | { roomUrl: string
     (await send<{ showcase: ShowcaseView | null }>({ action: "get", ...at })).showcase;
 
 export const getCandidates = (universeId: string, collectionId?: string) =>
-    send<{ items: Entry[]; total: number }>({
+    send<{ items: ShowcaseCandidate[]; total: number }>({
         action: "candidates",
         universeId,
         ...(collectionId ? { collectionId } : {}),
@@ -29,7 +46,7 @@ export const getCandidates = (universeId: string, collectionId?: string) =>
 export type Change =
     | { action: "open" | "close" }
     | { action: "save"; intro: string; entries: string[]; removed: string[]; collections: string[] }
-    | { action: "createCollection"; title: string; intro: string }
+    | { action: "createCollection"; title: string; intro: string; audience: ShowcaseAudience }
     | {
           action: "saveCollection";
           collectionId: string;
@@ -39,13 +56,19 @@ export type Change =
           removed: string[];
       }
     | { action: "deleteCollection"; collectionId: string }
-    | ({ action: "offer"; collectionId?: string } & Subject)
+    | ({ action: "offer"; collectionId?: string; audience: ShowcaseAudience; version: number } & Subject)
     | { action: "answer"; entryId: string; collectionId: string | null; add: boolean }
-    | { action: "takeBack" | "takeOut"; entryId: string };
+    | { action: "takeBack" | "takeOut" | "update"; entryId: string };
 
 /** Every change answers the Showcase as it now is, so the screen never guesses. */
 export const changeShowcase = (universeId: string, change: Change) =>
     send<{ showcase: ShowcaseView | null; createdId?: string }>({ universeId, ...change });
+
+/** A members-only entry's version for this member's one opening. */
+export const openShowcaseEntry = async (universeId: string, entryId: string) =>
+    (await send<{ opened: ShowcaseOpened }>({ action: "openEntry", universeId, entryId })).opened;
+
+export const getLeftBehind = async () => (await send<{ left: ShowcaseLeft[] }>({ action: "left" })).left;
 
 export const showcaseCard = (entry: ShowcaseEntry): DiscoverCard => asCard(entry);
 
@@ -75,23 +98,36 @@ export function collectionEntries(view: ShowcaseView, collection: ShowcaseCollec
     return collection.entryIds.flatMap((entryId) => byId.get(entryId) ?? []);
 }
 
-/** The address of the public web page, once Orbit has said that it is still on show. */
+/** Who sees a Showcase's page, or one of its collections. */
+export function seenBy(view: ShowcaseView, collection?: ShowcaseCollection): ShowcaseAudience {
+    if (collection) return collection.audience ?? "anyone";
+    return view.membersOnly ? "members" : "anyone";
+}
+
+/**
+ * The address of a Showcase or collection, once Orbit has said that it is still on show. A public one has a web page. One for
+ * members only has none, so its link opens it in the game, where the reader is asked who they are.
+ */
 export async function showcaseAddress(universeId: string, collectionId?: string): Promise<string> {
-    const { ADMIN_URL } = await import("../../../Enum/EnvironmentVariable");
-    if (!ADMIN_URL) throw new Error("Orbit unavailable");
     const view = await getShowcase({ universeId });
     const collection = collectionId ? view?.collections.find((one) => one.id === collectionId) : undefined;
     if (!view?.open || (collectionId && (!collection || (collection.state && !collection.earlier))))
         throw new Error("Not public");
+    if (seenBy(view, collection) === "members") {
+        const inside = collectionId ? "&collection=" + encodeURIComponent(collectionId) : "";
+        return `${window.location.origin}/#discover=1&showcase=${encodeURIComponent(universeId)}${inside}&view=1`;
+    }
+    const { ADMIN_URL } = await import("../../../Enum/EnvironmentVariable");
+    if (!ADMIN_URL) throw new Error("Orbit unavailable");
     const path = ADMIN_URL.replace(/\/+$/, "") + "/showcase/" + encodeURIComponent(universeId);
     return collectionId ? path + "/" + encodeURIComponent(collectionId) : path;
 }
 
-export type Refusal = "notListed" | "changed" | "full" | "tooMany" | "notSaved";
+export type Refusal = "notListed" | "changed" | "full" | "tooMany" | "removed" | "notSaved";
 /** Which words say why a change was refused. Without a reason it knows, it only says that nothing was saved. */
 export function refusal(error: unknown): Refusal {
     const code = (error as { code?: string } | undefined)?.code;
     if (code === "not_listed") return "notListed";
-    if (code === "changed" || code === "full") return code;
+    if (code === "changed" || code === "full" || code === "removed") return code;
     return code === "too_many" ? "tooMany" : "notSaved";
 }

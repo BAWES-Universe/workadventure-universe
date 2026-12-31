@@ -45,7 +45,14 @@
         removed.length > 0 ||
         !same(rows, startRows) ||
         !same(groups, startGroups);
-    $: addable = collection ? view.entries.filter((entry) => !rows.some((row) => row.entryId === entry.entryId)) : [];
+    // An "Anyone" collection takes nothing that only members may see
+    $: addable = collection
+        ? view.entries.filter(
+              (entry) =>
+                  (collection.audience === "members" || !entry.membersOnly) &&
+                  !rows.some((row) => row.entryId === entry.entryId)
+          )
+        : [];
 
     function moved<T>(list: T[], from: number, to: number): T[] {
         const next = [...list];

@@ -3863,10 +3863,12 @@ export class GameScene extends DirtyScene {
         // A guest who signed in to offer their work comes back to the offer
         resumeOffer();
         if (!urlManager.getHashParameter("discover")) return;
-        // A Showcase's web page sends "#discover=1&showcase=<universe>[&collection=<id>]" to offer work there
+        // A Showcase's web page sends "#discover=1&showcase=<universe>[&collection=<id>]" to offer work there. The
+        // link a member shares to a members-only page adds "view=1": it only opens the page
         const universeId = urlManager.getHashParameter("showcase");
         if (universeId) {
-            openShowcase({ universeId, collectionId: urlManager.getHashParameter("collection"), offer: true });
+            const offer = urlManager.getHashParameter("view") !== "1";
+            openShowcase({ universeId, collectionId: urlManager.getHashParameter("collection"), offer });
         } else openDiscover();
         urlManager.clearHashParameter();
     }
