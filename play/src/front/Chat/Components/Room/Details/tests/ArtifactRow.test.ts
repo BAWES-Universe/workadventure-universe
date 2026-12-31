@@ -48,38 +48,46 @@ describe("a row of Your artifacts (Publish round 2)", () => {
     }
 
     it("says who sees it, and never a version number", async () => {
-        expect(await line({ openScope: "me" })).toBe("By Scout · Just you");
+        expect(await line({ openScope: "me" })).toBe("By you with Scout · Just you");
         row?.$destroy();
         target.remove();
         expect(await line({ openScope: "link", published: { version: 5, at: AT }, version: 5 })).toBe(
-            "By Scout · Published"
+            "By you with Scout · Published"
         );
         row?.$destroy();
         target.remove();
         expect(await line({ openScope: "link", published: null, followsLatest: true })).toBe(
-            "By Scout · Every change goes live"
+            "By you with Scout · Every change goes live"
         );
         row?.$destroy();
         target.remove();
         expect(await line({ openScope: "link", published: null, followsLatest: false })).toBe(
-            "By Scout · Not published"
+            "By you with Scout · Not published"
         );
         row?.$destroy();
         target.remove();
-        expect(await line({ openScope: "chat" })).toBe("By Scout · People in this chat");
+        expect(await line({ openScope: "chat" })).toBe("By you with Scout · People in this chat");
     });
 
     it("marks the changes that are not published yet", async () => {
         expect(await line({ openScope: "link", published: { version: 3, at: AT }, version: 5 })).toBe(
-            "By Scout · Published · Unpublished changes"
+            "By you with Scout · Published · Unpublished changes"
         );
         expect(target.querySelector(".dot")).not.toBeNull();
     });
 
     it("says the same in Arabic, with no version number", async () => {
         expect(await line({ openScope: "link", published: { version: 3, at: AT }, version: 5 }, true, "ar-SA")).toBe(
-            "من Scout · منشورة · تغييرات غير منشورة"
+            "منك مع Scout · منشورة · تغييرات غير منشورة"
         );
+    });
+
+    it("names whose it is beside the Brick when it is not the reader's", async () => {
+        expect(await line({ openScope: "me", yours: false })).toBe("By Sara with Scout · Just you");
+        row?.$destroy();
+        target.remove();
+        // A guest's has no person to name
+        expect(await line({ openScope: "me", yours: false, owner: null })).toBe("By Scout · Just you");
     });
 
     it("keeps a chat's own list as it was: its kind, version and when", async () => {
