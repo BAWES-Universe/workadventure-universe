@@ -11,6 +11,7 @@ import type { RememberScope, SavedAction } from './OrbitActions';
 import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
 import { fileCardWords, isBuiltInFileAction } from './ComputerFileCard';
+import { isBuiltInTeamAction, teamCardWords } from './TeamCard';
 import { batchCalls, batchExtras, describeBatch, plainLabel, plainList, plainWords, readsAsWords, withoutProvider } from './AppBatch';
 import { PEOPLE_SERVER, peopleCardWords } from './PeopleCard';
 
@@ -160,6 +161,9 @@ export function cardWords(toolName: string, toolTitle: string | undefined, args:
     if (file) return file;
     const people = serverId === PEOPLE_SERVER ? peopleCardWords(toolName, args) : null;
     if (people) return people;
+    // So has the card of a change to a shared Brick
+    const team = isBuiltInTeamAction(toolName, serverId) ? teamCardWords(toolName, args) : null;
+    if (team) return team;
     const batch = describeBatch(args, appName);
     if (!batch) return { title: cardTitle(toolName, toolTitle), lines: argumentLines(args, inputSchema) };
     const title = clip(batch.title, TITLE_MAX);

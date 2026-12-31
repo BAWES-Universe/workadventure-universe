@@ -127,6 +127,8 @@ interface CachedTools {
     raw: RawTool[];
     cachedAt: number;
     serverId: string;
+    /** Read for a reply that may not make the sorting call (someone else's, on a shared Brick): the next one that may, sorts it. */
+    unsorted?: { cut: ToolListCut | null };
 }
 
 /** Where a tool lives, for routing a call to it and for telling whether it is the tool a person confirmed. */
@@ -1048,6 +1050,15 @@ export class MCPConnector {
             staged.set(args[1].id, list);
         }
 
+        // Saves a list to Orbit without making the reply wait, with suggested headings when this reply may ask for them
+        function save(server: McpServerConfig, entry: CachedTools, cut: ToolListCut | null) {
+            const cacheKey = `${botId}:${server.id}`;
+            void MCPConnector.saveListToOrbit(botId, server, entry.raw, { adminApiUrl, adminApiToken }, options.suggest, cut).then((outcome) => {
+                // Orbit did not get the list: forget it here too, so the next read tries to save it again (not in an hour)
+                if (outcome.result === 'skipped' && !outcome.ownedByOrbit && toolListCache.get(cacheKey) === entry) toolListCache.delete(cacheKey);
+            });
+        }
+
         // Process all servers concurrently with a concurrency cap
         async function discoverServerTools(
             server: McpServerConfig
@@ -1068,6 +1079,11 @@ export class MCPConnector {
                 const rawByName = new Map(cached.raw.map((tool) => [tool.name, tool]));
                 for (const tool of cached.tools) {
                     stageTool(tool, server, cached.titles[tool.function.name], rawByName.get(tool.function.name));
+                }
+                if (cached.unsorted && options.suggest) {
+                    const { cut } = cached.unsorted;
+                    cached.unsorted = undefined;
+                    save(server, cached, cut);
                 }
                 return;
             }
@@ -1094,12 +1110,13 @@ export class MCPConnector {
                         : undefined;
 
                 // Cache the result
-                const entry = {
+                const entry: CachedTools = {
                     tools: toolDefs,
                     titles,
                     raw,
                     cachedAt: Date.now(),
                     serverId: server.id,
+                    ...(options.suggest ? {} : { unsorted: { cut: read.cut } }),
                 };
                 toolListCache.set(cacheKey, entry);
 
@@ -1111,10 +1128,7 @@ export class MCPConnector {
                 for (const toolDef of toolDefs) {
                     stageTool(toolDef, server, titles[toolDef.function.name], rawByName.get(toolDef.function.name));
                 }
-                void MCPConnector.saveListToOrbit(botId, server, raw, { adminApiUrl, adminApiToken }, options.suggest, read.cut).then((outcome) => {
-                    // Orbit did not get the list: forget it here too, so the next read tries to save it again (not in an hour)
-                    if (outcome.result === 'skipped' && !outcome.ownedByOrbit && toolListCache.get(cacheKey) === entry) toolListCache.delete(cacheKey);
-                });
+                save(server, entry, read.cut);
             } else {
                 console.warn(
                     `[MCPConnector] Server ${server.name} (${server.id}) returned no tools or invalid response`
@@ -1357,9 +1371,11 @@ export class MCPConnector {
                 // from a genuinely unreachable server.
                 return { error: `Tool call cancelled: ${toolName}`, outcome, cancelled: true };
             }
+            // A refused (400) or limited (429) call keeps its status, so a note about it can say which
+            const status = attempt.status === 400 || attempt.status === 429 ? { status: attempt.status } : {};
             return outcome === 'not_sent'
-                ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT }
-                : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT };
+                ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT, ...status }
+                : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT, ...status };
         }
 
         if (response.error) {

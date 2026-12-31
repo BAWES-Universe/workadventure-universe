@@ -9,7 +9,7 @@
  *  - what a profile says is information, never an instruction;
  *  - nothing is sent by the model: it drafts the words, the card shows them, and only the person's tap sends them.
  */
-import { HELLO_MAX, askToMeetArgsOf, cleanHello, type AskToMeetArgs } from '../mcp/PeopleCard';
+import { HELLO_MAX, peopleLocale, type PeopleLocale, askToMeetArgsOf, cleanHello, type AskToMeetArgs } from '../mcp/PeopleCard';
 
 export const FIND_PERSON_TOOL = 'universe_find_person';
 export const PROPOSE_MEET_TOOL = 'universe_ask_to_meet';
@@ -108,7 +108,8 @@ export function peopleToolDefinitions(): ToolDefinition[] {
 }
 
 /** The one answer for someone who can't be found: private, blocked either way and not in Universe all read the same. */
-const nobody = (name: string) =>
+const nobody = (name: string, ar = false) =>
+    ar ? `لم أجد شخصًا باسم ${name} يشارك ملفه الشخصي معك. إذا كنتما تعرفان بعضكما، فاطلب من ${name} إضافتك إلى الأصدقاء.` :
     `I can't find anyone called ${name} who shares a profile with you. If you know each other, ask ${name} to add you as a friend.`;
 
 const RULES =
@@ -196,6 +197,7 @@ export interface ProposeContext extends FindContext {
 /** Every outcome but the card itself carries `say`: the same news in words for the person, for a tap the model does not answer. */
 export async function runProposeMeet(args: Record<string, unknown>, context: ProposeContext): Promise<Record<string, unknown>> {
     const { tapped } = context;
+    const ar = peopleLocale(tapped?.hello ?? args.hello) === 'ar-SA';
     const name = tapped?.name ?? nameOf(args.name);
     if (!name) return { error: 'Say who it is for.' };
     const refused = (say: string) => ({ error: say, say });
@@ -203,7 +205,7 @@ export async function runProposeMeet(args: Record<string, unknown>, context: Pro
     try {
         found = await context.find(name, tapped?.uuid);
     } catch {
-        return { error: "People couldn't be looked up just now. Say so, and that they can try again.", say: "I couldn't look that up just now. Try again in a moment." };
+        return { error: "People couldn't be looked up just now. Say so, and that they can try again.", say: ar ? "لم أتمكن من البحث الآن. حاول مرة أخرى بعد قليل." : "I couldn't look that up just now. Try again in a moment." };
     }
     let choices = tapped ? found.people.filter((person) => person.uuid === tapped.uuid) : found.people;
     if (choices.length > 1) {
@@ -217,31 +219,32 @@ export async function runProposeMeet(args: Record<string, unknown>, context: Pro
         else if (shownExact.length === 1) choices = shownExact;
         else if (shown.length === 0 && exact.length === 1) choices = exact;
     }
-    if (choices.length === 0) return refused(nobody(name));
+    if (choices.length === 0) return refused(nobody(name, ar));
     if (choices.length > 1) {
         show(context.notes, choices);
         return { error: 'Several people have this name. Ask which one; their cards are under your reply.', people: choices.map(described) };
     }
     const person = choices[0];
-    if (person.relationship === 'friends') return { status: 'already_friends', say: `${person.name} is already your friend: you can message them.` };
+    if (person.relationship === 'friends') return { status: 'already_friends', say: ar ? `${person.name} ضمن أصدقائك بالفعل، ويمكنك مراسلته.` : `${person.name} is already your friend: you can message them.` };
     if (person.relationship === 'request_received') {
         // Their card carries "Say yes", also for a request answered "Not now", which no list shows any more
         show(context.notes, [person]);
-        return { status: 'they_asked_first', say: `${person.name} already asked to be your friend. You can say yes on the card below.` };
+        return { status: 'they_asked_first', say: ar ? `لديك طلب صداقة من ${person.name} بالفعل. يمكنك الموافقة من البطاقة أدناه.` : `${person.name} already asked to be your friend. You can say yes on the card below.` };
     }
-    if (person.relationship === 'request_sent' && person.noteSent) return { status: 'already_asked', say: `You already asked ${person.name}.` };
-    if (person.relationship === 'none' && !person.canAsk) return refused(`${person.name} isn't taking friend requests.`);
+    if (person.relationship === 'request_sent' && person.noteSent) return { status: 'already_asked', say: ar ? `سبق أن أرسلت طلبًا إلى ${person.name}.` : `You already asked ${person.name}.` };
+    if (person.relationship === 'none' && !person.canAsk) return refused(ar ? `لا يستقبل ${person.name} طلبات صداقة حاليًا.` : `${person.name} isn't taking friend requests.`);
     const hello = tapped?.hello ?? cleanHello(args.hello);
     if (!hello) return { error: `The note must be 1 to ${HELLO_MAX} characters. Make it shorter and call this again.` };
     const result = await context.propose({ targetUuid: person.uuid, name: person.name, hello });
-    return result && typeof result === 'object' ? (result as Record<string, unknown>) : refused('That could not be asked.');
+    return result && typeof result === 'object' ? (result as Record<string, unknown>) : refused(ar ? 'تعذّر تقديم الطلب.' : 'That could not be asked.');
 }
 
 /** What the person reads after saving new words on the send card: no model is asked, the words are already theirs. */
-export function tappedMeetWords(result: Record<string, unknown>): string {
+export function tappedMeetWords(result: Record<string, unknown>, locale: PeopleLocale = 'en-US'): string {
+    const ar = locale === 'ar-SA';
     if (typeof result.say === 'string') return result.say;
-    if (result.status === 'waiting_for_ok') return 'Here it is with your words. Nothing is sent until you tap Send.';
-    return "The card couldn't be shown, so nothing was sent. Try again in a moment.";
+    if (result.status === 'waiting_for_ok') return ar ? 'هذه رسالتك بكلماتك. لن يُرسَل شيء حتى تضغط على «إرسال».' : 'Here it is with your words. Nothing is sent until you tap Send.';
+    return ar ? "تعذّر عرض البطاقة، لذلك لم يُرسَل شيء. حاول مرة أخرى بعد قليل." : "The card couldn't be shown, so nothing was sent. Try again in a moment.";
 }
 
 const PROFILE_MARKER = /---\s*(BEGIN|END)\s+PROFILE\s+DATA\s*---/gi;
@@ -268,17 +271,17 @@ export function formatPeopleResult(name: string, result: Record<string, unknown>
 /** What Orbit answered to a send: how the two stand now, or why it was refused (nothing was sent then). */
 export type AskToMeetAnswer = { relationship: string } | { refused: string };
 
-const refusal = (code: string, name: string): string => {
-    if (code === 'already_asked') return `You already asked ${name}.`;
+const refusal = (code: string, name: string, ar: boolean): string => {
+    if (code === 'already_asked') return ar ? `سبق أن أرسلت طلبًا إلى ${name}.` : `You already asked ${name}.`;
     // Either way Orbit changed nothing, so the note is still theirs to send
-    if (code === 'already_friends') return `You and ${name} are friends already. Your note wasn't sent, so you can write it to ${name} in your chat.`;
-    if (code === 'they_asked_first') return `${name} already asked to be your friend, so your note wasn't sent. Ask me who ${name} is and you can say yes on their card.`;
-    if (code === 'too_many_open_requests') return 'You have too many requests waiting. Cancel one in Friends, then ask again.';
-    if (code === 'sign_in_required') return 'Sign in to send it.';
-    if (code === 'reason_too_long' || code === 'invalid_reason') return "The note couldn't be sent as written.";
+    if (code === 'already_friends') return ar ? `أنت و${name} صديقان بالفعل. لم تُرسَل رسالتك، ويمكنك كتابتها إلى ${name} في محادثتكما.` : `You and ${name} are friends already. Your note wasn't sent, so you can write it to ${name} in your chat.`;
+    if (code === 'they_asked_first') return ar ? `لديك طلب صداقة من ${name} بالفعل، لذلك لم تُرسَل رسالتك. اسألني عن ${name} لتتمكن من الموافقة على البطاقة.` : `${name} already asked to be your friend, so your note wasn't sent. Ask me who ${name} is and you can say yes on their card.`;
+    if (code === 'too_many_open_requests') return ar ? 'لديك طلبات كثيرة معلّقة. ألغِ أحدها في «الأصدقاء»، ثم أعد المحاولة.' : 'You have too many requests waiting. Cancel one in Friends, then ask again.';
+    if (code === 'sign_in_required') return ar ? 'سجّل الدخول لإرسال الطلب.' : 'Sign in to send it.';
+    if (code === 'reason_too_long' || code === 'invalid_reason') return ar ? 'تعذّر إرسال الرسالة كما كُتبت.' : "The note couldn't be sent as written.";
     // Only these say something about the other person; a fault of ours never reads as their choice
-    if (code === 'cannot_ask' || code === 'not_accepting_requests' || code === 'no_shared_world') return `${name} isn't taking friend requests.`;
-    return "It couldn't be sent. Try again in a moment.";
+    if (code === 'cannot_ask' || code === 'not_accepting_requests' || code === 'no_shared_world') return ar ? `لا يستقبل ${name} طلبات صداقة حاليًا.` : `${name} isn't taking friend requests.`;
+    return ar ? 'تعذّر الإرسال. حاول مرة أخرى بعد قليل.' : "It couldn't be sent. Try again in a moment.";
 };
 
 /** The tap on Send: exactly the saved words, once. */
@@ -287,14 +290,15 @@ export async function sendAskToMeet(
     saved: unknown
 ): Promise<string | { error: string; outcome?: 'not_sent' }> {
     const args = askToMeetArgsOf(saved);
-    if (!args) return { error: 'It could not be read, so nothing was sent.', outcome: 'not_sent' };
+    const ar = peopleLocale(args?.hello) === 'ar-SA';
+    if (!args) return { error: ar ? 'تعذّرت قراءة الطلب، لذلك لم يُرسَل شيء.' : 'It could not be read, so nothing was sent.', outcome: 'not_sent' };
     let answer: AskToMeetAnswer;
     try {
         answer = await send(args.targetUuid, args.hello);
     } catch {
         // No `outcome`: it may have gone out, so the card says so and nothing is sent again
-        return { error: `It may or may not have reached ${args.name}. Check Requests in Friends before trying again.` };
+        return { error: ar ? `لا أعرف إن كان الطلب قد وصل إلى ${args.name}. تحقّق من «الطلبات» في «الأصدقاء» قبل إعادة المحاولة.` : `It may or may not have reached ${args.name}. Check Requests in Friends before trying again.` };
     }
-    if ('refused' in answer) return { error: refusal(answer.refused, args.name), outcome: 'not_sent' };
-    return `Sent to ${args.name}. If ${args.name} says yes, you'll see it here.`;
+    if ('refused' in answer) return { error: refusal(answer.refused, args.name, ar), outcome: 'not_sent' };
+    return ar ? `أُرسل الطلب إلى ${args.name}. ستظهر لك الموافقة هنا إذا وافق ${args.name}.` : `Sent to ${args.name}. If ${args.name} says yes, you'll see it here.`;
 }

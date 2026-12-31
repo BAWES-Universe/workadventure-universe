@@ -221,6 +221,22 @@ describe('the send card', () => {
         expect(words.meet).toEqual({ uuid: 'uuid-lina', name: 'Lina', hello: HELLO });
     });
 
+    it('shows the prompt, buttons and follow-up in Arabic without changing the submitted words', async () => {
+        const arabic = { ...args, name: 'لينا', hello: 'مرحبًا لينا، أنا آدم.' };
+        const words = peopleCardWords(ASK_TO_MEET_TOOL, arabic)!;
+        expect(words).toEqual(peopleCardWords(ASK_TO_MEET_TOOL, arabic, 'ar-SA'));
+        expect(words.title).toBe('هل أرسل هذه الرسالة إلى لينا؟');
+        expect(words.buttons).toEqual({ approve: 'إرسال', decline: 'عدم الإرسال' });
+        expect(words.lines[0].text).toBe(arabic.hello);
+        expect(words.lines[1].text).toContain('موقع الآخر');
+        expect(peopleCardWords(ASK_TO_MEET_TOOL, arabic, 'en-US')?.title).toBe('Send this to لينا?');
+        expect(tappedMeetWords({ status: 'waiting_for_ok' }, 'ar-SA')).toContain('«إرسال»');
+        const send = vi.fn(async () => ({ relationship: 'request_sent' }));
+        expect(await sendAskToMeet(send, arabic)).toContain('أُرسل الطلب');
+        expect(send).toHaveBeenCalledWith(arabic.targetUuid, arabic.hello);
+        expect(await sendAskToMeet(async () => ({ refused: 'already_asked' }), arabic)).toEqual({ error: 'سبق أن أرسلت طلبًا إلى لينا.', outcome: 'not_sent' });
+    });
+
     it('reads only words that are saved as they are shown', () => {
         expect(cleanHello('a‮b​c')).toBe('abc');
         for (const words of ['مرحبا \u200f لينا', 'a \u2060 b', 'x\u{e0041}\u{e0042} y', '🏴\u{e0067}\u{e0062}\u{e007f} flag']) {
@@ -684,7 +700,7 @@ describe("in a Brick's chat", () => {
         await bridge.onEvent(invite());
         const stillTheirs = vi.spyOn(bridge as any, 'stillTheirs').mockReturnValue(false);
         await bridge.sayHowItEnded({ botId: BRICK, roomId: ROOM, title: 'Ask to meet Lina', state: 'done', theirsOnly: true, person: { uuid: 'uuid-adam', matrixUserId: ADAM } });
-        expect(deps.reply.mock.calls.at(-1)![4 as never]).toEqual({ roomId: ROOM, onlyThem: expect.any(Function), note: true, theirsOnly: true });
+        expect(deps.reply.mock.calls.at(-1)![4 as never]).toEqual({ roomId: ROOM, onlyThem: expect.any(Function), note: true, theirsOnly: true, onReviewCard: expect.any(Function), onReviewNotes: expect.any(Function) });
         expect(client.sendText.mock.calls).toEqual([[BRICK_USER, ROOM, MEET_OUTCOME_ELSEWHERE_LINE]]);
         stillTheirs.mockRestore();
     });

@@ -1,3 +1,4 @@
+import type { ReviewCard } from "@workadventure/shared-utils/src/ReviewCard";
 import type { IContent, MatrixEvent, Room } from "matrix-js-sdk";
 import { Direction, EventStatus, EventType, MatrixEventEvent, MsgType, RelationType } from "matrix-js-sdk";
 import type { Readable, Writable } from "svelte/store";
@@ -38,11 +39,13 @@ import {
     type MadeBrick,
 } from "../../Bricks/Brick";
 import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
+import { readSkillOffer, type SkillOffer } from "../../Bricks/Skills/BrickSkill";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
+import { readBotReview } from "../../Bots/BotReview";
 import { readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
@@ -56,11 +59,13 @@ import type {
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
 import { readPeople, type PersonProfile } from "../../Bricks/Meet";
+import { isPageFile, PAGE_AUTO_BYTES } from "../../../FileViewer/htmlPage";
+import { forgetLaterAddress, laterAddress } from "../../../FileViewer/laterFiles";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
-import { holdMatrixMedia } from "./MatrixMedia";
+import { holdMatrixMedia, resolveMatrixMediaUrl } from "./MatrixMedia";
 import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
 import { currentDeleteState, deleteStateOf, setDeleteState } from "./MatrixDeleteState";
 
@@ -254,6 +259,8 @@ export class MatrixChatMessage implements ChatMessage {
     people: PersonProfile[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
+    /** A skill the Brick offers to keep. */
+    brickSkillOffer: SkillOffer | undefined;
     /** A note the Brick tried to send and could not confirm. */
     brickReportUnconfirmed: boolean;
     brickWork: BrickWorkNote | undefined;
@@ -269,6 +276,8 @@ export class MatrixChatMessage implements ChatMessage {
     readonly ask: Writable<BotAsk | undefined>;
     /** A bot's steps line (#1545): the bot server updates this one message while the bot works. */
     readonly steps: Writable<BotSteps | undefined>;
+    /** A long file review's card: the bot server updates it in place while it works. */
+    readonly review: Writable<ReviewCard | undefined>;
     /** The card of a change to how much a Brick says; the bot server edits it once it is taken back. */
     readonly answers: Writable<AnswersCard | undefined>;
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
@@ -287,6 +296,13 @@ export class MatrixChatMessage implements ChatMessage {
     readonly canReply = writable(true);
     private isShown = false;
     private mediaHold: MatrixMediaHold | undefined;
+    /** The person tapped "Load" on a file that was held back: from then on it is fetched like any other. */
+    private mediaAsked = false;
+    /** Fetches a held-back file's address when Save, Send to or Forward needs it. */
+    private readonly fetchLater = (): Promise<string | undefined> => {
+        const original = this.event.getOriginalContent();
+        return resolveMatrixMediaUrl(this.room.client, original.url ?? original.file);
+    };
     private myReactions = new Map<string, MyReaction>();
     /** The pictures events of a Brick's card reply that were told to this message as they came (the room timeline's own are read when the cards are). */
     private pictureEvents = new Map<string, MatrixEvent>();
@@ -314,6 +330,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickMade = cards.brickMade;
         this.people = cards.people;
         this.brickReports = cards.brickReports;
+        this.brickSkillOffer = cards.brickSkillOffer;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
@@ -321,6 +338,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
+        this.review = writable(readBotReview(event.getSender(), this.stepsContent()));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
@@ -538,6 +556,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.event.off(MatrixEventEvent.Decrypted, this.onDecrypted);
         if (this.groupMembers) get(this.groupMembers).forEach((member) => member !== this && member.destroy());
         this.releaseMedia();
+        forgetLaterAddress(this.id, this.fetchLater);
         this.relations?.destroy();
     }
 
@@ -665,6 +684,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickMade: readBrickMade(sender, content),
             people: readPeople(sender, content),
             brickReports: readBrickReports(sender, content),
+            brickSkillOffer: readSkillOffer(sender, content),
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
@@ -718,6 +738,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickMade: this.brickMade,
             people: this.people,
             brickReports: this.brickReports,
+            brickSkillOffer: this.brickSkillOffer,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,
             brickOffer: this.brickOffer,
@@ -731,6 +752,7 @@ export class MatrixChatMessage implements ChatMessage {
     private loadMediaUrl() {
         this.releaseMedia();
         if (!this.isShown || this.type === "text" || this.event.isDecryptionFailure()) return;
+        if (!this.mediaAsked && this.heldBackSize() !== undefined) return;
         const content = this.event.getOriginalContent();
         // In an encrypted chat, files sent by other apps (Element) are encrypted too: they come as `file`, not `url`.
         const info: unknown = content.info;
@@ -746,7 +768,15 @@ export class MatrixChatMessage implements ChatMessage {
             typeof mimetype === "string" ? mimetype : undefined
         );
         this.mediaHold = hold;
-        const failed = () => this.content.update((content) => ({ ...content, mediaFailed: true }));
+        const failed = () => {
+            // A held-back file that did not come goes back to asking: its Load button is there again.
+            if (this.mediaAsked && this.heldBackSize() !== undefined) {
+                this.mediaAsked = false;
+                this.content.update((content) => ({ ...content, asked: undefined }));
+                return;
+            }
+            this.content.update((content) => ({ ...content, mediaFailed: true }));
+        };
         hold.url
             .then((url) => {
                 if (this.mediaHold !== hold) return;
@@ -764,7 +794,43 @@ export class MatrixChatMessage implements ChatMessage {
         this.mediaHold = undefined;
     }
 
+    /**
+     * The size of a web page file too big to download before the person asks (`PAGE_AUTO_BYTES`), else undefined. A
+     * file sent with others is in their gallery, which fetches all of them. The size is the sender's word: the card
+     * checks the real one before it runs the page.
+     */
+    private heldBackSize(): number | undefined {
+        if (this.type !== "file" || this.event.isRedacted()) return undefined;
+        const content = this.event.getOriginalContent();
+        // Read from the content: an encrypted message's `groupTag` is set only after its content is first read.
+        if (readMediaGroup(content) !== undefined || !isPageFile(this.getMediaFileName(content))) return undefined;
+        const info: unknown = content.info;
+        const size = typeof info === "object" && info !== null ? (info as Record<string, unknown>).size : undefined;
+        return typeof size === "number" && size > PAGE_AUTO_BYTES ? size : undefined;
+    }
+
+    private loadHeldBack(): void {
+        if (this.mediaAsked) return;
+        this.mediaAsked = true;
+        this.content.update((content) => ({ ...content, asked: true }));
+        this.loadMediaUrl();
+    }
+
     private getMessageContent(): ChatMessageContent {
+        const content = this.getArrivedContent();
+        const size = this.heldBackSize();
+        if (size === undefined) return content;
+        const address = laterAddress(this.id, this.fetchLater);
+        // It stays on the content once loaded too: released and shown again, the file is still one that is asked for.
+        return {
+            ...content,
+            deferred: { size, address, load: () => this.loadHeldBack() },
+            asked: this.mediaAsked || undefined,
+        };
+    }
+
+    /** What the message says, without its file's address. */
+    private getArrivedContent(): ChatMessageContent {
         const content = this.readMessageContent();
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
@@ -807,6 +873,7 @@ export class MatrixChatMessage implements ChatMessage {
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||
+            get(this.review) ||
             get(this.answers) ||
             get(this.ask)
         );
@@ -1184,6 +1251,13 @@ export class MatrixChatMessage implements ChatMessage {
         if (!sender || sender !== this.event.getSender()) return;
         const steps = readBotSteps(sender, newContent);
         if (steps) this.steps.set(steps);
+    }
+
+    /** An update of a review card: only its own sender can change it. */
+    public modifyReview(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
+        if (!sender || sender !== this.event.getSender()) return;
+        const review = readBotReview(sender, newContent);
+        if (review) this.review.set(review);
     }
 
     /** An update of the card of a change to how much a Brick says: only its own sender can change it. */

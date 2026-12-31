@@ -1,3 +1,9 @@
+import {
+    REVIEW_NOTES_FIELD,
+    REVIEW_STOP_EVENT,
+    reviewLine,
+    reviewStopContent,
+} from "@workadventure/shared-utils/src/ReviewCard";
 import type {
     IContent,
     IPushRule,
@@ -42,8 +48,13 @@ import type {
     memberTypingInformation,
 } from "../ChatConnection";
 import { ChatPermissionLevel, InvitationNoLongerAvailableError } from "../ChatConnection";
+import type { ReviewedFile } from "../../Bots/openReviewPlace";
 import { isAChatRoomIsVisible, navChat, selectedChatMessageToReply, botsChatIds } from "../../Stores/ChatStore";
+import { freshenFileLimits, mediaCeiling, sendLimit } from "../../../FileViewer/FileLimits";
+import { botIdFromChatId } from "../../Bots/BotChatStatus";
+import { UploadFailure } from "../../Components/Room/UploadFailure";
 import { readBotSteps } from "../../Bots/BotSteps";
+import { readBotReview } from "../../Bots/BotReview";
 import { brickAnswersChanged, readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import { BOT_ASK_ANSWER_EVENT, botAskAnswerContent, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
@@ -85,7 +96,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
-import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
+import { changingMatrixAvatarStore, holdMatrixMedia, resolveMatrixMediaUrl, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
 import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
 import { saveDirectRooms } from "./directRooms";
@@ -770,14 +781,21 @@ export class MatrixChatRoom
         if (senderID && get(botsChatIds).includes(senderID)) return;
         if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && !get(this.areNotificationsMuted)) {
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
-            // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.)
+            // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.) A file review's
+            // cards and its notes file are parts of an answer too: the answer's words are what is told.
             const content = event?.getContent();
-            if (
-                !content ||
-                (!readBotSteps(senderID, content) &&
-                    !readBotAnswers(senderID, content) &&
-                    !readNoteTranscript(senderID, content))
-            ) {
+            // A finished review that came with no words of the Brick's is the answer itself: it is told
+            const review = readBotReview(senderID, content);
+            const partOfAnAnswer =
+                content !== undefined &&
+                Boolean(
+                    readBotSteps(senderID, content) ||
+                        readNoteTranscript(senderID, content) ||
+                        readBotAnswers(senderID, content) ||
+                        (review && !review.alone) ||
+                        (content[REVIEW_NOTES_FIELD] === true && botIdFromChatId(senderID))
+                );
+            if (!partOfAnAnswer) {
                 this.notifyNewMessage(message);
                 message.notified = true;
                 if (!isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
@@ -876,6 +894,7 @@ export class MatrixChatRoom
                 else edited?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
+                this.messages.get(event_id)?.modifyReview(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAnswers(event.getSender(), newContent);
                 if (readBotAnswers(event.getSender(), newContent)) brickAnswersChanged.update((count) => count + 1);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
@@ -1062,6 +1081,83 @@ export class MatrixChatRoom
             BOT_ASK_ANSWER_EVENT as never,
             botAskAnswerContent(ask, tap) as never
         );
+    }
+
+    /** "Stop" on a review's card: only the review and the card are sent; the bot server checks who tapped. */
+    async stopReview(review: string, cardEventId: string): Promise<void> {
+        await this.matrixRoom.client.sendEvent(
+            this.matrixRoom.roomId,
+            REVIEW_STOP_EVENT as never,
+            reviewStopContent(review, cardEventId) as never
+        );
+    }
+
+    /**
+     * The file a review card's links read, ready to open: the message the card names. A card that names none is matched by
+     * name AND size among the files that were there when it came, and only when a single file matches. Undefined when it is
+     * not among the messages loaded here, or the card itself is not (then "was there when the card came" cannot be told).
+     */
+    async reviewedFile(
+        name: string,
+        bytes: number,
+        cardMessageId?: string,
+        sourceEventId?: string
+    ): Promise<ReviewedFile | undefined> {
+        // The stretch of the chat that holds the card: after a gap in syncing, an older card is not in the live one
+        const holding = cardMessageId
+            ? this.matrixRoom.getUnfilteredTimelineSet().getTimelineForEvent(cardMessageId)
+            : undefined;
+        let events = (holding ?? this.matrixRoom.getLiveTimeline()).getEvents();
+        // The file can sit in an earlier stretch that is linked to the card's: scrolling up loads into that one
+        for (
+            let before = holding?.getNeighbouringTimeline(Direction.Backward);
+            before;
+            before = before.getNeighbouringTimeline(Direction.Backward)
+        ) {
+            events = [...before.getEvents(), ...events];
+        }
+        const card = cardMessageId ? events.find((event) => event.getId() === cardMessageId) : undefined;
+        if (cardMessageId && !card) return undefined;
+        const isFile = (event: MatrixEvent): boolean => {
+            if (event.getType() !== "m.room.message" || event.isRedacted()) return false;
+            const content = event.getOriginalContent();
+            return Boolean(content.url || content.file);
+        };
+        const matches = (event: MatrixEvent): boolean => {
+            if (!isFile(event) || (card && event.getTs() > card.getTs())) return false;
+            const content = event.getOriginalContent();
+            const filename: unknown = content.filename ?? content.body;
+            return content.info?.size === bytes && typeof filename === "string" && reviewLine(filename) === name;
+        };
+        let found: MatrixEvent | undefined;
+        if (sourceEventId) {
+            // The card says which message it was: that one or none, never another of the same name
+            const source =
+                events.find((event) => event.getId() === sourceEventId) ?? this.matrixRoom.findEventById(sourceEventId);
+            found = source && isFile(source) ? source : undefined;
+        } else {
+            // With only the name and size to go by, two different files that share them cannot be told apart
+            const same = events.filter(matches);
+            const links = new Set(
+                same.map((event) =>
+                    JSON.stringify(event.getOriginalContent().url ?? event.getOriginalContent().file?.url)
+                )
+            );
+            found = links.size === 1 ? same[same.length - 1] : undefined;
+        }
+        if (!found) return undefined;
+        const content = found.getOriginalContent();
+        const url = await resolveMatrixMediaUrl(this.matrixRoom.client, content.url ?? content.file);
+        if (!url) return undefined;
+        const sender = found.getSender();
+        const filename: unknown = content.filename ?? content.body;
+        return {
+            url,
+            // Its whole name: the card's is cut to fit, and the viewer goes by the ending
+            ...(typeof filename === "string" ? { name: filename } : {}),
+            sentByMe: sender === this.matrixRoom.client.getUserId(),
+            senderName: sender ? this.matrixRoom.getMember(sender)?.name : undefined,
+        };
     }
 
     /**
@@ -1419,6 +1515,7 @@ export class MatrixChatRoom
         const list = Array.from(files);
         // The message being replied to is taken now, before any upload: the composer's reply target is global
         const replyTo = get(selectedChatMessageToReply)?.id;
+        await this.refuseOverLimit(list);
         const built = await Promise.allSettled(list.map((file) => this.fileContent(file, undefined, undefined, true)));
         const contents: Record<string, unknown>[] = [];
         const failedToUpload: number[] = [];
@@ -1461,6 +1558,36 @@ export class MatrixChatRoom
         }
     }
 
+    private async refuseOverLimit(list: File[]): Promise<void> {
+        freshenFileLimits();
+        const limit = sendLimit(this.includesBrick(), await this.mediaUploadCeiling());
+        if (list.some((file) => file.size > limit.bytes))
+            throw new UploadFailure("tooBig", 413, "file-too-big", limit.bytes);
+        if (list.length > limit.count) throw new UploadFailure("refused", 400, "too-many-files");
+    }
+
+    /** The chat server's own upload ceiling, as last read. */
+    knownMediaCeiling: number | undefined;
+
+    /** Answers with the last one read, and reads it again behind: a send waits only for the first. */
+    async mediaUploadCeiling(): Promise<number | undefined> {
+        const read = mediaCeiling(() => this.matrixRoom.client.getMediaConfig()).then((ceiling) => {
+            this.knownMediaCeiling = ceiling ?? this.knownMediaCeiling;
+            return this.knownMediaCeiling;
+        });
+        return this.knownMediaCeiling ?? read;
+    }
+
+    includesBrick(): boolean {
+        return (
+            !!this.members &&
+            get(this.members).some(
+                (member) =>
+                    botIdFromChatId(member.id) !== undefined && ["join", "invite"].includes(get(member.membership))
+            )
+        );
+    }
+
     /**
      * Files sent with words typed beside them. The first file carries the words as its caption (Matrix v1.10: `body` is the
      * words, `filename` the name), so the other side gets ONE message: a Brick then answers the picture and the question
@@ -1479,6 +1606,8 @@ export class MatrixChatRoom
         const caption = words.trim();
         // The message being replied to is taken now, before any upload: the composer's reply target is global, and a chat opened while a big file uploads must not give this send its target
         const replyTo = get(selectedChatMessageToReply)?.id;
+        // A limit or the membership may have changed since the files appeared in the tray.
+        await this.refuseOverLimit(list);
         // Every file is uploaded FIRST (together), and only then are the messages sent, back to back and in the order the files were picked.
         // So a send of several files reaches the other side within a moment and in order, and the number written on each file is exact:
         // a Brick that answers once for the whole send knows when the last file has come (the bot server reads `universe.send_total`)

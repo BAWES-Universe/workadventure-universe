@@ -8,6 +8,7 @@
  *
  * Nothing here sends anything: the send is `AdminApiService.askToMeet`, run only by the tap (server/index.ts).
  */
+import { detectLanguage } from '../matrix/BotStatusNotes';
 import type { ToolServerEntry } from './MCPConnector';
 import type { CardWords } from './ApprovalCard';
 import type { GateDecision } from './ToolGate';
@@ -70,17 +71,30 @@ export function askToMeetArgsOf(value: unknown): AskToMeetArgs | null {
     return { targetUuid, name, hello };
 }
 
+/** Like other direct-chat notices, default to the language of the words being sent. */
+export type PeopleLocale = 'en-US' | 'ar-SA';
+export const peopleLocale = (text: unknown): PeopleLocale =>
+    typeof text === 'string' && detectLanguage(text) === 'ar' ? 'ar-SA' : 'en-US';
+
 /** The card's words (null for any other tool), with what the game needs for its Edit button and for "she said yes". */
-export function peopleCardWords(toolName: string, args: Record<string, unknown>): CardWords | null {
+export function peopleCardWords(toolName: string, args: Record<string, unknown>, locale: PeopleLocale = peopleLocale(args.hello)): CardWords | null {
     if (toolName !== ASK_TO_MEET_TOOL) return null;
     const shown = askToMeetArgsOf(args);
-    const buttons = { approve: 'Send', decline: "Don't send" };
-    if (!shown) return { title: 'Send a friend request', lines: [{ text: 'It could not be read, so nothing will be sent.' }], buttons, unfolded: true };
+    const ar = locale === 'ar-SA';
+    const buttons = ar ? { approve: 'إرسال', decline: 'عدم الإرسال' } : { approve: 'Send', decline: "Don't send" };
+    if (!shown) return {
+        title: ar ? 'إرسال طلب صداقة' : 'Send a friend request',
+        lines: [{ text: ar ? 'تعذّرت قراءة الطلب، لذلك لن يُرسَل شيء.' : 'It could not be read, so nothing will be sent.' }],
+        buttons,
+        unfolded: true,
+    };
     return {
-        title: `Send this to ${shown.name}?`,
+        title: ar ? `هل أرسل هذه الرسالة إلى ${shown.name}؟` : `Send this to ${shown.name}?`,
         lines: [
             { text: shown.hello },
-            { text: `${shown.name} sees only these words and your profile. If ${shown.name} says yes you become friends, and friends see where each other are unless they turned that off.` },
+            { text: ar
+                ? `لن يظهر لـ${shown.name} إلا نصّ هذه الرسالة وملفك الشخصي. عند موافقة ${shown.name}، تصبحان صديقين، ويمكن لكل منكما رؤية موقع الآخر ما لم يُعطّل مشاركة موقعه.`
+                : `${shown.name} sees only these words and your profile. If ${shown.name} says yes you become friends, and friends see where each other are unless they turned that off.` },
         ],
         buttons,
         unfolded: true,

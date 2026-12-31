@@ -1,5 +1,6 @@
 import { tick } from "svelte";
 import type { HLJSApi } from "highlight.js";
+import { DEFAULT_FILE_LIMITS, fileLimits } from "./FileLimits";
 
 /** The languages the code view colors. Only these are loaded, and only when code is shown. */
 export type CodeLanguage =
@@ -73,7 +74,7 @@ export function codeLinesOf(code: string): string[] {
 }
 
 /** Code longer than this is shown without colors: coloring it would hold the page for too long. */
-export const MAX_COLORED_CHARS = 300_000;
+export const MAX_COLORED_CHARS = DEFAULT_FILE_LIMITS.codeChars;
 
 let highlighter: Promise<HLJSApi> | undefined;
 
@@ -137,7 +138,7 @@ export function splitColoredLines(html: string): string[] {
 
 /** The code as colored lines, or undefined when it is shown plain (no language, or too long to color). */
 export function colorLines(hljs: HLJSApi, code: string, language: CodeLanguage | undefined): string[] | undefined {
-    if (!language || code.length > MAX_COLORED_CHARS) return undefined;
+    if (!language || code.length > fileLimits.codeChars) return undefined;
     return splitColoredLines(hljs.highlight(code, { language, ignoreIllegals: true }).value);
 }
 
@@ -173,7 +174,7 @@ export async function colorCodeBlocks(root: HTMLElement): Promise<void> {
     for (const block of blocks) {
         const language = codeLanguageOfName(block.dataset.codeLanguage);
         const code = block.textContent ?? "";
-        if (!language || !block.isConnected || code.length > MAX_COLORED_CHARS) continue;
+        if (!language || !block.isConnected || code.length > fileLimits.codeChars) continue;
         // The highlighter writes the text back escaped, wrapped only in its own color spans.
         block.innerHTML = hljs.highlight(code, { language, ignoreIllegals: true }).value;
         block.removeAttribute("data-code-language");

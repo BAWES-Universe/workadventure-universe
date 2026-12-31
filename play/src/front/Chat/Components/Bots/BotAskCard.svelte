@@ -61,6 +61,9 @@
     export let friendUuids: ReadonlySet<string> = new Set();
     export let onOpenFriend: (uuid: string) => void = () => undefined;
 
+    // A line break, a tab or a run of spaces: a line that holds one is drawn as it is written
+    const AS_WRITTEN = /[\n\t]| {2}/;
+
     // A new card, or the same card after the bot server changed it, starts folded and ready for a tap
     let showAll = false;
     // A question card that lets more than one choice tick: the ids ticked so far
@@ -291,7 +294,7 @@
                     on:click={() => (showAll = !showAll)}
                 >
                     {#each shownLines as line, i (i)}
-                        <span class="ask-line" dir="auto"
+                        <span class="ask-line" class:as-written={AS_WRITTEN.test(line.text)} dir="auto"
                             >{#if line.label}<span class="ask-label">{line.label}</span> {/if}{line.text}</span
                         >
                     {/each}
@@ -305,7 +308,7 @@
             {:else}
                 <div class="ask-lines" data-testid="botAskDetails">
                     {#each shownLines as line, i (i)}
-                        <span class="ask-line" dir="auto"
+                        <span class="ask-line" class:as-written={AS_WRITTEN.test(line.text)} dir="auto"
                             >{#if line.label}<span class="ask-label">{line.label}</span> {/if}{line.text}</span
                         >
                     {/each}
@@ -658,6 +661,10 @@
     }
     .ask-line {
         display: block;
+    }
+    /* Words saved with their lines and spaces (a Brick's instructions) are drawn with them */
+    .ask-line.as-written {
+        white-space: pre-wrap;
     }
     /* Folded: each line keeps to two lines, so a long description never pushes the buttons away */
     .ask-lines-tap.clamped .ask-line {

@@ -225,6 +225,21 @@ describe('a Brick card reply on Matrix', () => {
         expect(pictureEvents()).toHaveLength(0);
     });
 
+    it('sends the words alone, with no card and no pictures, when the files notice rewrote them (#2247)', async () => {
+        const claiming = buildReplyBlocks([{ text: 'I have attached the file. Three warm lamps.' }, { card: bare }]);
+        if (!claiming.ok) throw new Error('fixture does not build');
+        deps.reply.mockResolvedValue({ text: claiming.reply.body, media: [], cards: { blocks: claiming.reply.blocks, wanted } });
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('lamps?'));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const said = [...client.sendMessage.mock.calls, ...client.sendText.mock.calls].map((call: any[]) => JSON.stringify(call[2])).join('\n');
+        expect(said).not.toContain('I have attached the file');
+        expect(cardSends()).toHaveLength(0);
+        expect(pictureEvents()).toHaveLength(0);
+    });
+
     it('adds nothing when the words did not get an event id (nothing to point at)', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue(undefined);
@@ -339,19 +354,21 @@ describe('a Brick card reply on Matrix', () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue('$words');
         await bridge.onEvent(invite());
-        (bridge as any).cardPicturesBudgetMs = 2_000;
+        // Roomy on purpose: the uploads before the last look get what is left of it, and on a busy runner a stall of a second or two
+        // used to leave them nothing, so no picture was stored and the last look was never reached
+        (bridge as any).cardPicturesBudgetMs = 6_000;
         const real = (bridge as any).isOnlyTheTwoOf.bind(bridge);
         let calls = 0;
         (bridge as any).isOnlyTheTwoOf = async (...args: unknown[]) => {
             // the first look, and the one before each upload, are quick; the last one, right before the event, is not
             if (++calls <= 3) return real(...args);
-            await new Promise((resolve) => setTimeout(resolve, 3_500));
+            await new Promise((resolve) => setTimeout(resolve, 7_500));
             return real(...args);
         };
         const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
         try {
             await bridge.onEvent(message('lamps?'));
-            await vi.waitFor(() => expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] picture_refused:budget')).toBe(true), { timeout: 4_000 });
+            await vi.waitFor(() => expect(log.mock.calls.some((call) => String(call[0]) === '[ReplyCards] picture_refused:budget')).toBe(true), { timeout: 8_000 });
             await new Promise((resolve) => setTimeout(resolve, 2_000));
         } finally {
             log.mockRestore();
@@ -359,7 +376,7 @@ describe('a Brick card reply on Matrix', () => {
         expect(calls).toBe(4);
         expect(client.uploadMedia).toHaveBeenCalledTimes(2);
         expect(pictureEvents()).toHaveLength(0);
-    }, 15_000);
+    }, 20_000);
 
     it('sends no event when someone joined after the pictures were stored and before the event went out', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];

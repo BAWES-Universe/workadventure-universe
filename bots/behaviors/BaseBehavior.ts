@@ -2,6 +2,7 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
+import { rememberReviewSource, type ReviewNews } from '../ai/ReviewCards';
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -9,7 +10,7 @@ import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
 import { facingOf, resolveBehaviorModel, type BotFacing } from './behaviorModel';
 import type { AIService, InterruptionAction } from '../ai/AIService';
-import type { AIEmotionData, AIStreamChunk, ReplyLimitReached } from '../ai/types';
+import type { AIEmotionData, AIStreamChunk, BotLimits, ReplyLimitReached } from '../ai/types';
 import { withNearbySteps } from './NearbySteps';
 import type { AdminApiService } from '../server/AdminApiService';
 import type { ToolCallsSettingStore } from '../server/ToolCallsSettingStore';
@@ -27,7 +28,6 @@ import type { ArtifactCall } from '../server/AdminApiService';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { fileNote, keptTextOf, kindOf, withFileNotes, type ChatUpload, type SentMedia } from '../services/ChatFiles';
 import { chatFileKeeper, sentMediaJob, type FileJob } from '../services/ChatFileKeeper';
-import { isZipType, zipReadingOn } from '../services/filereading/limits';
 
 /** What a bot says when someone keeps writing while it is still answering (#1159): fixed, so it never calls the AI. */
 export const BUSY_LINE = "I'll answer your messages once I've finished this one.";
@@ -1891,7 +1891,7 @@ export abstract class BaseBehavior {
          * answer (an attempt may make cards of its own), and `restore` puts them back into what the checks gave. Without it the checks see the text as it is.
          */
         shieldReplacement?: (replacement: string) => { text: string; restore: (checked: string) => string };
-    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean; usedPeople?: boolean }> {
+    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean; usedPeople?: boolean; reviewNews?: ReviewNews[] }> {
         const {
             botId,
             playerId,
@@ -1933,6 +1933,8 @@ export abstract class BaseBehavior {
         // A retry's own tool rounds read a file review's notes: the reply that is sent is made from them, so it is checked again right before it goes (the first try's flag does not cover it)
         let usedReviewNotes = false;
         let usedPeople = false;
+        // What a retry's own tools did to a long review, for its cards
+        const reviewNews: ReviewNews[] = [];
         const maxRegenerationAttempts = 3;
         const repetitionThreshold = 0.85; // Block at 85% similarity, not just exact duplicates
         let currentRepetitionScore = initialProcessed.metrics.repetitionScore;
@@ -1987,6 +1989,9 @@ export abstract class BaseBehavior {
                     }
                     if (chunk.usedPeople) {
                         usedPeople = true;
+                    }
+                    if (chunk.reviewNews) {
+                        reviewNews.push(chunk.reviewNews);
                         continue;
                     }
                     if (chunk.githubAccess) {
@@ -2136,7 +2141,7 @@ export abstract class BaseBehavior {
                     `Say one short, natural line that genuinely moves the conversation forward — ` +
                     `a new thought, a question, or a fresh angle. Do NOT repeat anything you already said. ` +
                     `No emojis, no apologies for repeating.`;
-                const fallbackMessage = await this.aiService.quickGenerate(aiProviderRef, chatInstructions, fallbackPrompt, botId, undefined, this.userIdToUuid.get(playerId) ?? 'unknown');
+                const fallbackMessage = await this.aiService.quickGenerate(aiProviderRef, chatInstructions, fallbackPrompt, botId, undefined, this.userIdToUuid.get(playerId) ?? 'unknown', params.channel !== 'dm');
                 if (fallbackMessage.trim()) {
                     processedMessage = fallbackMessage.trim();
                 }
@@ -2154,7 +2159,7 @@ export abstract class BaseBehavior {
             }
         }
 
-        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}), ...(usedPeople ? { usedPeople } : {}) };
+        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}), ...(usedPeople ? { usedPeople } : {}), ...(reviewNews.length ? { reviewNews } : {}) };
     }
 
     /**
@@ -2649,6 +2654,8 @@ export abstract class BaseBehavior {
         personRef: string | null;
         /** Everyone else who was in the bubble or meeting room when the files were sent (#1993). Nobody in a direct message. */
         others?: string[];
+        /** The sender's own limits, where they are someone the Brick is shared with (`readyReplyLimits`). */
+        limits?: BotLimits;
     }): { line: string; keep: () => void } {
         const files = where.uploads.map((upload) => {
             const parsed = where.read.get(upload.url) ?? null;
@@ -2664,8 +2671,8 @@ export abstract class BaseBehavior {
             // the ids go into its notes as Orbit gives them
             const memory = ConversationMemory.ofTurn(where.botId, where.playerId) ?? this.conversationMemory;
             const nameNote = memory?.fileNoteNamer?.(where.botId, where.playerId);
-            const maxTextChars = this.aiService?.botLimitsFor(where.botId).fileTextChars ?? 0;
-            const readChars = this.aiService?.readCharsFor(where.botId) ?? 0;
+            const maxTextChars = (where.limits ?? this.aiService?.botLimitsFor(where.botId, where.playerId))?.fileTextChars ?? 0;
+            const readChars = where.limits?.readChars ?? this.aiService?.readCharsFor(where.botId, where.playerId) ?? 0;
             const jobs: FileJob[] = files.map((file) => {
                 // A file with text to keep: one FileParser read as text, or a document it could not read this time
                 const textual = file.parsed ? file.parsed.type === 'text' || file.parsed.type === 'document' : file.kind === 'document';
@@ -2681,7 +2688,12 @@ export abstract class BaseBehavior {
                     maxTextChars,
                     ...(where.others?.length ? { others: where.others } : {}),
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
-                    onRef: (ref) => nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds })),
+                    // The note says so, and the Brick can tell them what happened when the file comes up
+                    onFull: () => nameNote?.(file.note, `[file · "${file.upload.name.replace(/[[\]\n\r"]/g, ' ')}" · not kept: their Drive is full]`),
+                    onRef: (ref) => {
+                        if (file.upload.eventId) rememberReviewSource(where.botId, ref, file.upload.eventId);
+                        nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds }));
+                    },
                 };
             });
             void chatFileKeeper.keepAll(admin, jobs);
@@ -2700,7 +2712,7 @@ export abstract class BaseBehavior {
         const where = {
             call: { botId, person: this.bot.getPersonForArtifacts(playerId), chat: { kind: 'nearby' as const, ref: spaceName } },
             personRef: this.userIdToUuid.get(playerId) ?? null,
-            maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
+            maxTextChars: this.aiService?.botLimitsFor(botId, playerId).fileTextChars ?? 0,
             // Whoever is in the space as it goes out received it with the person (#1993). Sent with a reply written for
             // the person alone, nobody else received it, whoever has walked up meanwhile
             others: toThemAlone ? [] : namedOthers(this.bot.heardIn?.(spaceName, playerId)),
@@ -2730,7 +2742,10 @@ export abstract class BaseBehavior {
         // up meanwhile was never sent the message or its files (#1993)
         const arrived = { heard: this.bot?.heardIn?.(spaceName, senderId) };
         const read = new Map<string, ParsedFile | null>();
-        const augmented = await this.formatParsedAttachment(message, url, mimeType, mediaType, galleryUrls, undefined, read);
+        const ofBot = this.bot?.getBotId();
+        const theirLimits = ofBot ? await this.aiService?.readyReplyLimits?.(ofBot, senderId, this.bot?.getFullConfig?.()?.aiProviderRef, 'world', this.userIdToUuid.get(senderId)) : undefined;
+        const readChars = theirLimits?.readChars ?? this.aiService?.readCharsFor(ofBot, senderId);
+        const augmented = await this.formatParsedAttachment(message, url, mimeType, mediaType, galleryUrls, undefined, read, readChars);
         const botId = this.bot?.getBotId();
         if (!uploads?.length || !botId || !this.bot) return { augmented, line: message, keep: () => undefined, arrived };
         const noted = this.noteSentFiles({
@@ -2739,6 +2754,7 @@ export abstract class BaseBehavior {
             text: message,
             uploads,
             read,
+            limits: theirLimits,
             // The same person and chat the artifact tools name: Orbit decides who may use the file from them
             call: { botId, person: this.bot.getPersonForArtifacts(senderId), chat: { kind: 'nearby', ref: spaceName } },
             personRef: this.userIdToUuid.get(senderId) ?? null,
@@ -2786,13 +2802,8 @@ export abstract class BaseBehavior {
             if (!fileMime) {
                 fileMime = (await FileParser.sniffContentType(fileUrl)) || mimeType || 'application/octet-stream';
             }
-            // The ZIP sizes come with the bot's credentials, which its reply asks for only after the files are read: asked for first
-            if (isZipType(fileMime) && zipReadingOn() && (await this.aiService?.loadZipSizeLimits?.(botId ?? this.bot?.getBotId())) === false) {
-                // Not opened under sizes that may not be Orbit's; only the model is told
-                return { url: fileUrl, mimeType: fileMime, type: 'document' as const, summary: 'ZIP file not read: it could not be read just now', outcome: 'cancelled' as const };
-            }
             // A reply someone is waiting for: it goes before the files being kept for later, and each bot holds only so many reads at once
-            return FileParser.parseFile(fileUrl, fileMime, readChars, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive' });
+            return FileParser.parseFile(fileUrl, fileMime, readChars, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive', botId: botId ?? this.bot?.getBotId() });
         }));
 
         // Sanitize extracted text to neutralize embedded boundary markers

@@ -8,15 +8,8 @@
         type CodeKind,
     } from "../../../FileViewer/codeHighlight";
     import { extensionOf, type FileViewerKind } from "../../../FileViewer/fileKinds";
-    import {
-        MAX_TABLE_COLUMNS,
-        MAX_TABLE_ROWS,
-        decodeText,
-        indentJson,
-        parseCsv,
-        renderMarkdown,
-        type ParsedTable,
-    } from "../../../FileViewer/textFiles";
+    import { fileLimits } from "../../../FileViewer/FileLimits";
+    import { decodeText, indentJson, parseCsv, renderMarkdown, type ParsedTable } from "../../../FileViewer/textFiles";
     import CodeView from "./CodeView.svelte";
     import FileViewerLimitNote from "./FileViewerLimitNote.svelte";
     import FileViewerTable from "./FileViewerTable.svelte";
@@ -26,7 +19,7 @@
     export let name: string;
 
     /** The most lines of code drawn at once: the rest is one tap away as a download. */
-    const MAX_CODE_LINES = 10_000;
+    const { codeLines: MAX_CODE_LINES, tableRows: MAX_TABLE_ROWS, tableColumns: MAX_TABLE_COLUMNS } = fileLimits;
 
     const dispatch = createEventDispatcher<{ loaded: { rowCount?: number }; failed: void; download: void }>();
 

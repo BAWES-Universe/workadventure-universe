@@ -25,7 +25,7 @@ import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
-import { ASK_TO_MEET_FINGERPRINT } from './PeopleCard';
+import { ASK_TO_MEET_FINGERPRINT, peopleLocale } from './PeopleCard';
 import type { ToolServerEntry } from './MCPConnector';
 import type { ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
@@ -149,7 +149,7 @@ export interface ProposeInput {
      * does not touch it. It asks every time (nothing is remembered from it), waits as long as Orbit's "Scheduled card wait", and the same thing
      * asked again on a later check joins the card that waits: no second card, and so no second message.
      */
-    task?: { itemId: string };
+    task?: { itemId: string; work?: { toId: string; claim: string } };
     /**
      * The Brick's owner asked, for themselves: a GitHub card (permission card, 7 Dec 2026) that comes back from the approved call may be
      * shown to them, as it would be from a direct call. Left out (anyone else asked, or the card was rebuilt after a restart), none is.
@@ -202,10 +202,15 @@ interface Card {
 /** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
 const isFileCard = (card: Card): boolean => card.facts.action.toolFingerprint === COMPUTER_FILE_JOB_FINGERPRINT || card.facts.action.toolFingerprint === COMPUTER_FILE_OFF_FINGERPRINT;
 
-/** A card holding words the person is about to send someone: like a file card, it goes only into a chat that is still theirs alone. */
 /** Said instead of how a request to meet ended, once someone else is in the chat: it names nobody. */
 export const MEET_OUTCOME_ELSEWHERE_LINE = "Someone else has joined this chat, so I won't say here how that went. You can check Requests in Friends.";
 
+export const meetOutcomeElsewhere = (words: string | undefined): string =>
+    peopleLocale(words) === 'ar-SA'
+        ? 'انضم شخص آخر إلى هذه المحادثة، لذلك لن أذكر النتيجة هنا. يمكنك التحقّق من «الطلبات» في «الأصدقاء».'
+        : MEET_OUTCOME_ELSEWHERE_LINE;
+
+/** A card holding words the person is about to send someone: like a file card, it goes only into a chat that is still theirs alone. */
 const isPrivateCard = (card: Card): boolean => isFileCard(card) || card.facts.action.toolFingerprint === ASK_TO_MEET_FINGERPRINT;
 
 const WAITING_RESULT = {
@@ -293,7 +298,7 @@ export class ToolApprovals {
     async propose(input: ProposeInput): Promise<Proposed> {
         // The same call asked for twice at the same moment (a model repeating itself in one round) is one question
         // The App's grant is part of it: two Apps (or two grants) with the same action and inputs are two questions
-        const key = JSON.stringify([input.botId, input.roomId, input.person.uuid, input.entry.serverId, input.toolName, input.args, input.decision.fingerprint, input.decision.heading, input.decision.notReviewed, !!input.cardOnly, input.batch ?? null, input.task?.itemId ?? null]);
+        const key = JSON.stringify([input.botId, input.roomId, input.person.uuid, input.entry.serverId, input.toolName, input.args, input.decision.fingerprint, input.decision.heading, input.decision.notReviewed, !!input.cardOnly, input.batch ?? null, input.task?.itemId ?? null, input.task?.work ?? null]);
         const running = this.proposing.get(key);
         if (running) return running;
         const run = this.proposeNow(input).finally(() => {
@@ -337,7 +342,8 @@ export class ToolApprovals {
         if (nearby && !this.deps.nearby) return { kind: 'failed', result: NO_CARD_RESULT };
         const base = {
             requesterKey: person.uuid,
-            conversationKey: task ? taskKeyOf(task.itemId) : conversationKeyOf(roomId, nearby),
+            conversationKey: task?.work ? `work:${task.itemId}` : task ? taskKeyOf(task.itemId) : conversationKeyOf(roomId, nearby),
+            ...(task?.work ? { work: { ...task.work, roomId } } : {}),
             connectionRef: entry.serverId,
             toolName,
             heading: decision.heading,
@@ -399,7 +405,7 @@ export class ToolApprovals {
                 ...(words ? { buttons: { approve: words.approve, decline: words.decline } } : said.buttons ? { buttons: said.buttons } : {}),
                 ...(said.unfolded ? { unfolded: true } : {}),
                 ...(said.meet ? { meet: said.meet } : {}),
-                ...appOf(entry, botId),
+                ...appOf(entry, task?.work?.toId ?? botId),
             };
             const card: Card = {
                 botId,
@@ -425,6 +431,7 @@ export class ToolApprovals {
             }
             try {
                 // Someone may have joined the room while Orbit saved the card: then it goes nowhere, and the saved step is closed below
+                if (task?.work && (action.work?.toId !== task.work.toId || action.work.roomId !== roomId || action.work.matrixUserId !== person.matrixUserId)) throw new Error('Work origin changed');
                 if (task && person.matrixUserId && this.deps.roomStillTheirs && !this.deps.roomStillTheirs(botId, roomId, person.matrixUserId)) throw new Error('The chat is not only theirs any more');
                 card.eventId = await this.sendCard(card, buildAsk(facts, this.now()), false);
                 card.shownAt = this.now();
@@ -594,26 +601,37 @@ export class ToolApprovals {
         }
     }
 
+    /** Orbit owns the work binding. A chat tap cannot name the acting Brick or change rooms. */
+    private async workHere(action: SavedAction, botId: string, roomId: string, person: Asker): Promise<boolean> {
+        const work = action.work;
+        return !!work && !!work.toId && work.toId !== botId && action.botId === botId && action.requesterKey === person.uuid &&
+            !person.isGuest && person.playerId === undefined && !!person.matrixUserId && person.matrixUserId === work.matrixUserId &&
+            roomId === work.roomId && (await this.deps.directRoomIs?.(botId, roomId, person.matrixUserId)) === true;
+    }
+
     /** The card for an action this process has not seen, from what Orbit saved. */
     private async rebuild(botId: string, roomId: string, person: Asker, id: string): Promise<{ card: Card; action: SavedAction } | null> {
         const action = await this.deps.orbit.read(botId, id);
         const nearby = person.playerId !== undefined;
         // A card of a goal or task is in that goal's own conversation, and is tapped in the person's direct message all the same
-        const own = action?.conversationKey === conversationKeyOf(roomId, nearby) || (!nearby && !!action && taskItemOf(action.conversationKey) !== null);
+        const workCard = action && isWork(action);
+        const own = workCard ? await this.workHere(action, botId, roomId, person) :
+            action?.conversationKey === conversationKeyOf(roomId, nearby) || (!nearby && !!action && taskItemOf(action.conversationKey) !== null);
         if (!action || action.requesterKey !== person.uuid || !own) return null;
         // A goal's card went to the person's own direct message only: a tap from any other room is not on this card
         if (!nearby && taskItemOf(action.conversationKey) !== null && this.deps.directRoomIs) {
             const theirs = person.matrixUserId ? await this.deps.directRoomIs(botId, roomId, person.matrixUserId).catch(() => false) : false;
             if (!theirs) return null;
         }
+        const executionId = workCard ? action.work!.toId : botId;
         const wait = (await this.deps.orbit.cardSettings(botId)).cardWaitMinutes;
-        const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined).catch(() => null);
+        const entry = await this.deps.tools.find(executionId, action.toolName, action.connectionRef ?? undefined).catch(() => null);
         // Whether the tool was never checked is not saved with the action: ask the gate again for a card that still waits,
         // so its warning survives a restart. Whatever it can't tell, the card shows without the warning (as before).
         const again =
             action.status === 'waiting' && entry && entry.fingerprint === action.toolFingerprint
                 ? await this.deps.gate
-                      .decide(gateCall(botId, action.toolName, entry, person, action.arguments))
+                      .decide(gateCall(executionId, action.toolName, entry, person, action.arguments))
                       .then((verdict) => ({ notReviewed: verdict.kind === 'ask' && verdict.notReviewed, unchecked: verdict.kind === 'ask' && verdict.workflowUnchecked === true }))
                       .catch(() => ({ notReviewed: false, unchecked: false }))
                 : { notReviewed: false, unchecked: false };
@@ -630,7 +648,7 @@ export class ToolApprovals {
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
             waitMinutes: wait,
-            ...(entry ? appOf(entry, botId) : {}),
+            ...(entry ? appOf(entry, executionId) : {}),
         };
         const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby };
         this.keep(id, card);
@@ -660,6 +678,14 @@ export class ToolApprovals {
                 const rebuilt = await this.rebuild(botId, roomId, person, tap.ask);
                 if (!rebuilt) return;
                 card = rebuilt.card;
+            }
+            if (isWork(card.facts.action)) {
+                // Neither review-again nor allow-more may detach a work action from its card.
+                if (tap.tap.action === 'reviewAgain' || tap.tap.action === 'askAgain' ||
+                    (tap.tap.action === 'decide' && tap.tap.option === 'approveAndRemember')) return;
+                const checked = await this.deps.orbit.read(botId, tap.ask);
+                if (!checked || !isWork(checked) || !(await this.workHere(checked, botId, roomId, person))) return;
+                card.facts = { ...card.facts, action: checked };
             }
             // Who tapped, as the chat knows them: the bot's words afterwards go to them
             card.person = person;
@@ -813,20 +839,30 @@ export class ToolApprovals {
             }
             const action = claim.action;
             attempt = { attemptId: claim.attemptId, action };
+            // The person has answered: the card they tapped shows their pick now, not only once the tool is done, so the game takes
+            // it off the waiting cards and brings the next one forward while this runs. The end of the run adds how it went. (A card
+            // this process never sent, after a restart, still gets one new notice, at the end.)
+            // A work card keeps the work binding it was saved with: Orbit owns it, and the claim's answer may leave it out
+            if (card.eventId) await this.redraw(id, card, isWork(action) ? { ...action, work: card.facts.action.work } : action, picked);
             const finish = async (outcome: Parameters<OrbitActions['finish']>[2]['outcome'], answer: AskAnswer, followUp?: Outcome['state'], result?: string) => {
                 const done = await this.deps.orbit.finish(botId, id, { attemptId: claim.attemptId, outcome }).catch((error) => {
                     console.warn(`[ToolApprovals] Could not tell Orbit how ${id} ended:`, errorText(error));
                     return null;
                 });
                 recorded = done !== null;
+                // Stop, revocation and a lost action lease fence the result, including its card edit.
+                if (isWork(action) && (!done || done.status === 'running')) return;
                 const shown = await this.redraw(id, card, done ?? action, { ...picked, ...answer });
                 if (shown) for (const task of afterCard.splice(0)) await task().catch(() => undefined);
                 if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(result ? { result } : {}) });
             };
 
             // The checks that count are the ones right before the call: the tool, the person and the settings as they are now
-            const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined).catch(() => null);
-            const verdict = entry && entry.fingerprint === action.toolFingerprint ? await this.deps.gate.decide(gateCall(botId, action.toolName, entry, person, action.arguments)) : null;
+            const work = isWork(action);
+            const executionId = work ? card.facts.action.work?.toId : botId;
+            if (!executionId || work !== isWork(card.facts.action)) return void (await finish('notSent', {}, 'failed'));
+            const entry = await this.deps.tools.find(executionId, action.toolName, action.connectionRef ?? undefined).catch(() => null);
+            const verdict = entry && entry.fingerprint === action.toolFingerprint ? await this.deps.gate.decide(gateCall(executionId, action.toolName, entry, person, action.arguments)) : null;
             if (!entry || !verdict) return void (await finish('notSent', { result: 'The tool changed since, so nothing was done.' }, 'failed'));
             if (verdict.kind === 'refuse') return void (await finish('notSent', { result: verdict.line }, 'failed'));
             // A card before making more than the limit comes from a tool that runs right away, so its verdict is a run
@@ -843,13 +879,24 @@ export class ToolApprovals {
                 return void (await finish('notSent', { result: WORKFLOW_NOT_ASKED_LINE }, 'failed'));
             }
 
+            if (work) {
+                // The App may have been disconnected or the job stopped while the gate was checking.
+                const current = await this.workHere(card.facts.action, botId, roomId, person) ? await this.deps.orbit.read(botId, id) : null;
+                if (current?.status !== 'running' || current.revision !== action.revision || current.work?.toId !== executionId ||
+                    current.conversationKey !== action.conversationKey || entry.serverId !== action.connectionRef ||
+                    verdict.heading !== action.heading || verdict.policyRevision !== action.policyRevision || verdict.fingerprint !== action.toolFingerprint ||
+                    (verdict.kind === 'ask' && verdict.notReviewed) || current.work.roomId !== roomId || current.work.matrixUserId !== person.matrixUserId ||
+                    !this.deps.roomStillTheirs?.(botId, roomId, person.matrixUserId!)) {
+                    return void (await finish('notSent', {}, 'failed'));
+                }
+            }
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
-            const result = await this.deps.tools.run(botId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
+            const result = await this.deps.tools.run(executionId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, afterCard: (task) => void afterCard.push(task), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
-            if (access && card.ownersCard && this.deps.gitHubCard) {
+            if (!work && access && card.ownersCard && this.deps.gitHubCard) {
                 const place = { botId, roomId, person, nearby: card.nearby };
                 showAccess = () => this.deps.gitHubCard!(place, access).catch(() => undefined);
             }
@@ -876,6 +923,8 @@ export class ToolApprovals {
                 // Stopped before the tool was called: nothing was done, and Orbit is told if it had handed the call out
                 const claimed = attempt as { attemptId: string; action: SavedAction } | null;
                 const done = claimed ? await this.deps.orbit.finish(botId, id, { attemptId: claimed.attemptId, outcome: 'notSent' }).catch(() => null) : null;
+                // A work card is redrawn only with an outcome Orbit recorded: Stop, revocation and a lost lease fence it here too
+                if (isWork(claimed?.action ?? card.facts.action) && (!done || done.status === 'running')) return;
                 await this.redraw(id, card, done ?? claimed?.action, { ...picked, result: "I couldn't start this, so nothing was done. Ask me again." }).catch(() => undefined);
                 await this.afterRun(card, { botId, roomId, person, title, state: 'failed', result: "It couldn't be started, so nothing was done." });
                 return;
@@ -885,6 +934,7 @@ export class ToolApprovals {
             const claimed = attempt as { attemptId: string; action: SavedAction } | null;
             const tell = claimed !== null && !recorded;
             const done = tell ? await this.deps.orbit.finish(botId, id, { attemptId: claimed.attemptId, outcome: 'uncertain' }).catch(() => null) : null;
+            if (tell && isWork(claimed.action) && (!done || done.status === 'running')) return;
             await this.redraw(id, card, done ?? undefined, { ...picked, unknown: true }).catch(() => undefined);
             if (tell) await this.afterRun(card, { botId, roomId, person, title, state: 'unknown' }).catch(() => undefined);
         } finally {
@@ -900,7 +950,7 @@ export class ToolApprovals {
     private async sendCard(card: Card, ask: AskField, edit: boolean): Promise<string> {
         // A card that names the person's own file, job or brief goes into a direct chat only while it is still only theirs and the Brick's, asked again right
         // before EVERY send of it (the first, a change, how it ended, and the new notice after a failed change): someone who joined meanwhile reads none of it
-        if (!card.nearby && isPrivateCard(card) && !this.fileRoomIsTheirs(card)) {
+        if (!card.nearby && (isPrivateCard(card) || isWork(card.facts.action)) && !this.fileRoomIsTheirs(card)) {
             throw new Error('The chat is not only theirs any more: a card that names their file is not sent');
         }
         if (card.nearby) {
@@ -974,10 +1024,12 @@ export class ToolApprovals {
     }
 
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
+        // Orbit resumes only the pending work. A synthetic DM would run an unrelated turn.
+        if (isWork(card.facts.action)) return;
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
         if (!card.nearby && isPrivateCard(card) && !this.fileRoomIsTheirs(card)) {
             // A request to meet may have gone out: they are told where to look, with nobody named
-            if (!isFileCard(card)) await this.deps.cards.say(card.botId, card.roomId, MEET_OUTCOME_ELSEWHERE_LINE).catch(() => undefined);
+            if (!isFileCard(card)) await this.deps.cards.say(card.botId, card.roomId, meetOutcomeElsewhere(card.facts.meet?.hello)).catch(() => undefined);
             return;
         }
         if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : isPrivateCard(card) ? { ...outcome, theirsOnly: true } : outcome).catch(() => undefined));
@@ -1192,6 +1244,7 @@ export class ToolApprovals {
 const conversationKeyOf = (roomId: string, nearby = false) => `${nearby ? 'near' : 'dm'}:${roomId}`;
 
 /** A goal's or task's own conversation (Orbit's `taskConversationKey`), and the goal or task a conversation key names, if it is one. */
+const isWork = (action: SavedAction) => action.conversationKey.startsWith('work:');
 const taskKeyOf = (itemId: string) => `task:${itemId}`;
 const taskItemOf = (conversationKey: string): string | null => /^task:([0-9a-f-]{36})$/i.exec(conversationKey)?.[1] ?? null;
 

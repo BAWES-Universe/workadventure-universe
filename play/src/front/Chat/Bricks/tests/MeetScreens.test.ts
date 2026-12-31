@@ -302,6 +302,18 @@ describe("a profile card that is older than the friends list", () => {
 });
 
 describe("the send card", () => {
+    it("shows an Arabic heading and close action on a docked request", () => {
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        try {
+            const target = show(BotAskCard, { ask: sendCard(), botName: "بريك", now: NOW, docked: true });
+            expect(target.textContent).toContain("يحتاج بريك إلى ردّك");
+            expect(target.querySelector('button[aria-label="إغلاق دون تنفيذ أي إجراء"]')).not.toBeNull();
+        } finally {
+            setLocale("en-US");
+        }
+    });
+
     it("offers Send, Edit and Don't send, and sends edited words as a new card, never itself", async () => {
         const onTap = vi.fn(() => Promise.resolve(true));
         const onEditMeet = vi.fn(() => Promise.resolve(true));

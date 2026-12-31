@@ -10,6 +10,10 @@ const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const LINK = new RegExp(`https?://[^\\s<>"'()]+/a/(${UUID})(?![0-9a-z-])`, 'gi');
 /** A card as a line of nearby chat, `::artifact:<id>:<version>:<kind>::<title>`. */
 const CARD_LINE = new RegExp(`::artifact:(${UUID}):`, 'gi');
+/** A card line that is the whole of a quoted message, with its version and title (the title may have been cut short). */
+const QUOTED_CARD = new RegExp(`^::artifact:(${UUID}):(\\d{1,6})(?::(?:app|page|markdown|svg))?::(.+)$`, 'i');
+/** What `withRepliedCard` adds under a reply to a card, so the id is still pointed at when the line is read back later. */
+const REPLIED_NOTE = new RegExp(`\\(Replying to the card of the artifact [^\\n]*, artifact id (${UUID})\\.\\)`, 'gi');
 
 /** The path of a share address, `/a/<id>`, and nothing after it but a slash. */
 const SHARE_PATH = new RegExp(`^/a/(${UUID})/?$`, 'i');
@@ -74,11 +78,39 @@ export const MAX_POINTED_ARTIFACTS = 20;
 export function artifactIdsIn(text: string | undefined | null): string[] {
     if (!text) return [];
     const ids: string[] = [];
-    for (const pattern of [LINK, CARD_LINE]) {
+    for (const pattern of [LINK, CARD_LINE, REPLIED_NOTE]) {
         pattern.lastIndex = 0;
         for (const match of text.matchAll(pattern)) ids.push(match[1].toLowerCase());
     }
     return [...new Set(ids)];
+}
+
+/** The card a person replied to: what "Ask <bot> to change it" does, and any reply made to an artifact's card. */
+export interface RepliedCard {
+    id: string;
+    version: number;
+    title: string;
+}
+
+/** The card a nearby chat reply quotes, when what it quotes is a card. */
+export function repliedCardOfQuote(quoted: string | undefined | null): RepliedCard | undefined {
+    const found = quoted ? QUOTED_CARD.exec(quoted.trim()) : null;
+    return found ? repliedCardOf({ id: found[1], version: Number(found[2]), title: found[3] }) : undefined;
+}
+
+/** The card in a direct message's `universe.artifact` field. */
+export function repliedCardOf(field: unknown): RepliedCard | undefined {
+    const id = artifactIdOfCard(field);
+    if (!id) return undefined;
+    const { version, title } = field as { version?: unknown; title?: unknown };
+    if (typeof version !== 'number' || !Number.isInteger(version) || version < 1 || typeof title !== 'string') return undefined;
+    const plain = title.replace(/[\s"]+/g, ' ').trim().slice(0, 120);
+    return plain ? { id, version, title: plain } : undefined;
+}
+
+/** The person's words with which card they replied to under them, so "make it bigger" means that artifact and no other. */
+export function withRepliedCard(text: string, card: RepliedCard): string {
+    return `${text}\n(Replying to the card of the artifact "${card.title}", version ${card.version}, artifact id ${card.id}.)`;
 }
 
 /** The id a replied-to card carries: a direct message's `universe.artifact` field. */

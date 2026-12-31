@@ -531,6 +531,16 @@ class LocalUserStore {
         localStorage.removeItem(guestTokenAsideKey);
     }
 
+    /** Who a token names: an email or an account id, or a guest's id. Null when it can't be read. */
+    identifierOf(token: string): string | null {
+        try {
+            const identifier = (LocalUserStore.parseJwt(token) as { identifier?: unknown }).identifier;
+            return typeof identifier === "string" && identifier ? identifier : null;
+        } catch {
+            return null;
+        }
+    }
+
     /**
      * The id the game gives this device as a guest: the one the bot server and Orbit know them by. Null for an account
      * (whose token names an email or an account) and when there is no token.

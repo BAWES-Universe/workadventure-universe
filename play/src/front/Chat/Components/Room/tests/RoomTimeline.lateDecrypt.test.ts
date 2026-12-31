@@ -116,6 +116,7 @@ function encryptedFromBrick() {
 const matrixRoom = {
     client: { getUserId: () => ME, getSafeUserId: () => ME, getUser: () => null },
     getMember: () => null,
+    getMyMembership: () => "join",
     getLiveTimeline: () => ({ getState: () => undefined }),
     getUnfilteredTimelineSet: () => ({ relations: { getChildEventsForEvent: () => undefined } }),
 } as unknown as Room;
