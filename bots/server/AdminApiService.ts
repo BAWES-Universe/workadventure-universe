@@ -3817,6 +3817,8 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
+        /** The check of a message sent mid-reply: its cost, never a reply. Always sent with `greeting`, which no reply limit counts. */
+        midReplyCheck?: boolean;
     }): Promise<boolean> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3856,6 +3858,7 @@ export class AdminApiService {
                 // A look at an image is also marked a greeting, so an Orbit from before image looks still keeps it out of every reply
                 // count; an Orbit that knows `imageRead` stores it as a look at an image and not as a greeting
                 ...(usage.imageRead ? { imageRead: true, greeting: true } : {}),
+                ...(usage.midReplyCheck ? { midReplyCheck: true } : {}),
             };
 
             if (process.env.ENABLE_BOT_DEBUG === 'true') {

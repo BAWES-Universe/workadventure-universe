@@ -30,6 +30,14 @@ import { chatFileKeeper, sentMediaJob, type FileJob } from '../services/ChatFile
 
 /** What a bot says when someone keeps writing while it is still answering (#1159): fixed, so it never calls the AI. */
 export const BUSY_LINE = "I'll answer your messages once I've finished this one.";
+/** The line when so much is already waiting that no more is taken: the person is told at once, never left to think it was kept. */
+export const WAITING_FULL_LINE = "I can't take that one yet. Send it again once I've answered the others.";
+/** What a typed "cancel" gets when the reply ended while the message was being weighed: there is nothing left to stop. */
+export const ALREADY_FINISHED_LINE = 'That one had already finished.';
+/** After this many messages wait, the busy line is said once (#315). They all still wait. */
+export const BUSY_AFTER_WAITING = 3;
+/** A safety ceiling on one person's waiting messages, far above what a person types while one reply is written. */
+export const MAX_WAITING_MESSAGES = 50;
 
 /**
  * Per-player conversation state for mid-stream interruption handling.
@@ -303,7 +311,6 @@ export abstract class BaseBehavior {
 
     // Conversation interruption state — per-player tracking for mid-stream routing
     protected activeConversations: Map<number, ConversationState> = new Map();
-    private readonly MAX_QUEUED_MESSAGES = 3;
     /** Conversations idle longer than this (and not generating) are pruned to prevent the map from growing unboundedly */
     private readonly CONVERSATION_STALE_MS = 30 * 60 * 1000; // 30 minutes
 
@@ -2374,6 +2381,8 @@ export abstract class BaseBehavior {
             result = await this.classifyInterruption(currentTask, originalMessage, senderId);
         } catch {
             if (ConversationMemory.turnIsOver()) return 'cancelled';
+            // Nothing is being written any more, so nothing would ever take it out of line: it is answered now
+            if (!this.activeConversations.get(senderId)?.isGenerating) return 'proceed';
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
             return 'queued';
         }
@@ -2381,9 +2390,23 @@ export abstract class BaseBehavior {
         // The connection that heard this line may have ended while it was weighed: nothing of it waits or is answered
         if (ConversationMemory.turnIsOver()) return 'cancelled';
 
-        // Guard against the generation advancing during the classifyInterruption await
         const currentState = this.activeConversations.get(senderId);
-        if (!currentState || currentState.generation !== interruptedGen) {
+        // The reply ended while the message was weighed. Put in line now it would wait for a reply that is over, and
+        // stopping "the reply" would blank one already read. So each outcome does what it means after a finished reply
+        if (!currentState || !currentState.isGenerating) {
+            if (result.action === 'cancel') {
+                if (currentState) this.sendStatusAck(currentState.spaceName, ALREADY_FINISHED_LINE);
+                return 'cancelled';
+            }
+            if (result.action === 'answer' && result.message && currentState) {
+                this.sendStatusAck(currentState.spaceName, result.message);
+                return 'queued';
+            }
+            return 'proceed';
+        }
+
+        // Guard against the generation advancing during the classifyInterruption await
+        if (currentState.generation !== interruptedGen) {
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
             return 'queued';
         }
@@ -2398,8 +2421,7 @@ export abstract class BaseBehavior {
                 // the one path where generation would otherwise never advance.
                 this.finishGeneration(senderId, true, interruptedGen);
                 currentState.generation = interruptedGen + 1;
-                currentState.messageQueue = [];
-                currentState.pendingAnswers = [];
+                this.clearWaiting(currentState);
                 currentState.pendingUpdateMessage = undefined;
                 if (result.message) {
                     this.sendStatusAck(currentState.spaceName, result.message);
@@ -2438,8 +2460,8 @@ export abstract class BaseBehavior {
             }
             case 'queue':
             default: {
-                // Send the LLM-generated acknowledgment immediately
-                if (result.message) {
+                // Send the LLM-generated acknowledgment immediately, unless the message cannot be taken
+                if (result.message && currentState.messageQueue.length < MAX_WAITING_MESSAGES) {
                     this.sendStatusAck(currentState.spaceName, result.message);
                 }
                 await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', false, heardAt, heard);
@@ -2458,7 +2480,14 @@ export abstract class BaseBehavior {
         const botConfig = this.bot?.getFullConfig();
         const providerId = botConfig?.aiProviderRef;
         if (!providerId) return { action: 'queue', message: '' };
-        return this.aiService.quickClassify(providerId, currentTask, newMessage, botConfig?.botId, senderId !== undefined ? (this.userIdToUuid.get(senderId) ?? 'unknown') : undefined);
+        return this.aiService.quickClassify(
+            providerId,
+            currentTask,
+            newMessage,
+            botConfig?.botId,
+            senderId !== undefined ? (this.userIdToUuid.get(senderId) ?? 'unknown') : undefined,
+            senderId !== undefined ? { playerId: senderId, channel: 'world' } : undefined
+        );
     }
 
     private async enqueueMessage(
@@ -2477,13 +2506,20 @@ export abstract class BaseBehavior {
         const state = this.activeConversations.get(senderId);
         if (!state) return;
 
-        if (state.messageQueue.length >= this.MAX_QUEUED_MESSAGES) {
-            // The busy line is fixed text, never an AI call (#1159): a burst of messages must not cost replies
-            if (!quiet) this.sendStatusAck(state.spaceName, BUSY_LINE);
+        // Both lines are fixed text, never an AI call (#1159): a burst of messages must not cost replies
+        if (state.messageQueue.length >= MAX_WAITING_MESSAGES) {
+            if (!quiet) this.sendStatusAck(state.spaceName, WAITING_FULL_LINE);
             return;
         }
+        if (state.messageQueue.length === BUSY_AFTER_WAITING && !quiet) this.sendStatusAck(state.spaceName, BUSY_LINE);
 
         state.messageQueue.push({ originalMessage, message, url, mediaType, mimeType, galleryUrls, classification, timestamp: heardAt, heard, inTurn: this.turnOf(senderId) });
+    }
+
+    /** What "stop everything" means for what waits (#315): one place, for a cancel however it was given. */
+    private clearWaiting(state: ConversationState): void {
+        state.messageQueue = [];
+        state.pendingAnswers = [];
     }
 
     /**

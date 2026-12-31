@@ -6,14 +6,14 @@
  *  - update: aborts stream, KEEPS acknowledged queued messages (fix), clears
  *    only pending one-shot answers, stores pendingUpdateMessage
  *  - answer: stores the one-shot answer, does not enqueue a duplicate
- *  - queue: enqueues FIFO, sends the LLM ack, capped at MAX_QUEUED_MESSAGES
+ *  - queue: enqueues FIFO, sends the LLM ack; nothing is dropped after three (#315)
  *  - finishGeneration: stale calls (generation advanced) are ignored
  *  - flushMessageQueue: does not drop a message when a generation is active
  *  - abortCurrentStream: finalizes the active bubble id, not a phantom one
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-import { BaseBehavior, BUSY_LINE } from '../behaviors/BaseBehavior';
+import { ALREADY_FINISHED_LINE, BaseBehavior, BUSY_LINE, MAX_WAITING_MESSAGES, WAITING_FULL_LINE } from '../behaviors/BaseBehavior';
 import type { BehaviorConfig } from '../behaviors/BaseBehavior';
 import { ConversationMemory } from '../memory/ConversationMemory';
 
@@ -181,19 +181,77 @@ describe('BaseBehavior interruption routing', () => {
         expect(ackCalls).toHaveLength(2);
     });
 
-    it('queue overflow: capped at MAX_QUEUED_MESSAGES with the fixed busy line, no AI call (#1159)', async () => {
+    it('a fourth message still waits, and the fixed busy line is said once, with no AI call (#315, #1159)', async () => {
         behavior.testStartGeneration(SENDER, SPACE);
         ai.quickClassify.mockResolvedValue({ action: 'queue', message: 'one moment' });
 
-        for (let i = 0; i < 4; i++) {
+        for (let i = 0; i < 6; i++) {
             await behavior.testHandleInterruption(SENDER, `msg-${i}`, `msg-${i}`);
         }
 
         const state = behavior.getState(SENDER);
-        expect(state.messageQueue).toHaveLength(3); // capped, 4th overflowed
-        const overflowAck = bot.sendStreamMessage.mock.calls.find((c: any[]) => c[4] === BUSY_LINE);
-        expect(overflowAck).toBeTruthy();
+        expect(state.messageQueue.map((m: any) => m.originalMessage)).toEqual(['msg-0', 'msg-1', 'msg-2', 'msg-3', 'msg-4', 'msg-5']);
+        expect(bot.sendStreamMessage.mock.calls.filter((c: any[]) => c[4] === BUSY_LINE)).toHaveLength(1);
         expect(ai.quickGenerate).not.toHaveBeenCalled();
+    });
+
+    it('all the words that waited are answered, the fourth and after included', async () => {
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValue({ action: 'queue', message: 'one moment' });
+        for (let i = 0; i < 5; i++) await behavior.testHandleInterruption(SENDER, `msg-${i}`, `msg-${i}`);
+        const answer = vi.spyOn(behavior as any, 'safeGenerateResponse').mockResolvedValue(undefined);
+
+        behavior.testFinishGeneration(SENDER, false);
+
+        expect(answer).toHaveBeenCalledTimes(1);
+        expect(answer.mock.calls[0][2]).toBe('msg-0\nmsg-1\nmsg-2\nmsg-3\nmsg-4');
+    });
+
+    it('past the safety ceiling the person is told at once, and is not told it was taken', async () => {
+        behavior.testStartGeneration(SENDER, SPACE);
+        ai.quickClassify.mockResolvedValue({ action: 'queue', message: 'one moment' });
+        for (let i = 0; i < MAX_WAITING_MESSAGES; i++) await behavior.testHandleInterruption(SENDER, `msg-${i}`, `msg-${i}`);
+        bot.sendStreamMessage.mockClear();
+
+        await behavior.testHandleInterruption(SENDER, 'one too many', 'one too many');
+
+        expect(behavior.getState(SENDER).messageQueue).toHaveLength(MAX_WAITING_MESSAGES);
+        expect(bot.sendStreamMessage.mock.calls.map((c: any[]) => c[4])).toEqual([WAITING_FULL_LINE]);
+    });
+
+    describe('the reply ends while the new message is being weighed', () => {
+        const finishDuringCheck = (result: { action: string; message: string } | Error) => {
+            behavior.testStartGeneration(SENDER, SPACE);
+            behavior.testTrackActiveResponseId(SENDER, 'resp-done');
+            ai.quickClassify.mockImplementationOnce(async () => {
+                behavior.testFinishGeneration(SENDER, false);
+                if (result instanceof Error) throw result;
+                return result;
+            });
+            return behavior.testHandleInterruption(SENDER, 'new words', 'new words');
+        };
+        const sent = () => bot.sendStreamMessage.mock.calls.map((c: any[]) => c[4]);
+
+        it.each([
+            ['queue', { action: 'queue', message: 'one moment' }],
+            ['update', { action: 'update', message: 'changing it' }],
+            ['a check that failed', new Error('down')],
+        ])('%s: it is answered now, not left in line for a reply that is over', async (_name, result) => {
+            expect(await finishDuringCheck(result as any)).toBe('proceed');
+            expect(behavior.getState(SENDER).messageQueue).toHaveLength(0);
+            expect(sent()).toEqual([]);
+        });
+
+        it('answer: the quick answer is said now', async () => {
+            expect(await finishDuringCheck({ action: 'answer', message: 'about a minute' })).toBe('queued');
+            expect(sent()).toEqual(['about a minute']);
+        });
+
+        it('cancel: it says the reply had finished, and the finished words are not blanked', async () => {
+            expect(await finishDuringCheck({ action: 'cancel', message: 'stopping now' })).toBe('cancelled');
+            expect(sent()).toEqual([ALREADY_FINISHED_LINE]);
+            expect(bot.sendStreamMessage.mock.calls.some((c: any[]) => c[1] === 'resp-done')).toBe(false);
+        });
     });
 
     it('finishGeneration: stale call from an aborted stream is ignored', () => {
