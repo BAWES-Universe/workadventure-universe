@@ -26,14 +26,16 @@
  *  - video/*: note type only
  *  - unknown: note filename and type
  */
+import { botFileLimits, MiB } from './FileLimits';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { resolve4, resolve6 } from 'dns/promises';
 import { extractWebContent } from './WebPageExtractor';
 import { fileTypeOf, namesNoKind } from './filereading/fileType';
-import { isZipType, zipReadingOn, zipSizesForRead } from './filereading/limits';
+import { READ_LIMITS, isZipType, sheetPreview, zipReadingOn, zipSizesForRead } from './filereading/limits';
 import type { ZipSizeLimits } from './filereading/types';
 import { DOWNLOAD_CAP_BYTES, ParserPool, PoolRefusal, type Priority, type Ticket } from './filereading/ParserPool';
 import { READER_LABEL, ReadRefusal, type ReadOutcome, type ReaderKind } from './filereading/types';
+import type { SheetCheckOp, SheetCheckResult, SheetOp, SheetOpResult } from './filereading/sheetOpTypes';
 
 /** How much of a file or page is read when the caller does not say: the recommended "Reads from a page or file" (Orbit #666). */
 const MAX_FILE_CHARS = 50_000;
@@ -245,6 +247,7 @@ export class FileParser {
         /** The ZIP sizes this read was let in under: what Orbit says while the file downloads is for the next one. */
         zip?: ZipSizeLimits
     ): Promise<ParsedFile> {
+        const limits = botFileLimits();
         const pool = ParserPool.shared();
         let ticket: Ticket | null = null;
         try {
@@ -252,16 +255,84 @@ export class FileParser {
             await FileParser.validateUrl(url);
             // Taken before the download: a full pool refuses here and nothing is held in memory for it
             ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive' });
-            const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived));
+            const buffer = await FileParser.fetchBuffer(url, limits.brickReadMb * MiB, options.signal, (arrived) => ticket?.setBytes(arrived));
             ticket.setBytes(buffer.byteLength);
             const output = await ticket.run(
-                { kind, mimeType: base.mimeType, maxChars, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), ...(zip ? { zip } : {}) },
+                { kind, mimeType: base.mimeType, maxChars, sheet: sheetPreview(limits), timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), ...(zip ? { zip } : {}) },
                 new Uint8Array(buffer),
                 options.signal
             );
             return { ...base, ...output };
         } catch (error: any) {
             return FileParser.unread(kind, error, base);
+        } finally {
+            ticket?.release();
+        }
+    }
+
+    /**
+     * Copy, split or change a workbook (#2200) through the same pool: the file is fetched once, and one run of the parser
+     * process does the whole operation on those bytes. Room is held for the file, what is made from it and the copy of that
+     * opened again to be checked, before anything is downloaded. Throws `PoolRefusal`; there is no other way to run it.
+     */
+    static async runSheetOp(url: string, op: SheetOp, options: ParseOptions = {}): Promise<SheetOpResult> {
+        const pool = ParserPool.shared();
+        // A split answers with many files at once, up to what a reader may write back; a copy or a change with one
+        const limits = botFileLimits();
+        const make = { maxBytes: limits.brickMakeMb * MiB, maxCells: limits.brickMakeCells, maxTabs: limits.brickMakeTabs };
+        const made = op.op === 'split' ? READ_LIMITS.maxOutputBytes : 2 * make.maxBytes;
+        let ticket: Ticket | null = null;
+        try {
+            if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
+            await FileParser.validateUrl(url);
+            ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive', reserveBytes: DOWNLOAD_CAP_BYTES + made });
+            const buffer = await FileParser.fetchBuffer(url, limits.brickReadMb * MiB, options.signal, (arrived) => ticket?.setBytes(arrived + made));
+            ticket.setBytes(buffer.byteLength + made);
+            const output = await ticket.run(
+                { kind: 'spreadsheet', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', maxChars: 0, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), op, make },
+                new Uint8Array(buffer),
+                options.signal
+            );
+            if (!output.op) throw new PoolRefusal('crashed', 'the file reader gave no usable answer');
+            return output.op;
+        } finally {
+            ticket?.release();
+        }
+    }
+
+    /**
+     * Count a workbook, or compare it with a second one (#2200), in one run of the parser process on the bytes fetched here.
+     * Room is held for every file before anything is downloaded. Throws `PoolRefusal`; there is no other way to run it.
+     */
+    static async runSheetCheck(urls: readonly string[], check: SheetCheckOp, options: ParseOptions = {}): Promise<SheetCheckResult> {
+        const pool = ParserPool.shared();
+        const maxBytes = botFileLimits().brickReadMb * MiB;
+        let ticket: Ticket | null = null;
+        try {
+            if (options.signal?.aborted) throw new PoolRefusal('cancelled', 'the read was cancelled');
+            for (const url of urls) await FileParser.validateUrl(url);
+            ticket = pool.admit({ owner: options.owner ?? 'shared', priority: options.priority ?? 'interactive', reserveBytes: DOWNLOAD_CAP_BYTES * urls.length });
+            const files: Uint8Array[] = [];
+            let held = 0;
+            for (const url of urls) {
+                const buffer = await FileParser.fetchBuffer(url, maxBytes, options.signal, (arrived) => ticket?.setBytes(held + arrived));
+                files.push(new Uint8Array(buffer));
+                held += buffer.byteLength;
+                ticket.setBytes(held);
+            }
+            const output = await ticket.run(
+                {
+                    kind: 'spreadsheet',
+                    mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                    maxChars: 0,
+                    timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8),
+                    check: { ...check, ...(files.length > 1 ? { secondAt: files[0].byteLength } : {}) },
+                },
+                files.length > 1 ? Buffer.concat(files) : files[0],
+                options.signal
+            );
+            if (!output.check) throw new PoolRefusal('crashed', 'the file reader gave no usable answer');
+            return output.check;
         } finally {
             ticket?.release();
         }
@@ -305,9 +376,10 @@ export class FileParser {
         signal?: AbortSignal
     ): Promise<ParsedFile> {
         try {
+            const maxBytes = botFileLimits().brickReadMb * MiB;
             await FileParser.validateUrl(url);
 
-            const buffer = await FileParser.fetchBuffer(url, undefined, signal);
+            const buffer = await FileParser.fetchBuffer(url, maxBytes, signal);
             const html = new TextDecoder().decode(buffer);
             if (!html || html.length < 50) {
                 return {
@@ -371,7 +443,7 @@ export class FileParser {
      * Uses redirect: 'manual' and validates each hop to prevent redirect
      * chains from pivoting to internal or private addresses.
      */
-    private static async fetchBuffer(url: string, maxBytes = 25 * 1024 * 1024, signal?: AbortSignal, onBytes?: (total: number) => void): Promise<ArrayBuffer> {
+    private static async fetchBuffer(url: string, maxBytes = botFileLimits().brickReadMb * MiB, signal?: AbortSignal, onBytes?: (total: number) => void): Promise<ArrayBuffer> {
         const loaded = FileParser.loaded.getStore();
         if (loaded) {
             const file = loaded.get(url);
@@ -380,7 +452,7 @@ export class FileParser {
             return file.bytes;
         }
         const MAX_REDIRECTS = 5;
-        const MAX_BYTES = maxBytes; // 25MB cap by default (same as BotClient)
+        const MAX_BYTES = maxBytes;
         let currentUrl = url;
         for (let hop = 0; hop < MAX_REDIRECTS; hop++) {
             // A caller that no longer wants the file (Forget) ends the download, and what it holds in the pool is given back
@@ -752,9 +824,10 @@ export class FileParser {
         signal?: AbortSignal
     ): Promise<ParsedFile> {
         try {
+            const maxBytes = botFileLimits().brickReadMb * MiB;
             await FileParser.validateUrl(url);
 
-            const buffer = await FileParser.fetchBuffer(url, undefined, signal);
+            const buffer = await FileParser.fetchBuffer(url, maxBytes, signal);
             const text = new TextDecoder().decode(buffer);
             if (text.length > maxChars) {
                 return {

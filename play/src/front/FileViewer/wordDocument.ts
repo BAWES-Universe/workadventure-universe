@@ -1,9 +1,6 @@
 import DOMPurify from "dompurify";
 import { MAX_UNPACKED_BYTES, assertUnpackedWithin, zipUnpackedSize } from "./zipSize";
 
-/** A Word file is read in memory; a file far bigger than any document is offered as a download instead. */
-export const MAX_WORD_BYTES = 30 * 1024 * 1024;
-
 /**
  * The rules of the sealed page the document is drawn in. Nothing can be fetched from anywhere: no address is
  * allowed except pictures and fonts that sit inside the page itself (data addresses), and no script can run.

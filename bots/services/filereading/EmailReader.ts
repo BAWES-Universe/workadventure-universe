@@ -32,6 +32,8 @@ interface Section {
     text?: string;
     /** The whole text's length, when a reader had already cut it. */
     fullChars?: number;
+    /** A reader may have omitted content without knowing its size, e.g. rows past a sheet preview. */
+    cutByReader?: boolean;
     skipped?: string;
 }
 
@@ -42,6 +44,7 @@ interface Walk {
     office: ByteBudget;
     deadline: number;
     maxChars: number;
+    sheet?: ReadJob['sheet'];
 }
 
 function addresses(list: Email['to']): string {
@@ -108,7 +111,7 @@ async function readFile(kind: MemberKind, name: string, bytes: Uint8Array, walk:
     const office = new ByteBudget(READ_LIMITS.office.maxTotalBytes, walk.office);
     let out: ReadOutput;
     if (kind === 'word') out = await readWord(content, { ...sub, kind: 'word', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' }, office);
-    else if (kind === 'sheet') out = await readSpreadsheet(content, { ...sub, kind: 'spreadsheet', mimeType: extensionOf(name) === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, office);
+    else if (kind === 'sheet') out = await readSpreadsheet(content, { ...sub, kind: 'spreadsheet', sheet: walk.sheet, mimeType: extensionOf(name) === 'xls' ? 'application/vnd.ms-excel' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }, office);
     else if (kind === 'slides') out = await readPresentation(content, { ...sub, kind: 'presentation', mimeType: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' }, walk.office);
     else out = await readPdf(content, { ...sub, kind: 'pdf', mimeType: 'application/pdf' });
     if (out.noText) section.skipped = 'it has no text that could be extracted (likely a scan or a picture)';
@@ -117,6 +120,7 @@ async function readFile(kind: MemberKind, name: string, bytes: Uint8Array, walk:
     else {
         section.text = out.text;
         section.fullChars = out.totalChars ?? out.text.length;
+        section.cutByReader = out.truncated;
     }
 }
 
@@ -170,6 +174,7 @@ export async function readEmail(bytes: Uint8Array, job: ReadJob): Promise<ReadOu
         office: new ByteBudget(READ_LIMITS.office.maxTotalBytes),
         deadline: Date.now() + job.timeLimitMs,
         maxChars: job.maxChars,
+        sheet: job.sheet,
     };
     let email: Email;
     try {
@@ -200,7 +205,7 @@ export async function readEmail(bytes: Uint8Array, job: ReadJob): Promise<ReadOu
     const bodies = walk.sections.filter((section) => section.text);
     const room = job.maxChars - header.length - bodies.reduce((sum, section) => sum + section.title.length + 12, 0);
     const shares = allocate(bodies.map((section) => section.text!.length), room);
-    let cut = false;
+    let cut = bodies.some((section) => section.cutByReader);
     const blocks = bodies.map((section, index) => {
         const whole = Math.max(section.fullChars ?? 0, section.text!.length);
         const kept = section.text!.slice(0, shares[index]);

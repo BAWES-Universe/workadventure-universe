@@ -130,6 +130,7 @@
     } from "../../Bricks/GuestBrick";
     import { guestChatCarrying } from "../../Bricks/GuestBrickCarry";
     import { drawnGuestChats } from "../../Bricks/GuestBrickMessages";
+    import { retiredReviews } from "../../Bots/BotReview";
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
@@ -235,6 +236,15 @@
             room instanceof MatrixChatRoom
                 ? room.sendMessageConfirmed(words, pick)
                 : Promise.reject(new Error("no chat")),
+        pickFiles: () => messageInputBarRef?.openFilePicker(),
+        stopReview: (review, cardEventId) =>
+            room instanceof MatrixChatRoom
+                ? room.stopReview(review, cardEventId)
+                : Promise.reject(new Error("no chat")),
+        reviewedFile: (name, bytes, cardMessageId, sourceEventId) =>
+            room instanceof MatrixChatRoom
+                ? room.reviewedFile(name, bytes, cardMessageId, sourceEventId)
+                : Promise.resolve(undefined),
         holdPicture: (reference) =>
             room instanceof MatrixChatRoom
                 ? room.holdCardPicture(reference)
@@ -430,6 +440,9 @@
         : messages;
     $: drawnStore = drawnGuestChats(allMessages, LL, () => gameManager.getPlayerName());
     $: drawnMessages = $drawnStore;
+    // The card that counted a long file review leaves the chat once its finished card is there
+    $: retiredStore = retiredReviews(drawnMessages);
+    $: retired = $retiredStore;
     $: timelineEntries = (
         shownSession
             ? (shownSession.entries as TimelineEntry<ChatMessage & { session?: ProximitySessionMarker }>[])
@@ -437,7 +450,13 @@
                   drawnMessages as (ChatMessage & { session?: ProximitySessionMarker })[],
                   $spaceJoinedAt
               )
-    ).filter((entry) => !entry.message.transcriptNotice && !entry.message.toolSignIn && !entry.message.githubAccess);
+    ).filter(
+        (entry) =>
+            !entry.message.transcriptNotice &&
+            !entry.message.toolSignIn &&
+            !entry.message.githubAccess &&
+            !retired.has(entry.message.id)
+    );
     function isNoticeEntry(entry: TimelineEntry<ChatMessage & { session?: ProximitySessionMarker }>): boolean {
         return (
             ((entry.role === "start" || entry.role === "resume") && entry.message.session !== undefined) ||
@@ -473,6 +492,10 @@
         drawnForStay = shownSession?.id;
         firstDrawDone = false;
         drawnFromId = undefined;
+    }
+    // A counting card that left was the oldest drawn: drawing starts at the one after it, not back at the top
+    $: if (drawnFromId !== undefined && retired.has(drawnFromId)) {
+        drawnFromId = drawnMessages[drawnMessages.findIndex((message) => message.id === drawnFromId) + 1]?.id;
     }
     $: entryIds = timelineEntries.map((entry) => entry.message.id);
     $: if (!firstDrawDone && entryIds.length > 0) {

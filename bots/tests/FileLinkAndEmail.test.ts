@@ -5,12 +5,14 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { deflateSync } from 'zlib';
+import * as XLSX from 'xlsx';
 
 vi.mock('dns/promises', () => ({ resolve4: vi.fn().mockResolvedValue(['1.2.3.4']), resolve6: vi.fn().mockResolvedValue([]) }));
 
 import { readWebPageForTool } from '../ai/AIService';
 import { FileParser } from '../services/FileParser';
 import { fileTypeOf } from '../services/filereading/fileType';
+import { READ_LIMITS } from '../services/filereading/limits';
 import { readEmail } from '../services/filereading/EmailReader';
 import { processExecutor } from '../services/filereading/ParserPool';
 import { makeDocx, para } from './helpers/office';
@@ -156,6 +158,20 @@ describe('a saved email', () => {
         expect(out.text).toContain('broken.pdf — not read:');
         // A picture shown inside the message is not a file someone attached
         expect(out.text).not.toContain('logo.png');
+    });
+
+    it('uses the requested spreadsheet preview limits even inside a forwarded email', async () => {
+        const book = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([['sample', 'ok', 'end'], ['late']]), 'One');
+        const bytes = XLSX.write(book, { type: 'array', bookType: 'xlsx' }) as ArrayBuffer;
+        const forwarded = eml('Forwarded', 'Attached.', [{ name: 'book.xlsx', type: 'application/octet-stream', data: Buffer.from(bytes) }]);
+        const out = await readEmail(
+            eml('Outer', 'See inside.', [{ name: 'forwarded.eml', type: 'message/rfc822', data: forwarded }]),
+            { ...job, sheet: { ...READ_LIMITS.sheet, previewRows: 1, maxColumns: 2, maxCellChars: 4 } }
+        );
+        expect(out.text).toContain('R1: sam… | ok');
+        expect(out.truncated).toBe(true);
+        expect(out.text).not.toMatch(/late|\| end/);
     });
 
     it('gives every attached file a part of the text limit', async () => {

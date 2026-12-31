@@ -11,7 +11,7 @@
  */
 import { describeLink } from './LinkText';
 import { ByteBudget, meterOfficeFile, oneLineName } from './ZipInspector';
-import { READ_LIMITS } from './limits';
+import { READ_LIMITS, type SheetPreview } from './limits';
 import { ReadRefusal, type ReadJob, type ReadOutcome, type ReadOutput } from './types';
 
 const LABEL = 'spreadsheet';
@@ -54,7 +54,7 @@ interface Tab {
 }
 
 /** A cell as the one line of text it reads as. Never throws. */
-function cellText(cell: any): string {
+function cellText(cell: any, limits: SheetPreview): string {
     if (!cell || cell.t === 'z') return '';
     let text: string;
     if (cell.v === undefined || cell.v === null) {
@@ -62,7 +62,7 @@ function cellText(cell: any): string {
         text = cell.f ? `=${String(cell.f)} (no stored result)` : '';
         if (!text) return '';
         text = text.replace(/\s*[\r\n]+\s*/g, ' / ').trim();
-        return text.length > READ_LIMITS.sheet.maxCellChars ? `${text.slice(0, READ_LIMITS.sheet.maxCellChars - 1)}…` : text;
+        return text.length > limits.maxCellChars ? `${text.slice(0, limits.maxCellChars - 1)}…` : text;
     }
     if (cell.v instanceof Date || cell.t === 'd') {
         const date = cell.v instanceof Date ? cell.v : new Date(cell.v);
@@ -80,7 +80,7 @@ function cellText(cell: any): string {
         text = String(cell.v);
     }
     text = text.replace(/\s*[\r\n]+\s*/g, ' / ').trim();
-    const max = READ_LIMITS.sheet.maxCellChars;
+    const max = limits.maxCellChars;
     return text.length > max ? `${text.slice(0, max - 1)}…` : text;
 }
 
@@ -109,8 +109,7 @@ function linkTargetOf(cell: any): string | undefined {
     return formula?.[1];
 }
 
-function readTab(sheet: any, XLSX: any, n: number, name: string, charBudget: number): Tab {
-    const limits = READ_LIMITS.sheet;
+function readTab(sheet: any, XLSX: any, n: number, name: string, charBudget: number, limits: SheetPreview): Tab {
     const ref: string | undefined = sheet['!ref'];
     const fullRef: string | undefined = sheet['!fullref'] ?? ref;
     if (!fullRef) return { n, name, state: 'empty' };
@@ -141,7 +140,7 @@ function readTab(sheet: any, XLSX: any, n: number, name: string, charBudget: num
         let last = -1;
         for (let c = Math.max(0, shown.s.c); c <= lastColumn; c++) {
             const cell = cellAt(sheet, r, c);
-            const text = cellText(cell);
+            const text = cellText(cell, limits);
             cells.push(text);
             if (text) last = cells.length - 1;
             const target = cell ? linkTargetOf(cell) : undefined;
@@ -191,7 +190,7 @@ function readTab(sheet: any, XLSX: any, n: number, name: string, charBudget: num
     };
 }
 
-function tabIndexLine(tab: Tab): string {
+function tabIndexLine(tab: Tab, limits: SheetPreview): string {
     const head = `${tab.n}. ${tab.name}`;
     const merged = tab.merged ? ` · ${tab.merged} merged ${tab.merged === 1 ? 'range' : 'ranges'}` : '';
     switch (tab.state) {
@@ -206,25 +205,25 @@ function tabIndexLine(tab: Tab): string {
         case 'beyondLimit':
             return `${head} — not read: the text limit was already reached by the tabs before it`;
         case 'noCellsInPreview':
-            if (tab.columnsCut && !tab.more) return `${head} — no cells in the first ${READ_LIMITS.sheet.maxColumns} columns, but the file's range is ${tab.range}: data may sit in the columns after them`;
-            return `${head} — no cells in rows 1–${READ_LIMITS.sheet.previewRows}, but the file's range goes to row ${tab.lastRow} (${tab.range}): more rows may exist, not read`;
+            if (tab.columnsCut && !tab.more) return `${head} — no cells in the first ${limits.maxColumns} columns, but the file's range is ${tab.range}: data may sit in the columns after them`;
+            return `${head} — no cells in rows 1–${limits.previewRows}, but the file's range goes to row ${tab.lastRow} (${tab.range}): more rows may exist, not read`;
         default: {
             const cut = tab.fate === 'cut' ? ' · cut at the text limit' : tab.fate === 'notReached' ? ' · not shown: text limit reached' : '';
             const rows = tab.more
-                ? `first ${tab.stoppedAtRow !== undefined ? tab.stoppedAtRow : READ_LIMITS.sheet.previewRows} rows only, more rows may exist (the file's range goes to row ${tab.lastRow})`
+                ? `first ${tab.stoppedAtRow !== undefined ? tab.stoppedAtRow : limits.previewRows} rows only, more rows may exist (the file's range goes to row ${tab.lastRow})`
                 : tab.fate === 'cut'
                   ? `all ${tab.shownRows} rows with data read, only the first part of them shown`
                   : tab.fate === 'notReached'
                     ? `all ${tab.shownRows} rows with data read, none of them shown`
                     : `all ${tab.shownRows} rows with data shown`;
-            const cols = tab.columnsCut ? ` · only the first ${READ_LIMITS.sheet.maxColumns} columns` : '';
+            const cols = tab.columnsCut ? ` · only the first ${limits.maxColumns} columns` : '';
             const links = tab.links ? ` · ${tab.links} ${tab.links === 1 ? 'link' : 'links'}` : '';
             return `${head} — ${tab.range} · ${rows}${cols}${links}${merged}${cut}`;
         }
     }
 }
 
-function summaryLine(tabs: Tab[]): { head: string; counts: { read: number; empty: number; hidden: number; other: number } } {
+function summaryLine(tabs: Tab[], limits: SheetPreview): { head: string; counts: { read: number; empty: number; hidden: number; other: number } } {
     const counts = { read: 0, empty: 0, hidden: 0, other: 0 };
     for (const tab of tabs) {
         if (tab.state === 'read' && tab.fate !== 'notReached') counts.read += 1;
@@ -237,28 +236,31 @@ function summaryLine(tabs: Tab[]): { head: string; counts: { read: number; empty
     if (counts.hidden) parts.push(`${counts.hidden} hidden, not read`);
     if (counts.other) parts.push(`${counts.other} not fully read`);
     return {
-        head: `Workbook: ${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'} found (${parts.join(', ')}). Each tab with data shows its first ${READ_LIMITS.sheet.previewRows} rows, marked R<row number>; a tab that goes on says so. This is a preview: what is shown below is what was extracted, not a claim that it was all reviewed.`,
+        head: `Workbook: ${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'} found (${parts.join(', ')}). Each tab with data shows its first ${limits.previewRows} rows, marked R<row number>; a tab that goes on says so. This is a preview: what is shown below is what was extracted, not a claim that it was all reviewed.`,
         counts,
     };
 }
 
 /** Lay out the text for the fates the tabs have now; returns it with where each tab's section starts. */
-function layout(tabs: Tab[], maxChars: number, indexBudgetOverride?: number): { text: string; starts: Map<number, number>; listed: number } {
+function layout(tabs: Tab[], limits: SheetPreview, maxChars: number, indexBudgetOverride?: number): { text: string; starts: Map<number, number>; listed: number } {
     // Every tab is named while the list fits in its share of the text (the rest is said, with how many); a fixed number of names
     // would drop a tab that fits and keep one that does not
     const indexBudget = indexBudgetOverride ?? Math.max(2000, Math.floor(maxChars * 0.4));
     const index: string[] = [];
     let used = 0;
     let listedCount = 0;
-    for (const tab of tabs.slice(0, READ_LIMITS.sheet.maxTabsListed)) {
-        const line = tabIndexLine(tab);
+    for (const tab of tabs.slice(0, limits.maxTabsListed)) {
+        const line = tabIndexLine(tab, limits);
         if (used + line.length + 1 > indexBudget && listedCount > 0) break;
         index.push(line);
         used += line.length + 1;
         listedCount += 1;
     }
-    if (tabs.length > listedCount) index.push(`… and ${tabs.length - listedCount} more tabs not listed here (the list is limited to its share of the text)`);
-    const top = `${summaryLine(tabs).head}\n\nTabs:\n${index.join('\n')}`;
+    if (tabs.length > listedCount) {
+        const reason = listedCount === limits.maxTabsListed ? 'the tab list reached its limit' : 'the list is limited to its share of the text';
+        index.push(`… and ${tabs.length - listedCount} more tabs not listed here (${reason})`);
+    }
+    const top = `${summaryLine(tabs, limits).head}\n\nTabs:\n${index.join('\n')}`;
     const parts: string[] = [top];
     const starts = new Map<number, number>();
     let length = top.length;
@@ -276,6 +278,7 @@ function layout(tabs: Tab[], maxChars: number, indexBudgetOverride?: number): { 
 /** Read a workbook; `budget` is shared when it sits inside an archive. */
 export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: ByteBudget): Promise<ReadOutput> {
     const maxChars = job.maxChars;
+    const limits = job.sheet ?? READ_LIMITS.sheet;
     try {
         if (bytes.length === 0) return refused('the file is empty', 'Spreadsheet (empty)', 'invalid');
         const zipBased = isZip(bytes);
@@ -283,8 +286,8 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
         if (zipBased) {
             // What a workbook unpacks to is counted as it unpacks, before the library that unpacks it for itself is given it
-            const limits = READ_LIMITS.office;
-            await meterOfficeFile(data, { maxEntries: limits.maxEntries, maxEntryBytes: limits.maxEntryBytes, deadline }, budget ?? new ByteBudget(limits.maxTotalBytes));
+            const office = READ_LIMITS.office;
+            await meterOfficeFile(data, { maxEntries: office.maxEntries, maxEntryBytes: office.maxEntryBytes, deadline }, budget ?? new ByteBudget(office.maxTotalBytes));
         }
 
         // The time may be spent by now: nothing is parsed then, and a parse or preview that ends after it is not a normal result
@@ -298,7 +301,7 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
             type: 'array',
             cellDates: true,
             // Only the rows shown, and one more to know that the tab goes on
-            sheetRows: READ_LIMITS.sheet.previewRows + 1,
+            sheetRows: limits.previewRows + 1,
             dense: true,
             cellStyles: false,
             cellHTML: false,
@@ -320,7 +323,7 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
             // (the preview of each tab stops when the time is spent)
             spent();
             try {
-                const tab = readTab(workbook.Sheets[rawName], XLSX, n, name, collectCap);
+                const tab = readTab(workbook.Sheets[rawName], XLSX, n, name, collectCap, limits);
                 collected += (tab.lines ?? []).reduce((sum, line) => sum + line.length + 1, 0);
                 return tab;
             } catch {
@@ -330,14 +333,14 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
 
         spent();
         // The text limit decides what is shown: fix each section's fate until the index and the text agree
-        let text = layout(tabs, maxChars).text;
+        let text = layout(tabs, limits, maxChars).text;
         // How many tab names the last layout lists (a list that leaves names out is a cut of its own)
         let listed = tabs.length;
         const rank = { shown: 0, cut: 1, notReached: 2 } as const;
         // A fate only ever gets worse (shown, then cut, then not reached), so this ends; each round lays the text out again until the
         // index and the text agree
         for (let round = 0; round < tabs.length * 2 + 4; round++) {
-            const { text: laid, starts, listed: namesListed } = layout(tabs, maxChars);
+            const { text: laid, starts, listed: namesListed } = layout(tabs, limits, maxChars);
             text = laid;
             listed = namesListed;
             let changed = false;
@@ -369,7 +372,7 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         }
 
         const dataTabs = tabs.filter((tab) => tab.state === 'read').length;
-        const { counts } = summaryLine(tabs);
+        const { counts } = summaryLine(tabs, limits);
         const truncated =
             text.length > maxChars ||
             listed < tabs.length ||
@@ -379,8 +382,8 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
             const heading = '[Spreadsheet — no extractable data]\n\n';
             // With no tab to show, the names are all there is: they get what the text limit leaves after the heading, the summary and the line
             // that says how many were left out, so that line is never what is cut
-            const room = maxChars - heading.length - summaryLine(tabs).head.length - 'Tabs:\n'.length - 160;
-            const emptyLayout = layout(tabs, maxChars, Math.max(0, room));
+            const room = maxChars - heading.length - summaryLine(tabs, limits).head.length - 'Tabs:\n'.length - 160;
+            const emptyLayout = layout(tabs, limits, maxChars, Math.max(0, room));
             const emptyText = `${heading}${emptyLayout.text}`;
             return {
                 type: 'document',
@@ -395,7 +398,7 @@ export async function readSpreadsheet(bytes: Uint8Array, job: ReadJob, budget?: 
         const shownText = text.length > maxChars ? text.slice(0, maxChars) : text;
         const notes = [
             `${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'} found`,
-            `${counts.read} extracted (first ${READ_LIMITS.sheet.previewRows} rows each)`,
+            `${counts.read} extracted (first ${limits.previewRows} rows each)`,
             ...(counts.empty ? [`${counts.empty} empty`] : []),
             ...(counts.hidden ? [`${counts.hidden} hidden, not read`] : []),
             ...(counts.other ? [`${counts.other} not fully read`] : []),

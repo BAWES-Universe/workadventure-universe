@@ -9,6 +9,7 @@ vi.mock("../../Chat/Components/Room/MessageActions/availableActions", () => ({ s
 const { lowerChatSheet } = vi.hoisted(() => ({ lowerChatSheet: vi.fn() }));
 vi.mock("../../Chat/ChatSheetStore", () => ({ lowerChatSheet }));
 
+import { laterAddress } from "../laterFiles";
 import { coWebsites, fullScreenCowebsite } from "../../Stores/CoWebsiteStore";
 import { FileViewerCoWebsite } from "../../WebRtc/CoWebsite/FileViewerCoWebsite";
 import type { SharedItem } from "../../Chat/Components/Room/Details/SharedItems";
@@ -70,6 +71,17 @@ describe("opening a chat file in the viewer", () => {
         expect(opened()).toHaveLength(1);
     });
 
+    it("asked for a page, reads an open file afresh so it opens there", () => {
+        const file = { url: "blob:http://play/abc", name: "plan.pdf" };
+        openChatFileInViewer(file);
+        const [first] = opened();
+        openChatFileInViewer({ ...file, start: { page: 4 } });
+
+        expect(opened()).toHaveLength(1);
+        expect(opened()[0]).not.toBe(first);
+        expect(opened()[0].source.start).toEqual({ page: 4 });
+    });
+
     it("lets the card of the open file show as open, and not once it is closed", () => {
         openChatFileInViewer({ url: "blob:http://play/abc", name: "plan.pdf" });
         expect(get(openFileViewerKeys).has("chat:blob:http://play/abc")).toBe(true);
@@ -107,6 +119,19 @@ describe("opening a chat file in the viewer", () => {
         vi.unstubAllGlobals();
     });
 
+    it("fetches a file the chat still holds back only when the window reads it", async () => {
+        const fetched = vi.fn(() => Promise.resolve(new Response("<p>big</p>")));
+        vi.stubGlobal("fetch", fetched);
+        const address = laterAddress("$big", () => Promise.resolve("blob:http://play/fetched"));
+
+        openChatFileInViewer({ url: address, name: "tour.html" });
+        expect(fetched).not.toHaveBeenCalled();
+
+        await opened()[0].source.load(new AbortController().signal);
+        expect(fetched).toHaveBeenCalledWith("blob:http://play/fetched", expect.anything());
+        vi.unstubAllGlobals();
+    });
+
     it("saves with the same call as the card's Download button and the message menu", async () => {
         openChatFileInViewer({ url: "blob:http://play/abc", name: "plan.pdf" });
 
@@ -118,7 +143,7 @@ describe("opening a chat file in the viewer", () => {
     it("gives the window a Send to that opens the same pick of who and what as the card's menu", () => {
         openChatFileInViewer({ url: "blob:http://play/abc", name: "Calendar notes.xlsx" });
         const [viewer] = opened();
-        viewer.source.sendTo?.();
+        viewer.source.sendTo?.(undefined);
         expect(sendFileTo).toHaveBeenCalledExactlyOnceWith({
             url: "blob:http://play/abc",
             name: "Calendar notes.xlsx",
