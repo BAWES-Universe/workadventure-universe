@@ -25,7 +25,7 @@ const ROOM = '!sara-brick:matrix.test';
 const SARA = { uuid: 'uuid-sara', name: 'Sara', matrixUserId: CHAT, isGuest: false };
 const SOUND = Buffer.from('OggS-not-real-sound');
 const MP3 = Buffer.from('ID3-not-real-mp3');
-const ENTRY: ToolServerEntry = { serverId: 's1', serverUrl: 'https://mcp.example', authType: 'none', fingerprint: 'fp-1', serverName: 'Apps', title: 'Do it' };
+const ENTRY: ToolServerEntry = { serverId: 's1', serverUrl: 'https://mcp.example', authType: 'none', fingerprint: 'fp-1', serverName: 'Gmail', readyMade: true, title: 'Do it' };
 const ASK: Extract<GateDecision, { kind: 'ask' }> = { kind: 'ask', heading: 'deletesOrSends', notReviewed: false, policyRevision: 4, fingerprint: 'fp-1' };
 const ON_IT = "I'm on it, I'll put it in our chat.";
 const SENT = 'I sent it to Ali.';
@@ -131,7 +131,7 @@ function world(over: { model?: Model; limits?: Partial<DeviceTurnsLimits>; speak
     const chat = {
         mayTalk: vi.fn(async (): Promise<boolean | null> => true),
         roomToSpeakIn: vi.fn(async (botId: string) => ({ ok: true as const, roomId: botId === BOT ? ROOM : '!sara-other:matrix.test' })),
-        deliverSpokenReply: vi.fn(async (_bot: string, _room: string, _config: unknown, _reply: { text: string }) => undefined),
+        deliverSpokenReply: vi.fn(async (_bot: string, _room: string, _owner: string, _config: unknown, _reply: { text: string }) => undefined),
         deliverSpokenWords: vi.fn(async () => undefined),
     };
     const talk = vi.fn(async () => ({ text: 'I can only talk here.' }));
@@ -387,7 +387,7 @@ describe('rule 3: a long action does not hold the board', () => {
         const turn = await w.hold('make me a page about falcons');
         expect(turn.view.state).toBe('done');
         expect(turn.caption).toBe(ON_IT);
-        expect(w.chat.deliverSpokenReply.mock.calls.map((call) => call[3].text)).toEqual([ON_IT]);
+        expect(w.chat.deliverSpokenReply.mock.calls.map((call) => call[4].text)).toEqual([ON_IT]);
         expect(did).not.toHaveBeenCalled();
         slow.release();
         await settle();
@@ -409,7 +409,7 @@ describe('rule 3: a long action does not hold the board', () => {
         expect(yes.caption).toBe(ON_IT);
         // How it ended is written when it does, though the Brick had no words for it
         running.release();
-        await vi.waitFor(() => expect(w.chat.deliverSpokenReply.mock.calls.map((call) => call[3].text)).toEqual([ON_IT, 'Done.']));
+        await vi.waitFor(() => expect(w.chat.deliverSpokenReply.mock.calls.map((call) => call[4].text)).toEqual([ON_IT, 'Done.']));
     });
 
     it('never says one result as another: each yes waits for the card it approved', async () => {
@@ -444,7 +444,7 @@ describe('a yes is always answered with how it ended', () => {
         const yes = await w.say('yes');
         return { w, yes };
     };
-    const posted = (w: ReturnType<typeof world>) => w.chat.deliverSpokenReply.mock.calls.map((call) => call[3].text);
+    const posted = (w: ReturnType<typeof world>) => w.chat.deliverSpokenReply.mock.calls.map((call) => call[4].text);
 
     it.each([
         ['it ran and the Brick said nothing', () => undefined, 'Done.'],
@@ -488,7 +488,7 @@ describe('a reply that fails after something may have been done', () => {
         });
         const turn = await w.hold('remind me at five');
         expect(turn.caption).toContain(CUT_OFF);
-        expect(w.chat.deliverSpokenReply.mock.calls[0][3].text).toContain('Check first');
+        expect(w.chat.deliverSpokenReply.mock.calls[0][4].text).toContain('Check first');
     });
 
     it('still asks them to try again when nothing was done', async () => {

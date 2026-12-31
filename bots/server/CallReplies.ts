@@ -131,17 +131,9 @@ export function sayingCallReplies(calls: Pick<BotManager, 'callOf' | 'noteCallRo
         }
         let line: SpokenLine = { carried: {} };
         if (spoken && !hooks.note && asks && hooks.roomId) {
-<<<<<<< ours
             const startedAt = call.client.spokenStartInCall?.(call.spaceName, spoken.turnId);
-            const verdict = await asks.spokenAnswer(botId, hooks.roomId, person, spoken.words, {
-                startedAt,
-||||||| base
-            const verdict = await asks.spokenAnswer(botId, hooks.roomId, person, spoken.words, {
-                startedAt: call.client.spokenStartInCall?.(call.spaceName, spoken.turnId),
-=======
             const taken = await takeSpokenLine(asks, botId, hooks.roomId, person, spoken.words, {
-                startedAt: call.client.spokenStartInCall?.(call.spaceName, spoken.turnId),
->>>>>>> theirs
+                startedAt,
                 ...call.client.spokenSpeechInCall?.(call.spaceName, spoken.turnId),
                 // Someone walked up to the caller and the call goes on: their yes to a friend must not send
                 ...(calls.callerInCompany?.(person.uuid, call, startedAt) ? { company: true } : {}),

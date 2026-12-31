@@ -149,7 +149,7 @@ describe("a spoken turn", () => {
         finished();
         await answered(who);
         who.send({ t: "turn_done", turn: TURN, whole: 1 });
-        await until(() => bot.told.includes("done"));
+        await until(() => bot.told.includes("done?whole=1"));
         who.send({ t: "turn_ask", turn: TURN });
         expect((await who.next("turn_no")).reason).toBe("unknown");
     });

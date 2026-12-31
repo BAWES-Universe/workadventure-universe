@@ -592,7 +592,7 @@ export class DeviceTurns {
         chatId: string,
         config: BotConfiguration,
         bytes: Uint8Array,
-        inOwnChat: (what: string, send: (chat: SpokenChat, roomId: string) => Promise<void>) => Promise<void>,
+        inOwnChat: (what: string, send: (chat: SpokenChat, roomId: string, ownerId: string) => Promise<void>) => Promise<void>,
         post: (reply: Pick<DmReply, 'text' | 'replyLimit'>) => Promise<void>
     ): Promise<void> {
         const acting = this.ports.acting!;
@@ -629,7 +629,7 @@ export class DeviceTurns {
         // The detector is only asked while something waits for their yes
         const speech: SpeechEvidence = acting.question(botId, roomId, person) && this.ports.voiceIn ? await this.ports.voiceIn(bytes).catch(() => 'unknown' as const) : 'unknown';
         // Before the reply, so that the chat has them in order
-        await inOwnChat('the spoken words', (chat, room) => chat.deliverSpokenWords(botId, room, heard.turnId, words, () => this.goOn(turn)));
+        await inOwnChat('the spoken words', (chat, room, ownerId) => chat.deliverSpokenWords(botId, room, ownerId, heard.turnId, words, () => this.goOn(turn)));
         if (!(await this.goOn(turn))) return giveUp();
         this.set(turn, { state: 'working' });
 
