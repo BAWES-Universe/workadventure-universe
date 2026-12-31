@@ -24,10 +24,13 @@ export async function openShowcaseWork(
     ]);
     const { coWebsites, openedByPersonCoWebsite } = stores;
     lowerChatSheet();
+    const summary = { title: entry.title, kind: entry.artifactKind ?? "page", universe: universeName, maker };
     const existing = get(coWebsites).find(
         (coWebsite) => coWebsite instanceof ShowcaseWorkCoWebsite && coWebsite.entryId === entry.entryId
     );
     if (existing instanceof ShowcaseWorkCoWebsite) {
+        // A refusal wrote over these
+        existing.summary.set(summary);
         existing.version.set(entry.version);
         existing.asked.update((times) => times + 1);
         if (get(coWebsites).length > 1) {
@@ -37,7 +40,6 @@ export async function openShowcaseWork(
         bringOpenHereInFront();
         return;
     }
-    const summary = { title: entry.title, kind: entry.artifactKind ?? "page", universe: universeName, maker };
     coWebsites.add(
         openedByPersonCoWebsite(new ShowcaseWorkCoWebsite(universeId, entry.entryId, summary, entry.version))
     );

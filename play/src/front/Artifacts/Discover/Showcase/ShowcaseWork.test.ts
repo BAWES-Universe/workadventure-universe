@@ -159,13 +159,16 @@ describe("the window of a members-only work", () => {
 describe("opening a members-only work", () => {
     const entry = { entryId: "e1", subjectId: "w1", kind: "artifact", title: "Moon Maze", version: 1 } as ShowcaseEntry;
 
-    it("adds one window, and asks an open one again", async () => {
+    it("adds one window, and asks an open one again with its name and maker back", async () => {
         await openShowcaseWork("falcon", "Falcon Team", entry, "By Sara");
+        // What a refusal writes over them
+        (fixture.sites[0] as ShowcaseWorkCoWebsite).summary.update((s) => ({ ...s, title: "No", maker: "" }));
         await openShowcaseWork("falcon", "Falcon Team", { ...entry, version: 2 }, "By Sara");
         expect(fixture.sites).toHaveLength(1);
         const site = fixture.sites[0] as ShowcaseWorkCoWebsite;
         expect(get(site.version)).toBe(2);
         expect(get(site.asked)).toBe(1);
+        expect(get(site.summary)).toMatchObject({ title: "Moon Maze", maker: "By Sara" });
     });
 
     it("opens a Brick template on its sheet, at the newest version for its maker", async () => {
