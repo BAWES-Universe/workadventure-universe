@@ -4,17 +4,20 @@
 
 import type { ChatUpload } from '../services/ChatFiles';
 import { BaseBehavior, createConversationState, type BehaviorConfig } from './BaseBehavior';
-import { SpeakingBehavior } from './SpeakingBehavior';
+import { greetingReplyId } from '../client/GreetingReply';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import { PositionMessage_Direction } from '@workadventure/messages';
 import type { SpaceUser } from '@workadventure/messages';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { movementLogger } from '../utils/MovementLogger';
 import { BotClient } from '../client/BotClient';
+import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd, moodOf, WAVE_MOOD } from '../ai/EmotionParser';
+import { createBatchState, batchAppend, batchFlush } from '../ai/StreamBatcher';
 import type { BehaviorMoves } from './behaviorModel';
 import { distance, distanceToRoute, nearestPointInCircle, nearestStopIndex, nextStop } from './leash';
 import type { Heard } from '../memory/Heard';
 import {
+    buildBotInitiatedGreetingPrompt,
     isAvailableForApproach,
     isInOtherBubble,
     shouldAbandonApproach,
@@ -46,11 +49,7 @@ export interface SocialBehaviorConfig extends BehaviorConfig {
     speed?: number;
 }
 
-export class SocialBehavior extends SpeakingBehavior {
-    protected readonly logName: string = 'SocialBehavior';
-    protected readonly persona: string = 'You are a friendly bot.';
-    protected readonly recordsNeutralArrival: boolean = false;
-
+export class SocialBehavior extends BaseBehavior {
     private conversationHistory: Map<number, number> = new Map(); // playerId -> last conversation time
     private targetPlayerId: number | null = null;
     private approachStartedAt: number = 0; // When the bot started walking to targetPlayerId
@@ -862,6 +861,1112 @@ export class SocialBehavior extends SpeakingBehavior {
         );
     }
 
+    /**
+     * Generate AI response stream and send to player
+     */
+    protected async generateAIResponseStream(
+        spaceName: string,
+        playerId: number,
+        playerMessage: string,
+        botId: string,
+        abortSignal?: AbortSignal,
+        images?: string[]
+    ): Promise<void> {
+        if (!this.bot || !this.aiService) {
+            console.warn(`[SocialBehavior] Missing required services for AI response`);
+            return;
+        }
+        
+        // Get bot configuration from client (stored at spawn, no HTTP request needed)
+        const botConfig = this.bot.getFullConfig();
+        if (!botConfig) {
+            console.error(`[SocialBehavior] Bot configuration not found for ${botId}`);
+            return;
+        }
+        
+        if (!botConfig.aiProviderRef) {
+            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+                console.warn(`[SocialBehavior] Bot ${botId} has no AI provider configured (aiProviderRef missing). Bot config:`, {
+                    botId: botConfig.botId,
+                    name: botConfig.name,
+                    hasAiProviderRef: !!botConfig.aiProviderRef,
+                });
+            }
+            return;
+        }
+        
+        const chatInstructions = botConfig.chatInstructions || 'You are a friendly bot.';
+        console.log(`[SocialBehavior] Generating AI response for bot ${botId}:`, {
+            aiProviderRef: botConfig.aiProviderRef,
+            chatInstructions: chatInstructions.substring(0, 100) + (chatInstructions.length > 100 ? '...' : ''),
+            chatInstructionsLength: chatInstructions.length,
+            playerMessage: playerMessage.substring(0, 50),
+        });
+
+        // Get conversation context
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
+
+        // Generate streaming response
+        let fullMessage = '';
+        const startTime = Date.now(); // Track response time BEFORE streaming starts
+        let tokensUsed = 0;
+        let latency = 0;
+        // Batch chunks to ~100ms to avoid flooding the event pipeline
+        let lastBatchTime = 0;
+        const BATCH_MS = 100;
+        // Unique ID for this streamed response — used by frontend to correlate chunks
+        let responseId = `bot-${botId}-player-${playerId}-${crypto.randomUUID()}`;
+        // Track the current bubble id so an abort can finalize it (not a phantom)
+        this.trackActiveResponseId(playerId, responseId);
+        // Track whether the model has started generating the emotion block at the end
+        // of the response. Once detected, stop streaming chunks to prevent raw partial
+        // tags like "[EMOTION_UPDATE]" from displaying in the chat bubble.
+        let emotionBlockStarted = false;
+        // Deferred '[' that may be the start of [EMOTION_UPDATE] across chunk boundaries
+        let pendingPrefix = '';
+        const batchState = createBatchState();
+        const sendBatch = (text: string) => {
+            this.bot?.sendStreamMessage(spaceName, responseId, text, false);
+        };
+
+        try {
+            for await (const chunk of this.withToolSteps(this.aiService.generateBotResponseStream(
+                botId,
+                playerId,
+                playerMessage,
+                chatInstructions,
+                botConfig.aiProviderRef,
+                spaceName,
+                context,
+                this.bot,
+                this.adminApiService,
+                abortSignal,
+                images,
+                'world',
+                undefined,
+                undefined,
+                undefined,
+                false,
+                true // a person said it
+            ), spaceName, botId, playerId, abortSignal)) {
+                if (chunk.reset) {
+                    if (abortSignal?.aborted) break;
+                    batchFlush(batchState, sendBatch);
+                    // Only finalize the pre-tool bubble if there was actual text
+                    if (fullMessage) {
+                        // Strip any deferred '[' that was not streamed to the frontend
+                        const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;
+                        this.bot?.sendStreamMessage(spaceName, responseId, '', true, finalContent);
+                    }
+                    responseId = `bot-${botId}-player-${playerId}-${crypto.randomUUID()}`;
+                    this.trackActiveResponseId(playerId, responseId);
+                    fullMessage = '';
+                    emotionBlockStarted = false;
+                    pendingPrefix = '';
+                    continue;
+                }
+
+                if (chunk.content) {
+                    fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+
+                    // Once the model starts generating the [EMOTION_UPDATE] block
+                    // (always at the end of every response), stop streaming chunks
+                    // to the frontend — partial tags show as raw text.
+                    if (emotionBlockStarted) {
+                        continue;
+                    }
+                    // Check for [EM both within current chunk AND across chunk boundaries.
+                    // With true per-chunk streaming, the provider may split [EMOTION_UPDATE]
+                    // across two tokens (e.g. "[" then "EMOTION_UPDATE]...").
+                    const emInChunk = chunk.content.includes('[EMOTION_UPDATE');
+                    const emInFull = fullMessage.includes('[EMOTION_UPDATE');
+                    if (emInChunk || emInFull) {
+                        emotionBlockStarted = true;
+                        pendingPrefix = ''; // discard — it's part of [EMOTION_UPDATE]
+                        if (emInChunk) {
+                            const emotionIdx = chunk.content.indexOf('[EMOTION_UPDATE');
+                            const beforeEmotion = chunk.content.substring(0, emotionIdx);
+                            if (beforeEmotion.trim()) {
+                                batchFlush(batchState, sendBatch);
+                                this.bot?.sendStreamMessage(spaceName, responseId, beforeEmotion, false);
+                            }
+                        }
+                        // else: [EM spans chunk boundary — the "[" was already sent in a
+                        // prior chunk. Don't send anything extra, just stop forwarding.
+                        continue;
+                    }
+
+                    // Check if this chunk ends with a prefix of [EMOTION_UPDATE — defer it
+                    const combinedContent = pendingPrefix + chunk.content;
+                    const deferredLen = detectEmotionPrefixAtEnd(combinedContent);
+                    if (deferredLen > 0) {
+                        pendingPrefix = combinedContent.slice(-deferredLen);
+                        const contentToStream = combinedContent.slice(0, -deferredLen);
+                        if (contentToStream) {
+                            this.bot?.sendStreamMessage(spaceName, responseId, contentToStream, false);
+                        }
+                        continue;
+                    }
+                    
+                    // Flush any previously deferred prefix — not the start of [EMOTION_UPDATE]
+                    const contentToStream = pendingPrefix + chunk.content;
+                    pendingPrefix = '';
+                    
+                    // Stream each content chunk directly to the frontend as it arrives
+                    this.bot?.sendStreamMessage(spaceName, responseId, contentToStream, false);
+                }
+
+                // Extract token usage and latency from chunk metadata
+                if ((chunk as any).tokensUsed) {
+                    tokensUsed = (chunk as any).tokensUsed;
+                }
+                if (chunk.metadata?.tokensUsed) {
+                    tokensUsed = chunk.metadata.tokensUsed;
+                }
+                if (chunk.metadata?.latency) {
+                    latency = chunk.metadata.latency;
+                }
+                
+                // A reply limit (#1159): no AI was called; only this person sees the fixed card
+                if (chunk.replyLimit) this.showReplyLimit(spaceName, playerId, chunk.replyLimit);
+                if (chunk.done) {
+                    batchFlush(batchState, sendBatch);
+                    // Stop typing indicator
+                    this.bot?.stopTyping(spaceName);
+                    
+                    // Calculate response time (use latency from metadata if available, otherwise calculate)
+                    const responseTime = latency || (Date.now() - startTime);
+                    
+                    // Parse emotions from AI response (unified emotion system)
+                    const parsedResponse = parseEmotionsFromResponse(fullMessage);
+                    // The bot judged that this person is done talking with it (#1670): their window ends and nothing is said, whatever was written
+                    const personDone = this.personIsDone(spaceName, playerId, parsedResponse.emotions);
+                    let processedMessage = personDone ? '' : parsedResponse.cleanedResponse;
+                    
+                    // Update emotions from AI analysis
+                    if (parsedResponse.emotions && this.conversationMemory) {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                    } else if (!parsedResponse.emotions && this.conversationMemory && processedMessage.trim()) {
+                        if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+                            console.log(`[SocialBehavior] AI omitted emotion block, using neutral fallback`);
+                        }
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
+                            personSentiment: 0,
+                            isInsult: false,
+                            insultSeverity: 0,
+                            context: 'neutral',
+                        });
+                    }
+                    
+                    if (this.responseProcessor && processedMessage.trim()) {
+                        // Pass responseTime and tokenUsage to ResponseProcessor so it can include them in ONE metric record
+                        const tokenUsage = tokensUsed > 0 ? {
+                            prompt: chunk.metadata?.promptTokens || Math.floor(tokensUsed * 0.7),
+                            completion: chunk.metadata?.completionTokens || Math.floor(tokensUsed * 0.3),
+                            total: tokensUsed
+                        } : undefined;
+                        
+                        // Note: Emotions already parsed above, use processedMessage (cleaned response)
+                        let processed = this.responseProcessor.processResponse(
+                            botId,
+                            playerId,
+                            processedMessage,
+                            chatInstructions,
+                            responseTime,
+                            tokenUsage
+                        );
+                        processedMessage = processed.cleaned;
+                        
+                        // If high repetition detected (score >= 0.85), block and regenerate (up to 3 attempts)
+                        // Lower threshold catches near-duplicates like "*snorts* response" vs "*grunts* response"
+                        const regenResult = await this.regenerateOnRepetition({
+                            botId,
+                            playerId,
+                            playerMessage,
+                            chatInstructions,
+                            aiProviderRef: botConfig.aiProviderRef,
+                            spaceName,
+                            context,
+                            abortSignal,
+                            processed,
+                            processedMessage,
+                            fullMessage,
+                            responseTime,
+                            tokenUsage,
+                            responseId,
+                            debugLabel: 'SocialBehavior',
+                            images,
+                        });
+                        processed = regenResult.processed;
+                        processedMessage = regenResult.processedMessage;
+                        responseId = regenResult.responseId;
+                    }
+                    
+                    // Metrics are now recorded in ResponseProcessor (combined into one record)
+                    // No need to record separately here - prevents duplicate metrics
+                    
+                    // Send processed message via stream final chunk
+                    if (processedMessage.trim()) {
+                        // Send the final chunk with the complete cleaned message
+                        this.bot?.sendStreamMessage(spaceName, responseId, '', true, processedMessage, false, undefined, false, undefined, moodOf(parsedResponse.emotions));
+
+                        // Store in memory
+                        if (this.conversationMemory) {
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, processedMessage, 'bot', spaceName);
+                        }
+                        // Store in conversation storage
+                        if (this.conversationStorage) {
+                            const userUuid = this.userIdToUuid.get(playerId);
+                            if (userUuid) {
+                                this.conversationStorage.addMessage(botId, userUuid, processedMessage, 'bot').catch(error => {
+                                    if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+                                        console.error('[SocialBehavior] Error adding bot message to conversation storage:', error);
+                                    }
+                                });
+                            }
+                        }
+                    } else {
+                        // Response contained only emotion/control blocks — finalize with empty content to close bubble
+                        // A wave on the bot's box when the person said they are done; otherwise nothing to show
+                        this.bot?.sendStreamMessage(spaceName, responseId, '', true, '', false, undefined, false, undefined, personDone ? WAVE_MOOD : undefined);
+                    }
+                    break;
+                }
+            }
+        } catch (error) {
+            // User cancelled/updated mid-stream: the interruption handler already
+            // sent its own acknowledgment. Do not surface a confusing error bubble.
+            if (abortSignal?.aborted) return;
+            console.error(`[SocialBehavior] AI error:`, error);
+            // Stop typing indicator on error
+            this.bot?.stopTyping(spaceName);
+            // Finalize the stream as error instead of sending a separate chat message
+            this.bot?.sendStreamMessage(spaceName, responseId, '', false, '', true, "I'm having trouble processing that. Could you rephrase?");
+        }
+    }
+
+    /**
+     * Send area arrival message to follower(s)
+     * Sends one message to the space - all followers in that space will receive it
+     */
+    private async sendAreaArrivalMessage(areaName: string, followers: Array<{ userId: number; name?: string; position: { x: number; y: number } }>): Promise<void> {
+        if (!this.bot || !this.aiService || followers.length === 0) {
+            return;
+        }
+
+        // Get the current space - prefer conversation spaces over world spaces
+        // Use leadingSpaceName as fallback (set when user joined during leading)
+        const currentSpaces = this.bot.getCurrentSpaces();
+        // Filter out world spaces (like "allWorldUser") and prefer conversation spaces
+        const conversationSpaces = currentSpaces.filter(space => !space.includes('allWorldUser') && space.includes('#'));
+        const spaceName = conversationSpaces.length > 0 
+            ? conversationSpaces[0] 
+            : (currentSpaces.length > 0 ? currentSpaces[0] : this.leadingSpaceName);
+        if (!spaceName) {
+            console.warn(`[SocialBehavior] Bot not in any space when trying to send area arrival message`);
+            return;
+        }
+
+        // Get bot configuration
+        const botConfig = this.bot.getFullConfig();
+        if (!botConfig?.aiProviderRef) {
+            return;
+        }
+
+        const botId = this.bot.getBotId();
+        
+        // Find the first follower who is still nearby
+        const nearbyPlayers = this.bot.getNearbyPlayers(100);
+        const followerPlayer = nearbyPlayers.find(p => followers.some(f => f.userId === p.userId));
+        
+        if (!followerPlayer) {
+            // No followers nearby, skip
+            return;
+        }
+
+        const theirTurn = this.heldTurn(followerPlayer.userId);
+        
+        // Set flag to prevent returnToAssignedSpace from being called while sending message
+        this.isSendingGoodbye = true;
+        
+        let arrivalResponseId = '';
+        let fullMessage = '';
+        let emotionBlockStarted = false;
+        // Deferred '[' that may be the start of [EMOTION_UPDATE] across chunk boundaries
+        let pendingPrefix = '';
+
+        try {
+            // Get conversation context (use first follower for context, but message goes to all)
+            const context = theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.getConversationContext(botId, followerPlayer.userId)) || '';
+
+            // Generate arrival and goodbye message using AI
+            const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to the ${areaName} area. Let them know you've arrived at the destination, it was nice talking to them, and you'll see them soon. Then say goodbye.`;
+
+            // Start typing indicator
+            this.bot?.startTyping(spaceName);
+
+            arrivalResponseId = `bot-${botId}-player-${followerPlayer.userId}-${crypto.randomUUID()}`;
+            for await (const chunk of this.withToolSteps(this.aiService.generateBotResponseStream(
+                botId,
+                followerPlayer.userId,
+                arrivalPrompt,
+                botConfig.chatInstructions || 'You are a helpful bot.',
+                botConfig.aiProviderRef,
+                spaceName,
+                context,
+                this.bot,
+                this.adminApiService
+            ), spaceName, botId, followerPlayer.userId, undefined)) {
+                if (chunk.reset) {
+                    if (fullMessage) {
+                        const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;
+                        this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, finalContent);
+                    }
+                    arrivalResponseId = `bot-${botId}-player-${followerPlayer.userId}-${crypto.randomUUID()}`;
+                    fullMessage = '';
+                    emotionBlockStarted = false;
+                    pendingPrefix = '';
+                    continue;
+                }
+                if (chunk.content) {
+                    fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+
+                    // Stop forwarding when emotion block starts
+                    if (emotionBlockStarted) {
+                        continue;
+                    }
+                    const emInChunk = chunk.content.includes('[EMOTION_UPDATE');
+                    const emInFull = fullMessage.includes('[EMOTION_UPDATE');
+                    if (emInChunk || emInFull) {
+                        emotionBlockStarted = true;
+                        pendingPrefix = ''; // discard — it's part of [EMOTION_UPDATE]
+                        if (emInChunk) {
+                            const emotionIdx = chunk.content.indexOf('[EMOTION_UPDATE');
+                            const beforeEmotion = chunk.content.substring(0, emotionIdx);
+                            if (beforeEmotion.trim()) {
+                                this.bot?.sendStreamMessage(spaceName, arrivalResponseId, beforeEmotion, false);
+                            }
+                        }
+                        continue;
+                    }
+
+                    // If this chunk ends with '[', defer the bracket — it may be the
+                    // start of [EMOTION_UPDATE] across chunk boundaries.
+                    const combinedContent = pendingPrefix + chunk.content;
+                    const deferredLen = detectEmotionPrefixAtEnd(combinedContent);
+                    if (deferredLen > 0) {
+                        pendingPrefix = combinedContent.slice(-deferredLen);
+                        const contentToStream = combinedContent.slice(0, -deferredLen);
+                        if (contentToStream) {
+                            this.bot?.sendStreamMessage(spaceName, arrivalResponseId, contentToStream, false);
+                        }
+                        continue;
+                    }
+
+                    // Flush any previously deferred prefix — not the start of [EMOTION_UPDATE]
+                    const contentToStream = pendingPrefix + chunk.content;
+                    pendingPrefix = '';
+
+                    // Forward chunk to frontend
+                    this.bot?.sendStreamMessage(spaceName, arrivalResponseId, contentToStream, false);
+                }
+
+                if (chunk.done) {
+                    // Parse emotions and clean the message
+                    const parsedResponse = parseEmotionsFromResponse(fullMessage);
+                    let cleanedMessage = parsedResponse.cleanedResponse;
+                    
+                    // Update emotions from AI analysis
+                    if (parsedResponse.emotions && this.conversationMemory) {
+                        theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions));
+                    }
+                    
+                    // Clean with ResponseProcessor if available
+                    if (this.responseProcessor && cleanedMessage.trim()) {
+                        const chatInstructions = botConfig.chatInstructions || 'You are a helpful bot.';
+                        const processed = this.responseProcessor.processResponse(
+                            botId,
+                            followerPlayer.userId,
+                            cleanedMessage,
+                            chatInstructions
+                        );
+                        cleanedMessage = processed.cleaned;
+                    }
+                    
+                    if (cleanedMessage.trim()) {
+                        // Send message to space - all followers in the space will receive it
+                        this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
+                        // Store in memory for the first follower (representative of the group)
+                        theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName));
+                    } else {
+                        this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, '');
+                    }
+                    break;
+                }
+            }
+        } catch (error) {
+            console.error(`[SocialBehavior] Error generating area arrival message:`, error);
+            this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, '');
+        } finally {
+            // Stop typing indicator regardless of how the stream ended
+            this.bot?.stopTyping(spaceName);
+            // Clear flag and leave the space after message is sent
+            this.isSendingGoodbye = false;
+            await this.bot.leaveAllSpaces();
+        }
+    }
+
+    /**
+     * Send person arrival message to follower(s)
+     * Similar to sendAreaArrivalMessage but for when leading to a person
+     */
+    private async sendPersonArrivalMessage(personName: string, followers: Array<{ userId: number; name?: string; position: { x: number; y: number } }>): Promise<void> {
+        if (!this.bot || !this.aiService || followers.length === 0) {
+            return;
+        }
+
+        // Get the current space - prefer conversation spaces over world spaces
+        // Use leadingSpaceName as fallback (set when user joined during leading)
+        const currentSpaces = this.bot.getCurrentSpaces();
+        // Filter out world spaces (like "allWorldUser") and prefer conversation spaces
+        const conversationSpaces = currentSpaces.filter(space => !space.includes('allWorldUser') && space.includes('#'));
+        const spaceName = conversationSpaces.length > 0 
+            ? conversationSpaces[0] 
+            : (currentSpaces.length > 0 ? currentSpaces[0] : this.leadingSpaceName);
+        if (!spaceName) {
+            console.warn(`[SocialBehavior] Bot not in any space when trying to send person arrival message`);
+            return;
+        }
+
+        // Get bot configuration
+        const botConfig = this.bot.getFullConfig();
+        if (!botConfig?.aiProviderRef) {
+            return;
+        }
+
+        const botId = this.bot.getBotId();
+        
+        // Find the first follower who is still nearby
+        const nearbyPlayers = this.bot.getNearbyPlayers(100);
+        const followerPlayer = nearbyPlayers.find(p => followers.some(f => f.userId === p.userId));
+        
+        if (!followerPlayer) {
+            // No followers nearby, skip
+            return;
+        }
+
+        const theirTurn = this.heldTurn(followerPlayer.userId);
+        
+        // Set flag to prevent returnToAssignedSpace from being called while sending message
+        this.isSendingGoodbye = true;
+        
+        let arrivalResponseId = '';
+        let fullMessage = '';
+        let emotionBlockStarted = false;
+        // Deferred '[' that may be the start of [EMOTION_UPDATE] across chunk boundaries
+        let pendingPrefix = '';
+
+        try {
+            // Get conversation context (use first follower for context, but message goes to all)
+            const context = theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.getConversationContext(botId, followerPlayer.userId)) || '';
+
+            // Generate arrival and goodbye message using AI
+            const arrivalPrompt = `You just guided ${followers.length > 1 ? 'a group of people' : 'someone'} to ${personName}. Let them know you've arrived at the destination, it was nice talking to them, and you'll see them soon. Then say goodbye.`;
+
+            // Start typing indicator
+            this.bot?.startTyping(spaceName);
+
+            arrivalResponseId = `bot-${botId}-player-${followerPlayer.userId}-${crypto.randomUUID()}`;
+            for await (const chunk of this.withToolSteps(this.aiService.generateBotResponseStream(
+                botId,
+                followerPlayer.userId,
+                arrivalPrompt,
+                botConfig.chatInstructions || 'You are a helpful bot.',
+                botConfig.aiProviderRef,
+                spaceName,
+                context,
+                this.bot,
+                this.adminApiService
+            ), spaceName, botId, followerPlayer.userId, undefined)) {
+                if (chunk.reset) {
+                    if (fullMessage) {
+                        const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;
+                        this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, finalContent);
+                    }
+                    arrivalResponseId = `bot-${botId}-player-${followerPlayer.userId}-${crypto.randomUUID()}`;
+                    fullMessage = '';
+                    emotionBlockStarted = false;
+                    pendingPrefix = '';
+                    continue;
+                }
+                if (chunk.content) {
+                    fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+
+                    // Stop forwarding when emotion block starts
+                    if (emotionBlockStarted) {
+                        continue;
+                    }
+                    const emInChunk = chunk.content.includes('[EMOTION_UPDATE');
+                    const emInFull = fullMessage.includes('[EMOTION_UPDATE');
+                    if (emInChunk || emInFull) {
+                        emotionBlockStarted = true;
+                        pendingPrefix = ''; // discard — it's part of [EMOTION_UPDATE]
+                        if (emInChunk) {
+                            const emotionIdx = chunk.content.indexOf('[EMOTION_UPDATE');
+                            const beforeEmotion = chunk.content.substring(0, emotionIdx);
+                            if (beforeEmotion.trim()) {
+                                this.bot?.sendStreamMessage(spaceName, arrivalResponseId, beforeEmotion, false);
+                            }
+                        }
+                        continue;
+                    }
+
+                    // If this chunk ends with '[', defer the bracket — it may be the
+                    // start of [EMOTION_UPDATE] across chunk boundaries.
+                    const combinedContent = pendingPrefix + chunk.content;
+                    const deferredLen = detectEmotionPrefixAtEnd(combinedContent);
+                    if (deferredLen > 0) {
+                        pendingPrefix = combinedContent.slice(-deferredLen);
+                        const contentToStream = combinedContent.slice(0, -deferredLen);
+                        if (contentToStream) {
+                            this.bot?.sendStreamMessage(spaceName, arrivalResponseId, contentToStream, false);
+                        }
+                        continue;
+                    }
+
+                    // Flush any previously deferred prefix — not the start of [EMOTION_UPDATE]
+                    const contentToStream = pendingPrefix + chunk.content;
+                    pendingPrefix = '';
+
+                    // Forward chunk to frontend
+                    this.bot?.sendStreamMessage(spaceName, arrivalResponseId, contentToStream, false);
+                }
+
+                if (chunk.done) {
+                    // Parse emotions and clean the message
+                    const parsedResponse = parseEmotionsFromResponse(fullMessage);
+                    let cleanedMessage = parsedResponse.cleanedResponse;
+
+                    // Update emotions from AI analysis
+                    if (parsedResponse.emotions && this.conversationMemory) {
+                        theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.updateEmotionsFromAI(botId, followerPlayer.userId, parsedResponse.emotions));
+                    }
+
+                    // Clean with ResponseProcessor if available
+                    if (this.responseProcessor && cleanedMessage.trim()) {
+                        const chatInstructions = botConfig.chatInstructions || 'You are a helpful bot.';
+                        const processed = this.responseProcessor.processResponse(
+                            botId,
+                            followerPlayer.userId,
+                            cleanedMessage,
+                            chatInstructions
+                        );
+                        cleanedMessage = processed.cleaned;
+                    }
+                    
+                    if (cleanedMessage.trim()) {
+                        // Send message to space - all followers in the space will receive it
+                        this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
+                        // Store in memory for the first follower (representative of the group)
+                        theirTurn(() => this.memoryFor(botId, followerPlayer.userId)?.addMessage(botId, followerPlayer.userId, cleanedMessage.trim(), 'bot', spaceName));
+                    } else {
+                        this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, '');
+                    }
+                    break;
+                }
+            }
+        } catch (error) {
+            console.error(`[SocialBehavior] Error generating person arrival message:`, error);
+            this.bot?.sendStreamMessage(spaceName, arrivalResponseId, '', true, '');
+        } finally {
+            // Stop typing indicator regardless of how the stream ended
+            this.bot?.stopTyping(spaceName);
+            // Clear flag and leave the space after message is sent
+            this.isSendingGoodbye = false;
+            await this.bot.leaveAllSpaces();
+        }
+    }
+
+    /**
+     * Send goodbye message and return to start position
+     */
+    private async sendGoodbyeAndReturn(spaceName: string, playerId: number, botId: string, destinationType: 'person' | 'area'): Promise<void> {
+        if (!this.bot || !this.aiService) {
+            this.returnAfterLeading();
+            return;
+        }
+
+        const botConfig = this.bot.getFullConfig();
+        if (!botConfig?.aiProviderRef) {
+            this.returnAfterLeading();
+            return;
+        }
+
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
+        const destinationText = destinationType === 'person' ? 'this person' : 'the destination';
+        
+        let fullMessage = '';
+        let goodbyeResponseId: string | undefined;
+        try {
+            const goodbyePrompt = `You've arrived at ${destinationText}. It was nice talking to them. Say goodbye and that you'll see them soon.`;
+
+            goodbyeResponseId = `bot-${botId}-player-${playerId}-${crypto.randomUUID()}`;
+            let emotionBlockStarted = false;
+            // Deferred '[' that may be the start of [EMOTION_UPDATE] across chunk boundaries
+            let pendingPrefix = '';
+            for await (const chunk of this.withToolSteps(this.aiService.generateBotResponseStream(
+                botId,
+                playerId,
+                goodbyePrompt,
+                botConfig.chatInstructions || 'You are a helpful bot.',
+                botConfig.aiProviderRef,
+                spaceName,
+                context,
+                this.bot,
+                this.adminApiService
+            ), spaceName, botId, playerId, undefined)) {
+                if (chunk.reset) {
+                    if (fullMessage) {
+                        const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;
+                        this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, '', true, finalContent);
+                    }
+                    goodbyeResponseId = `bot-${botId}-player-${playerId}-${crypto.randomUUID()}`;
+                    fullMessage = '';
+                    emotionBlockStarted = false;
+                    pendingPrefix = '';
+                    continue;
+                }
+                if (chunk.content) {
+                    fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+
+                    // Stop forwarding when emotion block starts
+                    if (emotionBlockStarted) {
+                        continue;
+                    }
+                    const emInChunk = chunk.content.includes('[EMOTION_UPDATE');
+                    const emInFull = fullMessage.includes('[EMOTION_UPDATE');
+                    if (emInChunk || emInFull) {
+                        emotionBlockStarted = true;
+                        pendingPrefix = ''; // discard — it's part of [EMOTION_UPDATE]
+                        if (emInChunk) {
+                            const emotionIdx = chunk.content.indexOf('[EMOTION_UPDATE');
+                            const beforeEmotion = chunk.content.substring(0, emotionIdx);
+                            if (beforeEmotion.trim()) {
+                                this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, beforeEmotion, false);
+                            }
+                        }
+                        continue;
+                    }
+
+                    // If this chunk ends with '[', defer the bracket — it may be the
+                    // start of [EMOTION_UPDATE] across chunk boundaries.
+                    const combinedContent = pendingPrefix + chunk.content;
+                    const deferredLen = detectEmotionPrefixAtEnd(combinedContent);
+                    if (deferredLen > 0) {
+                        pendingPrefix = combinedContent.slice(-deferredLen);
+                        const contentToStream = combinedContent.slice(0, -deferredLen);
+                        if (contentToStream) {
+                            this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, contentToStream, false);
+                        }
+                        continue;
+                    }
+
+                    // Flush any previously deferred prefix — not the start of [EMOTION_UPDATE]
+                    const contentToStream = pendingPrefix + chunk.content;
+                    pendingPrefix = '';
+
+                    // Forward chunk to frontend
+                    this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, contentToStream, false);
+                }
+
+                if (chunk.done) {
+                    // Parse emotions and clean the message
+                    const parsedResponse = parseEmotionsFromResponse(fullMessage);
+                    let cleanedMessage = parsedResponse.cleanedResponse;
+                    
+                    // Update emotions from AI analysis
+                    if (parsedResponse.emotions && this.conversationMemory) {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                    } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
+                        if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+                            console.log(`[SocialBehavior] AI omitted emotion block, using neutral fallback`);
+                        }
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
+                            personSentiment: 0,
+                            isInsult: false,
+                            insultSeverity: 0,
+                            context: 'neutral',
+                        });
+                    }
+                    
+                    // Clean with ResponseProcessor if available
+                    if (this.responseProcessor && cleanedMessage.trim()) {
+                        const chatInstructions = botConfig.chatInstructions || 'You are a helpful bot.';
+                        const processed = this.responseProcessor.processResponse(
+                            botId,
+                            playerId,
+                            cleanedMessage,
+                            chatInstructions
+                        );
+                        cleanedMessage = processed.cleaned;
+                    }
+                    
+                    if (cleanedMessage.trim()) {
+                        if (this.bot && this.currentSpaceName === spaceName && this.activeConversations.has(playerId)) {
+                            this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                        }
+                    } else {
+                        this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, '', true, '');
+                    }
+                    break;
+                }
+            }
+        } catch (error) {
+            console.error(`[SocialBehavior] Error generating goodbye message:`, error);
+            this.bot?.sendStreamMessage(spaceName, goodbyeResponseId, '', true, '');
+        }
+        
+        // Return to start position after sending message
+        this.returnAfterLeading();
+    }
+
+    /**
+     * Generate AI greeting with special context for leading completion
+     */
+    private async generateAIGreetingWithLeadingContext(
+        spaceName: string,
+        playerId: number,
+        botId: string,
+        followerUuid: string | null
+    ): Promise<void> {
+        if (!this.bot || !this.aiService) {
+            return;
+        }
+
+        // Get bot configuration from client (stored at spawn, no HTTP request needed)
+        const botConfig = this.bot.getFullConfig();
+        if (!botConfig?.aiProviderRef) {
+            // No AI provider configured - don't send greeting
+            return;
+        }
+
+        // Get conversation context
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
+
+        let fullMessage = '';
+        let greetingResponseId = greetingReplyId(botId, playerId);
+        try {
+            // Special prompt for leading completion
+            const leadingContext = followerUuid === 'group'
+                ? 'You just guided a group of people to this person. They asked about them. Let them know you\'ve brought the people who wanted to talk with them.'
+                : 'You just guided someone to this person. They asked about them. Let them know you\'ve brought the person who wanted to talk with them.';
+
+            const playerMessage = leadingContext;
+
+            // Start typing indicator
+            this.bot?.startTyping(spaceName);
+
+            let emotionBlockStarted = false;
+            // Deferred '[' that may be the start of [EMOTION_UPDATE] across chunk boundaries
+            let pendingPrefix = '';
+            for await (const chunk of this.withToolSteps(this.aiService.generateGreetingStream(
+                botId,
+                playerId,
+                playerMessage,
+                botConfig.chatInstructions || 'You are a friendly bot. Respond naturally when someone approaches you.',
+                botConfig.aiProviderRef,
+                spaceName,
+                context,
+                this.bot,
+                this.adminApiService
+            ), spaceName, botId, playerId, undefined)) {
+                if (chunk.content) {
+                    fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+
+                    // Stop forwarding when emotion block starts
+                    if (emotionBlockStarted) {
+                        continue;
+                    }
+                    const emInChunk = chunk.content.includes('[EMOTION_UPDATE');
+                    const emInFull = fullMessage.includes('[EMOTION_UPDATE');
+                    if (emInChunk || emInFull) {
+                        emotionBlockStarted = true;
+                        pendingPrefix = ''; // discard — it's part of [EMOTION_UPDATE]
+                        if (emInChunk) {
+                            const emotionIdx = chunk.content.indexOf('[EMOTION_UPDATE');
+                            const beforeEmotion = chunk.content.substring(0, emotionIdx);
+                            if (beforeEmotion.trim()) {
+                                this.bot?.sendStreamMessage(spaceName, greetingResponseId, beforeEmotion, false);
+                            }
+                        }
+                        continue;
+                    }
+
+                    // Check if this chunk ends with a prefix of [EMOTION_UPDATE — defer it
+                    const combinedContent = pendingPrefix + chunk.content;
+                    const deferredLen = detectEmotionPrefixAtEnd(combinedContent);
+                    if (deferredLen > 0) {
+                        pendingPrefix = combinedContent.slice(-deferredLen);
+                        const contentToStream = combinedContent.slice(0, -deferredLen);
+                        if (contentToStream) {
+                            this.bot?.sendStreamMessage(spaceName, greetingResponseId, contentToStream, false);
+                        }
+                        continue;
+                    }
+
+                    // Flush any previously deferred prefix — not the start of [EMOTION_UPDATE]
+                    const contentToStream = pendingPrefix + chunk.content;
+                    pendingPrefix = '';
+
+                    // Forward chunk to frontend
+                    this.bot?.sendStreamMessage(spaceName, greetingResponseId, contentToStream, false);
+                }
+
+                if (chunk.done) {
+                    // Parse emotions and clean the message
+                    const parsedResponse = parseEmotionsFromResponse(fullMessage);
+                    let cleanedMessage = parsedResponse.cleanedResponse;
+
+                    // Update emotions from AI analysis
+                    if (parsedResponse.emotions && this.conversationMemory) {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                    } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
+                        if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+                            console.log(`[SocialBehavior] AI omitted emotion block, using neutral fallback`);
+                        }
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
+                            personSentiment: 0,
+                            isInsult: false,
+                            insultSeverity: 0,
+                            context: 'neutral',
+                        });
+                    }
+
+                    // Clean with ResponseProcessor if available
+                    if (this.responseProcessor && cleanedMessage.trim()) {
+                        const chatInstructions = botConfig.chatInstructions || 'You are a helpful bot. Respond naturally when someone approaches you.';
+                        const processed = this.responseProcessor.processResponse(
+                            botId,
+                            playerId,
+                            cleanedMessage,
+                            chatInstructions
+                        );
+                        cleanedMessage = processed.cleaned;
+                    }
+
+                    // Send response
+                    if (cleanedMessage.trim()) {
+                        if (this.bot && this.currentSpaceName === spaceName && this.activeConversations.has(playerId)) {
+                            this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
+                            // Record bot's message in memory
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                        }
+                    } else {
+                        this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, '');
+                    }
+                    // After greeting, send goodbye message and return
+                    this.sendGoodbyeAndReturn(spaceName, playerId, botId, 'person').catch(error => {
+                        console.error(`[SocialBehavior] Error sending goodbye and returning:`, error);
+                    });
+                    break;
+                }
+            }
+        } catch (error) {
+            console.error(`[SocialBehavior] AI leading completion greeting error:`, error);
+            this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, '');
+        } finally {
+            // Stop typing indicator regardless of how the stream ended
+            this.bot?.stopTyping(spaceName);
+        }
+    }
+
+    /**
+     * Generate AI greeting for a person
+     */
+    private async generateAIGreeting(
+        spaceName: string,
+        playerId: number,
+        botId: string
+    ): Promise<void> {
+        if (!this.bot) {
+            return;
+        }
+
+        // Whether the bot walked over to this player itself (consumed: one greeting per approach)
+        const initiatedByBot = this.botInitiatedPlayers.delete(playerId);
+
+        // Get bot configuration from client (stored at spawn, no HTTP request needed)
+        const botConfig = this.bot.getFullConfig();
+        if (!this.aiService || !botConfig?.aiProviderRef) {
+            // No AI provider configured: the bot stays silent
+            return;
+        }
+
+        // Greeting is a chat too: a person the owner refused is not greeted (and the AI is not asked)
+        if (!(await this.bot.mayGreet(spaceName, playerId))) {
+            return;
+        }
+
+        // Get conversation context (includes memory, emotions, relationship history)
+        // This context includes previous conversations, emotional state, and relationship history
+        // The AI will use this to remember bad interactions and respond appropriately
+        const context = this.memoryFor(botId, playerId)?.getConversationContext(botId, playerId) || '';
+        const playerName = this.resolvePlayerName(botId, playerId, this.memoryFor(botId, playerId), spaceName);
+
+        // Generate natural response using AI - not a greeting, just respond naturally
+        // The context will inform the AI about previous interactions, emotions, and relationship state
+        let fullMessage = '';
+        let greetingResponseId = greetingReplyId(botId, playerId);
+
+        try {
+            // Natural prompt: person approached, respond naturally based on context
+            // The AI has access to memory (if they've met before), map context, and can assess the situation
+            // It should respond naturally, not ask meta questions
+            const hasContext = context.length > 0;
+
+            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+                console.log(`[SocialBehavior] generateAIGreeting: context.length=${context.length}, hasContext=${hasContext}`);
+                if (hasContext) {
+                    console.log(`[SocialBehavior] Context preview: ${context.substring(0, 200)}...`);
+                }
+            }
+
+            const playerMessage = initiatedByBot
+                ? buildBotInitiatedGreetingPrompt(playerName, hasContext)
+                : hasContext
+                ? playerName
+                    ? `${playerName} just approached you. ⚠️ CRITICAL: This is NOT your first meeting with them. You have history. Past conversations, shared experiences, and a relationship. DO NOT treat this like meeting a stranger or someone new. Greet them based on your shared memories and past interactions, naturally like greeting someone familiar.`
+                    : `They just approached you again. ⚠️ CRITICAL: This is NOT your first meeting with them. You have history. Past conversations, shared experiences, and a relationship. DO NOT treat this like meeting a stranger or someone new. Greet them based on your shared memories and past interactions, naturally like greeting someone familiar.`
+                : playerName
+                    ? `${playerName} just approached you. Greet them naturally.`
+                    : `Someone just approached you. Greet them naturally.`;
+
+            // Start typing indicator
+            this.bot?.startTyping(spaceName);
+
+            let emotionBlockStarted = false;
+            // Deferred '[' that may be the start of [EMOTION_UPDATE] across chunk boundaries
+            let pendingPrefix = '';
+            for await (const chunk of this.withToolSteps(this.aiService.generateGreetingStream(
+                botId,
+                playerId,
+                playerMessage,
+                botConfig.chatInstructions || 'You are a friendly bot. Respond naturally when someone approaches you.',
+                botConfig.aiProviderRef,
+                spaceName,
+                context,
+                this.bot,
+                this.adminApiService
+            ), spaceName, botId, playerId, undefined)) {
+                if (chunk.reset) {
+                    if (fullMessage) {
+                        // Strip any deferred '[' that was not streamed to the frontend
+                        const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;
+                        this.bot?.sendStreamMessage(spaceName, greetingResponseId, "", true, finalContent);
+                    }
+                    greetingResponseId = greetingReplyId(botId, playerId);
+                    fullMessage = "";
+                    emotionBlockStarted = false;
+                    pendingPrefix = '';
+                    continue;
+                }
+                if (chunk.content) {
+                    fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+
+                    // Stop forwarding when emotion block starts
+                    if (emotionBlockStarted) {
+                        continue;
+                    }
+                    const emInChunk = chunk.content.includes('[EMOTION_UPDATE');
+                    const emInFull = fullMessage.includes('[EMOTION_UPDATE');
+                    if (emInChunk || emInFull) {
+                        emotionBlockStarted = true;
+                        pendingPrefix = ''; // discard — it's part of [EMOTION_UPDATE]
+                        if (emInChunk) {
+                            const emotionIdx = chunk.content.indexOf('[EMOTION_UPDATE');
+                            const beforeEmotion = chunk.content.substring(0, emotionIdx);
+                            if (beforeEmotion.trim()) {
+                                this.bot?.sendStreamMessage(spaceName, greetingResponseId, beforeEmotion, false);
+                            }
+                        }
+                        continue;
+                    }
+
+                    // Check if this chunk ends with a prefix of [EMOTION_UPDATE — defer it
+                    const combinedContent = pendingPrefix + chunk.content;
+                    const deferredLen = detectEmotionPrefixAtEnd(combinedContent);
+                    if (deferredLen > 0) {
+                        pendingPrefix = combinedContent.slice(-deferredLen);
+                        const contentToStream = combinedContent.slice(0, -deferredLen);
+                        if (contentToStream) {
+                            this.bot?.sendStreamMessage(spaceName, greetingResponseId, contentToStream, false);
+                        }
+                        continue;
+                    }
+
+                    // Flush any previously deferred prefix — not the start of [EMOTION_UPDATE]
+                    const contentToStream = pendingPrefix + chunk.content;
+                    pendingPrefix = '';
+
+                    // Forward chunk to frontend
+                    this.bot?.sendStreamMessage(spaceName, greetingResponseId, contentToStream, false);
+                }
+                
+                if (chunk.done) {
+                    // Parse emotions and clean the message
+                    const parsedResponse = parseEmotionsFromResponse(fullMessage);
+                    let cleanedMessage = parsedResponse.cleanedResponse;
+                    
+                    // Update emotions from AI analysis
+                    if (parsedResponse.emotions && this.conversationMemory) {
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, parsedResponse.emotions);
+                    } else if (!parsedResponse.emotions && this.conversationMemory && cleanedMessage.trim()) {
+                        if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
+                            console.log(`[SocialBehavior] AI omitted emotion block, using neutral fallback`);
+                        }
+                        this.memoryFor(botId, playerId)?.updateEmotionsFromAI(botId, playerId, {
+                            personSentiment: 0,
+                            isInsult: false,
+                            insultSeverity: 0,
+                            context: 'neutral',
+                        });
+                    }
+                    
+                    // Clean with ResponseProcessor if available
+                    if (this.responseProcessor && cleanedMessage.trim()) {
+                        const chatInstructions = botConfig.chatInstructions || 'You are a friendly bot. Respond naturally when someone approaches you.';
+                        const processed = this.responseProcessor.processResponse(
+                            botId,
+                            playerId,
+                            cleanedMessage,
+                            chatInstructions
+                        );
+                        cleanedMessage = processed.cleaned;
+                    }
+                    
+                    // Send response
+                    if (cleanedMessage.trim()) {
+                        if (this.bot && this.currentSpaceName === spaceName && this.activeConversations.has(playerId)) {
+                            this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, cleanedMessage.trim(), false, undefined, false, undefined, moodOf(parsedResponse.emotions));
+                            // Record bot's message in memory
+                            this.memoryFor(botId, playerId)?.addMessage(botId, playerId, cleanedMessage.trim(), 'bot', spaceName);
+                        }
+                    } else {
+                        this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, '');
+                    }
+                    break;
+                }
+            }
+        } catch (error) {
+            console.error(`[SocialBehavior] AI greeting error:`, error);
+            this.bot?.sendStreamMessage(spaceName, greetingResponseId, '', true, '');
+        } finally {
+            // Stop typing indicator regardless of how the stream ended
+            this.bot?.stopTyping(spaceName);
+        }
+    }
+
     private checkForConversations(config: SocialBehaviorConfig): void {
         if (!this.bot) return;
 
@@ -1457,26 +2562,5 @@ export class SocialBehavior extends SpeakingBehavior {
                 this.conversationHistory.delete(playerId);
             }
         }
-    }
-
-    protected takeBotInitiatedGreeting(playerId: number): boolean {
-        return this.botInitiatedPlayers.delete(playerId);
-    }
-
-    protected canDeliverGreeting(spaceName: string, playerId: number): boolean {
-        return this.currentSpaceName === spaceName && this.activeConversations.has(playerId);
-    }
-
-    protected canDeliverGoodbye(spaceName: string, playerId: number): boolean {
-        return this.currentSpaceName === spaceName && this.activeConversations.has(playerId);
-    }
-
-    protected logReplyStart(botId: string, aiProviderRef: string, chatInstructions: string, playerMessage: string): void {
-        console.log(`[SocialBehavior] Generating AI response for bot ${botId}:`, {
-            aiProviderRef,
-            chatInstructions: chatInstructions.substring(0, 100) + (chatInstructions.length > 100 ? '...' : ''),
-            chatInstructionsLength: chatInstructions.length,
-            playerMessage: playerMessage.substring(0, 50),
-        });
     }
 }

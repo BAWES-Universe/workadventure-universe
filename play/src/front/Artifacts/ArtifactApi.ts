@@ -1,9 +1,3 @@
-import {
-    PICTURE_EDIT_TYPE,
-    type CardPictures,
-    type PictureChange,
-    type VersionPictureAnswer,
-} from "../../common/ArtifactPictures";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { ADMIN_URL } from "../Enum/EnvironmentVariable";
@@ -76,8 +70,6 @@ export interface OpenedArtifact {
 
 /** One artifact made in a chat, as its Artifacts group and list show it (game #1474). */
 export interface ChatArtifact {
-    pictures?: CardPictures;
-    line?: string | null;
     id: string;
     title: string;
     kind: string;
@@ -114,17 +106,12 @@ export class ArtifactRequestError extends Error {
     }
 }
 
-export async function post<T>(
-    path: string,
-    body: Record<string, unknown>,
-    signal?: AbortSignal,
-    contentType = "application/json"
-): Promise<T> {
+export async function post<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
     let response: Response;
     try {
         response = await fetch(`${ABSOLUTE_PUSHER_URL}artifacts/${path}`, {
             method: "POST",
-            headers: { "Content-Type": contentType, Authorization: localUserStore.getAuthToken() ?? "" },
+            headers: { "Content-Type": "application/json", Authorization: localUserStore.getAuthToken() ?? "" },
             body: JSON.stringify(body),
             signal,
         });
@@ -274,36 +261,35 @@ export function fetchArtifactCode(
 }
 
 /** What a chat card asks of one version: when it was made, and the picture Orbit took of it, if it has one. */
-export type ArtifactVersionPicture = VersionPictureAnswer;
+export interface ArtifactVersionPicture {
+    createdAt: string;
+    picture: string | null;
+}
 
 /** Not counted as opening it. */
 export function fetchArtifactPicture(
     id: string,
     number: number,
-    chat: ArtifactChat | undefined,
-    locale?: "ar" | "en"
+    chat: ArtifactChat | undefined
 ): Promise<ArtifactVersionPicture> {
-    return post(`${encodeURIComponent(id)}/versions/${number}/picture`, { chat, locale });
-}
-
-export function saveArtifactPicture(
-    id: string,
-    number: number,
-    chat: ArtifactChat | undefined,
-    edit: PictureChange,
-    locale: "ar" | "en"
-): Promise<ArtifactVersionPicture> {
-    return post(
-        `${encodeURIComponent(id)}/versions/${number}/picture/edit`,
-        { chat, ...edit, locale },
-        undefined,
-        PICTURE_EDIT_TYPE
-    );
+    return post(`${encodeURIComponent(id)}/versions/${number}/picture`, { chat });
 }
 
 /** The payment side of a page that takes payments (game #2044): nothing but what the page's window may know. */
+/** What a page with items sells. The page may show it and can change none of it. */
+export interface PayMenu {
+    currency: string;
+    /** How many decimals the currency has */
+    exponent: number;
+    /** The seller's name, when they have one */
+    seller: string | null;
+    items: { id: string; name: string; amount: string; amountMinor: number; soldOut: boolean }[];
+}
+
 export interface ArtifactPay {
     enabled?: boolean;
+    /** Only for a page with items */
+    menu?: PayMenu;
     orderId?: string | null;
     /** Where the buyer pays; only an https address is ever opened */
     checkoutUrl?: string | null;
@@ -322,6 +308,10 @@ export interface ArtifactPay {
     paidAt?: string | null;
     /** A start sent again found the order it had made, and made no second one */
     reused?: boolean;
+    /** Of `reach`: the buyer's word was kept for the seller */
+    saved?: boolean;
+    /** Of a paid purchase: the seller holds a contact or a note from this buyer. Never the words themselves. */
+    sentWords?: boolean;
     /**
      * What Orbit used for the person who ASKED: `account` for a real signed-in account, `guest` for the recovery code (a signed-in person
      * whose Orbit account is a guest account is a guest). It is the asking person's kind, not the order's: never given to the page.
@@ -348,9 +338,15 @@ export interface ArtifactPayRequest {
     restore?: boolean;
     /** With a start: the version on screen, so terms set on a newer version are never charged on it */
     shownVersion?: number;
+    /** With a start: the window told the buyer that the seller sees their name */
+    named?: boolean;
     /** What a guest's window keeps for them (Orbit stores only its hash), and the code of a receipt link they opened */
     recoveryCode?: string;
     receiptCode?: string;
+    /** With a start, on a page with items: what was picked and the total the buyer was shown (Orbit adds it up itself) */
+    basket?: { items: { id: string; qty: number }[]; total: number; currency: string; note?: string; contact?: string };
+    /** After paying: how the seller can reach the buyer, and a note with the order. Only the seller is shown it. */
+    reach?: { contact?: string; note?: string };
 }
 
 /** Whether the page takes payments; `start` makes a checkout for the owner's amount, `order` asks where an order stands, `check` and `restore` get back to a purchase. */

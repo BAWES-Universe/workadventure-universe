@@ -11,10 +11,8 @@ export interface Seat {
 
 export type OrbitAnswer =
     | { kind: "ok"; data: Record<string, unknown> }
-    /** The link is over, the key is unknown or the signature is wrong. An ES256 device forgets its link on it. */
+    /** The link is over, the key is unknown or the signature is wrong. The one answer that may make a device forget. */
     | { kind: "refused" }
-    /** A sealed device's link is over. The one answer such a device forgets its link on. */
-    | { kind: "over" }
     /** The challenge ran out or was used. */
     | { kind: "stale" }
     /** The firmware is older than Orbit accepts for this device. */
@@ -22,7 +20,7 @@ export type OrbitAnswer =
     /** Anything else: limits, trouble, a wrong setting. Nothing is forgotten. */
     | { kind: "busy"; retryIn: number };
 
-export type Route = "challenge" | "start" | "state" | "confirm" | "signin" | "bye" | "device" | "turn" | "turn-live";
+export type Route = "challenge" | "start" | "state" | "confirm" | "signin" | "device" | "turn" | "turn-live";
 
 /** Seconds a device waits after trouble, and after too many tries (Orbit counts them in windows of ten minutes). */
 export const RETRY_SECONDS = 15;
@@ -49,7 +47,6 @@ export class Orbit {
             if (response.ok) return data ? { kind: "ok", data } : { kind: "busy", retryIn: RETRY_SECONDS };
             // Orbit's own words as well as the status: a proxy or a login page answering 401 must not unlink anything
             if (response.status === 401 && data?.error === "Refused") return { kind: "refused" };
-            if (response.status === 410 && data?.error === "Over") return { kind: "over" };
             if (response.status === 409) return { kind: "stale" };
             if (response.status === 426) return { kind: "outdated" };
             return {

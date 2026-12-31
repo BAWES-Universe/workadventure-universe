@@ -31,14 +31,6 @@ export type AppUseRefusal =
     | 'already_asked';
 
 /** `reason` is set whenever `allowed` is false. */
-/** An App shared on a map Brick, used by someone who is not its owner: who an Ask card goes to, and how it names the asker. */
-export interface AskOwner {
-    ownerUuid: string;
-    ownerMatrixUserId: string | null;
-    askerLabel: string;
-    place: string;
-}
-
 export interface AppUseAnswer {
     allowed: boolean;
     reason?: AppUseRefusal;
@@ -53,7 +45,6 @@ export interface AppUseAnswer {
     earlier?: string;
     /** For an allowed ask that took the day's last use: who to tell once, and what to tell (see `OwnerNote`). */
     ownerNote?: OwnerNote;
-    askOwner?: AskOwner;
 }
 
 /** Orbit says, once a day, that the day's uses for other people ran out: the owner is told in their own chat with the Brick. */
@@ -95,10 +86,6 @@ export interface AppUseRequest {
     /** The job asked for and the names of the inputs this ask carries (never their values): needed when someone else asks (#2006). */
     tool?: string;
     argumentNames?: string[];
-    /** Only asks whether this person's tap may run something that pays or deletes for good here: nothing is used or counted. */
-    tapCheck?: true;
-    /** Someone who may not tap asks for what pays or deletes on a lent App: whose card it goes to. Nothing is used or counted. */
-    askLender?: true;
 }
 
 /** Asks Orbit. Never throws: when Orbit can't be asked the answer is `unavailable`. */
@@ -117,8 +104,6 @@ export function useBody(request: AppUseRequest): Record<string, unknown> {
         ...(heading ? { heading } : {}),
         ...(request.tool ? { tool: request.tool } : {}),
         ...(request.argumentNames ? { argumentNames: request.argumentNames } : {}),
-        ...(request.tapCheck ? { tapCheck: true } : {}),
-        ...(request.askLender ? { askLender: true } : {}),
     };
 }
 
@@ -147,13 +132,6 @@ function ownerNoteOf(value: unknown): OwnerNote | undefined {
     return { matrixUserId: note.matrixUserId, appName: note.appName, botName: note.botName, limit: note.limit, connectionId: note.connectionId, ...(day ? { day } : {}) };
 }
 
-function askOwnerOf(value: unknown): AskOwner | undefined {
-    if (!value || typeof value !== 'object') return undefined;
-    const ask = value as Record<string, unknown>;
-    if (typeof ask.ownerUuid !== 'string' || !ask.ownerUuid || typeof ask.askerLabel !== 'string' || typeof ask.place !== 'string') return undefined;
-    return { ownerUuid: ask.ownerUuid, ownerMatrixUserId: typeof ask.ownerMatrixUserId === 'string' && ask.ownerMatrixUserId ? ask.ownerMatrixUserId : null, askerLabel: ask.askerLabel, place: ask.place };
-}
-
 /** The question to Orbit, with BOT_SERVICE_TOKEN. A 404 is an answer (this bot has no such App: refused), a failure is `unavailable`. */
 export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceToken: string } | null): AppUseCheck {
     return async (botId, serverId, request) => {
@@ -173,8 +151,7 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
             if (response.data?.allowed === true) {
                 const shared = sharedOf(response.data?.shared);
                 const note = ownerNoteOf(response.data?.ownerNote);
-                const askOwner = askOwnerOf(response.data?.askOwner);
-                return { allowed: true, ...(shared ? { shared } : {}), ...(note ? { ownerNote: note } : {}), ...(askOwner ? { askOwner } : {}) };
+                return { allowed: true, ...(shared ? { shared } : {}), ...(note ? { ownerNote: note } : {}) };
             }
             const reason = response.data?.reason;
             const resetsAt = typeof response.data?.resetsAt === 'string' ? response.data.resetsAt : undefined;

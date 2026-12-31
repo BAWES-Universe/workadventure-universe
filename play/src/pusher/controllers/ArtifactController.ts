@@ -1,8 +1,6 @@
 import { z } from "zod";
 import type { Request, Response } from "express";
-import { json } from "express";
 import Debug from "debug";
-import { PICTURE_EDIT_TYPE, pictureChange } from "../../common/ArtifactPictures";
 import { galleryRequest } from "../../common/SavedGallery";
 import { browseRoutes, memberRoutes } from "../../common/Discover";
 import { libraryRoutes } from "../../common/Library";
@@ -51,14 +49,6 @@ const OpenBody = z.object({
     version: z.number().int().min(1).optional(),
 });
 const ViewerBody = z.object({ chat: Chat.optional() });
-const PictureBody = ViewerBody.extend({ locale: z.enum(["ar", "en"]).optional() });
-const PictureEditBody = PictureBody.extend(pictureChange)
-    .strict()
-    .refine(
-        (input) =>
-            (input.choice !== undefined || input.line !== undefined) &&
-            (input.image === undefined || input.choice === "own")
-    );
 const InChatBody = z.object({
     chat: Chat,
     offset: z.number().int().min(0).max(1_000_000).optional(),
@@ -84,12 +74,33 @@ const PayBody = z
         /** What a guest's window keeps for them (Orbit stores only its hash), and the code of a receipt link they opened. Orbit checks their form. */
         recoveryCode: z.string().max(200).optional(),
         receiptCode: z.string().max(200).optional(),
+        /** With a start: the window told the buyer that the seller sees their name. */
+        named: z.boolean().optional(),
         /** With a start: the version the window has open. Orbit never charges terms set on a newer version on it. */
         shownVersion: z.number().int().min(1).max(1_000_000).optional(),
+        /** With a start, on a page with items: what the buyer picked, and the total and currency they were shown. Never a price. */
+        basket: z
+            .object({
+                items: z
+                    .array(z.object({ id: z.string().max(10), qty: z.number().int().min(1).max(999) }).strict())
+                    .min(1)
+                    .max(50),
+                total: z.number().int().positive(),
+                currency: z.string().length(3),
+                note: z.string().max(500).optional(),
+                contact: z.string().max(200).optional(),
+            })
+            .strict()
+            .optional(),
+        /** A buyer who has paid tells the seller how to reach them. Only the page's owner is shown it. */
+        reach: z
+            .object({ contact: z.string().max(200).optional(), note: z.string().max(500).optional() })
+            .strict()
+            .optional(),
     })
     .strict();
 /**
- * One thing at a time: a checkout, a look at an order, a check of a wish, or a restore. A check is about one wish, and a wish
+ * One thing at a time: a checkout, a look at an order, a check of a wish, a restore, or word to the seller. A check is about one wish, and a wish
  * only goes with a start or a check. Null for anything else.
  */
 export function parsePayBody(
@@ -98,8 +109,10 @@ export function parsePayBody(
     const body = PayBody.safeParse(raw);
     if (!body.success) return null;
     const { chat, ...request } = body.data;
-    if ([request.start, request.order, request.check, request.restore].filter(Boolean).length > 1) return null;
+    if ([request.start, request.order, request.check, request.restore, request.reach].filter(Boolean).length > 1)
+        return null;
     if (request.check && !request.intentId) return null;
+    if ((request.basket || request.named !== undefined) && !request.start) return null;
     if (request.intentId && !request.start && !request.check) return null;
     // The version on screen goes only with a start (it is what the start is checked against)
     if (request.shownVersion !== undefined && !request.start) return null;
@@ -215,8 +228,7 @@ export class ArtifactController extends BaseHttpController {
                         );
                     },
                     true,
-                    true,
-                    action === "picture" ? pictureRateLimiter : artifactRateLimiter
+                    true
                 );
             });
         }
@@ -420,37 +432,13 @@ export class ArtifactController extends BaseHttpController {
                     "picture",
                     async (viewer, id) => {
                         const number = z.coerce.number().int().min(1).safeParse(req.params.number);
-                        const body = PictureBody.safeParse(req.body ?? {});
+                        const body = ViewerBody.safeParse(req.body ?? {});
                         if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
-                        return artifactsService.readPicture(id, number.data, viewer(body.data.chat), body.data.locale);
+                        return artifactsService.readPicture(id, number.data, viewer(body.data.chat));
                     },
                     false,
-                    true,
+                    false,
                     pictureRateLimiter
-                );
-            }
-        );
-
-        // Parse up to a 10 MiB file in a data URL only here and after sign-in. Keep the normal JSON limit elsewhere.
-        const editPath = "/artifacts/:id/versions/:number/picture/edit";
-        this.app.options(editPath, (_req, res) => res.status(200).send(""));
-        this.app.post(
-            editPath,
-            [authenticated, json({ type: PICTURE_EDIT_TYPE, limit: "14mb" })],
-            async (req: Request, res: ResponseWithUserIdentifier) => {
-                await this.answer(
-                    req,
-                    res,
-                    "edit picture",
-                    async (viewer, id) => {
-                        const number = z.coerce.number().int().positive().safeParse(req.params.number);
-                        const body = PictureEditBody.safeParse(req.body);
-                        if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
-                        const { chat, ...edit } = body.data;
-                        return artifactsService.editPicture(id, number.data, viewer(chat), edit);
-                    },
-                    false,
-                    true
                 );
             }
         );

@@ -3,20 +3,7 @@
 // approvals) all show this one answer, so going back and forth between them never asks Orbit again for what is here.
 import { get, writable } from "svelte/store";
 import { botApiService, type McpServer } from "../services/BotApiService";
-import {
-    effectiveOf,
-    headingOf,
-    headingOfRow,
-    toolsInRow,
-    type AllowedMore,
-    type BotToolSettings,
-    type Heading,
-    type PayDelete,
-    type Row,
-    type ServerTool,
-    type ServerTools,
-    type Setting,
-} from "../toolsModel";
+import type { AllowedMore, BotToolSettings, Heading, ServerTools, Setting } from "../toolsModel";
 
 export interface BotToolsState {
     botId: string;
@@ -90,40 +77,14 @@ export async function moveTool(botId: string, serverId: string, toolId: string, 
 }
 
 /** Confirm every tool as the list looked on screen: Orbit says no when it has moved since */
-export async function confirmAllTools(
-    botId: string,
-    serverId: string,
-    asBefore?: boolean,
-    seenRevision?: number
-): Promise<void> {
+export async function confirmAllTools(botId: string, serverId: string): Promise<void> {
     current = botId;
     const shown = forBot(botId).tools[serverId];
     if (!shown) return;
     try {
-        take(
-            botId,
-            await botApiService.confirmMcpTools(
-                botId,
-                serverId,
-                seenRevision ?? shown.policyRevision,
-                ...(asBefore ? [true] : [])
-            )
-        );
+        take(botId, await botApiService.confirmMcpTools(botId, serverId, shown.policyRevision));
     } catch (error) {
         // Orbit says no when the list moved since: read it again so the next tap confirms what is on screen
-        await loadServerTools(botId, serverId).catch((loadError) =>
-            console.error("[BotToolsStore] Failed to read the tools again:", loadError)
-        );
-        throw error;
-    }
-}
-
-/** Keep an App to the people who manage the Brick again, on the list as the person saw it */
-export async function closeToManagers(botId: string, serverId: string, seenRevision: number): Promise<void> {
-    current = botId;
-    try {
-        take(botId, await botApiService.closeMcpTools(botId, serverId, seenRevision));
-    } catch (error) {
         await loadServerTools(botId, serverId).catch((loadError) =>
             console.error("[BotToolsStore] Failed to read the tools again:", loadError)
         );
@@ -182,67 +143,6 @@ export async function chooseToolSetting(
     } catch (error) {
         if (before) withToolSetting(botId, serverId, toolId, before.setting);
         throw error;
-    }
-}
-
-function toolsHeld(botId: string, serverId: string): ServerTools | undefined {
-    return forBot(botId).tools[serverId];
-}
-
-/**
- * A list nobody checked runs as it did whatever the page says, so the first choice on it checks it, keeping what ran at once as
- * it was (never by voice for changing and sending, until chosen); only then does the choice apply.
- */
-async function check(botId: string, serverId: string): Promise<void> {
-    if (toolsHeld(botId, serverId)?.state !== "notCheckedYet") return;
-    await confirmAllTools(botId, serverId, true);
-}
-
-/** Choosing Always for an action its owner confirms that way confirms it first, and only it */
-async function confirmChosen(botId: string, serverId: string, tools: readonly ServerTool[], value: Setting) {
-    const data = toolsHeld(botId, serverId);
-    const ids = tools.filter((tool) => tool.state !== "confirmed" && tool.ownerConfirms).map((tool) => tool.id);
-    if (value !== "rightAway" || !data || ids.length === 0) return;
-    take(botId, await botApiService.confirmMcpTools(botId, serverId, data.policyRevision, false, ids));
-}
-
-/** A tool's own choice that makes it go by `value`: null when following what it sits under already does */
-function ownFor(data: ServerTools, tool: ServerTool, value: Setting): Setting | null {
-    if (tool.tap) return data.payDelete === value ? null : value;
-    // Choosing Always for one kept from voice is saying so for it: saved as its own choice
-    if (value === "rightAway" && tool.notByVoice) return value;
-    return data.settings[headingOf(tool) ?? "deletesOrSends"] === value ? null : value;
-}
-
-/** One choice for one action, on the "Choose one by one" screen */
-export async function chooseAction(botId: string, serverId: string, toolId: string, value: Setting): Promise<void> {
-    current = botId;
-    await check(botId, serverId);
-    const chosen = toolsHeld(botId, serverId)?.tools.filter((one) => one.id === toolId) ?? [];
-    await confirmChosen(botId, serverId, chosen, value);
-    const data = toolsHeld(botId, serverId);
-    const tool = data?.tools.find((one) => one.id === toolId);
-    if (data && tool) await chooseToolSetting(botId, serverId, toolId, ownFor(data, tool, value));
-}
-
-/** One choice for a whole row of the App page: what the row is saved under, then any tool of it still going its own way */
-export async function chooseRow(botId: string, serverId: string, row: Row, value: Setting): Promise<void> {
-    current = botId;
-    await check(botId, serverId);
-    await confirmChosen(botId, serverId, toolsInRow(toolsHeld(botId, serverId)?.tools ?? [], row), value);
-    if (row === "payOrDelete") {
-        const payDelete: PayDelete = value === "off" ? "off" : "asksFirst";
-        take(botId, await botApiService.saveMcpServerSettings(botId, serverId, { payDelete }));
-    } else {
-        take(botId, await botApiService.saveMcpServerSettings(botId, serverId, { [headingOfRow(row)]: value }));
-    }
-    for (const { id } of toolsInRow(toolsHeld(botId, serverId)?.tools ?? [], row)) {
-        const data = toolsHeld(botId, serverId);
-        const tool = data?.tools.find((one) => one.id === id);
-        if (!data || !tool || effectiveOf(tool, data) === value) continue;
-        // One at a time: each save moves the list on, and the next one is read from what that answer held
-        // eslint-disable-next-line no-await-in-loop
-        await chooseToolSetting(botId, serverId, id, ownFor(data, tool, value));
     }
 }
 

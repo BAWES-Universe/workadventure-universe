@@ -26,6 +26,7 @@
         type ReceiptLine,
     } from "./Usage";
     import UsageMoney from "./UsageMoney.svelte";
+    import BillRows from "./BillRows.svelte";
     import { askMyUsageForMore, loadMyUsage, myUsageFailed, myUsageSettled, myUsageStore } from "./UsageStore";
     import { IconChevronDown } from "@wa-icons";
 
@@ -312,6 +313,9 @@
             {/if}
         {:else if chat}
             <div class="sec">{text.universeAi()}</div>
+            {#if usage.bills.length > 0}
+                <BillRows bills={usage.bills} />
+            {/if}
             {#if chat.unavailable}
                 <PageRow title={text.unavailable()} hint={text.unavailableHint()} />
             {:else if replies}

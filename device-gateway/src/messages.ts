@@ -5,12 +5,6 @@ import type { Seat } from "./orbit.ts";
 export const MAX_FRAME_BYTES = 4096;
 export const NAME_MAX = 40;
 const FIELD_MAX = 200;
-/** A sealed device's RSA key is 563 characters and its signature 512: those two fields alone may be longer. */
-const LONG_FIELD_MAX = 600;
-const LONG_FIELDS = new Set(["publicKey", "signature"]);
-
-/** Which of the two kinds of key a device holds, by its length: Orbit takes no P-256 key over 200 characters. */
-export const isSealedKey = (publicKey: string): boolean => publicKey.length > FIELD_MAX;
 
 export type DeviceMessage =
     | { t: "hello"; publicKey: string }
@@ -39,8 +33,6 @@ export type DeviceMessage =
           signature: string;
       }
     | { t: "again"; deviceCode: string }
-    // A sealed device after Unlink: the link whose secret has this digest is over
-    | { t: "bye"; challenge: string; link: string; signature: string }
     // A spoken turn: what is coming, then (as binary frames) the sound, then that it is whole
     | { t: "turn"; turn: string; seat: string; bytes: number; sha256: string; seconds: number }
     | { t: "turn_end"; turn: string }
@@ -55,7 +47,6 @@ const FIELDS: Record<DeviceMessage["t"], string[]> = {
     answer: ["deviceCode", "answer", "approval", "nextDigest", "signature"],
     signin: ["firmwareVersion", "challenge", "secret", "nextDigest", "signature"],
     again: ["deviceCode"],
-    bye: ["challenge", "link", "signature"],
     turn: ["turn", "seat", "bytes", "sha256", "seconds"],
     turn_end: ["turn"],
     turn_ask: ["turn"],
@@ -90,8 +81,7 @@ export function readDeviceMessage(text: string): DeviceMessage | null {
             if (given !== 1) return null;
         } else if (NUMBERS.has(field)) {
             if (typeof given !== "number" || !Number.isSafeInteger(given) || given < 1) return null;
-        } else if (typeof given !== "string" || given.length > (LONG_FIELDS.has(field) ? LONG_FIELD_MAX : FIELD_MAX))
-            return null;
+        } else if (typeof given !== "string" || given.length > FIELD_MAX) return null;
     }
     if (type === "answer" && message.answer !== "link" && message.answer !== "refuse") return null;
     if (typeof message.turn === "string" && !TURN.test(message.turn)) return null;

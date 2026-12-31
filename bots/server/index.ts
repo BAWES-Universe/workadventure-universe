@@ -31,7 +31,6 @@ import { readWebPageForTool } from '../ai/AIService';
 import { botMatrixId, matrixIntentionallyOff, readMatrixConfig } from '../matrix/MatrixConfig';
 import { OrbitActions } from '../mcp/OrbitActions';
 import { askOrbitAboutAppUse, sayOwnerNote, settleWithOrbit } from '../mcp/AppUse';
-import { MCPConnector } from '../mcp/MCPConnector';
 import { ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
 import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
@@ -165,11 +164,12 @@ const orbitActions = new OrbitActions(() => {
     return ADMIN_API_URL && ADMIN_API_TOKEN && serviceToken ? { adminApiUrl: ADMIN_API_URL, adminApiToken: ADMIN_API_TOKEN, serviceToken } : null;
 });
 // Before every use of an App on a connection (a person's own, lent to a universe, or a universe's own), Orbit is asked (#2001)
-const askAppUse = askOrbitAboutAppUse(() => {
-    const serviceToken = process.env.BOT_SERVICE_TOKEN;
-    return ADMIN_API_URL && serviceToken ? { adminApiUrl: ADMIN_API_URL, serviceToken } : null;
-});
-aiService.useAppUse(askAppUse);
+aiService.useAppUse(
+    askOrbitAboutAppUse(() => {
+        const serviceToken = process.env.BOT_SERVICE_TOKEN;
+        return ADMIN_API_URL && serviceToken ? { adminApiUrl: ADMIN_API_URL, serviceToken } : null;
+    })
+);
 // What a try at a shared job came to is told to Orbit (#2006); the owner is told once, in their own chat with the Brick, that the day's uses ran out
 aiService.useAppSettle(
     settleWithOrbit(() => {
@@ -228,18 +228,12 @@ const approvals = new ToolApprovals({
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
     roomIsOnlyTheirs: (botId, roomId, personUuid) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId, personUuid) ?? false,
     directRoomIs: async (botId, roomId, matrixUserId) => (await matrixBridge?.isDirectRoomOf(botId, roomId, matrixUserId)) ?? false,
-    // An App shared on a map Brick: the use check before its card, and the owner's own chat where the card goes
-    appUse: (botId, serverId, request) => askAppUse(botId, serverId, request),
-    ownerRoom: async (botId, matrixUserId) => (await matrixBridge?.roomToSpeakIn(botId, matrixUserId)) ?? { ok: false },
     unshownCards: {
         mark: (actionId) => botRegistry.markTaskCardUnshown(actionId),
         marked: (actionId) => botRegistry.taskCardUnshown(actionId),
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
-    followUp: async (outcome) => {
-        await matrixBridge?.sayHowItEnded(outcome);
-    },
-    followUpPrivately: (outcome) => matrixBridge?.sayHowItEndedPrivately(outcome) ?? Promise.resolve(false),
+    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);
@@ -247,7 +241,6 @@ const approvals = new ToolApprovals({
     },
 });
 aiService.useApprovals(approvals);
-MCPConnector.onReopen = (botId, serverId, reopen) => void approvals.askToReopen(botId, serverId, reopen);
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;
@@ -354,7 +347,8 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
-        friendDraft: (botId, question) => dmReplyService.friendDraft(botId, question),
+        takeBill: (botId, userUuid) => adminApiService.takeBill(botId, userUuid),
+        billSaid: (botId, userUuid, bill) => adminApiService.billSaid(botId, userUuid, bill),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,

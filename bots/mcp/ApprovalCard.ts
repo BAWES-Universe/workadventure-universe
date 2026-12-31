@@ -65,7 +65,7 @@ export interface AskField {
 /** The game shows at most this many lines, labels and texts of these lengths; more is cut there too. */
 const LINES_MAX = 20;
 const TEXT_MAX = 2000;
-export const LABEL_MAX = 80;
+const LABEL_MAX = 80;
 const TITLE_MAX = 200;
 const RESULT_MAX = 300;
 

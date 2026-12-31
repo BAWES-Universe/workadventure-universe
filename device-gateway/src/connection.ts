@@ -1,25 +1,15 @@
 // One device's connection. It passes the device's own proof to Orbit and tells the device what Orbit said.
 //
 //   hello ─▶ greeted ──start / again──▶ pairing ──press──▶ linked
-//                ├──────────────signin────────────────────▶ linked
-//                └──bye──▶ closed (a sealed device, after Unlink)
+//                └──────────────signin────────────────────▶ linked
 //
 // A linked device may also speak: a turn's messages and its sound go to `turns.ts`.
 //
-// A device with an ES256 key forgets its link on `refused` and `unlinked`, so those are sent only for Orbit's own
-// refusal. A sealed device forgets only on `over`, sent only for Orbit's own "Over", and is never told `unlinked`. The
-// token Orbit gives stays here, in memory, and ends with the connection.
+// A device forgets its link on `refused` and `unlinked`, so those are sent only for Orbit's own refusal. The token
+// Orbit gives stays here, in memory, and ends with the connection.
 import type { RawData, WebSocket } from "ws";
 import type { Counts } from "./log.ts";
-import {
-    cleanBricks,
-    cleanName,
-    cleanSeats,
-    type DeviceMessage,
-    frame,
-    isSealedKey,
-    readDeviceMessage,
-} from "./messages.ts";
+import { cleanBricks, cleanName, cleanSeats, type DeviceMessage, frame, readDeviceMessage } from "./messages.ts";
 import { type Orbit, type OrbitAnswer, RETRY_SECONDS, type Route } from "./orbit.ts";
 import type { DevicePort, Turns } from "./turns.ts";
 
@@ -245,9 +235,6 @@ export class Connection {
             case "signin":
                 if (this.pairing) return this.reject();
                 return this.signIn(message);
-            case "bye":
-                if (this.pairing || this.linked) return this.reject();
-                return this.bye(message);
             case "turn":
                 if (!this.linked) return this.reject();
                 return this.host.turns.start(this.port, message);
@@ -314,26 +301,17 @@ export class Connection {
     }
 
     private refused(): void {
-        // A sealed device keeps its link through any refusal, so it is never told that it was unlinked
-        const wasLinked = !!this.linked && !isSealedKey(this.publicKey ?? "");
+        const wasLinked = !!this.linked;
         this.host.counts.add(wasLinked ? "unlinked" : "refused");
         this.send({ t: wasLinked ? "unlinked" : "refused" });
         this.close(1000);
     }
 
-    private over(): void {
-        this.host.counts.add("over");
-        this.send({ t: "over" });
-        this.close(1000);
-    }
-
-    /** Everything Orbit can say to `start`, `signin` and `bye` but yes. */
+    /** Everything Orbit can say to `start` and `signin` but yes. */
     private async turnedDown(answer: Exclude<OrbitAnswer, { kind: "ok" }>): Promise<void> {
         switch (answer.kind) {
             case "refused":
                 return this.refused();
-            case "over":
-                return this.over();
             case "stale":
                 if (++this.stale > STALE_TRIES) {
                     this.stale = 0;
@@ -513,22 +491,6 @@ export class Connection {
         });
         if (answer.kind !== "ok") return this.turnedDown(answer);
         await this.enter(answer.data, "signed_in");
-    }
-
-    /** The device says its old link is over. Orbit answers the same whether there was one, and so does the gateway. */
-    private async bye(message: Extract<DeviceMessage, { t: "bye" }>): Promise<void> {
-        const { challenge, link, signature } = message;
-        const answer = await this.ask("bye", {
-            publicKey: this.publicKey,
-            challenge,
-            link,
-            signature,
-            address: this.address,
-        });
-        if (answer.kind !== "ok") return this.turnedDown(answer);
-        this.host.counts.add("bye");
-        this.send({ t: "bye_ok" });
-        this.close(1000);
     }
 
     private async enter(data: Record<string, unknown>, event: "linked" | "signed_in"): Promise<void> {
