@@ -2,7 +2,7 @@
  * Type definitions for AI infrastructure
  */
 
-import type { ToolStep, ToolStepResult, ToolStepUpdate } from './ToolSteps';
+import type { ToolStep, ToolStepResult } from './ToolSteps';
 
 /** What a call has used so far, as far as its provider has said. */
 export interface UsageSoFar {
@@ -178,8 +178,6 @@ export interface ReplyLimitReached {
     resetsAt: string;
     /** Which button the card shows: Sign in (guest), Ask the maker (member) or Use my AI key (maker). */
     who: 'guest' | 'member' | 'maker';
-    /** They have no Universe AI replies at all: the card names no time. */
-    noTime?: true;
 }
 
 export interface AIStreamChunk {
@@ -209,8 +207,6 @@ export interface AIStreamChunk {
     toolSteps?: ToolStep[];
     /** How the calls of the last round ended: sent once they ran, before the bot carries on. */
     toolStepResults?: ToolStepResult[];
-    /** What calls that are still running now say on their step ("Checking whether it ran"). */
-    toolStepUpdates?: ToolStepUpdate[];
     toolCalls?: ToolCall[]; // Tool calls requested by AI
     /** On the done chunk: the model's reasoning for this call, when its provider streams it (DeepSeek thinking). It goes back with the reply's steps. */
     reasoning?: string;

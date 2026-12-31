@@ -234,8 +234,8 @@ export function replyLimitContent(limit: ReplyLimitReached, botName: string): Re
               : "You've used your Universe AI replies for now.";
     return {
         msgtype: 'm.notice',
-        body: limit.noTime ? title : `${title} ${botName} answers you again at ${time}.`,
-        [REPLY_LIMIT_KEY]: { limit: limit.limit, resetsAt: limit.resetsAt, who: limit.who, ...(limit.noTime ? { noTime: true } : {}) },
+        body: `${title} ${botName} answers you again at ${time}.`,
+        [REPLY_LIMIT_KEY]: { limit: limit.limit, resetsAt: limit.resetsAt, who: limit.who },
     };
 }
 

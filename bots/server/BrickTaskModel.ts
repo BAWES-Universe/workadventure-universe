@@ -72,8 +72,9 @@ export class ModelTaskRunner implements BrickTaskModel {
             if (name === FINISH_CHECK_TOOL) {
                 const read = readFinish(args, run.kind);
                 if ('error' in read) return JSON.stringify({ error: read.error });
-                if (read.result.kind !== 'cannot' && !apps?.waiting() && reads.needsReceiptLookup([...namedIn(read.result, args), ...(read.result.records?.held ?? [])])) {
-                    if (!last) return JSON.stringify({ error: 'Look again in that App for a later receipt or reversal for the same reference before reporting a bill. If you cannot check, use cannot.' });
+                const owed = read.result.kind !== 'cannot' && !apps?.waiting() ? reads.lookupOwed([...namedIn(read.result, args), ...(read.result.records?.held ?? [])]) : undefined;
+                if (owed !== undefined) {
+                    if (!last) return JSON.stringify({ error: `Look again in that App for a later receipt or reversal before reporting this: put the reference and the word "receipt" in one search (like "${owed} receipt"). If you cannot check, use cannot.` });
                     // No round is left to look in: the run ends saying it could not check, never as a failed one
                     finish = args;
                     result = { kind: 'cannot', reason: INCOMPLETE };

@@ -923,10 +923,6 @@ export class DmReplyService extends BaseBehavior {
                     fullMessage = '';
                     continue;
                 }
-                if (chunk.toolStepUpdates) {
-                    if (steps?.retitle(chunk.toolStepUpdates)) await showStepsNow();
-                    continue;
-                }
                 if (chunk.toolStepResults) {
                     if (steps?.finish(chunk.toolStepResults)) await showStepsNow();
                     continue;

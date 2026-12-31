@@ -4,7 +4,6 @@ import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
-import type { BillAsk } from "../Bricks/Bill";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
@@ -14,6 +13,7 @@ import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
+import type { BotCheck } from "../Bots/BotCheck";
 import type { BotSteps } from "../Bots/BotSteps";
 import type { NoteTranscript } from "../Bots/BotTranscript";
 import type { ArtifactCard } from "../../Artifacts/artifactCard";
@@ -241,7 +241,6 @@ export interface ChatMessage {
     replyLimit?: BotReplyLimit;
     /** Set when the owner's own AI key refused a Brick's reply (or three in a row): drawn as the plain-reason card with a way out. */
     keyRefused?: BotKeyRefused;
-    billAsk?: BillAsk;
     /** Set when a bot says a tool's sign-in expired and this person manages it (#1819): drawn as a card pinned above the message box. */
     toolSignIn?: BotToolSignIn;
     /** Set when GitHub said no to a bot and this person owns it (permission card, 7 Dec 2026): drawn pinned above the message box. */
@@ -265,6 +264,8 @@ export interface ChatMessage {
     replyCards?: ParsedReply;
     /** Set for a message that carries the reply cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards?: string;
+    /** A delivered check in a direct chat. Only its own event can supply its item names. */
+    check?: BotCheck;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */

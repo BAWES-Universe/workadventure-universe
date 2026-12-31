@@ -9,6 +9,7 @@
  * runner does that, from Orbit's due list), and nothing here is set unless the person asked.
  */
 import { randomUUID } from 'crypto';
+import { CHECK_ACTIONS, CHECK_CHANGE_RULE, CHECK_READ_RULE, changeCheck, checkReplyNote, itemAnswerOnly, offerNotMade, readCheck } from './BrickCheckChat';
 import type { AdminApiService, BrickItemView, ItemAnswer, ItemRefused } from '../server/AdminApiService';
 import { holdsSecret } from '../server/hideSecretsInChat';
 import { isTimeZone, localToInstant, sayMoment, sayNow, timeOfDayOf } from './BrickTime';
@@ -31,6 +32,8 @@ export const isTaskTool = (name: string): boolean => TASK_TOOL_NAMES.includes(na
 
 /** What a Brick knows about its owner before it sets anything (Orbit: GET api/bots/:id/brick-items/settings). */
 export interface TaskSettings {
+    /** Only for this reply. No message text and never part of the settings cache. */
+    checkNote?: string;
     /** Their own time zone, kept from their device; null until one is kept (the Brick then asks once). */
     timeZone: string | null;
     /** The days they work (0 is Sunday); null until they say (the Brick then asks once, in one line). */
@@ -242,8 +245,14 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
             function: {
                 name: MY_TASKS_TOOL,
                 description:
-                    'What this person has asked you to keep: each with its id, what it says, when it comes next, and when it last went off. Use it before you change, snooze or stop one, and when they ask what you are keeping for them. A goal that has asked them a question shows asking: when they answer it, use close or keep_going.',
-                parameters: { type: 'object', properties: {} },
+                    'What this person has asked you to keep: each with its id, what it says, when it comes next, and when it last went off. Use it before you change, snooze or stop one, and when they ask what you are keeping for them. A goal that has asked them a question shows asking: when they answer it, use close or keep_going. ' + CHECK_READ_RULE,
+                parameters: {
+                    type: 'object',
+                    properties: {
+                        read_check: { type: 'boolean', description: 'Read one check message in this chat, instead of listing tasks.' },
+                        run_id: { type: 'string', description: 'Only to choose a recent delivery you already looked up. A direct reply always uses the exact event.' },
+                    },
+                },
             },
         },
         {
@@ -253,12 +262,14 @@ export function taskToolDefinitions(work?: WorkTurn): ToolDefinition[] {
                 description:
                     'Change one the person asked you to keep, when they ask: snooze (a reminder comes back after a while, also right after it went off), run_now (run it once now, an extra run: its schedule is not moved and a pause they chose stays), pause, resume, cancel (stop it for good), or change (its words, its time or how often it checks, a watch\'s condition, a goal\'s outcome). ' +
                     'For a goal that asked them a question (my_tasks shows asking): close (they say it is done, so it stops and is marked done) or keep_going (they say carry on: it goes on as it was and does not ask that again). ' +
-                    'Get its id from my_tasks. Tell them plainly what you did, and when it comes next.',
+                    'Get its id from my_tasks. Tell them plainly what you did, and when it comes next. ' + CHECK_CHANGE_RULE,
                 parameters: {
                     type: 'object',
                     properties: {
                         id: { type: 'string', description: 'Its id from my_tasks.' },
-                        action: { type: 'string', enum: ['snooze', 'run_now', 'pause', 'resume', 'cancel', 'change', 'close', 'keep_going'] },
+                        action: { type: 'string', enum: ['snooze', 'run_now', 'pause', 'resume', 'cancel', 'change', 'close', 'keep_going', ...CHECK_ACTIONS] },
+                        run_id: { type: 'string', description: 'For an item, its run_id from read_check.' },
+                        item: { type: 'integer', description: 'The single item number from read_check, only when clear.' },
                         text: { type: 'string', description: 'change: the new words.' },
                         when: { type: 'string', description: 'change: the new date and time on THEIR clock, like "2026-11-15 16:00".' },
                         in_minutes: { type: 'integer', description: 'change: the new time as minutes from now.' },
@@ -312,6 +323,8 @@ export function taskToolsNote(settings: TaskSettings, now: number): string {
             ? `Their workdays: ${settings.workdays.map((day) => DAY_NAMES[day]).join(', ')}.`
             : 'Their workdays are not kept. A reminder for "workdays" needs them: ask once, in one line (Sun to Thu, Mon to Fri, or other), then keep them with keep_workdays. Never guess from where they live.'
     );
+    lines.push(CHECK_READ_RULE, CHECK_CHANGE_RULE);
+    if (settings.checkNote) lines.push(settings.checkNote);
     const limits = settings.limits;
     if (limits.itemsPerPerson) lines.push(`They can have ${limits.itemsPerPerson} goals and tasks at once.`);
     if (limits.snooze) lines.push(`Snooze moves a reminder by ${snoozeWords(limits.snooze)}.`);
@@ -350,9 +363,11 @@ export function forgetTaskSettings(botId?: string, userId?: string): void {
  * What Orbit says about this owner, or null when these tools are not theirs to use (not the owner of the Brick, the Brick for guests, a
  * room bot, Orbit not set up) or Orbit could not be asked just now. A brief answer is kept, so a reply does not ask Orbit twice.
  */
-export async function taskSettingsFor(admin: Pick<AdminApiService, 'brickItemSettings' | 'isConfigured'> | undefined, botId: string, userId: string, now = Date.now()): Promise<TaskSettings | null> {
+export async function taskSettingsFor(admin: (Pick<AdminApiService, 'brickItemSettings' | 'isConfigured'> & Partial<Pick<AdminApiService, 'deliveredChecks'>>) | undefined, botId: string, userId: string, now = Date.now()): Promise<TaskSettings | null> {
     const answer = await askSettings(admin, botId, userId, now);
-    return answer === 'busy' ? null : answer;
+    if (!answer || answer === 'busy') return null;
+    const checkNote = admin?.deliveredChecks && await checkReplyNote(admin as Pick<AdminApiService, 'deliveredChecks'>, botId, userId);
+    return checkNote ? { ...answer, checkNote } : answer;
 }
 
 /** As taskSettingsFor, but says 'busy' when Orbit could not be asked, which is not the same as "not the owner". */
@@ -392,13 +407,17 @@ async function askSettings(admin: Pick<AdminApiService, 'brickItemSettings' | 'i
 
 // --- the tools --------------------------------------------------------------------------------------------------------------------------
 
+type Sent = 'unknown' | 'made' | 'refused';
+
 export interface TaskToolContext {
-    admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'isConfigured'>;
+    admin: Pick<AdminApiService, 'brickItemSettings' | 'keepBrickWorkdays' | 'setBrickItem' | 'listBrickItems' | 'changeBrickItem' | 'isConfigured' | 'deliveredChecks' | 'changeCheckRecord' | 'forgetCheckRecords'>;
     /** The Brick that asks, and the person it belongs to (their game uuid). */
     botId: string;
     userId: string;
     work?: WorkTurn;
     now?: () => number;
+    /** Told when a new item is sent to Orbit and how that went ('unknown' until it answers). */
+    sent?: (how: Sent) => void;
 }
 
 const text = (value: unknown, max: number): string => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '');
@@ -761,16 +780,26 @@ export async function runTaskTool(name: string, args: Record<string, unknown>, c
     if (!settings) return { error: 'That cannot be done in this chat. Only the owner of this Brick can ask it to keep a reminder, in their own chat with it.' };
     if (WORK_TOOLS.includes(name)) return runWorkTool(name, args, context);
     try {
+        const checkAction = name === CHANGE_TASK_TOOL && typeof args.action === 'string' && CHECK_ACTIONS.includes(args.action);
+        if (checkAction) return await changeCheck(context.admin, context.botId, context.userId, args, settings.timeZone, now);
+        if (name !== MY_TASKS_TOOL && await itemAnswerOnly(context.admin, context.botId, context.userId, name, args)) {
+            return { error: 'Ask which item they mean. Never change the whole check for an item reply.' };
+        }
+        // What an offer's yes runs: certainly not made (never sent, or refused) gives the offer back; a lost answer does not
+        let sent: Sent | undefined;
+        if (name === SET_REMINDER_TOOL || name === SET_WATCH_TOOL) {
+            const asked: TaskToolContext = { ...context, sent: (how) => { sent = how; } };
+            const made = name === SET_REMINDER_TOOL ? await setReminder(args, settings, asked, now) : await setTimed('watch', args, settings, asked, now);
+            if (!made.set && (sent === undefined || sent === 'refused')) await offerNotMade(context.botId, context.userId);
+            return made;
+        }
         switch (name) {
-            case SET_REMINDER_TOOL:
-                return await setReminder(args, settings, context, now);
             case SET_BRIEFING_TOOL:
                 return await setTimed('schedule', args, settings, context, now);
-            case SET_WATCH_TOOL:
-                return await setTimed('watch', args, settings, context, now);
             case SET_GOAL_TOOL:
                 return await setTimed('goal', args, settings, context, now);
             case MY_TASKS_TOOL: {
+                if (args.read_check === true) return await readCheck(context.admin, context.botId, context.userId, args.run_id);
                 const answer = await context.admin.listBrickItems(context.botId, context.userId);
                 if (refused(answer)) return refusal(answer);
                 const items = answer.items.filter((item) => item.state !== 'deleted').slice(0, 30);
@@ -900,6 +929,7 @@ async function createItem(
     context: TaskToolContext,
     now: number
 ): Promise<Record<string, unknown>> {
+    context.sent?.('unknown');
     const answer = await context.admin.setBrickItem(context.botId, {
         userId: context.userId,
         kind: made.kind,
@@ -910,6 +940,7 @@ async function createItem(
         // Kept with the item, so a person who moves is not moved with it; and when none was kept the one they just told us
         timeZone,
     });
+    context.sent?.(refused(answer) ? 'refused' : 'made');
     if (refused(answer)) return refusal(answer);
     const item = answer.item;
     const repeats = cadenceWords(item.cadence, settings.workdays);

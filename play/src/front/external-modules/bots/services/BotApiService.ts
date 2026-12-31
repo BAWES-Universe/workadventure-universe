@@ -43,25 +43,6 @@ interface AuthError extends Error {
     status?: number;
 }
 
-/** What a list of sales is asked for with. */
-export interface SalesQuery {
-    filter?: "all" | "tosend" | "sent" | "refunded";
-    q?: string;
-    today?: string;
-    week?: string;
-    kind?: "live" | "test";
-    before?: string;
-    all?: boolean;
-}
-
-function salesQuery(ask: SalesQuery): string {
-    const entries: [string, string][] = [];
-    for (const [key, value] of Object.entries(ask)) {
-        if (value) entries.push([key, value === true ? "1" : value]);
-    }
-    return entries.length > 0 ? `?${new URLSearchParams(entries).toString()}` : "";
-}
-
 const SESSION_KEY = "orbit_admin_session_v2";
 const SESSION_EXPIRES_KEY = "orbit_admin_session_v2_expires";
 const OPAQUE_SESSION_PATTERN = /^orb_sess_v2_[0-9a-f]{64}$/;
@@ -954,13 +935,6 @@ export class BotApiService {
         }
     }
 
-    /** "Check now" on one of the player's own keys: asks its company for an answer. True when it works. */
-    async checkMyAiKey(keyId: string): Promise<boolean> {
-        const response = await this.fetch(`/api/me/ai-keys/${encodeURIComponent(keyId)}/check`, { method: "POST" });
-        const body = (await response.json()) as { status?: unknown };
-        return body.status === "working";
-    }
-
     /**
      * A bot's voice for the people who manage it (Orbit #740, game #1668): on or off, the versions, the keys its maker
      * lent here, what Universe AI starts from and the server's voice limits. Throws when Orbit can't say.
@@ -1843,24 +1817,11 @@ export class BotApiService {
     }
 
     /**
-     * "Request assistance" about one bill: the Universe team gets that bill, its date and what the person wrote, and
-     * nothing else. Orbit's call ships with the button. Throws when Orbit refuses or can't be reached.
-     */
-    async requestAssistanceAboutBill(bill: { grantKey: string } | { lotId: string }, note?: string): Promise<unknown> {
-        const response = await this.fetch("/api/me/usage/request-assistance", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ about: "bill", ...bill, ...(note ? { note } : {}) }),
-        });
-        return response.json();
-    }
-
-    /**
      * "Ask for more" on the Usage page, when Instant Apps credit or computer time is used up (the category says which;
      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
      * can't be reached.
      */
-    async askForMoreUsage(category?: "apps" | "computer" | "replies"): Promise<unknown> {
+    async askForMoreUsage(category?: "apps" | "computer"): Promise<unknown> {
         const response = await this.fetch("/api/me/usage/ask-for-more", {
             method: "POST",
             ...(category
@@ -1885,61 +1846,6 @@ export class BotApiService {
     /** The apps the person connected, with the Bricks of theirs that use each, and the Bricks they have. */
     async getMyApps(): Promise<unknown> {
         return await this.appsCall("/api/me/apps");
-    }
-
-    /** The pages of the person's that take payments through one of their apps, with what was paid since `since` (game #2330). */
-    async getAppPages(appId: string, since: string): Promise<unknown> {
-        const query = new URLSearchParams({ connectionId: appId, since });
-        return await this.appsCall(`/api/me/apps/pages?${query.toString()}`);
-    }
-
-    /** Stops one page taking payments, at once. A checkout already open can still finish. */
-    async stopAppPage(jobId: string): Promise<unknown> {
-        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}`, { method: "DELETE" });
-    }
-
-    /** Whether the person has the "Sales" row, and how many orders wait to be sent. */
-    async getSalesSummary(): Promise<unknown> {
-        return await this.appsCall("/api/me/apps/sales?summary=1");
-    }
-
-    /** Everything the person sold, from all their pages; asked for like one page's sales. */
-    async getAllSales(ask: SalesQuery = {}): Promise<unknown> {
-        return await this.appsCall(`/api/me/apps/sales${salesQuery(ask)}`);
-    }
-
-    /** A look for refunds among everything the person sold. */
-    async checkAllRefunds(): Promise<unknown> {
-        return await this.appsCall("/api/me/apps/sales", { method: "POST" });
-    }
-
-    /**
-     * What one of the person's pages sold, as asked: a filter, words to find, the start of their day and week (for the
-     * totals), the ones `before` what was shown, or everything at once for an export.
-     */
-    async getPageSales(jobId: string, ask: SalesQuery = {}): Promise<unknown> {
-        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}/sales${salesQuery(ask)}`);
-    }
-
-    /** Asks the page's payment service whether its newest paid sales were refunded. */
-    async checkPageRefunds(jobId: string): Promise<unknown> {
-        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}/refunds`, { method: "POST" });
-    }
-
-    /** The seller marks a paid sale as sent, or takes the mark back. */
-    async markSale(orderId: string, sent: boolean): Promise<unknown> {
-        return await this.appsCall(`/api/me/apps/sales/${encodeURIComponent(orderId)}`, {
-            method: "PATCH",
-            body: JSON.stringify({ sent }),
-        });
-    }
-
-    /** The seller marks an item of a page sold out, or back on sale. */
-    async markItemSoldOut(jobId: string, itemId: string, soldOut: boolean): Promise<unknown> {
-        return await this.appsCall(
-            `/api/me/apps/pages/${encodeURIComponent(jobId)}/items/${encodeURIComponent(itemId)}`,
-            { method: "PATCH", body: JSON.stringify({ soldOut }) }
-        );
     }
 
     /** What the safe form for a key shows (game #2044): the service, where the key will be sent, and what is checked. Only for the person it was opened for. */
@@ -2354,6 +2260,28 @@ export class BotApiService {
     /** A Brick's goals and tasks for its owner (game #2002): `{ items }`, each with the part of the page it sits in. */
     async getBrickItems(brickId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items`, {});
+    }
+
+    /** Only Orbit can associate a delivered check message with one of this person's current records. */
+    async getCheckRecords(brickId: string, itemId: string): Promise<unknown> {
+        const path = `/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}/records`;
+        return await this.brickWrite(path, { cache: "no-store" });
+    }
+
+    async tapCheckRecord(
+        brickId: string,
+        itemId: string,
+        change: {
+            recordId: string;
+            lastActionId: string | null;
+            version: number;
+            runId: string;
+            action: "got_it" | "done" | "remind" | "undo";
+            remindAt?: string;
+        }
+    ): Promise<unknown> {
+        const path = `/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}/records`;
+        return await this.brickWrite(path, { method: "PATCH", body: JSON.stringify(change) });
     }
 
     /** Everything the person gave any of their Bricks (game #2002): `{ items }`, each with its `brickId` and `brickName`. */

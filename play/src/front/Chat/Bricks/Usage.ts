@@ -184,23 +184,12 @@ export interface MyUsage {
     storagePaidByUniverse: boolean;
     /** While extra usage runs: the day it ends. */
     extraUntil: string | null;
-    /** What they are billed for and still runs, with the price the admin typed (null for one saved before prices). */
-    bills: Bill[];
-}
-
-export interface Bill {
-    /** Which bill, for "Request assistance": extra usage has a grant key, credit a lot id. */
-    grantKey?: string;
-    lotId?: string;
-    until: string;
-    price: string | null;
 }
 
 const WORDS: UsageWords[] = ["plenty", "half", "low", "out"];
 /** Activity is read up to here, however many Orbit sends */
 const ACTIVITY_MAX = 50;
 const BOTS_MAX = 50;
-const BILLS_MAX = 10;
 const LINES_MAX = 12;
 /** Names and titles are one short line each */
 const TEXT_MAX = 120;
@@ -490,22 +479,7 @@ export function parseUsage(value: unknown): MyUsage | undefined {
         storageBytes: typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? bytes : null,
         storagePaidByUniverse: isRaw(storage) && storage.payer === "universe",
         extraUntil: when(isRaw(extra) ? extra.until : undefined),
-        bills: parseBills(value.bills),
     };
-}
-
-function parseBills(value: unknown): Bill[] {
-    if (!Array.isArray(value)) return [];
-    return value.slice(0, BILLS_MAX).flatMap((raw: unknown) => {
-        if (!isRaw(raw)) return [];
-        const until = when(raw.until);
-        const key = (id: unknown) => (typeof id === "string" && id && id.length <= 300 ? id : undefined);
-        const grantKey = key(raw.grantKey);
-        const lotId = key(raw.lotId);
-        if (!until || (!grantKey && !lotId)) return [];
-        const price = typeof raw.price === "string" && raw.price && raw.price.length <= 20 ? raw.price : null;
-        return [{ ...(grantKey ? { grantKey } : { lotId }), until, price }];
-    });
 }
 
 /**
