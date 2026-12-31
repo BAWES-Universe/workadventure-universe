@@ -5,12 +5,13 @@
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { sendLogin } from "../../Utils";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
-    import { openBotPage } from "../../../external-modules/bots/index";
+    import { openBrickMind } from "../../Bricks/Templates/OpenBrick";
     import { IconBell, IconCheck, IconClock, IconEye, IconKey, IconLogin } from "@wa-icons";
 
     /**
      * The fixed card a bot shows one person who reached a reply limit (#1159, mock approved 26 Oct 2026): when it
      * answers again in their own clock, and the one way out that fits them. Only they see it; no AI wrote it.
+     * "Use my AI key" opens the Brick's page on its Mind part (where the person's keys are picked or added), as the key-refused card does; Back returns to the chat.
      */
     export let replyLimit: BotReplyLimit;
 
@@ -84,7 +85,11 @@
             <IconLogin />{$LL.chat.replyLimit.signIn()}
         </button>
     {:else if kind === "maker"}
-        <button class="reply-limit-cta" on:click={() => openBotPage(replyLimit.botId)} data-testid="botReplyLimitKey">
+        <button
+            class="reply-limit-cta"
+            on:click={() => openBrickMind(replyLimit.botId, "use-my-key")}
+            data-testid="botReplyLimitKey"
+        >
             <IconKey />{$LL.chat.replyLimit.useMyKey()}
         </button>
     {/if}

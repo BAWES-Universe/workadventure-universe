@@ -380,7 +380,7 @@ export class ReplySteps {
         const unknown = field.steps.filter((s) => s.state === 'unknown').length;
         const waiting = field.steps.filter((s) => s.state === 'waiting').length;
         if (field.state === 'working') return `${field.line}…`;
-        return `${field.line}${failed ? ` · ${failed} didn't work` : ''}${unknown ? ` · ${unknown} no answer` : ''}${waiting ? ` · ${waiting} waiting for your OK` : ''}`;
+        return `${field.line}${failed ? ` · ${failed} ${failed === 1 ? 'step' : 'steps'} didn't work` : ''}${unknown ? ` · ${unknown} no answer` : ''}${waiting ? ` · ${waiting} waiting for your OK` : ''}`;
     }
 
     /**
