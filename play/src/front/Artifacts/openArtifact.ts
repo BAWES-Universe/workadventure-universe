@@ -18,21 +18,7 @@ export function openArtifactWindow(id: string): ArtifactCoWebsite | undefined {
  * brings that panel back instead (at that card's version). On a phone the chat sheet drops to its lowest height so the
  * artifact shows above it.
  */
-export function openArtifactFromCard(
-    card: ArtifactCard,
-    chat: ArtifactChat | undefined,
-    makerName?: string,
-    /** Tapped in Your artifacts. */
-    fromYours = false
-): void {
-    // A song opens in the music player (game #1643), whose code is asked for only then
-    if (card.kind === "music") {
-        const song = { id: card.id, title: card.title, version: card.version, maker: card.maker ?? makerName ?? "" };
-        import("./openSong")
-            .then(({ openSong }) => openSong(song, chat, fromYours))
-            .catch((error) => console.error("Could not open a song", error));
-        return;
-    }
+export function openArtifactFromCard(card: ArtifactCard, chat: ArtifactChat | undefined, makerName?: string): void {
     openArtifact(
         card.id,
         chat,

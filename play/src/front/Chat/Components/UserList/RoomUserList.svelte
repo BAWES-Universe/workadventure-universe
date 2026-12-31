@@ -378,8 +378,6 @@
                 outgoing={friendsList?.outgoing ?? []}
                 {query}
                 {lookOf}
-                {isMatrixChatEnabled}
-                blockedCount={friendsList?.blocked.length ?? 0}
             />
         {:else}
             {#if !isSearching}

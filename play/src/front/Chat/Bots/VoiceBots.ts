@@ -14,7 +14,6 @@ import type { Readable } from "svelte/store";
 import { derived, get, writable } from "svelte/store";
 import type { Subscription } from "rxjs";
 import { isAreaSpaceName } from "@workadventure/shared-utils/src/Space/areaSpaceName";
-import { isCallSpaceName } from "@workadventure/shared-utils/src/Space/callSpaceName";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import type { SpaceInterface, SpaceUserExtended } from "../../Space/SpaceInterface";
 import { blackListManager } from "../../WebRtc/BlackListManager";
@@ -85,8 +84,6 @@ export type VoiceBars = ReadonlyMap<string, { bar: VoiceBar; seq: number }>;
 export interface VoiceSpaceView {
     /** A meeting room or a stage's space, not a bubble. */
     meeting: boolean;
-    /** A call we asked for (#2004), not a bubble or meeting. */
-    call?: boolean;
     /** The first voice bot here: the only one the button is for. */
     bot: VoiceBotView | undefined;
     /** Every voice bot here, so the sound of each can be told apart from other people's. */
@@ -99,8 +96,6 @@ export interface VoiceSpaceView {
     askToListen: (botSpaceUserId: string, listen: "keep" | "stop") => void;
     /** Asks a bot here to stop saying the reply it is saying, for everyone, as speaking over it would (round 8). */
     stopSpeaking: (botSpaceUserId: string) => void;
-    /** Sends a bot here what was said while holding its button (see HoldToTalk): to it and to nobody else. */
-    sendHeld?: (botSpaceUserId: string, audio: Uint8Array) => void;
 }
 
 type ViewUser = Pick<SpaceUserExtended, "spaceUserId" | "uuid" | "tags" | "name" | "pictureStore">;
@@ -116,8 +111,7 @@ export function computeVoiceView(
     bars: VoiceBars = new Map(),
     askToListen: VoiceSpaceView["askToListen"] = () => undefined,
     speaking: ReadonlyMap<string, string> = new Map(),
-    stopSpeaking: VoiceSpaceView["stopSpeaking"] = () => undefined,
-    sendHeld: VoiceSpaceView["sendHeld"] = undefined
+    stopSpeaking: VoiceSpaceView["stopSpeaking"] = () => undefined
 ): VoiceSpaceView {
     const bots: VoiceBotView[] = [];
     const botSpaceUserIds: string[] = [];
@@ -157,32 +151,16 @@ export function computeVoiceView(
         });
     }
     if (!meIncluded) people++;
-    return { meeting, bot: bots[0], botSpaceUserIds, people, othersPresent, askToListen, stopSpeaking, sendHeld };
+    return { meeting, bot: bots[0], botSpaceUserIds, people, othersPresent, askToListen, stopSpeaking };
 }
 
 const views = writable<ReadonlyMap<SpaceInterface, VoiceSpaceView>>(new Map());
 
-const blocked = writable<ReadonlySet<string>>(new Set());
-/** The sound of each voice bot, as the game plays it: one element per connection. */
-const audioElements = new Map<string, Set<HTMLMediaElement>>();
-
-/** Bots whose sound the browser has not let start: the button asks for a tap. */
-export const soundBlockedStore: Readable<ReadonlySet<string>> = { subscribe: blocked.subscribe };
-
-/**
- * The space whose first voice bot the button is for: the first bubble or meeting we are in with one. A call we asked for
- * (#2004) has its own bar, and no choice or Stop of this button does anything there, so it gets the button only while
- * the browser holds its bot's sound back: the tap that lets it play is nowhere else.
- */
-export const currentVoiceSpaceStore: Readable<VoiceSpaceView | undefined> = derived(
-    [views, blocked],
-    ([$views, $blocked]) => {
-        for (const view of $views.values())
-            if (view.call && view.bot && $blocked.has(view.bot.spaceUserId)) return view;
-        for (const view of $views.values()) if (!view.call && view.bot) return view;
-        return undefined;
-    }
-);
+/** The space whose first voice bot the button is for: the first one we are in with one. */
+export const currentVoiceSpaceStore: Readable<VoiceSpaceView | undefined> = derived(views, ($views) => {
+    for (const view of $views.values()) if (view.bot) return view;
+    return undefined;
+});
 
 /** Everyone's voice bots, by space user id: how the game tells a bot's sound from a person's. */
 export const voiceBotSpaceUserIdsStore: Readable<ReadonlySet<string>> = derived(views, ($views) => {
@@ -191,21 +169,10 @@ export const voiceBotSpaceUserIdsStore: Readable<ReadonlySet<string>> = derived(
     return ids;
 });
 
-/**
- * The voice bots whose sound does not play for us: our choice is not to hear them. A call we asked for (#2004) is
- * always heard: the choice is about bubbles and meetings.
- */
+/** The voice bots whose sound does not play for us: our choice is not to hear them. */
 export const silencedVoiceBotsStore: Readable<ReadonlySet<string>> = derived(
-    [views, voiceChoiceStore],
-    ([$views, $choice]) => {
-        const ids = new Set<string>();
-        if (choiceHearsBot($choice)) return ids;
-        for (const [space, view] of $views) {
-            if (isCallSpaceName(space.getName())) continue;
-            for (const id of view.botSpaceUserIds) ids.add(id);
-        }
-        return ids;
-    }
+    [voiceBotSpaceUserIdsStore, voiceChoiceStore],
+    ([$ids, $choice]) => (choiceHearsBot($choice) ? new Set<string>() : $ids)
 );
 
 // ---- following a space ----
@@ -305,8 +272,7 @@ class VoiceSpaceWatcher {
     }
 
     private sendChoice(botSpaceUserId: string, listen: "" | "keep" | "stop" = "", stopSpeaking = ""): void {
-        // A call (#2004) tells its bot itself what to do (CallChat): the saved choice is about bubbles and meetings
-        if (this.destroyed || this.space.destroyed || isCallSpaceName(this.space.getName())) return;
+        if (this.destroyed || this.space.destroyed) return;
         this.space.emitPrivateMessage(
             {
                 $case: "voiceModeChoice",
@@ -331,16 +297,6 @@ class VoiceSpaceWatcher {
         this.sendChoice(botSpaceUserId, listen);
     }
 
-    /**
-     * What we said while holding a bot's button, to that bot alone: a private message, never a public one and never the
-     * call. A bot that left, or a space we left, gets nothing.
-     */
-    private sendHeld(botSpaceUserId: string, audio: Uint8Array): void {
-        if (this.destroyed || this.space.destroyed || isCallSpaceName(this.space.getName())) return;
-        if (!this.statuses.has(botSpaceUserId)) return;
-        this.space.emitPrivateMessage({ $case: "voiceHeld", voiceHeld: { audio, turnId: "" } }, botSpaceUserId);
-    }
-
     private publish(): void {
         if (this.destroyed) return;
         const view = computeVoiceView(
@@ -352,10 +308,8 @@ class VoiceSpaceWatcher {
             this.bars,
             (botSpaceUserId, listen) => this.askToListen(botSpaceUserId, listen),
             this.speaking,
-            (botSpaceUserId) => this.stopSpeaking(botSpaceUserId),
-            (botSpaceUserId, audio) => this.sendHeld(botSpaceUserId, audio)
+            (botSpaceUserId) => this.stopSpeaking(botSpaceUserId)
         );
-        if (isCallSpaceName(this.space.getName())) view.call = true;
         views.update((all) => new Map(all).set(this.space, view));
     }
 
@@ -396,6 +350,13 @@ export function trackVoiceSpace(space: SpaceInterface): () => void {
 }
 
 // ---- sound the browser has not let play ----
+
+const blocked = writable<ReadonlySet<string>>(new Set());
+/** The sound of each voice bot, as the game plays it: one element per connection. */
+const audioElements = new Map<string, Set<HTMLMediaElement>>();
+
+/** Bots whose sound the browser has not let start: the button asks for a tap. */
+export const soundBlockedStore: Readable<ReadonlySet<string>> = { subscribe: blocked.subscribe };
 
 function setBlocked(botSpaceUserId: string, value: boolean): void {
     blocked.update((ids) => {

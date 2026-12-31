@@ -251,15 +251,13 @@ export class NoteTurns {
             await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: 'no' });
             return { ok: false, reason: 'unsupported' };
         }
-        // A speech server that asks for no key has none (`keyless`)
-        const keyless = hearing.provider.keyless === true && !hearing.provider.apiKeyEncrypted;
         let key: string | null = null;
         try {
-            key = keyless ? '' : decryptApiKey(hearing.provider.apiKeyEncrypted ?? '');
+            key = decryptApiKey(hearing.provider.apiKeyEncrypted);
         } catch {
             key = null;
         }
-        if (key === null || (!key && !keyless)) {
+        if (!key) {
             this.log(`the key of provider ${hearing.provider.id} could not be read`);
             await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged: 'no' });
             return { ok: false, reason: 'failed' };
@@ -327,16 +325,14 @@ export class NoteTurns {
             return { ok: true, text: heard.text, provider: settings.adapter, clipSeconds: measured.seconds, timings: { downloadMs, uploadMs: heard.uploadMs, waitMs: heard.waitMs, totalMs } };
         } catch (error) {
             // Only a refusal before the provider took the note is surely free. Anything else may have been charged, so its seconds stay
-            // counted, and nothing says it was, so Orbit books nothing ('yes' is for a note the provider returned words for).
-            // An owner's own server says itself what was paid (`told.charged`: 'yes' when an earlier piece returned words)
-            const told = error instanceof HearingError ? error.told.charged : undefined;
+            // counted, and nothing says it was, so Orbit books nothing ('yes' is for a note the provider returned words for)
             const refused = !submitted && error instanceof HearingError && error.status !== 504 && error.status !== undefined;
-            const charged = told ?? (refused ? 'no' : 'unknown');
+            const charged = refused ? 'no' : 'unknown';
             await this.record(turn.id, { event: 'hearing-failed', generation: lease.generation, charged });
             await letGo();
             if (error instanceof HearingError) {
                 const version = hearing.provider.keyVersion ? [hearing.provider.keyVersion] : [];
-                if (owner && botId && !error.told.notTheKey) this.options.report?.(botId, providerId, { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) }, ...version);
+                if (owner && botId) this.options.report?.(botId, providerId, { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) }, ...version);
                 if (error.rejected) return { ok: false, reason: 'rejected', status: error.status };
                 return { ok: false, reason: 'failed', ...(error.status !== undefined ? { status: error.status } : {}) };
             }

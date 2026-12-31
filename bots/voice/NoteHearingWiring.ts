@@ -9,12 +9,10 @@ import { NoteHearing, type Clip, type HearingSettings, type NoteAllowance } from
 import { NoteLength } from './NoteLength';
 import { UNCLEAR_CONFIDENCE } from './NoteWords';
 import { NoteTurns, needsAll, type GuestNotes, type NoteSender, type TurnHeard } from './NoteTurns';
-import { workerHearUrl } from './HeldTalk';
-import { hearingSeconds, OwnServerNotes, pieceSeconds } from './OwnServerNotes';
 import { SonioxNotes } from './SonioxNotes';
 import { ListeningBudget } from './VoiceListening';
 import { BotVoiceSettings } from './VoiceSettings';
-import { voiceOrbitSettings, voiceWorkerSettings } from './settings';
+import { voiceOrbitSettings } from './settings';
 
 /** The limits on one note. Ordinary settings; Orbit supplies them per bot later. */
 export interface NoteLimits {
@@ -78,26 +76,8 @@ export interface NoteHearingService {
 export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv = process.env): NoteHearingService | null {
     if (!admin.isConfigured() || !env.BOT_SERVICE_TOKEN) return null;
     const limits = noteLimits(env);
-    const worker = voiceWorkerSettings(env);
-    const length = new NoteLength({ maxSeconds: limits.maxSeconds, maxBytes: limits.maxBytes });
+    const hearers = { soniox: new SonioxNotes() };
     const orbit = voiceOrbitSettings(env);
-    // The longest voice note now, read live and kept a little while
-    let longest: { at: number; value: number | undefined } | undefined;
-    const longestSeconds = async (): Promise<number | undefined> => {
-        if (longest && Date.now() - longest.at < orbit.limitsCacheMs) return longest.value;
-        try {
-            const value = (await admin.getVoiceLimits(orbit.timeoutMs))?.longestNoteSeconds;
-            longest = { at: Date.now(), value: typeof value === 'number' && value > 0 ? value : undefined };
-        } catch {
-            longest = { at: Date.now(), value: longest?.value };
-        }
-        return longest.value;
-    };
-    const hearers = {
-        soniox: new SonioxNotes(),
-        // An owner's own speech server, reached through the voice worker
-        'openai-compatible': new OwnServerNotes({ hearUrl: workerHearUrl(worker.url), secret: worker.secret, length, longestSeconds, pieceSeconds: pieceSeconds(env), hearingSeconds: hearingSeconds(env) }),
-    };
     const perBot = new Map<string, { hearing: NoteHearing; settings: BotVoiceSettings }>();
     const log = (message: string) => console.warn(`[NoteHearing] ${message}`);
 
@@ -155,12 +135,22 @@ export function buildNoteHearing(admin: AdminApiService, env: NodeJS.ProcessEnv 
 
     // Now: every bot hears, apart from talking live, reserved at Orbit before anything is paid (NoteTurns)
     let replySource: ReplySourceOf = async () => null;
+    let longest: { at: number; value: number | undefined } | undefined;
     const turns = new NoteTurns({
         orbit: admin,
         hearers,
-        length,
+        length: new NoteLength({ maxSeconds: limits.maxSeconds, maxBytes: limits.maxBytes }),
         fetchClip: async (url, maxBytes) => new Uint8Array(await FileParser.fetchBytes(url, maxBytes)),
-        longestSeconds,
+        longestSeconds: async () => {
+            if (longest && Date.now() - longest.at < orbit.limitsCacheMs) return longest.value;
+            try {
+                const value = (await admin.getVoiceLimits(orbit.timeoutMs))?.longestNoteSeconds;
+                longest = { at: Date.now(), value: typeof value === 'number' && value > 0 ? value : undefined };
+            } catch {
+                longest = { at: Date.now(), value: longest?.value };
+            }
+            return longest.value;
+        },
         maxBytes: limits.maxBytes,
         unclearBelow: limits.unclearBelow,
         report: (botId, providerId, outcome, keyVersion) => forBot(botId).settings.report(providerId, 'recognition', outcome, keyVersion),

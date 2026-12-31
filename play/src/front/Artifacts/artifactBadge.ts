@@ -6,7 +6,6 @@ const COLORS: Record<ArtifactKind, string> = {
     page: "#2563eb",
     markdown: "#0f766e",
     svg: "#be185d",
-    music: "#c2571a",
 };
 const UNKNOWN_COLOR = "#5b6b82";
 
@@ -25,8 +24,6 @@ export function artifactBadge(
             return { label: chat.badgeMarkdown(), color: COLORS.markdown };
         case "svg":
             return { label: chat.badgeSvg(), color: COLORS.svg };
-        case "music":
-            return { label: chat.badgeMusic(), color: COLORS.music };
         default:
             return { label: chat.badgeApp(), color: UNKNOWN_COLOR };
     }
@@ -44,8 +41,6 @@ export function artifactKindName(kind: ArtifactKind | undefined, texts: Translat
             return chat.kindMarkdown();
         case "svg":
             return chat.kindSvg();
-        case "music":
-            return chat.kindMusic();
         default:
             return chat.kindUnknown();
     }

@@ -776,12 +776,8 @@ export class SocketManager {
                 case "friendActionQuery":
                 case "friendSearchQuery":
                 case "friendSettingsQuery":
-                case "friendMetQuery":
-                case "friendLinkQuery":
-                case "friendMessageQuery":
                 case "ringQuery":
                 case "ringReplyQuery":
-                case "houseRulesQuery":
                 case "searchMemberQuery":
                 case "getMemberQuery":
                 case "searchTagsQuery":

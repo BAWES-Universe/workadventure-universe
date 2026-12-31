@@ -1,15 +1,10 @@
 import { botIdFromChatId } from "../Chat/Bots/BotChatStatus";
 
-export type ArtifactKind = "app" | "page" | "markdown" | "svg" | "music";
+export type ArtifactKind = "app" | "page" | "markdown" | "svg";
 
-const KINDS: readonly ArtifactKind[] = ["app", "page", "markdown", "svg", "music"];
+const KINDS: readonly ArtifactKind[] = ["app", "page", "markdown", "svg"];
 const TITLE_MAX = 120;
 const UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-
-/** The music player's key for a Music artifact (game #1643), so its row shows as open. */
-export function songKey(id: string): string {
-    return `artifact:${id}`;
-}
 
 /** The kind Orbit names, or undefined for one this game doesn't know. */
 export function artifactKindOf(value: string | null | undefined): ArtifactKind | undefined {
@@ -32,10 +27,7 @@ export interface ArtifactCard {
 }
 
 /** The line nearby chat carries a card in: `::artifact:<id>:<version>[:<kind>]::<title>`. */
-const MARKER = new RegExp(
-    `^::artifact:(${UUID}):(\\d{1,6})(?::(app|page|markdown|svg|music))?::(.{1,${TITLE_MAX}})$`,
-    "i"
-);
+const MARKER = new RegExp(`^::artifact:(${UUID}):(\\d{1,6})(?::(app|page|markdown|svg))?::(.{1,${TITLE_MAX}})$`, "i");
 
 /**
  * The card a line of nearby chat stands for, or undefined when it is anything else. Only a bot can make a card: a

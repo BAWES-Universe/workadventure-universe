@@ -41,8 +41,6 @@ export function parseEmotionsFromResponse(rawResponse: string): ParsedAIResponse
             context: normalizeContext(parsed.context),
             // Only the boolean true counts: the bot's own judgement that this person is done talking with it (#1670)
             ...(parsed.doneTalking === true ? { doneTalking: true } : {}),
-            // The same for a request to hear all of an answer that was said short
-            ...(parsed.readItAll === true ? { readItAll: true } : {}),
         };
         
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {

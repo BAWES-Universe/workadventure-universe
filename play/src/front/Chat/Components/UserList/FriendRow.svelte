@@ -20,7 +20,7 @@
     import FriendAvatar from "./FriendAvatar.svelte";
     import FriendMenuButton from "./FriendMenuButton.svelte";
     import type { PlacedFriend } from "./Friends";
-    import { isOnline, lastSeenDay, otherSessionsOf, profileTakesFirstSpot } from "./Friends";
+    import { isOnline, lastSeenDay, profileTakesFirstSpot } from "./Friends";
     import { statusLabel } from "./PersonStatus";
     import { goToPersonRoom, walkToPerson } from "./PersonNavigation";
     import { runFriendAction } from "./FriendActions";
@@ -29,12 +29,10 @@
         IconChevronDown,
         IconDoorIn,
         IconForbid,
-        IconInfoCircle,
         IconMessage,
         IconUserCircle,
         IconUserMinus,
         IconUsersPlus,
-        IconVolumeOff,
         IconWalk,
     } from "@wa-icons";
 
@@ -56,11 +54,7 @@
     $: friend = entry.friend;
     $: online = isOnline(entry.status);
     $: session = entry.session;
-    // No link: a house rule there hides which room they are in, so there is nowhere to walk or go.
-    $: canReach = online && !!session?.playUri && !entry.locationUnknown;
-    // In a quiet room (a house rule) invites don't arrive: Invite says so instead.
-    $: quietSession = online ? friend.presence?.sessions.find((s) => s.quiet) : undefined;
-    $: quiet = !!quietSession;
+    $: canReach = online && !!session && !entry.locationUnknown;
     $: canWalk = canReach && entry.group === "here";
     $: canGo = canReach && entry.group !== "here";
     $: canMessage = isMatrixChatEnabled && !!friend.chatId;
@@ -70,7 +64,9 @@
     $: profileButton = profileTakesFirstSpot(canViewProfile, canWalk, canGo);
     // Their other tabs, by room: the session to reach them at can come from the world's list, not from presence.
     $: otherSessions =
-        !entry.locationUnknown && !presenceUnavailable ? otherSessionsOf(friend.presence?.sessions ?? [], session) : [];
+        !entry.locationUnknown && !presenceUnavailable
+            ? (friend.presence?.sessions ?? []).filter((s) => s.playUri !== session?.playUri)
+            : [];
     let sessionsOpen = false;
 
     function placeOf(s: FriendSession | undefined, group: PlacedFriend["group"]): string {
@@ -123,9 +119,8 @@
             ? [
                   {
                       key: "invite",
-                      label: quiet ? $LL.chat.houseRules.quietRoom() : $LL.chat.friends.ring.ring(),
-                      icon: quiet ? IconVolumeOff : IconUsersPlus,
-                      disabled: quiet,
+                      label: $LL.chat.friends.ring.ring(),
+                      icon: IconUsersPlus,
                       act: () => ringStore.ring(friend.uuid, friend.name).catch((e) => console.error(e)),
                   },
               ]
@@ -178,7 +173,7 @@
             {#if otherSessions.length > 0}
                 <button
                     type="button"
-                    class="m-0 mt-1 flex [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-3 [@media(pointer:coarse)]:after:content-[''] w-fit items-center gap-1 rounded border-0 bg-white/10 px-1.5 py-0.5 text-xxs font-semibold text-white/80 hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
+                    class="m-0 mt-1 flex w-fit items-center gap-1 rounded border-0 bg-white/10 px-1.5 py-0.5 text-xxs font-semibold text-white/80 hover:bg-white/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-secondary"
                     aria-expanded={sessionsOpen}
                     aria-label={sessionsOpen
                         ? $LL.chat.peopleTab.hideSessions({ userName: friend.name })
@@ -241,38 +236,24 @@
             />
         </div>
     </div>
-    {#if quiet}
-        <p class="m-0 flex gap-2 px-2 pb-1 text-xs text-white/55" data-testid={`friend-quiet-${friend.name}`}>
-            <IconInfoCircle font-size="14" class="mt-0.5 shrink-0" />
-            <span>
-                {quietSession?.roomName
-                    ? $LL.chat.houseRules.friendIn({ userName: friend.name, room: quietSession.roomName })
-                    : $LL.chat.houseRules.friendQuiet({ userName: friend.name })}
-            </span>
-        </p>
-    {/if}
     {#if sessionsOpen && otherSessions.length > 0}
         <ul class="m-0 list-none p-0 ps-11">
             {#each otherSessions as other, index (other.playUri + index)}
-                <li class="flex items-center gap-2 px-2 py-1 [@media(pointer:coarse)]:py-2 text-xs text-white/70">
+                <li class="flex items-center gap-2 px-2 py-1 text-xs text-white/70">
                     <span
                         class="h-1.5 w-1.5 shrink-0 rounded-full"
                         style="background:{getColorHexOfStatus(other.availabilityStatus)}"
                         aria-hidden="true"
                     />
-                    <span class="min-w-0 flex-auto truncate">
-                        {placeOf(other, "otherWorlds") || $LL.chat.friends.online()}
-                    </span>
-                    {#if other.playUri}
-                        <button
-                            type="button"
-                            class="u-cta-secondary m-0 flex h-7 [@media(pointer:coarse)]:relative [@media(pointer:coarse)]:after:absolute [@media(pointer:coarse)]:after:inset-x-0 [@media(pointer:coarse)]:after:-inset-y-[9px] [@media(pointer:coarse)]:after:content-[''] shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
-                            on:click={() => go(other)}
-                        >
-                            <IconDoorIn font-size="14" />
-                            {$LL.chat.friends.go()}
-                        </button>
-                    {/if}
+                    <span class="min-w-0 flex-auto truncate">{placeOf(other, "otherWorlds")}</span>
+                    <button
+                        type="button"
+                        class="u-cta-secondary m-0 flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-bold"
+                        on:click={() => go(other)}
+                    >
+                        <IconDoorIn font-size="14" />
+                        {$LL.chat.friends.go()}
+                    </button>
                 </li>
             {/each}
         </ul>

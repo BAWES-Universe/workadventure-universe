@@ -12,9 +12,7 @@
         ringToastsStore,
     } from "../../Stores/RingStore";
     import type { RingToast } from "../../Stores/RingStore";
-    import QuietRoomNotice from "../../../Components/HouseRules/QuietRoomNotice.svelte";
     import FriendAvatar from "./FriendAvatar.svelte";
-    import RequestArrivalCard from "./RequestArrivalCard.svelte";
     import { goToPersonRoom, walkToPerson } from "./PersonNavigation";
     import { lookOfCaller, ringLine } from "./Ring";
     import { IconCheck, IconInfoCircle, IconMapPin, IconSend, IconUsersPlus, IconX } from "@wa-icons";
@@ -42,8 +40,7 @@
         }
     }
 
-    // The server says: a hidden room's card carries no link to compare.
-    $: here = card?.sameRoom === true;
+    $: here = card ? card.playUri === currentRoomUrl() : false;
     $: place = card
         ? here
             ? $LL.chat.friends.inThisRoom()
@@ -116,7 +113,6 @@
     class="pointer-events-none fixed inset-x-0 top-[calc(env(safe-area-inset-top,0px)+8px)] z-[700] flex flex-col items-center gap-2 px-2 md:top-[88px]"
     data-testid="ringOverlay"
 >
-    <QuietRoomNotice />
     {#if card}
         {#key card.ringId}
             <section
@@ -203,9 +199,6 @@
                 {/if}
             </section>
         {/key}
-    {:else}
-        <!-- An invite counts down, so it goes first; a friend request waits for it. -->
-        <RequestArrivalCard />
     {/if}
     {#each waiting as { uuid, entry, line } (uuid)}
         <div
@@ -223,7 +216,7 @@
             </span>
             <button
                 type="button"
-                class="u-cta-secondary m-0 flex h-8 [@media(pointer:coarse)]:h-11 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-bold text-white"
+                class="u-cta-secondary m-0 flex h-8 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-bold text-white"
                 aria-label={$LL.chat.friends.ring.stopRinging({ userName: entry.name })}
                 data-testid="ringWaitingStop"
                 on:click={() => ringStore.stop(uuid).catch((e) => console.error(e))}

@@ -18,8 +18,6 @@ export interface FrontConfigurationInterface {
     MAX_USERNAME_LENGTH: number;
     MAX_PER_GROUP: number;
     MAX_DISPLAYED_VIDEOS: number;
-    /** How loud nearby talk plays while someone broadcasts, from 0 to 1. */
-    BROADCAST_NEARBY_VOLUME: number;
     NODE_ENV: string;
     CONTACT_URL: string | undefined;
     POSTHOG_API_KEY: string | undefined;

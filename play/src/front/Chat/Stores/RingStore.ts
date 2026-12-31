@@ -53,7 +53,6 @@ export type RingToastKind =
     | "offline"
     | "not_allowed"
     | "not_friends"
-    | "quiet"
     | "too_soon"
     | "already_ringing"
     | "ended"
@@ -278,14 +277,7 @@ export function createRingStore(now: () => number = Date.now) {
                 return false;
             }
             setEntry(uuid, undefined);
-            const known: RingToastKind[] = [
-                "busy",
-                "offline",
-                "not_allowed",
-                "not_friends",
-                "already_ringing",
-                "quiet",
-            ];
+            const known: RingToastKind[] = ["busy", "offline", "not_allowed", "not_friends", "already_ringing"];
             toast(known.includes(answer.outcome as RingToastKind) ? (answer.outcome as RingToastKind) : "failed", name);
             return false;
         },

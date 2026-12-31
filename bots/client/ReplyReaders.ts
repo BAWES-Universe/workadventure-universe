@@ -9,12 +9,8 @@
  * Whether the person was alone is the same answer the reply was built on: the AI service says so as the turn starts,
  * before anything is written, so there is no moment between deciding what goes into a reply and deciding who gets it.
  *
- * A reply of a held turn (see PrivateTurn) is kept with that turn, so whatever sends its later pieces, they are the
- * holder's alone.
- *
  * One instance per bot.
  */
-import type { PrivateTurn } from './PrivateTurn';
 
 /** How many replies stay bound: more than a bot ever writes at once, with room for the marks that follow a reply. */
 const MAX_BOUND = 300;
@@ -50,7 +46,7 @@ export class ReplyReaders {
     /** By space and player: whether the reply being written for them started with them alone with the bot. */
     private readonly turns = new Map<string, boolean>();
     /** By reply: its space, and its one reader's space user id, or null when it is for everyone there. */
-    private readonly bound = new Map<string, { spaceName: string; reader: string | null; turn?: PrivateTurn; done?: true; doneAt?: number; at: number }>();
+    private readonly bound = new Map<string, { spaceName: string; reader: string | null; done?: true; doneAt?: number; at: number }>();
     /** By reply: its space, for a reply decided to be for one person alone whose reader cannot be named yet (it stays private until it can be). */
     private readonly unresolved = new Map<string, { spaceName: string; at: number }>();
     /** By space and player: whether the reply last sent to them there went to them alone. */
@@ -111,20 +107,6 @@ export class ReplyReaders {
         this.bound.set(responseId, { spaceName, reader, at: Date.now() });
         this.noteLatest(spaceName, playerId, reader !== null);
         return reader ?? undefined;
-    }
-
-    /** A reply of a held turn: for its holder alone (`reader`, their space user id), however it was bound before. */
-    keepTo(spaceName: string, responseId: string, reader: string, turn: PrivateTurn): void {
-        const known = this.bound.get(responseId);
-        this.unresolved.delete(responseId);
-        this.bound.set(responseId, { ...known, spaceName, reader, turn, at: known?.at ?? Date.now() });
-        this.noteLatest(spaceName, playerOfReply(responseId), true);
-        this.makeRoom();
-    }
-
-    /** The held turn this reply belongs to, when it belongs to one. */
-    turnOf(responseId: string): PrivateTurn | undefined {
-        return this.bound.get(responseId)?.turn;
     }
 
     /** Notes that this reply is for one person alone, so it stays so whatever a newer turn says. Let go of only when abandoned (or past the safety limit). */

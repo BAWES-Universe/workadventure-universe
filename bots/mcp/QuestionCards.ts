@@ -13,7 +13,6 @@
  * says the question can't be shown again.
  */
 import type { ParsedTap, Tap } from './ApprovalCard';
-import { heldTurn, inTurn, privateTurn } from '../client/PrivateTurn';
 import { answerText, askLine, buildQuestion, pickedChoices, questionEdit, questionNotice, type QuestionAnswer, type QuestionAsked, type QuestionField } from './QuestionCard';
 import { nameForLine } from './NearbyWords';
 import type { Asker, CardSurface, NearbySurface } from './ToolApprovals';
@@ -47,12 +46,7 @@ export interface QuestionPicked {
     person: Asker;
     nearby: boolean;
     text: string;
-    /** Asked while alone (see Alone): what the bot makes of the pick is for this person alone. */
-    alone?: Alone;
 }
-
-/** How a card came to be its person's alone (see PrivateTurn): true, asked in a held turn; 'typed', by a line typed while alone with the bot. */
-export type Alone = true | 'typed';
 
 export interface QuestionDeps {
     /** A direct message's room: the notice carries the card. */
@@ -97,8 +91,6 @@ interface Card {
     eventId?: string;
     /** The card names the person's own file material: every send of it, the first and each later change, is held to the room still being only theirs. */
     onlyWhileAlone?: boolean;
-    /** See QuestionPicked.alone. */
-    alone?: Alone;
     answer?: QuestionAnswer;
     timer?: ReturnType<typeof setTimeout>;
 }
@@ -110,8 +102,6 @@ export class QuestionCards {
     private counter = 0;
     /** Questions being shown right now, so a second one asked at the same moment is not a second card. */
     private readonly showing = new Set<string>();
-    /** Of those, the ones a private turn asked for: their card is that person's alone. */
-    private readonly showingAlone = new Map<string, Alone>();
     private readonly now: () => number;
 
     constructor(private readonly deps: QuestionDeps) {
@@ -135,16 +125,11 @@ export class QuestionCards {
         const { botId, roomId, person, asked } = input;
         const nearby = person.playerId !== undefined;
         if (nearby && !this.deps.nearby) return { kind: 'failed', result: NO_CARD_RESULT };
-        const turn = privateTurn();
-        const alone: Alone | undefined = !nearby || turn?.playerId !== person.playerId ? undefined : heldTurn() ? true : 'typed';
         // One question card at a time for a person in a chat: the same question again is that card, a different one waits for it
         const open = this.waitingOf(botId, roomId, person, nearby)[0];
-        // Asked again while alone: what comes of the card is theirs alone from now on
-        if (open && alone && open.alone !== true) open.alone = alone;
         if (open) return { kind: 'waiting', result: nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
         // Two questions asked in the same round (parallel tool calls) are one card: the second finds the first still being shown
         const asking = JSON.stringify([botId, roomId, person.uuid, nearby]);
-        if (alone && this.showingAlone.get(asking) !== true) this.showingAlone.set(asking, alone);
         if (this.showing.has(asking)) return { kind: 'waiting', result: nearby ? WAITING_NEARBY_RESULT : WAITING_RESULT };
         this.showing.add(asking);
         try {
@@ -160,7 +145,6 @@ export class QuestionCards {
                 console.warn('[QuestionCards] Could not show the question card:', errorText(error));
                 return { kind: 'failed', result: NO_CARD_RESULT };
             }
-            card.alone = this.showingAlone.get(asking);
             this.keep(id, card);
             this.schedule(id, card);
             if (!nearby) return { kind: 'waiting', result: WAITING_RESULT };
@@ -170,7 +154,6 @@ export class QuestionCards {
             return { kind: 'failed', result: NO_CARD_RESULT };
         } finally {
             this.showing.delete(asking);
-            this.showingAlone.delete(asking);
         }
     }
 
@@ -233,14 +216,7 @@ export class QuestionCards {
         card.waiting = false;
         card.answer = { expired: true };
         card.revision += 1;
-        if (!card.nearby) return this.redraw(id, card);
-        // The timer still carries the turn the card was asked in, and its person may have reloaded since: the reader is whoever has
-        // their uuid there now, in a turn that lets it reach nobody else. Not there: it comes back ended when they do (personBack)
-        const playerId = this.deps.nearby?.playerNow ? this.deps.nearby.playerNow(card.botId, card.roomId, card.person) : card.person.playerId;
-        if (playerId === undefined) return;
-        card.person = { ...card.person, playerId };
-        const theirs = { playerId, spaceName: card.roomId, who: card.person.uuid, ...(card.alone === true ? {} : { typed: true as const }) };
-        await inTurn(theirs, () => this.redraw(id, card));
+        await this.redraw(id, card);
     }
 
     /* -------------------------------------- taps -------------------------------------- */
@@ -317,7 +293,7 @@ export class QuestionCards {
         card.revision += 1;
         await this.redraw(id, card);
         const taken = await this.deps
-            .picked({ botId: card.botId, roomId: card.roomId, person: card.person, nearby: card.nearby, text: answerText(field, ids), ...(card.alone ? { alone: card.alone } : {}) })
+            .picked({ botId: card.botId, roomId: card.roomId, person: card.person, nearby: card.nearby, text: answerText(field, ids) })
             .catch((error) => console.warn(`[QuestionCards] Could not take the pick on ${id} on to the bot:`, errorText(error)));
         if (taken !== false) return;
         // The bot never got the pick (the person left the bubble, or chat is closed to them now): the question is still open

@@ -71,7 +71,7 @@ export const ARTIFACT_KEY = 'universe.artifact';
 
 /** A direct message's card: the field the game reads, and a plain line for any other chat app. */
 export function artifactDirectMessage(card: ArtifactCard): { body: string; field: ArtifactCard } {
-    const kind = card.kind === 'app' ? 'Mini app' : card.kind === 'page' ? 'Page' : card.kind === 'markdown' ? 'Document' : card.kind === 'music' ? 'Music' : 'Drawing';
+    const kind = card.kind === 'app' ? 'Mini app' : card.kind === 'page' ? 'Page' : card.kind === 'markdown' ? 'Document' : 'Drawing';
     return { body: `${card.title} · ${kind} · Version ${card.version}`, field: card };
 }
 
@@ -304,12 +304,10 @@ interface MediaRename {
 interface GatheredMedia {
     uploads: ArtifactMediaUpload[];
     renames: MediaRename[];
-    /** The turn's entries that were downloaded for this save. */
-    used: TurnMedia[];
 }
 
 async function gatherMedia(value: unknown, context: ArtifactContext): Promise<GatheredMedia> {
-    if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) return { uploads: [], renames: [], used: [] };
+    if (value === undefined || value === null || (Array.isArray(value) && value.length === 0)) return { uploads: [], renames: [] };
     if (!Array.isArray(value)) throw new MediaArgError('media must be a list of { file, name }.');
     const turn = context.media?.turn ?? [];
     const maxBytes = context.media?.maxBytes ?? 0;
@@ -317,7 +315,6 @@ async function gatherMedia(value: unknown, context: ArtifactContext): Promise<Ga
     let room = maxBytes;
     const uploads: ArtifactMediaUpload[] = [];
     const renames: MediaRename[] = [];
-    const used: TurnMedia[] = [];
     for (const item of value) {
         const { file, name } = (item ?? {}) as Record<string, unknown>;
         const entry = typeof file === 'string' ? turn.find((media) => media.ref === file.trim()) : undefined;
@@ -341,9 +338,8 @@ async function gatherMedia(value: unknown, context: ArtifactContext): Promise<Ga
         const saved = mediaFileName(wanted, fetched.contentType);
         if (saved !== wanted) renames.push({ from: wanted, to: saved });
         uploads.push({ name: saved, contentType: fetched.contentType, body: fetched.body });
-        used.push(entry);
     }
-    return { uploads, renames, used };
+    return { uploads, renames };
 }
 
 function escapeRegExp(text: string): string {
@@ -670,10 +666,6 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                 // Another bot's artifact is never written into: Orbit answers with a copy of this bot's own, with a new id (Orbit #800)
                 // Ids are compared without regard to case: a link pasted with a capital letter in it is the same artifact
                 const copied = changed.artifact.id.toLowerCase() !== id.toLowerCase();
-                // A new take of a song (game #1643): it is that song's next version, so it is not kept a second time, and the chat
-                // gets no artifact card for it: the song itself is sent to the chat as every song is
-                const isSong = changed.artifact.kind === 'music';
-                if (isSong) for (const entry of media.used) if (entry.song) entry.song.kept = true;
                 return {
                     result: {
                         success: true,
@@ -683,9 +675,8 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                         ...(copied ? { copiedFrom: id } : {}),
                         ...mediaNames(changed.version),
                         ...renamedLine(media.renames, pointed),
-                        ...(isSong ? { kind: 'music' } : {}),
                     },
-                    ...(isSong ? {} : { card: cardOf(changed.artifact, changed.version.number) }),
+                    card: cardOf(changed.artifact, changed.version.number),
                 };
             }
             case READ_ARTIFACT_TOOL: {
@@ -749,8 +740,6 @@ function madeAs(kind: unknown): string {
             return 'a page';
         case 'svg':
             return 'a drawing';
-        case 'music':
-            return 'a song';
         default:
             return 'an artifact';
     }
@@ -765,9 +754,6 @@ export function formatArtifactResult(name: string, result: Record<string, unknow
         case MAKE_ARTIFACT_TOOL:
             return `${name}: Made "${result.title}" (id ${result.id}), version ${result.version}.${mediaLine(result)} It is ${madeAs(result.kind)} in the chat as a card they can tap to open. Say in one short line what you made, as that. Do NOT paste its code, an address or the id.`;
         case CHANGE_ARTIFACT_TOOL:
-            if (result.kind === 'music') {
-                return `${name}: Saved as version ${result.version} of the song "${result.title}" (id ${result.id}) in their Your artifacts; the older versions are kept. The song itself goes into the chat as usual. Say in one short line what changed. Do NOT paste an address or the id.`;
-            }
             if (typeof result.copiedFrom === 'string') {
                 return `${name}: That artifact is another bot's, so it was left as it is and your change is in a new copy of your own: "${result.title}" (id ${result.id}), version ${result.version}. Use id ${result.id} for any further change; the original is unchanged.${mediaLine(result)} The copy is in the chat as a card. Say in one short line that you made your own copy with the change and left the original as it was. Do NOT paste its code, an address or the id.`;
             }

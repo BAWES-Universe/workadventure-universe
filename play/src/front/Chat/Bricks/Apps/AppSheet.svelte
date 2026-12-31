@@ -18,6 +18,8 @@
     export let stickyButtons = false;
     /** A sheet whose list fills it (Forward): it takes the room it can, and its list scrolls inside it */
     export let fill = false;
+    /** What is in the sheet brings its own heading (an App's page): the title is then only the sheet's name for screen readers */
+    export let hideTitle = false;
 
     let sheet: HTMLDivElement | undefined;
 
@@ -100,7 +102,7 @@
             <!-- Under the close button too: whatever the sheet shows above its title keeps clear of it -->
             <div class="sh-header" class:with-x={!!closeLabel}><slot name="header" /></div>
         {/if}
-        <h2 class="sh-title" class:with-x={!!closeLabel}>{title}</h2>
+        {#if !hideTitle}<h2 class="sh-title" class:with-x={!!closeLabel}>{title}</h2>{/if}
         {#if sub}<p class="sh-sub">{sub}</p>{/if}
         <slot />
         <div class="sh-btns" class:stick={stickyButtons}><slot name="buttons" /></div>

@@ -64,9 +64,7 @@ export interface ClipHearer {
 export class HearingError extends Error {
     constructor(
         message: string,
-        readonly status?: number,
-        /** `charged`: what is known to have been paid, when the status does not say. `notTheKey`: the fault is this side's, so the key's health is not marked. */
-        readonly told: { charged?: 'no' | 'yes' | 'unknown'; notTheKey?: boolean } = {}
+        readonly status?: number
     ) {
         super(message);
         this.name = 'HearingError';
@@ -195,7 +193,7 @@ export class NoteHearing {
                 };
             } catch (error) {
                 if (error instanceof HearingError) {
-                    if (found.owner && !error.told.notTheKey) settings.report(found.providerId, 'recognition', { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) }, ...(found.keyVersion ? [found.keyVersion] : []));
+                    if (found.owner) settings.report(found.providerId, 'recognition', { ok: false, ...(error.status !== undefined ? { status: error.status } : {}), ...(error.rejected ? { rejected: true } : {}) }, ...(found.keyVersion ? [found.keyVersion] : []));
                     if (error.rejected) return { ok: false, reason: 'rejected', status: error.status };
                     if (error.exhausted) return { ok: false, reason: 'allowance', status: error.status };
                     return { ok: false, reason: 'failed', ...(error.status !== undefined ? { status: error.status } : {}) };

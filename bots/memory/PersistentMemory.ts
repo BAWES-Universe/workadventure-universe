@@ -2636,8 +2636,6 @@ export class PersistentMemory extends ConversationMemory {
             dmRoomId: undefined,
             dmEventId: undefined,
             dmEventTs: undefined,
-            dmSpoken: undefined,
-            dmInCall: undefined,
             pointedArtifacts: undefined,
             artifactCalls: undefined,
             instantCalls: undefined,

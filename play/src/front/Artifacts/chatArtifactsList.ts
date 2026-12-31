@@ -104,16 +104,8 @@ let yours: ArtifactsList | undefined;
 
 /** Every artifact this person owns, from every chat and bot (Your artifacts in the window, game #1609). */
 export function yourArtifactsList(): ArtifactsList {
-    yours ??= new ArtifactsList((offset) => fetchYourArtifacts(offset));
+    yours ??= new ArtifactsList(fetchYourArtifacts);
     return yours;
-}
-
-let songs: ArtifactsList | undefined;
-
-/** Your songs alone: the music player's "Your music" list (game #1643). */
-export function yourMusicList(): ArtifactsList {
-    songs ??= new ArtifactsList((offset) => fetchYourArtifacts(offset, "music"));
-    return songs;
 }
 
 /** The chats whose lists are kept while the game runs; the oldest goes first past this many. */

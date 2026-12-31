@@ -65,7 +65,6 @@ export function placeFriends(
                 worldName: "",
                 roomName: sighting.roomName,
                 availabilityStatus: sighting.status,
-                quiet: false,
             };
             return {
                 friend,
@@ -96,21 +95,6 @@ export function placeFriends(
             status: presence.availabilityStatus,
         };
     });
-}
-
-/**
- * A friend's sessions besides the one their row is about, by room. A session with no link (a house rule hides the
- * room, or the server could not say which it is) cannot be told from another one, so each counts: only one of them is
- * left out, and only when it stands for the row's own session.
- */
-export function otherSessionsOf(sessions: readonly FriendSession[], at: FriendSession | undefined): FriendSession[] {
-    if (!at) return [...sessions];
-    if (at.playUri && sessions.some((s) => s.playUri === at.playUri)) {
-        return sessions.filter((s) => s.playUri !== at.playUri);
-    }
-    // The row's session is a linkless one of these, or the world's list knows the room presence keeps back.
-    const own = sessions.includes(at) ? sessions.indexOf(at) : sessions.findIndex((s) => !s.playUri);
-    return sessions.filter((_, index) => index !== own);
 }
 
 /**
@@ -202,23 +186,6 @@ export function lastSeenDay(iso: string | undefined, now: number, locale: string
     if (days > -30) return format.format(days, "day");
     if (days > -365) return format.format(Math.round(days / 30), "month");
     return format.format(Math.round(days / 365), "year");
-}
-
-/**
- * When you met someone: "today", "yesterday", "3 days ago", "last week", "2 weeks ago", "last month". Empty for a
- * missing or unreadable date.
- */
-export function metWhen(iso: string | undefined, now: number, locale: string): string {
-    if (!iso) return "";
-    const time = Date.parse(iso);
-    if (Number.isNaN(time)) return "";
-    const day = (t: number) => {
-        const d = new Date(t);
-        return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000;
-    };
-    const days = day(time) - day(now);
-    if (days > -7 || days <= -30) return lastSeenDay(iso, now, locale);
-    return new Intl.RelativeTimeFormat(locale, { numeric: "auto" }).format(Math.trunc(days / 7), "week");
 }
 
 /** Someone People lists from the friends list (a friend, or either side of a request). */
