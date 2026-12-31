@@ -180,6 +180,9 @@ describe('change_artifact', () => {
     it('wants an id and either edits or a file, and sends nothing otherwise', async () => {
         const ctx = context();
         expect((await runArtifactTool('change_artifact', { edits: [{ old: 'a', new: 'b' }] }, ctx)).result).toHaveProperty('error');
+        // Orbit keeps these with the version a change makes: sent alone they are refused in words, never dropped in silence
+        const alone = await runArtifactTool('change_artifact', { id: 'art-1', line: 'Fly over islands', play: [] }, ctx);
+        expect(alone.result.error).toContain('only saved together');
         expect((await runArtifactTool('change_artifact', { id: 'art-1' }, ctx)).result).toHaveProperty('error');
         expect((await runArtifactTool('change_artifact', { id: 'art-1', edits: [{ old: 'a' }] }, ctx)).result).toHaveProperty('error');
         expect((await runArtifactTool('change_artifact', { id: 'art-1', edits: [] }, ctx)).result).toHaveProperty('error');
