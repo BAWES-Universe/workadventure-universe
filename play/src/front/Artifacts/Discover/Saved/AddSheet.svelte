@@ -13,7 +13,10 @@
     export let add: (card: Choice) => void;
     export let close: () => void;
 
-    type Choice = Pick<DiscoverCard, "kind" | "subjectId" | "title" | "artifactKind">;
+    type Choice = Pick<
+        DiscoverCard,
+        "kind" | "subjectId" | "title" | "artifactKind" | "version" | "pictures" | "listingId"
+    >;
     $: w = savedWords($locale);
     const yours = yourArtifactsList();
     let starred: Choice[] = [];
@@ -30,6 +33,9 @@
         (artifact): Choice => ({
             kind: "artifact",
             subjectId: artifact.id,
+            listingId: "",
+            version: artifact.version,
+            pictures: artifact.pictures,
             title: artifact.title,
             artifactKind: artifact.kind as Choice["artifactKind"],
         })
@@ -49,8 +55,9 @@
                 <button type="button" data-testid="addChoice" on:click={() => add(choice)}>
                     <span class="thumb">
                         <Cover
+                            passive
                             compact
-                            title={choice.title}
+                            item={choice}
                             format={choice.kind === "brick_template" ? choice.kind : choice.artifactKind ?? "page"}
                         />
                     </span>

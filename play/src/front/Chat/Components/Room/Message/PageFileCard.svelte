@@ -20,6 +20,7 @@
         openFileViewerKeys,
     } from "../../../../FileViewer/openFileViewer";
     import { keepTyping } from "../../../../FileViewer/keepTyping";
+    import { fetchStoredFile } from "../../../../FileViewer/storedFile";
     import { isOurFile } from "../../../../FileViewer/ownFiles";
     import { holdPage, isPageHeld, releasePage, runningPage, settlePage } from "../../../../FileViewer/pageRuns";
     import {
@@ -165,7 +166,7 @@
             // Nearby chat's files are on a server: one that is not ours, or a big one, is left there until the tap.
             if (theirs?.nearby && !(await isOurFile(address))) return;
             const stop = new AbortController();
-            const response = await fetch(address, { signal: stop.signal });
+            const response = await fetchStoredFile(address, { signal: stop.signal });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             const announced = Number(response.headers.get("content-length") ?? Number.NaN);
             if (announced > PAGE_AUTO_BYTES) {
@@ -206,7 +207,7 @@
                     return;
                 }
             }
-            const response = await fetch(address, { signal: mine.signal });
+            const response = await fetchStoredFile(address, { signal: mine.signal });
             if (!response.ok) throw new Error(`HTTP ${response.status}`);
             // Nearby chat's files are on a server: a big one is left there until asked for.
             const announced = Number(response.headers.get("content-length") ?? Number.NaN);

@@ -29,6 +29,18 @@ describe('AdminApiService artifacts', () => {
         vi.unstubAllEnvs();
     });
 
+    it('keeps public words and play separate from notes and retries old schemas only on a refusal', async () => {
+        const preview = { line: 'حل اللغز', play: [{ t: 100, key: 'Enter' }] };
+        const page = { title: 'Puzzle', kind: 'app' as const, content: '<p>x</p>', summary: 'changed' };
+        post.mockRejectedValueOnce(axiosFailure(400, { error: 'Invalid request data' })).mockResolvedValueOnce({ data: {} });
+        await service.makeArtifact(call, { ...page, ...preview });
+        expect(post.mock.calls[0][1]).toEqual({ ...call, ...page, ...preview });
+        expect(post.mock.calls[1][1]).toEqual({ ...call, ...page });
+        post.mockRejectedValueOnce(axiosFailure(503, { error: 'unavailable' }));
+        await expect(service.changeArtifact('x', call, { content: 'new', ...preview })).rejects.toBeInstanceOf(ArtifactCallError);
+        expect(post).toHaveBeenCalledTimes(3);
+    });
+
     it('waits its own 30 seconds when given no time limit, never forever (CodeRabbit on the R6 release)', async () => {
         post.mockResolvedValue({ data: {} });
         await service.makeArtifact(call, { title: 'Quests', kind: 'app', content: '<p>x</p>' }, 0);

@@ -403,18 +403,22 @@ describe("Discover in the artifact window", () => {
     });
 
     it("records a visible impression and an open with opaque IDs only, even if measurement is down", async () => {
-        let visible!: (entry: { isIntersecting: boolean }[]) => void;
+        // The article and the lazily mounted picture each observe their own visibility.
+        type Observer = (entries: { isIntersecting: boolean }[]) => void;
+        const observers = new Set<Observer>();
+        const visible: Observer = (entries) => observers.forEach((notify) => notify(entries));
         const disconnect = vi.fn();
         vi.stubGlobal(
             "IntersectionObserver",
             class {
-                constructor(callback: typeof visible) {
-                    visible = callback;
-                }
+                constructor(private readonly notify: Observer) {}
                 observe() {
-                    return;
+                    observers.add(this.notify);
                 }
-                disconnect = disconnect;
+                disconnect() {
+                    observers.delete(this.notify);
+                    disconnect();
+                }
             }
         );
         mount();
