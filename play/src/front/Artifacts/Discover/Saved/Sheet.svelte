@@ -15,6 +15,8 @@
             dialog.classList.add("anchored");
             dialog.style.width = `${box.width}px`;
             dialog.style.left = `${box.left}px`;
+            // A dialog is also held by `right`, which wins over `left` in Arabic
+            dialog.style.right = "auto";
             // Never so low that the sheet's end is out of reach
             const top = Math.min(box.bottom + 10, window.innerHeight - dialog.offsetHeight - 12);
             dialog.style.top = `${Math.max(12, top)}px`;
