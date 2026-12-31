@@ -481,12 +481,16 @@ export class DeviceTurns {
         const chatId = held.person.matrixUserId;
         const chat = chatId ? this.ports.chat : undefined;
         // Nothing is heard or answered that can't be written in their own chat with this Brick
-        if (!chat || !chatId) return this.fail(turn, 'failed');
+        if (!chatId) return this.fail(turn, 'no-brick');
+        if (!chat) return this.fail(turn, 'failed');
         const may = await chat.mayTalk(botId, chatId);
         if (may === false) return this.fail(turn, 'no-brick');
         if (may === null) return this.fail(turn, 'failed');
         const ownRoom = () => chat.roomToSpeakIn(botId, chatId).catch(() => ({ ok: false as const, reason: 'unsure' }));
-        if (!(await ownRoom()).ok) return this.fail(turn, 'failed');
+        // No chat, or not allowed: saying it again would not help, so the board sends them to their phone. It could not tell: again may
+        const noRoom = (reason: string) => this.fail(turn, reason === 'unsure' ? 'failed' : 'no-brick');
+        const before = await ownRoom();
+        if ('reason' in before) return noRoom(before.reason);
         /** The person's own chat with the Brick, asked each time: making an answer takes a while, and someone may have joined it. */
         const inOwnChat = async (what: string, send: (chat: SpokenChat, roomId: string, ownerId: string) => Promise<void>): Promise<void> => {
             try {
@@ -540,9 +544,9 @@ export class DeviceTurns {
         }
         // Asked again: hearing takes a while, and someone may have joined the chat
         const room = await ownRoom();
-        if (!room.ok) {
+        if ('reason' in room) {
             await giveUp();
-            return this.fail(turn, 'failed');
+            return noRoom(room.reason);
         }
         this.set(turn, { state: 'heard' });
 

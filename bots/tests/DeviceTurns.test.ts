@@ -139,10 +139,15 @@ describe('a turn spoken on a linked device', () => {
         expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
     });
 
-    it.each(['no_chat', 'not_allowed', 'unsure'])('does not talk where it cannot be written in their own chat (%s)', async (reason) => {
+    // `no-brick` sends them to their phone, where it gets fixed; `failed` says to try again, which only helps when it could not tell
+    it.each([
+        ['no_chat', 'no-brick'],
+        ['not_allowed', 'no-brick'],
+        ['unsure', 'failed'],
+    ])('does not talk where it cannot be written in their own chat (%s: %s)', async (why, reason) => {
         const h = harness();
-        h.chat.roomToSpeakIn.mockResolvedValue({ ok: false, reason } as never);
-        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
+        h.chat.roomToSpeakIn.mockResolvedValue({ ok: false, reason: why } as never);
+        expect(await run(h)).toMatchObject({ state: 'failed', reason });
         // Nothing paid for: not heard, not answered
         expect(h.notes.spokenNote).not.toHaveBeenCalled();
         expect(h.talk).not.toHaveBeenCalled();
@@ -150,7 +155,7 @@ describe('a turn spoken on a linked device', () => {
 
     it('does not talk for an account with no chat', async () => {
         const h = harness();
-        expect(await run(h, h.ticket({ person: { uuid: 'uuid-sara', name: 'Sara', matrixUserId: null } }))).toMatchObject({ state: 'failed' });
+        expect(await run(h, h.ticket({ person: { uuid: 'uuid-sara', name: 'Sara', matrixUserId: null } }))).toMatchObject({ state: 'failed', reason: 'no-brick' });
         expect(h.notes.spokenNote).not.toHaveBeenCalled();
     });
 
