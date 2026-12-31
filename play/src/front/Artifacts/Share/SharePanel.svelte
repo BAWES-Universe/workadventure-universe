@@ -160,7 +160,8 @@
         if (event.key !== "Escape" || page === "main") return;
         event.preventDefault();
         event.stopPropagation();
-        back();
+        // "Stop sharing" cannot be taken back once pressed, so nothing steps away as if it could
+        if (!stopping) back();
     }
 
     /** A choice that takes the link from someone is asked first, and only says what is true. */
@@ -672,8 +673,13 @@
                             class="spin"
                         />{/if}{words.stopSharing}</button
                 >
-                <button type="button" class="quiet" data-back data-testid="shareStopKeep" on:click={back}
-                    >{words.keepSharing}</button
+                <button
+                    type="button"
+                    class="quiet"
+                    data-back
+                    disabled={stopping}
+                    data-testid="shareStopKeep"
+                    on:click={back}>{words.keepSharing}</button
                 >
             </div>
         {:else if page === "discoverAdd"}

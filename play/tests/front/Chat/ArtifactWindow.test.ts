@@ -1703,6 +1703,28 @@ describe("the artifact window", () => {
             expect(byTestId("artifactReceiptLinkText")).toBeNull();
         });
 
+        it('offers no way back once "Stop sharing" is pressed, by button or by Escape, until Orbit answers', async () => {
+            let answer: (artifact: unknown) => void = () => undefined;
+            api.unpublishArtifact.mockReturnValue(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
+            api.shareArtifact.mockResolvedValue({ ...sharedAs("chat", 4).artifact });
+            await mountAs(sharedAs("link", 4, { version: 4 }));
+            await openShareMenu();
+            await stopSharing("artifactOpenChat");
+            const keep = byTestId("shareStopKeep") as HTMLButtonElement;
+            expect(keep.disabled).toBe(true);
+            keep.click();
+            byTestId("sharePanel")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            await tick();
+            expect(byTestId("shareStopList")).not.toBeNull();
+            answer({ ...sharedAs("chat", 4).artifact, published: null });
+            await vi.waitFor(() => expect(access()).toBe("chat"));
+            expect(byTestId("shareStopList")).toBeNull();
+        });
+
         it("takes the link back when who can open it is narrowed, also with nothing new to publish, and asks first", async () => {
             api.unpublishArtifact.mockResolvedValue({ ...sharedAs("link", 4).artifact, published: null });
             api.shareArtifact.mockResolvedValue({ ...sharedAs("chat", 4).artifact });
