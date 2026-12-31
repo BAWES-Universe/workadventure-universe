@@ -53,6 +53,8 @@ export interface BrickJob {
     /** The replies the job has used from the person's allowance, and whether its last try ran on their own AI key. */
     replies: number;
     ownKey: boolean;
+    /** Orbit says no try was ever let in, so nothing was done. False also when it does not say. */
+    neverStarted: boolean;
     /** For a job stopped for want of replies, while there is still no room: what is used up. */
     usedUp: BrickWorkUsedUp | undefined;
     createdAt: string;
@@ -72,7 +74,7 @@ export interface BrickWorkUsedUp {
 /** What the screens say about a job. */
 export type BrickWorkState = "working" | "needsYou" | "done" | "stopped" | "noAnswer" | "failed" | "notStarted";
 
-type Standing = Pick<BrickJob, "status" | "reason"> & Partial<Pick<BrickJob, "replies" | "appStep">>;
+type Standing = Pick<BrickJob, "status" | "reason"> & Partial<Pick<BrickJob, "neverStarted">>;
 
 export function brickWorkState(job: Standing): BrickWorkState {
     switch (job.status) {
@@ -87,8 +89,8 @@ export function brickWorkState(job: Standing): BrickWorkState {
             return "stopped";
         default:
             if (job.reason === "no_answer" || job.reason === "dead_run") return "noAnswer";
-            // Out of replies before the helper made its first: nothing was done at all
-            return job.reason === "usage" && !job.replies && !job.appStep ? "notStarted" : "failed";
+            // Out of replies before the helper was let in at all. No replies counted does not show that
+            return job.reason === "usage" && job.neverStarted ? "notStarted" : "failed";
     }
 }
 
@@ -182,6 +184,7 @@ export function parseBrickJob(value: unknown): BrickJob | undefined {
         appStep: appStepOf(o.effects),
         replies: typeof o.replies === "number" && o.replies > 0 ? Math.floor(o.replies) : 0,
         ownKey: o.ownKey === true,
+        neverStarted: o.started === false,
         usedUp: usedUpOf(o.usedUp),
         createdAt: typeof o.createdAt === "string" ? o.createdAt : "",
         endedAt: typeof o.endedAt === "string" ? o.endedAt : null,

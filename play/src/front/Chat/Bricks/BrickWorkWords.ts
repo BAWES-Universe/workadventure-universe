@@ -53,7 +53,7 @@ function reasonWord(reason: BrickWorkReason, words: TranslationFunctions): strin
 
 /** The line under the helper's name: what it is doing, or why it ended. */
 export function brickWorkLine(
-    job: Pick<BrickJob, "status" | "reason"> & Partial<Pick<BrickJob, "replies" | "appStep" | "ownKey">>,
+    job: Pick<BrickJob, "status" | "reason"> & Partial<Pick<BrickJob, "neverStarted" | "ownKey">>,
     words: TranslationFunctions
 ): string {
     const work = words.chat.brick.work;

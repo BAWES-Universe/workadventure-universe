@@ -5,7 +5,7 @@
     import { replyLimitTime } from "../Bots/BotReplyLimit";
     import BrickPicture from "./BrickPicture.svelte";
     import { brickWorkState, brickWorkTitle, isOpenBrickJob } from "./BrickWork";
-    import { askMoreForBrickJob, followBrickJob, stopBrickJob } from "./BrickWorkStore";
+    import { askMoreForBrickJob, followBrickJob, refreshBrickJob, stopBrickJob } from "./BrickWorkStore";
     import { brickWorkLine, brickWorkStateWord } from "./BrickWorkWords";
     import { myBricksStore } from "./MyBricksStore";
     import { openBrickMind } from "./Templates/OpenBrick";
@@ -29,15 +29,20 @@
     $: open = !!job && isOpenBrickJob(job);
     $: helper = job ? ($myBricksStore ?? []).find((brick) => brick.id === job?.toId) : undefined;
     $: name = job ? helper?.name ?? job.toName : "";
-    // A time that has passed says nothing any more: they are back. An ended job is not read again, so the card waits
-    // for that time itself
+    // A time that has passed says nothing any more: they are back. The card waits for that time itself, then reads the
+    // job again, in case they have run out once more
     let back = false;
     let backTimer: ReturnType<typeof setTimeout> | undefined;
     function waitUntilBack(resumesAt: string | null | undefined) {
         clearTimeout(backTimer);
         const left = resumesAt ? Date.parse(resumesAt) - Date.now() : undefined;
         back = left !== undefined && left <= 0;
-        if (left !== undefined && left > 0) backTimer = setTimeout(() => (back = true), left);
+        if (left !== undefined && left > 0) {
+            backTimer = setTimeout(() => {
+                back = true;
+                refreshBrickJob(workId);
+            }, left);
+        }
     }
     $: waitUntilBack(job?.usedUp?.resumesAt);
     onDestroy(() => clearTimeout(backTimer));

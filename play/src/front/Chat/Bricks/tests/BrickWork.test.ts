@@ -55,6 +55,7 @@ describe("a job as Orbit describes it", () => {
             appStep: undefined,
             replies: 0,
             ownKey: false,
+            neverStarted: false,
             usedUp: undefined,
             endedAt: null,
         });
@@ -82,10 +83,17 @@ describe("a job as Orbit describes it", () => {
         });
     });
 
-    it("says a job that ran out before its first reply did not start", () => {
-        expect(brickWorkState({ status: "ended", reason: "usage", replies: 0 })).toBe("notStarted");
-        expect(brickWorkState({ status: "ended", reason: "usage", replies: 2 })).toBe("failed");
-        expect(brickWorkState({ status: "ended", reason: "usage", replies: 0, appStep: "ran" })).toBe("failed");
+    it("says a job did not start only when Orbit says no try was let in", () => {
+        const ended = (more: Record<string, unknown>) => {
+            const read = parseBrickJob({ ...job, status: "ended", reason: "usage", ...more });
+            return read && brickWorkState(read);
+        };
+        expect(ended({ started: false, replies: 0 })).toBe("notStarted");
+        // Earlier work that counted no reply: on their own key, or a try that failed
+        expect(ended({ started: true, replies: 0 })).toBe("failed");
+        // An Orbit that says nothing of it, with or without a count
+        expect(ended({})).toBe("failed");
+        expect(ended({ replies: 0 })).toBe("failed");
     });
 
     it("is refused when it is not one the game understands", () => {
