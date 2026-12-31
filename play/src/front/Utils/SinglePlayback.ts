@@ -3,14 +3,12 @@
  * else was playing, so nobody has to pause one to hear another.
  *
  * Opt in with `use:singlePlayback` on an `<audio>` or `<video>`. Only opted-in elements are touched: the game's own
- * sound, calls and broadcasts are never paused by it. A silent look at a video under the pointer (`data-peek`) is not
- * playing: it pauses nothing and does not take the turn.
+ * sound, calls and broadcasts are never paused by it.
  */
 let playing: HTMLMediaElement | undefined;
 
 export function singlePlayback(element: HTMLMediaElement): { destroy: () => void } {
     const started = () => {
-        if (element.dataset.peek !== undefined) return;
         if (playing && playing !== element) playing.pause();
         playing = element;
     };

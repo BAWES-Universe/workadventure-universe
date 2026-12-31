@@ -76,8 +76,7 @@ export class MetaRecognition implements RecognitionConnector {
             finalTimeoutMs: options.finalTimeoutMs,
             connect: (_settings, base) => ({ url: `${base}?sessionId=stream-${randomUUID()}` }),
             start: (settings: RecognitionSettings) => {
-                const codes = settings.language ? [settings.language] : settings.languages ?? [];
-                const languageBias = codes.map(metaLanguage).filter((name) => name !== undefined);
+                const language = metaLanguage(settings.language);
                 return [
                     JSON.stringify({
                         authorization: { accessToken: `Bearer ${settings.key.reveal()}` },
@@ -86,7 +85,7 @@ export class MetaRecognition implements RecognitionConnector {
                         mode: 'ENDPOINTING',
                         partialMode: 'CUMULATIVE',
                         emitAudioProgress: false,
-                        ...(languageBias.length ? { languageBias } : {}),
+                        ...(language ? { languageBias: [language] } : {}),
                     }),
                 ];
             },

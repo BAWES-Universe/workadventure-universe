@@ -31,6 +31,8 @@
     import { formatPeopleNames } from "../TopRow/TopRowSummary";
     import { availabilityFromNote, botChatClosed, botHeaderState, botIdFromChatId } from "../../Bots/BotChatStatus";
     import { botCallAccessCache, botHearsCache, botStatusCache } from "../../Bots/BotStatusStore";
+    import AllowCalls from "../../Calls/AllowCalls.svelte";
+    import CallDoor from "../../Calls/CallDoor.svelte";
     import CallButton from "../../Bricks/Call/CallButton.svelte";
     import CallBarHost from "../../Bricks/Call/CallBarHost.svelte";
     import { botCallStore, callBarInChatStore } from "../../Bricks/Call/CallStore";
@@ -41,6 +43,7 @@
     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
+    import TeachingInbox from "../../Bricks/Teaching/TeachingInbox.svelte";
     import BotAskCard from "../Bots/BotAskCard.svelte";
     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
@@ -112,8 +115,11 @@
     import { signInInPopup } from "../../Bricks/Apps/Reconnect";
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
+    import { visitorInbox } from "../../Bricks/Teaching/visitor";
+    import VisitorThanks from "../../Bricks/Teaching/VisitorThanks.svelte";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
+    import BrickSkillOfferCard from "../../Bricks/Skills/BrickSkillOfferCard.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import PendingBrickTitle from "../../Bricks/PendingBrickTitle.svelte";
@@ -331,8 +337,8 @@
     }
     onDestroy(() => voiceWordsSubscription?.unsubscribe());
     onDestroy(() => callBarInChatStore.set(false));
-    function editVoiceDraft(turnId: string, botId: string) {
-        const words = proximityRoom?.editVoiceDraft(turnId, botId);
+    function editVoiceDraft(turnId: string) {
+        const words = proximityRoom?.editVoiceDraft(turnId);
         if (words !== undefined) messageInputBarRef?.putText(words);
     }
     $: matrixRoom = room instanceof MatrixChatRoom ? room : undefined;
@@ -555,6 +561,15 @@
     $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
     $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
+    $: callChatId =
+        matrixRoom &&
+        !partnerBotId &&
+        $directPartner &&
+        !$directPartner.isBot &&
+        !$directPartner.isBlocked &&
+        !$directPartner.isGameBlocked
+            ? $directPartner.chatId
+            : undefined;
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -722,6 +737,10 @@
         else if (shownHello?.key !== hello.key) shownHello = { key: hello.key, message: hello.make() };
     }
     const noneDeleted = readable(false);
+    $: thanksInbox = visitorInbox(
+        matrixRoom && !botClosed && !botLeft && !ownBrick && matrixRoom.stillJoined() ? partnerBotId : undefined,
+        $messages
+    );
     $: newestMessage = $messages.length > 0 ? $messages[$messages.length - 1] : undefined;
     // A deleted message drives no card: its ideas or suggestion went with it
     $: newestDeletedStore = newestMessage?.isDeleted ?? noneDeleted;
@@ -1647,6 +1666,9 @@
                         </svelte:element>
                     {/if}
                 </div>
+                {#if callChatId}
+                    <CallDoor target={callChatId} name={$roomName} />
+                {/if}
                 {#if partnerBotId !== undefined && $canCall && !$botCallStore}
                     <div class="flex h-12 w-12 shrink-0 items-center justify-center">
                         <CallButton onCall={() => void startCallWith(partnerBotId, $roomName)} />
@@ -1880,8 +1902,19 @@
                                     plain={entry.message.local === true}
                                 />
                             {/key}
+                            {@const receipt = $thanksInbox.get(entry.message.id)}
+                            {#if receipt}
+                                <VisitorThanks offer={receipt} language={$locale} deleted={entry.message.isDeleted} />
+                            {/if}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
+                            {/if}
+                            {#if entry.message.brickSkillOffer}
+                                <BrickSkillOfferCard
+                                    offer={entry.message.brickSkillOffer}
+                                    messageId={entry.message.id}
+                                    deleted={entry.message.isDeleted}
+                                />
                             {/if}
                             {#if entry.message.brickReports?.length || entry.message.brickReportUnconfirmed}
                                 <BrickReportLine
@@ -1922,6 +1955,16 @@
                         {/if}
                     </li>
                 {/each}
+                {#if matrixRoom && partnerBotId && ownBrick && !botClosed && !botLeft && matrixRoom.stillJoined()}
+                    {#key room.id + partnerBotId}
+                        <TeachingInbox
+                            botId={partnerBotId}
+                            name={ownBrick.name}
+                            language={$locale}
+                            refresh={newestMessage?.id}
+                        />
+                    {/key}
+                {/if}
                 {#if botLeftLine}
                     <li class="last:pb-3" data-testid="botLeftLine"><MessageSystem message={botLeftLine} /></li>
                 {/if}
@@ -2031,9 +2074,19 @@
                     <VoiceDraftCard
                         draft={voiceDraftCard}
                         onEdit={editVoiceDraft}
-                        onSend={(turnId, botId) => proximityRoom?.sendVoiceDraft(turnId, botId)}
-                        onDiscard={(turnId, botId) => proximityRoom?.discardVoiceDraft(turnId, botId)}
+                        onSend={(turnId) => proximityRoom?.sendVoiceDraft(turnId)}
+                        onDiscard={(turnId) => proximityRoom?.discardVoiceDraft(turnId)}
                     />
+                {/if}
+                {#if callChatId && matrixRoom}
+                    {#key roomInstance}
+                        <AllowCalls
+                            room={matrixRoom}
+                            chatId={callChatId}
+                            uuid={$directPartner?.uuid}
+                            name={$roomName}
+                        />
+                    {/key}
                 {/if}
                 {#key room.id}
                     <MessageInputBar

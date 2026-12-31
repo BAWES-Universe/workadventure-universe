@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 /**
  * Answers a direct message to a bot the same way the bot answers in a bubble on the map: same personality, memory,
  * emotions, tools (minus the map ones), knowledge of the room it lives in, and repetition checks. The bot does not need
@@ -9,8 +10,6 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
-import { friendTurnFor, offerFromOwner } from './FriendAskRunner';
-import type { FriendQuestion, Preview } from './FriendAskDraft';
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
@@ -19,6 +18,8 @@ import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
+import { DM_SPACE_NAME } from '../memory/Heard';
+import { heldUnasked, type HeldCall } from '../ai/BrickSkills';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
@@ -36,13 +37,13 @@ import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
-import type { AnswersOwed } from '../ai/AnswerTools';
+import type { AnswersNote } from '../ai/AnswerTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
-export const DM_SPACE_NAME = 'matrix-dm';
+export { DM_SPACE_NAME };
 const DEFAULT_INSTRUCTIONS = 'You are a helpful bot.';
 
 /** How a Brick talks until its owner writes its own instructions (#1995). */
@@ -140,8 +141,8 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
-    /** A change to how much it says: writes down the card it owes, from before the save is asked for. */
-    answersOwed?: AnswersOwed;
+    /** A change to how much it says was just saved: its card is written down as owed, and the id it is sent under is given back. */
+    answersSaved?: (note: AnswersNote) => Promise<string | undefined>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
     /** `fromReview` is true when the reply so far was made from a file review's notes (the person's own file material): the chat sends it only while the room is still theirs alone. */
     onInterimMessage?: (text: string, fromReview?: boolean) => Promise<void>;
@@ -150,6 +151,8 @@ export interface DmReplyHooks {
      * sends the line, later ones update that same message. `text` is the line for chat apps that can't draw it.
      */
     onSteps?: (field: StepsField, text: string, fromReview?: boolean) => Promise<void>;
+    /** Only the bridge can supply this single-event draft. Never written to memory. */
+    lesson?: import('./BrickTeachingRequest').LessonDraft;
     /** The Matrix room the message came in. Live artifacts made in this chat belong to it. */
     roomId?: string;
     /** The Matrix event of the message (its id): the key of a computer start made for it is made from it, so the same event delivered again makes no second job. */
@@ -190,6 +193,9 @@ export interface DmReply {
     keep?: (eventId?: string) => void;
     /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
     newJobDelivered?: () => void;
+    /** Whether the kept line asked for a yes to a held call (BrickSkills.ts), and the chat's own time of that line once it is known. */
+    askedYes?: () => boolean;
+    askedAt?: (at: number | undefined) => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -206,6 +212,8 @@ export interface DmReply {
     ideas?: boolean;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
     bricks?: BrickNote[];
+    /** A skill the Brick offers to keep, for its owner to save, change or turn down. */
+    skillOffer?: { botId: string; title: string; steps: string };
     /**
      * For a reply with notes to the Universe team: tells Orbit, once, that the message carrying their receipts (and Take it back) went out.
      * Call it only once Matrix took that message. A note never confirmed is withdrawn by Orbit after 15 minutes, so none stays that the
@@ -507,10 +515,8 @@ export class DmReplyService extends BaseBehavior {
     async getBotConfig(botId: string, fresh = false): Promise<BotConfiguration | null> {
         const live = this.botManager.getBot(botId)?.getFullConfig();
         if (live) {
-            if (!this.staleAnswers?.has(botId)) return live;
-            await this.rereadAnswers(botId);
-            // What it runs on now: it may have been started afresh while this read
-            return this.botManager.getBot(botId)?.getFullConfig() ?? live;
+            if (this.staleAnswers?.has(botId)) await this.rereadAnswers(botId);
+            return live;
         }
         if (!fresh) {
             const cached = this.configCache.get(botId);
@@ -650,25 +656,11 @@ export class DmReplyService extends BaseBehavior {
         this.loadedBots.add(botId);
     }
 
-    /** The draft for a friend's question, on the Brick's own settings. No draft when the Brick is gone or off. */
-    async friendDraft(botId: string, question: FriendQuestion): Promise<Preview> {
-        const config = await this.getBotConfig(botId);
-        if (!config?.aiProviderRef || !this.aiService || config.enabled === false || !config.brick?.ownerUuid || config.brick.deleted)
-            return { topic: 'general', words: null };
-        this.aiService.noteBrick?.(botId, config.brick, config.name);
-        return this.aiService.draftForFriend(botId, config.aiProviderRef, config.brick.ownerUuid, question);
-    }
-
     private async replyNow(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null> {
         const config = await this.getBotConfig(botId);
         if (!config?.aiProviderRef || !this.aiService || !this.conversationMemory) return null;
         // A Brick its owner deleted answers nobody while it waits for Undo (#1996)
         if (config.brick?.deleted) return null;
-        // Whether this message may offer to ask a friend's Brick: its owner's own words, reread from the homeserver
-        const friendAsk =
-            config.brick?.ownerUuid && config.brick.ownerUuid === person.uuid && config.enabled !== false && !person.isGuest && hooks.eventId
-                ? await friendTurnFor({ botId, ownerUuid: config.brick.ownerUuid, person, text, attachments, hooks })
-                : undefined;
         // A person's own first Brick can make Bricks and suggest one (#1996)
         this.aiService.noteBrick?.(botId, config.brick, config.name);
         this.aiService.noteAnswerLength?.(botId, config.behaviorConfig);
@@ -809,16 +801,19 @@ export class DmReplyService extends BaseBehavior {
 
         // Artifacts made this turn go back as cards in this room; cards left from a turn that failed are dropped
         const turnMemory = memory.getMemory(botId, playerId);
+        // This reply's own name, for what it may hold for their yes (BrickSkills.ts)
+        const askId = hooks.eventId ?? randomUUID();
         if (turnMemory) {
+            turnMemory.dmAsk = askId;
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
-            turnMemory.friendAsk = friendAsk;
             // Only this turn's reply: a card pointed at earlier is not pointed at again by the next message
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
-            turnMemory.answersOwed = hooks.answersOwed;
+            delete turnMemory.pendingSkillOffer;
+            turnMemory.answersSaved = hooks.answersSaved;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
             // Cards of a turn that failed are never sent with a later reply
@@ -870,6 +865,11 @@ export class DmReplyService extends BaseBehavior {
             await showStepsNow();
         };
 
+        // Do not let a joined batch, synthetic note, file or reviewed text borrow a live message's draft.
+        const lessonArgs: [boolean?, boolean?, boolean?, DmReplyHooks['lesson']?] =
+            hooks.lesson && !hooks.note && !usedReviewNotes && !attachments.length && !hooks.pointedArtifactIds?.length && hooks.lesson.words === augmented
+                ? [false, false, false, hooks.lesson]
+                : [];
         try {
             for await (const chunk of this.aiService.generateBotResponseStream(
                 botId,
@@ -887,7 +887,8 @@ export class DmReplyService extends BaseBehavior {
                 'dm',
                 config.toolTimeoutSeconds,
                 config.roomUrl,
-                peopleInRoom
+                peopleInRoom,
+                ...lessonArgs
             )) {
                 if (chunk.reset || chunk.toolSteps?.length) {
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
@@ -951,19 +952,6 @@ export class DmReplyService extends BaseBehavior {
             await stopSteps();
             toolSignInDelivery?.(false);
             return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
-        }
-
-        // The Brick asked to ask a friend: the card, or why there is none, is the whole reply
-        if (friendAsk?.asked) {
-            await stopSteps();
-            toolSignInDelivery?.(false);
-            const offered = await offerFromOwner(friendAsk, text);
-            if (offered) {
-                // What the history keeps, so the next message isn't read as if this one went unanswered
-                const kept = offered.text || 'I put your question for a friend on a card. Nothing is sent until you tap Ask.';
-                memory.addMessage(botId, playerId, kept, 'bot', DM_SPACE_NAME);
-                return offered;
-            }
         }
 
         let replyText = '';
@@ -1071,18 +1059,25 @@ export class DmReplyService extends BaseBehavior {
         // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
         // failed or was not sent never calls it, and a newer message drops them
         const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
+        // What this reply asks their yes for: its line is the question, and the chat's own time of that line is when it reached them
+        let askedCalls: HeldCall[] = [];
         const keep = (eventId?: string) => {
             // Only the event Matrix accepted (its id) confirms the jobs whose lines it carries: a send that was suppressed, or that gave no id, confirmed nothing
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+            // A line with no event id reached nobody: what it held stays unasked
+            if (eventId) askedCalls = turnMemory?.skillHeld?.filter((one) => one.asking === askId) ?? [];
+            else heldUnasked(turnMemory?.skillHeld, askId);
+            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes, { ask: askId, room: hooks.roomId });
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
         const keepWarning = (words: string, eventId?: string) => {
             if (!eventId || kept) return;
             kept = true;
+            // The question was held back with the words: the line that went instead asks nothing
+            heldUnasked(turnMemory?.skillHeld, askId);
             memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
         };
 
@@ -1099,6 +1094,8 @@ export class DmReplyService extends BaseBehavior {
         // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
+        const offered = playerMemory?.pendingSkillOffer;
+        if (playerMemory) delete playerMemory.pendingSkillOffer;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
@@ -1161,6 +1158,16 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             media,
+            askedYes: () => askedCalls.length > 0,
+            askedAt: (at: number | undefined) => {
+                for (const one of askedCalls) {
+                    // Asked again since, or never asked (a later line got there first): this time is not its question's
+                    if (one.askedBy !== askId || one.asking !== undefined) continue;
+                    // Without the chat's own time for the question, no yes can be told to have come after it
+                    if (at === undefined) one.closed = true;
+                    else one.askedAt = at;
+                }
+            },
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
             },
@@ -1182,6 +1189,7 @@ export class DmReplyService extends BaseBehavior {
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
+            ...(offered && replyText.trim() ? { skillOffer: { botId: config.botId, ...offered } } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),
@@ -1205,24 +1213,19 @@ export class DmReplyService extends BaseBehavior {
      * second time if the first try is lost. Without it Orbit withdraws them after 15 minutes; the chat reading a note proves it as well.
      */
     /**
-     * A reply that failed after something happened that the person must hear of. How much it says was already saved: they are
-     * told so and get the card with Undo, never "couldn't answer" over a change they cannot see. A note to the team that nobody
-     * could confirm: its warning still reaches them. Nothing when neither.
+     * A reply that failed after how much it says was already saved: the person is told it was saved, and gets the card with
+     * Undo, never "couldn't answer" over a change they cannot see. Nothing when no change was made.
      */
     private savedAnyway(memory: NonNullable<DmReplyService['conversationMemory']>, botId: string, playerId: number): DmReply | undefined {
         const held = memory.getMemory(botId, playerId);
-        const goes = (note: BrickNote) => note.kind === 'answers' || note.kind === 'report_unconfirmed';
-        const told = held?.pendingBricks?.filter(goes) ?? [];
-        if (!held || told.length === 0) return undefined;
+        const bricks = held?.pendingBricks?.filter((note) => note.kind === 'answers') ?? [];
+        if (!held || bricks.length === 0) return undefined;
         // Only these go with this reply: a report note or a receipt is left as it was
-        held.pendingBricks = held.pendingBricks?.filter((note) => !goes(note));
-        const saved = told.some((note) => note.kind === 'answers');
-        const text = saved ? ANSWERS_SAVED_UNFINISHED_TEXT : REPORT_UNCONFIRMED_TEXT;
+        held.pendingBricks = held.pendingBricks?.filter((note) => note.kind !== 'answers');
         const keep = (eventId?: string) => {
-            if (eventId) memory.addMessage(botId, playerId, text, 'bot', DM_SPACE_NAME);
+            if (eventId) memory.addMessage(botId, playerId, ANSWERS_SAVED_UNFINISHED_TEXT, 'bot', DM_SPACE_NAME);
         };
-        // With no card to carry it, the warning is the words, so it is not shown twice under them
-        return { text, media: [], bricks: saved ? told : [], keep };
+        return { text: ANSWERS_SAVED_UNFINISHED_TEXT, media: [], bricks, keep };
     }
 
     private reportReceipts(bricks: BrickNote[], botId: string): (() => Promise<void>) | undefined {

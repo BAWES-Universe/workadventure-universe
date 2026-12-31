@@ -10,7 +10,6 @@ export type FileViewerKind =
     | "code"
     | "csv"
     | "word"
-    | "slides"
     | "oldword"
     | "excel"
     | "audio";
@@ -22,7 +21,6 @@ const KIND_BY_EXTENSION: Record<string, FileViewerKind> = {
     json: "json",
     csv: "csv",
     docx: "word",
-    pptx: "slides",
     // Word 97 to 2003: the viewer opens to say it cannot show these, and offers the download.
     doc: "oldword",
     xlsx: "excel",
@@ -61,7 +59,7 @@ const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
 
 /**
  * The kinds a chat file card opens in the viewer. Pictures in chat keep the picture viewer, and videos and audio keep
- * playing in the chat, so they are not listed. Zip and PowerPoint 97–2003 (.ppt) files stay downloads.
+ * playing in the chat, so they are not listed. Zip and PowerPoint files stay downloads.
  */
 export const CHAT_VIEWER_KINDS: ReadonlySet<FileViewerKind> = new Set<FileViewerKind>([
     "pdf",
@@ -71,7 +69,6 @@ export const CHAT_VIEWER_KINDS: ReadonlySet<FileViewerKind> = new Set<FileViewer
     "code",
     "csv",
     "word",
-    "slides",
     "oldword",
     "excel",
 ]);
@@ -92,7 +89,6 @@ export const TEXT_KINDS: ReadonlySet<FileViewerKind> = new Set<FileViewerKind>([
 export const NO_BROWSER_VIEWER_KINDS: ReadonlySet<FileViewerKind> = new Set<FileViewerKind>([
     ...TEXT_KINDS,
     "word",
-    "slides",
     "oldword",
     "excel",
 ]);
@@ -157,7 +153,6 @@ const BADGE_BY_KIND: Record<FileViewerKind, FileBadge> = {
     json: { label: "JSON", color: "#5b6b82", kindName: "JSON" },
     code: { label: "CODE", color: "#5b6b82", kindName: "Code" },
     csv: { label: "CSV", color: "#1e7145", kindName: "CSV" },
-    slides: { label: "PPTX", color: "#BF400C", kindName: "PowerPoint" },
     word: { label: "DOCX", color: "#2b579a", kindName: "Word" },
     oldword: { label: "DOC", color: "#2b579a", kindName: "Word" },
     excel: { label: "XLSX", color: "#1e7145", kindName: "Excel" },
@@ -214,8 +209,8 @@ export function bytesMatchKind(kind: FileViewerKind, name: string, bytes: Uint8A
         return head.includes("%PDF-");
     }
     if (TEXT_KINDS.has(kind)) return looksLikeText(bytes);
-    // A Word or PowerPoint file is a zip with a local file header.
-    if (kind === "word" || kind === "slides") return startsWith(bytes, [0x50, 0x4b, 0x03, 0x04]);
+    // A Word file is a zip: "PK" and a record number.
+    if (kind === "word") return startsWith(bytes, [0x50, 0x4b, 0x03, 0x04]);
     if (kind === "oldword") return false;
     if (kind === "excel") {
         // .xlsx and .ods are zip files ("PK"). .xls is an old Office file; a password-locked .xlsx is one too.

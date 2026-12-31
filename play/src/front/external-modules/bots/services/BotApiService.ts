@@ -575,7 +575,7 @@ export class BotApiService {
 
         // Build headers
         const headers: Record<string, string> = {
-            ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+            "Content-Type": "application/json",
             ...(options.headers as Record<string, string>),
         };
         if (sessionToken) {
@@ -1590,10 +1590,52 @@ export class BotApiService {
         }
     }
 
+    /** Receipts and taps come from the signed-in visitor, never from a message body. */
+    async visitorThanks(botId: string, change?: Record<string, unknown>): Promise<unknown> {
+        return change
+            ? this.brickWrite("/api/brick-thanks", { method: "POST", body: JSON.stringify(change) })
+            : this.brickWrite(`/api/brick-thanks?botId=${encodeURIComponent(botId)}`, { cache: "no-store" });
+    }
+
     /** The signed-in person's Bricks, for their Bricks page: the one everyone gets first, then the ones they made. */
     async listMyBricks(): Promise<unknown> {
         const response = await this.fetch("/api/bricks");
         return response.json();
+    }
+
+    /** The skills of one of the person's own Bricks, and what comes ready from Universe (Orbit answers only its owner). */
+    async brickSkills(brickId: string): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/skills`, { method: "GET" });
+    }
+
+    /** One skill, or one being checked, with every file. */
+    async brickSkill(brickId: string, skillId: string): Promise<unknown> {
+        return await this.brickWrite(
+            `/api/bricks/${encodeURIComponent(brickId)}/skills?skill=${encodeURIComponent(skillId)}`,
+            { method: "GET" }
+        );
+    }
+
+    async teachingInbox(botId: string, change: Record<string, unknown>): Promise<unknown> {
+        return this.brickWrite(`/api/bricks/${encodeURIComponent(botId)}/teaching`, {
+            method: "POST",
+            body: JSON.stringify(change),
+        });
+    }
+
+    async lessonThanks(id: string, action: "thank" | "undo"): Promise<unknown> {
+        return this.brickWrite("/api/brick-thanks", { method: "POST", body: JSON.stringify({ id, action }) });
+    }
+
+    /**
+     * Looks at a link or a file, or adds, switches, removes or saves a skill. A look answers `{ id }`; the rest answer with the
+     * skills as they are now. Throws with Orbit's word for why as `code`.
+     */
+    async changeBrickSkills(brickId: string, change: Record<string, string | boolean>): Promise<unknown> {
+        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/skills`, {
+            method: "POST",
+            body: JSON.stringify(change),
+        });
     }
 
     /** Turns one of the person's own Bricks on or off. Answers with the Brick as it is now. */
@@ -2313,11 +2355,6 @@ export class BotApiService {
         return await this.brickWrite(`/api/bricks/drive${query}`, {});
     }
 
-    /** A first page, when this Orbit has a converter. Full files from chat readers never take this route. */
-    async filePreview(body: FormData, signal: AbortSignal): Promise<Response> {
-        return this.fetch("/api/bricks/drive/preview", { method: "POST", body, signal, redirect: "error" });
-    }
-
     /** What "Free up space" can clear. */
     async getDriveClearable(): Promise<unknown> {
         return await this.brickWrite("/api/bricks/drive/clear", {});
@@ -2357,10 +2394,9 @@ export class BotApiService {
      * One file a Brick's computer made for its owner, as bytes. Opened with the owner's own sign-in (the file is theirs alone), so it is read here and
      * saved from the page rather than followed as a link. Throws when Orbit refuses or has no such file.
      */
-    async getBrickResult(brickId: string, fileId: string, signal?: AbortSignal): Promise<Blob> {
+    async getBrickResult(brickId: string, fileId: string): Promise<Blob> {
         const response = await this.fetch(
-            `/api/bricks/${encodeURIComponent(brickId)}/files/results/${encodeURIComponent(fileId)}`,
-            { signal }
+            `/api/bricks/${encodeURIComponent(brickId)}/files/results/${encodeURIComponent(fileId)}`
         );
         return await response.blob();
     }

@@ -1520,13 +1520,13 @@ export class PersistentMemory extends ConversationMemory {
         arrived?: { heard: Heard | undefined },
         /** The line was made from a file review's notes: kept marked, so a later reply that reads it from the history is held to the same check. */
         fromReview = false,
-        spoken = false
+        asks?: { ask: string; room?: string }
     ): void {
         // The number has been let go since this turn began: nothing is written under it. The person's own words stay
         // theirs; the rest of an unfinished answer is not kept
         const past = this.pastTurn(`${botId}_${playerId}`);
         if (past) {
-            super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview, spoken);
+            super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview);
             const line = past.held?.conversationHistory.at(-1);
             // A Forget since the turn began takes this line too: it was said before it
             const { held } = past;
@@ -1555,7 +1555,7 @@ export class PersistentMemory extends ConversationMemory {
         const oldImportantEventsCount = memory.relationship.importantEvents.length;
 
         // Call parent implementation (updates emotions, extracts personal info)
-        super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview, spoken);
+        super.addMessage(botId, playerId, message, sender, spaceName, learn, arrived, fromReview, asks);
 
         // Get updated state
         const updatedMemory = this.getOrCreateMemory(botId, playerId);
@@ -2625,10 +2625,12 @@ export class PersistentMemory extends ConversationMemory {
                 importantEvents: memory.relationship.importantEvents.map(e => ({ ...e })),
             },
             pendingMedia: memory.pendingMedia ? memory.pendingMedia.map(item => ({ ...item })) : [],
+            ...(memory.skillHeld ? { skillHeld: memory.skillHeld.map(one => ({ ...one })) } : {}),
             // The turn being answered belongs to the chat it is in, never to a copy in another one
             pendingArtifacts: undefined,
             pendingBricks: undefined,
-            answersOwed: undefined,
+            pendingSkillOffer: undefined,
+            answersSaved: undefined,
             pendingNewJob: undefined,
             pendingCards: undefined,
             linksSeen: undefined,
@@ -2637,6 +2639,9 @@ export class PersistentMemory extends ConversationMemory {
             dmRoomId: undefined,
             dmEventId: undefined,
             dmEventTs: undefined,
+            dmAsk: undefined,
+            worldAsk: undefined,
+            worldReplyAsk: undefined,
             pointedArtifacts: undefined,
             artifactCalls: undefined,
             instantCalls: undefined,

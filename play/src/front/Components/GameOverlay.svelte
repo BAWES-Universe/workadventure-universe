@@ -15,6 +15,7 @@
     import { isActivatedStore as calendarIsActivatedStore, isCalendarVisibleStore } from "../Stores/CalendarStore";
     import { isActivatedStore as todoListIsActivatedStore, isTodoListVisibleStore } from "../Stores/TodoListStore";
     import { draggingFile } from "../Stores/FileUploadStore";
+    import PrivateCallOverlay from "../Chat/Calls/PrivateCallOverlay.svelte";
     import ChatSidebar from "../Chat/ChatSidebar.svelte";
     import { isBanScreen } from "../Connection/BanApi";
     import { softReconnect, softReconnectGeneration } from "../Connection/SoftReconnect";
@@ -91,6 +92,7 @@
 {:else if ($gameSceneIsLoadedStore || keepingRoom) && !$loaderVisibleStore}
     <!-- While the room is kept on screen, the chat stays open and usable, over a still picture of the room and the bar. -->
     <ReconnectRoomPicture />
+    <PrivateCallOverlay />
     {#key $softReconnectGeneration}
         {#if $refreshPromptStore && $gameSceneIsLoadedStore}
             <RefreshPrompt />

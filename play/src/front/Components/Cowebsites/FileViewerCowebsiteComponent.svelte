@@ -1,7 +1,7 @@
 <script lang="ts">
     import { afterUpdate, onDestroy, onMount } from "svelte";
     import { readable } from "svelte/store";
-    import LL, { locale } from "../../../i18n/i18n-svelte";
+    import LL from "../../../i18n/i18n-svelte";
     import type { FileViewerCoWebsite } from "../../WebRtc/CoWebsite/FileViewerCoWebsite";
     import { inputFormFocusStore } from "../../Stores/UserInputStore";
     import {
@@ -19,25 +19,13 @@
     import { fileBadgeFor } from "../EmbedScreens/describeCoWebsite";
     import { audioFileTitle } from "../../Chat/Components/Room/Message/audioFileTitle";
     import { formatDuration } from "../Broadcast/voiceRecorder";
-    import { protectedSlides, type SlideFailure } from "../../FileViewer/slides";
-    import { slideLabels } from "../../FileViewer/slidesStrings";
     import FileViewerExcel from "./FileViewer/FileViewerExcel.svelte";
     import FileViewerPdf from "./FileViewer/FileViewerPdf.svelte";
     import FileViewerImage from "./FileViewer/FileViewerImage.svelte";
     import FileViewerText from "./FileViewer/FileViewerText.svelte";
-    import FileViewerSlides from "./FileViewer/FileViewerSlides.svelte";
     import FileViewerWord from "./FileViewer/FileViewerWord.svelte";
     import FileViewerAudio from "./FileViewer/FileViewerAudio.svelte";
-    import {
-        IconDots,
-        IconDownload,
-        IconLayoutSidebar,
-        IconMinus,
-        IconPlus,
-        IconSearch,
-        IconSend,
-        IconScreenShareOff,
-    } from "@wa-icons";
+    import { IconDots, IconDownload, IconLayoutSidebar, IconMinus, IconPlus, IconSearch, IconSend } from "@wa-icons";
 
     export let actualCowebsite: FileViewerCoWebsite;
     export let visible: boolean;
@@ -55,7 +43,7 @@
     const ZOOM_MIN_WIDTH = 600;
 
     /** The heavy readers: their pages, frames and rows are let go while the item is put away. */
-    const PARKABLE_KINDS = new Set<FileViewerKind>(["pdf", "word", "excel", "slides"]);
+    const PARKABLE_KINDS = new Set<FileViewerKind>(["pdf", "word", "excel"]);
 
     const source = actualCowebsite.source;
 
@@ -112,10 +100,6 @@
     const isOldWord = fileKindOf(source.name) === "oldword";
     // A song plays from the link chat already holds: nothing is read first. Its name is the chat player's title.
     const audio = source.audio;
-    const isDeck = fileKindOf(source.name) === "slides";
-    let slideFailure: SlideFailure = "invalid";
-    $: slideText = slideLabels($locale);
-    $: listLabel = isDeck ? slideText.list : $LL.chat.fileViewer.pageList();
     const shownName = audio ? audioFileTitle(source.name) ?? $LL.chat.audioFile.untitled() : source.name;
     let audioDuration: number | undefined;
     $: sender = source.sentByMe
@@ -125,9 +109,7 @@
         : "";
     $: pagesLabel =
         pageCount > 0
-            ? isDeck
-                ? slideText.count(pageCount)
-                : $LL.chat.fileViewer.pages({ count: pageCount })
+            ? $LL.chat.fileViewer.pages({ count: pageCount })
             : sheetCount > 0
             ? $LL.chat.fileViewer.sheets({ count: sheetCount })
             : rowCount !== undefined
@@ -154,15 +136,6 @@
             if (abort.signal.aborted) return;
             bytes = loaded;
             const fileKind = fileKindOf(source.name);
-            if (
-                fileKind === "slides" &&
-                (loaded.byteLength > MAX_WORD_BYTES || !bytesMatchKind(fileKind, source.name, new Uint8Array(loaded)))
-            ) {
-                slideFailure =
-                    loaded.byteLength > MAX_WORD_BYTES ? "size" : protectedSlides(loaded) ? "password" : "invalid";
-                phase = "failed";
-                return;
-            }
             if (
                 !fileKind ||
                 loaded.byteLength > MAX_VIEWER_BYTES ||
@@ -310,7 +283,6 @@
     bind:clientWidth={panelWidth}
     class="viewer"
     class:compact
-    class:deck={isDeck}
     class:hidden={!visible}
     role="dialog"
     aria-label={source.name}
@@ -327,13 +299,13 @@
             <OpenHereItemIcon {badge} />
         </svelte:fragment>
 
-        {#if !compact && (kind === "pdf" || (kind === "slides" && phase === "ready") || phase === "opening")}
+        {#if !compact && (kind === "pdf" || phase === "opening")}
             <button
                 type="button"
                 class="open-here-action"
                 class:picked={$pageListShown}
-                title={listLabel}
-                aria-label={listLabel}
+                title={$LL.chat.fileViewer.pageList()}
+                aria-label={$LL.chat.fileViewer.pageList()}
                 aria-pressed={$pageListShown}
                 disabled={controller?.pageList === undefined}
                 on:click={() => controller?.pageList?.toggle()}
@@ -499,14 +471,8 @@
     {:else if phase === "failed"}
         <div class="state" data-testid="fileViewerFailed">
             <div class="box">
-                {#if isDeck}
-                    <span class="slide-icon" aria-hidden="true"><IconScreenShareOff font-size="28" /></span>
-                    <b>{slideText.failed}</b>
-                    <p>{slideText[slideFailure]}</p>
-                {:else}
-                    <b>{$LL.chat.fileViewer.cantPreview()}</b>
-                    <p>{isOldWord ? $LL.chat.fileViewer.oldWord() : $LL.chat.fileViewer.cantPreviewHelp()}</p>
-                {/if}
+                <b>{$LL.chat.fileViewer.cantPreview()}</b>
+                <p>{isOldWord ? $LL.chat.fileViewer.oldWord() : $LL.chat.fileViewer.cantPreviewHelp()}</p>
                 {#if canDownload}
                     <button type="button" class="bigbtn" on:click={download}>
                         <IconDownload font-size="18" />
@@ -542,20 +508,6 @@
             bind:controller
             on:loaded={(event) => (pageCount = event.detail.pageCount)}
             on:failed={onReaderFailed}
-        />
-    {:else if bytes && kind === "slides"}
-        <FileViewerSlides
-            bind:this={reader}
-            {view}
-            {bytes}
-            {compact}
-            name={source.name}
-            bind:controller
-            on:loaded={(event) => (pageCount = event.detail.pageCount)}
-            on:failed={(event) => {
-                slideFailure = event.detail;
-                onReaderFailed();
-            }}
         />
     {:else if bytes && kind === "word"}
         <FileViewerWord
@@ -626,31 +578,6 @@
 
     .zoom .open-here-action {
         width: 40px;
-    }
-
-    .deck .zoom .open-here-action,
-    .deck .find-input {
-        min-height: 44px;
-        min-width: 44px;
-    }
-    .deck .state .box {
-        background: transparent;
-        max-width: 340px;
-        gap: 16px;
-    }
-    .deck .state .box b {
-        font-size: 18px;
-    }
-    .deck .state .bigbtn {
-        border-radius: 22px;
-    }
-    .slide-icon {
-        display: grid;
-        place-items: center;
-        border-radius: 50%;
-        background: rgba(255, 255, 255, 0.08);
-        width: 64px;
-        height: 64px;
     }
 
     .zoom span {

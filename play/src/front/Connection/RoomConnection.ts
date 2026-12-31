@@ -39,6 +39,7 @@ import type {
     FriendSearchResult,
     FriendSettings,
     FriendSettingsUpdate,
+    PrivateCallQuery,
     RingAnswer,
     RingReplyAnswer,
     FriendsUpdateMessage,
@@ -1769,6 +1770,12 @@ export class RoomConnection implements RoomConnection {
             throw new Error("Unexpected answer");
         }
         return answer.friendSettingsAnswer.settings;
+    }
+
+    public async queryPrivateCall(privateCallQuery: PrivateCallQuery) {
+        const answer = await this.query({ $case: "privateCallQuery", privateCallQuery });
+        if (answer.$case !== "privateCallAnswer") throw new Error("Unexpected call answer");
+        return answer.privateCallAnswer;
     }
 
     public async queryRing(targetUuid: string): Promise<RingAnswer> {

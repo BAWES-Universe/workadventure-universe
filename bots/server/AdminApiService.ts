@@ -4,7 +4,6 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
-import { addressDecision, type AddressDecision, type AddressInput } from '../voice/AddressedSpeech';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
 import { reasonOf } from './redactAxiosErrors';
@@ -20,6 +19,7 @@ import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
+import type { BrickSkillText } from '../ai/BrickSkills';
 import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
 import { SAVED_IDS_HEADERS } from '../utils/playerId';
 
@@ -381,7 +381,8 @@ export interface BotConfiguration {
     // `deleted` (#1996): its owner deleted it and Undo can still give it back. It answers nobody and keeps its chat.
     // `visiting` (#2005): it walks beside this person (their game uuid) in the room `roomUrl`, and goes when they do.
     // `home` (#2005): it lives in the room `roomUrl`, put there by this person (their game uuid), and stays at its spot.
-    brick?: { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany };
+    // `skills`: the skills turned on for it, by name and what each is for; words it is told, never a permission.
+    brick?: { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany; skills?: BrickSkillText[] };
     userId?: string; // User who created the bot
     behaviorType: 'idle' | 'patrol' | 'social';
     behaviorConfig: Record<string, any>;
@@ -435,14 +436,23 @@ function companyOf(value: unknown): BrickCompany | undefined {
 }
 
 /** Whose Brick a configuration from Orbit is (#1995), or null for a room bot and for anything that isn't shaped like one. */
-function brickOf(data: unknown): { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany } | null {
+/** The skills of a configuration, each only when it is whole. */
+function skillsIn(value: unknown): BrickSkillText[] {
+    return (Array.isArray(value) ? value : []).filter((one): one is BrickSkillText => {
+        const skill = one as Partial<BrickSkillText> | null;
+        return !!skill && typeof skill.name === 'string' && typeof skill.title === 'string' && typeof skill.description === 'string';
+    });
+}
+
+function brickOf(data: unknown): { ownerId: string; ownerUuid?: string; isDefault: boolean; deleted?: boolean; visiting?: BrickCompany; home?: BrickCompany; skills?: BrickSkillText[] } | null {
     const brick = (data as { brick?: unknown } | null)?.brick;
     if (!brick || typeof brick !== 'object') return null;
-    const { ownerId, ownerUuid, isDefault, deleted, visiting, home } = brick as { ownerId?: unknown; ownerUuid?: unknown; isDefault?: unknown; deleted?: unknown; visiting?: unknown; home?: unknown };
+    const { ownerId, ownerUuid, isDefault, deleted, visiting, home, skills } = brick as { ownerId?: unknown; ownerUuid?: unknown; isDefault?: unknown; deleted?: unknown; visiting?: unknown; home?: unknown; skills?: unknown };
+    const has = skillsIn(skills);
     if (typeof ownerId !== 'string' || !ownerId) return null;
     const company = companyOf(visiting);
     const lives = companyOf(home);
-    return { ownerId, ...(typeof ownerUuid === 'string' && ownerUuid ? { ownerUuid } : {}), isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}) };
+    return { ownerId, ...(typeof ownerUuid === 'string' && ownerUuid ? { ownerUuid } : {}), isDefault: isDefault === true, ...(deleted === true ? { deleted: true } : {}), ...(company ? { visiting: company } : {}), ...(lives ? { home: lives } : {}), ...(has.length ? { skills: has } : {}) };
 }
 
 /** One Instant App tool as Orbit offers it to a Brick right now (Orbit `GET /api/instant/tools`). The schema goes to the model as it is. */
@@ -1556,6 +1566,10 @@ export class AdminApiService {
         };
     }
 
+    async recordVisitorHelp(help: import('./BrickTeachingVisitor').DeliveredHelp): Promise<void> {
+        await this.brickCall('post', 'api/brick-thanks/visitor', help);
+    }
+
     private async brickCall<T>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>, timeoutMs: number = BRICK_CALL_TIMEOUT_MS, extraHeaders?: Record<string, string>): Promise<AxiosResponse<T>> {
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!this.isConfigured() || !botServiceToken) throw new Error('Orbit is not set up for Bricks');
@@ -1584,32 +1598,27 @@ export class AdminApiService {
         return { made: response.data?.made === true, brick };
     }
 
+    async offerLesson(request: import('./BrickTeachingRequest').LessonRequest): Promise<void> {
+        await this.brickCall('post', 'api/bricks/teaching/offer', request);
+    }
+
+    /** Skills: the one to check next, what the check found, and a skill's files for the Brick to read (Orbit `POST /api/bricks/skills`). */
+    async skillCall<T>(body: Record<string, unknown>): Promise<T> {
+        return (await this.brickCall<T>('post', 'api/bricks/skills', body)).data;
+    }
+
     /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */
     onBrickSaved?: (botId: string) => void | Promise<void>;
 
     /** The owner told their Brick how much to say, in its chat: saved, answered with the setting as it was and as it is (POST /api/bots/:id/answer-length). */
-    async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }, ref?: string): Promise<{ before: AnswerSetting; after: AnswerSetting; change?: string }> {
-        const response = await this.brickCall<{ before?: unknown; after?: unknown; change?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, set, ...(ref ? { ref } : {}) });
+    async changeAnswerLength(botId: string, userId: string, set: { length: AnswerLength; topic?: string }): Promise<{ before: AnswerSetting; after: AnswerSetting; change?: string }> {
+        const response = await this.brickCall<{ before?: unknown; after?: unknown; change?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, set });
         const before = parseAnswerSetting(response.data?.before);
         const after = parseAnswerSetting(response.data?.after);
         if (!before || !after) throw new Error('Orbit answered without the setting');
         await this.onBrickSaved?.(botId);
         const change = response.data?.change;
         return { before, after, ...(typeof change === 'string' && change ? { change } : {}) };
-    }
-
-    /** What the save named `ref` did, when its answer never came: null when it saved nothing. Throws when Orbit cannot say. */
-    async answerLengthReceipt(botId: string, userId: string, ref: string): Promise<{ length: AnswerLength; topic?: string; before: AnswerSetting; after: AnswerSetting; change?: string } | null> {
-        const response = await this.brickCall<{ receipt?: { length?: unknown; topic?: unknown; before?: unknown; after?: unknown; change?: unknown } | null }>('post', `api/bots/${encodeURIComponent(botId)}/answer-length`, { userId, receiptOf: ref });
-        const receipt = response.data?.receipt;
-        if (receipt === null) return null;
-        const before = parseAnswerSetting(receipt?.before);
-        const after = parseAnswerSetting(receipt?.after);
-        const length = receipt?.length;
-        if (!before || !after || (length !== 'match' && length !== 'short' && length !== 'full')) throw new Error('Orbit answered without a receipt');
-        await this.onBrickSaved?.(botId);
-        const { topic, change } = receipt!;
-        return { length, ...(typeof topic === 'string' && topic ? { topic } : {}), before, after, ...(typeof change === 'string' && change ? { change } : {}) };
     }
 
     /** "Undo" on that change's card: `changed` when it was changed again since, and then left as it is. */
@@ -2870,28 +2879,12 @@ export class AdminApiService {
         return { Authorization: `Bearer ${botServiceToken}` };
     }
 
-    /** Orbit owns the measured decision deadline. The existing voice transport ceiling only bounds a hung request. */
-    async checkAddressed({ line, brickName, people, askedQuestion, secondsSinceReply }: AddressInput, signal: AbortSignal, timeoutMs: number): Promise<AddressDecision> {
-        try {
-            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/voice/addressed'),
-                { line, brickName, people, askedQuestion, secondsSinceReply },
-                { headers: { ...this.voiceHeaders(), 'Cache-Control': 'no-store' }, timeout: timeoutMs, signal, maxRedirects: 0 }
-            );
-            return addressDecision(response.data);
-        } catch (error) {
-            // Axios errors include the request body and authorization. Do not log, throw or attach them to telemetry.
-            const timeout = axios.isAxiosError(error) && (error.code === 'ETIMEDOUT' || error.code === 'ECONNABORTED');
-            return { outcome: 'review', reason: timeout ? 'timeout' : 'unavailable' };
-        }
-    }
-
     /** What a voice bot speaks with now. Null when Orbit does not know the bot. */
-    async getVoiceActive(botId: string, timeoutMs: number, options: { recheck?: boolean } = {}): Promise<VoiceActiveAnswer | null> {
+    async getVoiceActive(botId: string, timeoutMs: number): Promise<VoiceActiveAnswer | null> {
         try {
             const response: AxiosResponse<VoiceActiveAnswer> = await axios.get(resolveAdminApiEndpoint(this.adminApiUrl, `api/bots/${encodeURIComponent(botId)}/voice/active`), {
                 headers: { ...this.voiceHeaders(), 'Cache-Control': 'no-store' },
                 timeout: timeoutMs,
-                ...(options.recheck === false ? { params: { recheck: 0 } } : {}),
             });
             return response.data;
         } catch (error) {
@@ -3575,37 +3568,24 @@ export class AdminApiService {
     }
 
     /** Make an artifact for the person who asked, in the chat they asked in. */
-    private async saveWithPreview<T>(path: string, body: { line?: string; play?: unknown[] }, timeout: number | undefined, media: ArtifactMediaUpload[]): Promise<T> {
-        try {
-            return await this.artifactCall<T>(path, body, timeout, media);
-        } catch (error) {
-            // Only an explicit pre-write schema refusal is safe to repeat against an older Orbit.
-            if (!isUnknownField(error) || (body.line === undefined && body.play === undefined)) throw error;
-            const legacy = { ...body };
-            delete legacy.line;
-            delete legacy.play;
-            return this.artifactCall<T>(path, legacy, timeout, media);
-        }
-    }
-
     makeArtifact(
         call: ArtifactCall,
-        artifact: { title: string; kind: ArtifactKind; content: string; line?: string; play?: unknown[]; summary?: string | null },
+        artifact: { title: string; kind: ArtifactKind; content: string; summary?: string | null },
         timeoutMs?: number,
         media: ArtifactMediaUpload[] = []
     ): Promise<{ artifact: ArtifactSummary; version: ArtifactVersionSummary; hidden: boolean }> {
-        return this.saveWithPreview('api/artifacts', { ...plainCall(call), ...artifact }, timeoutMs, media);
+        return this.artifactCall('api/artifacts', { ...plainCall(call), ...artifact }, timeoutMs, media);
     }
 
     /** Change one with small edits (or the whole new file). Every change is a new version. */
     changeArtifact(
         id: string,
         call: ArtifactReachCall,
-        change: { edits?: ArtifactEdit[]; content?: string; line?: string; play?: unknown[]; summary?: string | null; title?: string | null; baseVersion?: number | null; dropMedia?: string[] },
+        change: { edits?: ArtifactEdit[]; content?: string; summary?: string | null; title?: string | null; baseVersion?: number | null; dropMedia?: string[] },
         timeoutMs?: number,
         media: ArtifactMediaUpload[] = []
     ): Promise<{ artifact: ArtifactSummary; version: ArtifactVersionSummary; hidden: boolean }> {
-        return this.saveWithPreview(`api/artifacts/${encodeURIComponent(id)}/change`, { ...call, ...change }, timeoutMs, media);
+        return this.artifactCall(`api/artifacts/${encodeURIComponent(id)}/change`, { ...call, ...change }, timeoutMs, media);
     }
 
     /** Read one version of an artifact, with its text. */

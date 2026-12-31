@@ -17,8 +17,6 @@ export interface PushSettings {
     memberships: boolean;
     friendInRoom: boolean;
     friendLive: boolean;
-    /** Absent on older Orbit releases, where the row stays hidden. */
-    longJobs?: boolean;
     dmFrom: DmSource;
     /** Show message text; off shows "New message from Sara" */
     previews: boolean;

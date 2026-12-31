@@ -214,10 +214,17 @@ export const screenSharingLocalStreamStore = derived<Readable<MediaStreamConstra
             return;
         }
 
+        // A chooser can outlive the call that opened it. Never publish its result to the next conversation.
+        let cancelled = false;
         (async () => {
             try {
                 stopScreenSharing();
-                currentStream = await currentStreamPromise;
+                const chosen = await currentStreamPromise;
+                if (cancelled) {
+                    chosen?.getTracks().forEach((track) => track.stop());
+                    return;
+                }
+                currentStream = chosen;
 
                 // If stream ends (for instance if user clicks the stop screen sharing button in the browser), let's close the view
                 for (const track of currentStream.getTracks()) {
@@ -239,6 +246,7 @@ export const screenSharingLocalStreamStore = derived<Readable<MediaStreamConstra
                 });
                 return;
             } catch (e) {
+                if (cancelled) return;
                 currentStream = undefined;
                 requestedScreenSharingState.disableScreenSharing();
                 console.info("Error. Unable to share screen.", e);
@@ -248,6 +256,9 @@ export const screenSharingLocalStreamStore = derived<Readable<MediaStreamConstra
                 });
             }
         })().catch((e) => console.error(e));
+        return () => {
+            cancelled = true;
+        };
     }
 );
 

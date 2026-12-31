@@ -102,13 +102,6 @@ class NotificationManager {
     private async handleMessageNotification(chatRoomId: string) {
         // A window the tap just opened is still getting in: its chat is ready once the room is.
         await waitForStoreValue(gameSceneIsLoadedStore);
-        // A goal can start without a Matrix room. Use the same ownership check as links in a Brick's answer.
-        if (chatRoomId.startsWith("#brick-chat=")) {
-            const { brickChatLinkId, openBrickChatLink } = await import("../Chat/Bricks/BrickChatLink");
-            const brickId = brickChatLinkId(chatRoomId);
-            if (brickId) await openBrickChatLink(brickId);
-            return;
-        }
         openChat("notification");
         let room: ChatRoom | undefined;
         if (chatRoomId === "proximity") {

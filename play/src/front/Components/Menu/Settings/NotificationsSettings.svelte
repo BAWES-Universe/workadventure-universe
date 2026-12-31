@@ -28,6 +28,7 @@
         quietHoursValue,
     } from "../../../Notification/Push/PushSettings";
     import { raceTimeout } from "../../../Utils/PromiseUtils";
+    import CallSettings from "../../../Chat/Calls/CallSettings.svelte";
     import SettingSection from "./SettingSection.svelte";
     import SettingSwitch from "./SettingSwitch.svelte";
     import SettingChoice from "./SettingChoice.svelte";
@@ -336,17 +337,6 @@
                 checked={settings.friendLive}
                 onChange={() => toggle("friendLive")}
             />
-            {#if typeof settings.longJobs === "boolean"}
-                <SettingSwitch
-                    id="notify-long-jobs"
-                    label={words.longJobs()}
-                    hint={words.longJobsHint()}
-                    checked={settings.longJobs}
-                    onChange={() => {
-                        save({ longJobs: !settings?.longJobs }).catch((error) => console.error(error));
-                    }}
-                />
-            {/if}
         </SettingSection>
     {:else if loadFailed}
         <p class="u-set-hint m-0 px-4 py-2">{words.loadFailed()}</p>
@@ -354,6 +344,7 @@
 </div>
 
 <div class="u-set-col">
+    {#if signedIn}<CallSettings />{/if}
     <SettingSection title={words.whoAndHow()}>
         {#if settings}
             <SettingChoice
@@ -414,11 +405,3 @@
         </SettingSection>
     {/if}
 </div>
-
-<style>
-    /* The checked thumb moves towards the left in Arabic. Anchor it on the right before it moves. */
-    :global([dir="rtl"]) .u-set-col :global(.u-set-switch::after) {
-        left: auto;
-        right: 3px;
-    }
-</style>
