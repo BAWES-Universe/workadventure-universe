@@ -890,6 +890,26 @@ describe('MatrixDmBridge', () => {
                 expect(bravo()).toHaveLength(0);
             });
 
+            it('keeps a button that works when the row could not be edited, and still sends nothing twice', async () => {
+                const { state, tap, bravo, posted, edits } = await missingBravo();
+                state.fixed = true;
+                const send = (client.sendMessage as any).getMockImplementation();
+                let failed = false;
+                (client.sendMessage as any).mockImplementation(async (user: string, room: string, content: any) => {
+                    if (content['m.relates_to'] && !failed) {
+                        failed = true;
+                        throw new Error('down');
+                    }
+                    return send(user, room, content);
+                });
+                await tap();
+                expect(edits()).toEqual([]);
+                await tap();
+                expect(bravo()).toHaveLength(1);
+                expect(posted.filter((one) => one.content.filename === 'bravo.pdf')).toHaveLength(1);
+                expect(edits()[0]['universe.files_missing']).toMatchObject({ missing: [], round: 1 });
+            });
+
             it('does not send a file that turns out to be in the chat already', async () => {
                 const { state, tap, bravo, posted, edits } = await missingBravo();
                 state.fixed = true;

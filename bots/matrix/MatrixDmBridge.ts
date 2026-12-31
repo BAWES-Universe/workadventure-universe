@@ -3820,8 +3820,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // The words of a spreadsheet copy or split were said before its files went: one that was held back or did not go through is said too,
             // so the person is never left thinking it came (#2200). It names no file, so it is safe to say to whoever is in the chat now
-            // One notice per reply. Only confirmed failures of spreadsheet parts get the specific "send the rest" line.
-            // A mixed result or missing acknowledgement uses the full delivery summary below.
             const unsent = files.filter((_, index) => !arrived.has(index) && !unsure.has(index));
             // What really arrived is told when it is not what the words said (game #2247): the words went first, so a file that could not be fetched or sent was only a log line and the
             // person read "the files are in this chat" with nothing to open. The line is fixed text from the ids Matrix gave, never the model's; it is kept in the history so the
@@ -5362,7 +5360,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!this.roomMembers.has(event.room_id)) this.roomMembers.set(event.room_id, await this.readMembers(botUserId, event.room_id));
                 if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) return;
                 const record = await this.missingFiles.load(event.room_id, tap.files);
-                if (!record || record.botId !== botId || record.person.matrixUserId !== event.sender || record.round !== tap.round) return;
+                if (!record || record.botId !== botId || record.person.matrixUserId !== event.sender || record.round > tap.round) return;
                 const shown = await this.client.getEvent(botUserId, event.room_id, tap.cardEventId);
                 if (!shown || shown.sender !== botUserId || parseMissingFilesCard(shown.content?.[FILES_MISSING_FIELD])?.id !== tap.files) return;
                 await this.sendMissingAgain(botUserId, tap.files, tap.cardEventId, record);
@@ -5389,11 +5387,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             if ((file.state as AgainFile['state']) === 'arrived') arrivedNow.push(file.name);
         }
-        record.round += 1;
         await this.missingFiles.save(id, record);
         // The row names files: it is changed only while the chat is still theirs and the Brick's alone, asked right before it goes
         if (!theirs()) return;
-        const content = this.missingFilesContent(record, id, true);
+        const content = this.missingFilesContent({ ...record, round: record.round + 1 }, id, true);
         const edited = await this.say(botId, () =>
             this.client.sendMessage(botUserId, roomId, {
                 msgtype: 'm.notice',
@@ -5402,9 +5399,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 'm.relates_to': { rel_type: 'm.replace', event_id: cardEventId },
             })
         );
+        if (typeof edited !== 'string' || !edited) return;
+        // The press is done only now that the row shows it: if the edit did not go, the button still works (and the chat is read first, so nothing goes twice)
+        record.round += 1;
+        await this.missingFiles.save(id, record);
         // So the Brick's next turn knows they are there now and does not send them again
-        if (arrivedNow.length && typeof edited === 'string' && edited)
-            await this.deps.keepPosted?.(botId, record.person, filesArrivedLine(arrivedNow, record.language), Date.now(), edited);
+        if (arrivedNow.length) await this.deps.keepPosted?.(botId, record.person, filesArrivedLine(arrivedNow, record.language), Date.now(), edited);
     }
 
     /** One file of a tap on "Send again": sets its new state on `file`. */

@@ -14,6 +14,8 @@
 
     /** A download and an upload can take a while: after this the button comes back, and the bot server still never sends twice */
     const WAIT_MS = 90_000;
+    /** Past this many characters the words no longer read well in the narrow column beside the button */
+    const LONG_LINE = 64;
 
     let sending = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -24,6 +26,8 @@
     $: card = $files;
     $: language = $locale.startsWith("ar") ? ("ar" as const) : ("en" as const);
     $: line = card ? missingFilesLine(card, language) : "";
+    // Short words stand beside the button; several names get the whole width, with the button under them
+    $: long = line.length > LONG_LINE;
     // The bot server has tried: the row says how it went, and the button can be tapped again if it still shows
     $: if (card && card.round !== seenRound) {
         seenRound = card.round;
@@ -50,7 +54,7 @@
 </script>
 
 {#if card && line}
-    <div class="missing-files" dir={language === "ar" ? "rtl" : "ltr"} data-testid="botMissingFiles">
+    <div class="missing-files" class:long dir={language === "ar" ? "rtl" : "ltr"} data-testid="botMissingFiles">
         <IconInfoCircle class="missing-files-icon" font-size={17} />
         <span class="missing-files-words">{line}</span>
         {#if card.again && sendAgain && Date.now() < card.until}
@@ -65,7 +69,6 @@
     .missing-files {
         display: flex;
         align-items: center;
-        flex-wrap: wrap;
         gap: 8px 10px;
         min-width: 0;
         max-width: 100%;
@@ -80,8 +83,17 @@
         flex: none;
         color: #fbbf24;
     }
+    .long {
+        flex-wrap: wrap;
+    }
+    .long .missing-files-words {
+        flex-basis: calc(100% - 40px);
+    }
+    .long :global(.missing-files-icon) {
+        align-self: flex-start;
+    }
     .missing-files-words {
-        flex: 1 1 130px;
+        flex: 1 1 0;
         min-width: 0;
         font-size: 13px;
         font-weight: 600;
