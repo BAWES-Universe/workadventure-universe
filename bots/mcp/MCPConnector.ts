@@ -348,6 +348,11 @@ interface JsonRpcOutcome {
     listChanged?: boolean;
     /** The HTTP status of a refusal or failure, when the server gave one (#1819) */
     status?: number;
+    /**
+     * Orbit stopped this call itself and sent nothing to the App (#2250): said by Orbit beside the answer (`dispatch`), or by its
+     * "paused". Never read from what the App or its link answered. `reason` is Orbit's own line when there is no answer to carry it.
+     */
+    stoppedByOrbit?: { reason?: string };
 }
 
 /** Sent, or maybe sent, with no answer: the server may have run it */
@@ -380,6 +385,22 @@ export type ToolCallOutcome = 'not_sent' | 'failed' | 'uncertain';
  * result, so nothing a tool server sends back (a field of its own) can pass for a refusal (#1819).
  */
 const signInRefusals = new WeakMap<object, 401 | 403>();
+
+/** Which results the connector made for a call Orbit stopped. Kept outside the result, as sign-in refusals are. */
+const orbitStops = new WeakSet<object>();
+
+/**
+ * Whether this result is a call Orbit stopped before anything was sent. Its words are Orbit's reason, written for the Brick, so
+ * a card does not show them (#2250).
+ */
+export function isOrbitStop(result: unknown): boolean {
+    return typeof result === 'object' && result !== null && orbitStops.has(result);
+}
+
+function orbitStop<T extends object>(result: T): T {
+    orbitStops.add(result);
+    return result;
+}
 
 /** The status a tool server refused the sign-in with, when this result is the connector's own answer to that refusal */
 export function signInRefusalOf(result: unknown): 401 | 403 | undefined {
@@ -462,7 +483,7 @@ async function sendViaOrbit(link: OrbitLink, serverUrl: string, method: string, 
                 maxRedirects: 0,
             }
         );
-        return response.data as { status?: number; contentType?: string | null; sessionId?: string | null; body?: string };
+        return response.data as { status?: number; contentType?: string | null; sessionId?: string | null; body?: string; dispatch?: unknown };
     };
     // Set once the call itself is on its way: a cancellation after that may have come too late, so it is not "never sent"
     let callSubmitted = false;
@@ -531,7 +552,8 @@ async function sendViaOrbit(link: OrbitLink, serverUrl: string, method: string, 
             }
         }
         const parsed = parseMcpResponse({ headers: { 'content-type': answer.contentType || '' }, data, status: answer.status }, requestId);
-        return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
+        const stopped = method === 'tools/call' && answer.dispatch === 'refused';
+        return { data: parsed.data, neverRan: stopped, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}), ...(stopped ? { stoppedByOrbit: {} } : {}) };
     } catch (error: any) {
         forgetUsed();
         if (axios.isCancel(error)) return signal?.aborted && !callSubmitted ? NOT_SENT : NOT_ANSWERED;
@@ -542,6 +564,11 @@ async function sendViaOrbit(link: OrbitLink, serverUrl: string, method: string, 
         }
         const status = axios.isAxiosError(error) ? error.response?.status : undefined;
         console.warn(`[MCPConnector] Orbit could not send ${method} to a ready-made App${status ? ` (HTTP ${status})` : ''}`);
+        // Apps are paused: Orbit refuses the call before it is counted or sent
+        const said = axios.isAxiosError(error) ? (error.response?.data as { code?: unknown; error?: unknown } | undefined) : undefined;
+        if (method === 'tools/call' && status === 503 && said?.code === 'paused') {
+            return { ...NOT_SENT, stoppedByOrbit: { reason: typeof said.error === 'string' && said.error ? said.error : 'Apps are paused for a while' } };
+        }
         // Orbit said no (not allowed, not found, a message it does not pass): nothing reached the link. Anything else, and a
         // call Orbit already counted (409), may have run.
         return status !== undefined && [400, 403, 404].includes(status) ? NOT_SENT : NOT_ANSWERED;
@@ -1348,6 +1375,11 @@ export class MCPConnector {
             return refusal;
         }
 
+        if (!response && attempt.stoppedByOrbit?.reason) {
+            // No "safe to try again": Orbit would stop the same call again
+            return orbitStop({ error: attempt.stoppedByOrbit.reason, outcome: 'not_sent' satisfies ToolCallOutcome });
+        }
+
         if (!response) {
             // A call that went out and got no answer may have run: say so, so nothing takes it as never sent
             const outcome: ToolCallOutcome = attempt.neverRan ? 'not_sent' : 'uncertain';
@@ -1357,9 +1389,11 @@ export class MCPConnector {
                 // from a genuinely unreachable server.
                 return { error: `Tool call cancelled: ${toolName}`, outcome, cancelled: true };
             }
+            // A refused (400) or limited (429) call keeps its status, so a note about it can say which
+            const status = attempt.status === 400 || attempt.status === 429 ? { status: attempt.status } : {};
             return outcome === 'not_sent'
-                ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT }
-                : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT };
+                ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT, ...status }
+                : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT, ...status };
         }
 
         if (response.error) {
@@ -1390,7 +1424,10 @@ export class MCPConnector {
             // Make my own copy runs on the person's sign-in only, so a key for one repository is no way in for it: the card says so, and the
             // game offers none. Decided here from the tool that was refused
             const forFork = access !== null && toolName === GITHUB_FORK_TOOL;
-            return { error: `Tool error: ${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
+            // A call Orbit stopped never ran. The Brick still reads Orbit's own reason
+            const outcome: ToolCallOutcome = attempt.stoppedByOrbit ? 'not_sent' : 'failed';
+            const failed = { error: `Tool error: ${reason || `${toolName} failed`}`, outcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
+            return attempt.stoppedByOrbit ? orbitStop(failed) : failed;
         }
 
         if (response.result && Array.isArray(response.result.content)) {

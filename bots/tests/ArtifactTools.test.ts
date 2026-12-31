@@ -180,6 +180,9 @@ describe('change_artifact', () => {
     it('wants an id and either edits or a file, and sends nothing otherwise', async () => {
         const ctx = context();
         expect((await runArtifactTool('change_artifact', { edits: [{ old: 'a', new: 'b' }] }, ctx)).result).toHaveProperty('error');
+        // Orbit keeps these with the version a change makes: sent alone they are refused in words, never dropped in silence
+        const alone = await runArtifactTool('change_artifact', { id: 'art-1', line: 'Fly over islands', play: [] }, ctx);
+        expect(alone.result.error).toContain('only saved together');
         expect((await runArtifactTool('change_artifact', { id: 'art-1' }, ctx)).result).toHaveProperty('error');
         expect((await runArtifactTool('change_artifact', { id: 'art-1', edits: [{ old: 'a' }] }, ctx)).result).toHaveProperty('error');
         expect((await runArtifactTool('change_artifact', { id: 'art-1', edits: [] }, ctx)).result).toHaveProperty('error');
@@ -314,6 +317,13 @@ describe('a reply that says it saved an artifact (Orbit #666)', () => {
         expect(claimsArtifactSaved('')).toBe(false);
     });
 
+    it('does not read the name of a made file as a claim (31 Dec, a file answered twice)', () => {
+        expect(claimsArtifactSaved("I made `multiplayer-artifacts-midas-31-dec.md`, a Markdown file (.md) with my vote. I haven't proofread it.")).toBe(false);
+        expect(claimsArtifactSaved('I made sales-dashboard.csv for you.')).toBe(false);
+        expect(claimsArtifactSaved("Here's **Team calculator.xlsx**, I've added the totals.")).toBe(false);
+        expect(claimsArtifactSaved("I've rebuilt the dashboard, and the notes are in notes.md.")).toBe(true);
+    });
+
     it('hears "is in this chat, open the card" and is not switched off by a "won\'t" in another sentence (8 Dec, the Autonode page that was never saved)', () => {
         const real =
             'The Autonode page is in this chat — open the card and it runs full-screen. What\'s in it: a real three.js landscape, day and night that moves the sun. ' +
@@ -336,6 +346,22 @@ describe('a reply that says it saved an artifact (Orbit #666)', () => {
         expect(claimsArtifactSaved("I've updated the tracker you asked for last week.")).toBe(false);
         // A new claim in the same reply still counts
         expect(claimsArtifactSaved('You saw the board before. I just rebuilt the dashboard with dark mode.')).toBe(true);
+    });
+
+    it('does not launch a second answer for an existing artifact recalled from the files (#2248)', () => {
+        const recall = 'You sent me sample.html and I built it out into the artifact “Island” that’s still in your files';
+        expect(claimsArtifactSaved('Yes, last week. ' + recall + '.')).toBe(false);
+        expect(claimsArtifactSaved('I made the dashboard that is still in your files.')).toBe(false);
+        expect(claimsArtifactSaved("I built the artifact \"Timer\" that's still in your files.")).toBe(false);
+        // An invitation to open it is still the recall, and nothing may follow that unchecked
+        expect(claimsArtifactSaved("I made the dashboard that's still in your files, open it any time.")).toBe(false);
+        expect(claimsArtifactSaved(recall + ', so you can open it whenever you like!')).toBe(false);
+        expect(claimsArtifactSaved(recall + ', open it any time, and I just updated the dashboard.')).toBe(true);
+        expect(claimsArtifactSaved(recall + ', and I just updated the dashboard.')).toBe(true);
+        expect(claimsArtifactSaved(recall + ' and rebuilt the calculator.')).toBe(true);
+        expect(claimsArtifactSaved(recall + ' and updated it with a new chart.')).toBe(true);
+        expect(claimsArtifactSaved('I just built the dashboard that is still in your files.')).toBe(true);
+        expect(claimsArtifactSaved('I made the dashboard. The old one is still in your files.')).toBe(true);
     });
 
     it('does not hear it in ordinary answers that mention a table, a list, a page or a version (Sentry on #1486)', () => {
