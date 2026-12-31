@@ -778,7 +778,6 @@ export class SocketManager {
                 case "friendSettingsQuery":
                 case "ringQuery":
                 case "ringReplyQuery":
-                case "privateCallQuery":
                 case "searchMemberQuery":
                 case "getMemberQuery":
                 case "searchTagsQuery":
@@ -788,7 +787,8 @@ export class SocketManager {
                 case "joinSpaceQuery":
                 case "leaveSpaceQuery":
                 case "mapStorageJwtQuery":
-                case "enterChatRoomAreaQuery": {
+                case "enterChatRoomAreaQuery":
+                case "doorBackQuery": {
                     break;
                 }
                 default: {

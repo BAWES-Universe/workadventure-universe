@@ -198,27 +198,8 @@ const ChatArtifactPage = z.object({
 });
 export type ChatArtifactPage = z.infer<typeof ChatArtifactPage>;
 
-const count = z.number().int().nonnegative().safe();
-const day = z.string().date();
-/** A row of Your artifacts (game #1609). Only the maker’s list may include opens. */
-const OwnedArtifactView = ArtifactView.extend({
-    updatedAt: z.string(),
-    opens7d: z.object({ opened: count, capped: z.boolean() }).optional().catch(undefined),
-});
-const OpensRange = z.object({
-    opened: count.nullable(),
-    capped: z.boolean(),
-    // Matches Orbit’s minimum, https://github.com/OHDSI/CohortMethod/blob/dd1a2a856ef608547a99d3db2d60d5c872f80dc6/docs/reference/exportToCsv.md
-    people: count.min(5).nullable(),
-    small: z.boolean().optional(),
-    series: z.array(z.object({ date: day, opened: count })).nullable(),
-    sources: z.object({ game: count, public: count }).nullable(),
-});
-const ArtifactOpens = z.object({
-    since: day.nullable(),
-    ranges: z.object({ "7": OpensRange, "30": OpensRange, all: OpensRange }),
-});
-export type ArtifactOpens = z.infer<typeof ArtifactOpens>;
+/** A row of Your artifacts (game #1609): every one the person owns, with when it last changed. */
+const OwnedArtifactView = ArtifactView.extend({ updatedAt: z.string() });
 const OwnedArtifactPage = z.object({
     artifacts: z.array(OwnedArtifactView),
     total: z.number().int().min(0),
@@ -510,11 +491,6 @@ export class ArtifactsService {
      */
     listOwned(person: ArtifactPerson, offset = 0): Promise<OwnedArtifactPage> {
         return this.call("/api/artifacts/owned", { person, offset }, OwnedArtifactPage);
-    }
-
-    /** Orbit checks ownership and suppresses small groups across all three ranges together. */
-    opens(id: string, person: ArtifactPerson): Promise<ArtifactOpens> {
-        return this.call(`/api/artifacts/${encodeURIComponent(id)}/opens`, { person }, ArtifactOpens);
     }
 
     private async call<T>(

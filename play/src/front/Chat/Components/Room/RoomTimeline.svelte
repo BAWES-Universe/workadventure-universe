@@ -31,8 +31,6 @@
     import { formatPeopleNames } from "../TopRow/TopRowSummary";
     import { availabilityFromNote, botChatClosed, botHeaderState, botIdFromChatId } from "../../Bots/BotChatStatus";
     import { botCallAccessCache, botHearsCache, botStatusCache } from "../../Bots/BotStatusStore";
-    import AllowCalls from "../../Calls/AllowCalls.svelte";
-    import CallDoor from "../../Calls/CallDoor.svelte";
     import CallButton from "../../Bricks/Call/CallButton.svelte";
     import CallBarHost from "../../Bricks/Call/CallBarHost.svelte";
     import { botCallStore, callBarInChatStore } from "../../Bricks/Call/CallStore";
@@ -43,7 +41,6 @@
     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
-    import TeachingInbox from "../../Bricks/Teaching/TeachingInbox.svelte";
     import BotAskCard from "../Bots/BotAskCard.svelte";
     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
@@ -115,11 +112,8 @@
     import { signInInPopup } from "../../Bricks/Apps/Reconnect";
     import { loadMyApps } from "../../Bricks/Apps/AppsStore";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
-    import { visitorInbox } from "../../Bricks/Teaching/visitor";
-    import VisitorThanks from "../../Bricks/Teaching/VisitorThanks.svelte";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
-    import BrickSkillOfferCard from "../../Bricks/Skills/BrickSkillOfferCard.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import PendingBrickTitle from "../../Bricks/PendingBrickTitle.svelte";
@@ -139,6 +133,8 @@
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
+    import { liveLabels, observeLiveWords, type LiveState } from "../../LiveWords/liveWords";
+    import LiveBubble from "../../LiveWords/LiveBubble.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import { brickHelloMessage } from "../../Bricks/BrickHelloMessage";
     import {
@@ -561,15 +557,13 @@
     $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
     $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
-    $: callChatId =
-        matrixRoom &&
-        !partnerBotId &&
-        $directPartner &&
-        !$directPartner.isBot &&
-        !$directPartner.isBlocked &&
-        !$directPartner.isGameBlocked
-            ? $directPartner.chatId
-            : undefined;
+    function observeReply(here: ChatRoom, brick: string): Readable<LiveState> {
+        return observeLiveWords(here.messages, (signal, stop) => botApiService.liveWords(brick, here.id, signal, stop));
+    }
+    $: live =
+        matrixRoom && partnerBotId && $members.length === 2
+            ? observeReply(matrixRoom, partnerBotId)
+            : readable<LiveState>({});
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -737,10 +731,6 @@
         else if (shownHello?.key !== hello.key) shownHello = { key: hello.key, message: hello.make() };
     }
     const noneDeleted = readable(false);
-    $: thanksInbox = visitorInbox(
-        matrixRoom && !botClosed && !botLeft && !ownBrick && matrixRoom.stillJoined() ? partnerBotId : undefined,
-        $messages
-    );
     $: newestMessage = $messages.length > 0 ? $messages[$messages.length - 1] : undefined;
     // A deleted message drives no card: its ideas or suggestion went with it
     $: newestDeletedStore = newestMessage?.isDeleted ?? noneDeleted;
@@ -1113,7 +1103,8 @@
         if (autoScroll || isNewNotSent || (isNewMessage && newest?.isMyMessage === true)) {
             // Only a new message slides in. Anything else (older messages coming in above, the list drawn again)
             // keeps the newest message in place before the screen is drawn, so nothing is seen moving.
-            scrollToMessageListBottom(isNewMessage || isNewNotSent);
+            const replacesPreview = newest && "liveReplyId" in newest && typeof newest.liveReplyId === "string";
+            scrollToMessageListBottom((isNewMessage && !replacesPreview) || isNewNotSent);
         } else {
             holdPlaceAfterUpdate();
         }
@@ -1666,9 +1657,6 @@
                         </svelte:element>
                     {/if}
                 </div>
-                {#if callChatId}
-                    <CallDoor target={callChatId} name={$roomName} />
-                {/if}
                 {#if partnerBotId !== undefined && $canCall && !$botCallStore}
                     <div class="flex h-12 w-12 shrink-0 items-center justify-center">
                         <CallButton onCall={() => void startCallWith(partnerBotId, $roomName)} />
@@ -1902,19 +1890,8 @@
                                     plain={entry.message.local === true}
                                 />
                             {/key}
-                            {@const receipt = $thanksInbox.get(entry.message.id)}
-                            {#if receipt}
-                                <VisitorThanks offer={receipt} language={$locale} deleted={entry.message.isDeleted} />
-                            {/if}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
-                            {/if}
-                            {#if entry.message.brickSkillOffer}
-                                <BrickSkillOfferCard
-                                    offer={entry.message.brickSkillOffer}
-                                    messageId={entry.message.id}
-                                    deleted={entry.message.isDeleted}
-                                />
                             {/if}
                             {#if entry.message.brickReports?.length || entry.message.brickReportUnconfirmed}
                                 <BrickReportLine
@@ -1955,15 +1932,17 @@
                         {/if}
                     </li>
                 {/each}
-                {#if matrixRoom && partnerBotId && ownBrick && !botClosed && !botLeft && matrixRoom.stillJoined()}
-                    {#key room.id + partnerBotId}
-                        <TeachingInbox
-                            botId={partnerBotId}
-                            name={ownBrick.name}
-                            language={$locale}
-                            refresh={newestMessage?.id}
-                        />
+                {#if $live.draft}
+                    {#key $live.draft.replyId}
+                        <li class="run-start last:pb-3">
+                            <LiveBubble draft={$live.draft} name={$roomName} picture={roomPicture} locale={$locale} />
+                        </li>
                     {/key}
+                {/if}
+                {#if $live.interrupted || $live.stopFailed}
+                    <li role="status" class="px-4 pb-2 text-xs text-white/80">
+                        {$live.stopFailed ? liveLabels($locale).stopFailed : liveLabels($locale).interrupted}
+                    </li>
                 {/if}
                 {#if botLeftLine}
                     <li class="last:pb-3" data-testid="botLeftLine"><MessageSystem message={botLeftLine} /></li>
@@ -2078,21 +2057,13 @@
                         onDiscard={(turnId) => proximityRoom?.discardVoiceDraft(turnId)}
                     />
                 {/if}
-                {#if callChatId && matrixRoom}
-                    {#key roomInstance}
-                        <AllowCalls
-                            room={matrixRoom}
-                            chatId={callChatId}
-                            uuid={$directPartner?.uuid}
-                            name={$roomName}
-                        />
-                    {/key}
-                {/if}
                 {#key room.id}
                     <MessageInputBar
                         {room}
                         partner={$directPartner}
                         inputHint={botPlaceholder}
+                        stopWriting={$live.stop}
+                        hasLiveWords={!!$live.draft && $live.draft.state !== "stopped"}
                         allowVoiceNotes={pendingRoom
                             ? false
                             : guestRoom

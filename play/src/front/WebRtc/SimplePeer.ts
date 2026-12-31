@@ -6,7 +6,6 @@ import type { SignalData } from "@workadventure/simple-peer";
 import { asError } from "catch-unknown";
 import { raceTimeout } from "../Utils/PromiseUtils";
 import type { WebRtcSignalReceivedMessageInterface } from "../Connection/ConnexionModels";
-import { routedScreen } from "../Chat/Calls/PrivateMediaRoutes";
 import { screenSharingLocalStreamStore } from "../Stores/ScreenSharingStore";
 import { playersStore } from "../Stores/PlayersStore";
 import { analyticsClient } from "../Administration/AnalyticsClient";
@@ -56,7 +55,7 @@ export class SimplePeer implements SimplePeerConnectionInterface {
         private _space: SpaceInterface,
         private _streamableSubjects: StreamableSubjects,
         private _blockedUsersStore: Readable<Set<string>>,
-        private _screenSharingLocalStreamStore = routedScreen(_space.getName(), screenSharingLocalStreamStore),
+        private _screenSharingLocalStreamStore = screenSharingLocalStreamStore,
         private _playersStore = playersStore,
         private _analyticsClient = analyticsClient,
         private _notificationManager = notificationManager,

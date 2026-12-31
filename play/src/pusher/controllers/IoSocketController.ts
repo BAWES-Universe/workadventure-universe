@@ -33,7 +33,6 @@ import { validateWebsocketQuery } from "../services/QueryValidator";
 import type { SocketData, SpaceName } from "../models/Websocket/SocketData";
 import { emitInBatch } from "../services/IoSocketHelpers";
 import { toServerSpaceName } from "../services/SpaceJoinPolicy";
-import { memberId } from "../services/PrivateCalls/MediaIdentity";
 import { describeError } from "../services/SafeErrorLog";
 import { ClientAbortError } from "../models/ClientAbortError";
 
@@ -933,18 +932,18 @@ export class IoSocketController {
                                             this.sendAnswerMessage(socket, answerMessage);
                                             break;
                                         }
-                                        case "friendSettingsQuery": {
-                                            answerMessage.answer = await socketManager.handleFriendSettingsQuery(
+                                        case "doorBackQuery": {
+                                            answerMessage.answer = await socketManager.handleDoorBackQuery(
                                                 socket,
-                                                message.message.queryMessage.query.friendSettingsQuery
+                                                message.message.queryMessage.query.doorBackQuery
                                             );
                                             this.sendAnswerMessage(socket, answerMessage);
                                             break;
                                         }
-                                        case "privateCallQuery": {
-                                            answerMessage.answer = await socketManager.privateCalls.query(
+                                        case "friendSettingsQuery": {
+                                            answerMessage.answer = await socketManager.handleFriendSettingsQuery(
                                                 socket,
-                                                message.message.queryMessage.query.privateCallQuery
+                                                message.message.queryMessage.query.friendSettingsQuery
                                             );
                                             this.sendAnswerMessage(socket, answerMessage);
                                             break;
@@ -1120,7 +1119,7 @@ export class IoSocketController {
                                             answerMessage.answer = {
                                                 $case: "joinSpaceAnswer",
                                                 joinSpaceAnswer: {
-                                                    spaceUserId: memberId(localSpaceName, socket.getUserData()),
+                                                    spaceUserId: socket.getUserData().spaceUserId,
                                                 },
                                             };
                                             this.sendAnswerMessage(socket, answerMessage);

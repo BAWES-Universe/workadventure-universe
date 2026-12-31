@@ -872,11 +872,6 @@ function notifyRoomEnterForAllUsers(options: ExtensionModuleOptions) {
         const botServerUrl = getBotServerUrl();
         console.log(`[Bot Extension] Derived bot-server URL: ${botServerUrl}`);
         botApiService.initialize(options.userAccessToken, options.adminUrl, options.roomId, botServerUrl);
-        void import("../../BrickPublicPage/open")
-            .then(({ installBrickPages }) => {
-                if (_extensionOptions === options) installBrickPages(options.adminUrl);
-            })
-            .catch(() => undefined);
 
         // Notify bot-server that a player entered the room (spawns bots)
         // This should happen for ALL users, not just authenticated ones

@@ -38,7 +38,6 @@ import {
     type MadeBrick,
 } from "../../Bricks/Brick";
 import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
-import { readSkillOffer, type SkillOffer } from "../../Bricks/Skills/BrickSkill";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
@@ -252,8 +251,6 @@ export class MatrixChatMessage implements ChatMessage {
     brickMade: MadeBrick[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
-    /** A skill the Brick offers to keep. */
-    brickSkillOffer: SkillOffer | undefined;
     /** A note the Brick tried to send and could not confirm. */
     brickReportUnconfirmed: boolean;
     brickWork: BrickWorkNote | undefined;
@@ -279,6 +276,13 @@ export class MatrixChatMessage implements ChatMessage {
     groupTag: MediaGroupTag | undefined;
     /** The Matrix id of the sender, which only the same sender's messages can join a send with. */
     readonly senderId: string | undefined;
+
+    /** Only an original Brick answer in a direct chat can take over a local preview. */
+    get liveReplyId(): string | undefined {
+        if (!this.isDirect || this.isMyMessage || !botIdFromChatId(this.senderId)) return undefined;
+        const id: unknown = this.event.getOriginalContent()["universe.live_reply"];
+        return typeof id === "string" ? id : undefined;
+    }
     /** The messages of the gallery this one opens, this one first (set once it is the gallery of its send). */
     private groupMembers: Writable<MatrixChatMessage[]> | undefined;
     /** This message as the single file it is, inside its gallery: its own type and its own content (the gallery's are the whole send's). */
@@ -313,7 +317,6 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
-        this.brickSkillOffer = cards.brickSkillOffer;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
@@ -367,10 +370,6 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     /** When it was sent or arrived, on this device's clock. */
-    get privateCallLine(): unknown {
-        return this.isDirect ? this.event.getOriginalContent()["universe.call"] : undefined;
-    }
-
     get sentHereAt(): number | undefined {
         return this.event.localTimestamp;
     }
@@ -668,7 +667,6 @@ export class MatrixChatMessage implements ChatMessage {
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
-            brickSkillOffer: readSkillOffer(sender, content),
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
@@ -721,7 +719,6 @@ export class MatrixChatMessage implements ChatMessage {
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,
-            brickSkillOffer: this.brickSkillOffer,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,
             brickOffer: this.brickOffer,

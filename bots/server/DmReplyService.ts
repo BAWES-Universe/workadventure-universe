@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 /**
  * Answers a direct message to a bot the same way the bot answers in a bubble on the map: same personality, memory,
  * emotions, tools (minus the map ones), knowledge of the room it lives in, and repetition checks. The bot does not need
@@ -18,11 +17,11 @@ import { BotClient } from '../client/BotClient';
 import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
-import { DM_SPACE_NAME } from '../memory/Heard';
-import { heldUnasked, type HeldCall } from '../ai/BrickSkills';
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import type { ConversationMessage, PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
+import { claimsArtifactSaved } from '../ai/ArtifactTools';
+import type { LiveAnswer } from './LiveWords';
 import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import type { ReplyLimitReached } from '../ai/types';
 import type { KeyFailure } from '../ai/keyRefusal';
@@ -43,7 +42,7 @@ import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
-export { DM_SPACE_NAME };
+export const DM_SPACE_NAME = 'matrix-dm';
 const DEFAULT_INSTRUCTIONS = 'You are a helpful bot.';
 
 /** How a Brick talks until its owner writes its own instructions (#1995). */
@@ -141,6 +140,8 @@ export interface DmAttachment {
 }
 
 export interface DmReplyHooks {
+    /** Present only while the sender has this direct chat open in Game. */
+    live?: LiveAnswer;
     /** A change to how much it says was just saved: its card is written down as owed, and the id it is sent under is given back. */
     answersSaved?: (note: AnswersNote) => Promise<string | undefined>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
@@ -151,8 +152,6 @@ export interface DmReplyHooks {
      * sends the line, later ones update that same message. `text` is the line for chat apps that can't draw it.
      */
     onSteps?: (field: StepsField, text: string, fromReview?: boolean) => Promise<void>;
-    /** Only the bridge can supply this single-event draft. Never written to memory. */
-    lesson?: import('./BrickTeachingRequest').LessonDraft;
     /** The Matrix room the message came in. Live artifacts made in this chat belong to it. */
     roomId?: string;
     /** The Matrix event of the message (its id): the key of a computer start made for it is made from it, so the same event delivered again makes no second job. */
@@ -193,9 +192,6 @@ export interface DmReply {
     keep?: (eventId?: string) => void;
     /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
     newJobDelivered?: () => void;
-    /** Whether the kept line asked for a yes to a held call (BrickSkills.ts), and the chat's own time of that line once it is known. */
-    askedYes?: () => boolean;
-    askedAt?: (at: number | undefined) => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
@@ -212,8 +208,6 @@ export interface DmReply {
     ideas?: boolean;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
     bricks?: BrickNote[];
-    /** A skill the Brick offers to keep, for its owner to save, change or turn down. */
-    skillOffer?: { botId: string; title: string; steps: string };
     /**
      * For a reply with notes to the Universe team: tells Orbit, once, that the message carrying their receipts (and Take it back) went out.
      * Call it only once Matrix took that message. A note never confirmed is withdrawn by Orbit after 15 minutes, so none stays that the
@@ -801,10 +795,7 @@ export class DmReplyService extends BaseBehavior {
 
         // Artifacts made this turn go back as cards in this room; cards left from a turn that failed are dropped
         const turnMemory = memory.getMemory(botId, playerId);
-        // This reply's own name, for what it may hold for their yes (BrickSkills.ts)
-        const askId = hooks.eventId ?? randomUUID();
         if (turnMemory) {
-            turnMemory.dmAsk = askId;
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
@@ -812,7 +803,6 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
-            delete turnMemory.pendingSkillOffer;
             turnMemory.answersSaved = hooks.answersSaved;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
             delete turnMemory.pendingNewJob;
@@ -858,6 +848,7 @@ export class DmReplyService extends BaseBehavior {
             await showStepsNow();
         }
         // The system-note marker goes to every model call of this turn, a retry for repetition included
+        const live = hooks.live;
         const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
         const stopSteps = async () => {
             if (!steps) return;
@@ -865,11 +856,6 @@ export class DmReplyService extends BaseBehavior {
             await showStepsNow();
         };
 
-        // Do not let a joined batch, synthetic note, file or reviewed text borrow a live message's draft.
-        const lessonArgs: [boolean?, boolean?, boolean?, DmReplyHooks['lesson']?] =
-            hooks.lesson && !hooks.note && !usedReviewNotes && !attachments.length && !hooks.pointedArtifactIds?.length && hooks.lesson.words === augmented
-                ? [false, false, false, hooks.lesson]
-                : [];
         try {
             for await (const chunk of this.aiService.generateBotResponseStream(
                 botId,
@@ -882,15 +868,16 @@ export class DmReplyService extends BaseBehavior {
                 context,
                 undefined,
                 this.adminApiService ?? undefined,
-                undefined,
+                live?.controller.signal,
                 images.length ? images : undefined,
                 'dm',
                 config.toolTimeoutSeconds,
                 config.roomUrl,
-                peopleInRoom,
-                ...lessonArgs
+                peopleInRoom
             )) {
+                if (live?.stopped) break;
                 if (chunk.reset || chunk.toolSteps?.length) {
+                    live?.reset();
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
@@ -931,7 +918,15 @@ export class DmReplyService extends BaseBehavior {
                     toolSignInDelivery?.(false);
                     return { text: '', media: [], replyLimit: chunk.replyLimit };
                 }
-                if (chunk.content) fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+                if (chunk.content) {
+                    fullMessage = appendStreamedChunk(fullMessage, chunk.content);
+                    // Only the outer generator's released words. Cards, review material, claims still subject
+                    // to correction and anything the end-of-turn checks would remove wait for the saved event.
+                    if (live && !chunk.metadata?.error) {
+                        live.append(chunk.content, words => usedReviewNotes || !!turnMemory?.pendingCards ||
+                            claimsArtifactSaved(words) || !this.responseProcessor || this.responseProcessor.leaksPrompt(words));
+                    }
+                }
                 if (chunk.metadata?.tokensUsed) tokensUsed = chunk.metadata.tokensUsed;
                 if (chunk.metadata?.latency) latency = chunk.metadata.latency;
                 if (chunk.metadata?.promptTokens) promptTokens = chunk.metadata.promptTokens;
@@ -941,11 +936,21 @@ export class DmReplyService extends BaseBehavior {
                 if (chunk.done) break;
             }
         } catch (error) {
+            if (live?.stopped) {
+                await stopSteps();
+                toolSignInDelivery?.(false);
+                return { text: '', media: [], answeredTogether: true };
+            }
             console.error(`[DmReplyService] AI error for bot ${botId}:`, error);
             await stopSteps();
             // The reply failed before the card could go with it: it is shown at a later reply
             toolSignInDelivery?.(false);
             return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
+        }
+        if (live?.stopped) {
+            await stopSteps();
+            toolSignInDelivery?.(false);
+            return { text: '', media: [], answeredTogether: true };
         }
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
@@ -1005,6 +1010,7 @@ export class DmReplyService extends BaseBehavior {
                     aiProviderRef: config.aiProviderRef,
                     spaceName: DM_SPACE_NAME,
                     context,
+                    abortSignal: live?.controller.signal,
                     processed,
                     processedMessage: processed.cleaned,
                     fullMessage,
@@ -1051,6 +1057,7 @@ export class DmReplyService extends BaseBehavior {
         } catch (error) {
             await stopSteps();
             toolSignInDelivery?.(false);
+            if (live?.stopped) return { text: '', media: [], answeredTogether: true };
             throw error;
         }
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
@@ -1059,25 +1066,18 @@ export class DmReplyService extends BaseBehavior {
         // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
         // failed or was not sent never calls it, and a newer message drops them
         const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
-        // What this reply asks their yes for: its line is the question, and the chat's own time of that line is when it reached them
-        let askedCalls: HeldCall[] = [];
         const keep = (eventId?: string) => {
             // Only the event Matrix accepted (its id) confirms the jobs whose lines it carries: a send that was suppressed, or that gave no id, confirmed nothing
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            // A line with no event id reached nobody: what it held stays unasked
-            if (eventId) askedCalls = turnMemory?.skillHeld?.filter((one) => one.asking === askId) ?? [];
-            else heldUnasked(turnMemory?.skillHeld, askId);
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes, { ask: askId, room: hooks.roomId });
+            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
         const keepWarning = (words: string, eventId?: string) => {
             if (!eventId || kept) return;
             kept = true;
-            // The question was held back with the words: the line that went instead asks nothing
-            heldUnasked(turnMemory?.skillHeld, askId);
             memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
         };
 
@@ -1094,8 +1094,6 @@ export class DmReplyService extends BaseBehavior {
         // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
         const pendingCards = playerMemory?.pendingCards;
         if (playerMemory) delete playerMemory.pendingCards;
-        const offered = playerMemory?.pendingSkillOffer;
-        if (playerMemory) delete playerMemory.pendingSkillOffer;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
         // The card's title and the running job's title come from the model and from Orbit's job list: a credential in either is hidden HERE, before the card, its body, the typed-yes offer and the tap all
@@ -1158,16 +1156,6 @@ export class DmReplyService extends BaseBehavior {
         return {
             text: replyText,
             media,
-            askedYes: () => askedCalls.length > 0,
-            askedAt: (at: number | undefined) => {
-                for (const one of askedCalls) {
-                    // Asked again since, or never asked (a later line got there first): this time is not its question's
-                    if (one.askedBy !== askId || one.asking !== undefined) continue;
-                    // Without the chat's own time for the question, no yes can be told to have come after it
-                    if (at === undefined) one.closed = true;
-                    else one.askedAt = at;
-                }
-            },
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
             },
@@ -1189,7 +1177,6 @@ export class DmReplyService extends BaseBehavior {
             ...(cardsOutcome.cards ? { cards: cardsOutcome.cards } : {}),
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks } : {}),
-            ...(offered && replyText.trim() ? { skillOffer: { botId: config.botId, ...offered } } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),

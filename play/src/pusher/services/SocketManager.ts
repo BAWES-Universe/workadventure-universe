@@ -13,6 +13,7 @@ import type {
     ChatMembersQuery,
     ChatPersonAnswer,
     ChatPersonQuery,
+    DoorBackQuery,
     EmoteEventMessage,
     ErrorApiData,
     ErrorMessage,
@@ -89,18 +90,17 @@ import { gaugeManager } from "./GaugeManager";
 import { apiClientRepository } from "./ApiClientRepository";
 import { getPeopleInRooms } from "./PeopleInRooms";
 import { adminService } from "./AdminService";
+import { askDoorBack } from "./DoorBack";
 import { chatIdVerifier, verifyChatId, withoutChatIdUpdate, withoutUncheckedChatId } from "./ChatIdVerifier";
 import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
 import { MatrixAreaMembership } from "./MatrixAreaMembership";
 import { checkCallSpaceRoom, checkSpaceJoin, otherCallAccounts } from "./SpaceJoinPolicy";
 import { toGlobalSpaceName } from "./SpaceNames";
-import { isPrivateCallSpace, memberId } from "./PrivateCalls/MediaIdentity";
 import { SocketsByIdentifier } from "./SocketsByIdentifier";
 import { BubbleSpaceGrants } from "./BubbleSpaceGrants";
 import { FriendsPresence } from "./FriendsPresence";
 import type { UniverseRoomsData } from "./UniverseRooms";
-import { PrivateCalls } from "./PrivateCalls/PrivateCalls";
 import { FriendsRings } from "./FriendsRings";
 import type { OrbitFriendSettings } from "./FriendsService";
 import {
@@ -141,11 +141,6 @@ export class SocketManager implements ZoneEventListener {
     public readonly friendsPresence = new FriendsPresence<Socket>({
         send: (socket, friendsUpdateMessage) => this.sendFriendsUpdate(socket, friendsUpdateMessage),
         lookupPlaces: (playUris) => friendsService.getPlaces(playUris),
-    });
-    public readonly privateCalls = new PrivateCalls<Socket>({
-        send: (client, update) => this.sendFriendsUpdate(client, { update }),
-        sockets: (uuid) => this.friendsPresence.socketsOf(uuid),
-        evict: (client, space) => this.handleLeaveSpace(client, `private:${space}`),
     });
     public readonly friendsRings = new FriendsRings<Socket>({
         send: (socket, friendsUpdateMessage) => this.sendFriendsUpdate(socket, friendsUpdateMessage),
@@ -668,7 +663,6 @@ export class SocketManager implements ZoneEventListener {
         }
         try {
             // After untrack: a ring ends once its friend has no tab left.
-            this.privateCalls.closed(client);
             this.friendsRings.closed(client);
         } catch (e) {
             Sentry.captureException(e);
@@ -786,7 +780,6 @@ export class SocketManager implements ZoneEventListener {
 
         this.forwardMessageToBack(client, pusherToBackMessage);
         this.friendsPresence.setStatus(client, playerDetailsMessage.availabilityStatus);
-        this.privateCalls.status(client, playerDetailsMessage.availabilityStatus);
 
         const spacePromises = Array.from(socketData.spaces).map(async (spaceName: string) => {
             const space = this.spaces.get(spaceName);
@@ -794,7 +787,7 @@ export class SocketManager implements ZoneEventListener {
                 await this.checkClientIsPartOfSpace(client, spaceName);
                 const changedFields = space.applyAndGetUpdatedFieldsForUserFromSetPlayerDetails(
                     client,
-                    isPrivateCallSpace(space.localName) ? { ...playerDetailsMessage, chatID: "" } : playerDetailsMessage
+                    playerDetailsMessage
                 );
                 if (changedFields) {
                     return space.forwarder.updateUser(changedFields.partialSpaceUser, changedFields.changedFields);
@@ -1382,9 +1375,6 @@ export class SocketManager implements ZoneEventListener {
             );
         }
 
-        if (message.user && isPrivateCallSpace(space.localName)) {
-            message.user.spaceUserId = memberId(space.localName, client.getUserData());
-        }
         const updatedSpaceUser = space.applyAndGetUpdatedFieldsForUserFromUpdateSpaceUserMessage(client, message);
         if (updatedSpaceUser) {
             space.forwarder.updateUser(updatedSpaceUser.partialSpaceUser, updatedSpaceUser.changedFields);
@@ -1481,6 +1471,17 @@ export class SocketManager implements ZoneEventListener {
                 Sentry.captureException(e);
                 console.warn("SocketManager => handleRoomsFromSameWorldQuery => error while sending error message", e);
             }
+        }
+    }
+
+    async handleDoorBackQuery(client: Socket, query: DoorBackQuery): Promise<AnswerMessage["answer"]> {
+        const socketData = client.getUserData();
+        try {
+            return { $case: "doorBackAnswer", doorBackAnswer: await askDoorBack(socketData, query) };
+        } catch (e) {
+            console.warn("SocketManager => handleDoorBackQuery => could not reach the other room", e);
+            Sentry.captureException(e);
+            return { $case: "error", error: { message: "Could not reach the other room" } };
         }
     }
 
@@ -1596,7 +1597,10 @@ export class SocketManager implements ZoneEventListener {
         }
         const { action, targetUuid, chosenAgo, device, seq, seen } = query;
         // Orbit orders the choices of one person's devices by this server's clock
-        const chosenAt = chosenAgo === undefined ? undefined : Math.max(0, Date.now() - chosenAgo);
+        const chosenAt =
+            chosenAgo === undefined || !Number.isFinite(chosenAgo)
+                ? undefined
+                : Math.max(0, Date.now() - Math.max(0, chosenAgo));
         const everydayBlock = action === "block_requests" || action === "unblock_requests";
         if (!(everydayBlock ? this.requestBlockLimiter : this.friendActionLimiter).take(client)) {
             return { $case: "error", error: { message: "rate_limited" } };
@@ -1606,14 +1610,14 @@ export class SocketManager implements ZoneEventListener {
         }
         const userUuid = client.getUserData().userUuid;
         try {
+            // What a page sends of its own choice goes on only as far as Orbit reads it
+            const counted = (value: number | undefined) =>
+                value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
             const relationship = await friendsService.act(userUuid, targetUuid, action, chosenAt, {
-                device,
-                seq,
-                seen,
+                device: device !== undefined && device.length <= 100 ? device : undefined,
+                seq: counted(seq),
+                seen: counted(seen),
             });
-            if (action === "block" || action === "block_requests" || action === "remove") {
-                this.privateCalls.relationshipChanged(userUuid, targetUuid, action !== "remove");
-            }
             if (action === "remove" || action === "block") {
                 this.friendsPresence.unlink(userUuid, targetUuid);
             }
@@ -2060,7 +2064,7 @@ export class SocketManager implements ZoneEventListener {
             publicEvent: {
                 ...publicEvent,
                 ...(spaceEvent ? { spaceEvent } : {}),
-                senderUserId: memberId(space.localName, socketData),
+                senderUserId: socketData.spaceUserId,
             },
         });
     }
@@ -2089,7 +2093,7 @@ export class SocketManager implements ZoneEventListener {
             $case: "privateEvent",
             privateEvent: {
                 ...privateEvent,
-                senderUserId: memberId(space.localName, socketData),
+                senderUserId: socketData.spaceUserId,
             },
         });
     }

@@ -589,7 +589,7 @@ message QueryMessage {
     RingReplyQuery ringReplyQuery = 27;
     ChatPersonQuery chatPersonQuery = 28;
     UploadCopiesQuery uploadCopiesQuery = 29;
-    PrivateCallQuery privateCallQuery = 60;
+    DoorBackQuery doorBackQuery = 30;
   }
 }
 
@@ -623,6 +623,42 @@ message RoomsFromSameWorldQuery {
 }
 
 message RoomsFromSameUniverseQuery {
+}
+
+/************************** DOOR BACK **************************/
+
+enum DoorBackAction {
+  DOOR_BACK_CHECK = 0;
+  DOOR_BACK_ADD = 1;
+  DOOR_BACK_REMOVE = 2;
+}
+
+// A door placed here can have a door back in the room it leads to.
+message DoorBackQuery {
+  string roomUrl = 1; // the other room
+  DoorBackAction action = 2;
+  // The look of the door to add there.
+  string style = 3;
+  optional string color = 4;
+  optional string size = 5;
+  optional string image = 6;
+  optional string label = 7;
+}
+
+message DoorBackAnswer {
+  bool allowed = 1; // this person may edit the other room
+  bool present = 2; // a door there leads back here
+  bool removable = 3; // one of them was added by "door back", so it can be taken away again
+}
+
+// From the pusher to the back, once the person's rights in the other room are known.
+message DoorBackMessage {
+  DoorBackQuery query = 1;
+  string fromPath = 2; // the room the person is in, as a path
+  repeated string userTags = 3;
+  bool userCanEdit = 4;
+  string userUUID = 5;
+  string userName = 6;
 }
 
 /************************** FRIENDS **************************/
@@ -754,6 +790,13 @@ message FriendSettingsAnswer {
   FriendSettings settings = 1;
 }
 
+// One direct chat's transient Game stream. Never a room, presence or chat-history event.
+message LiveWordsMessage {
+  string replyId = 1;
+  string state = 2; // writing | final | stopped | clear
+  string body = 3;
+}
+
 // Pushed to a player while they are connected.
 message FriendsUpdateMessage {
   oneof update {
@@ -767,61 +810,12 @@ message FriendsUpdateMessage {
     RingEnded ringEnded = 4;
     // What came of a ring you made.
     RingResult ringResult = 5;
-    PrivateCallEvent privateCallEvent = 6;
-    PrivateCallHistory privateCallHistory = 7;
-    FriendsListChanged privateCallsChanged = 8;
   }
 }
 
 message FriendPresenceUpdate {
   string uuid = 1;
   FriendPresence presence = 2;
-}
-
-// The acting account comes exclusively from the signed-in connection.
-// Page identity is ephemeral and only used to resume a dropped connection.
-message PrivateCallQuery {
-  string action = 1;
-  string targetUuid = 2;
-  string callId = 3;
-  string pageId = 4;
-  string callFrom = 5;
-}
-
-message PrivateCallGrant {
-  string uuid = 1;
-  string name = 2;
-  double allowedAt = 3;
-  bool isFriend = 4;
-}
-
-message PrivateCallAnswer {
-  string result = 1;
-  bool allowed = 2;
-  bool allowedByMe = 3;
-  bool isFriend = 4;
-  string targetUuid = 5;
-  string callFrom = 6;
-  repeated PrivateCallGrant grants = 7;
-}
-
-message PrivateCallEvent {
-  string callId = 1;
-  string phase = 2;
-  string peerUuid = 3;
-  string name = 4;
-  string chatId = 5;
-  string spaceName = 6;
-  double startedAt = 7;
-  bool isFriend = 8;
-}
-
-message PrivateCallHistory {
-  string callId = 1;
-  string chatId = 2;
-  string callerName = 3;
-  bool missed = 4;
-  double durationMs = 5;
 }
 
 message FriendsListChanged {
@@ -951,7 +945,7 @@ message AnswerMessage {
     RingReplyAnswer ringReplyAnswer = 25;
     ChatPersonAnswer chatPersonAnswer = 26;
     UploadCopiesAnswer uploadCopiesAnswer = 27;
-    PrivateCallAnswer privateCallAnswer = 60;
+    DoorBackAnswer doorBackAnswer = 28;
   }
 }
 
@@ -1540,6 +1534,7 @@ message BotReplyLimitMessage {
   string who = 3;       // "guest" | "member" | "maker": which button the card shows
   string botId = 4;
   string botName = 5;
+  optional bool noTime = 6;  // the person has no Universe AI replies at all: name no time
 }
 
 /**

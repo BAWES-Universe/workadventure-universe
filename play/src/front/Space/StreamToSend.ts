@@ -38,14 +38,6 @@ export function streamToSend(
         [localStreamStore, space.isStreamingStore, space.showsCameraToStreamersStore, callGate],
         ([$localStream, $isStreaming, $showsCamera, $callGate]): LocalStreamStoreValue | undefined => {
             const name = space.getName?.();
-            // Includes a Stage's audience camera, which can transmit while isStreaming is false.
-            if (
-                name !== undefined &&
-                !cameraAllowedIn(name, $callGate) &&
-                (!$isStreaming || !microphoneAllowedIn(name, $callGate))
-            ) {
-                return undefined;
-            }
             if ($isStreaming) {
                 // While a call is live, what each space may carry follows the call (never the microphone in two places)
                 if (name === undefined || !$callGate || $localStream.type !== "success" || !$localStream.stream) {

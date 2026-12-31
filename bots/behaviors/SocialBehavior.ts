@@ -5,7 +5,7 @@
 import type { ChatUpload } from '../services/ChatFiles';
 import { BaseBehavior, createConversationState, type BehaviorConfig } from './BaseBehavior';
 import { greetingReplyId } from '../client/GreetingReply';
-import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
+import type { PositionInterface } from '../types/Position';
 import { PositionMessage_Direction } from '@workadventure/messages';
 import type { SpaceUser } from '@workadventure/messages';
 import { ConversationMemory } from '../memory/ConversationMemory';
@@ -529,9 +529,7 @@ export class SocialBehavior extends BaseBehavior {
                 }
                 this.bot?.sendStreamMessage(spaceName, responseId, '', true, greeting);
                 // Record bot's message in memory
-                const memory = this.memoryFor(botId, playerId);
-                memory?.dropUnasked?.(botId, playerId);
-                memory?.addMessage(botId, playerId, greeting, 'bot', spaceName);
+                this.memoryFor(botId, playerId)?.addMessage(botId, playerId, greeting, 'bot', spaceName);
             } catch (error) {
                 if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                     console.warn(`[SocialBehavior] Error sending greeting (attempt ${attempt + 1}), will retry:`, error);

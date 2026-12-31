@@ -24,18 +24,17 @@
     } from "./RoomCard";
     import { lowerChatForVisit } from "./lowerChatForVisit";
     import { ANSWER_KEPT_MS, roomCardAccountStore, roomCardAnswer, roomLiveViewStore } from "./roomCardData";
-    import { roomMapPicture } from "./roomMapPicture";
-    import { IconLock } from "@wa-icons";
+    import { IconLock, IconLogin } from "@wa-icons";
 
     /**
      * A room link sent in chat, shown as the room: its picture, who is there now and Visit, which moves you there in
      * this tab with the chat still open.
      */
     export let link: RoomLink;
+    /** On the sender's own (blue) bubble the card is darker. */
+    export let mine = false;
     /** The card is the whole message. */
     export let alone = false;
-    /** Nothing is around it, not even a bubble. */
-    export let bare = false;
     /** The message text above no longer shows the link, so the card shows it when it has nothing else to show. */
     export let linkHidden = false;
 
@@ -120,38 +119,7 @@
         .slice(0, AVATARS);
     $: line = presence ? hereLine(presence, $partner?.uuid) : undefined;
     $: lineText = line ? hereText(line) : "";
-
-    // Its picture: the one somebody made of the map, else one drawn here from the map itself, once the card is near the
-    // screen. Until there is one, and where there can be none, the same place shows the brand's colours and a door.
-    let near = false;
-    let drawn: { from: string; picture: string } | undefined;
-    $: made = answer?.status === "open" && !pictureFailed ? answer.pictureUrl : undefined;
-    $: mapUrl = answer?.status === "open" ? answer.mapUrl : undefined;
-    $: if (near && !made && mapUrl) draw(mapUrl);
-    $: picture = made ?? (drawn && drawn.from === mapUrl ? drawn.picture : undefined);
-
-    function draw(from: string) {
-        roomMapPicture(from, get(gameSceneStore)?.room?.mapStorageUrl)
-            .then((found) => {
-                if (found && from === mapUrl) drawn = { from, picture: found };
-            })
-            .catch((error) => console.error(error));
-    }
-
-    function watch(node: HTMLElement) {
-        if (typeof IntersectionObserver === "undefined") {
-            near = true;
-            return;
-        }
-        const observer = new IntersectionObserver(
-            (entries) => {
-                near = entries[entries.length - 1]?.isIntersecting ?? near;
-            },
-            { rootMargin: "200px" }
-        );
-        observer.observe(node);
-        return { destroy: () => observer.disconnect() };
-    }
+    $: picture = answer?.status === "open" && !pictureFailed ? answer.pictureUrl : undefined;
 
     function hereText(line: NonNullable<ReturnType<typeof hereLine>>): string {
         const words = $LL.chat.roomCard;
@@ -211,183 +179,184 @@
 
 {#if !answered}
     <div
-        class="room-card"
+        class="room-card room-card-loading"
+        class:room-card-mine={mine}
         class:room-card-alone={alone}
-        class:room-card-bare={bare}
         data-testid="roomCardLoading"
         aria-busy="true"
     >
-        <div class="room-card-scene room-card-waiting" />
         <div class="room-card-bar w-1/2" />
         <div class="room-card-bar w-1/3" />
         <div class="room-card-pill" />
     </div>
 {:else if answer?.status === "open"}
-    <div class="room-card" class:room-card-alone={alone} class:room-card-bare={bare} data-testid="roomCard" use:watch>
-        <!-- One box of one size whoever is in the room, so the card never changes shape -->
-        <div class="room-card-scene" class:room-card-peopled={avatars.length > 0} data-testid="roomCardScene">
-            {#if picture}
-                <img
-                    class="room-card-picture"
-                    src={picture}
-                    alt=""
-                    draggable="false"
-                    referrerpolicy="no-referrer"
-                    data-testid="roomCardPicture"
-                    on:error={() => (pictureFailed = true)}
-                />
-            {:else}
-                <span class="room-card-door" data-testid="roomCardDoor">
-                    <PlaceKindIcon kind="room" size={avatars.length > 0 ? 38 : 46} />
-                </span>
+    <div class="room-card" class:room-card-mine={mine} class:room-card-alone={alone} data-testid="roomCard">
+        {#if picture || avatars.length > 0}
+            <div class="room-card-scene" class:room-card-scene-plain={!picture}>
+                {#if picture}
+                    <img
+                        class="room-card-picture"
+                        src={picture}
+                        alt=""
+                        loading="lazy"
+                        draggable="false"
+                        referrerpolicy="no-referrer"
+                        on:error={() => (pictureFailed = true)}
+                    />
+                {/if}
+                {#if avatars.length > 0}
+                    <div class="room-card-avatars" aria-hidden="true">
+                        {#each avatars as person (person.uuid)}
+                            <span class="room-card-avatar">
+                                <WokaImage layers={person.woka} selectedTextures={{}} canvasSize={64} />
+                            </span>
+                        {/each}
+                    </div>
+                {/if}
+            </div>
+        {/if}
+        <div class="room-card-body">
+            <div class="room-card-room">
+                <PlaceKindIcon kind="room" size={16} />
+                <span class="room-card-name" dir="auto">{answer.room}</span>
+            </div>
+            {#if answer.world}
+                <div class="room-card-world">
+                    <PlaceKindIcon kind="world" size={13} />
+                    <span class="truncate" dir="auto">{answer.world}</span>
+                </div>
             {/if}
             {#if presence && presence.count > 0}
                 <span class="room-card-count" data-testid="roomCardCount">
                     <span class="room-card-dot" />{$LL.chat.roomCard.hereNow({ count: presence.count })}
                 </span>
             {/if}
-            {#if avatars.length > 0}
-                <div class="room-card-avatars" aria-hidden="true">
-                    {#each avatars as person (person.uuid)}
-                        <span class="room-card-avatar">
-                            <WokaImage layers={person.woka} selectedTextures={{}} canvasSize={64} />
-                        </span>
-                    {/each}
-                </div>
+            {#if lineText}
+                <div class="room-card-here-line" data-testid="roomCardPeople">{lineText}</div>
             {/if}
-        </div>
-        <div class="room-card-room">
-            <PlaceKindIcon kind="room" size={20} />
-            <span class="room-card-name" dir="auto">{answer.room}</span>
-        </div>
-        {#if answer.world || answer.universe}
-            <div class="room-card-where">
-                {#if answer.world}
-                    <span class="room-card-place">
-                        <PlaceKindIcon kind="world" size={14} />
-                        <span dir="auto">{answer.world}</span>
-                    </span>
-                {/if}
-                {#if answer.universe}
-                    <span class="room-card-place">
-                        <PlaceKindIcon kind="universe" size={15} />
-                        <span dir="auto">{answer.universe}</span>
-                    </span>
-                {/if}
-            </div>
-        {/if}
-        {#if lineText}
-            <div class="room-card-here-line" data-testid="roomCardPeople">{lineText}</div>
-        {/if}
-        {#if here}
-            <span class="room-card-you" data-testid="roomCardHere">{$LL.chat.botStatus.inThisRoom()}</span>
-        {:else if confirming}
-            <div class="room-card-question" role="alert">{question}</div>
-            <div class="room-card-choice">
+            {#if here}
+                <span class="room-card-you" data-testid="roomCardHere">{$LL.chat.botStatus.inThisRoom()}</span>
+            {:else if confirming}
+                <div class="room-card-question" role="alert">{question}</div>
+                <div class="room-card-choice">
+                    <button
+                        type="button"
+                        class="u-cta-secondary room-card-button"
+                        on:click={() => (confirming = false)}
+                        data-testid="roomCardStay"
+                    >
+                        {$LL.chat.roomCard.stay()}
+                    </button>
+                    <button type="button" class="u-cta room-card-button" on:click={go} data-testid="roomCardLeave">
+                        {$LL.chat.botStatus.visit()}
+                    </button>
+                </div>
+            {:else}
                 <button
                     type="button"
-                    class="u-cta-secondary room-card-button"
-                    on:click={() => (confirming = false)}
-                    data-testid="roomCardStay"
+                    class="u-cta room-card-button"
+                    aria-label={$LL.chat.roomCard.visitAria({ room: answer.room })}
+                    on:click={visit}
+                    data-testid="roomCardVisit"
                 >
-                    {$LL.chat.roomCard.stay()}
-                </button>
-                <button type="button" class="u-cta room-card-button" on:click={go} data-testid="roomCardLeave">
+                    <IconLogin font-size={15} />
                     {$LL.chat.botStatus.visit()}
                 </button>
-            </div>
-        {:else}
-            <button
-                type="button"
-                class="u-cta room-card-button"
-                aria-label={$LL.chat.roomCard.visitAria({ room: answer.room })}
-                on:click={visit}
-                data-testid="roomCardVisit"
-            >
-                {$LL.chat.botStatus.visit()}
-            </button>
-        {/if}
+            {/if}
+        </div>
     </div>
 {:else if answer}
-    <div class="room-card" class:room-card-alone={alone} class:room-card-bare={bare} data-testid="roomCardClosed">
-        <div class="room-card-closed">
-            <IconLock font-size="18" class="flex-none mt-0.5" />
-            <div class="min-w-0">
-                <div class="room-card-closed-title">
-                    {answer.status === "sign_in" ? $LL.chat.roomCard.signInTitle() : $LL.chat.roomCard.lockedTitle()}
+    <div class="room-card" class:room-card-mine={mine} class:room-card-alone={alone} data-testid="roomCardClosed">
+        <div class="room-card-body">
+            <div class="room-card-closed">
+                <IconLock font-size="18" class="flex-none mt-0.5" />
+                <div class="min-w-0">
+                    <div class="room-card-closed-title">
+                        {answer.status === "sign_in"
+                            ? $LL.chat.roomCard.signInTitle()
+                            : $LL.chat.roomCard.lockedTitle()}
+                    </div>
+                    {#if answer.status === "unavailable"}
+                        <div class="room-card-closed-body">{$LL.chat.roomCard.lockedBody()}</div>
+                    {/if}
                 </div>
-                {#if answer.status === "unavailable"}
-                    <div class="room-card-closed-body">{$LL.chat.roomCard.lockedBody()}</div>
-                {/if}
             </div>
+            {#if answer.status === "sign_in"}
+                <button type="button" class="u-cta room-card-button" on:click={signIn} data-testid="roomCardSignIn">
+                    {$LL.chat.roomCard.signIn()}
+                </button>
+            {/if}
         </div>
-        {#if answer.status === "sign_in"}
-            <button type="button" class="u-cta room-card-button" on:click={signIn} data-testid="roomCardSignIn">
-                {$LL.chat.roomCard.signIn()}
-            </button>
-        {/if}
     </div>
 {:else if linkHidden}
     <!-- Orbit didn't answer: the link itself, which opens in this window. -->
-    <div class="room-card" class:room-card-alone={alone} class:room-card-bare={bare}>
-        <button type="button" class="room-card-fallback" on:click={visit} data-testid="roomCardFallback" dir="ltr">
-            {link.url}
-        </button>
-        {#if confirming}
-            <div class="room-card-question" role="alert">{question}</div>
-            <div class="room-card-choice">
-                <button type="button" class="u-cta-secondary room-card-button" on:click={() => (confirming = false)}>
-                    {$LL.chat.roomCard.stay()}
-                </button>
-                <button type="button" class="u-cta room-card-button" on:click={go}>
-                    {$LL.chat.botStatus.visit()}
-                </button>
+    <button type="button" class="room-card-fallback" on:click={visit} data-testid="roomCardFallback" dir="ltr">
+        {link.url}
+    </button>
+    {#if confirming}
+        <div class="room-card" class:room-card-mine={mine}>
+            <div class="room-card-body">
+                <div class="room-card-question" role="alert">{question}</div>
+                <div class="room-card-choice">
+                    <button
+                        type="button"
+                        class="u-cta-secondary room-card-button"
+                        on:click={() => (confirming = false)}
+                    >
+                        {$LL.chat.roomCard.stay()}
+                    </button>
+                    <button type="button" class="u-cta room-card-button" on:click={go}>
+                        {$LL.chat.botStatus.visit()}
+                    </button>
+                </div>
             </div>
-        {/if}
-    </div>
+        </div>
+    {/if}
 {/if}
 
 <style lang="scss">
-    /* The same card in a blue bubble, in a dark one and on its own: its own dark ground and edge, never see-through. */
     .room-card {
+        position: relative;
         box-sizing: border-box;
         width: 300px;
         max-width: calc(100% - 16px);
         margin: 2px 8px 8px;
-        padding: 9px;
-        border-radius: 18px;
-        background: #0e0c18;
-        border: 1px solid rgba(167, 139, 250, 0.28);
+        border-radius: 10px;
+        overflow: hidden;
+        background: rgba(255, 255, 255, 0.05);
+        border: 1px solid rgba(255, 255, 255, 0.1);
         color: white;
-        text-align: start;
+    }
+    .room-card-mine {
+        background: rgba(0, 0, 0, 0.18);
+        border-color: rgba(255, 255, 255, 0.18);
     }
     .room-card-alone {
         margin-top: 8px;
     }
-    .room-card-bare {
-        max-width: 100%;
-        margin: 0;
-    }
-    .room-card-scene {
-        position: relative;
-        height: 128px;
-        border-radius: 11px;
-        overflow: hidden;
-        background: linear-gradient(135deg, rgba(139, 44, 245, 0.6), rgba(61, 90, 245, 0.5));
-    }
-    .room-card-waiting {
-        background: rgba(255, 255, 255, 0.08);
+    .room-card-loading {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 10px;
     }
     .room-card-bar,
     .room-card-pill {
-        height: 14px;
-        margin: 12px 4px 0;
+        height: 12px;
         border-radius: 9999px;
         background: rgba(255, 255, 255, 0.08);
     }
     .room-card-pill {
-        height: 40px;
-        margin-inline: 0;
+        height: 32px;
+    }
+    .room-card-scene {
+        position: relative;
+        width: 100%;
+        aspect-ratio: 1.91 / 1;
+        background: rgba(255, 255, 255, 0.05);
+    }
+    .room-card-scene-plain {
+        background: linear-gradient(135deg, rgba(139, 44, 245, 0.45), rgba(61, 90, 245, 0.35));
     }
     .room-card-picture {
         position: absolute;
@@ -396,22 +365,9 @@
         height: 100%;
         object-fit: cover;
     }
-    .room-card-door {
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        height: 100%;
-    }
-    /* The avatars stand along the bottom: the door moves up, clear of their heads. */
-    .room-card-peopled .room-card-door {
-        height: 62px;
-        padding-top: 6px;
-        box-sizing: border-box;
-    }
     .room-card-count {
-        position: absolute;
-        top: 8px;
-        inset-inline-start: 8px;
+        align-self: flex-start;
+        margin-top: 7px;
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -421,6 +377,13 @@
         font-size: 11.5px;
         font-weight: 700;
         line-height: 1.3;
+    }
+    /* With a picture or avatars the same count sits over the scene. */
+    .room-card-scene + .room-card-body .room-card-count {
+        position: absolute;
+        top: 8px;
+        inset-inline-start: 8px;
+        margin-top: 0;
     }
     .room-card-dot {
         width: 7px;
@@ -444,49 +407,44 @@
         min-width: 0;
         filter: drop-shadow(0 3px 3px rgba(0, 0, 0, 0.55));
     }
+    .room-card-body {
+        display: flex;
+        flex-direction: column;
+        padding: 9px 10px 10px;
+    }
     .room-card-room {
         display: flex;
-        align-items: flex-start;
-        gap: 8px;
-        margin: 12px 4px 0;
-    }
-    .room-card-room :global(svg) {
-        margin-top: 2px;
+        align-items: center;
+        gap: 7px;
+        min-width: 0;
     }
     .room-card-name {
-        min-width: 0;
-        font-size: 19px;
+        font-size: 14px;
         font-weight: 700;
-        line-height: 1.25;
-        overflow-wrap: anywhere;
+        line-height: 1.3;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
     }
-    .room-card-where {
+    .room-card-world {
         display: flex;
-        flex-wrap: wrap;
-        gap: 3px 14px;
-        margin: 6px 4px 0;
-        font-size: 13px;
-        line-height: 1.35;
-        color: rgba(255, 255, 255, 0.72);
-    }
-    .room-card-place {
-        display: inline-flex;
         align-items: center;
         gap: 6px;
+        margin-top: 3px;
         min-width: 0;
-        max-width: 100%;
-        overflow-wrap: anywhere;
+        font-size: 12px;
+        line-height: 1.3;
+        color: rgba(255, 255, 255, 0.65);
     }
     .room-card-here-line {
-        margin: 7px 4px 0;
-        font-size: 13px;
+        margin-top: 7px;
+        font-size: 12.5px;
         line-height: 1.35;
-        color: rgba(255, 255, 255, 0.72);
         overflow-wrap: anywhere;
     }
     .room-card-question {
-        margin: 10px 4px 0;
-        font-size: 13px;
+        margin-top: 9px;
+        font-size: 12.5px;
         font-weight: 700;
         line-height: 1.35;
         overflow-wrap: anywhere;
@@ -495,52 +453,55 @@
         display: flex;
         gap: 8px;
     }
-    .room-card-button,
-    .room-card-you {
-        display: flex;
+    .room-card-button {
+        display: inline-flex;
         flex: 1;
         align-items: center;
         justify-content: center;
-        width: 100%;
-        min-height: 40px;
-        margin: 12px 0 0;
-        padding: 0 14px;
+        gap: 6px;
+        min-height: 32px;
+        margin: 9px 0 0;
+        padding: 0 12px;
         border-radius: 9999px;
-        box-sizing: border-box;
-        font-size: 14px;
+        font-size: 12px;
         font-weight: 700;
         line-height: 1;
         color: white;
-    }
-    .room-card-button {
         cursor: pointer;
         -webkit-tap-highlight-color: transparent;
     }
     .room-card-you {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 32px;
+        margin-top: 9px;
+        border-radius: 9999px;
         background: rgba(255, 255, 255, 0.08);
+        font-size: 12px;
+        font-weight: 700;
         color: rgba(255, 255, 255, 0.8);
     }
     .room-card-closed {
         display: flex;
         align-items: flex-start;
         gap: 10px;
-        margin: 3px 4px;
     }
     .room-card-closed-title {
-        font-size: 15px;
+        font-size: 13.5px;
         font-weight: 700;
-        line-height: 1.25;
+        line-height: 1.3;
     }
     .room-card-closed-body {
-        margin-top: 2px;
-        font-size: 13px;
+        margin-top: 3px;
+        font-size: 12px;
         line-height: 1.35;
-        color: rgba(255, 255, 255, 0.72);
+        color: rgba(255, 255, 255, 0.65);
     }
     .room-card-fallback {
         display: block;
         margin: 0;
-        padding: 3px 4px;
+        padding: 8px 10px;
         border: 0;
         background: transparent;
         color: inherit;
@@ -550,27 +511,15 @@
         overflow-wrap: anywhere;
         cursor: pointer;
     }
-    /* On a touch screen the card is a little wider and each button a full tap target. */
+    /* On a touch screen each button is a full 44px tap target. */
     @media (pointer: coarse) {
-        .room-card {
-            width: 322px;
-        }
-        .room-card-scene {
-            height: 138px;
-        }
-        .room-card-peopled .room-card-door {
-            height: 72px;
-        }
-        .room-card-name {
-            font-size: 20px;
-        }
         .room-card-button,
         .room-card-you {
-            min-height: 46px;
-            font-size: 15px;
+            min-height: 44px;
+            font-size: 13px;
         }
         .room-card-pill {
-            height: 46px;
+            height: 44px;
         }
     }
 </style>

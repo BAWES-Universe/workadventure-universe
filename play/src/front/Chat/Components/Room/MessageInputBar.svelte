@@ -53,7 +53,8 @@
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import type { ChatMessage, ChatRoom } from "../../Connection/ChatConnection";
     import type { ProximitySession } from "../../Connection/Proximity/ProximitySessions";
-    import LL from "../../../../i18n/i18n-svelte";
+    import LL, { locale } from "../../../../i18n/i18n-svelte";
+    import StopWriting from "../../LiveWords/StopWriting.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import KeyPasteStrip from "../../Bricks/Apps/KeyPasteStrip.svelte";
@@ -76,7 +77,6 @@
     import LazyEmote, { warmEmojiPicker } from "../../../Components/EmoteMenu/LazyEmote.svelte";
     import type { PickedEmoji } from "../../../Components/EmojiPicker/emojiData";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
-    import { composerSeedStore } from "../../Stores/ComposerSeedStore";
     import { draftMessageService } from "../../Services/DraftMessageService";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -136,6 +136,8 @@
     export let inputHint: string | undefined = undefined;
     /** Whether the mic shows. A bot's direct messages hide it until bots can hear notes. */
     export let allowVoiceNotes = true;
+    export let stopWriting: (() => void) | undefined = undefined;
+    export let hasLiveWords = false;
     /** Words only: no files, GIFs or voice notes. The Brick for guests (#1997) can only read what is written. */
     export let textOnly = false;
 
@@ -306,14 +308,6 @@
     let draftLoaded = false;
     let restoredDraftFor: string | undefined;
     $: restoreContinuedDraft($proximitySessions, draftLoaded);
-
-    // Words another screen asked this chat's box to start with ("Teach it in chat"): put there once, never over what is typed
-    $: takeSeed($composerSeedStore, draftLoaded);
-    function takeSeed(seed: { roomId: string; text: string } | undefined, loaded: boolean) {
-        if (!loaded || seed?.roomId !== room.id) return;
-        composerSeedStore.set(undefined);
-        if (isEmptyMessage(message)) message = seed.text;
-    }
 
     function restoreContinuedDraft(sessions: ProximitySession<ChatMessage>[], loaded: boolean) {
         if (!loaded || !(room instanceof ProximityChatRoom)) return;
@@ -1580,7 +1574,9 @@
 >
     <!-- Above the field: who is typing, what the message replies to, then the preview of the link being typed. -->
     <div class="above-field flex flex-col gap-2 p-2 absolute top-0 -translate-y-full w-full pointer-events-none">
-        <TypingUsers typingMembers={$typingMembers} />
+        {#if !hasLiveWords}
+            <TypingUsers typingMembers={$typingMembers} />
+        {/if}
         {#if $selectedChatMessageToReply !== null}
             <ReplyPreview message={$selectedChatMessageToReply} onClose={unselectChatMessageToReply} />
         {/if}
@@ -1651,6 +1647,9 @@
                 <IconPaperclip font-size={18} />
             </button>
         {/if}
+        {#if stopWriting && !voiceActive}
+            <StopWriting stop={stopWriting} locale={$locale} />
+        {/if}
         {#if gifPickerAvailable && !textOnly}
             <button
                 data-testid="gifPickerButton"
@@ -1684,7 +1683,7 @@
         bind:this={voiceComposer}
         bind:active={voiceActive}
         onStart={startVoiceNote}
-        canRecord={canRecordVoice}
+        canRecord={canRecordVoice && !stopWriting}
         onSend={sendVoiceNote}
         onError={(text) => showUploadError(text)}
     />

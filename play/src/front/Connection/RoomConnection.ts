@@ -39,7 +39,6 @@ import type {
     FriendSearchResult,
     FriendSettings,
     FriendSettingsUpdate,
-    PrivateCallQuery,
     RingAnswer,
     RingReplyAnswer,
     FriendsUpdateMessage,
@@ -51,6 +50,8 @@ import type {
     RemoveSpaceFilterMessage,
     RoomShortDescription,
     RoomsFromSameUniverseAnswer,
+    DoorBackQuery,
+    DoorBackAnswer,
     TokenExpiredMessage,
     UpdateWAMSettingsMessage,
     UploadEntityMessage,
@@ -1704,6 +1705,18 @@ export class RoomConnection implements RoomConnection {
         return answer.roomsFromSameWorldAnswer.roomDescriptions;
     }
 
+    /** Looks for, adds or removes the door in another room that leads back here. */
+    public async queryDoorBack(query: DoorBackQuery): Promise<DoorBackAnswer> {
+        const answer = await this.query({
+            $case: "doorBackQuery",
+            doorBackQuery: query,
+        });
+        if (answer.$case !== "doorBackAnswer") {
+            throw new Error("Unexpected answer");
+        }
+        return answer.doorBackAnswer;
+    }
+
     public async queryRoomsFromSameUniverse(): Promise<RoomsFromSameUniverseAnswer> {
         const answer = await this.query({
             $case: "roomsFromSameUniverseQuery",
@@ -1770,12 +1783,6 @@ export class RoomConnection implements RoomConnection {
             throw new Error("Unexpected answer");
         }
         return answer.friendSettingsAnswer.settings;
-    }
-
-    public async queryPrivateCall(privateCallQuery: PrivateCallQuery) {
-        const answer = await this.query({ $case: "privateCallQuery", privateCallQuery });
-        if (answer.$case !== "privateCallAnswer") throw new Error("Unexpected call answer");
-        return answer.privateCallAnswer;
     }
 
     public async queryRing(targetUuid: string): Promise<RingAnswer> {
