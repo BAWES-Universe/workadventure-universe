@@ -84,7 +84,10 @@
     $: groupLabel =
         listening === "on" && !listenLimited
             ? missed
-                ? $LL.say.voice.listen.rowLabel({ bot: botName, state: $LL.say.voice.listen.nameHint() })
+                ? $LL.say.voice.listen.rowLabel({
+                      bot: botName,
+                      state: $LL.say.voice.listen.nameHint({ bot: botName }),
+                  })
                 : $LL.say.voice.groupLabel.on({ bot: botName })
             : listening === "pending"
             ? $LL.say.voice.groupLabel.pending({ bot: botName })

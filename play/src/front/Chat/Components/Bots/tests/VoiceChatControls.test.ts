@@ -249,7 +249,7 @@ describe("voice in nearby chat (round 8)", () => {
             mount();
             t.say({ listening: "on", listeningReason: "not_addressed" });
             await settle();
-            expect(text()).toContain("Say the name first");
+            expect(text()).toMatch(/No reply\? Say “[^”{}]+” first/);
             expect(text()).not.toContain("Listening to you");
             microphone.set(false);
             await settle();

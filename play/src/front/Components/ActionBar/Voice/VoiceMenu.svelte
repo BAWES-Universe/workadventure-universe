@@ -110,7 +110,7 @@
         ? limited
             ? $LL.say.voice.listen.onLimit()
             : bot.listeningReason === "not_addressed"
-            ? $LL.say.voice.listen.nameHint()
+            ? $LL.say.voice.listen.nameHint({ bot: bot.name })
             : $LL.say.voice.listen.on()
         : listening === "pending"
         ? $LL.say.voice.listen.turningOn()

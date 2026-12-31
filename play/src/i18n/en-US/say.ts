@@ -120,7 +120,7 @@ const say: BaseTranslation = {
         listen: {
             resumeHint: "Paused. Open voice options and tap Keep talking.",
             micHint: "Your mic is off. Turn it on to speak.",
-            nameHint: "No reply. Say the name first and try again.",
+            nameHint: "No reply? Say “{bot}” first.",
             pausedOthers: "Listening paused · others joined",
             notListening: "Not listening",
             failed: "Couldn't start · check your connection",

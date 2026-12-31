@@ -25,7 +25,7 @@
             : !$voiceMicrophoneLive
             ? $LL.say.voice.listen.micHint()
             : bot?.listeningReason === "not_addressed"
-            ? $LL.say.voice.listen.nameHint()
+            ? $LL.say.voice.listen.nameHint({ bot: bot?.name ?? "" })
             : $LL.say.voice.listen.on()
         : listening === "pending"
         ? $LL.say.voice.listen.turningOn()
@@ -100,6 +100,8 @@
         gap: 2px;
     }
     .name {
+        align-self: flex-start;
+        max-width: 100%;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
@@ -109,7 +111,8 @@
     }
     .status {
         display: flex;
-        align-items: center;
+        align-items: flex-start;
+        text-wrap: balance;
         gap: 6px;
         overflow-wrap: anywhere;
         font-size: 0.8125rem;
@@ -118,6 +121,8 @@
     }
     .dot {
         flex: none;
+        /* Level with the first line, also when the words wrap */
+        margin-top: calc((1.3em - 8px) / 2);
         width: 8px;
         height: 8px;
         border-radius: 9999px;
