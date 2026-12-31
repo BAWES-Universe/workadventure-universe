@@ -4,7 +4,7 @@
  */
 
 /** Which reader a file goes to. */
-export type ReaderKind = 'word' | 'spreadsheet' | 'presentation' | 'archive' | 'pdf';
+export type ReaderKind = 'word' | 'spreadsheet' | 'presentation' | 'archive' | 'pdf' | 'email';
 
 export interface ReadJob {
     kind: ReaderKind;
@@ -83,4 +83,5 @@ export const READER_LABEL: Record<ReaderKind, string> = {
     presentation: 'PowerPoint file',
     archive: 'ZIP file',
     pdf: 'PDF',
+    email: 'email',
 };
