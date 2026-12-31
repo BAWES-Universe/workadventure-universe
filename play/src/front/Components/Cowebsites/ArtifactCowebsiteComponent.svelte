@@ -137,7 +137,6 @@
     let shareOpen = false;
     /** "why": opened from "See why", which goes to the reason page and never to the panel first. */
     let shareStart: "main" | "why" = "main";
-    let pickingPicture = false;
     let stoppedSharing = false;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     function explainOldLinks() {
@@ -1152,7 +1151,6 @@
 
     function toggleShare() {
         shareOpen = !shareOpen;
-        pickingPicture = false;
         if (!shareOpen) return;
         shareStart = "main";
         prepareShare();
@@ -1162,7 +1160,6 @@
     function showWhy() {
         shareStart = "why";
         shareOpen = true;
-        pickingPicture = false;
         prepareShare();
     }
 
@@ -2188,7 +2185,6 @@
     {#if menuOpen || shareOpen || sheetOpen}
         <div
             class="menu"
-            class:picking={shareOpen && pickingPicture}
             class:share={shareOpen && !sheetOpen}
             class:share-sheet={compact && shareOpen}
             style:bottom={compact && shareOpen ? `${coveredHeight}px` : undefined}
@@ -2278,13 +2274,7 @@
                     on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                 >
             {:else if shareOpen && opened?.you.owner && shown}
-                <SharePanel
-                    model={shareModel}
-                    actions={shareActions}
-                    {discovery}
-                    start={shareStart}
-                    bind:pickingPicture
-                />
+                <SharePanel model={shareModel} actions={shareActions} {discovery} start={shareStart} />
             {:else}
                 {#if opened}
                     {#await import("../../Artifacts/Discover/OpenActions.svelte") then actions}
@@ -2704,9 +2694,6 @@
         width: 100%;
         padding: 10px 16px 30px;
         border-radius: 24px 24px 0 0;
-    }
-    .menu.picking > :global(:not(.share-picture)) {
-        display: none;
     }
     .old-links {
         position: absolute;

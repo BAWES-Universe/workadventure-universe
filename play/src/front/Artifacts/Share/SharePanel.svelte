@@ -542,7 +542,7 @@
             {:else if $teams.state === "failed"}
                 <!-- Not read is not "none": the row says so instead of going away -->
                 <div class="place" data-testid="shareLibraryUnknown">
-                    <div class="line">
+                    <div class="line bare">
                         <span class="ico"><IconUsers font-size="21" /></span>
                         <span class="tx"><b>{words.libraries}</b><small>{words.unknown}</small></span>
                         <button type="button" class="pill" on:click={teams.load}>{words.retry}</button>
