@@ -87,6 +87,8 @@ describe('a spreadsheet file going out in a direct message', () => {
         expect(gone.sheetPart.sent).not.toHaveBeenCalled();
         // The words went before the files: the one that did not go is said too
         expect(client.sendText).toHaveBeenLastCalledWith(BOT_USER, ROOM, '1 of those files didn’t go through. Say “send the rest” and I’ll try again.');
+        // This split already has its own notice. A general missing-files message would duplicate it.
+        expect(client.sendMessage.mock.calls.filter((call) => call[2]?.msgtype === 'm.text')).toHaveLength(0);
     });
 
     it('is not counted when the chat server would not take it', async () => {
@@ -100,6 +102,25 @@ describe('a spreadsheet file going out in a direct message', () => {
         deps.reply.mockResolvedValueOnce({ text: 'Here you go.', media: [file] });
         await bridge.onEvent(say('split it'));
         expect(file.sheetPart.sent).not.toHaveBeenCalled();
+    });
+
+    it('rechecks the source before a second attempt without calling an unconfirmed spreadsheet missing', async () => {
+        const { client, deps, bridge } = setUp();
+        client.sendMessage.mockImplementation(async (...args: unknown[]) => {
+            if ((args[2] as { msgtype: string }).msgtype === 'm.file') throw new Error('no response');
+            return '$evt';
+        });
+        const allowed = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(true).mockResolvedValue(false);
+        const file = part('copy.xlsx', allowed);
+        await bridge.onEvent(invite);
+        deps.reply.mockResolvedValueOnce({ text: 'Here you go.', media: [file] });
+        await bridge.onEvent(say('copy it'));
+        expect(allowed).toHaveBeenCalledTimes(2);
+        expect(filesSent(client)).toHaveLength(1);
+        expect(file.sheetPart.sent).not.toHaveBeenCalled();
+        const notices = client.sendMessage.mock.calls.filter((call) => call[2]?.msgtype === 'm.text');
+        expect(notices).toHaveLength(1);
+        expect(notices[0][2].body).toContain('I could not confirm');
     });
 
     it('made for one person, does not go after someone else has come into the chat', async () => {
