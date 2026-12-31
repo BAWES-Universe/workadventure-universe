@@ -54,6 +54,16 @@ describe('artifact tools', () => {
         expect(change.function.description).toContain('small edits');
     });
 
+    it.each(['make_artifact', 'change_artifact'])('gives %s working alternatives for the locked frame', name => {
+        const tools = artifactToolDefinitions({ findWith: 'find_files', fileWith: true });
+        const help = tools.find(tool => tool.function.name === name)!.function.description;
+        for (const instruction of [
+            'type="button"', 'form submission', 'fetch', 'in memory', 'localStorage', 'sessionStorage', 'IndexedDB',
+            'pointerdown', 'setPointerCapture', 'pointermove', 'pointerup', 'pointercancel', 'touch-action: none',
+            'tap', 'AudioContext', 'target="_blank" rel="noopener"',
+        ]) expect(help).toContain(instruction);
+    });
+
     it('tells the model to put a soft dark fade behind words on a picture', () => {
         const [make] = artifactToolDefinitions();
         expect(make.function.description).toContain('put a soft dark fade behind them');

@@ -93,12 +93,21 @@ const WORDS_ON_PICTURES =
     'If the person asks for another look, make that look and never refuse it, and keep the words readable in it, on the ' +
     'page and in the small picture of its top on the card: with a solid backing, say, or by moving them off the photo. ';
 
+/** Keep both creation and edits consistent with Game's artifactHolder and Orbit's pagePolicy. */
+const PAGE_INTERACTIONS =
+    'In a page or app, wire every control to a real action. The frame blocks fetch, form submission, eval and modal dialogs. ' +
+    'Use <button type="button"> with a click handler and show results in the page. Keep state in memory for this opening. ' +
+    'Access to localStorage, sessionStorage, IndexedDB or cookies can throw and stop the script. ' +
+    'For mouse and touch drag, set touch-action: none on the handle, call setPointerCapture(event.pointerId) on pointerdown, ' +
+    'move on pointermove and finish on pointerup or pointercancel. Offer a tap alternative to native drag and drop. ' +
+    'Start playback or resume an AudioContext directly on a tap. Open another site only with a tapped ' +
+    '<a href="https://..." target="_blank" rel="noopener"> in a new tab. Navigating this frame away is blocked. ';
+
 /** How a page uses media, in make_artifact's description (#1510). */
 const MEDIA_HELP =
     'To play a song or show an image or video from this turn (one the person sent, or one your tools just made), pass it in ' +
     'media and use its name in the page as is: <audio src="song.mp3" controls crossorigin="anonymous">, <img src="cover.png">, ' +
-    '<video src="clip.mp4" controls playsinline>. Sound starts only from a tap, so give it a play button or controls. ' +
-    'For pages and mini apps only. ';
+    '<video src="clip.mp4" controls playsinline>. For pages and mini apps only. ';
 
 const MEDIA_PARAM = {
     type: 'array',
@@ -145,11 +154,10 @@ export function artifactToolDefinitions(
                     FILE_NOT_ARTIFACT(options.fileWith === true) +
                     'It shows in the chat as a card they tap to open, and they can ask you to change it afterwards. Say plainly what you made: ' +
                     '"a mini app", "a page", "a Doc in this chat", "a drawing". Do NOT paste the code ' +
-                    'into the chat. For an app or a page, send ONE complete HTML file with its style and script inside it. It runs in a ' +
-                    'locked box with no network except common libraries (cdnjs.cloudflare.com, cdn.jsdelivr.net, unpkg.com, fonts.googleapis.com); ' +
-                    'it cannot use the camera, microphone or location, or reach the game. A link to another site opens in a new tab when ' +
-                    'tapped: write it as <a href="https://..." target="_blank" rel="noopener">, so a "View booking" button really opens ' +
-                    'that booking. Make it work on a phone too. ' +
+                    'into the chat. For an app or a page, send ONE complete HTML file with its style and script inside it. Make it work on a phone too. ' +
+                    'The locked frame can load scripts from cdnjs.cloudflare.com, cdn.jsdelivr.net and unpkg.com, and fonts via fonts.googleapis.com. ' +
+                    'Use attached or embedded media only. It cannot use the camera, microphone or location, or reach the game. ' +
+                    PAGE_INTERACTIONS +
                     WORDS_ON_PICTURES +
                     MEDIA_HELP +
                     artifactLinkHelp(findWith === FIND_FILES_TOOL) +
@@ -183,6 +191,7 @@ export function artifactToolDefinitions(
                     'becomes a new version and the older ones are kept. Send the whole new file in "content" only when most of it changes. If the ' +
                     'person is not allowed to ask for changes you will be told: say so kindly. The songs, images and videos it carries stay ' +
                     'unless you drop them; to add or replace one, pass it in media (a new one with an existing name takes its place). ' +
+                    PAGE_INTERACTIONS +
                     'Call it silently, then say in one short line what changed.',
                 parameters: {
                     type: 'object',
