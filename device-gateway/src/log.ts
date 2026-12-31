@@ -9,6 +9,8 @@ export type Event =
     | "signed_in"
     | "unlinked"
     | "refused"
+    | "over"
+    | "bye"
     | "outdated"
     | "busy"
     | "bricks_changed"

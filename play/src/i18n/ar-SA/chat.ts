@@ -34,6 +34,13 @@ const chat: DeepPartial<Translation["chat"]> = {
         members: "{{count: لا أعضاء|عضو واحد|عضوان|?? أعضاء|?? عضوًا|?? عضو}}" as unknown as "{count}",
     },
     fileViewer: {
+        search: "بحث",
+        searchPlaceholder: "بحث في الملف",
+        zoomIn: "تكبير",
+        zoomOut: "تصغير",
+        matchCount: "{current} من {total}",
+        noMatches: "لا توجد نتائج",
+        pageList: "الصفحات",
         from: "من {name}",
         fromYou: "منك",
         opening: "جارٍ الفتح…",
@@ -1468,6 +1475,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         waiting: "تُزال المخلّفات من هذه الحواسيب عند تشغيل كل منها: {names}.",
         nothing: "لا شيء لمسحه الآن.",
         looking: "ما زلنا نفحص حواسيبك…",
+        lookingGaveUp: "تعذّر إكمال فحص حواسيبك.",
     },
     artifacts: {
         kindApp: "تطبيق مصغّر",
