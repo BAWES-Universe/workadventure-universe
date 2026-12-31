@@ -91,17 +91,17 @@ vi.mock("../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMes
 
 import { ArtifactController } from "../../../pusher/controllers/ArtifactController";
 import { discoverWords } from "../../../i18n/discover";
-import { discoverWords as shareWords } from "../../../i18n/discoverShare";
 import { savedWords } from "../../../i18n/savedGallery";
+import { sharePanelWords } from "../../../i18n/sharePanel";
+import { actions, model } from "../Share/testModel";
+import SharePanel from "../Share/SharePanel.svelte";
 import TemplateSheet from "../../Chat/Bricks/Templates/TemplateSheet.svelte";
 import GalleryWindow from "./GalleryWindow.svelte";
 import OpenActions from "./OpenActions.svelte";
-import DiscoverShare from "./DiscoverShare.svelte";
 import { discoverShare } from "./shareState";
 import { destination } from "./open";
 
 const words = discoverWords("en-US");
-const share = shareWords("en-US");
 const saved = savedWords("en-US");
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -529,7 +529,6 @@ afterEach(() => {
 
 const text = () => document.body.textContent ?? "";
 const shows = (line: string) => vi.waitFor(() => expect(text()).toContain(line), { interval: 5, timeout: 2000 });
-const gone = (line: string) => vi.waitFor(() => expect(text()).not.toContain(line), { interval: 5, timeout: 2000 });
 function buttons(name: string) {
     return Array.from(document.querySelectorAll<HTMLButtonElement>("button")).filter(
         (node) =>
@@ -797,28 +796,30 @@ describe("Discover, end to end in the game", () => {
         const controller = discoverShare(MEETUP);
         const publication = { kind: "published", version: 2, at: "2026-12-19T08:00:00.000Z", changes: false } as const;
         controller.connect(true, publication, "en-US");
-        const sheet = new DiscoverShare({
+        const panel = sharePanelWords("en-US");
+        const sheet = new SharePanel({
             target,
-            props: { controller, publication, publishedAt: "Today", publicTitle: "Summer meetup", changing: false },
+            props: {
+                model: model({ id: MEETUP, title: "Summer meetup", publication }),
+                actions: { ...actions(), listOnDiscover: () => controller.turnOnNext() },
+                discovery: controller,
+            },
         });
         views.push(sheet);
-        await vi.waitFor(() => expect(document.querySelector('[data-testid="discoverChoice"]')).not.toBeNull());
+        await vi.waitFor(() => expect(document.querySelector('[data-testid="shareDiscoverAdd"]')).not.toBeNull());
         expect(orbit.sent("discover/status")).toEqual([{ viewer: asked("sara") }]);
 
-        await press("discoverChoice");
-        await shows(share.question);
+        await press("shareDiscoverAdd");
+        await shows(panel.addExplain);
         expect(orbit.sent("discover")).toEqual([]);
         await press("discoverConfirm");
-        await shows(share.checking);
-        await shows(share.meanwhile);
+        await shows(panel.checkingLink);
         expect(orbit.sent("discover")).toEqual([{ viewer: asked("sara"), on: true }]);
         await vi.waitFor(() =>
             expect(game.shared).toHaveBeenCalledWith(
                 expect.objectContaining({ destination: "discover", listed: false })
             )
         );
-        expect(text()).toContain(share.picture);
-        expect(text()).toContain(share.cover);
 
         // Nobody else finds it while it is being checked
         game.token = "omar";
@@ -837,16 +838,8 @@ describe("Discover, end to end in the game", () => {
         game.token = "sara";
         orbit.pass(MEETUP);
         await controller.read();
-        await shows(share.listed + " · Games");
-        await shows(share.public);
-
-        // Sara keeps it out of the Games shelf (New only)
-        const select = document.querySelector<HTMLSelectElement>('[data-testid="discoverShare"] select');
-        if (!select) throw new Error("No shelf choice");
-        expect(select.value).toBe("auto");
-        select.value = "none";
-        select.dispatchEvent(new Event("change"));
-        await vi.waitFor(() => expect(orbit.sent("discover").at(-1)).toEqual({ viewer: asked("sara"), shelf: "none" }));
+        await shows(panel.onDiscover + " · Games");
+        expect(document.querySelector('[data-testid="shareSeeDiscover"]')).not.toBeNull();
 
         game.token = "omar";
         const listed = new GalleryWindow({ target: browse, props: { visible: true } });
@@ -854,18 +847,18 @@ describe("Discover, end to end in the game", () => {
         await press("Discover");
         await shows("Summer meetup");
         await press("Games");
-        await vi.waitFor(() => expect(titles()).toEqual(["Pixel Quiz"]));
+        await vi.waitFor(() => expect(titles()).toContain("Summer meetup"));
         listed.$destroy();
         views = views.filter((view) => view !== listed);
 
         // Sara takes it off Discover; her link is untouched and Omar no longer finds it
         game.token = "sara";
-        sheet.askToRemove();
-        await shows(share.removeQuestion);
-        await press("discoverConfirm");
+        document.querySelector<HTMLButtonElement>('[data-testid="shareDiscover"] button')?.click();
+        await press("discoverRemove");
         await vi.waitFor(() => expect(orbit.sent("discover").at(-1)).toEqual({ viewer: asked("sara"), on: false }));
-        await gone(share.checking);
-        expect(document.querySelector('[data-testid="discoverChoice"]')?.getAttribute("aria-checked")).toBe("false");
+        await vi.waitFor(() =>
+            expect(document.querySelector('[data-testid="shareDiscover"]')?.getAttribute("data-state")).toBe("off")
+        );
         expect(game.shared).toHaveBeenCalledOnce();
 
         game.token = "omar";

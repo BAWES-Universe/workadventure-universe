@@ -218,7 +218,7 @@ describe("Send to in a document's Download list", () => {
     });
 });
 
-describe("What Anyone with the link says about Discover", () => {
+describe("What Share says about Discover", () => {
     beforeAll(() => {
         loadLocale("en-US");
         setLocale("en-US");
@@ -239,7 +239,7 @@ describe("What Anyone with the link says about Discover", () => {
     it.each([
         [false, true],
         [true, false],
-    ])("with Discover %s it says the page is not listed anywhere: %s", async (on, unlisted) => {
+    ])("with Discover %s the who page points to Discover: %s", async (on, unlisted) => {
         discover.status = status(on);
         const { target, view } = await open(NO_TABLE, {
             owner: true,
@@ -248,8 +248,11 @@ describe("What Anyone with the link says about Discover", () => {
         });
         byId(target, "artifactShare")?.click();
         await settle();
-        expect(target.textContent).toContain("No sign-in needed.");
-        expect(target.textContent?.includes("Not listed anywhere.")).toBe(unlisted);
+        expect(byId(target, "shareDiscover")?.getAttribute("data-state")).toBe(unlisted ? "off" : "on");
+        byId(target, "shareAccess")?.click();
+        await settle();
+        expect(target.textContent).toContain("No sign-in needed");
+        expect(target.textContent?.includes("To let everyone find it, add it to Discover.")).toBe(unlisted);
         view.$destroy();
     });
 });

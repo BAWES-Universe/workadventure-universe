@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import { tick } from "svelte";
 import { discoverWords } from "../../../i18n/discoverShare";
-import { setLocale } from "../../../i18n/i18n-svelte";
 import type { PublishState } from "../publishState";
 import type { DiscoverStatus, Shelf } from "./api";
 import {
@@ -16,7 +15,6 @@ import {
     writeFailure,
 } from "./share";
 import { discoverShare } from "./shareState";
-import DiscoverShare from "./DiscoverShare.svelte";
 import DiscoverStatusBar from "./DiscoverStatus.svelte";
 
 vi.mock("../../../i18n/i18n-svelte", async () => {
@@ -70,93 +68,6 @@ describe("Discover in Share", () => {
         expect(canTurnOn(page, false, false)).toBe(false);
         expect(canTurnOn(page, true, true)).toBe(false);
     });
-    it("requires a second tap, Escape cancels, one acknowledged change gives one receipt", async () => {
-        const { controller, client, success } = await fixture();
-        const target = document.createElement("div");
-        document.body.append(target);
-        const component = new DiscoverShare({
-            target,
-            props: {
-                controller,
-                publication: page,
-                publishedAt: "Thursday",
-                publicTitle: "Summer meetup",
-                changing: false,
-            },
-        });
-        try {
-            const choice = () => target.querySelector<HTMLButtonElement>('[role="radio"]')!;
-            expect(target.querySelector('[role="switch"]')).toBeNull();
-            expect(target.textContent).toContain(en.disclosure);
-            choice().click();
-            await tick();
-            expect(client.setDiscover).not.toHaveBeenCalled();
-            expect(target.textContent).toContain(en.privateEdits);
-            target
-                .querySelector("button")!
-                .dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-            await tick();
-            expect(choice().getAttribute("aria-checked")).toBe("false");
-            choice().click();
-            await tick();
-            const yes = target.querySelector<HTMLButtonElement>('[data-testid="discoverConfirm"]')!;
-            yes.click();
-            yes.click();
-            await flush();
-            expect(client.setDiscover).toHaveBeenCalledTimes(1);
-            expect(client.setDiscover).toHaveBeenCalledWith("summer", { on: true });
-            expect(success).toHaveBeenCalledWith("summer", false);
-            expect(target.textContent).toContain(en.checking);
-            expect(choice().getAttribute("aria-checked")).toBe("true");
-            expect(target.textContent).toContain(en.cover);
-            client.setDiscover.mockResolvedValueOnce({ discover: off });
-            component.askToRemove();
-            await tick();
-            expect(target.textContent).toContain(en.removeQuestion);
-            expect(target.textContent).toContain(en.linkRemains);
-            target.querySelector("button")!.click();
-            await tick();
-            expect(client.setDiscover).toHaveBeenCalledTimes(1);
-            expect(choice().getAttribute("aria-checked")).toBe("true");
-            component.askToRemove();
-            await tick();
-            target.querySelector<HTMLButtonElement>('[data-testid="discoverConfirm"]')!.click();
-            await flush();
-            expect(client.setDiscover).toHaveBeenLastCalledWith("summer", { on: false });
-            expect(success).toHaveBeenCalledTimes(1);
-            expect(choice().getAttribute("aria-checked")).toBe("false");
-        } finally {
-            component.$destroy();
-            target.remove();
-        }
-    });
-    it("offers removal of a saved listing without promising a private link will open", async () => {
-        const { controller, client } = await fixture(
-            { ...checking, state: "not_listed", version: null },
-            { kind: "none" }
-        );
-        const target = document.createElement("div");
-        const component = new DiscoverShare({
-            target,
-            props: {
-                controller,
-                publication: { kind: "none" },
-                publishedAt: "",
-                publicTitle: undefined,
-                changing: false,
-            },
-        });
-        try {
-            expect(target.querySelector('[role="radio"]')?.getAttribute("aria-checked")).toBe("false");
-            target.querySelector<HTMLButtonElement>("button:not(:disabled)")!.click();
-            await tick();
-            expect(target.textContent).toContain(en.accessUnchanged);
-            expect(target.textContent).not.toContain(en.linkRemains);
-            expect(client.setDiscover).not.toHaveBeenCalled();
-        } finally {
-            component.$destroy();
-        }
-    });
     it("updates the header bar on a check, opens the reason and clears it on access loss", async () => {
         const { controller, client } = await fixture(checking);
         const target = document.createElement("div");
@@ -189,56 +100,6 @@ describe("Discover in Share", () => {
             expect(target.querySelector('[data-testid="discoverStatus"]')).toBeNull();
         } finally {
             component.$destroy();
-        }
-    });
-    it("puts the shelf menu back on the confirmed shelf when a change is not saved", async () => {
-        const { controller, client } = await fixture(listed);
-        client.getShelves.mockResolvedValue([
-            ...shelves,
-            { id: "games", label: { en: "Games", ar: "ألعاب" }, slug: "games", artifactsOnly: true },
-        ]);
-        await controller.shelves();
-        client.setDiscover.mockRejectedValue(new Error("offline"));
-        const target = document.createElement("div");
-        const component = new DiscoverShare({
-            target,
-            props: { controller, publication: page, publishedAt: "", publicTitle: undefined, changing: false },
-        });
-        try {
-            const menu = target.querySelector("select")!;
-            menu.value = "games";
-            menu.dispatchEvent(new Event("change"));
-            await flush();
-            expect(client.setDiscover).toHaveBeenCalledWith("summer", { shelf: "games" });
-            expect(target.textContent).toContain(en.uncertain);
-            expect(menu.value).toBe("auto");
-        } finally {
-            component.$destroy();
-        }
-    });
-    it("shows the held message in RTL and requests review once without a new report", async () => {
-        const { controller, client } = await fixture({ ...checking, state: "needs_changes", held: true });
-        setLocale("ar-SA");
-        const target = document.createElement("div");
-        const component = new DiscoverShare({
-            target,
-            props: { controller, publication: page, publishedAt: "", publicTitle: undefined, changing: false },
-        });
-        try {
-            expect(target.querySelector("section")?.dir).toBe("rtl");
-            expect(target.textContent).toContain(ar.restricted);
-            const review = target.querySelector<HTMLButtonElement>('[data-testid="discoverStatus"] button')!;
-            expect(review.textContent).toContain(ar.review);
-            review.click();
-            review.click();
-            await flush();
-            expect(review.disabled).toBe(true);
-            expect(client.requestReview).toHaveBeenCalledTimes(1);
-            expect(client.requestReview).toHaveBeenCalledWith("i");
-            expect(target.textContent).toContain(ar.requested);
-        } finally {
-            component.$destroy();
-            setLocale("en-US");
         }
     });
     it("does not claim a result for a refusal, lost write or newer version", async () => {

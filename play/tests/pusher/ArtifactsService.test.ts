@@ -245,6 +245,14 @@ describe("ArtifactsService", () => {
         expect(other).toEqual({ status: "none" });
     });
 
+    it("tells nobody but the owner which Brick made it", async () => {
+        const data = { ...opened, you: { ...opened.you, owner: false } };
+        const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data })) };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        const answer = await service.open(ID, viewer, 2);
+        expect(answer.artifact).not.toHaveProperty("makerBotId");
+    });
+
     it("opens an artifact as the viewer, with the admin token, and keeps only what the game uses", async () => {
         const http = { put: vi.fn(), post: vi.fn(() => Promise.resolve({ data: opened })) };
         const service = new ArtifactsService("https://orbit.test", "secret", http);
@@ -256,7 +264,8 @@ describe("ArtifactsService", () => {
         );
         expect(answer.version.url).toBe(version.url);
         expect(answer.you).toEqual({ owner: true, change: true, manage: true, copy: true, inChat: true });
-        expect(answer.artifact).not.toHaveProperty("makerBotId");
+        // Its owner is told which Brick made it, to ask that one for a fix
+        expect(answer.artifact).toHaveProperty("makerBotId", "bot1");
         // An address of the bucket's never stops: nothing to tell about its life
         expect(answer.version).not.toHaveProperty("urlLifeMs");
         expect(answer.version).not.toHaveProperty("urlHasMedia");
