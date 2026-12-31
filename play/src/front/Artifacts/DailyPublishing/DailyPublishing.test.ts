@@ -117,6 +117,10 @@ describe("Sara’s week", () => {
         await tick();
         expect(text()).toContain(quiz.title);
         expect(host.querySelector(".daily.exclusive")).not.toBeNull();
+        // The tapped day is gone: the keyboard is on the way back, so Escape closes the day and not the window
+        await vi.waitFor(() =>
+            expect(document.activeElement).toBe(document.querySelector('[data-testid="savedBack"]'))
+        );
         document.querySelector<HTMLButtonElement>('[data-testid="savedBack"]')?.click();
         await tick();
         expect(host.querySelector(".daily.exclusive")).toBeNull();

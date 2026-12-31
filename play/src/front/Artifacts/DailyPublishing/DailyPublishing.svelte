@@ -6,7 +6,8 @@
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { yourArtifactsList } from "../chatArtifactsList";
     import PageBar from "../Discover/PageBar.svelte";
-    import { intoTop, keepPlace } from "../Discover/top";
+    import { focusWayBack, intoTop, keepPlace } from "../Discover/top";
+    import { yoursRequest } from "../Discover/Saved/navigation";
     import { accountNow, loadPersonal, type Draft, type Personal, type Pin } from "./api";
     import { byDate, dayDone, label, monthGrid, moveMonth, openProject, receipt, type ShareResult } from "./calendar";
     import DayEditor from "./DayEditor.svelte";
@@ -201,6 +202,7 @@
             const list = root?.closest(".list");
             if (list) list.scrollTop = 0;
         });
+        focusWayBack(root);
     }
     function closePage() {
         dayKey = "";
@@ -210,6 +212,15 @@
     function showDay(key: string) {
         if (days.has(key)) openPage(key);
     }
+    // "Your page" asks for the page itself, not for a day or pinned work that was open over it
+    onDestroy(
+        yoursRequest.subscribe((asked) => {
+            if (!asked) return;
+            dayKey = "";
+            profile = false;
+            share = undefined;
+        })
+    );
 </script>
 
 <div

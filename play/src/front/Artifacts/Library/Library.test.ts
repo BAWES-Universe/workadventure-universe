@@ -276,6 +276,45 @@ describe("the Library tab, coming back to the window", () => {
         expect(text()).not.toContain("Only in Alpha");
     });
 
+    it("goes back from a collection to Collections, where it was opened from, and then home", async () => {
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        vi.mocked(listShelves).mockResolvedValue({
+            shelves: ["Alpha", "Bravo", "Charlie", "Delta", "Echo"].map((name) => ({
+                id: name,
+                kind: "collection" as const,
+                name,
+                itemCount: 1,
+            })),
+            you: rights,
+        });
+        vi.mocked(listItems).mockResolvedValue({ items: [item], next: null, you: rights });
+        shown = new LibraryTab({ target: document.body, props: { visible: true, teamId: "falcon" } });
+        await settle();
+        const heading = () => document.querySelector(".page-top h2")?.textContent?.trim();
+        const back = () => document.querySelector<HTMLButtonElement>('[data-testid="savedBack"]');
+        const seeAll = [...document.querySelectorAll<HTMLButtonElement>("button.link")].pop();
+        seeAll?.focus();
+        seeAll?.click();
+        await settle();
+        expect(heading()).toBe(words.collections);
+        expect(document.activeElement).toBe(back());
+        const echo = () =>
+            [...document.querySelectorAll<HTMLButtonElement>("button.tile")].find((tile) =>
+                tile.textContent?.includes("Echo")
+            );
+        echo()?.focus();
+        echo()?.click();
+        await settle();
+        expect(heading()).toBe("Echo");
+        back()?.click();
+        await settle();
+        expect(heading()).toBe(words.collections);
+        await vi.waitFor(() => expect(document.activeElement).toBe(echo()));
+        back()?.click();
+        await settle();
+        expect(back()).toBeNull();
+    });
+
     it("takes a collection's small pictures away once it was emptied by someone else", async () => {
         const picture = { card: "https://files.example/old.webp", clip: null };
         const shelf = { id: "a", kind: "collection" as const, name: "Alpha", itemCount: 1 };

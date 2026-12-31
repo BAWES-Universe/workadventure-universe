@@ -99,7 +99,7 @@ const savedGallery: typeof english = {
     yourBricks: "بريكاتك",
     bricksOf: "بريكات {name}",
     youMade: "ما صنعته",
-    theyMade: "ما صنعه {name}",
+    theyMade: "أعمال {name}",
     seeAllOf: "عرض الكل ({n})",
     othersSee: "يرى الآخرون بريكاتك ومجموعاتك العامة وما هو على «اكتشف». وتبقى الروابط التي شاركتها تعمل.",
     nothingMade: "لا شيء هنا بعد. ما تصنعه بريكاتك يظهر هنا تلقائيًا.",

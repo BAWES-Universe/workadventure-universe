@@ -26,6 +26,8 @@
     function onKeyDown(event: KeyboardEvent & { currentTarget: HTMLElement }) {
         if (event.key !== "Escape" || event.defaultPrevented) return;
         if ((event.target as Element | null)?.closest?.("input, textarea, select, dialog")) return;
+        // A card's open menu takes the key first: it closes and keeps the page
+        if (event.currentTarget.querySelector('.actions [aria-expanded="true"]')) return;
         const back = event.currentTarget.querySelector<HTMLElement>(
             '.page-slot > :last-child [data-testid="savedBack"]'
         );

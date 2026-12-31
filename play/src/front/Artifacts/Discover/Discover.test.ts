@@ -298,6 +298,8 @@ describe("Discover in the artifact window", () => {
             expect(page).toHaveBeenLastCalledWith({ shelf: "games", format: "brick_template" });
             expect(text()).not.toContain(elsewhere.title);
             expect(text()).toContain(said.gameTemplates);
+            // The keyboard goes to the page's way back, so Escape closes the page and not the window
+            await vi.waitFor(() => expect(document.activeElement).toBe(find('[data-testid="savedBack"]')));
             // A page of its own: no chips, and its way back leads to everything on the shelf, which stays picked
             expect(list.querySelector('[data-testid="discoverShelf"]')).toBeNull();
             expect(list.querySelector(".games")).toBeNull();

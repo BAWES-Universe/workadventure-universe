@@ -7,7 +7,7 @@
     import Cover from "../Discover/Cover.svelte";
     import { artifactKindOf } from "../artifactCard";
     import PageBar from "../Discover/PageBar.svelte";
-    import { keepPlace } from "../Discover/top";
+    import { focusWayBack, keepPlace } from "../Discover/top";
     import {
         clearReports,
         codeOf,
@@ -248,19 +248,23 @@
         void load(team?.id);
     }
 
-    // A shelf, the collections and what was removed are pages: back returns to where they were opened from
-    let place: (() => void) | undefined;
+    // A shelf, the collections and what was removed are pages: back returns to where each was opened from
+    let pages: { from: View; place: () => void }[] = [];
     function openPage(next: View) {
-        if (view.kind === "home") place = keepPlace(root);
+        if (view.kind === "home") pages = [];
+        pages = [...pages, { from: view, place: keepPlace(root) }];
         view = next;
         void tick().then(() => {
             const list = root?.closest(".list");
             if (list) list.scrollTop = 0;
         });
+        focusWayBack(root);
     }
     function closePage() {
-        view = { kind: "home" };
-        place?.();
+        const last = pages[pages.length - 1];
+        pages = pages.slice(0, -1);
+        view = last?.from ?? { kind: "home" };
+        last?.place();
     }
 
     async function openShelfView(id: string) {
@@ -555,7 +559,12 @@
         {#if view.kind === "collections"}
             <div class="tiles">
                 {#each collections as one (one.id)}
-                    <button type="button" class="tile" on:click={() => openShelfView(one.id)}>
+                    <button
+                        type="button"
+                        class="tile"
+                        data-testid="libraryCollection"
+                        on:click={() => openShelfView(one.id)}
+                    >
                         {#key team.id + one.id}<LibraryMosaic teamId={team.id} shelf={one} recent={shown} />{/key}
                         <span
                             ><b dir="auto">{one.name}</b><small>{count(one.itemCount, words.item, words.items)}</small

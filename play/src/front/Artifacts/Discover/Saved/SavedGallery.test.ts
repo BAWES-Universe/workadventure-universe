@@ -450,6 +450,22 @@ describe("Saving in Discover", () => {
         await click("savedBack");
         await vi.waitFor(() => expect(document.activeElement).toBe(required("myCollections")));
     });
+    it("goes back one step from a collection on a page that was opened from a link", async () => {
+        const panel = new SavedTabs({
+            target: document.body,
+            props: { home: false, visible: true, focus: { maker: "sara" }, onOpen: fixture.open },
+        });
+        view = panel;
+        await shown(maker.bio);
+        const tile = () => document.querySelector<HTMLButtonElement>("button.row");
+        tile()?.focus();
+        tile()?.click();
+        await vi.waitFor(() => expect(document.body.textContent).not.toContain(maker.bio));
+        await vi.waitFor(() => expect(document.activeElement).toBe(required("savedBack")));
+        await click("savedBack");
+        // Back on the person's page, on what was tapped there
+        await vi.waitFor(() => expect(document.activeElement).toBe(tile()));
+    });
     it("leaves the keyboard where it is when a maker page is asked for from outside", async () => {
         const outside = document.body.appendChild(document.createElement("button"));
         mountYours();

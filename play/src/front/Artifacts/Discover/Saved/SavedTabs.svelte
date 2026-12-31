@@ -6,11 +6,10 @@
     import type { DiscoverCard } from "../api";
     import { signIn } from "../target";
     import PageBar from "../PageBar.svelte";
-    import { keepPlace } from "../top";
+    import { focusWayBack, keepPlace } from "../top";
     import ListedCard from "./ListedCard.svelte";
     import type { Collection } from "./api";
     import { requestedMaker, yoursRequest } from "./navigation";
-    import { focusLost } from "./focus";
     import Starred from "./Starred.svelte";
     import Curated from "./Curated.svelte";
     import MyCollections from "./MyCollections.svelte";
@@ -33,8 +32,8 @@
 
     let previous: typeof focus;
     let history: Tab[] = [];
-    // The way back to where each page was opened from
-    let places: (() => void)[] = [];
+    // The way back to where each page was opened from, one for each page of the history
+    let places: ((() => void) | undefined)[] = [];
     let panel: HTMLElement;
     let depth = 1;
     let signedIn = false;
@@ -46,7 +45,8 @@
         if (focus !== previous) {
             previous = focus;
             history = focus?.maker ? [{ kind: "maker", handle: focus.maker }] : [];
-            places = [];
+            // A page opened from a link has no place behind it
+            places = focus?.maker ? [undefined] : [];
         }
         if ($requestedMaker) {
             // Also asked for from outside this panel: the keyboard only follows when it was in here
@@ -67,11 +67,7 @@
             const list = panel?.closest(".list");
             if (list) list.scrollTop = 0;
             // The control that led here is gone, so the keyboard goes to the page's way back, which may be in the bar
-            if (follow && focusLost()) {
-                const root = panel?.closest(".your-artifacts") ?? panel;
-                const ways = root?.querySelectorAll<HTMLElement>('[data-testid="savedBack"]');
-                (ways?.[ways.length - 1] ?? panel)?.focus({ preventScroll: true });
-            }
+            if (follow) focusWayBack(panel);
         });
     }
     function push(next: Tab, follow = true) {

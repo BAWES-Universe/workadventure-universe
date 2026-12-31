@@ -12,7 +12,7 @@
     import Card from "./Card.svelte";
     import SavedTabs from "./Saved/SavedTabs.svelte";
     import PageBar from "./PageBar.svelte";
-    import { keepPlace } from "./top";
+    import { focusWayBack, keepPlace } from "./top";
     import { IconChevronLeft, IconSearch, IconX } from "@wa-icons";
 
     export let visible: boolean;
@@ -40,7 +40,7 @@
     let pages = 1;
     let scroll = 0;
     // "See all" opens a page: what was under it, for the way back
-    let below: { query: Query; pages: number; back: () => void } | undefined;
+    let below: { query: Query; pages: number; scroll: number; back: () => void } | undefined;
     let turn = 0;
     let wasVisible = false;
     let lastFocus: typeof focus;
@@ -179,9 +179,10 @@
         void read(false);
     }
     function openList(next: Query) {
-        const kept = { query, pages, back: keepPlace(view) };
+        const kept = { query, pages, scroll: container()?.scrollTop ?? 0, back: keepPlace(view) };
         select(next);
         below = kept;
+        focusWayBack(view);
     }
     function closeList() {
         const kept = below;
@@ -190,7 +191,8 @@
         query = kept.query;
         input = query.search;
         pages = kept.pages;
-        scroll = 0;
+        // Where the home was, so the list read again doesn't jump to the top
+        scroll = kept.scroll;
         void read(false);
         kept.back();
     }

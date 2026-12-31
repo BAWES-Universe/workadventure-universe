@@ -109,4 +109,31 @@ describe("Your artifacts in the window", () => {
         list.subscribe((state) => (ids = state.artifacts.map((artifact) => artifact.id)))();
         expect(ids).toEqual(["b"]);
     });
+
+    it("leaves Escape to a card's open menu, and only then takes it as the page's way back", async () => {
+        read.fetchPage.mockResolvedValue(page(["a"], null, 1));
+        component = new YourArtifactsCowebsiteComponent({ target, props: { visible: true } });
+        await tick();
+        const back = vi.fn();
+        // A page with its way back in the bar, and a card on it with its "…" menu open
+        const slot = target.querySelector('[data-top="page"]');
+        slot?.insertAdjacentHTML("beforeend", '<div><button data-testid="savedBack"></button></div>');
+        const way = slot?.querySelector("button");
+        if (way) way.onclick = back;
+        target
+            .querySelector(".list")
+            ?.insertAdjacentHTML(
+                "beforeend",
+                '<div class="actions"><button class="menu" aria-expanded="true"></button></div>'
+            );
+        const menu = target.querySelector<HTMLElement>(".actions .menu");
+        const escape = () => menu?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+        escape();
+        expect(back).not.toHaveBeenCalled();
+
+        menu?.setAttribute("aria-expanded", "false");
+        escape();
+        expect(back).toHaveBeenCalledTimes(1);
+    });
 });

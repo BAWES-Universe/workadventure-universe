@@ -33,6 +33,21 @@ export function intoTop(node: HTMLElement, where: "tabs" | "page") {
     };
 }
 
+/**
+ * A page has opened and what was tapped is gone: the keyboard goes to the page's way back, which may be in the bar.
+ * Left on nothing, Escape would close the whole window.
+ */
+export function focusWayBack(inside: HTMLElement | undefined): void {
+    tick()
+        .then(() => {
+            if (!focusLost()) return;
+            const root = inside?.closest(".your-artifacts") ?? inside;
+            const ways = root?.querySelectorAll<HTMLElement>('[data-testid="savedBack"]');
+            (ways?.[ways.length - 1] ?? inside)?.focus({ preventScroll: true });
+        })
+        .catch((error) => console.error(error));
+}
+
 const byTestId = (root: Element, id: string) =>
     Array.from(root.querySelectorAll<HTMLElement>("[data-testid]")).filter((node) => node.dataset.testid === id);
 
@@ -48,7 +63,15 @@ export function keepPlace(inside: HTMLElement | undefined): () => void {
     const active = document.activeElement;
     const from = active instanceof HTMLElement && root?.contains(active) ? active : undefined;
     const testid = from?.dataset.testid;
-    const at = root && from && testid ? byTestId(root, testid).indexOf(from) : -1;
+    const tag = from?.tagName;
+    // What was tapped may be drawn anew: it is found again by its test id, or else by what it says
+    const alike = () =>
+        !root || !tag
+            ? []
+            : testid
+            ? byTestId(root, testid)
+            : Array.from(root.querySelectorAll<HTMLElement>(tag.toLowerCase()));
+    const at = from ? alike().indexOf(from) : -1;
     const text = from?.textContent;
     return () => {
         let tries = 0;
@@ -66,15 +89,19 @@ export function keepPlace(inside: HTMLElement | undefined): () => void {
                 list.scrollTop = top;
                 done = Math.abs(list.scrollTop - top) <= 1;
             }
-            if (from && focusLost()) {
+            // A way back that stayed through the step back (a page under a page) doesn't keep the keyboard
+            const on = document.activeElement;
+            if (from && (focusLost() || (on instanceof HTMLElement && on.dataset.testid === "savedBack"))) {
+                const same = from.isConnected ? [] : alike().filter((node) => node.textContent === text);
                 const again = from.isConnected
                     ? from
-                    : root && testid
-                    ? byTestId(root, testid).filter((node) => node.textContent === text)[0] ??
-                      byTestId(root, testid)[at]
+                    : same.length === 1
+                    ? same[0]
+                    : same.length || testid
+                    ? alike()[at]
                     : undefined;
                 if (again) again.focus({ preventScroll: true });
-                else if (testid) done = false;
+                else done = false;
             }
             // Five seconds: a page that has not come back by then is not coming back as it was
             if (done || ++tries >= 100) {

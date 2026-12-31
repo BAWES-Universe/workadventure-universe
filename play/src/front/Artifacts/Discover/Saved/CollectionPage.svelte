@@ -5,6 +5,7 @@
     import { creditLine } from "../credit";
     import { openCard } from "../target";
     import PageBar from "../PageBar.svelte";
+    import { focusWayBack } from "../top";
     import {
         asCard,
         collectionRequest,
@@ -151,7 +152,7 @@
         if (menu && !(event.target as Element | null)?.closest?.("[data-menu]")) menu = false;
     }
     function escape(event: KeyboardEvent) {
-        if (event.key !== "Escape") return;
+        if (event.key !== "Escape" || !menu) return;
         event.stopPropagation();
         menu = false;
         menuButton?.focus();
@@ -162,13 +163,20 @@
 
 <div class="stack" tabindex="-1" bind:this={page}>
     {#if editing && collection}
-        <PageBar back={() => (editing = false)} name={w.edit} />
+        <PageBar
+            back={() => {
+                editing = false;
+                focusWayBack(page);
+            }}
+            name={w.edit}
+        />
         <CollectionEdit {collection} saved={accept} cancel={() => (editing = false)} />
     {:else}
         <!-- The bar names the collection only once its title here has scrolled away -->
         <PageBar back={close} name={collection?.title ?? ""} title={heading}>
             {#if owner && collection}
-                <span class="menu-anchor" data-menu>
+                <!-- svelte-ignore a11y-no-static-element-interactions -->
+                <span class="menu-anchor" data-menu on:keydown={escape}>
                     <button
                         type="button"
                         class="round"
@@ -179,8 +187,7 @@
                         on:click={() => (menu = !menu)}><IconDots font-size="22" /></button
                     >
                     {#if menu}
-                        <!-- svelte-ignore a11y-no-static-element-interactions -->
-                        <div class="menu" on:keydown={escape}>
+                        <div class="menu">
                             {#if collection.state !== "private"}
                                 <button
                                     type="button"
@@ -252,6 +259,7 @@
                         on:click={() => {
                             error = undefined;
                             editing = true;
+                            focusWayBack(page);
                         }}><IconEdit font-size="18" />{w.edit}</button
                     >
                 {/if}
