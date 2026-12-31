@@ -259,6 +259,34 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         }, 'tell-status');
     });
 
+    it('updates a waiting card quietly and keeps direct chat fields on the replacement', async () => {
+        const { bridge, sendMessage } = bridgeWith({});
+        const held = { v: 1, itemId: 'task', kind: 'watch', words: 'Check my flight', resumesAt: '2026-12-31T20:00:00Z' };
+        const check = { v: 1 as const, runId: 'run-1', itemId: 'task', items: [{ name: null }], told: 'abc0123456789def' };
+        const extra = {
+            replaces: '$earlier',
+            work: 'work-1',
+            check,
+            fields: { 'universe.held': held, body: 'ignored' },
+            content: { 'universe.brick_card': { buttons: [] }, msgtype: 'm.notice' },
+        };
+        await bridge.speakInDirectChat(BRICK, SARA, 'Still waiting.', 'brick-held:later', extra);
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, {
+            msgtype: 'm.notice',
+            body: '* Still waiting.',
+            'm.relates_to': { rel_type: 'm.replace', event_id: '$earlier' },
+            'm.new_content': {
+                msgtype: 'm.text',
+                body: 'Still waiting.',
+                'net.bawes.universe.alone': true,
+                'universe.held': held,
+                'universe.check': check,
+                'universe.brick_card': { buttons: [] },
+                'universe.brick_work': { v: 1, id: 'work-1', at: 'end' },
+            },
+        }, 'brick-held:later');
+    });
+
     it('says whether an earlier try’s words are what is in the chat, only when a try handed out again asks', async () => {
         const { bridge, client } = bridgeWith({});
         const getEvent = vi.fn(async () => ({ content: { body: 'One parcel arrived.' } }));
@@ -654,7 +682,12 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
                 keepHeldTold: async () => true,
                 report: async () => ({ tellPerson: false }),
             },
-            { say: (brickId, matrixUserId, text, transactionId) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId) },
+            {
+                say: async (brickId, matrixUserId, text, transactionId, extra) => {
+                    const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
+                    return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
+                },
+            },
             { warn: () => undefined }
         );
         expect(await runner.tick()).toBe(1);
