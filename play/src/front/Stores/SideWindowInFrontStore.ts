@@ -15,6 +15,12 @@ export const sideWindowInFrontStore = writable<"orbit" | "openHere">("openHere")
 export const windowBehindCardStore = writable(false);
 
 /**
+ * Orbit, a menu or a card is over the window, floating or a phone's sheet. The window itself sets this, for what in it
+ * must not act as if it were being looked at.
+ */
+export const openHereCoveredStore = writable(false);
+
+/**
  * On a phone, the window's sheet is tucked into a slim row above the bar instead of closed, so the bar and Orbit are
  * back. Opening or tapping a file or a link brings it up again.
  */

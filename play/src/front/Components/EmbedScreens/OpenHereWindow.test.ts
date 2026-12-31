@@ -7,6 +7,8 @@ vi.hoisted(() => {
 import { tick } from "svelte";
 import { get, writable } from "svelte/store";
 
+// The window tests do not connect to a WebRTC peer. The Node transport requires a native binary.
+vi.mock("@workadventure/simple-peer", () => ({ default: class {} }));
 vi.mock("../../Administration/AnalyticsClient", () => ({ analyticsClient: new Proxy({}, { get: () => () => {} }) }));
 vi.mock("../../Stores/CardOverWindowStore", () => ({ cardOverWindowStore: writable(false) }));
 // The window's close is the "Close all" of the open items, and Esc closes the item in front: neither has anything to close here.
@@ -22,7 +24,8 @@ import { emoteMenuStore } from "../../Stores/EmoteStore";
 import { expressTrayStore } from "../../Stores/ExpressStore";
 import { lightboxOpenStore } from "../../Stores/UserInputStore";
 import { askOpenHereForRoom } from "../../Stores/OpenHereSheetStore";
-import { openHereTuckedStore } from "../../Stores/SideWindowInFrontStore";
+import { openHereCoveredStore, openHereTuckedStore, sideWindowInFrontStore } from "../../Stores/SideWindowInFrontStore";
+import { modalVisibilityStore } from "../../Stores/ModalStore";
 import { coWebsiteRatio, fullScreenCowebsite } from "../../Stores/CoWebsiteStore";
 import { gameManager } from "../../Phaser/Game/GameManager";
 import type { GameScene } from "../../Phaser/Game/GameScene";
@@ -76,6 +79,29 @@ describe("OpenHereWindow Esc", () => {
             expect(closeFrontItem).not.toHaveBeenCalled();
         }
     });
+});
+
+describe("OpenHereWindow covered", () => {
+    it.each([true, false])(
+        "says when Orbit is over it (floating: %s), and no longer once it is closed",
+        async (floating) => {
+            const scene = vi.spyOn(gameManager, "tryGetCurrentGameScene").mockReturnValue(undefined);
+            const target = document.createElement("div");
+            document.body.append(target);
+            const component = new OpenHereWindow({ target, props: { floating } });
+            expect(get(openHereCoveredStore)).toBe(false);
+            modalVisibilityStore.set(true);
+            sideWindowInFrontStore.set("orbit");
+            await tick();
+            expect(get(openHereCoveredStore)).toBe(true);
+            component.$destroy();
+            expect(get(openHereCoveredStore)).toBe(false);
+            modalVisibilityStore.set(false);
+            sideWindowInFrontStore.set("openHere");
+            target.remove();
+            scene.mockRestore();
+        }
+    );
 });
 
 describe("OpenHereWindow asked for room", () => {

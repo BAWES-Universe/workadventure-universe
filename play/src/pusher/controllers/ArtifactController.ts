@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { Request, Response } from "express";
 import Debug from "debug";
 import { galleryRequest } from "../../common/SavedGallery";
-import { browseRoutes, memberRoutes } from "../../common/Discover";
+import { browseRoutes, copyRoute, memberRoutes } from "../../common/Discover";
 import { libraryRoutes } from "../../common/Library";
 import type { ResponseWithUserIdentifier } from "../middlewares/Authenticated";
 import { authenticated } from "../middlewares/Authenticated";
@@ -226,9 +226,7 @@ export class ArtifactController extends BaseHttpController {
                             `/api/artifacts/${id}/${action}`,
                             body.data,
                             who,
-                            route.answer,
-                            // Orbit counts a copy as an event, so it hears the person's opt-out too
-                            action === "copy" ? optOuts(req) : undefined
+                            route.answer
                         );
                     },
                     false,
@@ -284,6 +282,9 @@ export class ArtifactController extends BaseHttpController {
             res.status(200).send("");
         });
         this.app.options("/artifacts/:id/unpublish", (req: Request, res: Response) => {
+            res.status(200).send("");
+        });
+        this.app.options("/artifacts/:id/copy", (req: Request, res: Response) => {
             res.status(200).send("");
         });
         this.app.options("/artifacts/:id/pay", (req: Request, res: Response) => {
@@ -542,6 +543,38 @@ export class ArtifactController extends BaseHttpController {
                 });
             }
         );
+
+        /**
+         * @openapi
+         * /artifacts/{id}/copy:
+         *   post:
+         *     description: Make a private copy of the version on screen for the signed-in person.
+         *       Accepts the source chat when opened from a conversation. Answers { artifact, you }.
+         *     responses:
+         *       200:
+         *         description: The copy
+         *       401:
+         *         description: A guest
+         *       404:
+         *         description: No such artifact or version, or the person may not open it
+         *       429:
+         *         description: Too many requests; try again in a minute
+         */
+        this.app.post("/artifacts/:id/copy", [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
+            await this.answer(
+                req,
+                res,
+                "copy",
+                async (viewer, id, measure) => {
+                    if (!res.isLogged) throw new ArtifactsError("unauthorized", 401);
+                    const body = copyRoute.body.safeParse(req.body);
+                    if (!body.success) throw new ArtifactsError("invalid_request", 400);
+                    return artifactsService.copy(id, body.data.version, viewer(body.data.chat), measure, optOuts(req));
+                },
+                false,
+                true
+            );
+        });
 
         /**
          * @openapi

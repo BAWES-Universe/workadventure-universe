@@ -15,6 +15,7 @@
         openHereTuckedStore,
         sideWindowInFrontStore,
         windowBehindCardStore,
+        openHereCoveredStore,
     } from "../../Stores/SideWindowInFrontStore";
     import {
         openHereBehindChatMin,
@@ -62,6 +63,7 @@
     // until it closes, and stays open.
     $: windowBehindCardStore.set(floating && $cardOverWindowStore);
     $: behindOrbit = ($modalVisibilityStore && $sideWindowInFrontStore === "orbit") || $cardOverWindowStore;
+    $: openHereCoveredStore.set(behindOrbit);
     // The sheet is under the chat whenever the chat is open: chat opens in front, and the window rises behind it.
     // On a phone the window is behind the chat, except while its list of open items is up: the list comes to the front.
     $: behindChat = $chatVisibilityStore && (floating ? $windowInFrontStore === "chat" : !$openHereListOpenStore);
@@ -342,6 +344,7 @@
 
     onDestroy(() => {
         windowBehindCardStore.set(false);
+        openHereCoveredStore.set(false);
         openHereSheetHeightStore.set(0);
         // A sheet closed while tucked must not bring what Undo restores back tucked: it comes back up.
         openHereTuckedStore.set(false);

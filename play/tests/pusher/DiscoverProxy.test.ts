@@ -169,7 +169,11 @@ describe("Discover proxy", () => {
         expect(post).toHaveBeenCalledWith(
             "https://orbit.example/api/artifacts/" + path,
             { ...body, viewer: who },
-            config
+            {
+                headers: { Authorization: "test-only", "X-Artifact-Privacy": "allowed" },
+                maxRedirects: 0,
+                timeout: 10_000,
+            }
         );
         post.mockResolvedValue({ data: { artifact: { ...artifact, openScope: "link" }, you: { owner: true } } });
         expect((await request(path, body)).status).toBe(502);

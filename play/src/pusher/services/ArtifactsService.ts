@@ -1,6 +1,7 @@
 import type { AxiosRequestConfig } from "axios";
 import axios, { isAxiosError } from "axios";
 import { z } from "zod";
+import { copyRoute } from "../../common/Discover";
 import { ADMIN_API_TOKEN, ADMIN_API_URL } from "../enums/EnvironmentVariable";
 
 /**
@@ -107,7 +108,8 @@ export interface ArtifactAddressLife {
     urlHasMedia?: boolean;
 }
 export type OpenedArtifact = Omit<z.infer<typeof Opened>, "version"> & {
-    version: ArtifactVersionView & ArtifactAddressLife;
+    /** `hasMedia`: the page has songs, pictures or videos as files beside it, which a downloaded copy of it lacks. */
+    version: ArtifactVersionView & ArtifactAddressLife & { hasMedia?: boolean };
     renderToken?: string;
 };
 
@@ -298,15 +300,15 @@ export class ArtifactsService {
     }
 
     /** The controller supplies a fixed route and schema. A failed request must never log its search or report text. */
-    async discoverRequest(
+    async discoverRequest<Answer extends z.ZodTypeAny>(
         path: string,
         body: object,
         viewer: ArtifactViewer,
-        answer: z.ZodTypeAny,
-        privacy?: { dnt: boolean; gpc: boolean },
+        answer: Answer,
+        privacy?: { dnt: boolean; gpc: boolean; measure?: boolean },
         // The reasons for a refusal that the game may be told. Every other refusal stays indistinguishable.
         reasons: readonly string[] = []
-    ): Promise<unknown> {
+    ): Promise<z.infer<Answer>> {
         if (!this.baseUrl || !this.token) throw new ArtifactsError("unavailable", 503);
         try {
             const response = await this.http.post(
@@ -316,6 +318,7 @@ export class ArtifactsService {
                 {
                     headers: {
                         Authorization: this.token,
+                        ...measuredHeaders(privacy?.measure === true && !privacy.dnt && !privacy.gpc),
                         ...(privacy?.dnt ? { DNT: "1" } : {}),
                         ...(privacy?.gpc ? { "Sec-GPC": "1" } : {}),
                     },
@@ -323,7 +326,7 @@ export class ArtifactsService {
                     timeout: 10_000,
                 }
             );
-            return answer.parse(response.data);
+            return answer.parse(response.data) as z.infer<Answer>;
         } catch (error) {
             const status = isAxiosError(error) ? error.response?.status : undefined;
             if (isAxiosError(error) && status && status >= 400 && status < 500) {
@@ -359,6 +362,7 @@ export class ArtifactsService {
             ...(renderToken && intent === "window" && !answer.you.owner ? { renderToken } : {}),
             version: {
                 ...shown,
+                ...(media?.length ? { hasMedia: true } : {}),
                 ...(Number.isFinite(life) && life > 0
                     ? { urlLifeMs: life, ...(media?.length ? { urlHasMedia: true } : {}) }
                     : {}),
@@ -387,14 +391,17 @@ export class ArtifactsService {
     }
 
     /** The owner makes an older version the latest again: a new version with its file, so nothing is lost. */
-    restore(id: string, number: number, viewer: ArtifactViewer, measure = false): Promise<OpenedArtifact> {
-        return this.call(
+    async restore(id: string, number: number, viewer: ArtifactViewer, measure = false): Promise<OpenedArtifact> {
+        const answer = await this.call(
             `/api/artifacts/${encodeURIComponent(id)}/restore`,
             { viewer, number },
-            Opened,
+            Opened.extend({ version: OpenedVersionAnswer }),
             "post",
             measuredHeaders(measure)
         );
+        // eslint-disable-next-line @typescript-eslint/no-unused-vars -- Only an opening tells how long an address lives
+        const { urlExpiresAt, media, ...shown } = answer.version;
+        return { ...answer, version: { ...shown, ...(media?.length ? { hasMedia: true } : {}) } };
     }
 
     /** The owner says who can open it and who can ask for changes; the answer is the artifact as it now is. */
@@ -437,6 +444,19 @@ export class ArtifactsService {
             Shared,
             "post",
             measuredHeaders(measure)
+        );
+    }
+
+    /**
+     * The window and Discover copy the exact version shown. Only the new private card comes back.
+     */
+    copy(id: string, version: number, viewer: ArtifactViewer, measure = false, privacy = { dnt: false, gpc: false }) {
+        return this.discoverRequest(
+            `/api/artifacts/${encodeURIComponent(id)}/copy`,
+            { version },
+            viewer,
+            copyRoute.answer,
+            { ...privacy, measure }
         );
     }
 

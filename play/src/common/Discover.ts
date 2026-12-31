@@ -125,8 +125,20 @@ const change = z
     .strict()
     .refine((input) => input.on !== undefined || input.shelf !== undefined);
 // The copy route returns a new opening. Project only the new private card, never its file address or chat.
-const copy = {
-    body: z.object({ version: z.number().int().positive() }).strict(),
+export const copyRoute = {
+    body: z
+        .object({
+            version: z.number().int().positive(),
+            chat: z
+                .object({
+                    kind: z.enum(["nearby", "dm"]),
+                    ref: id,
+                })
+                .strict()
+                .refine((chat) => chat.kind === "nearby" || chat.ref.startsWith("!"))
+                .optional(),
+        })
+        .strict(),
     answer: z.object({
         artifact: z.object({
             id: z.string().uuid(),
@@ -140,5 +152,5 @@ const copy = {
         you: z.object({ owner: z.literal(true) }),
     }),
 };
-export type PrivateCopy = z.infer<typeof copy.answer>;
-export const memberRoutes = { discover: { body: change, answer }, "discover/status": { body: empty, answer }, copy };
+export type PrivateCopy = z.infer<typeof copyRoute.answer>;
+export const memberRoutes = { discover: { body: change, answer }, "discover/status": { body: empty, answer } };
