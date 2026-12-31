@@ -324,18 +324,21 @@
                 {:else if strip.kind === "live"}
                     <small>{$LL.chat.artifacts.liveBody()} {$LL.chat.artifacts.switchHelp()}</small>
                 {/if}
-                {#each strip.kind === "live" ? [] : strip.teams as one (one.id)}
-                    {#if $teams.refused[one.id]}
-                        <!-- Named where there is more than one, so each line is known for its team -->
-                        <small class="bad" role="alert" data-testid="shareStripRefused"
-                            >{strip.teams.length > 1 ? fill(words.theLibrary, { team: one.name }) + ": " : ""}{reason(
-                                $teams.refused[one.id],
-                                one.name,
-                                true
-                            )}</small
-                        >
-                    {/if}
-                {/each}
+                {#if strip.kind !== "live"}
+                    {@const asked = strip.teams}
+                    {#each asked as one (one.id)}
+                        {#if $teams.refused[one.id]}
+                            <!-- Named where there is more than one, so each line is known for its team -->
+                            <small class="bad" role="alert" data-testid="shareStripRefused"
+                                >{asked.length > 1 ? fill(words.theLibrary, { team: one.name }) + ": " : ""}{reason(
+                                    $teams.refused[one.id],
+                                    one.name,
+                                    true
+                                )}</small
+                            >
+                        {/if}
+                    {/each}
+                {/if}
             </div>
         {/if}
 
