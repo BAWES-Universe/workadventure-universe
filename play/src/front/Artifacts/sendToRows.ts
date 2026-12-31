@@ -16,7 +16,13 @@ import {
 } from "../Chat/Stores/ChatUserWokaStore";
 import type { PersonColourOf } from "../Chat/Stores/ChatUserWokaStore";
 import { directRoomsWithStore } from "../Chat/Components/OneList/OneListStore";
-import { brickPicture, myBricksByChatId, myDeletedBrickChatIds, withMyBricks } from "../Chat/Bricks/MyBricksStore";
+import {
+    brickPicture,
+    myBricksByChatId,
+    myDeletedBrickChatIds,
+    withMyBrickNames,
+    withMyBricks,
+} from "../Chat/Bricks/MyBricksStore";
 import { ownBrickInChat, type BrickCard } from "../Chat/Bricks/Brick";
 import type { SendTarget } from "./sendTo";
 import { isBrickChat, sendEntriesStore, type SendEntry } from "./sendToTargets";
@@ -106,7 +112,7 @@ export function createSendRows(): SendRows {
         ? createWokaByChatIdStore(scene.userProviderMerger, chatPeople)
         : readable(new Map<string, PictureStore>());
     const nameByChatId: Readable<Map<string, string>> = scene
-        ? createNameByChatIdStore(scene.userProviderMerger, chatPeople)
+        ? withMyBrickNames(createNameByChatIdStore(scene.userProviderMerger, chatPeople))
         : readable(new Map<string, string>());
     const colourByChatId = scene
         ? createColourByChatIdStore(scene.userProviderMerger)

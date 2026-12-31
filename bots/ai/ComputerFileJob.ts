@@ -47,7 +47,10 @@ const word = (value: unknown, max: number): string => (typeof value === 'string'
 
 const SECRET_IN_JOB = 'The job text holds what looks like a password or a key, and a card is not a place for one. Leave it out (the computer cannot be handed a password this way), say the job without it, and ask again.';
 
-/** Whether the words hold a credential, as typed and as a person reads them (see `readAsPlain`). */
+/**
+ * Whether the words hold a credential, as typed and as a person reads them (see `readAsPlain`). The chat's own rules decide it, header values included: the value of a custom header given to a command
+ * (`-H "X-Api-Key: …"`) is hidden whatever the name is (vote of 9 Dec: hide when unsure), so a job text that holds one is refused the same way, and the Brick is told to say the job without it.
+ */
 const holdsCredential = (text: string): boolean => holdsSecret(text) || holdsSecret(readAsPlain(text)) || holdsSecret(readAsJoined(text));
 
 /** What `runOfferFileTool` needs from the game: Orbit's two reads, and putting a card in the chat. */

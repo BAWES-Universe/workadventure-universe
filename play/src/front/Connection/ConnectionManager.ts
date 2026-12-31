@@ -42,10 +42,13 @@ import { setCurrentLocale } from "../Utils/locales";
 import { raceTimeout } from "../Utils/PromiseUtils";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { openChatRoom } from "../Chat/Utils";
+import { forgetSentRequestBlocks } from "../Chat/Services/UnsentRequestBlocks";
 import LL from "../../i18n/i18n-svelte";
+import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage";
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
+import { forgetDeviceLink, OptionalSignIn, pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
 import { LocalUser } from "./LocalUser";
@@ -213,15 +216,17 @@ class ConnectionManager {
      * in comes back to this room with the account's token, as through /login.
      */
     public goToSignIn(): void {
+        window.location.assign(this.signInUrlKeepingGuest()?.toString() ?? "/login");
+    }
+
+    /** The sign-in page for this room, leaving the guest on this device as they are. Null without a sign-in service. */
+    private signInUrlKeepingGuest(): URL | null {
         localUserStore.backupGuestName();
         // The guest's token stays in place here, but the account's token replaces it on the way back: keep it aside (#1430).
         localUserStore.keepGuestTokenAside();
-        if (!ENABLE_OPENID || !this._currentRoom) {
-            window.location.assign("/login");
-            return;
-        }
+        if (!ENABLE_OPENID || !this._currentRoom) return null;
         analyticsClient.loggedWithSso();
-        window.location.assign(this.openIdScreenUrl(this._currentRoom, true).toString());
+        return this.openIdScreenUrl(this._currentRoom, true);
     }
 
     /**
@@ -231,9 +236,14 @@ class ConnectionManager {
         analyticsClient.forgetPerson();
         // save the current token to use it in the redirect logout url
         const tokenTmp = localUserStore.getAuthToken();
+        // A message that was not sent does not stay on the device for the next person
+        forgetNotSentMessages();
         localUserStore.dropGuestTokenAside();
         // A chat a guest had with the Brick does not stay on the device for the next person
         localUserStore.dropGuestBrickChat();
+        // A device's square scanned by this person is not opened for whoever signs in next
+        forgetDeviceLink();
+        forgetSentRequestBlocks(localUserStore.getLocalUser()?.uuid);
         // Read before the token goes: a guest whose token was refused is not an account that signs out.
         const wasSignedIn = localUserStore.isLogged();
         //remove token in localstorage
@@ -513,6 +523,14 @@ class ConnectionManager {
                             };
                         }
                     }
+                }
+            }
+            // Opened from a device's square without an account on this device: to the sign-in page, once
+            // The guest stays as they are, so backing out of the sign-in page finds them unchanged
+            if (pendingDeviceLink() && !localUserStore.storedTokenIsAccounts() && takeDeviceLinkSignIn()) {
+                const redirect = this.signInUrlKeepingGuest();
+                if (redirect !== null) {
+                    return new OptionalSignIn(redirect);
                 }
             }
             // Todo: Replace with a real typing
