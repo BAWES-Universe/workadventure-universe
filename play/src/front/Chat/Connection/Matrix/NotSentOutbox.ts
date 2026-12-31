@@ -15,6 +15,7 @@
  *
  * There is one outbox for each SDK room, however many times the chat's own room object is made for it.
  */
+import { CALL_SPOKEN_KEY } from "@workadventure/shared-utils/src/Space/callSpaceName";
 import { EventStatus, EventType, RelationType, RoomEvent } from "matrix-js-sdk";
 import type { IEvent, MatrixClient, MatrixEvent, Room } from "matrix-js-sdk";
 import type { Readable } from "svelte/store";
@@ -217,6 +218,8 @@ export class NotSentOutbox {
     }
 
     private resend(event: MatrixEvent): void {
+        // Words said in a call go only into the chat of the two of them, also when they are sent again later
+        if (event.getContent()[CALL_SPOKEN_KEY] && !isChatOfTwo(this.room)) return;
         try {
             // Refused again, the listener keeps it as before
             this.client.resendEvent(event, this.room).catch((error) => console.warn("Unable to send again", error));
@@ -368,6 +371,11 @@ export class NotSentOutbox {
         }
         this.changed();
     }
+}
+
+/** Nobody but the person and one other, joined or invited. */
+export function isChatOfTwo(room: Room): boolean {
+    return room.getJoinedMemberCount() + room.getInvitedMemberCount() === 2;
 }
 
 /** What the person wrote or attached: the only thing kept when refused. An edit is not: its editor still holds the words. */
