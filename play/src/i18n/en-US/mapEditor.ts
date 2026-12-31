@@ -1103,8 +1103,7 @@ const mapEditor: BaseTranslation = {
                     payerTwoKeysLine: "Two companies, both paid by you. People talking with {bot:string} pay nothing.",
                     payerTwoKeysLineTheirs:
                         "Two companies, both paid by {owner:string}. People talking with {bot:string} pay nothing.",
-                    groupCheck:
-                        "In a group, it skips side talk and asks the speaker when unsure. The words go to {company:string}.",
+                    groupCheck: "It skips side talk and asks the speaker when unsure.",
                     bothCaption: "One company for both",
                     bothKeyCard: "Listens and speaks · you pay",
                     bothKeyCardTheirs: "Listens and speaks · {owner:string} pays",
