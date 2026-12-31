@@ -2906,6 +2906,7 @@ const chat: BaseTranslation = {
         waiting: "Leftovers on these computers go the next time each is on: {names}.",
         nothing: "Nothing to clear right now.",
         looking: "Still looking at your computers…",
+        lookingGaveUp: "Couldn't finish looking at your computers.",
     },
     artifacts: {
         kindApp: "Mini app",
@@ -2926,9 +2927,6 @@ const chat: BaseTranslation = {
         by: "By {maker}",
         byPersonWith: "By {person} with {maker}",
         byYouWith: "By you with {maker}",
-        showMyName: "Show my name",
-        showMyNameHelp: "People with the link see “{line}”",
-        showMyNameOff: "Only people in this chat see your name",
         yours: "Your artifacts",
         yoursLine: "{count} from every Brick and chat",
         opening: "Opening…",
