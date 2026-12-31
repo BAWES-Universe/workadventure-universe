@@ -24,8 +24,6 @@ import {
 import type { ITiledMap, ITiledMapLayer, ITiledMapObject, ITiledMapTileset } from "@workadventure/tiled-map-type-guard";
 import type { AreaData, EntityPrefabType } from "@workadventure/map-editor";
 import {
-    ENTITIES_FOLDER_PATH,
-    ENTITY_COLLECTION_FILE,
     EntityPermissions,
     GameMap,
     GameMapProperties,
@@ -39,6 +37,7 @@ import Debug from "debug";
 import { userMessageManager } from "../../Administration/UserMessageManager";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { urlManager } from "../../Url/UrlManager";
+import { openDiscover } from "../../Artifacts/Discover/open";
 import { mediaManager } from "../../WebRtc/MediaManager";
 import { iceServersManager } from "../../WebRtc/IceServersManager";
 import { UserInputManager } from "../UserInput/UserInputManager";
@@ -261,6 +260,7 @@ import { IframeEventDispatcher } from "./IframeEventDispatcher";
 import { PlayerVariablesManager } from "./PlayerVariablesManager";
 import { SayManager } from "./Say/SayManager";
 import { EntitiesCollectionsManager } from "./MapEditor/EntitiesCollectionsManager";
+import { customEntityCollectionUrl } from "./MapEditor/customEntityCollectionUrl";
 import { DEPTH_BUBBLE_CHAT_SPRITE, DEPTH_WHITE_MASK } from "./DepthIndexes";
 import { ScriptingEventsManager } from "./ScriptingEventsManager";
 import { FollowManager } from "./FollowManager";
@@ -834,29 +834,7 @@ export class GameScene extends DirtyScene {
             throw new Error("WAM URL is not available");
         }
 
-        const wamUrl = new URL(this.wamUrlFile);
-        // Extract universe/world from WAM path - REQUIRED
-        const pathParts = wamUrl.pathname.split("/").filter((p) => p);
-
-        if (pathParts.length < 3) {
-            throw new Error(`Invalid WAM path format: expected at least 3 path segments, got: ${wamUrl.pathname}`);
-        }
-
-        // If first part looks like a domain, skip it
-        const startIndex = pathParts[0].includes(".") ? 1 : 0;
-
-        if (pathParts.length < startIndex + 3) {
-            throw new Error(`Invalid WAM path format: expected universe/world/room structure, got: ${wamUrl.pathname}`);
-        }
-
-        const universeWorldPath = `${pathParts[startIndex]}/${pathParts[startIndex + 1]}`;
-
-        // Construct URL with universe/world scope
-        // Use room.mapStorageUrl which correctly handles path prefixes for reverse proxy setups
-        // ENTITIES_FOLDER_PATH starts with "/": no "//" here, or the proxy merges it and asks map-storage for another
-        // file than the one it saved (#1636).
-        const entityCollectionPath = `${universeWorldPath}${ENTITIES_FOLDER_PATH}/${ENTITY_COLLECTION_FILE}`;
-        return new URL(entityCollectionPath, mapStorageUrl.toString()).toString();
+        return customEntityCollectionUrl(this.wamUrlFile, mapStorageUrl.toString());
     }
 
     //hook initialisation
@@ -2308,6 +2286,7 @@ export class GameScene extends DirtyScene {
                 this.initExtensionModule();
 
                 this.tryOpenMapEditorWithToolEditorParameter();
+                this.tryOpenDiscoverWithParameter();
 
                 this.subscribeToStores();
 
@@ -3885,6 +3864,13 @@ export class GameScene extends DirtyScene {
             }
             urlManager.clearHashParameter();
         }
+    }
+
+    /** "#discover=1": a public page's "Explore Discover" link lands here. */
+    private tryOpenDiscoverWithParameter(): void {
+        if (!urlManager.getHashParameter("discover")) return;
+        openDiscover();
+        urlManager.clearHashParameter();
     }
 
     /**
