@@ -42,8 +42,22 @@ export const REPORT_FAILURES = Object.freeze(['failed', 'signed_out', 'timed_out
 export type ReportFailure = (typeof REPORT_FAILURES)[number];
 /** The one closed reason a note can carry besides its kind and area (mock "tell once", frame 6): a check told the person what it had already told them. */
 const REASONS = ['repeated_alert'] as const;
-/** The person's own words, as the Brick drafts them for the person to check (Orbit cleans them and cuts them to 280). */
-const WORDS_MAX = 1200;
+/**
+ * The person's own words, as the Brick drafts them for the person to check. Orbit keeps 280 characters and cuts off the rest wherever it
+ * falls, so they are fitted here first: up to the last whole sentence that leaves at least half, else the last whole word and "…".
+ */
+const WORDS_MAX = 280;
+
+function fitWords(words: string): string {
+    const chars = Array.from(words);
+    if (chars.length <= WORDS_MAX) return words;
+    const head = chars.slice(0, WORDS_MAX).join('');
+    // One character more, to tell a sentence that ends at the limit from a dot inside a word or number
+    const sentence = /^[\s\S]*(?:[.!?؟](?=\s)|[。！？])/.exec(chars.slice(0, WORDS_MAX + 1).join(''))?.[0];
+    if (sentence && sentence.length <= head.length && Array.from(sentence).length >= WORDS_MAX / 2) return sentence;
+    // Three short of the limit: Orbit writes "…" as three dots
+    return `${chars.slice(0, WORDS_MAX - 3).join('').replace(/\s+\S*$/, '').trimEnd()}…`;
+}
 /** Notes one reply sends: one per problem, and a reply is about one or two. */
 const NOTES_PER_REPLY = 2;
 /** One of the Brick's own tools, as Orbit accepts it. */
@@ -99,7 +113,7 @@ export function reportToolDefinition(): ToolDefinition {
                     },
                     words: {
                         type: 'string',
-                        description: 'Only when the person asked you to tell the team something: what they want to say, in their words, short. Leave it out otherwise.',
+                        description: 'Only when the person asked you to tell the team something: what they want to say, in their words, in whole sentences of 280 characters at most. Leave it out otherwise.',
                     },
                 },
                 required: ['kind', 'area', 'effect'],
@@ -336,7 +350,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     // Tried again: the same tool failed earlier in this reply (the same tool run twice on different things is not trying again)
     const steps = context.turn?.steps ?? [];
     const retried = !!step && steps.slice(0, steps.indexOf(step)).some((other) => other.name === step.name && other.failure !== null);
-    const draftWords = typeof args.words === 'string' && args.words.trim() ? hideSecrets(args.words).trim().slice(0, WORDS_MAX) : undefined;
+    const draftWords = typeof args.words === 'string' && args.words.trim() ? fitWords(hideSecrets(args.words).trim()) : undefined;
     const replyRef = context.turn?.replyRef ?? `reply:${randomUUID()}`;
     // Every App is "app" to Orbit, so which App it was (its connection; the Apps a batch's parts ran on; its tool for one with none) keeps
     // two Apps' notes apart

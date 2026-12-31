@@ -116,6 +116,26 @@ describe('The send_to_universe_team tool', () => {
         expect(sentOf(ctx).draftWords).toBe('The alert repeated; key [hidden] and login code: [hidden] were in it');
     });
 
+    it('fits long words to what Orbit keeps: whole sentences, else whole words, never cut inside one', async () => {
+        const drafted = async (words: string) => {
+            const ctx = context();
+            await runReportTool({ ...args, words }, ctx);
+            return sentOf(ctx).draftWords as string;
+        };
+        const short = 'The job ended and still blocks a new one.';
+        expect(await drafted(short)).toBe(short);
+        const exact = 'x'.repeat(279) + '.';
+        expect(await drafted(exact)).toBe(exact);
+        const first = `The old job ended without finishing ${'and then nothing happened '.repeat(6)}at all.`;
+        expect(await drafted(`${first} It then blocked a new job, and after I approved the card it said I already have a job from an earlier ask, so nothing started.`)).toBe(first);
+        // One long sentence: the last whole word, and Orbit writes "…" as three dots
+        const long = await drafted('blocked '.repeat(60));
+        expect(long).toBe(`${'blocked '.repeat(34).trim()}…`);
+        expect(long.normalize('NFKC').length).toBeLessThanOrEqual(280);
+        // A dot inside a number is not the end of a sentence
+        expect(await drafted(`${'a'.repeat(200)} version 1.5 ${'b '.repeat(60)}`)).toMatch(/b…$/);
+    });
+
     it('sends only fixed fields, filled from what the reply ran, and keeps the note for the line under the answer', async () => {
         const ctx = context();
         const result = await runReportTool({ ...args, title: 'Cannot open Blue Plover binder', tried: 'Alice asked about the Blue Plover binder' }, ctx);
