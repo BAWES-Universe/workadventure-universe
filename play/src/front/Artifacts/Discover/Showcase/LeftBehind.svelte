@@ -53,9 +53,10 @@
         {#each left as row (row.entryId)}
             <div class="row">
                 <span class="thumb">
+                    <!-- The list names no version, so the plain cover is drawn and no picture is asked for -->
                     <Cover
                         compact
-                        title={row.title}
+                        item={{ subjectId: "", version: 0 }}
                         format={row.kind === "brick_template" ? row.kind : row.artifactKind ?? "page"}
                     />
                 </span>
