@@ -42,7 +42,7 @@ export const REPLY_ASKERS = ['guest', 'member', 'maker'] as const;
 export type ReplyAsker = (typeof REPLY_ASKERS)[number];
 /** What Orbit answers when asked for budget warnings. */
 type BudgetWarnings = { messages?: import('./ReportDelivery').BudgetWarningMessage[] };
-export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker };
+export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker; noTime?: true };
 
 export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: string): string {
     const baseUrl = new URL(adminApiUrl.toString());
@@ -3150,12 +3150,13 @@ export class AdminApiService {
                 input,
                 { headers: { Authorization: `Bearer ${botServiceToken}` }, timeout: 5000 }
             );
-            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string }>;
+            const body = response.data as Partial<{ allowed: boolean; limit: string; resetsAt: string; who: string; noTime: boolean }>;
             if (body?.allowed !== false) return { allowed: true };
             const limit = REPLY_LIMIT_KINDS.find((kind) => kind === body.limit);
             const who = REPLY_ASKERS.find((asker) => asker === body.who);
             if (!limit || !who || typeof body.resetsAt !== 'string' || Number.isNaN(Date.parse(body.resetsAt))) return { allowed: true };
-            return { allowed: false, limit, resetsAt: body.resetsAt, who };
+            const noTime = body.noTime === true && limit === 'universe-ai' && who !== 'guest' && input.isGuest !== true;
+            return { allowed: false, limit, resetsAt: body.resetsAt, who, ...(noTime ? { noTime: true as const } : {}) };
         } catch (error) {
             const msg = (axios.isAxiosError(error) && error.response?.status) || (error as Error)?.message || 'Unknown error';
             console.warn(`[AdminApiService] Reply limit check failed, letting the reply through: ${msg}`);

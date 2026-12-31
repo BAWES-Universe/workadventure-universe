@@ -29,7 +29,15 @@ const chat: DeepPartial<Translation["chat"]> = {
     beFirst: "كن الأول وأرسل رسالة",
     enter: "أدخل رسالتك...",
     replyLimit: {
+        titleUniverseAi: "استخدمت كل ردود Universe AI حاليًا",
+        titleUniverseAiNoTime: "لا توجد ردود متاحة من Universe AI",
+        lineMemberNoTime: "يستمر Brick في الرد إذا كان يستخدم مفتاح الذكاء الاصطناعي الخاص بصانعه.",
+        lineMakerNoTime: "شغّل {name} بمفتاح الذكاء الاصطناعي الخاص بك حتى لا تُحتسب محادثاتك مع {name} من حصتك.",
+        askMaker: "اطلب من صانع {name}",
         asked: "تم الطلب",
+        askFailed: "تعذر الطلب الآن. حاول مرة أخرى.",
+        useMyKey: "استخدم مفتاح الذكاء الاصطناعي الخاص بي",
+        onlyYou: "أنت فقط ترى هذا",
     },
     usedUp: {
         askForMore: "اطلب المزيد",

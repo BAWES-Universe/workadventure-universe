@@ -355,6 +355,11 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
     return options?.shared ? undefined : playerId;
 }
 
+/** Pass only the card's fields to chat, keeping its expiry even when no reset time should be shown. */
+function replyLimitCard({ limit, resetsAt, who, noTime }: ReplyLimitReached): ReplyLimitReached {
+    return { limit, resetsAt, who, ...(noTime === true ? { noTime } : {}) };
+}
+
 /** A bot's provider, resolved by bot id (#374): the settings to call, where they came from, or "resting". */
 /** Where a reply was given and who it was for, sent with its usage (Orbit #491). */
 /** What a talk-only answer came to (`talkOnly`). */
@@ -2158,8 +2163,7 @@ export class AIService {
                     source: resolved.source,
                 });
                 if (allowance && 'limit' in allowance) {
-                    const { limit, resetsAt, who } = allowance;
-                    yield { content: '', done: true, replyLimit: { limit, resetsAt, who }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
+                    yield { content: '', done: true, replyLimit: replyLimitCard(allowance), metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
                     return;
                 }
             }
@@ -8795,7 +8799,7 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         // Narrowed by the field: the compiler here does not narrow on `resting`
         if ('line' in resolved) return { text: resolved.line };
         const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source });
-        if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
+        if (allowance && 'limit' in allowance) return { replyLimit: replyLimitCard(allowance) };
         if (signal.aborted || (input.stillOn && !(await input.stillOn()))) return { failed: true, unasked: true };
 
         const { config } = resolved;

@@ -44,6 +44,14 @@ describe('talk alone', () => {
         expect(h.admin.reportAiHealth).not.toHaveBeenCalled();
     });
 
+    it('keeps the no-time notice on a talk-only refusal', async () => {
+        const replyLimit = { limit: 'universe-ai', resetsAt: '2027-01-01T00:00:00Z', who: 'maker', noTime: true };
+        const h = harness({ allowance: { allowed: false, ...replyLimit } });
+        expect(await h.talk()).toEqual({ replyLimit });
+        expect(h.stream).not.toHaveBeenCalled();
+        expect(h.trackUsage).not.toHaveBeenCalled();
+    });
+
     it('asks no model when replies are used up, or the Brick is resting', async () => {
         const used = harness({ allowance: { limit: 'universe-ai', resetsAt: '2027-01-01T00:00:00Z', who: 'member' } });
         expect(await used.talk()).toEqual({ replyLimit: { limit: 'universe-ai', resetsAt: '2027-01-01T00:00:00Z', who: 'member' } });

@@ -115,6 +115,13 @@ describe('MatrixDmBridge', () => {
         expect((bridge as any).localWaiting.size).toBe(0);
     });
 
+    it('keeps the reply limit expiry without promising a time when there is no allowance', () => {
+        const limit = { limit: 'universe-ai', resetsAt: '2026-10-28T09:05:00.000Z', who: 'member', noTime: true } as const;
+        const notice = replyLimitContent(limit, 'Brick');
+        expect(notice[REPLY_LIMIT_KEY]).toEqual(limit);
+        expect(notice.body).toBe('No Universe AI replies are available for your account.');
+    });
+
     it("names the bot's own limit and a guest's on the card's words", () => {
         expect(replyLimitContent({ limit: 'bot', resetsAt: '2026-10-28T09:05:00.000Z', who: 'member' }, 'Nora').body)
             .toBe("You've reached Nora's reply limit for now. Nora answers you again at 09:05 UTC.");

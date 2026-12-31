@@ -987,10 +987,13 @@ const chat: BaseTranslation = {
     },
     replyLimit: {
         titleUniverseAi: "You've used your Universe AI replies for now",
+        titleUniverseAiNoTime: "No Universe AI replies available",
         titleGuest: "You've used your guest replies for now",
         titleBot: "You've reached {name}'s reply limit for now",
         lineMember: "{name} answers you again at {time}. Bricks that run on their maker's own AI key keep answering.",
+        lineMemberNoTime: "Bricks that run on their maker's own AI key keep answering.",
         lineMaker: "Run {name} on your AI key and your chats with {name} stop counting. Or wait until {time}.",
+        lineMakerNoTime: "Run {name} on your AI key and your chats with {name} stop counting.",
         lineGuest: "Sign in to keep chatting, or come back at {time}.",
         lineBot: "{name} answers you again at {time}.",
         askMaker: "Ask {name}'s maker",
