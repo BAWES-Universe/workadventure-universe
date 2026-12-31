@@ -11,7 +11,7 @@ async function main() {
     const clips = manifest ? externalClips(manifest, split, { adapter, model, route: route as Route, decisionModel })
         : syntheticClips().filter(c => c.sample.split === split);
     const results = await score(clips, split, route as Route, (clip, variant, trace) =>
-        replay(clip, variant, trace, route === 'baseline' ? {} : { decide: fakeDecision(trace.decision) })
+        replay(clip, variant, trace, route === 'baseline' ? {} : { needsDecision: true, decide: trace.decision && fakeDecision(trace.decision) })
     );
     process.stdout.write(JSON.stringify({ mode: manifest ? 'offline-traces' : 'synthetic-only', results }, null, 2) + '\n');
 }

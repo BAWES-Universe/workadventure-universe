@@ -65,6 +65,8 @@ interface Call {
 interface SpeechCheck extends Call {
     turnId: string;
     speakerUuid: string;
+    /** The finished words, so they can be offered back if the worker is lost while they are being judged. */
+    text: string;
     /** When the finished line arrived: whether it is for the bot is judged as of then, however long it then waits. */
     heardAt: number;
     abort: AbortController;
@@ -74,7 +76,6 @@ interface SpeechCheck extends Call {
 }
 
 interface SpeechReview extends SpeechCheck {
-    text: string;
     confirming: boolean;
     /** Takes the words out of memory when nobody answers (REVIEW_TTL_MS). */
     timer: ReturnType<typeof setTimeout>;
@@ -455,7 +456,7 @@ export class VoiceCalls {
                 if (this.fromAPerson(event, sender)) {
                     const { mode, listen, stopSpeaking, confirmVoiceTurn, discardVoiceTurn, cardSeenTurn, cardInView } = inner.voiceModeChoice;
                     if (cardSeenTurn) {
-                        this.cardSeen(event.spaceName, sender!, cardSeenTurn, cardInView);
+                        this.cardSeen(event.spaceName, sender!, cardSeenTurn, cardInView === true);
                     } else if (confirmVoiceTurn || discardVoiceTurn) {
                         this.answerReview(event.spaceName, sender!, discardVoiceTurn || confirmVoiceTurn!, !discardVoiceTurn);
                     } else this.personChoseMode(event.spaceName, sender!, mode, listen, stopSpeaking, inner.voiceModeChoice.languages);
@@ -1593,7 +1594,7 @@ export class VoiceCalls {
         } else if (this.hears && !this.hears(spaceName, to, message.text)) {
             this.notAddressed(spaceName, message, current && this.inGroup(spaceName));
         } else if (message.outcome === 'final' && current && !overtaken) {
-            const check = this.startCheck(spaceName, message);
+            const check = this.startCheck(spaceName, message, message.text);
             void this.decide(check, message, message.text, preview);
         } else {
             // Lost, finished on a path that has since been replaced, or overtaken by a later turn: offered back, never sent
@@ -1603,13 +1604,13 @@ export class VoiceCalls {
         }
     }
 
-    private startCheck(spaceName: string, message: FinishedSpeech): SpeechCheck {
+    private startCheck(spaceName: string, message: FinishedSpeech, text: string): SpeechCheck {
         const to = message.participantId;
         let finish!: () => void;
         const done = new Promise<void>((resolve) => { finish = resolve; });
         const check: SpeechCheck = {
             spaceName, participantId: to, sessionId: message.sessionId, epoch: message.epoch, turnId: message.turnId,
-            speakerUuid: this.roster.get(spaceName)!.get(to)!.uuid, heardAt: Date.now(), abort: new AbortController(), done, finish,
+            speakerUuid: this.roster.get(spaceName)!.get(to)!.uuid, text, heardAt: Date.now(), abort: new AbortController(), done, finish,
         };
         this.checking.set(spokenKey(spaceName, to, message.turnId), check);
         return check;
@@ -1823,7 +1824,7 @@ export class VoiceCalls {
             const sent = this.sendReview(target, 'voice');
             if (!named.rest) return consume();
             const rest = { ...message, text: named.rest };
-            void this.decide(this.startCheck(spaceName, rest), rest, named.rest, preview, { after: sent, said: text });
+            void this.decide(this.startCheck(spaceName, rest, named.rest), rest, named.rest, preview, { after: sent, said: text });
             return true;
         }
         if (!asked) return false;
@@ -2043,6 +2044,10 @@ export class VoiceCalls {
                 if (chosen instanceof Promise) {
                     hold();
                     asks = await chosen;
+                    if (!eligible()) return;
+                    // Asked again after the wait, whether or not this bot checks: chat access may have been taken away meanwhile
+                    const accessNow = this.canPostSpeech(spaceName, to);
+                    if (!(accessNow instanceof Promise ? await accessNow : accessNow)) return denied();
                     if (!eligible()) return;
                 } else asks = chosen;
             }
@@ -2268,6 +2273,15 @@ export class VoiceCalls {
 
     /** The worker went away: it holds none of this any more. People are told, so nobody waits on a silent call. */
     linkDown(): void {
+        // A finished line that is still being judged is offered back too: never sent by itself, and not gone with the worker
+        for (const [id, check] of [...this.checking]) {
+            const { spaceName, participantId, turnId, text } = check;
+            this.endCheck(id, check);
+            check.abort.abort();
+            this.onAddressDecision?.('cancelled');
+            this.remember(spaceName, participantId, turnId, text);
+            this.draft(spaceName, participantId, { turnId, state: 'lost', text, reason: 'path' });
+        }
         this.cancelChecks();
         // Whoever was mid-sentence gets their words back to decide on: nothing is sent for them
         for (const { spaceName, personId, turnId, text } of [...this.live.values()]) {
