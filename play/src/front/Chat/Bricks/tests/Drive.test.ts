@@ -739,12 +739,37 @@ describe("The Drive (approved items 28 and 36)", () => {
             expect(byId("driveNothing")).not.toBeNull();
             expect(byId("driveClear")).toBeNull();
         });
+
+        it("says it could not finish looking, with a way to ask again, instead of looking for ever", async () => {
+            game.getDriveClearable.mockResolvedValue({ ...found, leftovers: { bytes: 0, looking: true, bricks: [] } });
+            vi.useFakeTimers();
+            try {
+                part = new DriveFree({ target, props: {} });
+                await vi.advanceTimersByTimeAsync(0);
+                expect(byId("driveLooking")?.textContent).toContain("Still looking at your computers");
+                await vi.advanceTimersByTimeAsync(19 * 3000);
+                expect(byId("driveLooking")).toBeNull();
+                expect(byId("driveGaveUp")?.textContent).toContain("Couldn't finish looking");
+                expect(game.getDriveClearable).toHaveBeenCalledTimes(20);
+                game.getDriveClearable.mockResolvedValue(found);
+                byId("driveLookAgain")?.click();
+                await vi.advanceTimersByTimeAsync(0);
+                expect(byId("driveGaveUp")).toBeNull();
+                expect(byId("driveClear")).not.toBeNull();
+            } finally {
+                vi.useRealTimers();
+            }
+        });
     });
 
-    it("lets a tile read only what the chat's file server keeps, never an outside link on its own", () => {
+    it("lets a tile read only through the chat's file server, never an outside link on its own", () => {
         expect(previewLink({ bucket: "chat", fileId: "a.png" })).toContain("http://uploader.test/chat-file/chat/a.png");
         expect(previewLink({ url: "http://uploader.test/public/a.png" })).toBe("http://uploader.test/public/a.png");
-        expect(previewLink({ url: "https://elsewhere.example/track.png" })).toBeUndefined();
+        // A file kept as a link elsewhere is asked for at our file server, which serves only the files it keeps
+        expect(previewLink({ url: "https://bots.example/a.png" })).toBe(
+            "http://uploader.test/stored-file?link=https%3A%2F%2Fbots.example%2Fa.png"
+        );
+        expect(previewLink({ url: "https://elsewhere.example/track.png?who=me" })).toBeUndefined();
     });
 
     describe("Deleted files", () => {
