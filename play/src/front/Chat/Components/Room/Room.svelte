@@ -212,11 +212,7 @@
                 {#if typingLine}
                     <span class="truncate text-secondary-400">{typingLine}…</span>
                 {:else}
-                    <RowPreview
-                        lead={previewLead}
-                        words={previewWords}
-                        content={latestMessageText ? $latestMessageContent : undefined}
-                    />
+                    <RowPreview lead={previewLead} words={previewWords} />
                 {/if}
             </span>
             {#if $areNotificationsMuted}

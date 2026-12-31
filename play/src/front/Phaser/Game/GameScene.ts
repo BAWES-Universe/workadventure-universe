@@ -37,7 +37,8 @@ import Debug from "debug";
 import { userMessageManager } from "../../Administration/UserMessageManager";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { urlManager } from "../../Url/UrlManager";
-import { openDiscover } from "../../Artifacts/Discover/open";
+import { openDiscover, openShowcase } from "../../Artifacts/Discover/open";
+import { resumeOffer } from "../../Artifacts/Discover/Showcase/state";
 import { mediaManager } from "../../WebRtc/MediaManager";
 import { iceServersManager } from "../../WebRtc/IceServersManager";
 import { UserInputManager } from "../UserInput/UserInputManager";
@@ -63,7 +64,6 @@ import { Room } from "../../Connection/Room";
 import { rememberRoomLeft } from "../../Connection/MembersOnlyExit";
 import { CharacterTextureError } from "../../Exception/CharacterTextureError";
 import { localUserStore } from "../../Connection/LocalUserStore";
-import { ABSOLUTE_PUSHER_URL } from "../../Enum/ComputedConst";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
 import { getBotServerUrl } from "../../external-modules/bots/services/BotServerUrl";
 import { refreshThisDeviceOnce } from "../../Notification/Push/PushDevice";
@@ -150,7 +150,6 @@ import { openChat } from "../../Chat/openChat";
 import type { HasPlayerMovedInterface } from "../../Api/Events/HasPlayerMovedInterface";
 import { extensionModuleStore, gameSceneIsLoadedStore, gameSceneStore } from "../../Stores/GameSceneStore";
 import { reportJoinStep } from "../../Stores/LoaderStore";
-import { enterRoomForEmojis } from "../../Components/EmojiPicker/customEmoji";
 import { exploreStore } from "../../Stores/ExploreStore";
 import { friendsStore } from "../../Chat/Stores/FriendsStore";
 import { ringStore } from "../../Chat/Stores/RingStore";
@@ -2200,11 +2199,6 @@ export class GameScene extends DirtyScene {
                 // A new connection has not checked any chat ID yet.
                 this.chatIdProofSent = undefined;
                 exploreStore.load(this.connection);
-                // This universe's own emojis, so messages and reactions with them draw at once
-                enterRoomForEmojis(this.roomUrl, {
-                    address: ABSOLUTE_PUSHER_URL,
-                    token: () => localUserStore.getAuthToken(),
-                });
                 ensureRequestBlockSync();
                 friendsStore.attach(this.connection, localUserStore.isLogged());
                 ringStore.attach(this.connection);
@@ -3866,8 +3860,16 @@ export class GameScene extends DirtyScene {
 
     /** "#discover=1": a public page's "Explore Discover" link lands here. */
     private tryOpenDiscoverWithParameter(): void {
+        // A guest who signed in to offer their work comes back to the offer
+        resumeOffer();
         if (!urlManager.getHashParameter("discover")) return;
-        openDiscover();
+        // A Showcase's web page sends "#discover=1&showcase=<universe>[&collection=<id>]" to offer work there. The
+        // link a member shares to a members-only page adds "view=1": it only opens the page
+        const universeId = urlManager.getHashParameter("showcase");
+        if (universeId) {
+            const offer = urlManager.getHashParameter("view") !== "1";
+            openShowcase({ universeId, collectionId: urlManager.getHashParameter("collection"), offer });
+        } else openDiscover();
         urlManager.clearHashParameter();
     }
 

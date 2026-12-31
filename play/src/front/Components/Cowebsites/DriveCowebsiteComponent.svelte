@@ -10,7 +10,7 @@
     import DriveDeleted from "../../Chat/Bricks/Drive/DriveDeleted.svelte";
     import DriveFree from "../../Chat/Bricks/Drive/DriveFree.svelte";
     import DriveHome from "../../Chat/Bricks/Drive/DriveHome.svelte";
-    import { createDriveUploader } from "../../Chat/Bricks/Drive/driveUpload";
+    import { uploadToBrick } from "../../Chat/Bricks/Drive/driveUpload";
     import BrickPicture from "../../Chat/Bricks/BrickPicture.svelte";
     import { loadMyBricks, myBricksStore } from "../../Chat/Bricks/MyBricksStore";
     import { warningMessageStore } from "../../Stores/ErrorStore";
@@ -59,21 +59,10 @@
         driveView.set(view.screen === "deleted" ? { screen: "free" } : { screen: "home" });
     }
 
-    function refresh() {
-        if (visible && !document.hidden && !choosing && !uploading) shown++;
-    }
-
-    const uploadToBrick = createDriveUploader();
     let input: HTMLInputElement;
     let chosen: File[] = [];
     let choosing = false;
     let uploading = false;
-
-    // A different Brick can be opened from chat while this window is choosing a destination.
-    $: if (choosing && view.screen !== "home") {
-        choosing = false;
-        chosen = [];
-    }
 
     function picked() {
         chosen = Array.from(input.files ?? []);
@@ -103,9 +92,6 @@
             });
     }
 </script>
-
-<svelte:window on:focus={refresh} />
-<svelte:document on:visibilitychange={refresh} />
 
 <div class="drive" class:hidden={!visible} data-testid="drive">
     <OpenHereRow name={title}>
@@ -137,9 +123,7 @@
             </button>
         {/if}
     </OpenHereRow>
-    {#key view.screen === "brick" ? view.botId : view.screen}
-        <input bind:this={input} type="file" multiple hidden data-testid="driveUploadInput" on:change={picked} />
-    {/key}
+    <input bind:this={input} type="file" multiple hidden data-testid="driveUploadInput" on:change={picked} />
 
     {#if choosing}
         <div class="drv-scroll" data-testid="driveWhich">

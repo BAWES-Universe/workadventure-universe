@@ -3,7 +3,6 @@
     import LL from "../../../../../i18n/i18n-svelte";
     import type { ChatRoom, ChatRoomPins } from "../../../Connection/ChatConnection";
     import { badgeOfKind, fileKindOf } from "../../../../FileViewer/fileKinds";
-    import EmojiText from "../../../../Components/EmojiPicker/EmojiText.svelte";
     import { pinnedText } from "./PinnedSummaryText";
     import { jumpToMessage, pinnedEntriesStore } from "./Pins";
     import { IconPin } from "@wa-icons";
@@ -77,7 +76,7 @@
             {/if}
             <span class="flex min-w-0 flex-1 flex-col">
                 <span class="truncate text-[11px] font-bold text-white/60">{label}</span>
-                <span class="truncate text-sm text-white/90"><EmojiText words={text} content={$content} /></span>
+                <span class="truncate text-sm text-white/90">{text}</span>
             </span>
         </button>
         <button

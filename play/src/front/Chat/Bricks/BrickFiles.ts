@@ -1,7 +1,6 @@
 import { writable, type Readable } from "svelte/store";
 import { UPLOADER_URL } from "../../Enum/EnvironmentVariable";
 import { botApiService } from "../../external-modules/bots/services/BotApiService";
-import { fetchStoredFile, storedFileLink } from "../../FileViewer/storedFile";
 import { fileSize } from "./fileSize";
 
 export { fileSize };
@@ -26,6 +25,7 @@ export interface BrickFile {
     /** Only the Brick and the person ("you"), or in a nearby chat with other people there ("chat"). */
     audience: FileAudience;
     store: FileStore;
+    fromEncryptedChat?: boolean;
 }
 
 /** What is on the Brick's computer, from Orbit's last reading (never from waking it). Null until a Brick has one. */
@@ -117,6 +117,7 @@ function parseFile(value: unknown): BrickFile | null {
         at,
         audience: one.audience === "chat" ? "chat" : "you",
         store: placed,
+        ...(typeof one.fromEncryptedChat === "boolean" ? { fromEncryptedChat: one.fromEncryptedChat } : {}),
     };
 }
 
@@ -228,20 +229,18 @@ export function fileLink(store: FileStore, uploaderUrl: string | undefined = UPL
 }
 
 /**
- * The address a Drive tile may read by itself to draw the file: only through the chat's own file server. A file kept as a
- * link elsewhere is asked for there too (it answers for the files it keeps, and nothing else), so no other site is ever
- * reached on its own.
+ * The address a Drive tile may read by itself to draw the file: only what the chat's own file server keeps. A file kept as a
+ * link to another site is opened by a tap, and never fetched on its own.
  */
 export function previewLink(store: FileStore, uploaderUrl: string | undefined = UPLOADER_URL): string | undefined {
     const link = fileLink(store, uploaderUrl);
     if (!link || !uploaderUrl) return undefined;
     try {
         const here = window.location.href;
-        if (new URL(link, here).origin === new URL(uploaderUrl, here).origin) return link;
+        return new URL(link, here).origin === new URL(uploaderUrl, here).origin ? link : undefined;
     } catch {
         return undefined;
     }
-    return storedFileLink(link, uploaderUrl);
 }
 
 /** The icon family of a file, by its name. */
@@ -329,7 +328,7 @@ export interface EverythingResult {
 export async function downloadEverything(
     files: ZipEntry[] | AsyncIterable<ZipEntry[]>,
     zipName: string,
-    fetcher: typeof fetch = fetchStoredFile
+    fetcher: typeof fetch = (...args) => fetch(...args)
 ): Promise<EverythingResult | undefined> {
     const { default: JSZip } = await import("jszip");
     const zip = new JSZip();

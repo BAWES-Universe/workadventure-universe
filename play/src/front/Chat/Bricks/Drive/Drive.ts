@@ -23,6 +23,7 @@ export type DriveItem =
           at: number;
           from: "you" | "brick";
           store: FileStore;
+          fromEncryptedChat?: boolean;
       }
     | { type: "page"; id: string; botId: string; name: string; at: number }
     | { type: "folder"; botId: string; name: string; files: number; at: number };
@@ -91,6 +92,7 @@ export function parseDriveItems(value: unknown): DriveItem[] {
                 at,
                 from: one.from === "you" ? "you" : "brick",
                 store,
+                ...(typeof one.fromEncryptedChat === "boolean" ? { fromEncryptedChat: one.fromEncryptedChat } : {}),
             },
         ];
     });
@@ -153,11 +155,7 @@ export function parseDeletedFiles(value: unknown): DeletedFile[] {
 }
 
 /** The most that "Free up space" would clear with everything ticked. */
-export const clearableBytes = (all: DriveClearable): number => {
-    // Without a Deleted files row, selecting copies only moves them there.
-    const deleted = all.trash.count > 0 ? all.trash.bytes + all.copies.bytes : 0;
-    return deleted + all.leftovers.bytes;
-};
+export const clearableBytes = (all: DriveClearable): number => all.trash.bytes + all.copies.bytes + all.leftovers.bytes;
 
 /** Whether a file of this size still fits. Always, while there is no amount. */
 export const fitsDrive = (drive: Pick<DriveOverview, "used" | "limit">, bytes: number): boolean =>

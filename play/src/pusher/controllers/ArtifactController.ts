@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { Request, Response } from "express";
+import { json } from "express";
 import Debug from "debug";
+import { PICTURE_EDIT_TYPE, pictureChange } from "../../common/ArtifactPictures";
 import { galleryRequest } from "../../common/SavedGallery";
 import { browseRoutes, memberRoutes } from "../../common/Discover";
 import { libraryRoutes } from "../../common/Library";
@@ -49,6 +51,14 @@ const OpenBody = z.object({
     version: z.number().int().min(1).optional(),
 });
 const ViewerBody = z.object({ chat: Chat.optional() });
+const PictureBody = ViewerBody.extend({ locale: z.enum(["ar", "en"]).optional() });
+const PictureEditBody = PictureBody.extend(pictureChange)
+    .strict()
+    .refine(
+        (input) =>
+            (input.choice !== undefined || input.line !== undefined) &&
+            (input.image === undefined || input.choice === "own")
+    );
 const InChatBody = z.object({
     chat: Chat,
     offset: z.number().int().min(0).max(1_000_000).optional(),
@@ -205,7 +215,8 @@ export class ArtifactController extends BaseHttpController {
                         );
                     },
                     true,
-                    true
+                    true,
+                    action === "picture" ? pictureRateLimiter : artifactRateLimiter
                 );
             });
         }
@@ -409,13 +420,37 @@ export class ArtifactController extends BaseHttpController {
                     "picture",
                     async (viewer, id) => {
                         const number = z.coerce.number().int().min(1).safeParse(req.params.number);
-                        const body = ViewerBody.safeParse(req.body ?? {});
+                        const body = PictureBody.safeParse(req.body ?? {});
                         if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
-                        return artifactsService.readPicture(id, number.data, viewer(body.data.chat));
+                        return artifactsService.readPicture(id, number.data, viewer(body.data.chat), body.data.locale);
                     },
                     false,
-                    false,
+                    true,
                     pictureRateLimiter
+                );
+            }
+        );
+
+        // Parse up to a 10 MiB file in a data URL only here and after sign-in. Keep the normal JSON limit elsewhere.
+        const editPath = "/artifacts/:id/versions/:number/picture/edit";
+        this.app.options(editPath, (_req, res) => res.status(200).send(""));
+        this.app.post(
+            editPath,
+            [authenticated, json({ type: PICTURE_EDIT_TYPE, limit: "14mb" })],
+            async (req: Request, res: ResponseWithUserIdentifier) => {
+                await this.answer(
+                    req,
+                    res,
+                    "edit picture",
+                    async (viewer, id) => {
+                        const number = z.coerce.number().int().positive().safeParse(req.params.number);
+                        const body = PictureEditBody.safeParse(req.body);
+                        if (!number.success || !body.success) throw new ArtifactsError("invalid_request", 400);
+                        const { chat, ...edit } = body.data;
+                        return artifactsService.editPicture(id, number.data, viewer(chat), edit);
+                    },
+                    false,
+                    true
                 );
             }
         );
@@ -572,7 +607,7 @@ export class ArtifactController extends BaseHttpController {
             });
         });
 
-        for (const endpoint of ["collections", "makers"] as const) {
+        for (const endpoint of ["collections", "makers", "showcases"] as const) {
             const path = `/artifacts/${endpoint}`;
             this.app.options(path, (_req: Request, res: Response) => res.status(200).send(""));
             this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
@@ -589,7 +624,7 @@ export class ArtifactController extends BaseHttpController {
                             viewer(request.chat),
                             request.output,
                             undefined,
-                            ["not_listed", "changed", "full", "too_many"]
+                            ["not_listed", "changed", "full", "too_many", "removed"]
                         );
                     },
                     true,

@@ -41,7 +41,7 @@ const cdnProviderCache = new Map<string, S3StorageProvider>();
  * Get the CDN provider for a specific bucket name.
  * Returns null if CDN provider is not configured.
  */
-export function getCdnProvider(bucketName: string): S3StorageProvider | null {
+export function getCdnProvider(bucketName: string): StorageProvider | null {
     if (!cdnS3Provider) {
         return null;
     }

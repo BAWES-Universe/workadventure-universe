@@ -10,6 +10,8 @@
         type VoiceBotView,
     } from "../../../Chat/Bots/VoiceBots";
     import { voiceBarMs, voiceButtonState, type VoiceBar } from "../../../Chat/Bots/VoiceMode";
+    import { voiceMicrophoneLive } from "../../../Chat/Bots/VoiceMicrophone";
+    import { voiceForMeStore } from "../../../Chat/Bots/VoiceForMe";
     import VoiceMenu from "./VoiceMenu.svelte";
     import {
         IconAlignLeft,
@@ -69,7 +71,8 @@
 
     /** What the bot hears of you in the group, when there is anything to say and its voice is on: "" otherwise, as today. */
     $: listening = bot && bot.state === "on" ? bot.listening : "";
-    $: listenLimited = bot?.listeningReason === "limit";
+    $: listenLimited = bot?.listeningReason === "limit" || !$voiceMicrophoneLive;
+    $: missed = bot?.listeningReason === "not_addressed";
     /** The folded look: the ring while it listens, a waiting ring while a change is not confirmed, mic or mic-off on top. */
     $: ring =
         listening === "on" && !listenLimited ? "on" : listening === "pending" || listening === "stopping" ? "wait" : "";
@@ -81,7 +84,12 @@
             : "";
     $: groupLabel =
         listening === "on" && !listenLimited
-            ? $LL.say.voice.groupLabel.on({ bot: botName })
+            ? missed
+                ? $LL.say.voice.listen.rowLabel({
+                      bot: botName,
+                      state: $LL.say.voice.listen.nameHint({ bot: botName }),
+                  })
+                : $LL.say.voice.groupLabel.on({ bot: botName })
             : listening === "pending"
             ? $LL.say.voice.groupLabel.pending({ bot: botName })
             : listening === "stopping" || listening === "checking"
@@ -98,13 +106,29 @@
     let held = false;
     let barHeight = 0;
     let buttonHeight = 0;
-    $: syncBar(bot?.bar, bot?.barSeq ?? 0, listening);
+    /** The bot whose "Listening to you" bar is waiting for our microphone to be on (we joined muted), if any. */
+    let listeningBarWaits: string | undefined;
+    $: syncBar(bot?.bar, bot?.barSeq ?? 0, listening, listenLimited, missed, bot?.spaceUserId);
 
-    function syncBar(bar: VoiceBar | undefined, seq: number, now: string) {
+    function syncBar(
+        latest: VoiceBar | undefined,
+        seq: number,
+        now: string,
+        limited: boolean,
+        miss: boolean,
+        botId: string | undefined
+    ) {
+        // "Listening to you" is not said while nothing of ours can be heard, and is kept for when it can
+        const bar = latest === "listening" && (limited || miss) ? undefined : latest;
+        if (now !== "on" || botId !== listeningBarWaits) listeningBarWaits = undefined;
         if (seq !== seenSeq) {
             seenSeq = seq;
+            if (latest === "listening" && now === "on" && limited) listeningBarWaits = botId;
             // A bar about listening is only for a bot whose voice is on
             showBar(now ? bar : undefined);
+        } else if (listeningBarWaits !== undefined && !limited && !miss) {
+            listeningBarWaits = undefined;
+            showBar("listening");
         } else if (barShown && (bar !== barShown || !now)) {
             showBar(undefined);
         }
@@ -171,14 +195,27 @@
                 return [voice.checking(), voice.mayStillHear({ bot: botName })];
         }
     }
-    $: barLines = barShown ? barText(barShown) : undefined;
+    // ---- "For me?": a line waits and its card can't be seen ----
+
+    /** It takes the bar's place while it shows: one sign at a time, and a tap on it opens the card. */
+    $: forMe = bot && $voiceForMeStore?.botSpaceUserId === bot.spaceUserId ? $voiceForMeStore : undefined;
+    $: forMeLines = forMe
+        ? [
+              $LL.say.voice.forMe.title(),
+              forMe.byVoice
+                  ? $LL.say.voice.forMe.say({ bot: forMe.botName })
+                  : $LL.say.voice.forMe.waiting({ count: forMe.waiting }),
+          ]
+        : undefined;
+
+    $: barLines = forMeLines ?? (barShown ? barText(barShown) : undefined);
     /** Each change is said once, politely, by screen readers; folding says nothing. */
     let announced = "";
     /** The listening state a bar's words were about: once listening changes without a new bar, the button's own name is said. */
     let announcedFor = "";
-    $: if (!listening) announced = "";
+    $: if (!listening || (listening === "on" && (listenLimited || missed))) announced = "";
     /** A tall bar (large text, Arabic) moves the column above it up instead of covering it. */
-    $: barExtra = barShown ? Math.max(0, barHeight - buttonHeight) : 0;
+    $: barExtra = barShown || forMe ? Math.max(0, barHeight - buttonHeight) : 0;
 
     $: dim = state === "text_only" || state === "paused";
 
@@ -215,6 +252,10 @@
     function onTap() {
         pressing = false;
         if (!bot) return;
+        if (forMe && !open) {
+            forMe.open();
+            return;
+        }
         if (OPENING_TAP_RESUMES_SOUND && state === "tap_to_hear" && !open) resumeBotSound(bot.spaceUserId);
         open = !open;
         if (open) {
@@ -269,10 +310,10 @@
             type="button"
             class="voice-btn"
             class:dim={dim || micMark === "off"}
-            class:barred={!!barShown}
+            class:barred={!!barShown || !!forMe}
             class:ring-on={ring === "on"}
             class:ring-wait={ring === "wait"}
-            aria-label={name}
+            aria-label={forMeLines ? forMeLines.join(". ") : name}
             aria-haspopup="menu"
             aria-expanded={open}
             tabindex={shown ? 0 : -1}
@@ -290,18 +331,22 @@
             on:blur={() => (held = false)}
             on:click={onTap}
         >
-            {#if barShown && barLines}
+            {#if (barShown || forMe) && barLines}
                 <span
                     class="voice-bar"
-                    class:offer={barShown === "paused" || barShown === "not_listening" || barShown === "failed"}
-                    class:on={barShown === "listening"}
+                    class:offer={!!forMe ||
+                        barShown === "paused" ||
+                        barShown === "not_listening" ||
+                        barShown === "failed"}
+                    class:on={!forMe && barShown === "listening"}
                     aria-hidden="true"
                     data-testid="voice-bar"
-                    data-bar={barShown}
+                    data-bar={forMe ? "for_me" : barShown}
                     bind:clientHeight={barHeight}
                 >
                     <span class="bar-l1"
-                        >{#if barShown === "listening"}<i class="bar-dot" />{/if}<span dir="auto">{barLines[0]}</span
+                        >{#if !forMe && barShown === "listening"}<i class="bar-dot" />{/if}<span dir="auto"
+                            >{barLines[0]}</span
                         ></span
                     >
                     <span class="bar-l2" dir="auto">{barLines[1]}</span>
@@ -325,12 +370,20 @@
                     <svelte:component this={shownMark} />
                 </span>
             {/if}
-            {#if !open && !barShown}
+            {#if !open && !barShown && !forMe}
                 <span class="voice-tip" aria-hidden="true">{name}</span>
             {/if}
         </button>
         <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="voice-announce"
-            >{shown ? (listening ? (announced && announcedFor === listening ? announced : name) : label) : ""}</span
+            >{!shown
+                ? ""
+                : forMeLines
+                ? forMeLines.join(". ")
+                : listening
+                ? announced && announcedFor === listening
+                    ? announced
+                    : name
+                : label}</span
         >
     </div>
 </div>

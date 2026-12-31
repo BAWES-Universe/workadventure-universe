@@ -4,13 +4,12 @@
     import { hideActionBarStoreBecauseOfChatBar } from "../../../Chat/ChatSidebarWidthStore";
     import { highlightFullScreen } from "../../../Stores/ActionsCamStore";
     import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
-    import { emotePlayedStore, shownEmoteStore } from "../../../Stores/EmoteStore";
+    import { emoteDataStore, emotePlayedStore } from "../../../Stores/EmoteStore";
     import { expressTrayStore } from "../../../Stores/ExpressStore";
     import { connectionManager } from "../../../Connection/ConnectionManager";
     import { longpress } from "../../../Utils/longpress";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import LL from "../../../../i18n/i18n-svelte";
-    import EmojiGlyph from "../../EmojiPicker/EmojiGlyph.svelte";
     import type { ExpressSent } from "./ExpressTray.svelte";
     import ExpressTray from "./ExpressTray.svelte";
 
@@ -31,8 +30,8 @@
     $: if (!visible && $expressTrayStore !== "closed") {
         queueMicrotask(() => expressTrayStore.close());
     }
-    $: faceEmoji = $shownEmoteStore.get(1)?.emoji ?? "👍";
-    $: emotes = [...$shownEmoteStore.entries()].sort(([a], [b]) => a - b);
+    $: faceEmoji = $emoteDataStore.get(1)?.emoji ?? "👍";
+    $: emotes = [...$emoteDataStore.entries()].sort(([a], [b]) => a - b);
 
     // Shortcut card: on devices with a mouse, after a short hover (or keyboard focus), while the tray is closed.
     const finePointer = typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches;
@@ -98,8 +97,7 @@
     function onClickOutside(event: Event) {
         if (!open) return;
         // The emoji picker of edit mode floats outside the tray: picking an emoji isn't a click outside.
-        if (event.composedPath().some((el) => el instanceof HTMLElement && el.hasAttribute("data-emoji-picker")))
-            return;
+        if (event.composedPath().some((el) => el instanceof HTMLElement && el.tagName === "EMOJI-PICKER")) return;
         expressTrayStore.close();
     }
 
@@ -112,11 +110,11 @@
     }
 
     // Emotes played with the number keys (or elsewhere) get the same feedback as a tap in the tray.
-    // Every emote bursts from here, once it is really sent: a universe's own may wait for its list first.
+    // The tray's own plays already burst through onTrayClose.
     const mountedAt = Date.now();
     const unsubscribeEmotePlayed = emotePlayedStore.subscribe((played) => {
         // Skip the value already in the store when the button mounts: only react to new plays.
-        if (!played || played.at < mountedAt || !visible) return;
+        if (!played || played.at < mountedAt || played.source === "express_tray" || !visible) return;
         burst(played.emoji);
     });
     onDestroy(unsubscribeEmotePlayed);
@@ -125,7 +123,7 @@
         expressTrayStore.close();
         const sent = event.detail.sent;
         if (sent) {
-            if (sent.kind !== "emote") burst(sent.kind === "say" ? "💬" : "💭");
+            burst(sent.kind === "emote" ? sent.emoji : sent.kind === "say" ? "💬" : "💭");
         } else {
             button?.focus({ preventScroll: true });
         }
@@ -162,7 +160,7 @@
                     <span class="flex gap-2">
                         {#each emotes as [index, emote] (index)}
                             <span class="relative text-lg leading-none"
-                                ><EmojiGlyph value={emote.emoji} /><kbd class="express-hint-digit">{index}</kbd></span
+                                >{emote.emoji}<kbd class="express-hint-digit">{index}</kbd></span
                             >
                         {/each}
                     </span>
@@ -199,9 +197,7 @@
             on:animationend={() => (pulse = false)}
         >
             <span class="express-halo" aria-hidden="true" />
-            <span class="express-face text-[1.9rem] leading-none" aria-hidden="true"
-                ><EmojiGlyph value={faceEmoji} /></span
-            >
+            <span class="express-face text-[1.9rem] leading-none" aria-hidden="true">{faceEmoji}</span>
             <span class="express-close" aria-hidden="true">
                 <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2"
                     ><path stroke-linecap="round" d="M6 6l12 12M18 6L6 18" /></svg
@@ -212,7 +208,7 @@
         {#each bursts as burst (burst.id)}
             <span
                 class="express-burst pointer-events-none absolute inset-x-0 top-0 text-center text-3xl"
-                aria-hidden="true"><EmojiGlyph value={burst.glyph} /></span
+                aria-hidden="true">{burst.glyph}</span
             >
         {/each}
     </div>

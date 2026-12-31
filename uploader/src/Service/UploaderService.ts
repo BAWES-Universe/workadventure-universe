@@ -46,7 +46,7 @@ class UploaderService{
         const cdnProviders = [S3_CDN_USER_REFS_BUCKET, S3_CDN_BOT_GENS_BUCKET]
             .filter((bucket, index, buckets): bucket is string => !!bucket && buckets.indexOf(bucket) === index)
             .map((bucket) => getCdnProvider(bucket))
-            .filter((provider) => provider !== null);
+            .filter((provider): provider is StorageProvider => !!provider);
         // Without a default storage there is nothing to delete from there.
         if (!(this.storageProvider instanceof NullStorageProvider) || cdnProviders.length === 0) {
             providers.push(this.storageProvider);

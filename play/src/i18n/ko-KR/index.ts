@@ -30,9 +30,11 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import slides from "./slides";
 
 const ko_KR = merge(en_US, {
     savedGallery,
+    slides,
     discoverShare,
     discover,
     dailyPublishing,

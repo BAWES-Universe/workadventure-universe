@@ -1,10 +1,10 @@
 <script lang="ts">
     import { afterUpdate, getContext, hasContext, onDestroy } from "svelte";
     import type { Readable } from "svelte/store";
-    import EmojiWords from "../../../../Components/EmojiPicker/EmojiWords.svelte";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
     import { formatDuration } from "../../../../Components/Broadcast/voiceRecorder";
+    import FilePreview from "../../../../FileViewer/FilePreview.svelte";
     import { readAudioShape } from "../../../VoiceNote/AudioShape";
     import { singlePlayback } from "../../../../Utils/SinglePlayback";
     import {
@@ -191,6 +191,11 @@
     data-testid={isVoice ? "voiceNote" : "audioFile"}
     on:click={dropClickFocus}
 >
+    {#if !isVoice && $content.url && fileName}
+        <span class="cover"
+            ><FilePreview optedIn={$content.requestedFile} tiny coverOnly name={fileName} href={$content.url} /></span
+        >
+    {/if}
     <button
         type="button"
         class="voice-play u-cta-secondary"
@@ -345,7 +350,7 @@
     {/if}
 </div>
 {#if caption}
-    <div class="px-3 pb-2 text-sm text-white/90"><EmojiWords content={$content} words={unwrapLinks(caption)} /></div>
+    <div class="px-3 pb-2 text-sm text-white/90">{unwrapLinks(caption)}</div>
 {/if}
 
 <style>
@@ -362,6 +367,15 @@
         max-width: 100%;
         box-sizing: border-box;
         padding: 8px 12px 8px 8px;
+    }
+    .cover {
+        grid-area: play;
+        pointer-events: none;
+        align-self: start;
+    }
+    .voice-note:has(.cover :global(img)) .voice-play {
+        align-self: end;
+        transform: translate(12px, 5px) scale(0.72);
     }
     .voice-play {
         grid-area: play;

@@ -2,7 +2,6 @@
     import { readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
-    import type { EmojiOrigin } from "../../../../../common/CustomEmoji";
     import LL from "../../../../../i18n/i18n-svelte";
     import MessageText from "./MessageText.svelte";
     import { IconArrowForwardUp } from "@wa-icons";
@@ -11,26 +10,15 @@
      * What marks a forwarded message. `label`: the small "Forwarded" line above its content. `body`: the forwarded words in a
      * darker block, then the note the person wrote with it. The original writer is not named: only that it was forwarded.
      */
-    export let forwarded: NonNullable<ChatMessageContent["forwarded"]>;
+    export let forwarded: { note: string; words: string };
     export let part: "label" | "body";
 
-    function textOf(body: string, emojis: Record<string, EmojiOrigin> = {}): Readable<ChatMessageContent> {
-        // A universe's own emoji is drawn from that universe's list where it is that universe's, else from the copy the
-        // forward carries, else it reads as its name
-        return readable({
-            body,
-            url: undefined,
-            urls: undefined,
-            filename: undefined,
-            fileNames: undefined,
-            emoticons: Object.fromEntries(
-                Object.entries(emojis).map(([name, origin]) => [name, { mxc: "", ...origin }])
-            ),
-        });
+    function textOf(body: string): Readable<ChatMessageContent> {
+        return readable({ body, url: undefined, urls: undefined, filename: undefined, fileNames: undefined });
     }
 
-    $: words = textOf(forwarded.words, forwarded.wordsEmojis);
-    $: note = textOf(forwarded.note, forwarded.noteEmojis);
+    $: words = textOf(forwarded.words);
+    $: note = textOf(forwarded.note);
 </script>
 
 {#if part === "label"}

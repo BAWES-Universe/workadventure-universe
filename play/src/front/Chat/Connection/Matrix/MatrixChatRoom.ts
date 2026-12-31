@@ -27,7 +27,7 @@ import {
 import { KnownMembership } from "matrix-js-sdk/lib/@types/membership";
 import type { Readable, Writable } from "svelte/store";
 import { derived, get, readable, writable } from "svelte/store";
-import type { MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
+import type { EncryptedFile, MediaEventContent, MediaEventInfo } from "matrix-js-sdk/lib/@types/media";
 import { SearchableArrayStore } from "@workadventure/store-utils";
 import { CARD_PICTURES_EVENT } from "@workadventure/shared-utils/src/ReplyCards";
 import type { RoomMessageEventContent } from "matrix-js-sdk/lib/@types/events";
@@ -75,16 +75,17 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
-import { emoticonContent, forwardEmojis, forwardPictures, universeEmojisIn } from "./MatrixEmoticons";
+import { DOWNLOAD_MIME_TYPE } from "../../../Utils/InlineMimeType";
 import { NotSentOutbox } from "./NotSentOutbox";
 import { NotSentRows } from "./NotSentRows";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { readMediaGroup, SEND_GROUP_KEY, SEND_TOTAL_KEY } from "./MatrixMediaGroup";
 import { MediaGroupAssembler } from "./MatrixMediaGroupAssembler";
-import { MatrixChatMessageReaction, reactionEmojiOf } from "./MatrixChatMessageReaction";
+import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
+import { sealAttachment, senderPreview } from "./MatrixPreview";
 import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
 import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
@@ -799,13 +800,13 @@ export class MatrixChatRoom
                 existingMessageWithReactions.followReactions();
                 const existingMessageReaction = existingMessageWithReactions.reactions.get(reactionKey);
                 if (existingMessageReaction) {
-                    existingMessageReaction.addUser(event.getSender(), event.getId(), reactionEmojiOf(event));
+                    existingMessageReaction.addUser(event.getSender(), event.getId());
                     return;
                 }
                 existingMessageWithReactions.reactions.set(
                     reactionKey,
                     new MatrixChatMessageReaction(this.matrixRoom, event, () =>
-                        existingMessageWithReactions.toggleReaction(reactionKey, true)
+                        existingMessageWithReactions.toggleReaction(reactionKey)
                     )
                 );
                 return;
@@ -872,8 +873,8 @@ export class MatrixChatRoom
                 const edited = this.messages.get(event_id) ?? this.mediaGroups.find(event_id);
                 // The words of a file message (a gallery, one of its files, a file held for one) change; the file itself stays
                 if (edited && ["image", "file", "audio", "video", "gallery"].includes(edited.type))
-                    edited.modifyWords(newBody, newContent);
-                else edited?.modifyContent(newBody, newContent);
+                    edited.modifyWords(newBody);
+                else edited?.modifyContent(newBody);
                 // A bot's steps line (#1545) is one notice the bot server keeps updating
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAnswers(event.getSender(), newContent);
@@ -884,7 +885,7 @@ export class MatrixChatRoom
                 const heard = notice ? readNoteTranscript(event.getSender(), newContent) : undefined;
                 if (heard && event.getSender() === notice?.sender?.chatId) this.applyTranscript(heard);
                 // A pinned message loaded on its own, outside the loaded conversation, gets the edit too.
-                this.detachedMessages.get(event_id)?.modifyContent(newBody, newContent);
+                this.detachedMessages.get(event_id)?.modifyContent(newBody);
             }
         }
     }
@@ -1124,39 +1125,9 @@ export class MatrixChatRoom
         // The reply is this message's from now on. Let go when the server answers, it would stay in the draft of a chat
         // left meanwhile, and the answer would clear a reply picked since in another chat.
         if (content["m.relates_to"]) selectedChatMessageToReply.set(null);
-        const { client, roomId } = this.matrixRoom;
-        const send = (sent: RoomMessageEventContent) => {
-            client.sendMessage(roomId, sent).catch((error) => {
-                console.error(error);
-            });
-        };
-        const emojis = universeEmojisIn(message);
-        if (emojis.length === 0 && !this.emojiSend) {
-            send(content);
-            return;
-        }
-        // The universe's own emojis go with their pictures; without them the message goes as its words. A message typed
-        // while pictures are on their way waits its turn, so that they arrive in the order they were written.
-        const queued: Promise<void> = (this.emojiSend ?? Promise.resolve())
-            .then(() => (emojis.length > 0 ? emoticonContent(client, message, emojis) : undefined))
-            .catch((error) => {
-                console.warn(error);
-                return undefined;
-            })
-            .then((extra) => send({ ...content, ...extra } as RoomMessageEventContent))
-            .catch((error) => console.error(error))
-            .finally(() => {
-                if (this.emojiSend === queued) this.emojiSend = undefined;
-            });
-        this.emojiSend = queued;
-    }
-
-    /** The last message still waiting for its emojis' pictures, or nothing. */
-    private emojiSend: Promise<void> | undefined;
-
-    /** Settles once the words waiting on their emojis' pictures are handed on to be sent; nothing when none wait. */
-    wordsOnTheWay(): Promise<void> | undefined {
-        return this.emojiSend;
+        this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content).catch((error) => {
+            console.error(error);
+        });
     }
 
     /** The account this chat is open for: a card acts only for the account it was drawn for. */
@@ -1556,11 +1527,8 @@ export class MatrixChatRoom
      * first. It is never a reply and never an edit. Rejects when something did not go.
      */
     async sendForwardOrThrow(material: ForwardMaterial, noteText: string): Promise<void> {
+        if (wordsTooLong(material, noteText)) throw new Error("These words and the note are too long to forward");
         const note = cleanNote(noteText);
-        const emojis = forwardEmojis(material, note);
-        if (wordsTooLong(material, noteText, emojis)) {
-            throw new Error("These words and the note are too long to forward");
-        }
         const { roomId } = this.matrixRoom;
         // A forward that did not go through is carried on when it is tried again, and it is the same forward: what is already in the chat is not sent a second time (the chat server
         // takes an event sent twice under one id as one, and a several-file send carries on from the file where it stopped, with the same send group, so a Brick still hears of one send).
@@ -1569,14 +1537,11 @@ export class MatrixChatRoom
         forwardsInProgress.set(material, inRooms);
         let progress = inRooms.get(roomId);
         if (!progress) {
-            // Copies of the pictures go along, unless they would make the event too long to send
-            const pictured = await forwardPictures(this.matrixRoom.client, emojis);
-            const sent = wordsTooLong(material, noteText, pictured) ? emojis : pictured;
             const contents: Record<string, unknown>[] = [];
             if (material.files.length === 0) {
-                contents.push(forwardTextContent(material, note, sent));
+                contents.push(forwardTextContent(material, note));
             } else {
-                const field = forwardedField(note, material.words, sent);
+                const field = forwardedField(note, material.words);
                 for (const [index, copy] of material.files.entries()) {
                     // Read and uploaded one after the other, before anything is sent
                     // eslint-disable-next-line no-await-in-loop
@@ -1590,6 +1555,7 @@ export class MatrixChatRoom
                         file,
                         voice,
                         index === 0 && note !== "" ? note : undefined,
+                        true,
                         true
                     );
                     // Nobody is mentioned by words that were forwarded: no old push rule (a name, @room) runs on the plain copy
@@ -1679,12 +1645,16 @@ export class MatrixChatRoom
 
     /** Whether a note whose send failed is in the chat after all: the answer was lost, and sync has shown it since. */
     voiceNoteArrived(file: File): boolean {
-        const url = voiceNoteUploads.get(file)?.url;
+        const uploaded = voiceNoteUploads.get(file);
+        const url = uploaded?.file?.url ?? uploaded?.url;
         if (url === undefined) return false;
         return this.matrixRoom
             .getLiveTimeline()
             .getEvents()
-            .some((event) => !event.status && event.getContent().url === url);
+            .some((event) => {
+                const content = event.getContent();
+                return !event.status && (content.file?.url ?? content.url) === url;
+            });
     }
 
     private async postFile(file: File, voice?: VoiceNoteDetails, plain = false) {
@@ -1694,9 +1664,27 @@ export class MatrixChatRoom
         return this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, content, txnId);
     }
 
+    /** In an encrypted chat the file is locked before it leaves the browser, and its name and type are not told to the chat server. */
+    private async uploadFile(file: File): Promise<Pick<MediaEventContent, "url" | "file">> {
+        const { client } = this.matrixRoom;
+        if (!this.matrixRoom.hasEncryptionStateEvent()) return { url: (await client.uploadContent(file)).content_uri };
+        const { encrypted, fields } = await sealAttachment(await file.arrayBuffer());
+        const { content_uri: url } = await client.uploadContent(new Blob([encrypted]), {
+            includeFilename: false,
+            type: "application/octet-stream",
+        });
+        return { file: { ...fields, url } as EncryptedFile };
+    }
+
     /** Uploads the file and builds the message that carries it. Rejects when the upload does. */
-    private async fileContent(file: File, voice?: VoiceNoteDetails, caption?: string, plain = false) {
-        const uploadResponse = await this.matrixRoom.client.uploadContent(file);
+    private async fileContent(
+        file: File,
+        voice?: VoiceNoteDetails,
+        caption?: string,
+        plain = false,
+        forwarded = false
+    ) {
+        const uploaded = await this.uploadFile(file);
         const content: Omit<MediaEventContent, "info"> & {
             info: Partial<MediaEventInfo>;
             formatted_body?: string;
@@ -1707,9 +1695,11 @@ export class MatrixChatRoom
             formatted_body: file.name,
             info: {
                 size: file.size,
+                // The chat server cannot tell what a locked file is, so the message says it (a generic type says nothing)
+                ...(uploaded.file && file.type && file.type !== DOWNLOAD_MIME_TYPE ? { mimetype: file.type } : {}),
             },
             msgtype: this.getMessageTypeFromFile(file),
-            url: uploadResponse.content_uri,
+            ...uploaded,
 
             // set more specifically later
         };
@@ -1718,11 +1708,6 @@ export class MatrixChatRoom
             content.body = caption;
             content.formatted_body = caption;
             Object.assign(content, { filename: file.name });
-        }
-        // Words under a file name the universe's emojis like any others; a voice message has no written words
-        const emojis = caption !== undefined && !voice ? universeEmojisIn(caption) : [];
-        if (caption !== undefined && emojis.length > 0) {
-            Object.assign(content, await emoticonContent(this.matrixRoom.client, caption, emojis));
         }
         if (voice) {
             // What Element X and Element Web write for a voice message (MSC3245 flag, MSC1767 length and shape). A caption (a forward's note) stays the body.
@@ -1740,6 +1725,14 @@ export class MatrixChatRoom
                 },
                 "org.matrix.msc3245.voice": {},
             });
+        }
+        if (!voice && !forwarded) {
+            const preview = await senderPreview(
+                this.matrixRoom,
+                file,
+                () => !!this.isEncrypted && !get(this.isEncrypted)
+            );
+            if (preview) Object.assign(content.info, preview);
         }
         if (!plain) this.applyReplyContentIfReplyTo(content);
         return content;

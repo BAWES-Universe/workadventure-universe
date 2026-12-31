@@ -25,8 +25,6 @@
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
     import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
-    import { universeEmojis } from "../../../Components/EmojiPicker/customEmoji";
-    import { emojiPictureFor, onlyEmojis } from "../../../Components/EmojiPicker/customEmojiHtml";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -43,7 +41,7 @@
     import MessageActionMenu from "./MessageActions/MessageActionMenu.svelte";
     import QuotedMessage from "./MessageActions/QuotedMessage.svelte";
     import { messageGestures } from "./MessageActions/messageGestures";
-    import { availableActions, hasAnyAction, openReactionPicker, replyTo } from "./MessageActions/availableActions";
+    import { availableActions, hasAnyAction, replyTo } from "./MessageActions/availableActions";
     import { flashMessage } from "./Details/Pins";
     import { drawEveryHeldMessage } from "./DrawnMessages";
     import { chatTime } from "./MessageTime";
@@ -262,18 +260,6 @@
         ? undefined
         : message.artifact ?? readArtifactLine($content?.body, sender?.isBot === true);
     $: hasLinkCard = replyDepth === 0 && !isQuotedMessage && (contentType === "text" || contentType === "proximity");
-    // A message of emojis alone stands without a bubble, unless the bubble has something else to hold
-    $: bare =
-        hasLinkCard &&
-        !quotedMessage &&
-        !$content?.forwarded &&
-        !notSent &&
-        !showNotSentLine &&
-        !deleteFailed &&
-        !$isDeleted &&
-        !isAnswers &&
-        $selectedChatMessageToEdit?.id !== id &&
-        onlyEmojis($content?.body ?? "", emojiPictureFor($content, $universeEmojis));
     // A video or app link that ends the message is shown by its card, not as a long address. Only what is shown
     // changes: the message keeps its link for copying, replies and bots.
     // Some messages (images, files, deleted ones, some bots') come without a text body: they are shown as they are.
@@ -400,8 +386,7 @@
             !isAnswers &&
             !artifactCard &&
             !bareRoomCard &&
-            replyDepth === 0 &&
-            !bare
+            replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
                     {isMyMessage &&
@@ -410,8 +395,7 @@
             !artifactCard &&
             !bareRoomCard &&
             replyDepth === 0 &&
-            !notSent &&
-            !bare
+            !notSent
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
@@ -489,6 +473,8 @@
                                 cardedRoomUrl={message.roomLink?.url}
                             />
                         {/if}
+                    {:else if $content.loadFile}
+                        <MessageFile {content} />
                     {:else if !hasLinkCard}
                         <svelte:component
                             this={messageType[contentType]}
@@ -606,14 +592,7 @@
                     </p>
                 {/if}
                 {#if $reactionsWithUsers.length > 0}
-                    <MessageReactions
-                        classes={isMyMessage ? "right-2" : "left-2"}
-                        mine={isMyMessage}
-                        reactions={$reactionsWithUsers}
-                        onAddReaction={actionable && $actions.react
-                            ? (anchor) => openReactionPicker(message, bubbleRef ?? anchor)
-                            : undefined}
-                    />
+                    <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
                 {#if $isModified && !isSteps && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
@@ -665,12 +644,6 @@
         opacity: 0;
         pointer-events: none;
         transition: opacity 120ms ease;
-    }
-
-    /* An emoji's card is open over this message: the quick bar makes way for it */
-    :global(#message[data-emoji-card]) .options {
-        opacity: 0 !important;
-        pointer-events: none !important;
     }
 
     .options.side {
