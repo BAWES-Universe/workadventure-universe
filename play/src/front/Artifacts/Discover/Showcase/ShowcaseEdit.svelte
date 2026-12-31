@@ -25,6 +25,8 @@
     /* Nothing here is sent until Done: it all works on this copy, taken when editing began. */
     $: w = showcaseWords($locale);
     $: sw = savedWords($locale);
+    // What is being edited is settled now: a collection deleted meanwhile must never turn Done into a Showcase save
+    const collectionId = collection?.id;
     const startTitle = collection?.title ?? "";
     const startIntro = collection ? collection.intro : view.intro;
     const startRows = collection ? collectionEntries(view, collection) : view.entries;
@@ -46,10 +48,10 @@
         !same(rows, startRows) ||
         !same(groups, startGroups);
     // An "Anyone" collection takes nothing that only members may see
-    $: addable = collection
+    $: addable = collectionId
         ? view.entries.filter(
               (entry) =>
-                  (collection.audience === "members" || !entry.membersOnly) &&
+                  (collection?.audience === "members" || !entry.membersOnly) &&
                   !rows.some((row) => row.entryId === entry.entryId)
           )
         : [];
@@ -73,7 +75,7 @@
         entry.kind === "brick_template" ? entry.kind : entry.artifactKind ?? "page";
 
     async function done() {
-        if (saving || (collection && !title.trim())) return;
+        if (saving || (collectionId && !title.trim())) return;
         if (!changed) {
             cancel();
             return;
@@ -84,10 +86,10 @@
         try {
             const answer = await changeShowcase(
                 view.universeId,
-                collection
+                collectionId
                     ? {
                           action: "saveCollection",
-                          collectionId: collection.id,
+                          collectionId,
                           title: title.trim(),
                           intro: intro.trim(),
                           entries,
@@ -115,17 +117,17 @@
     <button type="button" class="text-action" data-testid="showcaseEditCancel" disabled={saving} on:click={cancel}
         >{sw.cancel}</button
     >
-    <h2>{collection ? sw.editCollection : w.editTitle}</h2>
+    <h2>{collectionId ? sw.editCollection : w.editTitle}</h2>
     <button
         type="button"
         class="pill primary"
         data-testid="showcaseEditDone"
-        disabled={saving || (!!collection && !title.trim())}
+        disabled={saving || (!!collectionId && !title.trim())}
         on:click={done}>{sw.done}</button
     >
 </div>
 {#if failed}<p role="alert">{failed === "notSaved" || failed === "notListed" ? sw.notSaved : w[failed]}</p>{/if}
-{#if collection}
+{#if collectionId}
     <label>{sw.title}<input required maxlength="120" bind:value={title} dir="auto" disabled={saving} /></label>
 {/if}
 <label>{sw.intro}<textarea rows="2" maxlength="280" bind:value={intro} dir="auto" disabled={saving} /></label>
@@ -139,7 +141,7 @@
 {/if}
 <div class="between">
     <strong>{workCount(rows.length, $locale)}</strong>
-    {#if collection}
+    {#if collectionId}
         <button
             type="button"
             class="text-action"

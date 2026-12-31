@@ -66,6 +66,15 @@ const organiser: ShowcaseView = {
 };
 
 let showcase: ShowcaseView | null;
+// Another universe's, asked for by its id
+const harbor: ShowcaseView = {
+    ...showing,
+    universeId: "harbor",
+    universeName: "Harbor",
+    intro: "Made by the water.",
+    entries: [entry("tide", "Tide Table")],
+    collections: [],
+};
 let gallery: Discover | undefined;
 
 const lookup = (name: string) =>
@@ -110,7 +119,10 @@ beforeEach(async () => {
         // What goes out and what comes back are the shapes the game's server accepts
         const request = galleryRequest("showcases", body, fixture.signedIn);
         if (!request) throw new Error("The game would refuse " + body.action);
-        const answer = body.action === "candidates" ? { items: [kitchen], total: 1 } : { showcase: showcase ?? null };
+        const answer =
+            body.action === "candidates"
+                ? { items: [kitchen], total: 1 }
+                : { showcase: body.universeId === "harbor" ? harbor : showcase ?? null };
         return request.output.parse(answer);
     });
 });
@@ -238,6 +250,43 @@ describe("a universe's Showcase in Discover", () => {
         await click("showcaseGroup");
         await shown("Only admins see this");
         expect(lookup("showcaseShare")).toBeUndefined();
+    });
+
+    it("saves only the collection it was editing, even when that was deleted meanwhile", async () => {
+        showcase = organiser;
+        mount();
+        await click("showcaseAll");
+        await click("showcaseGroup");
+        await click("showcaseMore");
+        await click("showcaseEdit");
+        await click("editRemove");
+        // Another organiser deletes the collection, and this one leaves the window and comes back
+        showcase = { ...organiser, collections: [] };
+        const reads = called("get").length;
+        gallery?.$set({ visible: false });
+        await tick();
+        gallery?.$set({ visible: true });
+        await vi.waitFor(() => expect(called("get").length).toBeGreaterThan(reads));
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 20);
+        });
+        await click("showcaseEditDone");
+        await vi.waitFor(() =>
+            expect(called("saveCollection")).toEqual([
+                expect.objectContaining({ collectionId: "weekend", removed: ["maze"], entries: [] }),
+            ])
+        );
+        expect(called("save")).toEqual([]);
+    });
+
+    it("reads another universe's Showcase when it is opened over this one", async () => {
+        mount();
+        await click("showcaseAll");
+        await shown("Games from our community.");
+        gallery?.$set({ focus: { showcase: { universeId: "harbor" } } });
+        await shown("Made by the water.");
+        expect(called("get")).toContainEqual({ action: "get", universeId: "harbor" });
+        expect(document.body.textContent).not.toContain("Games from our community.");
     });
 
     it("opens straight on the offer from a Showcase web page", async () => {
