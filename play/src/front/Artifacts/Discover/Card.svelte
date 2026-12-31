@@ -47,7 +47,6 @@
             {#if yours}<span class="mark" data-testid="discoverYours">{panelWords.yours}</span>{/if}
         </span>
         <strong dir="auto">{card.title}</strong>
-        {#if card.line}<small class="summary" dir="auto">{card.line}</small>{/if}
         {#if !yours}<span class="sr">{words[format]}</span>{/if}
         {#if card.kind === "brick_template"}<small>{words.make}</small>{/if}
     </button>
@@ -125,10 +124,6 @@
     }
     /* A title in another script stays on the reading side of the card */
     .rtl strong,
-    .rtl .summary {
-        text-align: right;
-    }
-    .summary,
     strong {
         white-space: nowrap;
         overflow: hidden;

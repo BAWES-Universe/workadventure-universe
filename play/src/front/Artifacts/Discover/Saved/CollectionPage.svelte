@@ -296,6 +296,9 @@
                                     {/if}
                                     <span class="words">
                                         <strong><bdi>{entry.unavailable ? w.unavailable : entry.title}</bdi></strong>
+                                        {#if !entry.unavailable && entry.line}
+                                            <span class="about"><bdi>{entry.line}</bdi></span>
+                                        {/if}
                                         {#if changed}
                                             <span class="changed"
                                                 ><IconAlertTriangle font-size="15" />{w.newForOwner}</span
@@ -495,6 +498,11 @@
     .words strong {
         font-size: 16px;
         font-weight: 650;
+    }
+    .words .about {
+        font-size: 14px;
+        line-height: 1.35;
+        overflow-wrap: anywhere;
     }
     .words small {
         display: flex;

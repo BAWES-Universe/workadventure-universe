@@ -133,7 +133,7 @@ export function artifactLinkHelp(sendAgain: boolean): string {
 const previewParameters = {
     line: {
         type: 'string',
-        description: 'One truthful public sentence about what this is, in its own language. Aim for 50 visible characters, at most 80. Update only when inaccurate. Never include change notes.',
+        description: 'One truthful public sentence about what this is, in its own language. Aim for 50 visible characters, at most 80. It is shown under the title, so people know what they are opening. Send it when you make something; with a change, send it when what this is has changed, or it has none yet. Never include change notes.',
     },
     play: {
         type: 'array',

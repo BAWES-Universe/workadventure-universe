@@ -119,6 +119,12 @@ describe("asking the game's server for a page's picture", () => {
         );
     });
 
+    it("forwards that an offered description has been shown, with nothing else to change", async () => {
+        editPicture.mockResolvedValue({ createdAt: "today", picture: null });
+        expect((await edit({ seenSuggestion: "Newer words.", chat: BUBBLE })).status).toBe(200);
+        expect(editPicture.mock.lastCall?.[3]).toEqual({ seenSuggestion: "Newer words." });
+    });
+
     it("does not forward a missing session, malformed changes or unrelated fields", async () => {
         expect((await edit({ line: null }, false)).status).toBe(401);
         expect((await edit({ line: null, summary: "notes" })).status).toBe(400);

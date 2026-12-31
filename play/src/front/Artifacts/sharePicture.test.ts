@@ -28,13 +28,20 @@ const response = {
 };
 const target = document.createElement("div");
 let view: SharePicture | undefined;
-function mount() {
+function mount(props: Record<string, unknown> = {}) {
     document.body.appendChild(target);
     view = new SharePicture({
         target,
-        props: { id: "id", version: 2, title: "Private edit", chat: undefined, onSaved: api.saved },
+        props: { id: "id", version: 2, title: "Private edit", chat: undefined, onSaved: api.saved, ...props },
     });
 }
+const ROW = '[data-testid="editDescription"]';
+const field = () => target.querySelector("textarea")!;
+const type = async (text: string) => {
+    field().value = text;
+    field().dispatchEvent(new Event("input"));
+    await tick();
+};
 const button = (selector: string) => target.querySelector<HTMLButtonElement>(selector)!;
 const tap = async (selector: string) => {
     button(selector).click();
@@ -55,9 +62,9 @@ describe("Share's versioned picture", () => {
     });
     it("has every card ask again after a save, also when Share was closed before the answer", async () => {
         mount();
-        await vi.waitFor(() => expect(button(".change")).toBeTruthy());
-        await tap(".change");
-        await tap('[data-testid="editPictureLine"]');
+        await vi.waitFor(() => expect(button(ROW)).toBeTruthy());
+        await tap(ROW);
+        await type("Fly between islands.");
         let answer: (value: unknown) => void = () => undefined;
         api.save.mockReturnValue(
             new Promise((done) => {
@@ -97,25 +104,53 @@ describe("Share's versioned picture", () => {
         expect(api.save).toHaveBeenCalledWith("id", 2, undefined, { choice: "moment3" }, "en");
         expect(api.saved).toHaveBeenCalledOnce();
     });
-    it("counts combined characters, shows the counter at 60, refuses 81 and can clear the line", async () => {
+    it("writes the description in place, counting characters as people see them, and can clear it", async () => {
         expect(characters("👩‍🚀مُ")).toBe(2);
         mount();
-        await vi.waitFor(() => expect(button(".change")).toBeTruthy());
-        await tap(".change");
-        await tap('[data-testid="editPictureLine"]');
-        const field = target.querySelector<HTMLInputElement>('input[type="text"]')!;
-        const type = async (text: string) => {
-            field.value = text;
-            field.dispatchEvent(new Event("input"));
-            await tick();
-        };
+        await vi.waitFor(() => expect(button(ROW)?.textContent).toContain("Fly over islands."));
+        await tap(ROW);
+        expect(field().value).toBe("Fly over islands.");
         await type("مُ".repeat(60));
-        expect(target.textContent).toContain("60/80");
+        expect(target.textContent).toContain("60 of 80");
         await type("a".repeat(81));
-        expect(button('[type="submit"]').disabled).toBe(true);
+        expect(button('form [type="submit"]').disabled).toBe(true);
         await type("");
-        await tap('[type="submit"]');
+        await tap('form [type="submit"]');
         expect(api.save).toHaveBeenCalledWith("id", 2, undefined, { line: null }, "en");
+        // The description is not the picture: nothing is said about other apps keeping the earlier one
+        await vi.waitFor(() => expect(api.saved).toHaveBeenCalledOnce());
+        expect(target.textContent).not.toContain("Other apps may keep");
+    });
+    it("saves nothing when the words are left as they are, on Enter or Cancel", async () => {
+        mount();
+        await vi.waitFor(() => expect(button(ROW)).toBeTruthy());
+        await tap(ROW);
+        field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        await tick();
+        expect(target.querySelector("textarea")).toBeNull();
+        await tap(ROW);
+        await type("Something else.");
+        field().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        await tick();
+        expect(button(ROW).textContent).toContain("Fly over islands.");
+        expect(api.save).not.toHaveBeenCalled();
+    });
+    it("offers to add a description where there is none", async () => {
+        api.read.mockResolvedValue({ ...response, line: null });
+        mount();
+        await vi.waitFor(() => expect(button(ROW)?.textContent).toContain("Add a short description"));
+    });
+    it("offers the Brick's newer words beside the owner's, and takes them on Use", async () => {
+        const offered = vi.fn();
+        api.read.mockResolvedValue({ ...response, suggestion: "Fly over islands, now at night." });
+        api.save.mockResolvedValue({ ...response, line: "Fly over islands, now at night." });
+        mount({ makerName: "Brick", onSuggestion: offered });
+        await vi.waitFor(() => expect(target.textContent).toContain("Brick suggests"));
+        expect(offered).toHaveBeenCalledWith("Fly over islands, now at night.");
+        await tap('[data-testid="useSuggestion"]');
+        expect(api.save).toHaveBeenCalledWith("id", 2, undefined, { line: "Fly over islands, now at night." }, "en");
+        await vi.waitFor(() => expect(target.textContent).not.toContain("Brick suggests"));
+        expect(button(ROW).textContent).toContain("Fly over islands, now at night.");
     });
     it("honours an older answer and offers no editing against old Orbit", async () => {
         api.read.mockResolvedValueOnce({ picture: response.pictures.card, createdAt: "today" });
@@ -128,7 +163,7 @@ describe("Share's versioned picture", () => {
         mount();
         await vi.waitFor(() => expect(target.querySelector("img")?.src).toBe(response.pictures.card));
         expect(button(".change")).toBeNull();
-        expect(button(".line")).toBeNull();
+        expect(button(ROW)).toBeNull();
     });
     it("rejects oversized or mislabeled custom pictures before upload", async () => {
         await expect(ownPicture(new File(["text"], "a.svg", { type: "image/svg+xml" }))).rejects.toThrow();
