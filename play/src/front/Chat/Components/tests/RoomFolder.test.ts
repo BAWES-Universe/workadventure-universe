@@ -8,13 +8,21 @@ import { tick } from "svelte";
 vi.mock("svelte", async () => await import("svelte/internal"));
 
 vi.mock("../../../Connection/LocalUserStore", () => ({
-    localUserStore: { hasFolderOpened: () => true, addFolderOpened: vi.fn(), removeFolderOpened: vi.fn() },
+    localUserStore: {
+        hasFolderOpened: () => true,
+        addFolderOpened: vi.fn(),
+        removeFolderOpened: vi.fn(),
+        getChatId: () => null,
+    },
 }));
 vi.mock("../../Stores/AreaPresenceStore", () => ({
     areaChatRooms: { hiddenRoomIds: readable(new Set<string>()) },
     withoutAreaChatRooms: <T>(rooms: T[]) => rooms,
 }));
-vi.mock("../../Bricks/MyBricksStore", () => ({ myDeletedBrickChatIds: readable(new Set<string>()) }));
+vi.mock("../../Bricks/MyBricksStore", () => ({
+    myBricksByChatId: readable(new Map()),
+    myDeletedBrickChatIds: readable(new Set<string>()),
+}));
 vi.mock("../Room/Room.svelte", async () => ({ default: (await import("./RoomStub.svelte")).default }));
 vi.mock("../Room/CreateRoomOrFolderOption.svelte", async () => ({
     default: (await import("./RoomStub.svelte")).default,
