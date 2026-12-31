@@ -14,7 +14,7 @@ export const SAID_WAIT_MS = 2000;
 type Reply = (botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks) => Promise<DmReply | null>;
 
 /** The questions a Brick asks out loud before an action, and the answers to them (SpokenAsk). */
-export type CallAsks = Pick<ToolApprovals, 'spokenAnswer' | 'spokenQuestion' | 'questionHeard'> & Partial<Pick<ToolApprovals, 'runningOutLoud'>>;
+export type CallAsks = Pick<ToolApprovals, 'spokenAnswer' | 'spokenQuestion' | 'questionHeard'> & Partial<Pick<ToolApprovals, 'runningOutLoud' | 'spokenCard'>>;
 
 /**
  * On the words a Brick answers with in a call that wait for the person's OK: what is to be OK'd, in one line. Orbit words the
@@ -99,6 +99,9 @@ async function deviceLine(botId: string, person: DmPerson, text: string, attachm
     if (hooks.device!.live && !(await hooks.device!.live())) return { text: '', media: [], answeredTogether: false };
     let line: SpokenLine = { carried: {} };
     if (asks && hooks.roomId) {
+        // Waited for from before the yes is taken, since what it sets off may end at once
+        const card = asks.spokenCard?.(botId, hooks.roomId, person);
+        if (card) hooks.device!.expect?.(card);
         const taken = await takeSpokenLine(asks, botId, hooks.roomId, person, text, { ...hooks.device!.heard, speechReported: true, via: hooks.via });
         if (taken === 'yes') return { text: '', media: [], answeredTogether: true, spokenYes: true };
         line = taken;

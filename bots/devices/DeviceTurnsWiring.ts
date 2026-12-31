@@ -12,7 +12,7 @@ import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { previewAtWorker, workerPreviewUrl } from '../voice/VoiceHello';
 import { BotVoiceSettings } from '../voice/VoiceSettings';
 import { voiceOrbitSettings, voiceWorkerSettings } from '../voice/settings';
-import { DeviceTurns, type DeviceActing, type SpokenChat } from './DeviceTurns';
+import { DeviceTurns, followingYes, type DeviceActing, type SpokenChat } from './DeviceTurns';
 import { SpokenVoice, wavToMp3 } from './SpokenVoice';
 
 const ORBIT_TIMEOUT_MS = 5000;
@@ -24,7 +24,7 @@ export interface DeviceTurnsDeps {
     replies: DmReplyService;
     chat?: SpokenChat & Partial<Pick<MatrixDmBridge, 'answerDeviceLine' | 'nextDeviceFollowUp'>>;
     /** The questions asked out loud before an action, and whether a card went into a chat since a time. */
-    approvals?: Pick<ToolApprovals, 'spokenQuestion' | 'spokenQuestionNeedsTap' | 'questionHeard' | 'dropSpokenQuestion'>;
+    approvals?: Pick<ToolApprovals, 'spokenQuestion' | 'spokenQuestionNeedsTap' | 'questionHeard' | 'dropSpokenQuestion' | 'onYesEnded'>;
     cardSince?: (roomId: string, at: number) => string | undefined;
     voiceIn?: (bytes: Uint8Array) => Promise<SpeechEvidence>;
     env?: NodeJS.ProcessEnv;
@@ -53,7 +53,7 @@ export function buildDeviceTurns(deps: DeviceTurnsDeps): DeviceTurns {
         chat?.answerDeviceLine && chat.nextDeviceFollowUp && approvals
             ? {
                   answer: (roomId, matrixUserId, line) => chat.answerDeviceLine!(roomId, matrixUserId, line),
-                  followUp: (botId, matrixUserId) => chat.nextDeviceFollowUp!(botId, matrixUserId),
+                  followUp: (card) => followingYes(chat.nextDeviceFollowUp!(card), (tell) => approvals.onYesEnded(card, tell)),
                   question: (botId, roomId, person) => approvals.spokenQuestion(botId, roomId, person as Parameters<typeof approvals.spokenQuestion>[2]),
                   needsTap: (botId, roomId, person) => approvals.spokenQuestionNeedsTap(botId, roomId, person as Parameters<typeof approvals.spokenQuestionNeedsTap>[2]),
                   heard: (botId, roomId, person, question) => approvals.questionHeard(botId, roomId, person as Parameters<typeof approvals.questionHeard>[2], question),

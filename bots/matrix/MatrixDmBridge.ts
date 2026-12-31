@@ -120,6 +120,10 @@ export interface DeviceLine {
     heard: { startedAt?: number; speech?: string };
     live?: () => Promise<boolean>;
     stillOn?: () => Promise<boolean>;
+    /** Told which card a yes would approve, before the yes is taken. */
+    expect?: (card: string) => void;
+    /** Whether anything may have been done for this line: a reply that then fails is not one to send again. */
+    started?: () => boolean;
 }
 /** One part of a chat carried in parts: its lines' place in the chat, and whether it is the last. */
 export interface CarriedPart {
@@ -1217,7 +1221,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!sent) return;
                 // The id Matrix gave the event: the job this reply names is confirmed (and a control question counted as asked) by that event, as in an ordinary reply
                 keep?.(typeof sent === 'string' ? sent : undefined);
-                if (outcome.saidYes) this.deviceFollowUps.get(MatrixDmBridge.pair(botId, person.matrixUserId))?.(words);
+                if (outcome.saidYes && outcome.id) this.deviceFollowUps.get(outcome.id)?.(words);
             }
         } catch (error: any) {
             console.warn(`[MatrixDmBridge] Could not say how an approved action ended in ${roomId}:`, error?.message ?? error);
@@ -1231,7 +1235,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * handled once. Returns what the reply was, or nothing when none was made.
      */
     async answerDeviceLine(roomId: string, matrixUserId: string, line: DeviceLine & { eventId: string; words: string }): Promise<DmReply | undefined> {
-        const held: DeviceLine & { reply?: DmReply } = { via: line.via, heard: line.heard, live: line.live, stillOn: line.stillOn };
+        const held: DeviceLine & { reply?: DmReply } = { via: line.via, heard: line.heard, live: line.live, stillOn: line.stillOn, expect: line.expect, started: line.started };
         if (this.deviceLines.has(line.eventId)) return undefined;
         this.deviceLines.set(line.eventId, held);
         try {
@@ -1249,16 +1253,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return held.reply;
     }
 
-    /** The next line this Brick says to this person about something they said yes to out loud. `cancel` once it is no longer waited for. */
-    nextDeviceFollowUp(botId: string, matrixUserId: string): { line: Promise<string>; cancel: () => void } {
-        const key = MatrixDmBridge.pair(botId, matrixUserId);
+    /** What this Brick says about what a spoken yes to that card set off. `cancel` once it is no longer waited for. */
+    nextDeviceFollowUp(card: string): { line: Promise<string>; cancel: () => void } {
         let take!: (words: string) => void;
         const line = new Promise<string>((resolve) => (take = resolve));
-        this.deviceFollowUps.set(key, take);
+        this.deviceFollowUps.set(card, take);
         return {
             line,
             cancel: () => {
-                if (this.deviceFollowUps.get(key) === take) this.deviceFollowUps.delete(key);
+                if (this.deviceFollowUps.get(card) === take) this.deviceFollowUps.delete(card);
             },
         };
     }
@@ -3017,7 +3020,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // since a join that came while the reply was made waits in line behind this very message. A room that cannot be looked at just now gets the plain note
             const forOwner = !!failure?.askerIsOwner && (await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) === true;
             if (!forOwner) failure?.noticeFailed?.();
-            const plainNote = (txnId?: string) => this.sendNote(botId, event.room_id, 'trouble', language, config, txnId);
+            // A line said into a device that failed after something may have been done: the note says so, and not to send it again
+            const state: BotNoteState = this.deviceLines.get(event.event_id ?? '')?.started?.() ? 'unsure' : 'trouble';
+            const plainNote = (txnId?: string) => this.sendNote(botId, event.room_id, state, language, config, txnId);
             const sent = forOwner && failure ? await this.sendKeyRefused(botId, event.room_id, failure, event.sender, plainNote) : await plainNote();
             // A note that didn't get through leaves the next message in the batch to try again.
             if (!sent && batch) batch.troubleSent = false;
@@ -3323,7 +3328,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 ...(spokenTurn ? { spoken: { turnId: spokenTurn, words: String(content.body ?? '') } } : {}),
                 ...(saidInCall || saidInNote ? { outLoud: true } : {}),
                 // Said into their linked device: held as speech is, asked about aloud, and a yes counts only there
-                ...(device ? { outLoud: true, inCall: true, via: device.via, device: { heard: device.heard, live: device.live }, stillOn: device.stillOn } : {}),
+                ...(device ? { outLoud: true, inCall: true, via: device.via, device: { heard: device.heard, live: device.live, expect: device.expect }, stillOn: device.stillOn } : {}),
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
@@ -3955,7 +3960,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** Keep a message whose chat could not be looked up, and try again soon. Only the newest of a chat is kept, as for waiting messages. */
     private keepUnplaced(event: MatrixEvent): void {
-        if (this.stopping) return;
+        // A line said into a device is never kept: answered later it would read as typed, after a stop or an unlink too
+        if (this.stopping || this.deviceLines.has(event.event_id ?? '')) return;
         const kept = this.unplaced.get(event.room_id);
         if (!kept || (event.origin_server_ts ?? 0) >= (kept.event.origin_server_ts ?? 0)) this.unplaced.set(event.room_id, { event, at: event.origin_server_ts ?? Date.now() });
         this.scheduleUnplaced();
@@ -4053,6 +4059,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         where: 'waiting' | 'parked',
         decide?: (prepared: PreparedRecord) => Promise<MatrixEvent | 'skip'>
     ): Promise<{ prepared: PreparedRecord; via: 'shared' | 'local' } | 'skip' | undefined> {
+        // Nor kept to be answered later (keepUnplaced)
+        if (this.deviceLines.has(event.event_id ?? '')) return undefined;
         for (let tries = 0; tries < SEND_KEEP_TRIES; tries++) {
             const prepared = await this.prepareRecord(botId, event, attempts, arrived, where);
             if (!prepared) return undefined;

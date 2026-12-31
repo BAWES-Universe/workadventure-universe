@@ -119,6 +119,8 @@ export interface Outcome {
     askedAt?: number;
     /** The person's spoken yes approved it, not a tap. */
     saidYes?: boolean;
+    /** The card a spoken yes approved, so that what is said of it goes to whoever waits for that one. */
+    id?: string;
 }
 
 export interface ApprovalDeps {
@@ -244,6 +246,8 @@ interface Card {
     spoken?: boolean;
     /** See Outcome.saidYes. */
     saidYes?: boolean;
+    /** Set when an approved run of it began. */
+    dispatched?: boolean;
     /** The question in words saved nowhere (ProposeInput.unsaved). */
     unsavedSay?: { en: string | null; ar: string | null };
     /** That question as it is asked, and its language: a chat line that holds it is marked, and redacted when the card ends. */
@@ -362,6 +366,8 @@ export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean, unc
 export class ToolApprovals {
     private readonly cards = new Map<string, Card>();
     private readonly dispatching = new Set<string>();
+    /** Who is waiting to hear how what a spoken yes to a card set off ended (onYesEnded). */
+    private readonly yesEnds = new Map<string, (state: Outcome['state']) => void>();
     private readonly proposing = new Map<string, Promise<Proposed>>();
     /** A goal's saved step whose card could not be shown and whose saved step could not be closed: the next ask for it shows the card instead of joining a card nobody has. */
     private readonly unshown = new Set<string>();
@@ -854,6 +860,28 @@ export class ToolApprovals {
         return this.spokenAsks.get(SpokenAsks.key(botId, roomId, person.uuid))?.question;
     }
 
+    /** The card a yes to the question asked out loud here would approve. */
+    spokenCard(botId: string, roomId: string, person: Asker): string | undefined {
+        return this.spokenAsks.get(SpokenAsks.key(botId, roomId, person.uuid))?.cardId;
+    }
+
+    /**
+     * Told once, when what a spoken yes to this card set off is over, however it went: run and said, refused, never started,
+     * or not known. `unknown`: whether it was done can't be told. Returns what stops the telling.
+     */
+    onYesEnded(cardId: string, listener: (state: Outcome['state']) => void): () => void {
+        this.yesEnds.set(cardId, listener);
+        return () => {
+            if (this.yesEnds.get(cardId) === listener) this.yesEnds.delete(cardId);
+        };
+    }
+
+    private yesEnded(cardId: string, state: Outcome['state']): void {
+        const listener = this.yesEnds.get(cardId);
+        this.yesEnds.delete(cardId);
+        listener?.(state);
+    }
+
     /** The question asked out loud here is about something only a tap does (paying, deleting for good). */
     spokenQuestionNeedsTap(botId: string, roomId: string, person: Asker): boolean {
         return !!this.spokenAsks.get(SpokenAsks.key(botId, roomId, person.uuid))?.tap;
@@ -945,6 +973,7 @@ export class ToolApprovals {
         if (verdict.kind === 'dropped' && toTap) return { newJobAgain: toTap };
         if (verdict.kind === 'yes') {
             card.saidYes = true;
+            card.dispatched = false;
             const taken = await this.handleTap(botId, roomId, person, { ask: asked.cardId, revision: asked.revision, tap: { action: 'decide', option: 'approve' } }, true);
             // Orbit could not be told: it is said aloud, never taken as done
             if (taken === 'unrecorded') {
@@ -953,6 +982,8 @@ export class ToolApprovals {
                 await this.redraw(asked.cardId, card, undefined);
                 return { again: notRecordedLine(asked.arabic === true) };
             }
+            // The yes started nothing (the card had changed or ended meanwhile): nothing more will come of it
+            if (!card.dispatched) this.yesEnded(asked.cardId, 'unknown');
         }
         return verdict.kind;
     }
@@ -1371,8 +1402,11 @@ export class ToolApprovals {
 
     /** Runs an approved action once: claim, check again, call the tool, say how it ended. Never throws. */
     private async dispatch(id: string, card: Card, approved: SavedAction, option: AskDecision, allowedMore?: string): Promise<void> {
+        card.dispatched = true;
         if (this.dispatching.has(id)) return;
         this.dispatching.add(id);
+        // How it ended, for whoever waits on a spoken yes to it
+        let ended: Outcome['state'] = 'unknown';
         const { botId, roomId, person } = card;
         const picked: AskAnswer = { option, ...(allowedMore ? { allowedMore } : {}) };
         const title = card.facts.title;
@@ -1412,7 +1446,10 @@ export class ToolApprovals {
                 if (isWork(action) && (!done || done.status === 'running')) return;
                 const shown = await this.redraw(id, card, done ?? action, { ...picked, ...answer });
                 if (shown) for (const task of afterCard.splice(0)) await task().catch(() => undefined);
-                if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(result ? { result } : {}) });
+                if (followUp) {
+                    ended = followUp;
+                    await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(result ? { result } : {}) });
+                }
             };
 
             // The checks that count are the ones right before the call: the tool, the person and the settings as they are now
@@ -1491,6 +1528,7 @@ export class ToolApprovals {
                 // A work card is redrawn only with an outcome Orbit recorded: Stop, revocation and a lost lease fence it here too
                 if (isWork(claimed?.action ?? card.facts.action) && (!done || done.status === 'running')) return;
                 await this.redraw(id, card, done ?? claimed?.action, { ...picked, result: "I couldn't start this, so nothing was done. Ask me again." }).catch(() => undefined);
+                ended = 'failed';
                 await this.afterRun(card, { botId, roomId, person, title, state: 'failed', result: "It couldn't be started, so nothing was done." });
                 return;
             }
@@ -1505,6 +1543,7 @@ export class ToolApprovals {
         } finally {
             this.dispatching.delete(id);
             card.waiting = false;
+            this.yesEnded(id, ended);
             if (showAccess) await showAccess();
         }
     }
@@ -1631,7 +1670,7 @@ export class ToolApprovals {
         if (isWork(card.facts.action)) return;
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
         if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
-        if (!card.nearby) return void (await this.deps.followUp?.({ ...outcome, ...(isFileCard(card) ? { namesFile: true } : {}), ...(card.saidYes ? { saidYes: true } : {}), spoken: card.spoken !== false, ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}) }).catch(() => undefined));
+        if (!card.nearby) return void (await this.deps.followUp?.({ ...outcome, ...(isFileCard(card) ? { namesFile: true } : {}), ...(card.saidYes ? { saidYes: true, id: card.facts.action.id } : {}), spoken: card.spoken !== false, ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}) }).catch(() => undefined));
         // What the tool said stays on the card: the line holds only the title. A call that may have run says nothing it can't know.
         if (outcome.state === 'done') await this.endLine(card, 'sent');
         else if (outcome.state === 'failed') await this.endLine(card, 'notDone');

@@ -149,7 +149,12 @@ export interface DmReplyHooks {
     /** The device the words were said on (its link): a yes to what the Brick asks aloud counts only there. Unset: the game. */
     via?: string;
     /** The message was said into their linked device (device/DeviceTurns): what the server heard of it, and whether the turn is still on. */
-    device?: { heard: { startedAt?: number; speech?: string }; live?: () => Promise<boolean> };
+    device?: {
+        heard: { startedAt?: number; speech?: string };
+        live?: () => Promise<boolean>;
+        /** Told which card a yes would approve, before the yes is taken: what comes of it is waited for from then. */
+        expect?: (card: string) => void;
+    };
     /** Asked right before a tool of this reply runs: false once the person stopped it before anything was done. */
     stillOn?: () => Promise<boolean>;
     /** The message carries the mark of words said in a call, whether or not that call still hears it: what it says agrees to nothing (game #2004). */
@@ -565,8 +570,9 @@ export class DmReplyService extends BaseBehavior {
                 return reply;
             });
         batch.answer = next.catch(() => null);
-        // Words that come after a file wait behind the file, never in a batch from before it
-        if (attachments.length > 0) this.waiting.delete(key);
+        // Words that come after a file wait behind the file, never in a batch from before it. A line said into a device is
+        // never answered with another: each turn of it is stopped, counted and said back on its own
+        if (attachments.length > 0 || hooks.device) this.waiting.delete(key);
         else if (previous) this.waiting.set(key, batch);
         this.queues.set(key, next);
         void next.finally(() => {

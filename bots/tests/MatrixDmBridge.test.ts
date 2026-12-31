@@ -137,16 +137,41 @@ describe('MatrixDmBridge', () => {
         expect((bridge as any).localWaiting.size).toBe(0);
     });
 
-    it('hands the line about a spoken yes to the device that waits for it, and no other line', async () => {
+    it('never keeps a line said into a device to be answered later, whatever cannot be looked up', async () => {
+        await bridge.onEvent(invite());
+        deps.rooms.getDmRoomBot.mockRejectedValueOnce(new Error('the store is away'));
+        (bridge as any).directRooms?.clear?.();
+        const fresh = new MatrixDmBridge(config, client as never, deps);
+        expect(await fresh.answerDeviceLine(ROOM, ALICE, { eventId: '$device-c', words: 'hello', via: 'd1:1', heard: {} })).toBeUndefined();
+        expect((fresh as any).unplaced.size).toBe(0);
+        deps.getBotConfig.mockRejectedValue(new Error('Orbit is away'));
+        await bridge.answerDeviceLine(ROOM, ALICE, { eventId: '$device-d', words: 'hello', via: 'd1:1', heard: {} });
+        expect((bridge as any).localWaiting.size).toBe(0);
+        expect(deps.reply).not.toHaveBeenCalled();
+    });
+
+    it('says a failed line may be partly done, and not to send it again, once something was started for it', async () => {
+        await bridge.onEvent(invite());
+        deps.reply.mockResolvedValue({ text: '', media: [], failed: true });
+        const notes = () => client.sendMessage.mock.calls.map((call: any[]) => call[2]?.['universe.bot_status']?.state).filter(Boolean);
+        await bridge.answerDeviceLine(ROOM, ALICE, { eventId: '$device-e', words: 'remind me', via: 'd1:1', heard: {}, started: () => true });
+        expect(notes()).toEqual(['unsure']);
+        client.sendMessage.mockClear();
+        await bridge.answerDeviceLine(ROOM, ALICE, { eventId: '$device-f', words: 'remind me', via: 'd1:1', heard: {}, started: () => false });
+        expect(notes()).toEqual(['trouble']);
+    });
+
+    it('hands the line about a spoken yes to the device that waits for that card, and no other line', async () => {
         await bridge.onEvent(invite());
         deps.reply.mockResolvedValue({ text: 'I sent it.', media: [] });
         const person = { uuid: 'uuid-alice', matrixUserId: ALICE };
-        const waiting = bridge.nextDeviceFollowUp(BOT, ALICE);
+        const waiting = bridge.nextDeviceFollowUp('act_1');
         const heard = vi.fn();
         void waiting.line.then(heard);
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', person });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', saidYes: true, id: 'act_2', person });
         expect(heard).not.toHaveBeenCalled();
-        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', saidYes: true, person });
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', saidYes: true, id: 'act_1', person });
         expect(await waiting.line).toBe('I sent it.');
         waiting.cancel();
         expect((bridge as any).deviceFollowUps.size).toBe(0);

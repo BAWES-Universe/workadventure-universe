@@ -5,10 +5,10 @@
  */
 import { createHash } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_LIMITS, DeviceTurns, type DeviceActing, type DeviceTurnsLimits, type DeviceTurnsPorts, type RedeemedTurn, type TurnView } from '../devices/DeviceTurns';
+import { DEFAULT_LIMITS, DeviceTurns, followingYes, type DeviceActing, type DeviceTurnsLimits, type DeviceTurnsPorts, type RedeemedTurn, type TurnView } from '../devices/DeviceTurns';
 import { SpokenVoice, type SpeakInput, type SpokenVoicePorts } from '../devices/SpokenVoice';
 import { FakeOrbit } from '../mcp/__tests__/FakeOrbit';
-import { ToolApprovals, type ProposeInput } from '../mcp/ToolApprovals';
+import { ToolApprovals, type Outcome, type ProposeInput } from '../mcp/ToolApprovals';
 import type { GateDecision } from '../mcp/ToolGate';
 import type { ToolServerEntry } from '../mcp/MCPConnector';
 import { rememberingAsks, sayingCallReplies } from '../server/CallReplies';
@@ -72,16 +72,18 @@ function world(over: { model?: Model; limits?: Partial<DeviceTurnsLimits>; speak
     const ran = vi.fn(async () => [{ type: 'text', text: 'Done' }]);
     let cards = 0;
     const asks = rememberingAsks({ send: async () => `$card${++cards}`, say: async () => undefined }, () => clock.now);
-    let followUpListener: ((line: string) => void) | undefined;
-    const state = { followUpLine: SENT as string | null, live: true as boolean | null, speech: 'heard' as SpeechEvidence, words: '' };
+    // As MatrixDmBridge.sayHowItEnded hands its line to whoever waits for that card
+    const followUps = new Map<string, (line: string) => void>();
+    const state = { followUpLine: SENT as string | null | ((outcome: Outcome) => string), live: true as boolean | null, speech: 'heard' as SpeechEvidence, words: '' };
     const approvals = new ToolApprovals({
         orbit: orbit as never,
         cards: asks.cards,
         nearby: { card: async () => undefined, reply: async () => undefined, say: async () => undefined, write: async () => null },
         gate: { decide: async () => ASK } as never,
         tools: { find: async () => ENTRY, run: ran },
-        followUp: async () => {
-            if (state.followUpLine) followUpListener?.(state.followUpLine);
+        followUp: async (outcome) => {
+            const line = typeof state.followUpLine === 'function' ? state.followUpLine(outcome) : state.followUpLine;
+            if (outcome.saidYes && outcome.id && line) followUps.get(outcome.id)?.(line);
         },
         now: () => clock.now,
     });
@@ -101,16 +103,16 @@ function world(over: { model?: Model; limits?: Partial<DeviceTurnsLimits>; speak
                 outLoud: true,
                 inCall: true,
                 via: line.via,
-                device: { heard: line.heard, live: line.live },
+                device: { heard: line.heard, live: line.live, expect: line.expect },
                 stillOn: line.stillOn,
             } as DmReplyHooks)) ?? undefined
         );
     });
     const acting: DeviceActing = {
         answer,
-        followUp: () => {
-            const line = new Promise<string>((resolve) => (followUpListener = resolve));
-            return { line, cancel: () => (followUpListener = undefined) };
+        followUp: (card) => {
+            const line = new Promise<string>((resolve) => followUps.set(card, resolve));
+            return followingYes({ line, cancel: () => void followUps.delete(card) }, (tell) => approvals.onYesEnded(card, tell));
         },
         question: (botId, roomId, person) => approvals.spokenQuestion(botId, roomId, person),
         needsTap: (botId, roomId, person) => approvals.spokenQuestionNeedsTap(botId, roomId, person),
@@ -269,7 +271,7 @@ describe('rule 1: a turn answered twice never does the thing twice', () => {
         });
         w.notes.answered.mockImplementation(async (_turnId: string, _generation: number, answer: string) => void order.push(`kept "${answer}"`));
         const turn = await w.hold('remind me at five');
-        expect(turn.view.state).toBe('failed');
+        expect(turn.view.state).toBe('done');
         expect(order).toEqual(['kept ""', 'did it']);
         expect(w.notes.answerFailed).not.toHaveBeenCalled();
 
@@ -396,10 +398,103 @@ describe('rule 3: a long action does not hold the board', () => {
     it('says the same when what a yes started has not ended by then', async () => {
         const w = world({ model: askingFor(SEND), limits: { deadlineMs: 100 } });
         await w.say('send Ali the lunch mail');
+        const running = gate();
+        w.ran.mockImplementation(async () => {
+            await running.promise;
+            return [{ type: 'text', text: 'Done' }];
+        });
         w.state.followUpLine = null;
         const yes = await w.say('yes');
         expect(w.ran).toHaveBeenCalledTimes(1);
         expect(yes.caption).toBe(ON_IT);
+        // How it ended is written when it does, though the Brick had no words for it
+        running.release();
+        await vi.waitFor(() => expect(w.chat.deliverSpokenReply.mock.calls.map((call) => call[3].text)).toEqual([ON_IT, 'Done.']));
+    });
+
+    it('never says one result as another: each yes waits for the card it approved', async () => {
+        const toBob: Call = { ...SEND, args: { to: 'bob@example.com', subject: 'Tea at four' } };
+        const w = world({
+            limits: { deadlineMs: 200 },
+            model: async (words, hooks, around) => (words.startsWith('send') ? { text: await around.propose(words.includes('Bob') ? toBob : SEND, hooks), media: [] } : { text: 'Alright.', media: [] }),
+        });
+        const [first, second] = [gate(), gate()];
+        w.ran.mockImplementationOnce(async () => (await first.promise, [{ type: 'text', text: 'Ali' }]));
+        w.ran.mockImplementationOnce(async () => (await second.promise, [{ type: 'text', text: 'Bob' }]));
+        w.state.followUpLine = (outcome) => `Sent to ${outcome.result}.`;
+
+        await w.say('send Ali the lunch mail');
+        expect((await w.say('yes')).caption).toBe(ON_IT);
+        await w.say('send Bob the tea mail');
+        const waiting = w.hold('yes');
+        await vi.waitFor(() => expect(w.ran).toHaveBeenCalledTimes(2));
+        first.release();
+        await settle();
+        second.release();
+        expect((await waiting).caption).toBe('Sent to Bob.');
+    });
+});
+
+describe('a yes is always answered with how it ended', () => {
+    const yesWith = async (arrange: (w: ReturnType<typeof world>) => void) => {
+        const w = world({ model: askingFor(SEND) });
+        await w.say('send Ali the lunch mail');
+        w.state.followUpLine = null;
+        arrange(w);
+        const yes = await w.say('yes');
+        return { w, yes };
+    };
+    const posted = (w: ReturnType<typeof world>) => w.chat.deliverSpokenReply.mock.calls.map((call) => call[3].text);
+
+    it.each([
+        ['it ran and the Brick said nothing', () => undefined, 'Done.'],
+        ['the App said no', (w: ReturnType<typeof world>) => void w.ran.mockResolvedValue({ error: 'No.', outcome: 'failed' } as never), "That didn't work."],
+        ['the run could not be claimed', (w: ReturnType<typeof world>) => void vi.spyOn(w.orbit, 'claim').mockResolvedValue({ claimed: false } as never), "I can't tell if that went through."],
+        ['the yes started nothing', (w: ReturnType<typeof world>) => void vi.spyOn(w.orbit, 'decide').mockImplementation(async (_bot, id) => ({ outcome: 'changed', action: { ...w.orbit.actions.get(id)!, status: 'closed' } }) as never), "I can't tell if that went through."],
+    ])('when %s: says it, and writes it in the chat', async (_why, arrange, line) => {
+        const { w, yes } = await yesWith(arrange);
+        expect(yes.caption).toBe(line);
+        expect(posted(w)).toEqual([line]);
+    });
+});
+
+describe('a reply that fails after something may have been done', () => {
+    const CUT_OFF = 'Guide was cut off while answering, so some of the work may already be done.';
+    const started =
+        (end: () => DmReply): Model =>
+        async (_words, hooks) => {
+            await hooks.stillOn!();
+            return end();
+        };
+
+    it.each([
+        ['the reply says it failed', () => ({ text: '', media: [], failed: true }) as DmReply],
+        ['the reply is empty', () => ({ text: '', media: [] }) as DmReply],
+    ])('never asks them to try again when %s', async (_why, end) => {
+        const w = world({ model: started(end) });
+        const turn = await w.hold('remind me at five');
+        expect(turn.view.state).toBe('done');
+        expect(turn.caption).toContain(CUT_OFF);
+        expect(w.notes.answerFailed).not.toHaveBeenCalled();
+        // The reply path has written its own note: nothing second is written
+        expect(w.chat.deliverSpokenReply).not.toHaveBeenCalled();
+    });
+
+    it('writes the note itself when the reply path never got to', async () => {
+        const w = world({
+            model: started(() => {
+                throw new Error('the model went away');
+            }),
+        });
+        const turn = await w.hold('remind me at five');
+        expect(turn.caption).toContain(CUT_OFF);
+        expect(w.chat.deliverSpokenReply.mock.calls[0][3].text).toContain('Check first');
+    });
+
+    it('still asks them to try again when nothing was done', async () => {
+        const w = world({ model: async () => ({ text: '', media: [], failed: true }) });
+        const turn = await w.hold('remind me at five');
+        expect(turn.view).toMatchObject({ state: 'failed', reason: 'failed' });
     });
 });
 
