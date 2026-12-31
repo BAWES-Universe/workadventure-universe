@@ -739,6 +739,27 @@ describe("The Drive (approved items 28 and 36)", () => {
             expect(byId("driveNothing")).not.toBeNull();
             expect(byId("driveClear")).toBeNull();
         });
+
+        it("says it could not finish looking, with a way to ask again, instead of looking for ever", async () => {
+            game.getDriveClearable.mockResolvedValue({ ...found, leftovers: { bytes: 0, looking: true, bricks: [] } });
+            vi.useFakeTimers();
+            try {
+                part = new DriveFree({ target, props: {} });
+                await vi.advanceTimersByTimeAsync(0);
+                expect(byId("driveLooking")?.textContent).toContain("Still looking at your computers");
+                await vi.advanceTimersByTimeAsync(19 * 3000);
+                expect(byId("driveLooking")).toBeNull();
+                expect(byId("driveGaveUp")?.textContent).toContain("Couldn't finish looking");
+                expect(game.getDriveClearable).toHaveBeenCalledTimes(20);
+                game.getDriveClearable.mockResolvedValue(found);
+                byId("driveLookAgain")?.click();
+                await vi.advanceTimersByTimeAsync(0);
+                expect(byId("driveGaveUp")).toBeNull();
+                expect(byId("driveClear")).not.toBeNull();
+            } finally {
+                vi.useRealTimers();
+            }
+        });
     });
 
     it("lets a tile read only through the chat's file server, never an outside link on its own", () => {

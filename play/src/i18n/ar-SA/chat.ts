@@ -1427,6 +1427,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         waiting: "تُزال المخلّفات من هذه الحواسيب عند تشغيل كل منها: {names}.",
         nothing: "لا شيء لمسحه الآن.",
         looking: "ما زلنا نفحص حواسيبك…",
+        lookingGaveUp: "تعذّر إكمال فحص حواسيبك.",
     },
     artifacts: {
         kindApp: "تطبيق مصغّر",
