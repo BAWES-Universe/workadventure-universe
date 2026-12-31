@@ -490,6 +490,8 @@
                                 cardedRoomUrl={message.roomLink?.url}
                             />
                         {/if}
+                    {:else if $content.loadFile}
+                        <MessageFile {content} />
                     {:else if !hasLinkCard}
                         <div class:artifact-card-holder={pageAlone} class:contents={!pageAlone}>
                             <svelte:component

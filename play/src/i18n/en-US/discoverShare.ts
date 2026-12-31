@@ -41,7 +41,7 @@ export default {
     shelf: "Shelf",
     suggested: "suggested",
     picture: "Card picture",
-    cover: "Plain cover",
+    cover: "From the published version",
     automatic: "Automatic",
     newOnly: "None · New only",
     locked: "Set by Universe",
