@@ -489,6 +489,15 @@ export class VoiceWorker {
             void this.onPreview(req, res, json);
             return;
         }
+        if (path === '/speech') {
+            if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
+            if (!this.authorized(req)) {
+                this.counters.inc('hear_unauthorized');
+                return json(401, { error: 'unauthorized' });
+            }
+            void this.onSpeech(req, res, json);
+            return;
+        }
         if (path === '/hear') {
             if (req.method !== 'POST') return json(405, { error: 'method not allowed' });
             if (!this.authorized(req)) {
@@ -536,6 +545,26 @@ export class VoiceWorker {
                     console.error('[voice-worker] preview failed', error);
                     return json(500, { error: 'internal' });
             }
+        }
+    }
+
+    /** Whether a voice is in a clip (see HeldHearing.speech): `{ audio }` as for /hear, and the answer is `{ speech }`. */
+    private async onSpeech(req: http.IncomingMessage, res: http.ServerResponse, json: (code: number, body: unknown) => void): Promise<void> {
+        const read = await readJsonBody(req, this.maxHearBodyBytes);
+        if ('error' in read) return json(read.status, { error: 'bad_request', message: read.error });
+        const audio = (read.body as { audio?: unknown } | null)?.audio;
+        if (typeof audio !== 'string' || !audio) return json(400, { error: 'bad_request', message: 'audio is missing' });
+        try {
+            const speech = await this.heldHearing.speech(audio);
+            if (!res.writableEnded && !res.destroyed) json(200, { speech });
+        } catch (error) {
+            if (res.writableEnded || res.destroyed) return;
+            const failure = error as HearFailure | undefined;
+            if (failure?.kind === 'too_long') return json(413, { error: 'too_long' });
+            if (failure?.kind === 'busy') return json(429, { error: 'busy' });
+            this.counters.inc('hear_errors');
+            console.error('[voice-worker] speech check failed', error);
+            return json(500, { error: 'internal' });
         }
     }
 

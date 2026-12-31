@@ -90,7 +90,8 @@ means `unknown`. It only records: what goes to the hearing, what becomes a line 
 whatever it says. The bot server uses it for one thing: a spoken yes to a question asked out loud before an action counts
 only with `heard`, or from a worker that never sends the field. The message waits for the detector only while the detector still has some of that audio to get through,
 and never past a later message about the same person or the end of their being heard. `POST /hear` answers with the same
-`speech` field beside `text`, for the held clip.
+`speech` field beside `text`, for the held clip. `POST /speech` (`{ audio }`, as for `/hear`) answers `{ speech }` alone: no
+recognition provider is asked and nothing is paid. The bot server uses it for a yes said into a linked device.
 
 The longest stretch is `VOICE_MAX_UTTERANCE_SECONDS` (default 180) of audio. At it the worker stops, offers the words back and
 takes nothing more until the person pauses. A `final` that arrives for a path the bot server has since replaced is not sent either:

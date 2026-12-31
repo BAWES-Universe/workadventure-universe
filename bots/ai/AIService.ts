@@ -6764,6 +6764,9 @@ ${toolsOffClosing()}`;
             // A private answer was offered no tools: whatever the model asks for anyway would show its steps, cards and files to the whole space
             if (noTools) return { id: toolCall.id, name: toolCall.name, result: { error: 'That cannot be used in an answer for one person alone. Answer in words.' }, endedAt: Date.now() };
             try {
+                // A turn from a linked device that was stopped or unlinked before anything was done: nothing runs
+                const stillOn = botId && playerId !== undefined && !botClient ? this.conversationMemory?.getMemory(botId, playerId)?.dmStillOn : undefined;
+                if (stillOn && !(await stillOn())) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: 'This was not done: their turn on the device is over.' }, endedAt: Date.now() };
                 // A Universe share address asked of the web reader is read with the artifact reader (see artifactLinkRead). Inside the
                 // call's own try, so arguments it cannot read end this call alone, never the whole round
                 if (!forOthers) toolCall = this.artifactLinkRead(asked, adminApiService, toolServerMap);

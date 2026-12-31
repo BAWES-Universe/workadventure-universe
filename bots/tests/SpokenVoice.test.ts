@@ -52,6 +52,20 @@ function harness(active: unknown = OWN, heard: HelloPreviewAnswer = { ok: true, 
 const INPUT = { botId: 'b', userId: 'u', turnId: 'dev:d:s:t', text: 'It is noon.', defaultVoice: DEFAULT };
 
 describe('the sound of a spoken answer', () => {
+    it('says when not all of the text is in the sound, so that no yes is taken for a question cut off', async () => {
+        const long = harness({ ...OWN, replyLimits: { maxChars: 8, maxSeconds: 30 } });
+        const cutText = vi.fn();
+        await long.voice.speak({ ...INPUT, onCut: cutText });
+        expect(cutText).toHaveBeenCalled();
+        const atLimit = harness(OWN, { ok: true, wav: Buffer.from('wav'), ms: 30_000 });
+        const cutSound = vi.fn();
+        await atLimit.voice.speak({ ...INPUT, onCut: cutSound });
+        expect(cutSound).toHaveBeenCalled();
+        const whole = vi.fn();
+        await harness().voice.speak({ ...INPUT, onCut: whole });
+        expect(whole).not.toHaveBeenCalled();
+    });
+
     it("is the Brick's own voice on its own key, and touches no allowance", async () => {
         const { voice, ports, report } = harness();
         expect(await voice.speak(INPUT)).toEqual(Buffer.from('mp3'));

@@ -3,13 +3,16 @@
  * tested with plain stand-ins.
  */
 import type { AIService } from '../ai/AIService';
+import type { MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import type { ToolApprovals } from '../mcp/ToolApprovals';
+import type { SpeechEvidence } from '../voice/protocol';
 import type { AdminApiService } from '../server/AdminApiService';
 import type { DmReplyService } from '../server/DmReplyService';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
 import { previewAtWorker, workerPreviewUrl } from '../voice/VoiceHello';
 import { BotVoiceSettings } from '../voice/VoiceSettings';
 import { voiceOrbitSettings, voiceWorkerSettings } from '../voice/settings';
-import { DeviceTurns, type SpokenChat } from './DeviceTurns';
+import { DeviceTurns, type DeviceActing, type SpokenChat } from './DeviceTurns';
 import { SpokenVoice, wavToMp3 } from './SpokenVoice';
 
 const ORBIT_TIMEOUT_MS = 5000;
@@ -19,7 +22,11 @@ export interface DeviceTurnsDeps {
     ai: Pick<AIService, 'talkOnly' | 'deviceReplySource'>;
     notes: NoteHearingService['spoken'];
     replies: DmReplyService;
-    chat?: SpokenChat;
+    chat?: SpokenChat & Partial<Pick<MatrixDmBridge, 'answerDeviceLine' | 'nextDeviceFollowUp'>>;
+    /** The questions asked out loud before an action, and whether a card went into a chat since a time. */
+    approvals?: Pick<ToolApprovals, 'spokenQuestion' | 'spokenQuestionNeedsTap' | 'questionHeard' | 'dropSpokenQuestion'>;
+    cardSince?: (roomId: string, at: number) => string | undefined;
+    voiceIn?: (bytes: Uint8Array) => Promise<SpeechEvidence>;
     env?: NodeJS.ProcessEnv;
 }
 
@@ -41,7 +48,22 @@ export function buildDeviceTurns(deps: DeviceTurnsDeps): DeviceTurns {
         toMp3: (wav) => wavToMp3(wav),
         log,
     });
+    const { chat, approvals, cardSince } = deps;
+    const acting: DeviceActing | undefined =
+        chat?.answerDeviceLine && chat.nextDeviceFollowUp && approvals
+            ? {
+                  answer: (roomId, matrixUserId, line) => chat.answerDeviceLine!(roomId, matrixUserId, line),
+                  followUp: (botId, matrixUserId) => chat.nextDeviceFollowUp!(botId, matrixUserId),
+                  question: (botId, roomId, person) => approvals.spokenQuestion(botId, roomId, person as Parameters<typeof approvals.spokenQuestion>[2]),
+                  needsTap: (botId, roomId, person) => approvals.spokenQuestionNeedsTap(botId, roomId, person as Parameters<typeof approvals.spokenQuestionNeedsTap>[2]),
+                  heard: (botId, roomId, person, question) => approvals.questionHeard(botId, roomId, person as Parameters<typeof approvals.questionHeard>[2], question),
+                  drop: (botId, roomId, person) => approvals.dropSpokenQuestion(botId, roomId, person as Parameters<typeof approvals.dropSpokenQuestion>[2]),
+                  cardSince: (roomId, at) => cardSince?.(roomId, at) !== undefined,
+              }
+            : undefined;
     return new DeviceTurns({
+        ...(acting ? { acting } : {}),
+        ...(deps.voiceIn ? { voiceIn: deps.voiceIn } : {}),
         redeem: (ticket) => admin.redeemDeviceTurn(ticket, ORBIT_TIMEOUT_MS),
         live: (turnId) => admin.deviceTurnLive(turnId, ORBIT_TIMEOUT_MS),
         botConfig: (botId) => replies.getBotConfig(botId, true),

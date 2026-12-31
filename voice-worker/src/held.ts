@@ -83,6 +83,24 @@ export class HeldHearing {
 
     constructor(private readonly host: HearHost) {}
 
+    /** Only whether a voice is in the clip: no provider is asked, nothing is paid. Rejects when the clip is too long or too many are at work. */
+    async speech(audio: string): Promise<SpeechEvidence> {
+        const pcm = muLawToPcm(Buffer.from(audio, 'base64'));
+        if (Math.round((pcm.length / HELD_BYTES_PER_SECOND) * 1000) > this.host.maxClipMs) throw { kind: 'too_long' } satisfies HearFailure;
+        if (this.active >= this.host.maxAtOnce) {
+            this.host.inc('held_refused');
+            throw { kind: 'busy' } satisfies HearFailure;
+        }
+        this.active++;
+        const judged = this.host.judge?.(pcm);
+        try {
+            return judged ? await judged.speech() : 'unknown';
+        } finally {
+            judged?.cancel();
+            this.active--;
+        }
+    }
+
     /** The clip's words. `signal`: the asker went away, so the provider call is closed. Rejects with a HearFailure. */
     async hear(request: HearRequest, signal: AbortSignal): Promise<{ text: string; ms: number; speech: SpeechEvidence }> {
         const connector = this.host.connectors.recognition(request.recognition.adapter);

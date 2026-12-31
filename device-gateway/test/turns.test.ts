@@ -508,6 +508,21 @@ describe("a spoken turn", () => {
         expect(await stray.closed()).toBe(1008);
     });
 
+    it.each([
+        ["says the voice ran to its end", { whole: 1 }, "done?whole=1"],
+        // A board from before 0.9.22: nothing it says makes a question heard
+        ["says nothing of how it played", {}, "done"],
+    ])("passes on what a board %s", async (_what, extra, told) => {
+        const who = await linked();
+        await spoken(who);
+        expect(Number(bot.held[0])).toBeGreaterThanOrEqual(0);
+        finished();
+        await answered(who);
+        who.send({ t: "turn_done", turn: TURN, ...extra });
+        await until(() => bot.told.length > 0);
+        expect(bot.told).toEqual([told]);
+    });
+
     it("takes only the exact messages of a turn", () => {
         const read = (message: unknown) => readDeviceMessage(JSON.stringify(message));
         expect(read(turnMessage())).not.toBeNull();

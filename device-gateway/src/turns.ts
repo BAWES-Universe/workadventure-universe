@@ -87,6 +87,8 @@ interface Turn {
     /** `sending`: on its way to the bot server, which has not taken it yet. A board that comes back only attaches. */
     state: "receiving" | "sending" | "sent" | "answered" | "over";
     ticket: string;
+    /** When the board named the turn, by this server's clock: the earliest it is known here. */
+    readonly beganAt: number;
     ticketAt: number;
     /** Every ticket the sound went to the bot server with: each is told of a stop, whatever it answered. */
     readonly submitted: string[];
@@ -173,6 +175,7 @@ export class Turns {
             ticket: asked.ticket,
             ticketAt: Date.now(),
             submitted: [],
+            beganAt: Date.now(),
             port,
             look: 0,
             resubmitted: false,
@@ -250,10 +253,10 @@ export class Turns {
     }
 
     /** `turn_done`: shown and played. */
-    done(port: DevicePort, name: string): void {
+    done(port: DevicePort, name: string, whole = false): void {
         const turn = this.find(port, name);
         if (!turn) return;
-        if (turn.state === "answered") void this.bot?.tell(turn.ticket, "done");
+        if (turn.state === "answered") void this.bot?.tell(turn.ticket, "done", whole);
         turn.state = "over";
         this.forget(turn);
     }
@@ -363,7 +366,7 @@ export class Turns {
             if (this.byDevice.get(turn.publicKey) !== turn) return "failed";
             const ticket = turn.ticket;
             turn.submitted.push(ticket);
-            const sending = this.bot!.submit(ticket, turn.recording).then((status) => {
+            const sending = this.bot!.submit(ticket, turn.recording, Date.now() - turn.beganAt).then((status) => {
                 // Stopped or ended meanwhile. The stop sent then may have overtaken the sound, and an answer that was lost
                 // does not say the sound was not taken, so this ticket is told again
                 if (this.byDevice.get(turn.publicKey) !== turn) this.stopAt(ticket);

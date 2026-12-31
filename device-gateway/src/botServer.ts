@@ -35,13 +35,17 @@ export class BotServer {
     }
 
     /** The HTTP status of handing over the sound, 0 when there was no answer. 202 is taken. */
-    async submit(ticket: string, sound: Buffer): Promise<number> {
+    async submit(ticket: string, sound: Buffer, heldMs?: number): Promise<number> {
         try {
-            const response = await this.call("", ticket, {
-                method: "POST",
-                headers: { "Content-Type": "application/octet-stream" },
-                body: sound,
-            });
+            const response = await this.call(
+                heldMs === undefined ? "" : `?held=${Math.max(0, Math.round(heldMs))}`,
+                ticket,
+                {
+                    method: "POST",
+                    headers: { "Content-Type": "application/octet-stream" },
+                    body: sound,
+                }
+            );
             await readLimited(response, MAX_VIEW_BYTES);
             return response.status;
         } catch {
@@ -79,9 +83,9 @@ export class BotServer {
     }
 
     /** `stop`: the board wants nothing more of this turn. `done`: it has shown and played the answer. */
-    async tell(ticket: string, what: "stop" | "done"): Promise<void> {
+    async tell(ticket: string, what: "stop" | "done", whole = false): Promise<void> {
         try {
-            const response = await this.call(`/${what}`, ticket, { method: "POST" });
+            const response = await this.call(`/${what}${whole ? "?whole=1" : ""}`, ticket, { method: "POST" });
             await readLimited(response, MAX_VIEW_BYTES);
         } catch {
             // The bot server lets go of the turn by itself in time

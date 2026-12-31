@@ -36,7 +36,7 @@ import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '..
 import { reportSentText } from '../ai/ReportTools';
 import { workSentText } from './BrickWorkMessages';
 import type { AnswersNote } from '../ai/AnswerTools';
-import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
+import { SPOKEN_TURN, SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 import { isArabic, type ComputerYes } from '../mcp/SpokenAsk';
@@ -148,6 +148,10 @@ export interface DmReplyHooks {
     spoken?: { turnId: string; words: string };
     /** The device the words were said on (its link): a yes to what the Brick asks aloud counts only there. Unset: the game. */
     via?: string;
+    /** The message was said into their linked device (device/DeviceTurns): what the server heard of it, and whether the turn is still on. */
+    device?: { heard: { startedAt?: number; speech?: string }; live?: () => Promise<boolean> };
+    /** Asked right before a tool of this reply runs: false once the person stopped it before anything was done. */
+    stillOn?: () => Promise<boolean>;
     /** The message carries the mark of words said in a call, whether or not that call still hears it: what it says agrees to nothing (game #2004). */
     outLoud?: boolean;
     /** A later message of the person's is being answered together with this one. */
@@ -218,6 +222,10 @@ export interface DmReply {
     spokenInCall?: boolean;
     /** They asked in a call to have it all read: the reply before this one is said in full (see BotSpeech). */
     readItAll?: boolean;
+    /** The words only tell the person that a tap on their phone is needed. */
+    needsTap?: boolean;
+    /** Their spoken yes approved what was asked: nothing else was done with the line, and the result comes by itself. */
+    spokenYes?: boolean;
     /** Said in a call and waiting for the person's OK: what for, in one line (see CALL_ASK_KEY) */
     callAsk?: string;
     /** Media the bot's tools produced, to send after the text. */
@@ -509,7 +517,7 @@ export class DmReplyService extends BaseBehavior {
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
         // Nor two system lines of which only one carries on something typed: one mark would cover both
         // Nor lines from different places: a yes counts only where its question was asked, and the batch has one place
-        if (waiting && attachments.length === 0 && waiting.via === hooks.via && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.saidYes && !hooks.cardAfter) {
+        if (waiting && attachments.length === 0 && waiting.via === hooks.via && !hooks.device && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked && !hooks.saidYes && !hooks.cardAfter) {
             waiting.texts.push(text);
             // One answer covers them all: a spoken line among them makes the whole of it one that agrees to nothing
             if (hooks.outLoud) waiting.outLoud = true;
@@ -788,7 +796,7 @@ export class DmReplyService extends BaseBehavior {
         // A person's own first Brick can make Bricks and suggest one (#1996)
         this.aiService.noteBrick?.(botId, config.brick, config.name);
         this.aiService.noteAnswerLength?.(botId, config.behaviorConfig);
-        const chatInstructions = instructionsFor(config);
+        const chatInstructions = hooks.device ? `${instructionsFor(config)}${SPOKEN_TURN}` : instructionsFor(config);
         const playerId = this.playerIdFor(person.matrixUserId);
         const memory = this.conversationMemory;
 
@@ -942,6 +950,7 @@ export class DmReplyService extends BaseBehavior {
             this.markSpoken(botId, playerId, person, hooks);
             turnMemory.dmInCall = hooks.inCall === true;
             turnMemory.dmVia = hooks.via;
+            turnMemory.dmStillOn = hooks.stillOn;
             delete turnMemory.askedAloud;
             delete turnMemory.askedAloudInstead;
             delete turnMemory.askedPrivate;
