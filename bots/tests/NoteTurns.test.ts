@@ -353,6 +353,16 @@ describe('a turn spoken on a linked device that is over', () => {
     const spoken = (stillOn: () => Promise<boolean>) =>
         turns().spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:d:s:t', deviceId: 'd', bytes: new Uint8Array([1, 2, 3]), contentHash: 'h', source: 'own-key', stillOn });
 
+    it('says what language the words were taken for when they were heard just now, and not for words heard before', async () => {
+        orbit.leaseVoiceNote.mockImplementation(async (_id: string, ask: { stage: string }) =>
+            ask.stage === 'answer' ? { granted: true, generation: 2, leaseUntil: 'later', transcript: 'bore da' } : { granted: true, generation: 1, leaseUntil: 'later', hearing: UNIVERSE_AI }
+        );
+        hearer.hear.mockResolvedValueOnce({ text: 'bore da', seconds: 3, uploadMs: 1, waitMs: 1, language: 'cy' } as never);
+        expect(await spoken(async () => true)).toEqual({ kind: 'heard', turnId: 'turn-1', generation: 2, transcript: 'bore da', language: 'cy' });
+        orbit.reserveVoiceNote.mockResolvedValue(reserved('heard'));
+        expect(await spoken(async () => true)).toEqual({ kind: 'heard', turnId: 'turn-1', generation: 2, transcript: 'bore da' });
+    });
+
     it('holds nothing when it ended while the sound was measured', async () => {
         expect(await spoken(async () => false)).toEqual({ kind: 'refused', why: 'failed' });
         expect(orbit.reserveVoiceNote).not.toHaveBeenCalled();

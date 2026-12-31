@@ -150,7 +150,7 @@ export interface DmReplyHooks {
     via?: string;
     /** The message was said into their linked device (device/DeviceTurns): what the server heard of it, and whether the turn is still on. */
     device?: {
-        heard: { startedAt?: number; speech?: string };
+        heard: { startedAt?: number; speech?: string; tapJobs?: true };
         live?: () => Promise<boolean>;
         /** Told which card a yes would approve, before the yes is taken: what comes of it is waited for from then. */
         expect?: (card: string) => void;
@@ -956,6 +956,7 @@ export class DmReplyService extends BaseBehavior {
             this.markSpoken(botId, playerId, person, hooks);
             turnMemory.dmInCall = hooks.inCall === true;
             turnMemory.dmVia = hooks.via;
+            turnMemory.dmTapJobs = hooks.device?.heard.tapJobs;
             turnMemory.dmStillOn = hooks.stillOn;
             delete turnMemory.askedAloud;
             delete turnMemory.askedAloudInstead;

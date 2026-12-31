@@ -231,6 +231,8 @@ export interface BotPlayerMemory {
     dmInCall?: boolean;
     /** The device this turn was said on (its link), when it was: a yes to what it asks counts only there (mcp/SpokenAsk). */
     dmVia?: string;
+    /** Said into their device in a language the job words can't be read in: a computer job asked for then starts with a tap. */
+    dmTapJobs?: true;
     /** Asked right before a tool of this turn runs, for a turn that can be stopped from the device. Runtime only. */
     dmStillOn?: () => Promise<boolean>;
     /** This turn is their spoken yes to a question about the computer (SpokenAsk). Runtime only. */

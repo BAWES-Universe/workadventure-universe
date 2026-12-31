@@ -192,7 +192,8 @@ export interface ProposeInput {
      * Asked in a call of a direct chat or in a held turn: the person is asked out loud, in words made from the card, and their
      * spoken yes then approves it (SpokenAsk). The line comes back as `line`.
      */
-    askAloud?: { arabic: boolean; via?: string };
+    /** `unread`: asked for in a language the words of paying and deleting can't be read in: a computer job starts with a tap. */
+    askAloud?: { arabic: boolean; via?: string; unread?: true };
     /**
      * Words of this card that are saved nowhere (a memory being forgotten): the lines drawn while it waits, and the question said
      * aloud. Orbit keeps `args` alone, and the card that ended is drawn from those.
@@ -787,11 +788,11 @@ export class ToolApprovals {
         if (isFileCard(card)) {
             const file = fileJobArgsOf(facts.action.arguments);
             // Its own "only reads" flag is the model's word, so the words are read whatever it says
-            return file && jobWordsTap(`${file.job}. ${file.details}`) ? 'start' : null;
+            return input.askAloud?.unread || (file && jobWordsTap(`${file.job}. ${file.details}`)) ? 'start' : null;
         }
         if (facts.action.toolFingerprint === OWN_ACTION_FINGERPRINT) {
             const own = ownArgsOf(facts.action.arguments);
-            return own ? ownTapKind(own) : 'confirm';
+            return own ? ownTapKind(own) ?? (own.kind === 'job' && input.askAloud?.unread ? 'start' : null) : 'confirm';
         }
         return tapKind({
             name: facts.action.toolName,

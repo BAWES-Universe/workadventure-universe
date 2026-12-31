@@ -5633,7 +5633,7 @@ ${toolsOffClosing()}`;
                 const entry = fileJobEntry(botId, toolName);
                 if (!entry) return { error: 'That could not be asked.' };
                 // In a call the card is asked about out loud too, and a plain yes starts it, as a tap does
-                const askAloud = memory?.dmInCall === true ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, where.playerId!)?.message ?? ''), via: memory.dmVia } : undefined;
+                const askAloud = memory?.dmInCall === true ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, where.playerId!)?.message ?? ''), via: memory.dmVia, ...(memory.dmTapJobs ? { unread: true as const } : {}) } : undefined;
                 const proposed = await approvals.propose({ botId, roomId: room, person: { uuid: userId, ...(memory?.playerName ? { name: memory.playerName } : {}) }, toolName, ...(entry.title ? { toolTitle: entry.title } : {}), entry, args: { ...shown }, decision: fileJobVerdict(toolName), spoken: this.saidOutLoud(where.botId, where.playerId), ...(askAloud ? { askAloud } : {}) });
                 if (askAloud && proposed.kind === 'waiting' && proposed.line && approvals.isSpokenQuestion?.(proposed.line) && memory) memory.askedAloud ??= proposed.line;
                 return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
@@ -6815,7 +6815,7 @@ ${toolsOffClosing()}`;
                             memory.newJobAskedLine = asked.line ?? '';
                             if (asked.title) memory.pendingNewJob = { title: asked.title, ask: true, ...(asked.running ? { running: asked.running } : {}) };
                             // In a call the question is asked out loud, and a plain yes starts the job the card names
-                            const then: ComputerYes | undefined = asked.title ? { kind: 'newJob', title: asked.title, ...(asked.running ? { running: asked.running } : {}) } : undefined;
+                            const then: ComputerYes | undefined = asked.title ? { kind: 'newJob', title: asked.title, ...(asked.running ? { running: asked.running } : {}), ...(memory.dmTapJobs ? { unread: true } : {}) } : undefined;
                             const aloud = then ? this.askAboutComputer(botId!, playerId, newJobQuestion(hideSecrets(asked.title!), asked.line), then) : undefined;
                             // The card says a yes starts it only where one does (TapOnly.ts)
                             if (aloud && !computerTapKind(then!) && memory.pendingNewJob) memory.pendingNewJob.sayYes = true;
@@ -6848,7 +6848,7 @@ ${toolsOffClosing()}`;
                         if (toolCall.name === COMPUTER_TOOL && args?.try_again === true && request.retry) {
                             const retry = await this.retryFor(botId!, memory.userUuid, adminApiService);
                             // There is no button that tries a job again: where only a tap would do (TapOnly.ts), a yes is told to type it
-                            if (retry && this.askAboutComputer(botId!, playerId, retryQuestion(hideSecrets(retry.title)), { kind: 'retry', id: retry.id, title: retry.title, details: jobWordsOf(retry.id) }, undefined, RETRY_TAP)) {
+                            if (retry && this.askAboutComputer(botId!, playerId, retryQuestion(hideSecrets(retry.title)), { kind: 'retry', id: retry.id, title: retry.title, details: jobWordsOf(retry.id), ...(memory.dmTapJobs ? { unread: true } : {}) }, undefined, RETRY_TAP)) {
                                 return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note: NEW_JOB_ASK_NOTE }, endedAt: Date.now() };
                             }
                         }
@@ -8050,7 +8050,8 @@ ${toolsOffClosing()}`;
         const held = playerId !== undefined && botClient?.answersHeld?.(playerId) === true;
         const inCall = !botClient && playerId !== undefined && this.conversationMemory?.getMemory(botId, playerId)?.dmInCall === true;
         const via = inCall ? this.conversationMemory?.getMemory(botId, playerId!)?.dmVia : undefined;
-        const askAloud = held || inCall ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId!)?.message ?? ''), ...(via ? { via } : {}) } : undefined;
+        const unread = inCall && this.conversationMemory?.getMemory(botId, playerId!)?.dmTapJobs;
+        const askAloud = held || inCall ? { arabic: isArabic(this.conversationMemory?.lastPersonLine?.(botId, playerId!)?.message ?? ''), ...(via ? { via } : {}), ...(unread ? { unread } : {}) } : undefined;
         const proposed = await this.approvals.propose({
             botId,
             roomId: chat.chat.ref,

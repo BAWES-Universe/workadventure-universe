@@ -172,6 +172,12 @@ export const maxBytesFor = (seconds: number): number => seconds * 8000 + 16 * 10
 const TALK_ONLY =
     '\n\nHere you can only talk. You cannot use Apps or your computer, look anything up, make, send, change or set anything, and you cannot see what you know or remember about them or any earlier message. When what they ask needs one of those, say in one short sentence that they can ask you for it in chat.';
 
+/**
+ * Whether the words of paying and deleting can be told apart in what was heard (TapOnly.ts reads English and Arabic alone). A
+ * language the hearing did not say counts as not.
+ */
+const readsForTapping = (language: string | undefined): boolean => ['en', 'ar'].includes((language ?? '').split(/[-_]/)[0].toLowerCase());
+
 /** Said and written when an answer is not ready within the turn's time, or comes by itself. */
 const ON_IT: Record<NoteLanguage, string> = {
     en: "I'm on it, I'll put it in our chat.",
@@ -670,7 +676,7 @@ export class DeviceTurns {
                 eventId: `$device-${held.turnId}`,
                 words,
                 via: `${held.deviceId}:${held.linkNumber ?? 0}`,
-                heard: { ...(turn.startedAt === undefined ? {} : { startedAt: turn.startedAt }), speech },
+                heard: { ...(turn.startedAt === undefined ? {} : { startedAt: turn.startedAt }), speech, ...(readsForTapping(heard.language) ? {} : { tapJobs: true }) },
                 live: () => this.goOn(turn),
                 // Stopped or unlinked before anything was done: nothing is. Once something started, the reply finishes it
                 stillOn: mayStart,

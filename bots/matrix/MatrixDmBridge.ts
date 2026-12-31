@@ -117,7 +117,7 @@ export interface DeviceLine {
     /** The link it was said over: what the Brick asks aloud is answered only there. */
     via: string;
     /** When the hold began by the server's clock, and whether a voice was heard in it. */
-    heard: { startedAt?: number; speech?: string };
+    heard: { startedAt?: number; speech?: string; tapJobs?: true };
     live?: () => Promise<boolean>;
     stillOn?: () => Promise<boolean>;
     /** Told which card a yes would approve, before the yes is taken. */

@@ -74,7 +74,7 @@ function world(over: { model?: Model; limits?: Partial<DeviceTurnsLimits>; speak
     const asks = rememberingAsks({ send: async () => `$card${++cards}`, say: async () => undefined }, () => clock.now);
     // As MatrixDmBridge.sayHowItEnded hands its line to whoever waits for that card
     const followUps = new Map<string, (line: string) => void>();
-    const state = { followUpLine: SENT as string | null | ((outcome: Outcome) => string), live: true as boolean | null, speech: 'heard' as SpeechEvidence, words: '' };
+    const state = { followUpLine: SENT as string | null | ((outcome: Outcome) => string), live: true as boolean | null, speech: 'heard' as SpeechEvidence, words: '', language: undefined as string | undefined };
     const approvals = new ToolApprovals({
         orbit: orbit as never,
         cards: asks.cards,
@@ -123,7 +123,7 @@ function world(over: { model?: Model; limits?: Partial<DeviceTurnsLimits>; speak
 
     const tickets = new Map<string, RedeemedTurn>();
     const notes = {
-        spokenNote: vi.fn(async (): Promise<SpokenTurn> => ({ kind: 'heard', turnId: 'note-1', generation: 1, transcript: state.words })),
+        spokenNote: vi.fn(async (): Promise<SpokenTurn> => ({ kind: 'heard', turnId: 'note-1', generation: 1, transcript: state.words, ...(state.language ? { language: state.language } : {}) })),
         answered: vi.fn(async (_turnId: string, _generation: number, _answer: string) => undefined),
         answerFailed: vi.fn(async () => undefined),
         delivered: vi.fn(async () => undefined),
@@ -248,6 +248,23 @@ describe('a send asked on the device', () => {
         expect(yes.caption).toBe(SENT);
         // The yes itself never reaches the model
         expect(w.model).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('a computer job in a language the words of paying and deleting cannot be read in', () => {
+    it.each([
+        ['en', undefined],
+        ['ar', undefined],
+        ['en-US', undefined],
+        ['fr', true],
+        ['tr', true],
+        // Not said by the hearing: it cannot be told
+        [undefined, true],
+    ])('a line heard as %s is marked %s, for the reply path to ask with a tap', async (language, tapJobs) => {
+        const w = world();
+        w.state.language = language;
+        await w.hold('find me flights to Cairo');
+        expect(w.answer.mock.calls[0][2].heard.tapJobs).toBe(tapJobs);
     });
 });
 
