@@ -373,7 +373,7 @@ export class NotSentOutbox {
 }
 
 /** Nobody but the person and one other, joined or invited. */
-export function isChatOfTwo(room: Room): boolean {
+function isChatOfTwo(room: Room): boolean {
     return room.getJoinedMemberCount() + room.getInvitedMemberCount() === 2;
 }
 

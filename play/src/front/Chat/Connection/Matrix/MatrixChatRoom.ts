@@ -76,7 +76,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
-import { isChatOfTwo, NotSentOutbox } from "./NotSentOutbox";
+import { NotSentOutbox } from "./NotSentOutbox";
 import { NotSentRows } from "./NotSentRows";
 import { MatrixChatMessage } from "./MatrixChatMessage";
 import { readMediaGroup, SEND_GROUP_KEY, SEND_TOTAL_KEY } from "./MatrixMediaGroup";
@@ -1126,7 +1126,7 @@ export class MatrixChatRoom
      * two of them: with anyone else joined or invited, nothing is sent and the answer is false.
      */
     async sendSpoken(words: string, turnId: string): Promise<boolean> {
-        if (!isChatOfTwo(this.matrixRoom)) return false;
+        if (this.matrixRoom.getJoinedMemberCount() + this.matrixRoom.getInvitedMemberCount() !== 2) return false;
         await this.matrixRoom.client.sendMessage(this.matrixRoom.roomId, {
             body: words,
             msgtype: MsgType.Text,
