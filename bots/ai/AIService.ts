@@ -3154,7 +3154,8 @@ export class AIService {
                                     const tool: OwedWrite['tool'] = isFile ? 'file' : tr.name === CHANGE_ARTIFACT_TOOL ? 'change' : 'make';
                                     const args = argsOf(tr.id);
                                     if (isFile ? typeof tr.result?.error !== 'string' : tr.result?.success === true) {
-                                        if (isFile) turn.fileMade = true;
+                                        // A tool server's own tool of the same name sends nothing into the chat
+                                        if (isFile) turn.fileMade ||= !toolServerMap.has(tr.name);
                                         else turn.artifactSaved = true;
                                         if (tr.result?.replayed === true) continue;
                                         if (isFile) turn.fileFresh = true;

@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { openToolGate } from "./helpers/openToolGate";
 
 vi.mock("@sentry/node", () => ({
     startSpanManual: vi.fn((_opts: unknown, callback: (span: any) => any) =>
@@ -36,7 +37,8 @@ vi.mock("../ai/AIProviderRegistry", () => ({
     })),
 }));
 vi.mock("../client/BotClient", () => ({ BotClient: vi.fn() }));
-vi.mock("../mcp/MCPConnector", () => ({
+vi.mock("../mcp/MCPConnector", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../mcp/MCPConnector")>()),
     MCPConnector: {
         discoverToolsWithMapping: vi.fn().mockResolvedValue({ tools: [], toolServerMap: new Map() }),
         executeToolCall: vi.fn().mockResolvedValue({ content: [] }),
@@ -205,6 +207,25 @@ describe("AIService – a bot's limits from Orbit", () => {
         expect(remembered.pendingMedia).toHaveLength(1);
         expect(said(chunks)).toBe("I've made the dashboard notes as a file.");
         expect(mockGenerateStream).toHaveBeenCalledTimes(2);
+    });
+
+    it("does not count a tool server's own make_file as a file sent in the chat", async () => {
+        const { MCPConnector } = await import("../mcp/MCPConnector");
+        const theirs = { type: "function", function: { name: "make_file", description: "Writes on the server", parameters: { type: "object", properties: {} } } };
+        vi.mocked(MCPConnector.discoverToolsWithMapping).mockResolvedValueOnce({ tools: [theirs], toolServerMap: new Map([["make_file", { serverId: "notes", serverUrl: "http://tools.test", serverName: "Notes", authType: "none" }]]) } as never);
+        const { admin, memory } = buildMocks();
+        mockGenerateStream
+            .mockImplementationOnce(async function* () {
+                yield { content: "", done: false, toolCalls: [{ id: "call_theirs", name: "make_file", arguments: "{}" }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+            })
+            .mockImplementationOnce(says("I've rebuilt the dashboard."))
+            .mockImplementationOnce(says("Sorry, I could not save it."));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        const chunks = await drain(service.generateBotResponseStream("bot-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "", undefined, admin, undefined, undefined, "dm"));
+        expect(MCPConnector.executeToolCall).toHaveBeenCalled();
+        expect(chunks.find((chunk) => chunk.toolStepResults)?.toolStepResults[0].ok).toBe(true);
+        expect(said(chunks)).toContain("No new version was saved.");
     });
 
     it("says nothing on a reply written again: the first one may have saved it (Sentry on #1486)", async () => {

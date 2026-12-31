@@ -322,6 +322,9 @@ describe('a reply that says it saved an artifact (Orbit #666)', () => {
         expect(claimsArtifactSaved('I made sales-dashboard.csv for you.')).toBe(false);
         expect(claimsArtifactSaved("Here's **Team calculator.xlsx**, I've added the totals.")).toBe(false);
         expect(claimsArtifactSaved("I've rebuilt the dashboard, and the notes are in notes.md.")).toBe(true);
+        // A bold sentence that names a file is still a sentence
+        expect(claimsArtifactSaved("**I've rebuilt the dashboard and report.csv**")).toBe(true);
+        expect(claimsArtifactSaved('I made **Sales dashboard.xlsx** for you.')).toBe(false);
     });
 
     it('hears "is in this chat, open the card" and is not switched off by a "won\'t" in another sentence (8 Dec, the Autonode page that was never saved)', () => {
