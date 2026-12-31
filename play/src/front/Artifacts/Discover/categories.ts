@@ -85,7 +85,8 @@ export function placeOf(status: DiscoverStatus) {
         choice.state === "shelf" ? choice.shelfId : choice.state === "none" ? null : picked;
     const main = pick(status.shelf.lock ?? status.shelf.maker, status.shelf.auto ?? status.shelf.chosen);
     const second = status.second ? pick(status.second.maker, status.second.auto ?? status.second.chosen) : null;
-    return { main, second: second === main ? null : second, tags: status.tags?.chosen ?? [] };
+    // A second category only ever shows beside a main one
+    return { main, second: !main || second === main ? null : second, tags: status.tags?.chosen ?? [] };
 }
 
 /** Whether any of the three is still the check's pick. */

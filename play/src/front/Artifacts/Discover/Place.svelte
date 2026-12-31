@@ -37,7 +37,7 @@
     $: disabled = busy || !!$controller.pending;
     $: rows = [
         { slot: "main" as const, title: words.mainCategory, id: place?.main, locked: !!status?.shelf.lock },
-        { slot: "second" as const, title: words.secondCategory, id: place?.second, locked: false },
+        { slot: "second" as const, title: words.secondCategory, id: place?.second, locked: !place?.main },
     ].map((row) => ({ ...row, category: categories.find((one) => one.id === row.id) }));
     $: chosenTags = tagsOf(place?.tags ?? [], tags);
     const number = (count: number) => count.toLocaleString($locale);
@@ -63,7 +63,9 @@
         if (!place) return;
         const change: DiscoverChange = { shelf: id };
         // Picking the second category as the main one swaps the two, in one save
-        if (id === place.second) change.second = place.main ?? "none";
+        // (so does the maker's saved second, which Orbit would otherwise refuse as the same category twice)
+        const saved = status?.second?.maker.state === "shelf" ? status.second.maker.shelfId : null;
+        if (id === place.second || id === saved) change.second = place.main ?? "none";
         void controller.save(change);
         close();
     }
@@ -91,7 +93,13 @@
 </script>
 
 <!-- svelte-ignore a11y-no-static-element-interactions -->
-<div class="discover-place" dir={language === "ar" ? "rtl" : "ltr"} bind:this={root} on:keydown={keys}>
+<div
+    class="discover-place"
+    class:picking={step === "main" || step === "second"}
+    dir={language === "ar" ? "rtl" : "ltr"}
+    bind:this={root}
+    on:keydown={keys}
+>
     {#if step === "rows"}
         {#each rows as row (row.slot)}
             <button
@@ -112,7 +120,7 @@
                     <small>{row.title}</small>
                     <strong>{row.category?.label[language] ?? words.none}</strong>
                 </span>
-                <span class="turn" aria-hidden="true">
+                <span class="chevron" aria-hidden="true">
                     {#if language === "ar"}<IconChevronLeft font-size="20" />{:else}<IconChevronRight
                             font-size="20"
                         />{/if}
@@ -212,49 +220,49 @@
         color: #fff;
         font: 14px/1.3 Inter, system-ui, sans-serif;
     }
-    button {
+    .discover-place button {
         margin: 0;
         font: inherit;
         color: inherit;
         cursor: pointer;
     }
-    button:disabled {
+    .discover-place button:disabled {
         opacity: 0.5;
         cursor: default;
     }
-    button:focus-visible {
+    .discover-place button:focus-visible {
         outline: 2px solid #c5b2ff;
         outline-offset: 1px;
     }
-    h3,
-    h4,
-    p {
+    .discover-place h3,
+    .discover-place h4,
+    .discover-place p {
         margin: 0;
         font-family: inherit;
         text-transform: none;
     }
-    small {
+    .discover-place small {
         display: block;
         font-size: 12px;
         color: #c5bfd2;
     }
-    .row,
-    .tagged {
+    .discover-place button.row,
+    .discover-place .tagged {
         border: 1px solid #ffffff20;
         border-radius: 16px;
         background: #ffffff0e;
         padding: 10px 12px;
     }
-    .row {
+    .discover-place button.row {
         display: flex;
         align-items: center;
         gap: 12px;
         text-align: start;
     }
-    .row:hover:enabled {
+    .discover-place button.row:hover:enabled {
         background: #41345c;
     }
-    .tile {
+    .discover-place .tile {
         display: grid;
         place-items: center;
         flex: none;
@@ -264,28 +272,28 @@
         background: #ffffff14;
         color: #c9b6ff;
     }
-    .text {
+    .discover-place .text {
         flex: 1;
         min-width: 0;
     }
-    strong {
+    .discover-place strong {
         display: block;
         font-size: 15.5px;
         font-weight: 650;
     }
-    .turn {
+    .discover-place .chevron {
         display: flex;
     }
-    .tagged {
+    .discover-place .tagged {
         display: grid;
         gap: 9px;
     }
-    .wrap {
+    .discover-place .wrap {
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
     }
-    .chip {
+    .discover-place button.chip {
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -297,32 +305,32 @@
         border-radius: 22px;
         background: #ffffff0e;
     }
-    .chip[aria-pressed="true"] {
+    .discover-place button.chip[aria-pressed="true"] {
         background: #4b2a86;
         border-color: #a984ff;
     }
-    .add {
+    .discover-place button.add {
         border-style: dashed;
         background: none;
         color: #d7c7ff;
     }
-    .note {
+    .discover-place .note {
         padding: 2px 6px;
         text-align: center;
         font-size: 13px;
         color: #b9b3ca;
     }
-    .head {
+    .discover-place .head {
         display: flex;
         align-items: center;
         gap: 6px;
     }
-    .head h3 {
+    .discover-place .head h3 {
         flex: 1;
         font-size: 17px;
         font-weight: 700;
     }
-    .back {
+    .discover-place button.back {
         display: grid;
         place-items: center;
         width: 44px;
@@ -333,21 +341,22 @@
         border-radius: 50%;
         background: none;
     }
-    .count {
+    .discover-place .count {
         color: #d7c7ff;
         font-weight: 600;
     }
-    .group {
+    .discover-place .group {
         display: grid;
         gap: 8px;
         margin-bottom: 8px;
     }
-    h4 {
+    .discover-place h4 {
         font-size: 14px;
         font-weight: 600;
         color: #cfc8e0;
     }
-    .done {
+    .discover-place button.done {
+        text-align: center;
         position: sticky;
         bottom: 0;
         min-height: 48px;
@@ -357,11 +366,21 @@
         background: linear-gradient(105deg, #8428ff, #4654fa);
         box-shadow: 0 -14px 18px 6px #1a1726;
     }
-    .none {
+    .discover-place button.none {
+        text-align: center;
         min-height: 44px;
         border: 0;
         background: none;
         font-weight: 600;
         color: #d7c7ff;
+    }
+    /* A phone's chat button floats over the sheet's lower end corner: Done sits beside it, the lists scroll clear */
+    @media (max-width: 768px) {
+        .discover-place button.done {
+            margin-inline-end: 64px;
+        }
+        .discover-place.picking {
+            padding-bottom: 72px;
+        }
     }
 </style>

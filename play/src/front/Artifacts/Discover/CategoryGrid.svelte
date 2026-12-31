@@ -33,7 +33,7 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
     }
-    button {
+    .categories button {
         display: flex;
         align-items: center;
         gap: 9px;
@@ -49,31 +49,31 @@
         border-radius: 14px;
         cursor: pointer;
     }
-    button:hover:enabled {
+    .categories button:hover:enabled {
         background: #41345c;
     }
-    button:focus-visible {
+    .categories button:focus-visible {
         outline: 2px solid #c5b2ff;
         outline-offset: 1px;
     }
-    button:disabled {
+    .categories button:disabled {
         opacity: 0.6;
         cursor: default;
     }
-    button > :global(svg) {
+    .categories button > :global(svg) {
         flex: none;
         color: #c9b6ff;
     }
-    span {
+    .categories span {
         flex: 1;
         min-width: 0;
         overflow-wrap: anywhere;
     }
-    button[aria-pressed="true"] {
+    .categories button[aria-pressed="true"] {
         background: #4b2a86;
         border-color: #a984ff;
     }
-    button[aria-pressed="true"] > :global(svg) {
+    .categories button[aria-pressed="true"] > :global(svg) {
         color: #fff;
     }
 </style>

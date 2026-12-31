@@ -291,6 +291,22 @@ describe("the maker's categories and tags", () => {
         expect(row("second")).toBe("Games");
     });
 
+    it("has no second row to open without a main one, and clears a saved second picked as main", async () => {
+        current.shelf = { ...current.shelf, chosen: null, auto: null };
+        current.second = {
+            chosen: null,
+            source: "maker",
+            maker: { state: "shelf", shelfId: LEARNING },
+            auto: null,
+        };
+        await mount();
+        expect(row("second")).toBe(words.none);
+        expect(find('[data-testid="place-second"]').disabled).toBe(true);
+        await click('[data-testid="place-main"]');
+        await click('[data-testid="category-learning"]');
+        expect(saved).toHaveBeenLastCalledWith("maze", { shelf: LEARNING, second: "none" });
+    });
+
     it("takes a tag off with its ×, and greys the rest at five", async () => {
         await mount();
         await click('[data-testid="place-tag-arcade"]');
