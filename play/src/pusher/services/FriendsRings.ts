@@ -1,6 +1,5 @@
 import crypto from "crypto";
-import type { FriendsUpdateMessage, RingAnswer, RingReplyAnswer } from "@workadventure/messages";
-import type { AvailabilityStatus } from "@workadventure/messages";
+import type { AvailabilityStatus, FriendsUpdateMessage, RingAnswer, RingReplyAnswer } from "@workadventure/messages";
 import type { SocketData } from "../models/Websocket/SocketData";
 import { cleanRoomName } from "./FriendsPresence";
 import type { FriendPlace, OrbitFriendRelationship } from "./FriendsService";
