@@ -297,6 +297,31 @@ describe("stopping the link", () => {
     });
 });
 
+describe("stopping while the Libraries are not known", () => {
+    it("waits for them to answer, and says one may still keep it when they could not be read", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        let answer: (error: object) => void = () => undefined;
+        orbit.post.mockReturnValue(
+            new Promise((_resolve, reject) => {
+                answer = reject;
+            })
+        );
+        const discovery = discoverShare("summer", () => Promise.reject(new Error("offline")));
+        did = actions();
+        panel = new SharePanel({ target: document.body, props: { model: model(), actions: did, discovery } });
+        await flush();
+        await press("shareAccess");
+        await press("artifactOpenChat");
+        expect((byTestId("shareStopYes") as HTMLButtonElement).disabled).toBe(true);
+        expect(byTestId("shareStopList")?.textContent).not.toContain(words.stopMayKeep);
+        answer({ status: 500, code: "failed" });
+        await flush();
+        expect((byTestId("shareStopYes") as HTMLButtonElement).disabled).toBe(false);
+        expect(byTestId("shareStopList")?.textContent).toContain(words.stopMayKeep);
+        warn.mockRestore();
+    });
+});
+
 describe("Discover from Share", () => {
     it("says what listing does before it lists, and that it publishes too when nothing is published", async () => {
         await show({ publication: { kind: "notPublished" }, linkOpens: false });
@@ -345,7 +370,20 @@ describe("Discover from Share", () => {
         expect(text()).toContain(reason.en);
         expect(text()).toContain(words.works);
         await press("shareAskBrick");
-        expect(ask).toHaveBeenCalledWith(expect.stringContaining(reason.en));
+        // In words of its own: a Brick cannot publish, so it is not asked to
+        expect(ask).toHaveBeenCalledWith(expect.stringContaining(words.causePolicy));
+        expect(ask).not.toHaveBeenCalledWith(expect.stringContaining(reason.en));
+    });
+
+    it("lets the maker stop asking for Discover from the reason, and leaves the link alone", async () => {
+        const reason = { code: "policy", en: "It asks people to pay.", ar: "يطلب من الناس الدفع." };
+        const { client } = await show({}, { status: { ...checking, state: "needs_changes", reason }, start: "why" });
+        client.setDiscover.mockResolvedValue({ discover: off });
+        await press("shareDontShow");
+        expect(client.setDiscover).toHaveBeenCalledWith("summer", { on: false });
+        expect(byTestId("sharePanel")?.getAttribute("data-page")).toBe("main");
+        expect(did.stop).not.toHaveBeenCalled();
+        expect(did.setAccess).not.toHaveBeenCalled();
     });
 
     it("offers no Brick button for a cause a Brick cannot fix", async () => {
@@ -377,6 +415,8 @@ describe("Discover from Share", () => {
         await flush();
         expect(client.requestReview).toHaveBeenCalledTimes(1);
         expect(client.requestReview).toHaveBeenCalledWith("i");
+        // Held by the Universe team: not the maker's to take off from here
+        expect(byTestId("shareDontShow")).toBeNull();
         expect(get(discovery).requested).toBe(true);
         expect((byTestId("shareReview") as HTMLButtonElement).disabled).toBe(true);
     });
@@ -449,5 +489,20 @@ describe("the Library from Share", () => {
         // Nothing it could not do is offered
         expect(byTestId("shareKeepUpdated")).toBeNull();
         expect(byTestId("shareLibraryRemove")).toBeNull();
+    });
+
+    it("promises no update with Publish before adding, on an Orbit that does none", async () => {
+        orbit.post.mockRejectedValue({ status: 404, code: "not_found" });
+        orbit.fetchTeams.mockResolvedValue({ teams: [studio] });
+        orbit.checkCopy.mockResolvedValue({ action: "add" });
+        const discovery = discoverShare("summer", () => Promise.reject(new Error("offline")));
+        panel = new SharePanel({ target: document.body, props: { model: model(), actions: actions(), discovery } });
+        await vi.waitFor(() => expect(byTestId("shareLibraryAdd")).not.toBeNull());
+        await press("shareLibraryAdd");
+        expect(text()).toContain(fill(words.onlyMembers, { team: "Sunny Studio" }));
+        expect(text()).not.toContain(words.updatesToo);
+        // No row is left with only its picture
+        const rows = [...document.querySelectorAll(".facts > div")];
+        expect(rows).toHaveLength(2);
     });
 });

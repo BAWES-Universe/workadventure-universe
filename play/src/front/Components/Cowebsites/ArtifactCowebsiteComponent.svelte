@@ -47,6 +47,7 @@
     import { discoverWords as galleryWords } from "../../../i18n/discover";
     import SharePanel from "../../Artifacts/Share/SharePanel.svelte";
     import { shareRequest } from "../../Artifacts/Share/open";
+    import { copyOnceOut } from "../../Artifacts/Share/copyOnceOut";
     import { askBrick } from "../../Artifacts/Share/askBrick";
     import type { ShareActions, ShareModel } from "../../Artifacts/Share/model";
     import { showLibrary } from "../../Artifacts/Library/state";
@@ -466,7 +467,7 @@
         setAccess,
         stop: stopSharing,
         publishAndCopy: () => void publishAndCopy(),
-        publish: () => void publish(false, true),
+        publish: () => void publish(true),
         copyLink,
         shareLink,
         backToLatest,
@@ -486,6 +487,11 @@
     $: shareActions = { ...panelActions, askBrick: ownBrick ? askOwnBrick : undefined };
     // Asked from elsewhere to show Share (Yours, a maker's or Brick's page, Discover): the owner's, once it is open
     $: if ($shareRequest === id && phase === "ready" && opened) void tick().then(takeShareRequest);
+    // A request this window could not answer (it failed to load, or was closed first) does not wait for another time
+    $: if ($shareRequest === id && phase === "failed") shareRequest.set(undefined);
+    onDestroy(() => {
+        if (get(shareRequest) === id) shareRequest.set(undefined);
+    });
     function takeShareRequest() {
         if (destroyed || get(shareRequest) !== id) return;
         shareRequest.set(undefined);
@@ -1214,7 +1220,7 @@
     // Publishes the version the owner has on show, and only while it is the latest (`isLatest`): a newer one made meanwhile
     // (a bot's, say) has to be opened first (Back to latest), so nothing is ever published unseen. Only the owner has it, and never
     // their Brick; Orbit checks it again. `copyAfter`: "Publish and copy link" copies the link once it is out.
-    function publish(copyAfter = false, inPanel = false): Promise<boolean> {
+    function publish(inPanel = false): Promise<boolean> {
         // From the preview the page shown may be the published one: what goes out is the latest the sheet listed when the
         // preview opened (`previewReviewed`), not one made since: that one has to be opened and looked at first. And only once
         // that version has come on show in the preview (`previewSeen`): a newer one the list revealed after the sheet opened
@@ -1260,7 +1266,6 @@
                 // A copy that failed earlier (in Share), or is still on its way, is not this publish's: only "Publish and copy link"
                 // makes a copy now, and a late answer to the older one must not say it failed (or worked) for this receipt
                 forgetCopy();
-                if (copyAfter) copyLink();
                 return true;
             },
             (error) => {
@@ -1440,18 +1445,28 @@
 
     /** "Publish and copy link": shared by link first when it was not, then what is on show goes out and is copied. */
     async function publishAndCopy() {
+        // An earlier "Show it on Discover" that never got its answer is not carried out by this: it promises only the link
+        discovery.forget();
+        // Started inside the tap, for Safari, and given the link once the page is out
+        const copy = link ? copyOnceOut(link) : undefined;
+        const out = await goOut();
+        const done = await copy?.(out);
+        if (out && link && !destroyed) sayCopy(done ? Promise.resolve() : writeLink(link));
+    }
+
+    async function goOut(): Promise<boolean> {
         // What is on screen says this opens the link and nothing more (the Discover row reads as not added). A choice left on
         // from before would list it as it is published, so it is turned off first; if that fails, nothing is published.
         if (publishState.kind !== "published" && ownerStatus?.on && !ownerStatus.held) {
             await discovery.save({ on: false });
             if (get(discovery).status?.on) {
                 publishFailed = true;
-                return;
+                return false;
             }
         }
-        if (!sharedByLinkNow && !(await setSharing("link"))) return;
+        if (!sharedByLinkNow && !(await setSharing("link"))) return false;
         await tick();
-        await publish(true, true);
+        return publish(true);
     }
 
     async function listOnDiscover() {
@@ -1460,7 +1475,7 @@
         let out = sharedByLinkNow || (await setSharing("link"));
         if (out) {
             await tick();
-            out = await publish(false, true);
+            out = await publish(true);
         }
         // Nothing went out, so nothing is listed later by itself
         if (!out) discovery.forget();
@@ -1469,6 +1484,7 @@
     /** "Stop sharing": it leaves Discover, the link stops, and it is kept as asked. */
     async function stopSharing(then: "me" | "chat"): Promise<boolean> {
         unpublishFailed = false;
+        discovery.forget();
         // Turned off too, so that publishing again later does not list it without being asked
         if (ownerStatus?.on) await discovery.save({ on: false });
         let done = true;
@@ -1495,10 +1511,16 @@
         copiedTimer = undefined;
     }
 
+    function writeLink(address: string): Promise<void> {
+        return navigator.clipboard?.writeText(address) ?? Promise.reject(new Error("No clipboard"));
+    }
+
     function copyLink() {
-        if (!link) return;
+        if (link) sayCopy(writeLink(link));
+    }
+
+    function sayCopy(copying: Promise<void>) {
         const mine = ++copyRequest;
-        const copying = navigator.clipboard?.writeText(link) ?? Promise.reject(new Error("No clipboard"));
         copying.then(
             () => {
                 if (destroyed || mine !== copyRequest) return;

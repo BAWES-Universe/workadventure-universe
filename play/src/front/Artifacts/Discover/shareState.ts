@@ -119,6 +119,8 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
         if ("on" in change && (change.on === status.on || (change.on && !canTurnOn(publication, true, false)))) return;
         if ("shelf" in change && status.shelf.lock) return;
         if ("review" in change && (!status.held || !status.itemId || current.requested)) return;
+        // Taken off: an earlier wish to be listed goes with it
+        if ("on" in change && !change.on) wanted = false;
         const call = ++generation;
         reading = false;
         const pending = "review" in change ? "review" : "shelf" in change ? "shelf" : change.on ? "on" : "off";

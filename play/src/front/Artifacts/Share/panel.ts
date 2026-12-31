@@ -129,24 +129,34 @@ export type Why =
     /** Said in the server's own line, so a reason with no page of its own still reads; `fix`: a Brick can change its cause. */
     | { kind: "reason"; fix: boolean };
 
-/** Causes a new version from the maker's Brick can remove. A sound or a video that could not be checked is not one. */
-const FIXABLE = [
-    "policy",
-    "does_not_load",
-    "details_missing",
-    "too_large",
-    "cover_mismatch",
+/**
+ * Causes a new version from the maker's Brick can remove, and the words each is asked with: a Brick cannot publish, so
+ * these name only what is wrong. A sound or a video that could not be checked is not one.
+ */
+const FIXABLE = {
+    policy: "causePolicy",
+    policy_scam: "causeScam",
+    policy_hate: "causeHate",
+    policy_violence: "causeViolence",
+    policy_sexual: "causeSexual",
+    does_not_load: "causeDoesNotLoad",
+    cover_mismatch: "causeCoverMismatch",
+    details_missing: "causeDetailsMissing",
+    too_large: "causeTooLarge",
     // An Orbit that still holds a page back for what it could not read: a Brick can bring that into the page
-    "partly_read_code",
-    "partly_read_embed",
-    "partly_read_long",
-];
+    partly_read_code: "causeCode",
+    partly_read_embed: "causeEmbed",
+    partly_read_long: "causeLong",
+} as const;
+
+export const causeOf = (code: string | undefined) =>
+    code && Object.prototype.hasOwnProperty.call(FIXABLE, code) ? FIXABLE[code as keyof typeof FIXABLE] : undefined;
 
 export function whyOf(status: DiscoverStatus): Why {
     if (status.held) return { kind: "held" };
     const code = status.reason?.code ?? "";
     if (code === "secret_found") return { kind: "secret" };
-    return { kind: "reason", fix: FIXABLE.includes(code) };
+    return { kind: "reason", fix: !!causeOf(code) };
 }
 
 /** What stops and what stays when the link is taken back. Only what is true is listed. */

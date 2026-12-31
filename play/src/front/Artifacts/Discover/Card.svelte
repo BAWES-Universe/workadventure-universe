@@ -34,7 +34,13 @@
     }
 </script>
 
-<article data-testid="discoverCard" class="discover-card ph-no-capture" class:yours use:seen>
+<article
+    data-testid="discoverCard"
+    class="discover-card ph-no-capture"
+    class:yours
+    class:rtl={$locale.startsWith("ar")}
+    use:seen
+>
     <button type="button" class="open" data-testid="discoverOpen" on:click={() => onOpen(card)}>
         <span class="art">
             <Cover item={card} {format} />
@@ -116,6 +122,11 @@
         height: 1px;
         overflow: hidden;
         clip-path: inset(50%);
+    }
+    /* A title in another script stays on the reading side of the card */
+    .rtl strong,
+    .rtl .summary {
+        text-align: right;
     }
     .summary,
     strong {

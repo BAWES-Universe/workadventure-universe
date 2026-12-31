@@ -10,7 +10,7 @@
     import { whenWords } from "../Library/when";
     import type { ShareState } from "../Discover/shareState";
     import type { ShareActions, ShareModel } from "./model";
-    import { accessOf, behind, discoverRowOf, stopOf, stripOf, whyOf, type Holder } from "./panel";
+    import { accessOf, behind, causeOf, discoverRowOf, stopOf, stripOf, whyOf, type Holder } from "./panel";
     import { panelTeams } from "./teams";
     import "./share.css";
     import {
@@ -105,7 +105,7 @@
         : stop.keeps.length === 1
         ? fill(words.onlyYouAnd, { team: stop.keeps[0].name })
         : stop.keeps.length
-        ? fill(words.onlyYouAndTeams, { count: stop.keeps.length })
+        ? fill(words.onlyYouAndTeams, { count: number(stop.keeps.length) })
         : words.justYou;
     $: offHelp = stop.link ? words.unpublishes : !known ? "" : stop.keeps.length ? words.noLink : words.nobodyElse;
     $: why = status ? whyOf(status) : undefined;
@@ -222,6 +222,8 @@
             .map((one) => fill(words.theLibrary, { team: one.name }))
             .reduce((all, next) => (all ? fill(words.and, { a: all, b: next }) : next), "");
     const day = (at: string) => whenWords(at, $locale, library);
+    // One kind of digits in a language, as the "Published" line has
+    const number = (count: number) => count.toLocaleString($locale);
     const date = (at: string) =>
         new Date(at).toLocaleDateString($locale, { day: "numeric", month: "long", calendar: "gregory" });
 
@@ -235,9 +237,10 @@
     $: selectedShelf = status ? chosenShelf() : undefined;
 
     function fixWords(secret: boolean) {
+        const cause = causeOf(status?.reason?.code);
         return fill(secret ? words.removeWords : words.fixWords, {
             title: model.title,
-            reason: status?.reason?.[language] ?? "",
+            reason: cause ? words[cause] : "",
         }).replace(/\s+/g, " ");
     }
 </script>
@@ -380,7 +383,7 @@
                         <b
                             >{access.teams.length === 1
                                 ? fill(words.onlyYouAnd, { team: access.teams[0].name })
-                                : fill(words.onlyYouAndTeams, { count: access.teams.length })}</b
+                                : fill(words.onlyYouAndTeams, { count: number(access.teams.length) })}</b
                         >
                         <small>{words.noLink}</small>
                     {:else if access.teams}
@@ -637,9 +640,22 @@
                     {#each stop.keeps as keeper (keeper.id)}
                         <li><IconUsers font-size="18" /><span>{fill(words.stopKeeps, { team: keeper.name })}</span></li>
                     {/each}
+                    {#if $teams.state === "failed"}
+                        <!-- Not read is not "none" -->
+                        <li><IconUsers font-size="18" /><span>{words.stopMayKeep}</span></li>
+                    {/if}
                 </ul>
-                <button type="button" class="go full" disabled={stopping} data-testid="shareStopYes" on:click={stopNow}
-                    >{#if stopping}<IconLoader font-size="18" class="spin" />{/if}{words.stopSharing}</button
+                <!-- Not before the Libraries have answered: what stays is part of what is being agreed to -->
+                <button
+                    type="button"
+                    class="go full"
+                    disabled={stopping || $teams.state === "loading"}
+                    data-testid="shareStopYes"
+                    on:click={stopNow}
+                    >{#if stopping || $teams.state === "loading"}<IconLoader
+                            font-size="18"
+                            class="spin"
+                        />{/if}{words.stopSharing}</button
                 >
                 <button type="button" class="quiet" data-back data-testid="shareStopKeep" on:click={back}
                     >{words.keepSharing}</button
@@ -772,6 +788,16 @@
                     >{words.stopForNow}</button
                 >
             {/if}
+            {#if why.kind !== "held"}
+                <!-- The way to stop asking for Discover without giving up the link -->
+                <button
+                    type="button"
+                    class="quiet"
+                    disabled={!!$discovery.pending || model.busy}
+                    data-testid="shareDontShow"
+                    on:click={takeOff}>{words.dontShow}</button
+                >
+            {/if}
             {#if $discovery.problem}<p class="note bad" role="alert">{$discovery.problem}</p>{/if}
         {:else if page === "library" && team}
             {#if known && known.length > 1}
@@ -800,7 +826,10 @@
                 />
                 <div class="facts">
                     <div><IconUsers font-size="19" /><span>{fill(words.onlyMembers, { team: team.name })}</span></div>
-                    <div><IconRefresh font-size="19" /><span>{$teams.modern ? words.updatesToo : ""}</span></div>
+                    <!-- An Orbit from before the panel does not update a Library with Publish: nothing says it does -->
+                    {#if $teams.modern}
+                        <div><IconRefresh font-size="19" /><span>{words.updatesToo}</span></div>
+                    {/if}
                     <div><IconDoorExit font-size="19" /><span>{fill(words.keepsLast, { team: team.name })}</span></div>
                 </div>
                 {@const target = team}

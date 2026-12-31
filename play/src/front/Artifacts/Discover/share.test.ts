@@ -55,6 +55,33 @@ async function fixture(status: DiscoverStatus = off, publication: PublishState =
 }
 
 describe("Discover in Share", () => {
+    it("drops a wish to be listed once it is forgotten or taken off, however late the status is read", async () => {
+        /* eslint-disable no-await-in-loop -- one way of dropping it after the other */
+        for (const drop of ["forgotten", "takenOff"] as const) {
+            const { controller, client } = await fixture(off, { kind: "notPublished" });
+            // "Show it on Discover": the publish lands, the status read after it fails
+            controller.turnOnNext();
+            client.getDiscoverStatus.mockRejectedValueOnce(new Error("offline"));
+            controller.connect(true, { ...page, changes: false }, "en-US");
+            await flush();
+            if (drop === "forgotten") controller.forget();
+            await controller.read();
+            await flush();
+            if (drop === "takenOff") {
+                // It was listed by the wish before anything took it off
+                client.setDiscover.mockClear();
+                client.setDiscover.mockResolvedValue({ discover: off });
+                await controller.save({ on: false });
+                await controller.read();
+                await flush();
+                expect(client.setDiscover).not.toHaveBeenCalledWith("summer", { on: true });
+            } else {
+                expect(client.setDiscover).not.toHaveBeenCalled();
+            }
+        }
+        /* eslint-enable no-await-in-loop */
+    });
+
     it.each(["none", "notPublished", "live"] as const)("blocks On for %s without widening access", async (kind) => {
         const { controller, client } = await fixture(off, { kind });
         expect(canTurnOn({ kind }, true, false)).toBe(false);

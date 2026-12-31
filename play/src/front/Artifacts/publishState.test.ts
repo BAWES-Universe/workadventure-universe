@@ -91,6 +91,8 @@ describe("publishWhen", () => {
         const arabic = { today: "اليوم", yesterday: "أمس", justNow: "الآن" };
         expect(publishWhen(new Date(2026, 11, 8, 9, 12).toISOString(), "ar-SA", arabic, now)).toBe("اليوم ٩:١٢ صباحًا");
         expect(publishWhen(new Date(2026, 11, 7, 18, 40).toISOString(), "ar-SA", arabic, now)).toBe("أمس ٦:٤٠ مساءً");
+        // An older day has the same digits as its clock
+        expect(publishWhen(new Date(2026, 11, 2, 9, 12).toISOString(), "ar-SA", arabic, now)).not.toMatch(/[0-9]/);
     });
 
     it("says nothing for a time that cannot be read", () => {

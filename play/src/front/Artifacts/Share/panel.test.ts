@@ -91,6 +91,11 @@ describe("what the Share panel says, from what the server confirmed", () => {
         expect(found("something_new")).toEqual({ kind: "reason", fix: false });
         expect(found("secret_found")).toEqual({ kind: "secret" });
         expect(found("does_not_load")).toEqual({ kind: "reason", fix: true });
+        for (const rule of ["policy_scam", "policy_hate", "policy_violence", "policy_sexual"]) {
+            expect(found(rule)).toEqual({ kind: "reason", fix: true });
+        }
         expect(found("coverage_missing")).toEqual({ kind: "reason", fix: false });
+        // A name that every object has is not a cause
+        expect(found("constructor")).toEqual({ kind: "reason", fix: false });
     });
 });
