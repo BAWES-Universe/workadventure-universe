@@ -846,6 +846,8 @@ export class DmReplyService extends BaseBehavior {
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
+        /** A tool ran in this turn, whether or not a steps line shows it. */
+        let ranTools = false;
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
             if (steps && hooks.onSteps) await hooks.onSteps(steps.field(), steps.text(), usedReviewNotes);
@@ -887,6 +889,7 @@ export class DmReplyService extends BaseBehavior {
                 peopleInRoom
             )) {
                 if (chunk.reset || chunk.toolSteps?.length) {
+                    ranTools = true;
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
@@ -950,16 +953,27 @@ export class DmReplyService extends BaseBehavior {
             return this.savedAnyway(memory, botId, playerId) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
 
-        // The Brick asked to ask a friend: the card, or why there is none, is the whole reply
+        // The Brick asked to ask a friend. When that is all the turn did, the card (or why there is none) is the whole reply.
+        // A file, a card or any other tool's work goes out as usual, with why there is no card after its words.
+        let friendCard: DmReply | undefined;
+        let friendSays = '';
         if (friendAsk?.asked) {
-            await stopSteps();
-            toolSignInDelivery?.(false);
             const offered = await offerFromOwner(friendAsk, text);
             if (offered) {
-                // What the history keeps, so the next message isn't read as if this one went unanswered
+                const held = memory.getMemory(botId, playerId);
+                const made = !!(held?.pendingMedia?.length || held?.pendingArtifacts?.length || held?.pendingCards || held?.pendingBricks?.length || held?.pendingNewJob);
+                // What the history keeps, so the next message isn't read as if the question went unanswered
                 const kept = offered.text || 'I put your question for a friend on a card. Nothing is sent until you tap Ask.';
+                if (!ranTools && !made && !githubAccess && !toolSignIn) {
+                    await stopSteps();
+                    memory.addMessage(botId, playerId, kept, 'bot', DM_SPACE_NAME);
+                    return offered;
+                }
                 memory.addMessage(botId, playerId, kept, 'bot', DM_SPACE_NAME);
-                return offered;
+                friendSays = offered.text;
+                if (!offered.text) friendCard = offered;
+                // The stand-in words of a turn that only asked
+                if (fullMessage.trim() === friendAsk.asked.question) fullMessage = '';
             }
         }
 
@@ -1124,6 +1138,7 @@ export class DmReplyService extends BaseBehavior {
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
         replyText = withJobLines(replyText, lines);
+        if (friendSays) replyText = [replyText.trim(), friendSays].filter(Boolean).join('\n\n');
         // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
         const cardsOutcome = cardsForReply(pendingCards, replyText);
         if (cardsOutcome.reason) console.log(`[ReplyCards] card_dropped:${cardsOutcome.reason}`);
@@ -1151,6 +1166,8 @@ export class DmReplyService extends BaseBehavior {
             const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
             void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
         };
+        // The other work left nothing to send here: the card is the reply
+        if (friendCard && !replyText.trim() && !media.length && !artifacts.length && !toolSignIn && !githubAccess) return friendCard;
         // A reply that said nothing on an own key says why (cut off); one that has words never carries a reason, and the one kept is let go
         const silent = this.keyFailureField(botId, playerId);
         // ...and one that is let go must not keep holding the notice it may have reserved
