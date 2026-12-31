@@ -21,6 +21,7 @@ describe('Stopping the bot server', () => {
         const manager = new BotManager({ isConfigured: () => false } as never, {} as never);
         const memory = new PersistentMemory({});
         vi.spyOn(memory, 'flushAllPendingSaves').mockImplementation(never);
+        vi.spyOn(memory, 'keepForNextServer').mockImplementation(never);
         const inner = manager as never as { conversationMemory: unknown; botRegistry: unknown; bots: Map<string, unknown> };
         inner.conversationMemory = memory;
         inner.bots.set('b1', { client: { disconnect: never } });
@@ -34,6 +35,7 @@ describe('Stopping the bot server', () => {
             router: { settle: never },
             bridge: { stop: never },
             purges: { stop: never },
+            devices: { shutDown: never },
             api: { stop: () => BotAPI.prototype.stop.call(api as never) },
             bots: manager,
         }).then(() => (took = Date.now() - began));
@@ -41,5 +43,21 @@ describe('Stopping the bot server', () => {
 
         expect(took).toBeDefined();
         expect(took).toBeLessThan(allowed);
+    });
+
+    it('waits for spoken turns under way before the API closes', async () => {
+        const order: string[] = [];
+        await stopInOrder({
+            devices: {
+                shutDown: async () => {
+                    await new Promise((resolve) => setTimeout(resolve, 20));
+                    order.push('spoken turns');
+                    return true;
+                },
+            },
+            api: { stop: async () => void order.push('api') },
+            bots: { saveMemoryBeforeStopping: async () => undefined, shutdown: async () => void order.push('bots') } as never,
+        });
+        expect(order).toEqual(['spoken turns', 'api', 'bots']);
     });
 });

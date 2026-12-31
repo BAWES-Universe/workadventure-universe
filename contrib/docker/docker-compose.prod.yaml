@@ -282,6 +282,8 @@ services:
     restart: ${RESTART_POLICY}
 
   map-storage:
+    # Allow an S3 request (60s by default) and time to drain edits and retry.
+    stop_grace_period: 90s
     image: thecodingmachine/workadventure-map-storage:${VERSION}
     environment:
       API_URL: back:50051

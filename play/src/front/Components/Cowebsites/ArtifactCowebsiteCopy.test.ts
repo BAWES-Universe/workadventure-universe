@@ -154,6 +154,7 @@ describe("Make a copy in the artifact window's More list", () => {
             makerName: "Scout",
         });
         const { target, view } = await open(true);
+        expect(byId(target, "artifactVersions")?.getAttribute("aria-label")).toBe("Versions");
         byId(target, "artifactMore")?.click();
         await settle();
         expect(byId(target, "artifactMakeCopy")?.textContent).toContain("Saved as your own");

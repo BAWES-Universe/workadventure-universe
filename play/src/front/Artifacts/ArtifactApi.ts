@@ -1,3 +1,4 @@
+import type { PrivateCopy } from "../../common/Discover";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { ADMIN_URL } from "../Enum/EnvironmentVariable";
@@ -108,7 +109,7 @@ export class ArtifactRequestError extends Error {
     }
 }
 
-async function post<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+export async function post<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
     let response: Response;
     try {
         response = await fetch(`${ABSOLUTE_PUSHER_URL}artifacts/${path}`, {
@@ -252,14 +253,14 @@ export function copyArtifact(
     id: string,
     version: number,
     chat: ArtifactChat | undefined
-): Promise<OpenedArtifact["artifact"]> {
+): Promise<PrivateCopy["artifact"]> {
     // A window closed and opened again while its copy is being made joins that request, so it is not made twice
     // Who is asking (another tab may have signed in as someone else) and the chat are part of what Orbit checks access
     // with: only a request that matches in both is the same request
     const key = JSON.stringify([localUserStore.getAuthToken(), id, version, chat?.kind, chat?.ref]);
     let request = copying.get(key);
     if (!request) {
-        request = post<{ artifact: OpenedArtifact["artifact"] }>(`${encodeURIComponent(id)}/copy`, { chat, version })
+        request = post<PrivateCopy>(`${encodeURIComponent(id)}/copy`, { chat, version })
             .then((answer) => answer.artifact)
             .finally(() => copying.delete(key));
         copying.set(key, request);
@@ -267,7 +268,7 @@ export function copyArtifact(
     return request;
 }
 
-const copying = new Map<string, Promise<OpenedArtifact["artifact"]>>();
+const copying = new Map<string, Promise<PrivateCopy["artifact"]>>();
 
 /** The page "Anyone with the link" opens: Orbit's, view only and without signing in. None without Orbit. */
 export function artifactLink(id: string, orbitUrl: string | undefined = ADMIN_URL): string | undefined {
@@ -282,6 +283,21 @@ export function fetchArtifactCode(
     chat: ArtifactChat | undefined
 ): Promise<{ version: ArtifactVersionInfo; content: string }> {
     return post(`${encodeURIComponent(id)}/versions/${number}`, { chat });
+}
+
+/** What a chat card asks of one version: when it was made, and the picture Orbit took of it, if it has one. */
+export interface ArtifactVersionPicture {
+    createdAt: string;
+    picture: string | null;
+}
+
+/** Not counted as opening it. */
+export function fetchArtifactPicture(
+    id: string,
+    number: number,
+    chat: ArtifactChat | undefined
+): Promise<ArtifactVersionPicture> {
+    return post(`${encodeURIComponent(id)}/versions/${number}/picture`, { chat });
 }
 
 /** The payment side of a page that takes payments (game #2044): nothing but what the page's window may know. */

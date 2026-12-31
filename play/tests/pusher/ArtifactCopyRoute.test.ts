@@ -24,7 +24,8 @@ function copyHandler(): Handler {
         options: () => undefined,
         get: () => undefined,
         post: (path: string, _middlewares: unknown, handler: Handler) => {
-            if (!handlers.has(path)) handlers.set(path, handler);
+            if (handlers.has(path)) throw new Error("Duplicate route: " + path);
+            handlers.set(path, handler);
         },
     };
     new ArtifactController(app as unknown as Application);
@@ -48,7 +49,14 @@ async function ask(body: unknown, headers: Record<string, string> = {}, userIden
             return this;
         },
     };
-    const req = { params: { id: ID }, body, headers, method: "POST", originalUrl: "" };
+    const req = {
+        params: { id: ID },
+        body,
+        headers,
+        get: (name: string) => headers[name],
+        method: "POST",
+        originalUrl: "",
+    };
     await copyHandler()(req, res);
     return answer;
 }
@@ -67,7 +75,8 @@ describe("Make a copy from the window", () => {
             ID,
             2,
             expect.objectContaining({ person: { signedIn: true, identifier: "uuid-chat" }, chat }),
-            true
+            true,
+            { dnt: false, gpc: false }
         );
     });
 
@@ -75,6 +84,19 @@ describe("Make a copy from the window", () => {
         await ask({ version: 1 }, { [header]: "1" }, `uuid-${header}`);
 
         expect(copy.mock.calls[0][3]).toBe(false);
+        expect(copy.mock.calls[0][4]).toEqual({ dnt: header === "dnt", gpc: header === "sec-gpc" });
+    });
+
+    it("passes a Matrix room from a direct chat without granting nearby presence", async () => {
+        const chat = { kind: "dm", ref: "!thread:example.test" };
+        expect((await ask({ chat, version: 3 })).status).toBe(200);
+        expect(copy).toHaveBeenCalledWith(
+            ID,
+            3,
+            expect.objectContaining({ chat, inChat: false }),
+            true,
+            expect.anything()
+        );
     });
 
     it("refuses anything else in the request", async () => {

@@ -1,6 +1,7 @@
 import type { AxiosRequestConfig } from "axios";
 import axios, { isAxiosError } from "axios";
 import { z } from "zod";
+import { copyRoute } from "../../common/Discover";
 import { ADMIN_API_TOKEN, ADMIN_API_URL } from "../enums/EnvironmentVariable";
 
 /**
@@ -204,6 +205,8 @@ export type OwnedArtifactPage = z.infer<typeof OwnedArtifactPage>;
 
 const VersionList = z.object({ versions: z.array(VersionView) });
 const VersionCode = z.object({ version: VersionView, content: z.string() });
+const VersionPicture = z.object({ createdAt: z.string(), picture: z.string().nullable() });
+export type ArtifactVersionPicture = z.infer<typeof VersionPicture>;
 export type ArtifactVersionCode = z.infer<typeof VersionCode>;
 
 const OrbitErrorBody = z.object({
@@ -254,6 +257,85 @@ export class ArtifactsService {
 
     isEnabled(): boolean {
         return !!this.baseUrl && !!this.token;
+    }
+
+    /**
+     * One question to Orbit's team Library (common/Library.ts). Orbit answers a refusal with a code ("maker_only",
+     * "shelf_full"); the game keeps it, so the screen can say which, and nothing else of the answer.
+     */
+    async libraryRequest(
+        path: string,
+        body: object,
+        person: ArtifactPerson,
+        answer: z.ZodTypeAny,
+        /** The browser's time zone, the day a team publish counts on. */
+        timeZone?: string
+    ): Promise<unknown> {
+        if (!this.baseUrl || !this.token) throw new ArtifactsError("unavailable", 503);
+        try {
+            const response = await this.http.post(
+                `${this.baseUrl}/api/library/${path}`,
+                { ...body, person },
+                // Adding a copy moves files in storage, so it may take longer than a read
+                {
+                    headers: { Authorization: this.token, ...(timeZone ? { "X-Time-Zone": timeZone } : {}) },
+                    maxRedirects: 0,
+                    timeout: 30_000,
+                }
+            );
+            return answer.parse(response.data);
+        } catch (error) {
+            const response = isAxiosError(error) ? error.response : undefined;
+            const refusal = OrbitErrorBody.safeParse(response?.data);
+            const code = refusal.success && /^[a-z_]{1,64}$/.test(refusal.data.error) ? refusal.data.error : undefined;
+            // "busy" (503) is told as itself: trying again in a moment works
+            if (response && code && ((response.status >= 400 && response.status < 500) || code === "busy")) {
+                throw new ArtifactsError(code, response.status);
+            }
+            if (response && response.status >= 400 && response.status < 500) {
+                throw new ArtifactsError("refused", response.status);
+            }
+            throw new ArtifactsError("unavailable", 502);
+        }
+    }
+
+    /** The controller supplies a fixed route and schema. A failed request must never log its search or report text. */
+    async discoverRequest<Answer extends z.ZodTypeAny>(
+        path: string,
+        body: object,
+        viewer: ArtifactViewer,
+        answer: Answer,
+        privacy?: { dnt: boolean; gpc: boolean; measure?: boolean },
+        // The reasons for a refusal that the game may be told. Every other refusal stays indistinguishable.
+        reasons: readonly string[] = []
+    ): Promise<z.infer<Answer>> {
+        if (!this.baseUrl || !this.token) throw new ArtifactsError("unavailable", 503);
+        try {
+            const response = await this.http.post(
+                `${this.baseUrl}${path}`,
+                { ...body, viewer },
+                // Same timeout as DailyPublishingController. Do not follow a redirect with our credential.
+                {
+                    headers: {
+                        Authorization: this.token,
+                        ...measuredHeaders(privacy?.measure === true && !privacy.dnt && !privacy.gpc),
+                        ...(privacy?.dnt ? { DNT: "1" } : {}),
+                        ...(privacy?.gpc ? { "Sec-GPC": "1" } : {}),
+                    },
+                    maxRedirects: 0,
+                    timeout: 10_000,
+                }
+            );
+            return answer.parse(response.data) as z.infer<Answer>;
+        } catch (error) {
+            const status = isAxiosError(error) ? error.response?.status : undefined;
+            if (isAxiosError(error) && status && status >= 400 && status < 500) {
+                const body = OrbitErrorBody.safeParse(error.response?.data);
+                const reason = body.success && reasons.includes(body.data.error) ? body.data.error : "refused";
+                throw new ArtifactsError(reason, status);
+            }
+            throw new ArtifactsError("unavailable", 502);
+        }
     }
 
     /** What the box opens on (the latest version unless one is asked for) and what this person may do with it. */
@@ -366,16 +448,15 @@ export class ArtifactsService {
     }
 
     /**
-     * Make a copy (game #1422): the person's own artifact from the version named, the latest when none is. Orbit decides
-     * whether they may open the original; the copy is in no chat.
+     * The window and Discover copy the exact version shown. Only the new private card comes back.
      */
-    copy(id: string, version: number | undefined, viewer: ArtifactViewer, measure = false): Promise<SharedArtifact> {
-        return this.call(
+    copy(id: string, version: number, viewer: ArtifactViewer, measure = false, privacy = { dnt: false, gpc: false }) {
+        return this.discoverRequest(
             `/api/artifacts/${encodeURIComponent(id)}/copy`,
-            { viewer, version },
-            Shared,
-            "post",
-            measuredHeaders(measure)
+            { version },
+            viewer,
+            copyRoute.answer,
+            { ...privacy, measure }
         );
     }
 
@@ -396,6 +477,12 @@ export class ArtifactsService {
             ...(buyer === "account" || buyer === "guest" ? { buyer } : {}),
             ...(via === "own" || via === "receipt" ? { via } : {}),
         };
+    }
+
+    /** The picture of one version for its chat card, which Orbit takes the first time, and when it was made. */
+    readPicture(id: string, number: number, viewer: ArtifactViewer): Promise<ArtifactVersionPicture> {
+        const path = `/api/artifacts/${encodeURIComponent(id)}/versions/${number}/picture`;
+        return this.call(path, { viewer }, VersionPicture);
     }
 
     /** The code of one version, for the Code view. */

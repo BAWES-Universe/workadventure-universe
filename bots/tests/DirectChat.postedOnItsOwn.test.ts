@@ -101,6 +101,14 @@ const reminder = {
 } as unknown as DueRun;
 
 describe('what a Brick posts on its own is part of the conversation', () => {
+    it('leaves another Brick’s outcome to the hand-over, which writes it once and never after a Forget', async () => {
+        const { dm } = service();
+        const { bridge, deps } = chat(dm);
+        await expect(bridge.speakInDirectChat(BRICK, SARA, 'Build Brick: the page is fine.', 'brick-work:job-1', { room: ROOM, work: 'job-1' })).resolves.toMatchObject({ ok: true });
+        expect(deps.keepPosted).not.toHaveBeenCalled();
+    });
+
+
     it('reads the answer to a reminder against the reminder, not against what was talked about before', async () => {
         const { dm, asked, say, lines } = service();
         await say('Here is issue 1821 of the newsletter');
@@ -199,6 +207,8 @@ describe('what a Brick posts on its own is part of the conversation', () => {
             expect.objectContaining({ userUuid: sara.uuid, conversationHistory: [expect.objectContaining({ message: REMINDER, sender: 'bot' })] }),
             'periodic',
             // Whether no Forget of the person came while it was on its way
+            expect.any(Function),
+            // And what to do if Orbit refuses it
             expect.any(Function)
         );
         vi.useRealTimers();
@@ -231,3 +241,104 @@ describe('what a Brick posts on its own is part of the conversation', () => {
         vi.useRealTimers();
     });
 });
+
+describe('keeping what a Brick posted', () => {
+    it('does not put back what was forgotten while the post waited behind a reply', async () => {
+        vi.useFakeTimers();
+        const persistent = new PersistentMemory({ debounceInterval: 10 });
+        Object.assign(persistent.getMemoryStorage(), { saveMemory: async () => true, loadMemories: async () => [] });
+        const { dm, say, lines, stopAnswering, carryOn } = service(persistent);
+        await say('hello');
+        stopAnswering();
+        const reply = say('and another thing');
+        const kept = dm.keepPosted(BRICK, sara, REMINDER, Date.now(), '$reminder');
+        persistent.forget(BRICK, { everyone: false, userUuids: [sara.uuid] });
+        carryOn();
+        await reply;
+        expect(await kept).toBe(true);
+        expect(lines()).not.toContain(`bot: ${REMINDER}`);
+        vi.useRealTimers();
+    });
+
+    it('does not put back what was forgotten while the post was being sent', async () => {
+        const persistent = new PersistentMemory({ debounceInterval: 10 });
+        Object.assign(persistent.getMemoryStorage(), { saveMemory: async () => true, loadMemories: async () => [] });
+        const { dm, lines } = service(persistent);
+        const posted = await dm.forgetMark(BRICK);
+        persistent.forget(BRICK, { everyone: false, userUuids: [sara.uuid] });
+        await dm.keepPosted(BRICK, sara, REMINDER, Date.now(), '$reminder', posted);
+        expect(lines()).toEqual([]);
+    });
+
+    /** A Brick whose memories were not read yet, posting; `read` is what the first read of them does. */
+    function unread(read: (persistent: PersistentMemory) => Promise<unknown[]>) {
+        const persistent = new PersistentMemory({ debounceInterval: 10 });
+        const loadMemories = vi.fn(() => read(persistent));
+        Object.assign(persistent.getMemoryStorage(), { saveMemory: async () => true, loadMemories });
+        const running = service(persistent);
+        Object.assign(running.dm, { loadedBots: new Set() });
+        const talk = chat(running.dm);
+        talk.deps.forgetMark = (botId: string) => running.dm.forgetMark(botId);
+        return { ...running, ...talk, persistent, loadMemories };
+    }
+    const forgetSara = (memory: PersistentMemory) => memory.forget(BRICK, { everyone: false, userUuids: [sara.uuid] });
+
+    it('keeps a post of a Brick whose first read takes in a Forget from before it', async () => {
+        const { bridge, client, deps, lines } = unread(async (memory) => {
+            forgetSara(memory);
+            return [];
+        });
+        await bridge.speakInDirectChat(BRICK, SARA, REMINDER, 'brick-run:run-1');
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        await deps.keepPosted.mock.results[0].value;
+        expect(lines()).toEqual([`bot: ${REMINDER}`]);
+    });
+
+    it('does not put back what was forgotten while a post was sent by a Brick whose memories were not read yet', async () => {
+        const { bridge, client, deps, lines, persistent } = unread(async () => []);
+        client.sendMessage.mockImplementationOnce(async () => {
+            forgetSara(persistent);
+            return '$posted';
+        });
+        await bridge.speakInDirectChat(BRICK, SARA, REMINDER, 'brick-run:run-1');
+        await deps.keepPosted.mock.results[0].value;
+        expect(lines()).toEqual([]);
+    });
+
+    it('sends a post without waiting long for that first read, and does not keep it when the read then names the person', async () => {
+        vi.useFakeTimers();
+        const { bridge, client, deps, lines } = unread(async (memory) => {
+            await new Promise((resolve) => setTimeout(resolve, 20_000));
+            forgetSara(memory);
+            return [];
+        });
+        const spoke = bridge.speakInDirectChat(BRICK, SARA, REMINDER, 'brick-run:run-1');
+        await vi.advanceTimersByTimeAsync(6_000);
+        expect(client.sendMessage).toHaveBeenCalledTimes(1);
+        expect(await spoke).toMatchObject({ ok: true });
+        await vi.advanceTimersByTimeAsync(60_000);
+        await deps.keepPosted.mock.results[0].value;
+        expect(lines()).toEqual([]);
+        vi.useRealTimers();
+    });
+
+    it('offers a post again when it could not be kept the first time', async () => {
+        const { dm } = service();
+        const { bridge, deps } = chat(dm);
+        deps.keepPosted.mockImplementationOnce(async () => false);
+        await bridge.speakInDirectChat(BRICK, SARA, REMINDER, 'computer-report:7');
+        await new Promise((resolve) => setImmediate(resolve));
+        deps.keepPosted.mockImplementationOnce(async () => false);
+        await (bridge as any).keepPost(BRICK, SARA, { uuid: sara.uuid, isGuest: false }, '$posted-1', REMINDER, Date.now());
+        expect(deps.keepPosted).toHaveBeenCalledTimes(2);
+    });
+
+    it('does not keep the words of a second try whose message cannot be read', async () => {
+        const { dm } = service();
+        const { bridge, client, deps } = chat(dm);
+        client.getEvent.mockResolvedValue(null as never);
+        await bridge.speakInDirectChat(BRICK, SARA, REMINDER, 'computer-report:7', { again: true });
+        expect(deps.keepPosted).not.toHaveBeenCalled();
+    });
+});
+

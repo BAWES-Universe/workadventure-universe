@@ -3,7 +3,8 @@
     export let name: unknown = undefined;
     export let line: unknown = undefined;
     export let badge: unknown = undefined;
-    $: void [name, line, badge];
+    export let wrapLine = false;
+    $: void [name, line, badge, wrapLine];
 </script>
 
 <div data-stub="true">

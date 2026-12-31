@@ -7,6 +7,8 @@ vi.hoisted(() => {
 import { tick } from "svelte";
 import { get, writable } from "svelte/store";
 
+// The window tests do not connect to a WebRTC peer. The Node transport requires a native binary.
+vi.mock("@workadventure/simple-peer", () => ({ default: class {} }));
 vi.mock("../../Administration/AnalyticsClient", () => ({ analyticsClient: new Proxy({}, { get: () => () => {} }) }));
 vi.mock("../../Stores/CardOverWindowStore", () => ({ cardOverWindowStore: writable(false) }));
 // The window's close is the "Close all" of the open items, and Esc closes the item in front: neither has anything to close here.
