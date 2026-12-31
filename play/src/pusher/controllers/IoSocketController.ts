@@ -932,14 +932,6 @@ export class IoSocketController {
                                             this.sendAnswerMessage(socket, answerMessage);
                                             break;
                                         }
-                                        case "doorBackQuery": {
-                                            answerMessage.answer = await socketManager.handleDoorBackQuery(
-                                                socket,
-                                                message.message.queryMessage.query.doorBackQuery
-                                            );
-                                            this.sendAnswerMessage(socket, answerMessage);
-                                            break;
-                                        }
                                         case "friendSettingsQuery": {
                                             answerMessage.answer = await socketManager.handleFriendSettingsQuery(
                                                 socket,

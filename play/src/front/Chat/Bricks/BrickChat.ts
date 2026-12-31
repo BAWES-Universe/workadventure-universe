@@ -12,10 +12,11 @@ import { selectedRoomStore } from "../Stores/SelectRoomStore";
 import { openDirectChatRoom, showRoom } from "../Utils";
 import { withoutBlankEdges } from "../Components/Room/BlankEdges";
 import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
-import { openBrickChatWith, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
+import { openBrickChatWith, parseDirectChatAnswer, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
 import { GUEST_BRICK_ID } from "./GuestBrick";
 import { openGuestBrickChat } from "./GuestBrickStore";
-import { myBricksByChatId, myBricksStore } from "./MyBricksStore";
+import { myBricksByChatId, myBricksStore, myTeamBricksStore, sharedAsCard } from "./MyBricksStore";
+import type { SharedBrickCard } from "./Team/Team";
 import { PendingBrickChatRoom, type PendingSend } from "./PendingBrickChat";
 
 /** The Bricks whose chat is being opened right now, so their row can say so and a second tap does nothing more. */
@@ -69,11 +70,14 @@ const pendings = new Map<string, PendingBrickChatRoom>();
 const strays = new Map<string, string>();
 
 function makePending(brickId: string): PendingBrickChatRoom | undefined {
-    const first = (get(myBricksStore) ?? []).find((brick) => brick.id === brickId);
+    const listed = (bricks: BrickCard[] | undefined, teamBricks: { shared: SharedBrickCard[] }) =>
+        (bricks ?? []).find((brick) => brick.id === brickId) ??
+        teamBricks.shared.filter((brick) => brick.id === brickId).map(sharedAsCard)[0];
+    const first = listed(get(myBricksStore), get(myTeamBricksStore));
     if (!first) return undefined;
     const card: Readable<BrickCard> = derived(
-        myBricksStore,
-        ($bricks) => $bricks?.find((brick) => brick.id === brickId) ?? first
+        [myBricksStore, myTeamBricksStore],
+        ([$bricks, $team]) => listed($bricks, $team) ?? first
     );
     const holder: { room?: PendingBrickChatRoom } = {};
     const room = new PendingBrickChatRoom(card, {
@@ -359,4 +363,21 @@ export function bricksWithoutChat(
         },
         [] as BrickCard[]
     );
+}
+
+/**
+ * The owner of an App shared on a map Brick is asked in their own chat with it, and only their device can make that chat: it is
+ * made quietly when they share. Nothing opens, and a failure changes nothing (the Brick then says it could not ask them).
+ */
+export async function makeSureOfBrickChat(brickId: string): Promise<void> {
+    try {
+        const myChatId = localUserStore.getChatId();
+        if (!myChatId) return;
+        const connection = await gameManager.getChatConnection();
+        const answer = parseDirectChatAnswer(await botApiService.askDirectChat(brickId, myChatId));
+        if (!answer || !("create" in answer) || connection.getDirectRoomFor(answer.botChatId)) return;
+        await connection.createDirectRoom(answer.botChatId);
+    } catch (error) {
+        console.warn("Could not make the chat where this Brick asks its App's owner", error);
+    }
 }

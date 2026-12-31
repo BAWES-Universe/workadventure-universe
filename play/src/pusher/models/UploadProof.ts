@@ -49,7 +49,7 @@ function fileOf(receipt: string, sender: string, secret: string, now: number): {
  * server knows whose a file is. Whatever the client put there itself is replaced.
  *
  * A receipt is for the file where the uploader put it: an id that a link of this message ends in somewhere else is not
- * proven, or a sender's own receipt would mark another file as theirs. Nor is an id that no link of this message ends in.
+ * proven, or a sender's own receipt would mark another file as theirs.
  *
  * `sender` is the identifier in the sender's game token, the one the uploader wrote on the receipt.
  */
@@ -67,8 +67,7 @@ export function withProvenUploads<E extends SpaceEventOneof>(
     const proven = files.flatMap((file) => {
         if (!file) return [];
         const where = typeof file.loc === "string" ? placeOf(file.loc)?.place : undefined;
-        const naming = links.filter((link) => link?.file === file.fid);
-        return naming.length > 0 && naming.every((link) => link?.place === where) ? [file.fid] : [];
+        return links.every((link) => link?.file !== file.fid || link.place === where) ? [file.fid] : [];
     });
     return {
         ...event,

@@ -160,7 +160,6 @@ export { default as IconSPlayertop } from "~icons/tabler/player-stop";
 export { default as IconRoute } from "~icons/tabler/route";
 export { default as IconScript } from "~icons/tabler/script";
 export { default as IconDoor } from "~icons/tabler/door";
-export { default as IconHome } from "~icons/tabler/home";
 export { default as IconPlanet } from "~icons/tabler/planet";
 export { default as IconUserCog } from "~icons/tabler/user-cog";
 export { default as IconRocket } from "~icons/tabler/rocket";

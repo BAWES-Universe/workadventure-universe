@@ -2,7 +2,7 @@
  * MovementInterpolator - Provides smooth interpolation with easing functions
  */
 
-import type { PositionInterface } from '../types/Position';
+import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 
 export type EasingFunction = (t: number) => number;
 

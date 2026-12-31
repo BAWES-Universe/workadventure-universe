@@ -69,7 +69,7 @@ export function startRequestBlockSync(
     let stopped = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
-    /** Refused for asking too often, or by a server too old to know it: only the timer tries again. */
+    /** Refused for asking too often: only the timer tries again. */
     let limited = false;
     /** Counts the choices made per person, so an answer is only taken for the choice it was sent for. */
     const choices = new Map<string, number>();
@@ -183,8 +183,7 @@ export function startRequestBlockSync(
                     madeAt.get(who),
                     from && { device: from.device, seq: from.seq, seen: from.seen }
                 );
-                // An older server does not know the choice yet: it is kept, as one refused for asking too often is
-                if (answer.error === "rate_limited" || answer.error === "unknown_action") throw new Error(answer.error);
+                if (answer.error === "rate_limited") throw new Error(answer.error);
                 failures = 0;
                 // Unless it was chosen again while this one was on its way
                 if (choices.get(who) !== sent) continue;
@@ -197,7 +196,7 @@ export function startRequestBlockSync(
                 if (overtaken) leaveToList(who);
             } catch (e) {
                 failed.add(who);
-                limited = e instanceof Error && (e.message === "rate_limited" || e.message === "unknown_action");
+                limited = e instanceof Error && e.message === "rate_limited";
                 if (limited) break;
             }
         }

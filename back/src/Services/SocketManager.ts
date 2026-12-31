@@ -787,8 +787,7 @@ export class SocketManager {
                 case "joinSpaceQuery":
                 case "leaveSpaceQuery":
                 case "mapStorageJwtQuery":
-                case "enterChatRoomAreaQuery":
-                case "doorBackQuery": {
+                case "enterChatRoomAreaQuery": {
                     break;
                 }
                 default: {

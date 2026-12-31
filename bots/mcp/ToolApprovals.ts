@@ -17,7 +17,7 @@
  * is shown again as a new notice instead of being edited.
  */
 import { isMailTool } from '../server/BrickAppAnswer';
-import { askEdit, askNotice, buildAsk, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
+import { askEdit, askNotice, buildAsk, LABEL_MAX, cardTitle, cardWords, outcomeOf, rememberOffer, resultLine, resultText, type AskAnswer, type AskDecision, type AskField, type CardFacts, type ParsedTap } from './ApprovalCard';
 import { acceptLine, fallbackLine, nameForLine, WORDS_SYSTEM, wordsPrompt, type Moment } from './NearbyWords';
 import type { GateCall, GateDecision, ToolGate } from './ToolGate';
 import { WORKFLOW_CARD_LINE, WORKFLOW_NOT_ASKED_LINE, WORKFLOW_UNCHECKED_LINE } from './GitHubWorkflowCheck';
@@ -25,9 +25,10 @@ import { pluckGitHubAccess, type GitHubAccessCard } from './GitHubAccessCard';
 import type { AskLine } from './ApprovalCard';
 import { isBatchTool, toolErrorMayHaveRun } from './AppActions';
 import { COMPUTER_FILE_JOB_FINGERPRINT, COMPUTER_FILE_OFF_FINGERPRINT } from './ComputerFileCard';
-import { isOrbitStop, type ToolServerEntry } from './MCPConnector';
-import { stableJson, type ToolHeading } from './ToolCatalog';
+import type { ToolServerEntry } from './MCPConnector';
+import type { Reopen, ReopenAction, ToolHeading } from './ToolCatalog';
 import { DEFAULT_CARD_SETTINGS, OrbitActionsUnavailable, type CardSettings, type OrbitActions, type SavedAction } from './OrbitActions';
+import { appNotUsedLine, type AppUseCheck, type AskOwner } from './AppUse';
 import type { QuestionField } from './QuestionCard';
 import { QuestionCards, type Asked, type AskInput } from './QuestionCards';
 import { batchWords, MakeCounts, quantityOf, type BatchKind } from './ToolQuantity';
@@ -92,6 +93,8 @@ export interface Outcome {
     result?: string;
     /** The title names the person's file (a file card): the reply written about it goes only while the chat is still only theirs, checked right before it is sent. */
     namesFile?: boolean;
+    /** The App's owner approved it on their card, and `person` is who had asked. */
+    byOwner?: boolean;
 }
 
 export interface ApprovalDeps {
@@ -120,12 +123,21 @@ export interface ApprovalDeps {
     unshownCards?: { mark(actionId: string): Promise<void>; marked(actionId: string): Promise<boolean>; clear(actionId: string): Promise<void> };
     /** The bot tells the person how an approved action ended. Never throws. */
     followUp?: (outcome: Outcome) => Promise<void>;
+    /** Says how it ended in the asker's own chat with the Brick, for someone who asked in a bubble. False when they have no such chat. */
+    followUpPrivately?: (outcome: Outcome) => Promise<boolean>;
     /**
      * GitHub said no to an approved call (permission card, 7 Dec 2026): the owner's card, where the card that asked was: to them alone in
      * the bubble, or a notice in their direct chat while it is still only theirs. Never throws.
      */
     gitHubCard?: (place: { botId: string; roomId: string; person: Asker; nearby: boolean }, card: GitHubAccessCard) => Promise<void>;
     now?: () => number;
+    /**
+     * Orbit's use check, asked before a card for an App shared on a map Brick: whether this person may use it at all, and whether
+     * its owner is the one to ask. Without it such a card is not shown and nothing runs.
+     */
+    appUse?: AppUseCheck;
+    /** The owner's direct chat with the Brick, found or made, for the card that asks them. */
+    ownerRoom?: (botId: string, matrixUserId: string) => Promise<{ ok: true; roomId: string } | { ok: false }>;
 }
 
 export interface ProposeInput {
@@ -194,6 +206,11 @@ interface Card {
     batch?: BatchKind;
     /** What a bubble's lines call this card when its title holds an amount: the tool's own title. */
     lineTitle?: string;
+    /**
+     * The card asks the owner of a shared App, in the owner's own chat: who asked and where, so they are told how it ended. Then
+     * `person` and `roomId` are the owner's. No `tell` when they asked in a bubble that a restart has since forgotten.
+     */
+    asker?: { person: Asker; roomId: string; tell: boolean };
 }
 
 /** A card of the built-in file actions (a job that uses the person's file, the computer being off for it): its words name the file, the job and the brief. */
@@ -222,6 +239,31 @@ const ALREADY_ASKED_TASK_RESULT = {
         'Do not call this tool again. End this check now with finish_check, and say in waiting_for what you wait for.',
 };
 
+/** What the model is told when the card went to the App's owner and not to the person talking. */
+const WAITING_OWNER_RESULT = {
+    status: 'waiting_for_ok',
+    message:
+        "The owner of this App was asked for their OK. Nothing was done yet. Tell the person in one short line that you asked the owner and nothing is done until they say yes. " +
+        'Do not show what you would send, and do not call the tool again.',
+};
+
+const OWNER_NOT_ASKED_RESULT = { error: 'The owner of this App could not be asked, so nothing was done. Tell the person in one plain line.' };
+const OWNER_BUSY_RESULT = { error: 'Requests are already waiting for the owner of this App, so nothing new was asked. Tell the person in one plain line to wait for an answer.' };
+const NOT_THEIR_TAP_LINE = 'Only the person whose App this is can do that, so nothing was done.';
+const NOT_THEIR_TAP_RESULT = { error: `${NOT_THEIR_TAP_LINE} Tell the person in one plain line.` };
+const OWNER_ONLY_ACCOUNTS_RESULT = { error: 'Only people with an account can do this, so nothing was done. Tell the person in one plain line.' };
+
+/** What the person who asked reads when the owner's card ends without the call running. */
+const OWNER_SAID_NO = 'The owner said no, so nothing was done.';
+const OWNER_NO_ANSWER = 'The owner did not answer in time, so nothing was done. You can ask me again.';
+const ASK_ENDED_LINE = 'You can’t use that App here any more, so I can’t pass anything on about that request.';
+// The check could not be made (Orbit not reached, or Apps paused): nothing is passed on, and nobody is told they lost the App
+const ASK_UNCHECKED_LINE = 'I can’t check that App right now, so I can’t pass anything on about that request.';
+
+/** How an approved request ended, said to the person who asked: no more than that. */
+const ownerSaidYesLine = (state: Outcome['state']): string =>
+    state === 'done' ? 'The owner said yes, and it is done.' : state === 'failed' ? 'The owner said yes, but it did not work.' : 'The owner said yes, but I cannot tell whether it worked.';
+
 /** The same, in a bubble: the line everyone reads is the bot's whole reply, and nothing from the card goes in it. */
 const WAITING_NEARBY_RESULT = {
     status: 'waiting_for_ok',
@@ -243,12 +285,20 @@ const CARD_LINES_MAX = 20;
  * A card that also asks about changing a GitHub Actions workflow ends with that line, always shown: when the call's own lines fill the card,
  * the last of them makes room for it.
  */
-export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean, unchecked = false): AskLine[] {
+export function withWorkflowLine(lines: AskLine[], coversWorkflows: boolean, unchecked = false, max = CARD_LINES_MAX): AskLine[] {
     // A card that asks about the workflow already says what Orbit found; the other line is for one that could not be checked
     const line = coversWorkflows ? WORKFLOW_CARD_LINE : unchecked ? WORKFLOW_UNCHECKED_LINE : null;
-    if (!line) return lines;
-    const kept = lines.length < CARD_LINES_MAX ? lines : [...lines.slice(0, CARD_LINES_MAX - 2), { text: `…and ${lines.length - (CARD_LINES_MAX - 2)} more details` }];
-    return [...kept, { text: line }];
+    if (!line) return shortened(lines, max);
+    return [...shortened(lines, max - 1), { text: line }];
+}
+
+/** At most `max` lines, the last then saying how many details are not shown, counting what an earlier cut already left out. */
+function shortened(lines: AskLine[], max: number): AskLine[] {
+    if (lines.length <= max) return lines;
+    const last = lines[lines.length - 1];
+    const earlier = last.label === undefined ? /^…and (\d+) more details$/.exec(last.text) : null;
+    const shown = lines.slice(0, max - 1);
+    return [...shown, { text: `…and ${lines.length - shown.length + (earlier ? Number(earlier[1]) - 1 : 0)} more details` }];
 }
 
 export class ToolApprovals {
@@ -284,7 +334,7 @@ export class ToolApprovals {
     async propose(input: ProposeInput): Promise<Proposed> {
         // The same call asked for twice at the same moment (a model repeating itself in one round) is one question
         // The App's grant is part of it: two Apps (or two grants) with the same action and inputs are two questions
-        const key = JSON.stringify([input.botId, input.roomId, input.person.uuid, input.entry.serverId, input.toolName, argumentsKey(input.decision.heading, input.args), input.decision.fingerprint, input.decision.heading, input.decision.notReviewed, !!input.cardOnly, input.batch ?? null, input.task?.itemId ?? null]);
+        const key = JSON.stringify([input.botId, input.roomId, input.person.uuid, input.entry.serverId, input.toolName, input.args, input.decision.fingerprint, input.decision.heading, input.decision.notReviewed, !!input.cardOnly, input.batch ?? null, input.task?.itemId ?? null]);
         const running = this.proposing.get(key);
         if (running) return running;
         const run = this.proposeNow(input).finally(() => {
@@ -326,6 +376,19 @@ export class ToolApprovals {
         // A goal's card goes to the person's own direct message, never to a bubble
         const nearby = task ? false : person.playerId !== undefined;
         if (nearby && !this.deps.nearby) return { kind: 'failed', result: NO_CARD_RESULT };
+        // An App shared on a map Brick: whether this person may use it, and whether its owner is the one to ask
+        if (entry.sharedByOwner && !task) {
+            const owners = await this.askOwnerFirst(input);
+            if (owners) return owners;
+            // A guest is never the App's owner, so they never get a card of their own on it
+            if (person.isGuest) return { kind: 'failed', result: OWNER_ONLY_ACCOUNTS_RESULT };
+        }
+        // Paying or deleting for good: a card only for the person whose App it is, since only their tap counts
+        if (decision.tap && !(await this.tapIsTheirs(botId, entry, person.uuid))) {
+            // A lent App: the person who lent it gets the card. A goal's step asks nobody else
+            const lender = task ? null : await this.askLenderFirst(input);
+            return lender ?? { kind: 'failed', result: NOT_THEIR_TAP_RESULT };
+        }
         const base = {
             requesterKey: person.uuid,
             conversationKey: task ? taskKeyOf(task.itemId) : conversationKeyOf(roomId, nearby),
@@ -445,6 +508,192 @@ export class ToolApprovals {
     }
 
     /**
+     * Whether this person's tap may run something that pays or deletes for good on this App. A Brick's own server has no person's
+     * account behind it: whoever may say OK there still may. Fails closed when Orbit can't be asked.
+     */
+    private async tapIsTheirs(botId: string, entry: ToolServerEntry, requesterKey: string): Promise<boolean> {
+        if (!entry.connectionId) return true;
+        if (!this.deps.appUse) return false;
+        try {
+            return (await this.deps.appUse(botId, entry.serverId, { requesterKey, callId: randomKey(), tapCheck: true })).allowed;
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not check whose tap ${entry.serverId} takes:`, errorText(error));
+            return false;
+        }
+    }
+
+    /** The card for a lent App's lender, or null when there is no lender to ask. Fails closed: anything unsure shows no card. */
+    private async askLenderFirst(input: ProposeInput): Promise<Proposed | null> {
+        const { botId, entry, person, decision } = input;
+        try {
+            const use = await this.deps.appUse?.(botId, entry.serverId, { requesterKey: person.uuid, callId: randomKey(), heading: decision.heading, askLender: true });
+            return use?.allowed && use.askOwner ? await this.proposeToOwner(input, use.askOwner) : null;
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not ask an App's lender about ${input.toolName}:`, errorText(error));
+            return { kind: 'failed', result: error instanceof OrbitActionsUnavailable && error.status === 429 ? OWNER_BUSY_RESULT : OWNER_NOT_ASKED_RESULT };
+        }
+    }
+
+    /** Null when the person talking is the App's owner, who is asked as usual. Fails closed: anything unsure shows no card. */
+    private async askOwnerFirst(input: ProposeInput): Promise<Proposed | null> {
+        const { botId, entry, person, decision } = input;
+        try {
+            if (!this.deps.appUse) return { kind: 'failed', result: OWNER_NOT_ASKED_RESULT };
+            const use = await this.deps.appUse(botId, entry.serverId, { requesterKey: person.uuid, callId: randomKey(), heading: decision.heading });
+            if (!use.allowed) return { kind: 'failed', result: { error: appNotUsedLine(use.reason ?? 'gone') } };
+            return use.askOwner ? await this.proposeToOwner(input, use.askOwner) : null;
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not ask an App's owner about ${input.toolName}:`, errorText(error));
+            return { kind: 'failed', result: error instanceof OrbitActionsUnavailable && error.status === 429 ? OWNER_BUSY_RESULT : OWNER_NOT_ASKED_RESULT };
+        }
+    }
+
+    /** The card goes into the owner's own chat with the Brick, where only their tap counts, and waits as a goal's card does. */
+    private async proposeToOwner(input: ProposeInput, ask: AskOwner): Promise<Proposed> {
+        const { botId, roomId, person, entry, toolName, args, decision } = input;
+        const failed: Proposed = { kind: 'failed', result: OWNER_NOT_ASKED_RESULT };
+        if (!ask.ownerMatrixUserId || !this.deps.ownerRoom) return failed;
+        const room = await this.deps.ownerRoom(botId, ask.ownerMatrixUserId);
+        if (!room.ok) return failed;
+        const saved = await this.deps.orbit.createOrJoin(botId, {
+            proposalKey: randomKey(),
+            requesterKey: ask.ownerUuid,
+            conversationKey: `owner:${person.uuid}`,
+            connectionRef: entry.serverId,
+            toolName,
+            heading: decision.heading,
+            toolFingerprint: decision.fingerprint,
+            policyRevision: decision.policyRevision,
+            arguments: args,
+            rememberScope: null,
+            askedByKey: person.uuid,
+            askedIn: conversationKeyOf(roomId, person.playerId !== undefined),
+            ...(decision.coversWorkflows ? { coversWorkflows: true as const } : {}),
+        });
+        // The same thing asked again while the card waits: it is that card, and the owner is not told twice. One that was never shown is shown now
+        if (!saved.created && !(await this.noCardShown(saved.action.id))) return { kind: 'waiting', result: WAITING_OWNER_RESULT };
+        const { action } = saved;
+        const said = cardWords(toolName, input.toolTitle, args, entry.inputSchema, entry.serverName, entry.serverId);
+        const facts: CardFacts = {
+            action,
+            title: said.title,
+            ...(entry.serverName ? { actsAs: entry.serverName } : {}),
+            lines: ownerLines(ask.askerLabel, ask.place, said.lines, decision.coversWorkflows === true, decision.workflowUnchecked === true),
+            offer: null,
+            notReviewed: decision.notReviewed,
+            waitMinutes: Math.max(1, Math.round((Date.parse(action.reviewExpiresAt) - this.now()) / 60_000)),
+            buttons: OWNER_BUTTONS,
+            ...(said.unfolded ? { unfolded: true } : {}),
+            ...appOf(entry, botId),
+        };
+        const card: Card = {
+            botId,
+            roomId: room.roomId,
+            person: { uuid: ask.ownerUuid, matrixUserId: ask.ownerMatrixUserId, isGuest: false },
+            facts,
+            waiting: true,
+            nearby: false,
+            ownersCard: true,
+            asker: { person, roomId, tell: true },
+        };
+        try {
+            card.eventId = await this.sendCard(card, buildAsk(facts, this.now()), false);
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not show the owner's card for ${toolName}:`, errorText(error));
+            const closed = await this.deps.orbit.cancel(botId, action.id, { actorKey: ask.ownerUuid, revision: action.revision }).then(
+                () => true,
+                () => false
+            );
+            // Still waiting at Orbit with no card: the same thing asked again must show it, not join it
+            if (!closed) await this.cardNotShown(action.id);
+            else if (!saved.created) await this.cardShown(action.id);
+            return failed;
+        }
+        card.shownAt = this.now();
+        this.keep(action.id, card);
+        this.scheduleExpiry(action.id, card);
+        if (!saved.created) await this.cardShown(action.id);
+        return { kind: 'waiting', result: WAITING_OWNER_RESULT };
+    }
+
+    /**
+     * An App's actions that visitors used closed because the App changed them: one card in the direct chat of whoever opened them,
+     * several actions on the one card. "Open it again" opens exactly what it shows. Never throws.
+     */
+    async askToReopen(botId: string, serverId: string, reopen: Reopen): Promise<void> {
+        try {
+            const room = await this.deps.ownerRoom?.(botId, reopen.matrixUserId);
+            if (!room?.ok) return;
+            const { action, created } = await this.deps.orbit.createOrJoin(botId, {
+                proposalKey: randomKey(),
+                requesterKey: reopen.personKey,
+                conversationKey: `${REOPEN_KEY}${serverId}`,
+                connectionRef: serverId,
+                toolName: REOPEN_TOOL,
+                heading: 'changesThings',
+                toolFingerprint: 'reopen',
+                policyRevision: 1,
+                arguments: { appName: reopen.appName, place: reopen.place, actions: reopen.actions.slice(0, REOPEN_CARD_MAX) },
+                rememberScope: null,
+            });
+            if (!created) {
+                // The same card still waits. This server showed it and Orbit was not told: it is told now
+                if (this.cards.has(action.id)) await this.deps.orbit.reopenShown(botId, action.id);
+                return;
+            }
+            const facts = reopenFacts(action, this.now());
+            const card: Card = {
+                botId,
+                roomId: room.roomId,
+                person: { uuid: reopen.personKey, matrixUserId: reopen.matrixUserId, isGuest: false },
+                facts,
+                waiting: true,
+                nearby: false,
+            };
+            try {
+                card.eventId = await this.sendCard(card, buildAsk(facts, this.now()), false);
+            } catch (error) {
+                await this.deps.orbit.cancel(botId, action.id, { actorKey: reopen.personKey, revision: action.revision }).catch(() => undefined);
+                throw error;
+            }
+            card.shownAt = this.now();
+            this.keep(action.id, card);
+            // Not recorded: Orbit asks for the card again at a later read
+            await this.deps.orbit.reopenShown(botId, action.id);
+        } catch (error) {
+            // The actions stay closed and wait on the App's page
+            console.warn(`[ToolApprovals] Could not ask about an App's changed actions on ${serverId}:`, errorText(error));
+        }
+    }
+
+    /** One plain line to the person who asked for what the owner's card was about. Never throws. */
+    private async tellAsker(card: Card, line: string): Promise<void> {
+        const asker = card.asker;
+        if (!asker?.tell) return;
+        await this.tell(card.botId, asker.roomId, asker.person, line).catch((error) => console.warn(`[ToolApprovals] Could not tell who asked in ${asker.roomId}:`, errorText(error)));
+    }
+
+    /**
+     * Whether the person a card was asked for may still ask this owner for this App, read afresh: their role, or who the App is
+     * shared with, can change while the card waits or while it runs. Null when they may; else the line they are told, which only
+     * says they lost the App when Orbit said so. A check that cannot be made is not passed.
+     */
+    private async askerEndedLine(card: Card): Promise<string | null> {
+        if (!card.asker) return null;
+        const { connectionRef, heading } = card.facts.action;
+        if (!this.deps.appUse || !connectionRef) return ASK_ENDED_LINE;
+        try {
+            // askLender: on a lent App this answers who is asked without counting a use; on a shared one it changes nothing
+            const use = await this.deps.appUse(card.botId, connectionRef, { requesterKey: card.asker.person.uuid, callId: randomKey(), heading, askLender: true });
+            if (!use.allowed && (use.reason === 'unavailable' || use.reason === 'paused')) return ASK_UNCHECKED_LINE;
+            return use.allowed && use.askOwner?.ownerUuid === card.person.uuid ? null : ASK_ENDED_LINE;
+        } catch (error) {
+            console.warn(`[ToolApprovals] Could not check who asked for ${card.facts.action.id}:`, errorText(error));
+            return ASK_UNCHECKED_LINE;
+        }
+    }
+
+    /**
      * Whether this saved step of a goal is known to have no card. When the shared store can be read it is the answer: another bot server may
      * have shown the card since this one failed to, and this process's own note is then out of date. Only a note that never reached the store,
      * or a store that cannot be read, is believed here alone.
@@ -527,7 +776,7 @@ export class ToolApprovals {
         decision: Extract<GateDecision, { kind: 'ask' }>,
         conversationKey: string
     ): Card | undefined {
-        const wanted = argumentsKey(decision.heading, args);
+        const wanted = JSON.stringify(args);
         for (const card of this.cards.values()) {
             const action = card.facts.action;
             if (!card.waiting || card.closing || card.botId !== botId || card.roomId !== roomId || card.person.uuid !== requesterKey) continue;
@@ -539,7 +788,7 @@ export class ToolApprovals {
             // A card that did not ask about a workflow is not the card for a call that changes one (nor the other way round)
             if ((action.coversWorkflows === true) !== (decision.coversWorkflows === true)) continue;
             if (!(Date.parse(action.reviewExpiresAt) > this.now())) continue;
-            if (argumentsKey(decision.heading, action.arguments) === wanted) return card;
+            if (JSON.stringify(action.arguments) === wanted) return card;
         }
         return undefined;
     }
@@ -588,13 +837,20 @@ export class ToolApprovals {
     private async rebuild(botId: string, roomId: string, person: Asker, id: string): Promise<{ card: Card; action: SavedAction } | null> {
         const action = await this.deps.orbit.read(botId, id);
         const nearby = person.playerId !== undefined;
-        // A card of a goal or task is in that goal's own conversation, and is tapped in the person's direct message all the same
-        const own = action?.conversationKey === conversationKeyOf(roomId, nearby) || (!nearby && !!action && taskItemOf(action.conversationKey) !== null);
+        // A card of a goal or task is in that goal's own conversation, and is tapped in the person's direct message all the same. So is a
+        // card that asks the owner of a shared App about someone else's request
+        const elsewhere = !nearby && !!action && (taskItemOf(action.conversationKey) !== null || !!action.asked || isReopen(action));
+        const own = elsewhere || (!action?.asked && action?.conversationKey === conversationKeyOf(roomId, nearby));
         if (!action || action.requesterKey !== person.uuid || !own) return null;
         // A goal's card went to the person's own direct message only: a tap from any other room is not on this card
-        if (!nearby && taskItemOf(action.conversationKey) !== null && this.deps.directRoomIs) {
+        if (elsewhere && this.deps.directRoomIs) {
             const theirs = person.matrixUserId ? await this.deps.directRoomIs(botId, roomId, person.matrixUserId).catch(() => false) : false;
             if (!theirs) return null;
+        }
+        if (isReopen(action)) {
+            const reopened: Card = { botId, roomId, person, facts: reopenFacts(action, this.now()), waiting: action.status === 'waiting', nearby };
+            this.keep(id, reopened);
+            return { card: reopened, action };
         }
         const wait = (await this.deps.orbit.cardSettings(botId)).cardWaitMinutes;
         const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined).catch(() => null);
@@ -613,15 +869,15 @@ export class ToolApprovals {
             action,
             title: said.title,
             ...(entry?.serverName ? { actsAs: entry.serverName } : {}),
-            lines: withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
-            ...(said.buttons ? { buttons: said.buttons } : {}),
+            lines: action.asked ? ownerLines(action.asked.label, action.asked.place, said.lines, action.coversWorkflows === true, again.unchecked) : withWorkflowLine(said.lines, action.coversWorkflows === true, again.unchecked),
+            ...(action.asked ? { buttons: OWNER_BUTTONS } : said.buttons ? { buttons: said.buttons } : {}),
             ...(said.unfolded ? { unfolded: true } : {}),
             offer: action.rememberScope ? { scope: action.rememberScope, phrase: '' } : null,
             notReviewed,
             waitMinutes: wait,
             ...(entry ? appOf(entry, botId) : {}),
         };
-        const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby };
+        const card: Card = { botId, roomId, person, facts, waiting: action.status === 'waiting', nearby, ...(action.asked ? { asker: askerOf(action.asked), ownersCard: true } : {}) };
         this.keep(id, card);
         return { card, action };
     }
@@ -680,6 +936,7 @@ export class ToolApprovals {
                     card.waiting = false;
                     if (option === 'decline') {
                         await this.redraw(id, card, answer.action, { option: 'decline' });
+                        await this.tellAsker(card, OWNER_SAID_NO);
                         return void (await this.endLine(card, 'notDone'));
                     }
                     const allowedMore = option === 'approveAndRemember' && answer.grantId ? allowedMoreLine(times) : undefined;
@@ -693,6 +950,7 @@ export class ToolApprovals {
                     card.waiting = false;
                     if (answer.outcome === 'changed') {
                         await this.redraw(id, card, answer.action, { closed: true });
+                        await this.tellAsker(card, OWNER_SAID_NO);
                         await this.endLine(card, 'notDone');
                     } else if (answer.action) await this.redrawFor(id, card, answer.action);
                     return;
@@ -736,9 +994,18 @@ export class ToolApprovals {
         const { botId, roomId, person } = card;
         const action = await this.deps.orbit.read(botId, id);
         if (!action || action.requesterKey !== person.uuid || action.status !== 'closed' || action.closedReason === 'declined') return;
+        if (isReopen(action)) {
+            // The same actions again: what changed since is left out when it is opened
+            const shown = action.arguments as ReopenShown;
+            if (!person.matrixUserId || !action.connectionRef) return;
+            return void (await this.askToReopen(botId, action.connectionRef, { ...shown, personKey: person.uuid, matrixUserId: person.matrixUserId }));
+        }
         const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined);
         const stale = !entry || entry.fingerprint !== action.toolFingerprint;
-        const checked = stale ? null : await this.deps.gate.decide(gateCall(botId, action.toolName, entry, person, action.arguments));
+        // A card that asked the App's owner asks again for the person who wanted it, so they are still told how it ends
+        const forPerson = card.asker?.tell ? card.asker.person : person;
+        const forRoom = card.asker?.tell ? card.asker.roomId : roomId;
+        const checked = stale ? null : await this.deps.gate.decide(gateCall(botId, action.toolName, entry, forPerson, action.arguments));
         // A card before making more than the limit comes from a tool that runs right away: it asks again as it did
         // A goal's card for a step that makes, sends or deletes asks again too: its run never does those by itself
         const taskCard = !!taskItemOf(action.conversationKey);
@@ -753,8 +1020,8 @@ export class ToolApprovals {
         }
         const proposed = await this.propose({
             botId,
-            roomId,
-            person,
+            roomId: forRoom,
+            person: forPerson,
             toolName: action.toolName,
             toolTitle: entry.title,
             entry,
@@ -798,6 +1065,9 @@ export class ToolApprovals {
             if (!claim.claimed) {
                 // Nobody started it in time (or another dispatcher did): the card shows what it is now
                 if (claim.action) await this.redrawFor(id, card, claim.action);
+                // Orbit closed it because the person it was for may no longer ask: they are told, not left waiting
+                const ended = claim.action?.status === 'closed' ? await this.askerEndedLine(card) : null;
+                if (ended) await this.tellAsker(card, ended);
                 return;
             }
             const action = claim.action;
@@ -817,6 +1087,17 @@ export class ToolApprovals {
                 if (followUp) await this.afterRun(card, { botId, roomId, person, title, state: followUp, ...(result ? { result } : {}) });
             };
 
+            if (isReopen(action)) {
+                const done = await this.deps.orbit.reopen(botId, id).catch((error) => {
+                    console.warn(`[ToolApprovals] Could not open an App's actions again for ${id}:`, errorText(error));
+                    return null;
+                });
+                if (!done) return void (await finish('notSent', { result: 'That didn’t work. You can open it on the App’s page.' }));
+                if (done.stayed === 0) return void (await finish('succeeded', { result: 'Open again.' }));
+                if (done.opened > 0) return void (await finish('succeeded', { result: 'Open again, apart from what changed once more since. That is on the App’s page.' }));
+                return void (await finish('notSent', { result: 'It changed again since, so nothing was opened. See the App’s page.' }));
+            }
+
             // The checks that count are the ones right before the call: the tool, the person and the settings as they are now
             const entry = await this.deps.tools.find(botId, action.toolName, action.connectionRef ?? undefined).catch(() => null);
             const verdict = entry && entry.fingerprint === action.toolFingerprint ? await this.deps.gate.decide(gateCall(botId, action.toolName, entry, person, action.arguments)) : null;
@@ -834,6 +1115,19 @@ export class ToolApprovals {
             // unfinished when it was shown, or the call changed): nothing runs, and asking again shows the whole question
             if (verdict.kind === 'ask' && verdict.coversWorkflows === true && action.coversWorkflows !== true) {
                 return void (await finish('notSent', { result: WORKFLOW_NOT_ASKED_LINE }, 'failed'));
+            }
+
+            // Paying or deleting for good runs only on the tap of the person whose App it is, read again now (a lend may have ended)
+            if (verdict.kind === 'ask' && verdict.tap && !(await this.tapIsTheirs(botId, entry, person.uuid))) {
+                return void (await finish('notSent', { result: NOT_THEIR_TAP_LINE }, 'failed'));
+            }
+
+            // The tool runs as the owner, so whoever they said yes to is checked here too, as the very last thing before it
+            const ended = await this.askerEndedLine(card);
+            if (ended) {
+                // The line about why is for the person who asked; the owner's card says only that nothing was done
+                await finish('notSent', { result: 'Nothing was done.' });
+                return void (await this.tellAsker(card, ended));
             }
 
             started = true;
@@ -862,8 +1156,7 @@ export class ToolApprovals {
             }
             if (outcome === 'uncertain') return void (await finish('uncertain', { unknown: true }, 'unknown'));
             const why = errorLine(result);
-            // Orbit's reason for stopping a call is for the Brick, which is told it: the card only says nothing was done (#2250)
-            return void (await finish(outcome, { result: isOrbitStop(result) ? NOTHING_DONE_LINE : why }, 'failed', why));
+            return void (await finish(outcome, { result: why }, 'failed', why));
         } catch (error) {
             console.warn(`[ToolApprovals] Running ${id} stopped:`, errorText(error));
             if (!started) {
@@ -968,6 +1261,22 @@ export class ToolApprovals {
     }
 
     private async afterRun(card: Card, outcome: Outcome): Promise<void> {
+        // The owner's card shows the owner how it went; the person who asked hears it in their own chat
+        if (card.asker) {
+            const { person, roomId, tell } = card.asker;
+            if (!tell) return;
+            // Checked once more before anything of the run goes back: someone who may no longer ask hears only that
+            const ended = await this.askerEndedLine(card);
+            // When the check cannot be made they still hear how it ended, and nothing of what came back: otherwise they may ask again and have it done twice
+            if (ended === ASK_UNCHECKED_LINE) return void (await this.tellAsker(card, ownerSaidYesLine(outcome.state)));
+            if (ended) return void (await this.tellAsker(card, ended));
+            const theirs: Outcome = { ...outcome, roomId, person, byOwner: true };
+            if (person.playerId === undefined) return void (await this.deps.followUp?.(theirs).catch(() => undefined));
+            // In a bubble the line is private but says no more than how it ended: what came back goes to their own chat, when they have one
+            const inChat = (await this.deps.followUpPrivately?.(theirs).catch(() => false)) === true;
+            const line = ownerSaidYesLine(outcome.state);
+            return void (await this.tellAsker(card, inChat ? `${line} The details are in our chat.` : line));
+        }
         // The follow-up reply is told the card's title, which names the file: for a file card it goes only while the chat is still only theirs
         if (!card.nearby && isFileCard(card) && !this.fileRoomIsTheirs(card)) return;
         if (!card.nearby) return void (await this.deps.followUp?.(isFileCard(card) ? { ...outcome, namesFile: true } : outcome).catch(() => undefined));
@@ -990,7 +1299,7 @@ export class ToolApprovals {
 
     /** A card nobody answers in a bubble ends on its own: the card says so, and everyone reads one line. */
     private scheduleExpiry(id: string, card: Card): void {
-        if (!card.nearby) return;
+        if (!card.nearby && !card.asker) return;
         clearTimeout(card.timer);
         const wait = Date.parse(card.facts.action.reviewExpiresAt) - this.now() + 1500;
         const timer = setTimeout(() => void this.expire(id, card), Math.min(Math.max(wait, 1000), 2 ** 31 - 1));
@@ -1016,6 +1325,7 @@ export class ToolApprovals {
             }
             card.waiting = false;
             await this.redraw(id, card, { ...action, revision: action.revision + 1 }, { expired: true });
+            await this.tellAsker(card, OWNER_NO_ANSWER);
             await this.endLine(card, 'notDone');
         } catch (error) {
             console.warn(`[ToolApprovals] Could not end the card ${id} that nobody answered:`, errorText(error));
@@ -1153,7 +1463,7 @@ export class ToolApprovals {
         const nearby = person.playerId !== undefined;
         const conversationKey = conversationKeyOf(roomId, nearby);
         void this.deps.orbit.touchGrants(botId, { requesterKey: person.uuid, conversationKey }).catch(() => undefined);
-        const waiting = [...this.cards.entries()].filter(([, card]) => card.waiting && card.botId === botId && card.roomId === roomId && card.person.uuid === person.uuid);
+        const waiting = [...this.cards.entries()].filter(([, card]) => card.waiting && !card.asker && card.botId === botId && card.roomId === roomId && card.person.uuid === person.uuid);
         for (const [, card] of waiting) card.closing = true;
         try {
             // Orbit closes every card of theirs still waiting here, also ones this server no longer holds (after a restart)
@@ -1177,6 +1487,53 @@ export class ToolApprovals {
 }
 
 /* -------------------------------------- helpers -------------------------------------- */
+
+const OWNER_BUTTONS = { approve: 'Allow once', decline: 'No' };
+
+/** The card about an App's changed actions (Orbit lib/tool-reopen.ts): never a tool of a server, only an action in a `reopen:` conversation. */
+const REOPEN_TOOL = 'universe.reopen';
+const REOPEN_KEY = 'reopen:';
+const isReopen = (action: SavedAction) => action.toolName === REOPEN_TOOL && action.conversationKey.startsWith(REOPEN_KEY);
+type ReopenShown = { appName: string; place: string; actions: ReopenAction[] };
+
+/**
+ * The most actions one card can name, after its first line (Orbit hands out no more, and refuses more). One tap opens only
+ * what its card names, so what is saved with a card is what its lines are made from.
+ */
+const REOPEN_CARD_MAX = CARD_LINES_MAX - 1;
+
+/** The card as it is made from what was saved, so it reads the same after a restart. */
+function reopenFacts(action: SavedAction, now: number): CardFacts {
+    const { appName, place, actions } = action.arguments as ReopenShown;
+    const one = actions.length === 1;
+    return {
+        action,
+        title: `${appName} changed ${one ? 'an action' : `${actions.length} actions`}`,
+        lines: [
+            { text: `People in ${place} can't use ${one ? 'it' : 'them'} until you open ${one ? 'it' : 'them'} again` },
+            // A name too long for a line's label goes into its text, so the game never cuts it short
+            ...actions.map((changed) => (changed.title.length > LABEL_MAX ? { text: `${changed.title}: ${changed.line}` } : { label: changed.title, text: changed.line })),
+        ],
+        buttons: { approve: one ? 'Open it again' : 'Open them again', decline: 'Not now' },
+        offer: null,
+        notReviewed: false,
+        waitMinutes: Math.max(1, Math.round((Date.parse(action.reviewExpiresAt) - now) / 60_000)),
+        // Every name is in view before the button: folded, the game shows three lines
+        unfolded: true,
+    };
+}
+
+/** The owner's card says first who asked and where, then what would be done. */
+function ownerLines(label: string, place: string, lines: AskLine[], coversWorkflows: boolean, unchecked: boolean): AskLine[] {
+    // The line about who asked takes its place first, so what is cut is details, never the workflow line
+    return [{ text: `${label} asked in ${place}` }, ...withWorkflowLine(lines, coversWorkflows, unchecked, CARD_LINES_MAX - 1)];
+}
+
+/** Who asked, read back from the saved card. A bubble is gone after a restart, so nobody there is told. */
+function askerOf(asked: { key: string; in: string }): { person: Asker; roomId: string; tell: boolean } {
+    const split = asked.in.indexOf(':');
+    return { person: { uuid: asked.key }, roomId: asked.in.slice(split + 1), tell: asked.in.startsWith('dm:') };
+}
 
 /** A direct message's room, or a bubble's space: a card belongs to one or the other, never both. */
 const conversationKeyOf = (roomId: string, nearby = false) => `${nearby ? 'near' : 'dm'}:${roomId}`;
@@ -1205,17 +1562,9 @@ function randomKey(): string {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/**
- * The inputs of a call as one text, to tell whether two asks are the same. A look-up is the same with its fields in any order
- * (#2250; Orbit hands them back in its own order). Anything that makes, changes, sends or deletes is compared exactly as written.
- */
-const argumentsKey = (heading: string, args: unknown): string => (heading === 'looksUp' ? stableJson(args) : JSON.stringify(args));
-
-const NOTHING_DONE_LINE = 'It did not work, so nothing was done.';
-
 function errorLine(result: unknown): string {
     const text = result && typeof result === 'object' ? (result as { error?: unknown }).error : undefined;
-    return typeof text === 'string' && text ? text.slice(0, 300) : NOTHING_DONE_LINE;
+    return typeof text === 'string' && text ? text.slice(0, 300) : 'It did not work, so nothing was done.';
 }
 
 /** A ready-made App's card links to what the Brick may do with that App (game "Ask, Do, Ignore" for Bricks). */
@@ -1274,7 +1623,7 @@ export function answerFor(action: SavedAction): AskAnswer {
         case 'couldntConfirm':
             return { option: 'approve', unknown: true };
         case 'failed':
-            return { option: 'approve', result: NOTHING_DONE_LINE };
+            return { option: 'approve', result: 'It did not work, so nothing was done.' };
         default:
             // approved, running or done: someone's tap got there first
             return { option: 'approve' };

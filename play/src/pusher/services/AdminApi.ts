@@ -413,8 +413,7 @@ class AdminApi implements AdminInterface {
         tags?: string[],
         chatID?: string,
         guestName?: string,
-        previousGuestUuid?: string,
-        recordVisit?: boolean
+        previousGuestUuid?: string
     ): Promise<FetchMemberDataByUuidResponse> {
         try {
             /**
@@ -474,10 +473,6 @@ class AdminApi implements AdminInterface {
              *        in: "query"
              *        description: "Right after sign-in: the guest id this device used before (checked by the pusher), so the guest's visits can join the account."
              *        type: "string"
-             *      - name: "recordVisit"
-             *        in: "query"
-             *        description: "0 when the pusher only asks what the person may do in this room: no visit is recorded."
-             *        type: "string"
              *     responses:
              *       200:
              *         description: The details of the member
@@ -496,8 +491,6 @@ class AdminApi implements AdminInterface {
                     chatID,
                     name: guestName,
                     previousGuestUuid,
-                    // "0" when only asking what someone may do there: it is not a visit.
-                    recordVisit: recordVisit === false ? "0" : undefined,
                 },
                 headers: { Authorization: `${ADMIN_API_TOKEN}`, "Accept-Language": locale ?? "en" },
             });

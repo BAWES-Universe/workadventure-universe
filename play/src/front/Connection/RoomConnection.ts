@@ -50,8 +50,6 @@ import type {
     RemoveSpaceFilterMessage,
     RoomShortDescription,
     RoomsFromSameUniverseAnswer,
-    DoorBackQuery,
-    DoorBackAnswer,
     TokenExpiredMessage,
     UpdateWAMSettingsMessage,
     UploadEntityMessage,
@@ -1703,18 +1701,6 @@ export class RoomConnection implements RoomConnection {
             throw new Error("Unexpected answer");
         }
         return answer.roomsFromSameWorldAnswer.roomDescriptions;
-    }
-
-    /** Looks for, adds or removes the door in another room that leads back here. */
-    public async queryDoorBack(query: DoorBackQuery): Promise<DoorBackAnswer> {
-        const answer = await this.query({
-            $case: "doorBackQuery",
-            doorBackQuery: query,
-        });
-        if (answer.$case !== "doorBackAnswer") {
-            throw new Error("Unexpected answer");
-        }
-        return answer.doorBackAnswer;
     }
 
     public async queryRoomsFromSameUniverse(): Promise<RoomsFromSameUniverseAnswer> {

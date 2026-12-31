@@ -71,8 +71,7 @@ class LocalAdmin implements AdminInterface {
         tags?: string[],
         chatID?: string,
         guestName?: string,
-        previousGuestUuid?: string,
-        recordVisit?: boolean
+        previousGuestUuid?: string
     ): Promise<FetchMemberDataByUuidResponse> {
         let canEdit = false;
         const roomUrl = new URL(playUri);

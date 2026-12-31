@@ -2,7 +2,7 @@
  * VelocityController - Handles smooth acceleration and deceleration for natural movement
  */
 
-import type { PositionInterface } from '../types/Position';
+import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 
 export enum MovementState {
     Idle = 'idle',

@@ -4,7 +4,7 @@
 
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
-import type { PositionInterface } from '../types/Position';
+import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
 import type { SpaceUser } from '@workadventure/messages';
 import { PositionMessage_Direction } from '@workadventure/messages';
 import { facingOf, resolveBehaviorModel, type BotFacing } from './behaviorModel';

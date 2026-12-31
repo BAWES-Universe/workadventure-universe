@@ -26,6 +26,5 @@ export * from "./Permissions/EntityPermissions";
 export * from "./Permissions/AreaPermissions";
 export * from "./Utils";
 export * from "./AreaCapacity";
-export * from "./Doors";
 export * from "./CustomEntityOwnership";
 export * from "./ObjectSound";

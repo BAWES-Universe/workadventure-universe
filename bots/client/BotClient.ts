@@ -27,7 +27,7 @@ import {
     AvailabilityStatus,
     SetPlayerDetailsMessage,
 } from '@workadventure/messages';
-import type { PositionInterface, ViewportInterface } from '../types/Position';
+import type { PositionInterface, ViewportInterface } from '../../play/src/front/Connection/ConnexionModels';
 import { BotState } from './BotState';
 import type { BaseBehavior } from '../behaviors/BaseBehavior';
 import { BotPathfindingManager } from '../utils/BotPathfindingManager';
@@ -2628,7 +2628,7 @@ export class BotClient {
      * Show one person, and only them, the fixed card for a reply limit they reached (#1159). Sent as a private event
      * to that person in the bot's nearby chat; the pusher passes it on only when a bot sends it.
      */
-    sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string; noTime?: boolean }): void {
+    sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string }): void {
         // The person's own id in this space (in a call, the caller's, not the bot's call-only one)
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
         if (!receiverUserId) return;

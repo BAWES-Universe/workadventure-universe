@@ -71,13 +71,9 @@ export const localeDetector = async () => {
     return initPromise;
 };
 
-let localeChoice = 0;
 export const setCurrentLocale = async (locale: Locales) => {
-    const choice = ++localeChoice;
     localStorage.setItem(localStorageProperty, locale);
     await loadLocaleAsync(locale);
-    // A slower download must not announce an earlier choice to the game or to Orbit.
-    if (choice !== localeChoice) return;
     setLocale(locale);
     // Let's update the locale in the HTML lang tag
     document.documentElement.lang = locale;

@@ -30,7 +30,6 @@
     import { gameManager } from "../../../Phaser/Game/GameManager";
     import type { Entity } from "../../../Phaser/ECS/Entity";
     import { cameraTilesClearStore } from "../../../Stores/CameraTilesClearStore";
-    import { doorInHandStore, doorScreenBoxStore } from "../../../Stores/DoorStore";
     import EditPill from "./EditPill.svelte";
     import EditRail from "./EditRail.svelte";
     import EditPanel from "./EditPanel.svelte";
@@ -40,7 +39,6 @@
     import AreaDraft from "./AreaDraft.svelte";
     import AreaFrames from "./AreaFrames.svelte";
     import AreaSheet from "./AreaSheet.svelte";
-    import DoorActions from "./DoorActions.svelte";
     import { IconArrowBackUp, IconArrowsMove, IconHandMove, IconTrash } from "@wa-icons";
 
     let rootWidth = 0;
@@ -49,7 +47,6 @@
     $: placingObject = tool === EditorToolName.EntityEditor && $mapEditorSelectedEntityPrefabStore !== undefined;
     $: drawingArea =
         tool === EditorToolName.AreaEditor && ($editAreaDraftStore !== undefined || $editAreaDrawArmedStore);
-    $: placingDoor = tool === EditorToolName.DoorEditor && $doorInHandStore !== undefined;
     $: barShown = placingObject || drawingArea || $editPlacingBarStore !== undefined;
     $: areaSelected = tool === EditorToolName.AreaEditor && $mapEditorSelectedAreaPreviewStore !== undefined;
     // On a phone the Areas tool keeps the map in view: a small sheet at the bottom instead of the panel, which only
@@ -71,7 +68,7 @@
         tool === EditorToolName.EntityEditor &&
         $mapEditorEntityModeStore === "EDIT" &&
         $mapEditorSelectedEntityStore !== undefined;
-    $: phoneHint = $mobileLayoutStore && !$editHintSeenStore && !panelShown && !barShown && !areaSheet && !placingDoor;
+    $: phoneHint = $mobileLayoutStore && !$editHintSeenStore && !panelShown && !barShown && !areaSheet;
     $: areaPickHint = $mobileLayoutStore && areaSelected && !drawingArea && !panelShown;
     $: desktopHint = !$mobileLayoutStore && placingObject;
     $: deleteHint = tool === EditorToolName.TrashEditor;
@@ -134,22 +131,6 @@
     {/if}
     {#if areaSelected && !drawingArea && !($mobileLayoutStore && panelShown)}
         <AreaActions />
-    {/if}
-    {#if tool === EditorToolName.DoorEditor && $doorScreenBoxStore && !($mobileLayoutStore && panelShown)}
-        <DoorActions />
-    {/if}
-    {#if placingDoor && !panelShown}
-        <!-- "Tap the map to place it", with a way out. -->
-        <div class="em-hint em-hint-floor u-surface pointer-events-auto" data-testid="door-placing-hint">
-            <span
-                >{$mobileLayoutStore
-                    ? $LL.mapEditor.edit.doors.placingPhone()
-                    : $LL.mapEditor.edit.doors.placingDesktop()}</span
-            >
-            <button type="button" class="em-hint-cancel" on:click={() => doorInHandStore.set(undefined)}>
-                {$LL.mapEditor.edit.doors.cancel()}
-            </button>
-        </div>
     {/if}
     {#if drawingArea}
         <AreaDraft />
@@ -383,18 +364,6 @@
     }
     .em-chip-left {
         transform: translateX(-100%);
-    }
-    .em-hint-cancel {
-        margin: 0;
-        padding: 4px 12px;
-        border: 0;
-        border-radius: 999px;
-        background: rgba(255, 255, 255, 0.14);
-        font: inherit;
-        font-size: 13px;
-        font-weight: 700;
-        color: #fff;
-        cursor: pointer;
     }
     .em-hint-keys {
         left: 50%;

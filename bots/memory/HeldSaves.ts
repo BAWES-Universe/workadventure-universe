@@ -109,7 +109,7 @@ export class HeldSaves {
         const now = new Set<string>();
         const rows = new Map<string, string>();
         for (const save of saves) {
-            const field = `${this.placeName(save.botId, playerIdOf(save.userUuid))}:${this.server}`;
+            const field = `${save.botId}:${playerIdOf(save.userUuid)}:${this.server}`;
             now.add(field);
             const kept = lasting(save.memory);
             const memory = { ...kept, personalInfo: { ...kept.personalInfo, facts: [...kept.personalInfo.facts] } };
@@ -169,16 +169,6 @@ export class HeldSaves {
     async drop(claims: HeldClaim[]): Promise<void> {
         if (claims.length === 0) return;
         await this.within(this.client().eval(DELETE_IF_UNCHANGED, { keys: [KEY], arguments: claims.flatMap((claim) => [claim.field, claim.raw ?? '']) }));
-    }
-
-    /**
-     * Which Brick and which person an entry is about, for its field's name: the names of fields lie in the open. The same two
-     * give the same name under one token. An entry left under an older name opens as before: its own name is sealed with it.
-     */
-    private placeName(botId: string, playerId: string): string {
-        if (!this.secret) return `${botId}:${playerId}`;
-        const key = Buffer.from(hkdfSync('sha256', this.secret, 'held-saves', 'name:v1', 32));
-        return createHmac('sha256', key).update(JSON.stringify([botId, playerId])).digest('hex').slice(0, 32);
     }
 
     /**

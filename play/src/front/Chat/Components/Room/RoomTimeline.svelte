@@ -133,8 +133,6 @@
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
-    import { liveLabels, observeLiveWords, type LiveState } from "../../LiveWords/liveWords";
-    import LiveBubble from "../../LiveWords/LiveBubble.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import { brickHelloMessage } from "../../Bricks/BrickHelloMessage";
     import {
@@ -151,10 +149,19 @@
         loadMyBricksAfterPending,
         myBricksByChatId,
         myBricksStore,
+        myTeamBricksStore,
+        sharedBricksByChatId,
+        formerBricksByChatId,
         withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
+    import { someoneElseIn } from "../../Bricks/Team/Team";
     import { openDirectChatRoom } from "../../Utils";
+    import BrickChatTabs from "../../Bricks/Team/BrickChatTabs.svelte";
+    import TeamChatTitle from "../../Bricks/Team/TeamChatTitle.svelte";
+    import { openingTeamChat, openTeamChat, teamChatBricks } from "../../Bricks/Team/TeamChatStore";
+    import { openBrickChat } from "../../Bricks/BrickChat";
+    import { openBrickPage } from "../../Bricks/Templates/OpenBrick";
     import BrickComputerBar from "../../Bricks/Computer/BrickComputerBar.svelte";
     import Message from "./Message.svelte";
     import { sentAt, withNotSent } from "./withNotSent";
@@ -557,13 +564,6 @@
     $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
     $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
-    function observeReply(here: ChatRoom, brick: string): Readable<LiveState> {
-        return observeLiveWords(here.messages, (signal, stop) => botApiService.liveWords(brick, here.id, signal, stop));
-    }
-    $: live =
-        matrixRoom && partnerBotId && $members.length === 2
-            ? observeReply(matrixRoom, partnerBotId)
-            : readable<LiveState>({});
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -694,6 +694,30 @@
     // ways to start on the question card above the message box. Its fixed "what I can do" answer has its ideas there
     // while it is the newest message. All of it is the game's own words: nothing is sent until the person taps or writes.
     $: ownBrick = partner ? $myBricksByChatId.get(partner.id) : pendingRoom ? $pendingBrick : guestBrick;
+    // A shared Brick's own chat says that only the person can see it, unless somebody else was brought into it; one they
+    // are no longer in says that it is over
+    $: someoneElse = someoneElseIn($members, [myChatID, partner?.id]);
+    $: teamNote =
+        partner &&
+        !$someoneElse &&
+        ($sharedBricksByChatId.has(partner.id) || (ownBrick && $myTeamBricksStore.ownShared.has(ownBrick.id)))
+            ? $LL.chat.brick.team.onlyYouSee()
+            : undefined;
+    // A shared Brick's two chats (step 2): the person's own with it, and the team chat everyone in it reads
+    $: teamBrick = matrixRoom ? $teamChatBricks.get(matrixRoom.id) : undefined;
+    $: sharedChatBrickId =
+        partner &&
+        partnerBotId &&
+        ($sharedBricksByChatId.has(partner.id) || $myTeamBricksStore.ownShared.has(partnerBotId))
+            ? partnerBotId
+            : undefined;
+    function showOwnChat() {
+        if (teamBrick) openBrickChat(teamBrick.id).catch((error) => console.error(error));
+    }
+    function showTeamChat() {
+        if (sharedChatBrickId) openTeamChat(sharedChatBrickId).catch((error) => console.error(error));
+    }
+    $: formerBrick = partner ? $formerBricksByChatId.get(partner.id) : undefined;
     $: brickAnswers = botState !== "resting" && botState !== "unready" && !botClosed;
     // A chat that is being brought along from the guest's time says its own words: the hello waits for them
     $: brickChatEmpty =
@@ -1103,8 +1127,7 @@
         if (autoScroll || isNewNotSent || (isNewMessage && newest?.isMyMessage === true)) {
             // Only a new message slides in. Anything else (older messages coming in above, the list drawn again)
             // keeps the newest message in place before the screen is drawn, so nothing is seen moving.
-            const replacesPreview = newest && "liveReplyId" in newest && typeof newest.liveReplyId === "string";
-            scrollToMessageListBottom((isNewMessage && !replacesPreview) || isNewNotSent);
+            scrollToMessageListBottom(isNewMessage || isNewNotSent);
         } else {
             holdPlaceAfterUpdate();
         }
@@ -1610,6 +1633,12 @@
                         <GuestBrickTitle brick={guestBrick} />
                     {:else if pendingRoom && $pendingBrick}
                         <PendingBrickTitle brick={$pendingBrick} />
+                    {:else if matrixRoom && teamBrick}
+                        <TeamChatTitle
+                            brick={teamBrick}
+                            members={$roomMembers}
+                            onOpen={() => teamBrick && openBrickPage(teamBrick.id)}
+                        />
                     {:else if matrixRoom && $directPartner}
                         <DirectChatTitle
                             room={matrixRoom}
@@ -1617,6 +1646,7 @@
                             bot={partnerBotId !== undefined}
                             botState={shownBotState}
                             botDotState={botState}
+                            note={teamNote}
                             on:openProfile={() => openProfileRoomIdStore.set(room.id)}
                         />
                     {:else}
@@ -1690,6 +1720,19 @@
                             directPartner ? openProfileRoomIdStore.set(room.id) : openRoomDetailsIdStore.set(room.id)}
                     />
                 {/key}
+            {/if}
+            {#if teamBrick || sharedChatBrickId}
+                <BrickChatTabs
+                    team={teamBrick !== undefined}
+                    busy={$openingTeamChat !== undefined}
+                    onOwn={showOwnChat}
+                    onTeam={showTeamChat}
+                />
+            {/if}
+            {#if teamBrick && !showLoading && $messages.length === 0}
+                <p class="m-0 px-4 text-center text-xs text-white/60" data-testid="teamChatHow">
+                    {$LL.chat.brick.team.howToAsk({ name: teamBrick.name })}
+                </p>
             {/if}
             {#if callHere}
                 <!-- The call bar, at the top of this bot's chat (#2004); with another chat open it floats on screen -->
@@ -1853,7 +1896,7 @@
                             <MessageSystem message={entry.message} />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
-                                <BotReplyLimitCard replyLimit={entry.message.replyLimit} />
+                                <BotReplyLimitCard replyLimit={entry.message.replyLimit} cardId={entry.message.id} />
                             {/if}
                         {:else if askById.has(entry.message.id)}
                             <!-- A waiting card is pinned above the message box, so the chat never repeats it. Once it
@@ -1932,18 +1975,6 @@
                         {/if}
                     </li>
                 {/each}
-                {#if $live.draft}
-                    {#key $live.draft.replyId}
-                        <li class="run-start last:pb-3">
-                            <LiveBubble draft={$live.draft} name={$roomName} picture={roomPicture} locale={$locale} />
-                        </li>
-                    {/key}
-                {/if}
-                {#if $live.interrupted || $live.stopFailed}
-                    <li role="status" class="px-4 pb-2 text-xs text-white/80">
-                        {$live.stopFailed ? liveLabels($locale).stopFailed : liveLabels($locale).interrupted}
-                    </li>
-                {/if}
                 {#if botLeftLine}
                     <li class="last:pb-3" data-testid="botLeftLine"><MessageSystem message={botLeftLine} /></li>
                 {/if}
@@ -2057,13 +2088,16 @@
                         onDiscard={(turnId) => proximityRoom?.discardVoiceDraft(turnId)}
                     />
                 {/if}
+                {#if formerBrick}
+                    <p class="m-0 px-4 py-2 text-center text-xs text-white/60" data-testid="brickNoLonger">
+                        {$LL.chat.brick.team.noLonger({ name: formerBrick.name })}
+                    </p>
+                {/if}
                 {#key room.id}
                     <MessageInputBar
                         {room}
                         partner={$directPartner}
                         inputHint={botPlaceholder}
-                        stopWriting={$live.stop}
-                        hasLiveWords={!!$live.draft && $live.draft.state !== "stopped"}
                         allowVoiceNotes={pendingRoom
                             ? false
                             : guestRoom

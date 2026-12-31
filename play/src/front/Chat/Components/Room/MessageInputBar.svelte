@@ -53,8 +53,7 @@
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
     import type { ChatMessage, ChatRoom } from "../../Connection/ChatConnection";
     import type { ProximitySession } from "../../Connection/Proximity/ProximitySessions";
-    import LL, { locale } from "../../../../i18n/i18n-svelte";
-    import StopWriting from "../../LiveWords/StopWriting.svelte";
+    import LL from "../../../../i18n/i18n-svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import KeyPasteStrip from "../../Bricks/Apps/KeyPasteStrip.svelte";
@@ -136,8 +135,6 @@
     export let inputHint: string | undefined = undefined;
     /** Whether the mic shows. A bot's direct messages hide it until bots can hear notes. */
     export let allowVoiceNotes = true;
-    export let stopWriting: (() => void) | undefined = undefined;
-    export let hasLiveWords = false;
     /** Words only: no files, GIFs or voice notes. The Brick for guests (#1997) can only read what is written. */
     export let textOnly = false;
 
@@ -1574,9 +1571,7 @@
 >
     <!-- Above the field: who is typing, what the message replies to, then the preview of the link being typed. -->
     <div class="above-field flex flex-col gap-2 p-2 absolute top-0 -translate-y-full w-full pointer-events-none">
-        {#if !hasLiveWords}
-            <TypingUsers typingMembers={$typingMembers} />
-        {/if}
+        <TypingUsers typingMembers={$typingMembers} />
         {#if $selectedChatMessageToReply !== null}
             <ReplyPreview message={$selectedChatMessageToReply} onClose={unselectChatMessageToReply} />
         {/if}
@@ -1647,9 +1642,6 @@
                 <IconPaperclip font-size={18} />
             </button>
         {/if}
-        {#if stopWriting && !voiceActive}
-            <StopWriting stop={stopWriting} locale={$locale} />
-        {/if}
         {#if gifPickerAvailable && !textOnly}
             <button
                 data-testid="gifPickerButton"
@@ -1683,7 +1675,7 @@
         bind:this={voiceComposer}
         bind:active={voiceActive}
         onStart={startVoiceNote}
-        canRecord={canRecordVoice && !stopWriting}
+        canRecord={canRecordVoice}
         onSend={sendVoiceNote}
         onError={(text) => showUploadError(text)}
     />

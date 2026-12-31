@@ -13,7 +13,6 @@
     import { mapEditorSideBarWidthStore } from "../MapEditorSideBarWidthStore";
     import ObjectsPanel from "./ObjectsPanel.svelte";
     import AreasPanel from "./AreasPanel.svelte";
-    import DoorsPanel from "./DoorsPanel.svelte";
     import PanelHeader from "./PanelHeader.svelte";
 
     $: tool = $mapEditorSelectedToolStore;
@@ -50,8 +49,6 @@
             <ObjectsPanel />
         {:else if tool === EditorToolName.AreaEditor}
             <AreasPanel />
-        {:else if tool === EditorToolName.DoorEditor}
-            <DoorsPanel />
         {:else if external}
             <PanelHeader
                 title={$editPanelBackStore?.title ?? external.label}

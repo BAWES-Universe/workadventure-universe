@@ -13,7 +13,6 @@ import type {
     ChatMembersQuery,
     ChatPersonAnswer,
     ChatPersonQuery,
-    DoorBackQuery,
     EmoteEventMessage,
     ErrorApiData,
     ErrorMessage,
@@ -90,7 +89,6 @@ import { gaugeManager } from "./GaugeManager";
 import { apiClientRepository } from "./ApiClientRepository";
 import { getPeopleInRooms } from "./PeopleInRooms";
 import { adminService } from "./AdminService";
-import { askDoorBack } from "./DoorBack";
 import { chatIdVerifier, verifyChatId, withoutChatIdUpdate, withoutUncheckedChatId } from "./ChatIdVerifier";
 import type { ShortMapDescription } from "./ShortMapDescription";
 import { matrixProvider } from "./MatrixProvider";
@@ -1474,17 +1472,6 @@ export class SocketManager implements ZoneEventListener {
         }
     }
 
-    async handleDoorBackQuery(client: Socket, query: DoorBackQuery): Promise<AnswerMessage["answer"]> {
-        const socketData = client.getUserData();
-        try {
-            return { $case: "doorBackAnswer", doorBackAnswer: await askDoorBack(socketData, query) };
-        } catch (e) {
-            console.warn("SocketManager => handleDoorBackQuery => could not reach the other room", e);
-            Sentry.captureException(e);
-            return { $case: "error", error: { message: "Could not reach the other room" } };
-        }
-    }
-
     async handleRoomsFromSameUniverseQuery(client: Socket, queryMessage: QueryMessage) {
         let answer: AnswerMessage["answer"];
         try {
@@ -1597,10 +1584,7 @@ export class SocketManager implements ZoneEventListener {
         }
         const { action, targetUuid, chosenAgo, device, seq, seen } = query;
         // Orbit orders the choices of one person's devices by this server's clock
-        const chosenAt =
-            chosenAgo === undefined || !Number.isFinite(chosenAgo)
-                ? undefined
-                : Math.max(0, Date.now() - Math.max(0, chosenAgo));
+        const chosenAt = chosenAgo === undefined ? undefined : Math.max(0, Date.now() - chosenAgo);
         const everydayBlock = action === "block_requests" || action === "unblock_requests";
         if (!(everydayBlock ? this.requestBlockLimiter : this.friendActionLimiter).take(client)) {
             return { $case: "error", error: { message: "rate_limited" } };
@@ -1610,13 +1594,10 @@ export class SocketManager implements ZoneEventListener {
         }
         const userUuid = client.getUserData().userUuid;
         try {
-            // What a page sends of its own choice goes on only as far as Orbit reads it
-            const counted = (value: number | undefined) =>
-                value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
             const relationship = await friendsService.act(userUuid, targetUuid, action, chosenAt, {
-                device: device !== undefined && device.length <= 100 ? device : undefined,
-                seq: counted(seq),
-                seen: counted(seen),
+                device,
+                seq,
+                seen,
             });
             if (action === "remove" || action === "block") {
                 this.friendsPresence.unlink(userUuid, targetUuid);
