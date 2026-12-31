@@ -1,5 +1,6 @@
 <script lang="ts">
     import { getContext, hasContext, onDestroy } from "svelte";
+    import { readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import { LL } from "../../../i18n/i18n-svelte";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
@@ -12,7 +13,6 @@
         type BotStep,
         type BotSteps,
     } from "./BotSteps";
-    import { readable } from "svelte/store";
     import { BOT_REPLY_CONTEXT, latestBuilds, noteBuild, type BotReplyActions } from "./botReply";
     import BotStepItem from "./BotStepItem.svelte";
     import { IconCheck, IconChevronDown, IconChevronUp, IconClock, IconHelpCircle, IconMinus, IconX } from "@wa-icons";

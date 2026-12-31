@@ -55,6 +55,8 @@ export async function readLive(response: Response, accept: (message: LiveWordsMe
     let tail = "";
     try {
         for (;;) {
+            // The stream is read one chunk after another
+            // eslint-disable-next-line no-await-in-loop
             const { done, value } = await reader.read();
             if (done) return;
             const lines = (tail + decoder.decode(value, { stream: true })).split("\n");

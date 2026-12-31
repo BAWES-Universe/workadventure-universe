@@ -18,7 +18,7 @@ function run() {
     const list = writable<{ isMyMessage: boolean; liveReplyId?: string }[]>([]);
     const notify = vi.fn();
     const detach = list.subscribe(notify);
-    const request = vi.fn(async (_signal: AbortSignal) => reply(stream));
+    const request = vi.fn((_signal: AbortSignal) => Promise.resolve(reply(stream)));
     const sendStop = vi.fn(async (_replyId: string) => {});
     let current: LiveState = {};
     const off = observeLiveWords(list, request, sendStop).subscribe((state) => {
@@ -74,7 +74,9 @@ describe("Transient words", () => {
         c.list.set([{ isMyMessage: false, liveReplyId: "r" }]);
         c.write("Late");
         c.close();
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+        });
         expect(c.current().draft).toBeUndefined();
         expect(c.current().interrupted).toBeFalsy();
         c.end();
@@ -109,7 +111,9 @@ describe("Transient words", () => {
         await vi.waitFor(() => expect(c.current().draft?.state).toBe("stopped"));
         expect(c.current().draft?.body).toBe("First part.");
         c.write("", "clear");
-        await new Promise((resolve) => setTimeout(resolve, 0));
+        await new Promise<void>((resolve) => {
+            setTimeout(resolve, 0);
+        });
         expect(c.current().draft?.body).toBe("First part.");
         c.list.set([{ isMyMessage: false, liveReplyId: "r" }]);
         expect(c.current().draft).toBeUndefined();
