@@ -5,7 +5,7 @@
     import { wordsFor } from "../../../i18n/dailyPublishing";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { yourArtifactsList } from "../chatArtifactsList";
-    import { loadPersonal, type Personal, type Pin } from "./api";
+    import { accountNow, loadPersonal, type Draft, type Personal, type Pin } from "./api";
     import { byDate, dayDone, label, monthGrid, moveMonth, openProject, receipt, type ShareResult } from "./calendar";
     import DayEditor from "./DayEditor.svelte";
     import TeamActivity from "./TeamActivity.svelte";
@@ -18,6 +18,13 @@
     export let tab: (typeof tabs)[number] = "yours";
     export let savedExpanded = false;
     let me: Personal | undefined;
+    let owner: string | undefined;
+    let teamId = "";
+    // Only saves acknowledged during the active read supersede fields in its answer.
+    let savedDuringRead: { notes: Map<string, string>; pins?: Pin[] } | undefined;
+    // Library is for a team's members only. Until the server has said so for this opening it is not offered at all (a visitor, a
+    // person with no team, an answer that failed or has not come yet), and it is gone once the server says they are in none.
+    let access: "unknown" | "member" | "none" = "unknown";
     let error = false;
     let starting = false;
     let chatError = false;
@@ -28,11 +35,13 @@
     let request = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let share: { result: ShareResult; earned: boolean } | undefined;
-    let signedIn = localUserStore.isLogged();
+    let signedIn = localUserStore.storedTokenIsAccounts();
+    // A note or a pin reason still being written. Only functions read it, so typing never reloads the view.
+    let draft = false;
+    // Writing left on a day when the person went to another screen.
+    const drafts = new Map<string, Draft>();
 
     $: words = wordsFor($locale);
-    $: hasTeam = signedIn && !!me?.teams.length;
-    $: if (visible && tab === "library" && (!signedIn || error || (me && !hasTeam))) tab = "yours";
     $: last = $list.artifacts[0];
     $: days = byDate(me?.days ?? []);
     $: selected = days.get(dayKey);
@@ -41,54 +50,123 @@
     $: dates = current ? monthGrid(current) : [];
     $: first = me?.days[0]?.date.slice(0, 7);
     $: weekly = me?.week.filter((key) => days.has(key)) ?? [];
+    // First: closing the window forgets who the person is for Library, and the two lines after it must see that in the same turn.
     $: if (visible) void refresh();
     else clear();
+    $: shown = tabs.filter(
+        (name) => (name !== "discover" || $$slots.discover) && (name !== "library" || access === "member")
+    );
+    $: if (access === "none" && tab === "library") leaveLibrary();
+
+    function leaveLibrary() {
+        tab = "yours";
+        dayKey = "";
+        profile = false;
+        share = undefined;
+    }
 
     function clear() {
         request++;
-        me = undefined;
+        savedDuringRead = undefined;
+        // Unsaved writing keeps the view it is written in, unless the person signed out. Library is asked about afresh.
+        if (!draft || !localUserStore.storedTokenIsAccounts()) me = undefined;
+        access = "unknown";
         share = undefined;
         clearTimeout(timer);
+        if (!localUserStore.storedTokenIsAccounts()) drafts.clear();
+    }
+    function draftKey(date: string, owner: string | undefined) {
+        return JSON.stringify([owner, date]);
+    }
+    function keepDraft(date: string, owner: string | undefined, value: Draft | undefined) {
+        if (value && localUserStore.storedTokenIsAccounts()) drafts.set(draftKey(date, owner), value);
+        else drafts.delete(draftKey(date, owner));
+    }
+    function setDraft(value: boolean) {
+        draft = value;
     }
 
+    // Another tab signed in as someone else: the view in hand is not theirs to read or to save.
+    function dropOtherAccount() {
+        if (!owner || owner === accountNow()) return;
+        owner = undefined;
+        me = undefined;
+        teamId = "";
+        dayKey = "";
+        month = "";
+        profile = false;
+        share = undefined;
+        draft = false;
+        // Nor is the Library: it comes down until the new account is answered for, then starts afresh
+        access = "unknown";
+    }
+
+    // A reload keeps the last view, Library included, while it runs and if it fails: nothing half done is lost. Closing the
+    // window forgets the answer, and an answer that says they are in no team takes Library away.
     async function refresh() {
         clearTimeout(timer);
         const turn = ++request;
-        signedIn = localUserStore.isLogged();
+        dropOtherAccount();
+        signedIn = localUserStore.storedTokenIsAccounts();
         error = false;
         if (!signedIn) {
             clear();
+            access = "none";
             return;
         }
         const now = new Date();
         const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
         timer = setTimeout(() => {
             clear();
-            month = "";
-            dayKey = "";
+            if (!draft) {
+                month = "";
+                dayKey = "";
+            }
             void refresh();
         }, midnight.getTime() - now.getTime());
+        savedDuringRead = { notes: new Map() };
         try {
             const result = await loadPersonal();
-            if (turn === request) me = result;
+            if (turn !== request || (result.account && result.account !== accountNow())) return;
+            const { notes, pins } = savedDuringRead;
+            me = {
+                ...result,
+                days: result.days.map((day) => (notes.has(day.date) ? { ...day, note: notes.get(day.date) } : day)),
+                pins: pins ?? result.pins,
+            };
+            owner = result.account;
+            if (!result.teams.some((team) => team.id === teamId)) teamId = result.teams[0]?.id ?? "";
+            access = result.teams.length ? "member" : "none";
         } catch {
+            // The last good view stays, with the error beside it. Library is not offered to someone never confirmed.
             if (turn === request) {
                 error = true;
-                me = undefined;
+                if (access !== "member") access = "none";
             }
+        } finally {
+            if (turn === request) savedDuringRead = undefined;
+        }
+    }
+    function storage(event: StorageEvent) {
+        if (event.key !== "authToken" && event.key !== null) return;
+        if (visible) void refresh();
+        else {
+            dropOtherAccount();
+            clear();
         }
     }
     function focus() {
-        if (!visible) return;
-        if (tab === "library") me = undefined;
-        if (!document.hidden) void refresh();
+        // The last answer stays while a newer one is read: the team's work is read again when it arrives.
+        if (visible && !document.hidden) void refresh();
     }
     onMount(() => {
         document.addEventListener("visibilitychange", focus);
         window.addEventListener("focus", focus);
+        window.addEventListener("storage", storage);
         return () => {
             document.removeEventListener("visibilitychange", focus);
             window.removeEventListener("focus", focus);
+            window.removeEventListener("storage", storage);
         };
     });
     onDestroy(clear);
@@ -134,10 +212,14 @@
         }
     }
     function updateNote(date: string, note: string) {
-        if (me) me.days = me.days.map((day) => (day.date === date ? { ...day, note } : day));
+        if (!me) return;
+        savedDuringRead?.notes.set(date, note);
+        me.days = me.days.map((day) => (day.date === date ? { ...day, note } : day));
     }
     function updatePins(pins: Pin[]) {
-        if (me) me.pins = pins;
+        if (!me) return;
+        if (savedDuringRead) savedDuringRead.pins = pins;
+        me.pins = pins;
     }
     function showDay(key: string) {
         if (!days.has(key)) return;
@@ -153,7 +235,7 @@
     dir={$locale.startsWith("ar") ? "rtl" : "ltr"}
 >
     <nav aria-label={words.activity}>
-        {#each tabs.filter((name) => name !== "library" || hasTeam) as name (name)}
+        {#each shown as name (name)}
             <button
                 type="button"
                 class:picked={tab === name}
@@ -180,9 +262,9 @@
     {#if tab === "discover"}
         <slot name="discover" />
     {:else if tab === "library"}
-        {#if me && hasTeam}
+        {#if access === "member"}
             <slot name="library" />
-            {#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}
+            {#if me}{#key me}<TeamActivity {me} bind:teamId {words} locale={$locale} {openTeamCopy} />{/key}{/if}
         {/if}
     {:else if selected && me}
         <button class="back" type="button" on:click={() => (dayKey = "")}>{words.close}</button>
@@ -191,10 +273,13 @@
             {words}
             day={selected}
             pins={me.pins}
-            userId={me.userId}
+            account={me.account}
             onNote={updateNote}
             onPins={updatePins}
             onOpen={openProject}
+            onDraft={setDraft}
+            kept={drafts.get(draftKey(selected.date, me.account))}
+            onKeep={keepDraft}
         />
     {:else if profile && me?.userId}
         <button class="back" type="button" on:click={() => (profile = false)}>{words.close}</button>
@@ -221,7 +306,12 @@
             {#if chatError}<p role="alert">{words.brickUnavailable}</p>{/if}
             {#if me}
                 <div class="recap">
-                    <span>{words.recap}<b>{weekly.length.toLocaleString($locale)} {words.days}</b></span>
+                    <span
+                        >{words.recap}<b
+                            >{weekly.length.toLocaleString($locale)}
+                            {new Intl.PluralRules($locale).select(weekly.length) === "one" ? words.day : words.days}</b
+                        ></span
+                    >
                     <span>{words.streak}<b>{me.streak.toLocaleString($locale)}</b></span>
                     {#if me.points !== null}<span>{words.points}<b>{me.points.toLocaleString($locale)}</b></span>{/if}
                 </div>

@@ -1,4 +1,5 @@
 import { tick } from "svelte";
+import { get } from "svelte/store";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const game = vi.hoisted(() => {
@@ -15,6 +16,7 @@ const game = vi.hoisted(() => {
             >(),
         openBrickChat: vi.fn<(brickId: string) => Promise<unknown>>(),
         closeModal: vi.fn<() => void>(),
+        showWindow: vi.fn(),
         warn: vi.fn<(message: string) => void>(),
         ensure: vi.fn<() => Promise<void>>(() => Promise.resolve()),
         bricks: [] as { characterTextureId: string | null }[],
@@ -50,8 +52,7 @@ vi.mock(
 );
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
 vi.mock("../BrickChat", () => ({ openBrickChat: game.openBrickChat }));
-// The template sheets are tested on their own (TemplateScreens.test.ts)
-vi.mock("../Templates/OpenTemplates", () => ({ openTemplateList: vi.fn() }));
+vi.mock("../../../Artifacts/openYourArtifacts", () => ({ openYourArtifacts: game.showWindow }));
 vi.mock("../MyBricksStore", async () => {
     const store = await import("svelte/store");
     return { makeMyBrick: game.makeMyBrick, myBricksStore: store.readable(game.bricks) };
@@ -59,6 +60,7 @@ vi.mock("../MyBricksStore", async () => {
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
+import { destination } from "../../../Artifacts/Discover/open";
 import NewBrickDialog from "../NewBrickDialog.svelte";
 
 const WOKAS = {
@@ -106,6 +108,7 @@ describe("New Brick, in the game's own dialog (#1996)", () => {
         document.body.appendChild(target);
     });
     afterEach(() => {
+        destination.set(undefined);
         dialog?.$destroy();
         dialog = undefined;
         target.remove();
@@ -149,6 +152,15 @@ describe("New Brick, in the game's own dialog (#1996)", () => {
         expect(byId("bot-telemetry-card")?.textContent).toContain("A Brick's chats are yours");
         expect(byId<HTMLButtonElement>("bot-telemetry-switch")?.disabled).toBe(true);
         expect(byId<HTMLButtonElement>("bot-telemetry-switch")?.getAttribute("aria-checked")).toBe("false");
+    });
+
+    it("dismisses New Brick and sends Start from a template to Discover with Brick templates chosen", async () => {
+        await open();
+        byId("newBrickFromTemplate")!.click();
+        await vi.waitFor(() => expect(game.showWindow).toHaveBeenCalledOnce());
+        expect(game.closeModal).toHaveBeenCalledOnce();
+        expect(get(destination)).toEqual({ format: "brick_template" });
+        expect(game.makeMyBrick).not.toHaveBeenCalled();
     });
 
     it("starts on the first colour the person's Bricks do not wear, named after it", async () => {

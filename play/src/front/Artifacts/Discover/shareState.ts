@@ -16,12 +16,12 @@ type Model = {
 };
 const empty = (): Model => ({ shelves: [] });
 
-async function notify(id: string, listed: boolean, date?: string) {
+async function notify(id: string, listed: boolean) {
     const [{ showSharingResult }, { openDiscover }] = await Promise.all([
         import("../DailyPublishing/window"),
         import("./open"),
     ]);
-    await showSharingResult({ destination: "discover", listed, open: () => openDiscover(id) }, date);
+    await showSharingResult({ destination: "discover", listed, open: () => openDiscover(id) });
 }
 
 export function discoverShare(id: string, api: () => Promise<Client> = () => import("./api"), success = notify) {
@@ -118,7 +118,7 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
                 throw new Error("Unconfirmed choice");
             patch({ status: result.discover, delayed: false });
             const receipt = acknowledged(result);
-            if (receipt && pending === "on") void success(id, receipt.listed, receipt.date).catch(() => undefined);
+            if (receipt && pending === "on") void success(id, receipt.listed).catch(() => undefined);
         } catch (error) {
             if (call === generation) patch({ problem: writeFailure(error, pending === "off", discoverWords(locale)) });
         } finally {

@@ -10,8 +10,11 @@ export function dailyPublishing(row: HTMLElement) {
     let stop: (() => void) | undefined;
     // All children are attached after this row mounts. Keep the game graph out
     // of the common file viewer path.
-    void import("./window")
-        .then(({ mount }) => {
+    const start = panel.classList.contains("your-artifacts")
+        ? import("./window").then(({ mount }) => mount)
+        : import("./doneToday").then(({ doneToday }) => doneToday);
+    void start
+        .then((mount) => {
             if (!disposed) stop = mount(panel);
         })
         .catch(() => {

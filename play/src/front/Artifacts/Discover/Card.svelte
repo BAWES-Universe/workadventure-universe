@@ -1,6 +1,8 @@
 <script lang="ts">
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
+    import { savedWords } from "../../../i18n/savedGallery";
+    import { creditLine } from "./credit";
     import { measureDiscovery, type DiscoverCard, type Format } from "./api";
     import Actions from "./Actions.svelte";
     import { requestedMaker } from "./Saved/navigation";
@@ -12,7 +14,9 @@
     $: words = discoverWords($locale);
     let format: Format;
     $: format = card.kind === "brick_template" ? "brick_template" : card.artifactKind ?? "page";
-    $: credit = card.kind === "brick_template" && card.brickName === card.title ? null : card.brickName;
+    $: line = creditLine(card, $locale);
+    $: credit = line && savedWords($locale).byName.replace("{name}", () => line ?? "");
+
     function seen(node: HTMLElement) {
         if (typeof IntersectionObserver === "undefined") return;
         const observer = new IntersectionObserver((entries) => {
@@ -33,7 +37,7 @@
         <span class="sr">{words[format]}{card.firstThing ? ". " + card.firstThing : ""}</span>
         {#if card.kind === "brick_template"}<small>{words.make}</small>{/if}
     </button>
-    {#if card.makerName || credit}
+    {#if credit}
         <div class="credit">
             {#if card.makerHandle}
                 <button
@@ -41,11 +45,9 @@
                     class="maker"
                     data-testid="discoverMakerName"
                     on:click={() => card.makerHandle && requestedMaker.set(card.makerHandle)}
-                    ><bdi>{card.makerName || card.makerHandle}</bdi></button
+                    ><bdi>{credit}</bdi></button
                 >
-            {:else if card.makerName}<bdi>{card.makerName}</bdi>{/if}
-            {#if card.makerName && credit}<span> · </span>{/if}
-            {#if credit}<bdi>{credit}</bdi>{/if}
+            {:else}<bdi>{credit}</bdi>{/if}
         </div>
     {/if}
     <Actions {card} compact><AddButton slot="extra" item={card} /></Actions>

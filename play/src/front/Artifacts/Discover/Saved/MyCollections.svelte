@@ -35,7 +35,7 @@
                             <bdi>{collection.title}</bdi>
                             <small>
                                 {w[collection.state]} · {itemCount(collection, $locale)}
-                                {#if collection.entries.some((entry) => entry.reviewReplacement)} · {w.replacement}{/if}
+                                {#if collection.entries.some((entry) => entry.reviewReplacement)} · {w.newVersion}{/if}
                             </small>
                         </span>
                     </button>

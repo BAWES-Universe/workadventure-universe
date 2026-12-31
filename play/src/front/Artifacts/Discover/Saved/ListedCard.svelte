@@ -12,7 +12,8 @@
     let current = true;
     let gone = false;
     // A public maker page or curated row contains no viewer-specific data.
-    // Ask only for visible cards, and never undo a newer local star change.
+    // An Orbit that sends this person's star with the list leaves nothing to ask. Otherwise ask only for visible
+    // cards, and never undo a newer local star change.
     onDestroy(
         onStar((kind, subjectId) => {
             if (sameSubject(entry, { kind, subjectId })) current = false;
@@ -20,7 +21,7 @@
     );
     onDestroy(() => (current = false));
     async function status() {
-        if (!entry.listingId || !localUserStore.isLogged()) return;
+        if (entry.starred !== undefined || !entry.listingId || !localUserStore.isLogged()) return;
         try {
             const { item } = await getDetail(entry.listingId);
             if (!current) return;

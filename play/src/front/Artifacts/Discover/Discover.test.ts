@@ -5,7 +5,7 @@ import { discoverWords } from "../../../i18n/discover";
 import arabic from "../../../i18n/ar-SA/chat";
 import { REPORT_MAX } from "../../../common/Discover";
 import { type DiscoverCard, getStarred } from "./api";
-import { destination, inDiscover, openDiscover } from "./open";
+import { destination, inDiscover, openBrickTemplates, openDiscover } from "./open";
 import Discover from "./Discover.svelte";
 import OpenActions from "./OpenActions.svelte";
 import GalleryWindow from "./GalleryWindow.svelte";
@@ -27,6 +27,7 @@ vi.mock("../../Connection/ConnectionManager", () => ({ connectionManager: { goTo
 vi.mock("../../Connection/LocalUserStore", () => ({
     localUserStore: {
         isLogged: () => session.token === "member",
+        storedTokenIsAccounts: () => session.token === "member",
         getLocalUser: () => ({ uuid: session.token }),
         getAuthToken: () => session.token,
     },
@@ -49,7 +50,8 @@ const quiz: DiscoverCard = {
     artifactKind: "app",
     makerName: "Sara",
     brickName: "Scout",
-    makerHandle: null,
+    // A named maker always has a handle; a null handle is Orbit's public line for a maker without a public name
+    makerHandle: "sara",
     starred: false,
 };
 const template: DiscoverCard = {
@@ -181,6 +183,42 @@ describe("Discover in the artifact window", () => {
         expect(cards()).toHaveLength(0);
     });
 
+    it.each(["en-US", "ar-SA"] as const)(
+        "opens Brick templates with the existing kind filter and keeps it while searching (%s)",
+        async (language) => {
+            const { setLocale } = await import("../../../i18n/i18n-svelte");
+            setLocale(language);
+            const said = discoverWords(language);
+            page.mockImplementation(({ format }) => ({
+                items: [format === "brick_template" ? template : quiz],
+                next: null,
+            }));
+            view = new GalleryWindow({ target: list, props: { visible: true } });
+            openBrickTemplates();
+            await arrived(template.title);
+            expect(page).toHaveBeenCalledOnce();
+            expect(page).toHaveBeenCalledWith({ shelf: "new", format: "brick_template" });
+            expect(find(".chips [aria-pressed=true]").textContent?.trim()).toBe(said.templates);
+            expect(find(".gallery").dir).toBe(language === "ar-SA" ? "rtl" : "ltr");
+            await search("music");
+            await arrived(template.title);
+            expect(page).toHaveBeenLastCalledWith({ shelf: "new", format: "brick_template", search: "music" });
+            find("form[role=search] button[type=button]").click();
+            await tick();
+            await arrived(template.title);
+            expect(page).toHaveBeenLastCalledWith({ shelf: "new", format: "brick_template" });
+            await byLabel(said.all);
+            await arrived(quiz.title);
+            expect(find('[data-testid="discoverShelf"]').textContent).toBe(said.all);
+            openBrickTemplates();
+            await arrived(template.title);
+            expect(text()).not.toContain(quiz.title);
+            openDiscover();
+            await arrived(quiz.title);
+            expect(text()).not.toContain(template.title);
+        }
+    );
+
     it("labels only new listings since the previous visit and leaves the full New shelf available", async () => {
         const yesterday = Date.now() - 86400000;
         sessionStorage.setItem("discover:lastVisit:member", String(yesterday));
@@ -251,9 +289,49 @@ describe("Discover in the artifact window", () => {
         );
         expect(text()).toContain(words.make);
         await click("Open");
-        await vi.waitFor(() => expect(showTemplate).toHaveBeenCalledWith("template", template.version));
+        await vi.waitFor(() =>
+            expect(showTemplate).toHaveBeenCalledWith("template", { version: template.version, guest: undefined })
+        );
         expect(open).not.toHaveBeenCalled();
     });
+
+    it.each(["en-US", "ar-SA"] as const)(
+        "sees all game templates from the Games shelf itself, not from a word search (%s)",
+        async (language) => {
+            const { setLocale } = await import("../../../i18n/i18n-svelte");
+            setLocale(language);
+            const said = discoverWords(language);
+            const name = shelves[1].label[language === "ar-SA" ? "ar" : "en"];
+            const onGames = { ...template, title: "Snake maker", shelfId: "games" };
+            const elsewhere = { ...template, subjectId: "other", listingId: "listing-3", title: `Quiet ${name} night` };
+            page.mockImplementation(({ shelf, search, format }) => ({
+                items:
+                    shelf === "picks"
+                        ? []
+                        : search
+                        ? [onGames, elsewhere]
+                        : shelf === "games" && format === "brick_template"
+                        ? [onGames]
+                        : [{ ...quiz }],
+                next: null,
+            }));
+            mount();
+            await arrived(quiz.title);
+            await click("Shelf", 1);
+            await arrived(quiz.title);
+            find(".games").click();
+            await arrived(onGames.title);
+            expect(page).toHaveBeenLastCalledWith({ shelf: "games", format: "brick_template" });
+            expect(text()).not.toContain(elsewhere.title);
+            expect(text()).toContain(said.gameTemplates);
+            // The shelf stays picked, and its chip leads back to everything on it
+            expect(find('[data-testid="discoverShelf"]', 1).getAttribute("aria-pressed")).toBe("true");
+            expect(list.querySelector(".games")).toBeNull();
+            await click("Shelf", 1);
+            await arrived(quiz.title);
+            expect(text()).not.toContain(onGames.title);
+        }
+    );
 
     it("replays keyset pages and restores the exact scroll position when returning from an open page", async () => {
         page.mockImplementation(({ shelf, after }) =>
@@ -341,6 +419,34 @@ describe("Discover in the artifact window", () => {
         expect(report).not.toHaveBeenCalled();
         await click("Open");
         await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+    });
+
+    it("shows a guest the template and leaves signing in to Create", async () => {
+        session.token = "guest";
+        page.mockReturnValue({ items: [{ ...template, makerName: "Sara", makerHandle: null }] });
+        detail.mockResolvedValue({ item: { ...template, makerName: "Sara", makerHandle: null } });
+        mount();
+        await arrived(template.title);
+        await click("Open");
+        await vi.waitFor(() => expect(showTemplate).toHaveBeenCalledOnce());
+        expect(showTemplate).toHaveBeenCalledWith("template", {
+            version: template.version,
+            guest: { name: template.title, maker: "Sara", signIn: expect.any(Function) },
+        });
+        expect(signIn).not.toHaveBeenCalled();
+    });
+
+    it("tries the card that did not open again, not the next page", async () => {
+        detail.mockRejectedValueOnce(new Error("offline"));
+        mount();
+        await arrived(quiz.title);
+        await click("Open");
+        await arrived(words.offline);
+        const reads = page.mock.calls.length;
+        await byLabel(words.retry);
+        await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+        expect(page.mock.calls.length).toBe(reads);
+        expect(text()).not.toContain(words.offline);
     });
 
     it("never opens or leaves the title of a refused or republished version", async () => {

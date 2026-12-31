@@ -53,7 +53,7 @@
 <div class="stack">
     <h2>{w.yourPage}</h2>
     {#if profile !== undefined}
-        <p>{w.optInNote}</p>
+        <p>{w.optInNote} {w.optInVisitNote}</p>
         <form class="stack box" on:submit|preventDefault={() => update("save")}>
             <label
                 >{w.handle}
@@ -61,7 +61,7 @@
                     disabled={busy}
                     required
                     maxlength="39"
-                    pattern="[a-zA-Z0-9]+(\-[a-zA-Z0-9]+)*"
+                    pattern="\s*[a-zA-Z0-9]+(-[a-zA-Z0-9]+)*\s*"
                     dir="ltr"
                     autocapitalize="off"
                     autocomplete="off"

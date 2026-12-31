@@ -6,13 +6,14 @@
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
     import { append, emptyPage, fresh, home, readPage, type Query } from "./model";
+    import type { DiscoverDestination } from "./open";
     import { openCard } from "./target";
     import Card from "./Card.svelte";
     import SavedTabs from "./Saved/SavedTabs.svelte";
     import { IconSearch, IconX } from "@wa-icons";
 
     export let visible: boolean;
-    export let focus: { artifactId?: string; maker?: string } | undefined = undefined;
+    export let focus: DiscoverDestination | undefined = undefined;
 
     let expanded = false;
     let view: HTMLElement;
@@ -25,6 +26,8 @@
     let recorded = false;
     let loading = false;
     let error: "offline" | "gone" | undefined;
+    // The card that did not open, so that Try again opens it rather than loading something else
+    let failedCard: DiscoverCard | undefined;
     let pages = 1;
     let scroll = 0;
     let turn = 0;
@@ -39,16 +42,22 @@
     $: words = discoverWords($locale);
     let lang: "ar" | "en";
     $: lang = $locale.startsWith("ar") ? "ar" : "en";
+    // Apply a new destination before deriving the chip and heading from the query.
+    $: show(visible, focus);
     $: shelf = shelves.find((item) => item.id === query.shelf);
+    $: selectedFormat = query.shelf === "new" && formats.find(([format]) => format === query.format);
     $: heading = query.search
         ? words.results.replace("{query}", () => query.search)
+        : selectedFormat
+        ? words[selectedFormat[1]]
         : query.shelf === "picks"
         ? words.picks
         : shelf?.slug === "games"
-        ? undefined
+        ? query.format === "brick_template"
+            ? words.gameTemplates
+            : undefined
         : shelf?.label[lang];
     $: newer = since && home(query) ? page.items.filter((card) => Date.parse(card.listedAt) > since) : [];
-    $: show(visible, focus);
 
     // Keep only the previous successful visit time in this tab. Do not label older items as new.
     function visit() {
@@ -90,7 +99,7 @@
         if (destination !== lastFocus) {
             lastFocus = destination;
             input = "";
-            query = { ...fresh(), artifactId: destination?.artifactId };
+            query = { ...fresh(), artifactId: destination?.artifactId, format: destination?.format };
             pages = 1;
             scroll = 0;
         } else if (wasVisible) return;
@@ -106,6 +115,7 @@
         const depth = more ? 1 : pages;
         loading = true;
         error = undefined;
+        failedCard = undefined;
         if (!more) {
             page = emptyPage();
             picks = [];
@@ -149,8 +159,17 @@
         scroll = 0;
         void read(false);
     }
+    function retry() {
+        if (error === "gone") select(fresh());
+        else if (failedCard) void open(failedCard);
+        else void read(!!page.next);
+    }
+    function searchBase(): Query {
+        // From New Brick, entering or clearing a search keeps the chosen kind until All is selected.
+        return focus?.format && selectedFormat ? { ...fresh(), format: query.format } : fresh();
+    }
     function search() {
-        select({ ...fresh(), search: input.trim() });
+        select({ ...searchBase(), search: input.trim() });
     }
     function filter(format?: Format) {
         select({ ...query, format });
@@ -160,6 +179,7 @@
         const request = turn;
         opening = true;
         error = undefined;
+        failedCard = undefined;
         remember();
         try {
             await openCard(card);
@@ -169,7 +189,10 @@
                 page.items = page.items.filter((item) => item.listingId !== card.listingId);
                 picks = picks.filter((item) => item.listingId !== card.listingId);
                 error = "gone";
-            } else error = "offline";
+            } else {
+                error = "offline";
+                failedCard = card;
+            }
         } finally {
             // eslint-disable-next-line require-atomic-updates -- A second tap returns until this open finishes.
             opening = false;
@@ -189,12 +212,14 @@
                 autocomplete="off"
                 bind:value={input}
             />
-            {#if input || query.search}<button type="button" aria-label={words.cancel} on:click={() => select(fresh())}
-                    ><IconX font-size="16" /></button
+            {#if input || query.search}<button
+                    type="button"
+                    aria-label={words.cancel}
+                    on:click={() => select(searchBase())}><IconX font-size="16" /></button
                 >{/if}
         </form>
         <div class="chips" role="group" aria-label={words.shelves}>
-            {#if query.search}
+            {#if query.search || selectedFormat}
                 <button type="button" aria-pressed={!query.format} on:click={() => filter()}>{words.all}</button>
                 {#each formats as choice (choice[0])}
                     <button type="button" aria-pressed={query.format === choice[0]} on:click={() => filter(choice[0])}
@@ -217,9 +242,7 @@
     {#if error}
         <div class="notice" role="alert">
             {words[error]}
-            <button type="button" on:click={() => (error === "gone" ? select(fresh()) : read(!!page.next))}
-                >{words.retry}</button
-            >
+            <button type="button" on:click={retry}>{words.retry}</button>
         </div>
     {/if}
     <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded>
@@ -259,11 +282,12 @@
         {:else if page.next && !error && !home(query)}
             <button type="button" class="more" on:click={() => read(true)}>{words.more}</button>
         {/if}
-        {#if shelf?.slug === "games" && !query.search}
+        {#if shelf?.slug === "games" && !query.search && !query.format}
+            <!-- The shelf itself, narrowed to templates. Tapping the shelf's chip shows everything on it again. -->
             <button
                 type="button"
                 class="games"
-                on:click={() => select({ ...fresh(), search: shelf?.label[lang] ?? "", format: "brick_template" })}
+                on:click={() => select({ ...fresh(), shelf: query.shelf, format: "brick_template" })}
                 ><span aria-hidden="true">＋</span> {words.gameTemplates} · <strong>{words.seeAll}</strong></button
             >
         {/if}

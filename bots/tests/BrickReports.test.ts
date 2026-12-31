@@ -14,12 +14,22 @@ vi.mock('axios', () => ({
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
+vi.mock('../services/CardPictures', () => ({
+    CardPictureFinder: class {
+        async findEach(items: unknown[], _budget: number, onResult: (index: number, result: unknown) => Promise<void>) {
+            for (let index = 0; index < items.length; index++) {
+                await onResult(index, index === 0 ? { thumbnail: { data: Buffer.from([0xff, 0xd8, 0xff, 0]), mime: 'image/jpeg', width: 256, height: 192 } } : { miss: 'no_image' });
+            }
+        }
+    },
+}));
 
 import { AdminApiService, type OfferableApp } from '../server/AdminApiService';
 import { BRICK_REPORTS_KEY, MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
 import { REPORT_TOOL, aboutAnApp, failureOf, isReportTool, newReportTurn, noteWhatRan, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
 import type { BrickNote, ReportSentNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
+import { buildReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
 
 const request = axios.request as unknown as ReturnType<typeof vi.fn>;
 
@@ -75,7 +85,7 @@ describe('The send_to_universe_team tool', () => {
         expect(tool.function.description).toContain('The note holds no words');
         const parameters = tool.function.parameters as { required: string[]; properties: Record<string, unknown> };
         expect(parameters.required).toEqual(['kind', 'area', 'effect']);
-        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'reason', 'step', 'words']);
+        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'lookup', 'reason', 'step', 'words']);
     });
 
     it('a check that told the same thing again is one closed note about Checks and goals: no step, no words, whatever else the model said (mock "tell once", frame 6)', async () => {
@@ -118,6 +128,7 @@ describe('The send_to_universe_team tool', () => {
             kind: 'problem',
             area: 'pages',
             operation: 'read_page',
+            code: 'page_read_failed',
             failure: 'failed',
             retried: false,
             effect: 'stopped',
@@ -196,6 +207,7 @@ describe('The send_to_universe_team tool', () => {
                 // The area is the App's, whatever the model picked
                 area: 'apps',
                 operation: 'app:linear',
+                code: 'app_not_allowed',
                 appConnectionId: LINEAR_CONNECTION,
                 failure: 'not_allowed',
                 retried: false,
@@ -523,7 +535,8 @@ describe('The send_to_universe_team tool', () => {
         const result = await runReportTool(args, lost);
         expect(result).toMatchObject({ sent: false, uncertain: true });
         expect(String(result.note)).toContain('never say it was sent');
-        expect(lost.notes).toEqual([]);
+        // No "Sent" line and no number; the line under the answer says it could not be confirmed, once
+        expect(lost.notes).toEqual([{ kind: 'report_unconfirmed' }]);
     });
 
     it('sends one note per problem and at most two in a reply', async () => {
@@ -673,6 +686,7 @@ function makeClient(): any {
         sendMessage: vi.fn(async () => '$evt'),
         setTyping: vi.fn(async () => undefined),
         getJoinedMembers: vi.fn(async () => [ALICE, BRICK_USER]),
+        sendEvent: vi.fn(async () => '$pictures'),
         getRecentMessages: vi.fn(async (): Promise<MatrixEvent[]> => []),
     };
 }
@@ -774,6 +788,38 @@ describe('A note in a Brick\'s direct message', () => {
         expect(sent).not.toContain('key-1');
         expect(sent).not.toContain('Links inside pages do not open');
         expect(reportsDelivered).not.toHaveBeenCalled();
+    });
+
+    it('a third person who joined while the pictures of its cards were stored gets no pictures event at all (a chat that is no longer only theirs)', async () => {
+        const { bridge, client, deps } = makeBridge();
+        const BOB = '@bob:matrix.test';
+        const built = buildReplyBlocks([
+            { text: 'Here are two lamps. ' },
+            { card: { kind: 'shortlist', title: 'Two lamps', items: [{ title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }, { title: 'Mush Mini', link: 'https://mush.example/mini' }] } },
+            { text: 'Sent to the Universe team: Failed: read_page.' },
+        ]);
+        if (!built.ok) throw new Error('fixture does not build');
+        const text = built.reply.body;
+        const blocks = built.reply.blocks;
+        // The words go first; Bob joins while the first picture is being stored, and the one pictures event that follows must carry nothing of the notes
+        client.uploadMedia = vi.fn(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, event_id: '$join-bob', state_key: BOB, content: { membership: 'join' } } as MatrixEvent);
+            return 'mxc://matrix.test/pic';
+        });
+        deps.reply.mockResolvedValue({
+            text,
+            media: [],
+            bricks: [note],
+            reportsDelivered: vi.fn(async () => undefined),
+            cards: { blocks, wanted: [{ segment: 1, item: 0, title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }] },
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Show me lamps and tell the team'));
+        await vi.waitFor(() => expect(client.uploadMedia).toHaveBeenCalled());
+        // Bob is in the room now: the chat is no longer theirs alone, so no event goes (the person has the words and the tiles already)
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        expect(client.sendEvent).not.toHaveBeenCalled();
+        expect([...client.sendMessage.mock.calls].filter((call) => JSON.stringify(call).includes('m.replace'))).toHaveLength(0);
     });
 
     it('an answer with no note sends plain words, as before', async () => {

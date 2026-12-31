@@ -56,9 +56,9 @@ export function writeFailure(error: unknown, removing: boolean, w: ShareWords) {
     return removing ? w.removal : w.uncertain;
 }
 
-// The daily record is authoritative. Opening Share and reading status never earn a date.
+// Only a confirmed switch-on has anything to show in the gallery.
 export function acknowledged(result: DiscoverResult) {
     const { discover } = result;
     if (!discover.on || (discover.state !== "on_discover" && discover.state !== "checking")) return;
-    return { listed: discover.state === "on_discover", date: result.dayEarned ? result.localDate : undefined };
+    return { listed: discover.state === "on_discover" };
 }

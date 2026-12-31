@@ -9,12 +9,22 @@ const entry = subject.extend({
     version,
     title: z.string(),
     listingId: id.nullable(),
+    // Which publication of the listing this is. Orbit wants it back, with the listing, to replace a public choice.
+    epoch: version.nullable().optional(),
     artifactKind: z.enum(["page", "app", "markdown", "svg"]).nullable(),
     makerName: z.string().nullable(),
     makerHandle: id.nullable(),
     brickName: z.string().nullable(),
+    // The picture beside the maker's name, and a template's public line under its title. An older Orbit sends neither.
+    makerPicture: z.array(z.string()).optional(),
+    line: z.string().optional(),
     reviewReplacement: z.boolean(),
     unavailable: z.boolean(),
+    // Only the owner of a private collection is sent these: the version they saved, or a newer one they can open.
+    savedVersion: version.optional(),
+    newerVersion: version.optional(),
+    // Sent to a signed-in viewer, so a card needs no request of its own.
+    starred: z.boolean().optional(),
 });
 const collection = z.object({
     curated: z.boolean(),
@@ -22,6 +32,9 @@ const collection = z.object({
     title: z.string(),
     intro: z.string(),
     state: z.enum(["private", "public", "checking", "needs_changes", "cant_verify"]),
+    // Who made it: none for a Universe shelf, or for someone with no name to show.
+    ownerName: z.string().nullable().optional(),
+    ownerPicture: z.array(z.string()).optional(),
     entries: z.array(entry),
 });
 const item = z.object({ collection });
@@ -56,8 +69,18 @@ const collections = {
     rename: action(fields.merge(target), item),
     add: action(subject.merge(target).extend({ version }), item),
     remove: action(subject.merge(target), item),
-    replace: action(subject.merge(target).extend({ version }), item),
+    replace: action(
+        subject.merge(target).extend({ version, listingId: id.optional(), epoch: version.optional() }),
+        item
+    ),
     reorder: action(target.extend({ order: z.array(subject.strict()) }), item),
+    save: action(
+        fields.merge(target).extend({
+            entries: z.array(subject.extend({ add: z.boolean().optional() }).strict()),
+            removed: z.array(subject.strict()),
+        }),
+        item
+    ),
     publish: action(target, item),
     private: action(target, item),
     delete: action(target, z.object({ deleted: z.literal(true) })),

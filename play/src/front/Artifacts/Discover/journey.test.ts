@@ -25,6 +25,8 @@ const game = vi.hoisted(() => ({
     signIn: vi.fn(),
     shared: vi.fn(),
     preview: vi.fn(),
+    makeFromTemplate: vi.fn(),
+    openBrickChat: vi.fn().mockResolvedValue(undefined),
     closeModal: vi.fn(),
 }));
 
@@ -59,6 +61,7 @@ vi.mock("../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.exa
 vi.mock("../../Connection/LocalUserStore", () => ({
     localUserStore: {
         isLogged: () => game.token !== "guest",
+        storedTokenIsAccounts: () => game.token !== "guest",
         getLocalUser: () => ({ uuid: game.token }),
         getAuthToken: () => game.token,
     },
@@ -84,8 +87,11 @@ vi.mock("../../external-modules/bots/services/BotApiService", () => ({
     botApiService: { getTemplatePreview: game.preview },
 }));
 vi.mock("svelte-modals", () => ({ closeModal: game.closeModal, closeAllModals: vi.fn(), openModal: vi.fn() }));
-vi.mock("../../Chat/Bricks/MyBricksStore", () => ({ makeMyBrickFromTemplate: vi.fn() }));
-vi.mock("../../Chat/Bricks/BrickChat", () => ({ openBrickChat: vi.fn() }));
+vi.mock("../../Chat/ChatSheetStore", () => ({ restoreChatAfterFile: vi.fn() }));
+vi.mock("../../Chat/openChat", () => ({ openChat: vi.fn() }));
+vi.mock("../../Stores/WindowInFrontStore", () => ({ windowInFrontStore: writable("window") }));
+vi.mock("../../Chat/Bricks/MyBricksStore", () => ({ makeMyBrickFromTemplate: game.makeFromTemplate }));
+vi.mock("../../Chat/Bricks/BrickChat", () => ({ openBrickChat: game.openBrickChat }));
 vi.mock("../../Chat/Bricks/Templates/OpenBrick", () => ({ openBrickPage: vi.fn() }));
 vi.mock("../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: vi.fn() } }));
 
@@ -98,7 +104,7 @@ import GalleryWindow from "./GalleryWindow.svelte";
 import OpenActions from "./OpenActions.svelte";
 import DiscoverShare from "./DiscoverShare.svelte";
 import { discoverShare } from "./shareState";
-import { destination } from "./open";
+import { destination, openBrickTemplates } from "./open";
 
 const words = discoverWords("en-US");
 const share = shareWords("en-US");
@@ -415,7 +421,6 @@ class FakeOrbit {
             }
             if (body.shelf !== undefined) item.shelf = body.shelf as string;
             this.syncListing(id);
-            return { ...this.status(id), dayEarned: false };
         }
         return this.status(id);
     }
@@ -635,8 +640,18 @@ describe("Discover, end to end in the game", () => {
 
     it("opens a listed Brick template in its Discover sheet, and not a version replaced since the listing", async () => {
         await openGallery();
+        await shows("Pixel Quiz");
+        openBrickTemplates();
+        await vi.waitFor(() => expect(titles()).toEqual(["Quiz night host"]));
+        expect(orbit.sent("discover/page").at(-1)).toEqual({
+            viewer: asked("omar"),
+            shelf: "new",
+            format: "brick_template",
+        });
         await onCard("Quiz night host", "discoverOpen");
-        await vi.waitFor(() => expect(game.openTemplate).toHaveBeenCalledWith(TEMPLATE, 2));
+        await vi.waitFor(() =>
+            expect(game.openTemplate).toHaveBeenCalledWith(TEMPLATE, { version: 2, guest: undefined })
+        );
         const preview = (version: number) => ({
             template: {
                 id: TEMPLATE,
@@ -656,10 +671,10 @@ describe("Discover, end to end in the game", () => {
             },
         });
         game.preview.mockResolvedValue(preview(2));
-        const [templateId, discoverVersion] = game.openTemplate.mock.calls[0];
+        const [templateId, discover] = game.openTemplate.mock.calls[0];
         const sheet = document.createElement("div");
         document.body.appendChild(sheet);
-        views.push(new TemplateSheet({ target: sheet, props: { isOpen: true, templateId, discoverVersion } }));
+        views.push(new TemplateSheet({ target: sheet, props: { isOpen: true, templateId, discover } }));
         await vi.waitFor(() => expect(sheet.querySelector('[data-testid="discoverTemplate"]')).not.toBeNull(), {
             interval: 5,
             timeout: 2000,
@@ -668,11 +683,19 @@ describe("Discover, end to end in the game", () => {
         expect(sheet.textContent).toContain("By Sara");
         expect(sheet.textContent).toContain("Host a five-question round");
 
+        game.makeFromTemplate.mockResolvedValue({
+            brick: { id: "made" },
+            used: { view: { setup: { setupRequired: false } }, routinesAdded: 0, routinesLeftOut: 0 },
+        });
+        sheet.querySelector("form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+        await vi.waitFor(() => expect(game.openBrickChat).toHaveBeenCalledWith("made"));
+        expect(game.makeFromTemplate).toHaveBeenCalledWith(TEMPLATE, "Quiz night host", true, 2);
+
         // Replaced after the listing check: the sheet says it is gone instead of showing another version
         game.preview.mockResolvedValue(preview(3));
         const later = document.createElement("div");
         document.body.appendChild(later);
-        views.push(new TemplateSheet({ target: later, props: { isOpen: true, templateId, discoverVersion } }));
+        views.push(new TemplateSheet({ target: later, props: { isOpen: true, templateId, discover } }));
         await vi.waitFor(() => expect(game.preview).toHaveBeenCalledTimes(2));
         await tick();
         await vi.waitFor(() => expect(later.querySelector("form")?.textContent?.trim()).toBeTruthy());
@@ -813,8 +836,7 @@ describe("Discover, end to end in the game", () => {
         expect(orbit.sent("discover")).toEqual([{ viewer: asked("sara"), on: true }]);
         await vi.waitFor(() =>
             expect(game.shared).toHaveBeenCalledWith(
-                expect.objectContaining({ destination: "discover", listed: false }),
-                undefined
+                expect.objectContaining({ destination: "discover", listed: false })
             )
         );
         expect(text()).toContain(share.picture);

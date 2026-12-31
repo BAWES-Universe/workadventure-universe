@@ -16,7 +16,16 @@
         type ArtifactVersionInfo,
         type OpenedArtifact,
     } from "../../Artifacts/ArtifactApi";
+    import { observeArtifactRender } from "../../Artifacts/artifactRender";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
+    import { artifactCredit, personNameToShow } from "../../Artifacts/artifactCredit";
+    import {
+        ARTIFACT_LEFT,
+        ARTIFACT_RELOADED,
+        artifactHolderDocument,
+        HOLDER_SANDBOX,
+        otherSite,
+    } from "../../Artifacts/artifactHolder";
     import { pagePayments } from "../../Artifacts/PagePayments";
     import { describePayLine, type PayAction } from "../../Artifacts/payLineView";
     import { nearbyPeopleNames } from "../../Artifacts/nearbyPeople";
@@ -24,7 +33,10 @@
     import { changesSince, publishStateOf, publishWhen } from "../../Artifacts/publishState";
     import { mayOfferSendTo } from "../../Artifacts/sendTo";
     import { openSendTo } from "../../Artifacts/sendToStore";
-    import { codeKindOfArtifact, codeLinesOf, coloredCodeBlocks } from "../../FileViewer/codeHighlight";
+    import { codeKindOfArtifact, codeLinesOf } from "../../FileViewer/codeHighlight";
+    import DocumentText from "../../Artifacts/DocumentText.svelte";
+    import TeamCopyBar from "../../Artifacts/Library/TeamCopyBar.svelte";
+    import TeamCopyShare from "../../Artifacts/Library/TeamCopyShare.svelte";
     import { renderMarkdown } from "../../FileViewer/textFiles";
     import { versionMenuRoom, VERSION_MENU_MIN_ROOM } from "../../Artifacts/versionMenuRoom";
     import { chatOwnSheetHeightStore } from "../../Chat/ChatSheetStore";
@@ -47,6 +59,7 @@
         spreadsheetFile,
     } from "../../Artifacts/artifactDownload";
     import CodeView from "./FileViewer/CodeView.svelte";
+    import ArtifactLeftScreen from "./ArtifactLeftScreen.svelte";
     import {
         IconAlertTriangle,
         IconCheck,
@@ -102,6 +115,9 @@
     /** `private`: its owner keeps it to themselves ("Just you"), said to someone in the chat it was made in. */
     let failure: "gone" | "private" | "offline" = "offline";
     let opened: OpenedArtifact | undefined;
+    let everOpened = false;
+    let render: ReturnType<typeof observeArtifactRender>;
+    let documentElement: HTMLDivElement | undefined;
     let versions: ArtifactVersionInfo[] | undefined;
     let versionsFailed = false;
     /** Another version was asked for and could not be opened; the one that was showing stays. */
@@ -222,6 +238,9 @@
     let opening = 0;
     /** The address on show has stopped and a new one is on its way: nothing is drawn from the old one meanwhile. */
     let addressOver = false;
+    // The page tried to go to another website: the screen saying so takes its place until it is asked for again. It belongs
+    // to the opening it happened in, so another version comes on show as usual.
+    let leftFor: { opening: number; site: ReturnType<typeof otherSite> } | undefined;
 
     // A page that takes payments asks for its checkout by message (game #2044); only this window's own frame is listened to
     let frameElement: HTMLIFrameElement | null | undefined;
@@ -307,9 +326,34 @@
             }
         );
     }
+    /** A page that reloads itself is looked after like a frame that loads again. */
+    function onHolderMessage(event: MessageEvent) {
+        if (!frameElement || event.source !== frameElement.contentWindow) return;
+        const said: unknown = event.data;
+        if (said === ARTIFACT_RELOADED) redrawIfStopped();
+        else if (typeof said === "object" && said && "universe" in said && said.universe === ARTIFACT_LEFT) {
+            const to = "to" in said ? String(said.to) : "";
+            leftFor = { opening, site: otherSite(to, opened?.version.url ?? "") };
+        }
+    }
+
+    // A "Just you" address is made for one drawing, and not every browser may draw it twice (as with Code view): a page
+    // that opens at one is asked for again
+    function backToThePage() {
+        leftFor = undefined;
+        if (addressEndsAt !== undefined) drawFromNewAddress();
+    }
+    /** The page on show saying it was drawn (artifactRender). */
+    const onDrawn = (event: MessageEvent) => render?.said(event, frameElement);
     onMount(() => {
         window.addEventListener("message", payments.onMessage);
-        return () => window.removeEventListener("message", payments.onMessage);
+        window.addEventListener("message", onHolderMessage);
+        window.addEventListener("message", onDrawn);
+        return () => {
+            window.removeEventListener("message", payments.onMessage);
+            window.removeEventListener("message", onHolderMessage);
+            window.removeEventListener("message", onDrawn);
+        };
     });
 
     onDestroy(() => {
@@ -330,6 +374,15 @@
     $: kind = (opened?.artifact.kind ?? $summaryStore.kind) as ArtifactKind | undefined;
     $: makerName = opened?.artifact.makerName ?? $summaryStore.makerName ?? "";
     $: title = opened?.artifact.title ?? $summaryStore.title;
+    // Who it is by: the person who asked for it with the Brick, so that a page passed on is never read as the reader's own
+    $: credit = artifactCredit(
+        {
+            maker: makerName,
+            owner: opened ? opened.artifact.owner?.name : $summaryStore.ownerName,
+            yours: opened ? opened.you.owner : $summaryStore.yours,
+        },
+        $LL.chat.artifacts
+    );
     $: shown = opened?.version;
     // A newer version may have been made while the window stayed open, and the list of versions is where that shows
     $: latest = (versions ?? []).reduce(
@@ -367,7 +420,7 @@
     $: lastPublished = publishState.kind === "published" ? when(publishState.at) : "";
     // The line under the name on the Send to sheet: who made it, and where it stands for the people who get its link
     $: sendLine = ((): string => {
-        const by = $LL.chat.artifacts.by({ maker: makerName });
+        const by = credit;
         // Only its owner is told what was published
         if (!opened?.you.owner) return by;
         const state =
@@ -384,7 +437,15 @@
     })();
     $: discovery.connect(visible && !!opened?.you.owner && phase === "ready", publishState, $locale);
     $: gallery = galleryWords($locale);
-    $: denied = phase === "failed" && failure !== "offline" && !offByOwner && !actualCowebsite.chat;
+    // "Isn't shared with you" only answers a link someone followed. Elsewhere (their own list or calendar, or a page
+    // that was showing and is gone) the plain "can't open" screen blames nobody and asks nobody for access.
+    $: denied =
+        phase === "failed" &&
+        failure !== "offline" &&
+        !offByOwner &&
+        !everOpened &&
+        actualCowebsite.fromLink &&
+        !actualCowebsite.chat;
     $: if (denied) summaryStore.set({ title: gallery.deniedTitle, kind: undefined, makerName: undefined });
     $: discoverCopy = discoverWords($locale);
     $: ownerStatus = opened?.you.owner ? $discovery.status : undefined;
@@ -409,14 +470,14 @@
             discoverTimer = undefined;
         }
     }
-    $: ownerName = opened?.artifact.owner?.name ?? makerName;
+    $: ownerName = personNameToShow(opened?.artifact.owner?.name) ?? makerName;
     $: if (ownerName) lastOwnerName = ownerName;
     // The row under the page's name says who made it and when: when its owner last edited it (a visitor: when it was published).
     $: visitorView = !!opened && !opened.you.owner && !opened.you.inChat;
     $: everPublished = unpublishedHere || (versions ?? []).some((version) => !!version.publishedAt);
     $: line = ((): string => {
-        if (!shown) return makerName ? $LL.chat.artifacts.by({ maker: makerName }) : "";
-        const by = $LL.chat.artifacts.by({ maker: makerName });
+        if (!shown) return makerName ? credit : "";
+        const by = credit;
         let about: string;
         if (justHappened === "restored") about = $LL.chat.artifacts.restoredNow();
         else if (justHappened === "published")
@@ -525,7 +586,7 @@
     // Clearing a failure (a tap on Try again) reads the text again
     $: if (phase === "ready" && opened && needsText) ensureText(opened.version.number, textAttempt);
 
-    function syncVersion(wanted: number | undefined, _attempt: number) {
+    function syncVersion(wanted: number | undefined, tries: number) {
         if (shownNumber !== undefined && (wanted === undefined || wanted === shownNumber)) {
             // Back to the version on show: an opening of another one that is still on its way is no longer wanted
             if (opened) {
@@ -536,7 +597,7 @@
             }
             return;
         }
-        void load(wanted);
+        void load(wanted, tries > 0 && shownNumber === undefined);
     }
 
     function ensureText(number: number, _attempt: number) {
@@ -544,7 +605,7 @@
         void loadText(number);
     }
 
-    async function load(version: number | undefined): Promise<boolean> {
+    async function load(version: number | undefined, retrying = false): Promise<boolean> {
         const mine = ++request;
         // A look that a visitor's page made earlier (is the page still out?) may answer after this opening was asked for, with an
         // older state of the page: from the moment this one starts it is no longer wanted, so its answer cannot take the page away
@@ -563,10 +624,28 @@
         restoreFailed = false;
         if (confirm === "restore") confirm = undefined;
         phase = "opening";
+        render = undefined;
+        const intent =
+            visible && document.visibilityState === "visible" && !previewing && !retrying ? "window" : "lookup";
         try {
-            const answer = await fetchArtifact(id, actualCowebsite.chat, version);
+            const answer = await fetchArtifact(id, actualCowebsite.chat, version, intent);
             if (destroyed || mine !== request) return false;
             opened = withNewerChoices(answer, choicesBefore);
+            everOpened = true;
+            if (intent === "window" && visible) {
+                render = observeArtifactRender(
+                    id,
+                    answer,
+                    () =>
+                        visible &&
+                        !destroyed &&
+                        phase === "ready" &&
+                        !addressOver &&
+                        !codeOn &&
+                        !previewing &&
+                        opened?.renderToken === answer.renderToken
+                );
+            }
             shownNumber = answer.version.number;
             // What this opening shows is newer than any renewal of a version that was on show before it: that one is not used,
             // also when the same version is on show again (1, then 2, then 1)
@@ -583,6 +662,8 @@
                 title: answer.artifact.title,
                 kind: answer.artifact.kind as ArtifactKind,
                 makerName: answer.artifact.makerName,
+                ownerName: answer.artifact.owner?.name ?? undefined,
+                yours: answer.you.owner,
             });
             // What the window shows is now a concrete version, so a card for it can show as open.
             if ($versionStore !== answer.version.number) versionStore.set(answer.version.number);
@@ -626,13 +707,20 @@
     }
 
     async function loadText(number: number) {
+        const observation = render;
         try {
             const answer = await fetchArtifactCode(id, number, actualCowebsite.chat);
             if (destroyed || opened?.version.number !== number) return;
             text = { number, content: answer.content };
         } catch (error) {
+            if (observation === render) render = undefined;
             console.warn("Could not read an artifact's text", error);
             if (!destroyed) textFailed = true;
+            return;
+        }
+        if (observation && kind === "markdown") {
+            await tick();
+            if (observation === render) observation.document(documentElement);
         }
     }
 
@@ -841,6 +929,8 @@
         // A question waiting for a yes is answered with its own buttons, or by a tap on the dimmed page behind it
         if ((!menuOpen && !shareOpen && !downloadOpen && !sheetOpen) || confirm) return;
         const target = event.target;
+        // The Library's sheets are drawn over the whole window, outside the menu they were opened from
+        if (target instanceof Element && target.closest("[data-library-sheet]")) return;
         if (
             target instanceof Node &&
             (menu?.contains(target) ||
@@ -1403,7 +1493,7 @@
     bind:clientHeight={panelHeight}
     data-testid="artifactPanel"
 >
-    <OpenHereRow name={denied ? gallery.deniedTitle : title} line={denied ? undefined : line}>
+    <OpenHereRow name={denied ? gallery.deniedTitle : title} line={denied ? undefined : line} wrapLine>
         <span slot="icon"
             >{#if !denied}<OpenHereItemIcon {badge} />{/if}</span
         >
@@ -1479,6 +1569,16 @@
             controller={discovery}
             changing={publishing || unpublishing || !!pendingShare}
             onWhy={toggleShare}
+        />
+    {/if}
+    {#if phase === "ready" && opened?.you.owner && shown && isLatest && !shareOpen && !sheetOpen && !previewing && !menuOpen}
+        <TeamCopyBar
+            artifactId={id}
+            chat={actualCowebsite.chat}
+            version={shown.number}
+            title={shown.title ?? title}
+            kind={opened.artifact.kind}
+            {makerName}
         />
     {/if}
     {#if visitorView && link && linkOpens && copied === "failed" && !menuOpen}
@@ -1698,11 +1798,8 @@
                     {/if}
                 </div>
             {:else if kind === "markdown"}
-                <div class="document code-colors" data-testid="artifactDocument" use:coloredCodeBlocks={documentHtml}>
-                    {#if text}
-                        <!-- eslint-disable-next-line svelte/no-at-html-tags -->
-                        {@html documentHtml}
-                    {:else if textFailed}
+                <DocumentText html={documentHtml} ready={!!text} bind:element={documentElement}>
+                    {#if textFailed}
                         <div class="state" role="alert">
                             <b>{$LL.chat.artifacts.cantReach()}</b>
                             <button type="button" class="quiet" on:click={retryText}
@@ -1712,7 +1809,7 @@
                     {:else}
                         <div class="state" role="status"><IconLoader font-size="28" class="spin" /></div>
                     {/if}
-                </div>
+                </DocumentText>
             {:else if opened.version.url === null || addressOver}
                 <!-- No address to draw it from yet: a new one is on its way. Never from anywhere else. -->
                 <div class="state" role="status"><IconLoader font-size="28" class="spin" /></div>
@@ -1723,26 +1820,40 @@
                     src={opened.version.url}
                     alt={title}
                     referrerpolicy="no-referrer"
-                    on:error={redrawIfStopped}
+                    on:load={(event) => render?.loaded(event)}
+                    on:error={() => {
+                        render = undefined;
+                        redrawIfStopped();
+                    }}
                 />
             {:else}
                 <!-- The locked box: its scripts run, but the page has no origin of its own, no network except common
                      libraries, and no way into the game. The address is outside the game's own. A link in it opens in
                      a new tab when tapped, as the other site itself (a booking, a map), never in place of the game.
+                     The frame here is a holder page of the game's with the artifact's frame in it (artifactHolder). A page
+                     that tries to go to another website is stopped there, and the screen saying so takes its place.
                      Each opening gets a frame of its own: the page of the one before goes at the switch, so nothing it says
                      afterwards comes from this window's frame, and a page heard here first spoke in the opening on show. -->
-                {#key opening}
-                    <iframe
-                        title={$LL.chat.artifacts.frameTitle({ title, maker: makerName })}
-                        src={opened.version.url}
-                        sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-                        referrerpolicy="no-referrer"
-                        allow=""
-                        data-testid="artifactFrame"
-                        bind:this={frameElement}
-                        on:load={onFrameLoad}
+                {#if leftFor && leftFor.opening === opening}
+                    <ArtifactLeftScreen
+                        site={leftFor.site}
+                        owner={personNameToShow(opened.artifact.owner?.name)}
+                        back={backToThePage}
                     />
-                {/key}
+                {:else}
+                    {#key opening}
+                        <iframe
+                            title={$LL.chat.artifacts.frameTitle({ title, by: credit })}
+                            srcdoc={artifactHolderDocument(opened.version.url)}
+                            sandbox={HOLDER_SANDBOX}
+                            referrerpolicy="no-referrer"
+                            allow=""
+                            data-testid="artifactFrame"
+                            bind:this={frameElement}
+                            on:load={onFrameLoad}
+                        />
+                    {/key}
+                {/if}
                 {#if payView}
                     <div class="pay-line" class:closable={payView.closable} role="status" data-testid="artifactPayLine">
                         {#if payView.closable}
@@ -2039,9 +2150,11 @@
                     >
                         <span class="menu-text"
                             ><b>{$LL.chat.artifacts.openLink()}</b><small
-                                >{ownerStatus && !ownerStatus.held && !ownerStatus.on
+                                >{ownerStatus?.on
+                                    ? discoverCopy.openHelp
+                                    : ownerStatus && !ownerStatus.held
                                     ? discoverCopy.linkOnly
-                                    : discoverCopy.openHelp}</small
+                                    : $LL.chat.artifacts.openLinkHelp()}</small
                             ></span
                         >
                         <span class="radio" />
@@ -2061,6 +2174,17 @@
                         />
                     {/if}
                 </div>
+                {#if opened?.you.owner && shown}
+                    <TeamCopyShare
+                        artifactId={id}
+                        chat={actualCowebsite.chat}
+                        version={shown.number}
+                        title={shown.title ?? title}
+                        kind={opened.artifact.kind}
+                        {makerName}
+                        editedAt={shown.createdAt}
+                    />
+                {/if}
                 {#if sharedByLinkNow}
                     {#if publishState.kind === "published"}
                         <div class="publish-box" data-testid="artifactPublished">
@@ -2478,91 +2602,6 @@
         margin: 0 auto;
         padding: 12px;
         box-sizing: border-box;
-    }
-    .document {
-        padding: 16px;
-        font-size: 15px;
-        line-height: 1.55;
-        overflow-wrap: anywhere;
-    }
-    /* The game's own heading styles are big and capital; a document reads like a document. */
-    .document :global(h1),
-    .document :global(h2),
-    .document :global(h3),
-    .document :global(h4) {
-        margin: 1.2em 0 0.4em;
-        font-family: inherit;
-        font-weight: 700;
-        line-height: 1.25;
-        text-transform: none;
-        letter-spacing: 0;
-    }
-    .document :global(h1) {
-        font-size: 24px;
-    }
-    .document :global(h2) {
-        font-size: 20px;
-    }
-    .document :global(h3),
-    .document :global(h4) {
-        font-size: 16px;
-    }
-    .document :global(:first-child) {
-        margin-top: 0;
-    }
-    .document :global(p),
-    .document :global(ul),
-    .document :global(ol),
-    .document :global(blockquote),
-    .document :global(pre) {
-        margin: 0 0 0.8em;
-    }
-    .document :global(pre) {
-        padding: 10px 12px;
-        border-radius: 8px;
-        background: rgba(255, 255, 255, 0.06);
-        overflow: auto;
-    }
-    .document :global(code) {
-        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 13px;
-    }
-    .document :global(a) {
-        color: #c4b5fd;
-    }
-    /*
-     * A table: the document's "break anywhere" rule would shrink every column to one letter and make each row thousands of
-     * pixels tall, so a cell keeps to one line and a table wider than the window scrolls sideways inside the document. The
-     * page's own table style (outer space, stretched rows, centred headings) never applies.
-     */
-    .document :global(table) {
-        display: block;
-        max-width: 100%;
-        height: auto;
-        margin: 0 0 0.8em;
-        overflow-x: auto;
-        -webkit-overflow-scrolling: touch;
-        border: 0;
-        border-radius: 0;
-        border-collapse: collapse;
-        font-size: 13px;
-    }
-    .document :global(th),
-    .document :global(td) {
-        height: auto;
-        padding: 5px 10px;
-        border: 1px solid rgba(255, 255, 255, 0.18);
-        text-align: left;
-        text-transform: none;
-        letter-spacing: normal;
-        vertical-align: top;
-        white-space: nowrap;
-        overflow-wrap: normal;
-        word-break: normal;
-    }
-    .document :global(th) {
-        background: rgba(255, 255, 255, 0.08);
-        font-weight: 700;
     }
     .state {
         height: 100%;

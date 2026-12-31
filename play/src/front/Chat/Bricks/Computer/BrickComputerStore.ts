@@ -68,22 +68,19 @@ export async function loadBrickComputer(brickId: string): Promise<BrickComputerV
 
 export type ComputerAction = "give" | "turn-off" | "stop" | "take-over" | "hand-back" | "fill-details";
 
-/**
- * One of the owner's calls. Orbit answers with the computer (give, turn off, stop) or with the job (take over, hand back, the
- * one tap): either way the computer is read again so the page and the bar agree. True when Orbit accepted it.
- */
-export async function brickComputerAction(
+/** What one of the owner's calls came to: whether Orbit accepted it, and what the read that followed a refusal found (undefined: it could not be read; null: no read was made). */
+export type ActionOutcome = { ok: boolean; read: BrickComputerView | undefined | null };
+
+async function runComputerAction(
     brickId: string,
     action: ComputerAction,
     shown?: { what: string; where: string },
-    /** With "stop": the jobs the person saw when they tapped. Orbit ends only those (GPT's seventh note D2); a stop that names none is never sent. */
     confirmedJobIds?: string[]
-): Promise<boolean> {
+): Promise<ActionOutcome> {
     if (action === "stop" && !(confirmedJobIds && confirmedJobIds.length > 0)) {
         // A bare stop would end whatever is live when it lands, a job that began after the tap included: nothing is sent, and the page is read again
         console.warn("A Stop that named no jobs was not sent");
-        await loadBrickComputer(brickId);
-        return false;
+        return { ok: false, read: await loadBrickComputer(brickId) };
     }
     const sentAs = ticket(brickId);
     try {
@@ -98,17 +95,38 @@ export async function brickComputerAction(
         const view = parseBrickComputer(answer);
         if (view) put(brickId, view, sentAs);
         else if (parseJobAnswer(answer)) await loadBrickComputer(brickId);
-        else return false;
+        else return { ok: false, read: null };
         // Jobs Orbit LEFT (they began after the tap) are still running: the computer is read again so they show as they are
         const left = (answer as { left?: unknown } | null)?.left;
         if (action === "stop" && Array.isArray(left) && left.length > 0) await loadBrickComputer(brickId);
-        return true;
+        return { ok: true, read: null };
     } catch (error) {
         console.warn(`Could not ${action} a Brick's computer`, error);
         // A refusal (nothing waits for the person any more) means the page was old: read it again
-        await loadBrickComputer(brickId);
-        return false;
+        return { ok: false, read: await loadBrickComputer(brickId) };
     }
+}
+
+/**
+ * One of the owner's calls. Orbit answers with the computer (give, turn off, stop) or with the job (take over, hand back, the
+ * one tap): either way the computer is read again so the page and the bar agree. True when Orbit accepted it.
+ */
+export async function brickComputerAction(
+    brickId: string,
+    action: ComputerAction,
+    shown?: { what: string; where: string },
+    /** With "stop": the jobs the person saw when they tapped. Orbit ends only those (GPT's seventh note D2); a stop that names none is never sent. */
+    confirmedJobIds?: string[]
+): Promise<boolean> {
+    return (await runComputerAction(brickId, action, shown, confirmedJobIds)).ok;
+}
+
+/**
+ * A Stop of the jobs the person saw, with what the read after a refusal found, so the caller judges that read instead of reading again (#2255 review):
+ * a second read would make the person wait for nothing when the first one already said.
+ */
+export function brickComputerStop(brickId: string, confirmedJobIds: string[]): Promise<ActionOutcome> {
+    return runComputerAction(brickId, "stop", undefined, confirmedJobIds);
 }
 
 /**
