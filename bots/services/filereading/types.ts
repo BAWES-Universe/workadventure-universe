@@ -3,11 +3,15 @@
  * and never follows a link inside the file, so it can run in a parser process of its own (ParserPool) with nothing else around it.
  */
 
+import type { SheetPreview } from './limits';
+
 /** Which reader a file goes to. */
 export type ReaderKind = 'word' | 'spreadsheet' | 'presentation' | 'archive' | 'pdf';
 
 export interface ReadJob {
     kind: ReaderKind;
+    /** One preview policy per job, including all workbook members of an archive. */
+    sheet?: SheetPreview;
     /** The type the file was sent with; only used to word a refusal (a reader decides by the file's own bytes). */
     mimeType: string;
     /** How much text is kept. */

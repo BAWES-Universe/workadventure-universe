@@ -54,7 +54,7 @@ const finished = view({ status: 'finished', reviewed: 2, notYet: [] });
 async function reply(stream: () => AsyncGenerator<Chunk>) {
     const dm = await service(stream);
     const shown: string[] = [];
-    const out = await (dm as any).replyNow(BOT, person, 'check these', [], {
+    const out = await dm['replyNow'](BOT, person, 'check these', [], {
         roomId: '!room',
         onInterimMessage: async () => void shown.push('words'),
         onReviewCard: async (update: ReviewCardUpdate) => void shown.push(`${update.card.card}:${update.card.state}${update.card.ask ? ':ask' : ''}`),
@@ -120,7 +120,7 @@ describe('the review cards of a direct-message reply', () => {
             },
             { adminApiService: { endFileReview } }
         );
-        const out = await (dm as any).replyNow(BOT, person, 'check these', [], { roomId: '!room', onReviewCard: async () => undefined });
+        const out = await dm['replyNow'](BOT, person, 'check these', [], { roomId: '!room', onReviewCard: async () => undefined });
         await vi.waitFor(() => expect(endFileReview).toHaveBeenCalledWith(BOT, person.uuid, 'rev-1', undefined, '!room'));
         expect(out.reviewDone.cards.map((update: ReviewCardUpdate) => update.card.card)).toEqual(['finished']);
     });
@@ -133,7 +133,7 @@ describe('the review cards of a direct-message reply', () => {
             yield news({ kind: 'end', review: finished });
             throw new Error('provider down');
         });
-        const out = await (dm as any).replyNow(BOT, person, 'check these', [], {
+        const out = await dm['replyNow'](BOT, person, 'check these', [], {
             roomId: '!room',
             onReviewCard: async (update: ReviewCardUpdate) => void shown.push(`${update.card.card}:${update.card.state}`),
             onReviewNotes: async (text: string) => void notes.push(text),

@@ -3,11 +3,13 @@
  * and "Stop" acted on as it arrives, even while the reply that runs the review is still going.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import { MatrixDmBridge, type MatrixDmBridgeDeps } from '../matrix/MatrixDmBridge';
+import type { DmReplyHooks } from '../server/DmReplyService';
+import type { MatrixAppServiceClient } from '../matrix/MatrixAppServiceClient';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 import { ReplyReviews, clearReviewStops, reviewMoment, reviewStopped } from '../ai/ReviewCards';
 import type { ReviewView } from '../ai/FileReviewTypes';
-import { REVIEW_STOP_EVENT, reviewStopContent } from '../../libs/shared-utils/src/ReviewCard';
+import { REVIEW_STOP_EVENT, reviewStopContent, type ReviewCard } from '../../libs/shared-utils/src/ReviewCard';
 
 const config = { homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 'as-secret', hsToken: 'hs-secret' };
 const BOT = '0b7c1d2e-1111-4222-8333-944455556666';
@@ -32,7 +34,9 @@ const view = (over: Partial<ReviewView> = {}): ReviewView => ({
     ...over,
 });
 
-function makeClient(members: string[] = [ALICE, BOT_USER]): any {
+type ReviewMessage = { 'universe.review'?: ReviewCard; 'universe.review.notes'?: boolean };
+
+function makeClient(members: string[] = [ALICE, BOT_USER]) {
     let sent = 0;
     return {
         ensureRegistered: vi.fn(async () => undefined),
@@ -41,7 +45,7 @@ function makeClient(members: string[] = [ALICE, BOT_USER]): any {
         joinRoom: vi.fn(async () => undefined),
         leaveRoom: vi.fn(async () => undefined),
         sendText: vi.fn(async () => `$text${++sent}`),
-        sendMessage: vi.fn(async () => `$msg${++sent}`),
+        sendMessage: vi.fn<(from: string, room: string, content: ReviewMessage) => Promise<string>>(async () => `$msg${++sent}`),
         sendEvent: vi.fn(async () => '$sent'),
         setTyping: vi.fn(async () => undefined),
         getJoinedMembers: vi.fn(async () => members),
@@ -54,7 +58,7 @@ function makeClient(members: string[] = [ALICE, BOT_USER]): any {
     };
 }
 
-function makeDeps(): any {
+function makeDeps(): MatrixDmBridgeDeps {
     const rooms = new Map<string, string>([[ROOM, BOT]]);
     return {
         getBotConfig: vi.fn(async () => ({ botId: BOT, name: 'Guide', enabled: true, aiProviderRef: 'p' })),
@@ -67,15 +71,24 @@ function makeDeps(): any {
             getDmRoomBot: vi.fn(async (r: string) => rooms.get(r) ?? null),
             forgetDmRoom: vi.fn(async (r: string) => void rooms.delete(r)),
         },
-    };
+    } as unknown as MatrixDmBridgeDeps;
 }
 
 const message = (body: string): MatrixEvent => ({ type: 'm.room.message', room_id: ROOM, sender: ALICE, event_id: `$in${Math.random()}`, content: { msgtype: 'm.text', body }, origin_server_ts: Date.now() });
 const stopTap = (sender = ALICE, cardEventId = '$msg1'): MatrixEvent => ({ type: REVIEW_STOP_EVENT, room_id: ROOM, sender, event_id: `$stop${Math.random()}`, content: { ...reviewStopContent('rev-1', cardEventId) } });
-const contents = (client: any): any[] => client.sendMessage.mock.calls.map((call: unknown[]) => call[2]);
+const contents = (client: ReturnType<typeof makeClient>) => client.sendMessage.mock.calls.map((call) => call[2]);
+
+function makeBridge(client: ReturnType<typeof makeClient>, deps: MatrixDmBridgeDeps) {
+    return new MatrixDmBridge(config, client as unknown as MatrixAppServiceClient, deps);
+}
+
+function spyOnWaiting(bridge: MatrixDmBridge) {
+    const internal = bridge as unknown as { rememberWaiting: MatrixDmBridge['rememberWaiting'] };
+    return vi.spyOn(internal, 'rememberWaiting').mockResolvedValue(undefined);
+}
 
 /** A reply that works on a review as the real one does: cards while it runs, the finished card held for after the words. */
-const reviewing = (finish: boolean) => async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: any) => {
+const reviewing = (finish: boolean) => async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: DmReplyHooks) => {
     const reviews = new ReplyReviews();
     for (const update of reviews.heard({ kind: 'note', review: view() })) await hooks.onReviewCard(update);
     if (finish) reviews.heard({ kind: 'end', review: view({ status: 'finished', reviewed: 2, notYet: [] }) });
@@ -91,7 +104,7 @@ describe('the review cards in a direct chat', () => {
         const client = makeClient();
         const deps = makeDeps();
         deps.reply = vi.fn(reviewing(true));
-        await new MatrixDmBridge(config, client, deps).onEvent(message('check all of these'));
+        await makeBridge(client, deps).onEvent(message('check all of these'));
         const [first, update, done, notes] = contents(client);
         expect(first).toMatchObject({ msgtype: 'm.notice', 'universe.review': { card: 'progress', state: 'running' } });
         expect(update).toMatchObject({ 'm.relates_to': { rel_type: 'm.replace', event_id: '$msg1' }, 'm.new_content': { 'universe.review': { card: 'progress', state: 'finished' } } });
@@ -107,7 +120,7 @@ describe('the review cards in a direct chat', () => {
         client.sendText.mockRejectedValueOnce(new Error('refused'));
         const deps = makeDeps();
         deps.reply = vi.fn(reviewing(true));
-        await new MatrixDmBridge(config, client, deps).onEvent(message('check all of these'));
+        await makeBridge(client, deps).onEvent(message('check all of these'));
         const sent = contents(client);
         expect(sent.filter((content) => content['universe.review']?.card === 'finished')).toHaveLength(1);
         expect(sent.filter((content) => content['universe.review.notes'])).toHaveLength(1);
@@ -117,8 +130,8 @@ describe('the review cards in a direct chat', () => {
         for (const words of ['', 'Done reviewing.']) {
             const client = makeClient();
             const deps = makeDeps();
-            deps.reply = vi.fn(async (...args: unknown[]) => ({ ...(await (reviewing(true) as (...all: unknown[]) => Promise<object>)(...args)), text: words }));
-            await new MatrixDmBridge(config, client, deps).onEvent(message('check all of these'));
+            deps.reply = vi.fn(async (...args: Parameters<MatrixDmBridgeDeps['reply']>) => ({ ...(await reviewing(true)(...args)), text: words }));
+            await makeBridge(client, deps).onEvent(message('check all of these'));
             const done = contents(client).find((content) => content['universe.review']?.card === 'finished');
             expect(done['universe.review'].alone).toBe(words ? undefined : true);
         }
@@ -140,9 +153,9 @@ describe('the review cards in a direct chat', () => {
             const client = makeClient();
             const deps = makeDeps();
             deps.reply = vi.fn(async () => ({ text: '', media: [], reviewDone }));
-            const bridge = new MatrixDmBridge(config, client, deps);
+            const bridge = makeBridge(client, deps);
             const answered = vi.fn(async () => undefined);
-            await (bridge as any).onEvent(message('check all of these'), { answered, paid: async () => undefined });
+            await bridge.onEvent(message('check all of these'), { answered, paid: async () => undefined });
             const told = contents(client).filter((content) => content['universe.review']?.alone);
             expect(told.map((content) => content['universe.review'].card)).toEqual([reviewDone.cards.at(-1)!.card.card]);
             expect(answered).toHaveBeenCalledTimes(1);
@@ -155,9 +168,9 @@ describe('the review cards in a direct chat', () => {
             client.sendText.mockRejectedValue(new Error('refused'));
             const deps = makeDeps();
             deps.reply = vi.fn(reviewing(finish));
-            const bridge = new MatrixDmBridge(config, client, deps);
-            const again = vi.spyOn(bridge as any, 'rememberWaiting').mockResolvedValue(undefined);
-            await (bridge as any).handleMessage(message('check all of these'), true);
+            const bridge = makeBridge(client, deps);
+            const again = spyOnWaiting(bridge);
+            await bridge['handleMessage'](message('check all of these'), true);
             const done = contents(client).filter((content) => content['universe.review']?.card === 'finished');
             expect(done).toHaveLength(finish ? 1 : 0);
             if (finish) expect(done[0]['universe.review'].alone).toBe(true);
@@ -170,15 +183,15 @@ describe('the review cards in a direct chat', () => {
             const client = makeClient();
             const deps = makeDeps();
             // As the reply service does when the provider fails after every file was read: the finished card is handed over, then the reply reads as failed
-            deps.reply = vi.fn(async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: any) => {
+            deps.reply = vi.fn(async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: DmReplyHooks) => {
                 const reviews = new ReplyReviews();
                 reviews.heard({ kind: 'end', review: view({ status: 'finished', reviewed: 2, notYet: [] }) });
                 for (const update of reviews.end(true).done!.cards) await hooks.onReviewCard(update);
                 return { text: '', media: [], failed: true };
             });
-            const bridge = new MatrixDmBridge(config, client, deps);
-            const again = vi.spyOn(bridge as any, 'rememberWaiting').mockResolvedValue(undefined);
-            await (bridge as any).handleMessage(message('check all of these'), catchUp);
+            const bridge = makeBridge(client, deps);
+            const again = spyOnWaiting(bridge);
+            await bridge['handleMessage'](message('check all of these'), catchUp);
             const done = contents(client).filter((content) => content['universe.review']?.card === 'finished');
             expect(done).toHaveLength(1);
             expect(done[0]['universe.review'].alone).toBe(catchUp ? true : undefined);
@@ -193,9 +206,9 @@ describe('the review cards in a direct chat', () => {
         client.sendText.mockRejectedValue(new Error('refused'));
         const deps = makeDeps();
         deps.reply = vi.fn(reviewing(true));
-        const bridge = new MatrixDmBridge(config, client, deps);
-        await (bridge as any).botForRoom(ROOM, true);
-        (bridge as any).roomMembers.set(ROOM, new Set([ALICE, BOT_USER]));
+        const bridge = makeBridge(client, deps);
+        await bridge['botForRoom'](ROOM, true);
+        bridge['roomMembers'].set(ROOM, new Set([ALICE, BOT_USER]));
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
         const done = contents(client).filter((content) => content['universe.review']?.card === 'finished');
         expect(done).toHaveLength(1);
@@ -207,10 +220,10 @@ describe('the review cards in a direct chat', () => {
         for (const words of ['Created it. Here is the review.', '']) {
             const client = makeClient();
             const deps = makeDeps();
-            deps.reply = vi.fn(async (...args: unknown[]) => ({ ...(await (reviewing(true) as (...all: unknown[]) => Promise<object>)(...args)), text: words }));
-            const bridge = new MatrixDmBridge(config, client, deps);
-            await (bridge as any).botForRoom(ROOM, true);
-            (bridge as any).roomMembers.set(ROOM, new Set([ALICE, BOT_USER]));
+            deps.reply = vi.fn(async (...args: Parameters<MatrixDmBridgeDeps['reply']>) => ({ ...(await reviewing(true)(...args)), text: words }));
+            const bridge = makeBridge(client, deps);
+            await bridge['botForRoom'](ROOM, true);
+            bridge['roomMembers'].set(ROOM, new Set([ALICE, BOT_USER]));
             await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
             const sent = contents(client);
             const done = sent.filter((content) => content['universe.review']?.card === 'finished');
@@ -224,7 +237,7 @@ describe('the review cards in a direct chat', () => {
         const client = makeClient([ALICE, BOT_USER, BOB]);
         const deps = makeDeps();
         deps.reply = vi.fn(reviewing(true));
-        await new MatrixDmBridge(config, client, deps).onEvent(message('check all of these'));
+        await makeBridge(client, deps).onEvent(message('check all of these'));
         expect(JSON.stringify(contents(client))).not.toContain('universe.review');
         expect(client.uploadMedia).not.toHaveBeenCalled();
     });
@@ -232,7 +245,7 @@ describe('the review cards in a direct chat', () => {
     it('Stop ends the review and shows the card stopped, with the two choices when nothing is running', async () => {
         const client = makeClient();
         const deps = makeDeps();
-        const bridge = new MatrixDmBridge(config, client, deps);
+        const bridge = makeBridge(client, deps);
         const tap = stopTap(ALICE, '$card');
         bridge.seen(tap);
         await bridge.onEvent(tap);
@@ -250,14 +263,14 @@ describe('the review cards in a direct chat', () => {
         const held = new Promise<void>((resolve) => (release = resolve));
         let started!: () => void;
         const running = new Promise<void>((resolve) => (started = resolve));
-        deps.reply = vi.fn(async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: any) => {
+        deps.reply = vi.fn(async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: DmReplyHooks) => {
             const reviews = new ReplyReviews();
             for (const update of reviews.heard({ kind: 'note', review: view() })) await hooks.onReviewCard(update);
             started();
             await held;
             return { text: 'Stopped.', media: [] };
         });
-        const bridge = new MatrixDmBridge(config, client, deps);
+        const bridge = makeBridge(client, deps);
         const answering = bridge.onEvent(message('check all of these'));
         await running;
         const tap = stopTap();
@@ -283,13 +296,13 @@ describe('the review cards in a direct chat', () => {
         let started!: () => void;
         const running = new Promise<void>((resolve) => (started = resolve));
         let asked = 0;
-        deps.reply = vi.fn(async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: any) => {
+        deps.reply = vi.fn(async (_bot: string, _person: unknown, _text: string, _files: unknown, hooks: DmReplyHooks) => {
             asked = hooks.askedAt;
             started();
             await held;
             return { text: 'Stopped.', media: [] };
         });
-        const bridge = new MatrixDmBridge(config, client, deps);
+        const bridge = makeBridge(client, deps);
         const answering = bridge.carryOnWith(ROOM, { uuid: 'uuid-alice', name: 'Alice', matrixUserId: ALICE, isGuest: false }, 'Continue review');
         await running;
         const tap = stopTap();
@@ -304,13 +317,13 @@ describe('the review cards in a direct chat', () => {
     it('after a restart, puts no stopped card into a chat a third person is in, and none when one joins while Orbit is asked', async () => {
         const three = makeClient([ALICE, BOT_USER, BOB]);
         const deps = makeDeps();
-        await new MatrixDmBridge(config, three, deps).onEvent(stopTap(ALICE, '$card'));
+        await makeBridge(three, deps).onEvent(stopTap(ALICE, '$card'));
         expect(deps.stopReview).toHaveBeenCalledTimes(1);
         expect(contents(three)).toEqual([]);
 
         const client = makeClient();
         const later = makeDeps();
-        const bridge = new MatrixDmBridge(config, client, later);
+        const bridge = makeBridge(client, later);
         later.stopReview = vi.fn(async () => {
             bridge.seen({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, event_id: '$join', content: { membership: 'join' } });
             return view({ status: 'stopped', stopReason: 'you_stopped' });
@@ -325,12 +338,12 @@ describe('the review cards in a direct chat', () => {
     it('ignores a tap from a bot, from someone not in the chat, or from someone who may not chat with the Brick', async () => {
         const client = makeClient();
         const deps = makeDeps();
-        const bridge = new MatrixDmBridge(config, client, deps);
+        const bridge = makeBridge(client, deps);
         await bridge.onEvent(message('hello'));
         await bridge.onEvent(stopTap(BOT_USER));
         await bridge.onEvent(stopTap(BOB));
         deps.checkAccess = vi.fn(async () => ({ allowed: false, reason: 'not_allowed', user: null }));
-        const other = new MatrixDmBridge(config, client, deps);
+        const other = makeBridge(client, deps);
         await other.onEvent(stopTap());
         expect(deps.stopReview).not.toHaveBeenCalled();
     });

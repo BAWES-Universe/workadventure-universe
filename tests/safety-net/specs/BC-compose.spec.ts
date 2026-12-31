@@ -218,7 +218,7 @@ test("BC-049 @local A text file or an audio file over 10 MiB is refused and the 
         mimeType: "audio/mpeg",
         buffer: Buffer.alloc(10 * 1024 * 1024 + 1024),
     });
-    await expect(panel(page).getByRole("alert")).toHaveText("That isn't an audio file. Use an MP3, WAV or OGG.");
+    await expect(panel(page).getByRole("alert")).toHaveText("Choose a smaller audio file. The broadcast limit is 10 MB.");
     expect(await panel(page).getByText("Listen before you send").count()).toBe(before);
 });
 

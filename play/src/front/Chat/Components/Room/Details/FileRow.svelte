@@ -28,6 +28,7 @@
     let url: string | undefined = src;
     let unsubscribe: Unsubscriber | undefined;
     let waiting = false;
+    let askedByTap = false;
     let waitTimeout: ReturnType<typeof setTimeout> | undefined;
 
     // A fetch that never brings the file gives up, so the next tap asks again.
@@ -71,7 +72,13 @@
         if (waiting) return;
         waiting = true;
         waitTimeout = setTimeout(stopWaiting, FILE_WAIT_MS);
+        // A big web page file waits to be asked for. One tap asks once: a failed download must not ask again by itself.
+        askedByTap = false;
         unsubscribe ??= message.content.subscribe((content) => {
+            if (waiting && !askedByTap && !content.url && content.deferred) {
+                askedByTap = true;
+                content.deferred.load();
+            }
             url = content.url;
             if (url && waiting) {
                 waiting = false;

@@ -326,6 +326,20 @@ describe("the review cards", () => {
         expect(button("Stop")).toBeUndefined();
     });
 
+    it("keeps the counts, locations and resend action in Arabic when a review finishes", async () => {
+        strings = "ar-SA";
+        const pickFiles = vi.fn();
+        const review = draw(base, actionsWith({ pickFiles }).actions);
+        review.set(done);
+        await tick();
+        expect(words()).toContain("7 سليمة 2 للإصلاح 1 لم تُقرأ");
+        expect(words()).toContain("Supplier-A.pdf، صفحة 3");
+        expect(words()).toContain("Prices.xlsx، ورقة 2");
+        expect(words()).toContain("تعذّر فتح Scans.7z");
+        button("إرسال")?.click();
+        expect(pickFiles).toHaveBeenCalledOnce();
+    });
+
     it("is drawn in Arabic from the Arabic strings", () => {
         strings = "ar-SA";
         draw({ ...base, card: "progress", reviewed: 6, cantRead: [] });

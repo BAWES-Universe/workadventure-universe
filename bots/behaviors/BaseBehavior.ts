@@ -2679,6 +2679,8 @@ export abstract class BaseBehavior {
                     maxTextChars,
                     ...(where.others?.length ? { others: where.others } : {}),
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
+                    // The note says so, and the Brick can tell them what happened when the file comes up
+                    onFull: () => nameNote?.(file.note, `[file · "${file.upload.name.replace(/[[\]\n\r"]/g, ' ')}" · not kept: their Drive is full]`),
                     onRef: (ref) => {
                         if (file.upload.eventId) rememberReviewSource(where.botId, ref, file.upload.eventId);
                         nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds }));

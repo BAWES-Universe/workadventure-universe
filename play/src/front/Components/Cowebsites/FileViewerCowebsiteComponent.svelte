@@ -12,8 +12,8 @@
         type FileViewerKind,
     } from "../../FileViewer/fileKinds";
     import type { ViewerController, ViewerView } from "../../FileViewer/viewerController";
-    import { MAX_SPREADSHEET_BYTES } from "../../FileViewer/spreadsheet";
-    import { MAX_WORD_BYTES } from "../../FileViewer/wordDocument";
+    import { isPageFile } from "../../FileViewer/htmlPage";
+    import { MB, fileLimits, freshenFileLimits } from "../../FileViewer/FileLimits";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
     import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
     import { fileBadgeFor } from "../EmbedScreens/describeCoWebsite";
@@ -25,7 +25,18 @@
     import FileViewerText from "./FileViewer/FileViewerText.svelte";
     import FileViewerWord from "./FileViewer/FileViewerWord.svelte";
     import FileViewerAudio from "./FileViewer/FileViewerAudio.svelte";
-    import { IconDots, IconDownload, IconLayoutSidebar, IconMinus, IconPlus, IconSearch, IconSend } from "@wa-icons";
+    import FileViewerPage from "./FileViewer/FileViewerPage.svelte";
+    import {
+        IconCode,
+        IconDots,
+        IconDownload,
+        IconEye,
+        IconLayoutSidebar,
+        IconMinus,
+        IconPlus,
+        IconSearch,
+        IconSend,
+    } from "@wa-icons";
 
     export let actualCowebsite: FileViewerCoWebsite;
     export let visible: boolean;
@@ -35,8 +46,6 @@
      */
     export let parked = false;
 
-    /** A file this big is not drawn in the page: it is offered as a download instead. */
-    const MAX_VIEWER_BYTES = 100 * 1024 * 1024;
     /** Below this panel width (a phone) the row is the phone one: icon, name, Search, Download. */
     const COMPACT_WIDTH = 440;
     /** Below this panel width the zoom hides, so the name keeps its room. */
@@ -61,6 +70,8 @@
     let rowCount: number | undefined;
     let sheetCount = 0;
     let menuOpen = false;
+    /** An HTML file runs as a page; the person can turn to its code and back. */
+    let codeOn = actualCowebsite.source.showCode === true;
     let findOpen = false;
     let findQuery = "";
     let findTimer: ReturnType<typeof setTimeout> | undefined;
@@ -70,6 +81,7 @@
     const abort = new AbortController();
 
     $: compact = panelWidth > 0 && panelWidth < COMPACT_WIDTH;
+    $: isPage = kind === "code" && isPageFile(source.name) && bytes !== undefined;
 
     /** Left the front before its file was read: see below. */
     let abandoned = false;
@@ -96,11 +108,13 @@
     $: pageListShown = controller?.pageList?.shown ?? readable(false);
     $: matches = controller?.search?.matches ?? readable(undefined);
 
-    const badge = fileBadgeFor(source.name);
+    const badge = source.card?.badge ?? fileBadgeFor(source.name);
     const isOldWord = fileKindOf(source.name) === "oldword";
     // A song plays from the link chat already holds: nothing is read first. Its name is the chat player's title.
     const audio = source.audio;
-    const shownName = audio ? audioFileTitle(source.name) ?? $LL.chat.audioFile.untitled() : source.name;
+    const shownName = audio
+        ? audioFileTitle(source.name) ?? $LL.chat.audioFile.untitled()
+        : source.card?.title ?? source.name;
     let audioDuration: number | undefined;
     $: sender = source.sentByMe
         ? $LL.chat.fileViewer.fromYou()
@@ -126,6 +140,7 @@
         !(kind && NO_BROWSER_VIEWER_KINDS.has(kind));
 
     async function open(): Promise<void> {
+        freshenFileLimits();
         if (audio) {
             kind = "audio";
             phase = "ready";
@@ -138,9 +153,9 @@
             const fileKind = fileKindOf(source.name);
             if (
                 !fileKind ||
-                loaded.byteLength > MAX_VIEWER_BYTES ||
-                (fileKind === "word" && loaded.byteLength > MAX_WORD_BYTES) ||
-                (fileKind === "excel" && loaded.byteLength > MAX_SPREADSHEET_BYTES) ||
+                loaded.byteLength > fileLimits.previewMb * MB ||
+                (fileKind === "word" && loaded.byteLength > fileLimits.wordMb * MB) ||
+                (fileKind === "excel" && loaded.byteLength > fileLimits.sheetMb * MB) ||
                 !bytesMatchKind(fileKind, source.name, new Uint8Array(loaded))
             ) {
                 phase = "failed";
@@ -167,7 +182,7 @@
     }
 
     function sendTo(): void {
-        source.sendTo?.();
+        source.sendTo?.(bytes);
     }
 
     function openInNewTab(): void {
@@ -285,7 +300,7 @@
     class:compact
     class:hidden={!visible}
     role="dialog"
-    aria-label={source.name}
+    aria-label={source.card?.title ?? source.name}
     tabindex="-1"
     on:focusin={onFocusIn}
     on:focusout={onFocusOut}
@@ -405,6 +420,25 @@
                     </div>
                 {/if}
             </div>
+        {/if}
+
+        {#if isPage}
+            <button
+                type="button"
+                class="open-here-action"
+                class:picked={codeOn}
+                title={codeOn ? $LL.chat.artifacts.preview() : $LL.chat.artifacts.code()}
+                aria-label={codeOn ? $LL.chat.artifacts.preview() : $LL.chat.artifacts.code()}
+                aria-pressed={codeOn}
+                on:click={() => {
+                    codeOn = !codeOn;
+                    // What the panel shows now, for a later "open this file" from the chat (openFileViewer.ts).
+                    actualCowebsite.source.showCode = codeOn;
+                }}
+                data-testid="fileViewerCode"
+            >
+                {#if codeOn}<IconEye font-size="20" />{:else}<IconCode font-size="20" />{/if}
+            </button>
         {/if}
 
         {#if source.sendTo}
@@ -529,6 +563,8 @@
             on:failed={onReaderFailed}
             on:download={download}
         />
+    {:else if bytes && isPage && !codeOn}
+        <FileViewerPage {bytes} name={source.name} />
     {:else if bytes && kind && TEXT_KINDS.has(kind)}
         <FileViewerText
             {bytes}

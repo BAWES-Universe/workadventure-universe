@@ -11,8 +11,9 @@
  *  - offered only for a real gap: a file the chat can already read is refused unless the model names what it cannot do (`gap`);
  *  - turning the computer on starts nothing: the "computer is off" card only asks again when the person says it is on.
  */
+import { botFileLimits, MiB } from '../services/FileLimits';
 import type { AdminApiService, FileReachCall } from '../server/AdminApiService';
-import { BRIEF_MAX, CARD_LINE_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, HANDOFF_MAX_BYTES, OFFER_FILE_TOOL, fileJobArgsOf, quoted, readAsJoined, readAsPlain, sizeWords, type FileJobArgs } from '../mcp/ComputerFileCard';
+import { BRIEF_MAX, CARD_LINE_MAX, COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, OFFER_FILE_TOOL, fileJobArgsOf, quoted, readAsJoined, readAsPlain, type FileJobArgs } from '../mcp/ComputerFileCard';
 import { holdsSecret } from '../server/hideSecretsInChat';
 import { startKeyFor } from './ComputerTools';
 
@@ -92,7 +93,8 @@ export async function runOfferFileTool(raw: Record<string, unknown>, deps: Offer
     if (file.source !== 'person' || file.mine !== true || file.inThisChat !== true) return { offered: false, error: "That file isn't one they sent in this chat, so nothing was asked." };
     const bytes = file.sizeBytes;
     if (typeof bytes !== 'number' || !Number.isInteger(bytes) || bytes < 1) return { offered: false, error: "That file's size isn't known, so it can't go to the computer." };
-    if (bytes > HANDOFF_MAX_BYTES) return { offered: false, error: `That file is ${sizeWords(bytes)}, more than the computer takes (${sizeWords(HANDOFF_MAX_BYTES)}). Tell them in one line.` };
+    const maxMb = botFileLimits().computerInputMb;
+    if (bytes > maxMb * MiB) return { offered: false, error: `That file is ${bytes} bytes and exceeds the ${maxMb} MB limit for the computer. Tell them in one line.` };
     // A real gap only: a file the chat read has no use for the computer unless the Brick says what the chat could not do
     if (file.text.state === 'kept' && (file.text.chars ?? 0) > 0 && !gap) {
         return { offered: false, note: 'You could read this file in chat already. Do the job from what you read. Only if there is something in it you could not do here, call this again and say what in gap.' };
@@ -122,7 +124,9 @@ const NOT_STARTED: Record<string, string> = {
     file_gone: "That file isn't there any more, so nothing was started.",
     file_not_yours: "That file isn't yours to send from here, so nothing was started.",
     file_not_dm: 'A file only goes from a direct chat with Brick, so nothing was started.',
-    file_too_big: `That file is bigger than the computer takes (${sizeWords(HANDOFF_MAX_BYTES)}), so nothing was started.`,
+    get file_too_big() {
+        return `That file is bigger than the computer takes (${botFileLimits().computerInputMb} MB), so nothing was started.`;
+    },
     off: "Brick's computer is off, so nothing was started.",
     not_open: "Brick's computer isn't ready, so nothing was started.",
     rule: 'A rule you set stopped it, so nothing was started.',
@@ -165,6 +169,7 @@ export async function startFileJob(
 ): Promise<unknown> {
     const args = fileJobArgsOf(raw);
     if (!args) return { error: 'The card could not be read, so nothing was started.', outcome: 'not_sent' };
+    // A replay may already have a job. Orbit looks up this start key before applying today's size check to a new job.
     const startKey = startKeyFor(botId, args.room, attemptId, 'file', approvedAt !== undefined && Number.isFinite(approvedAt) ? approvedAt : tapTime(`${botId}|${args.room}|${attemptId}`, now));
     // Orbit keeps a job made by a start that asks to be confirmed (every start does) unconfirmed until the game says it has seen it, and while one is unconfirmed the person's next start with another key
     // makes nothing and answers `earlier`. A job is seen when the person has been TOLD of it: the confirmation goes after the card shows the result (`afterCard`), never before, so a card that could not
@@ -232,6 +237,7 @@ export async function askAgainWhenOn(
 ): Promise<unknown> {
     const args = fileJobArgsOf(raw);
     if (!args) return { error: 'The card could not be read, so nothing was asked.', outcome: 'not_sent' };
+    if (args.bytes > botFileLimits().computerInputMb * MiB) return { error: NOT_STARTED.file_too_big, outcome: 'not_sent' };
     const state = await admin.computerState(botId, personUuid).catch(() => null);
     if (!state || state.read === false) return { error: "I couldn't check the computer just now, so nothing was asked. Ask me again here in chat in a moment.", outcome: 'not_sent' };
     if (!state.on) return { error: "The computer is still off, so nothing was asked and nothing started. Turn it on under Computer on your Brick page, then ask me again here.", outcome: 'not_sent' };
