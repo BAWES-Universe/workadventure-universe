@@ -5,7 +5,7 @@ import { discoverWords } from "../../../i18n/discover";
 import arabic from "../../../i18n/ar-SA/chat";
 import { REPORT_MAX } from "../../../common/Discover";
 import { type DiscoverCard, getStarred } from "./api";
-import { destination, inDiscover, openDiscover } from "./open";
+import { destination, inDiscover, openBrickTemplates, openDiscover } from "./open";
 import Discover from "./Discover.svelte";
 import OpenActions from "./OpenActions.svelte";
 import GalleryWindow from "./GalleryWindow.svelte";
@@ -27,6 +27,7 @@ vi.mock("../../Connection/ConnectionManager", () => ({ connectionManager: { goTo
 vi.mock("../../Connection/LocalUserStore", () => ({
     localUserStore: {
         isLogged: () => session.token === "member",
+        storedTokenIsAccounts: () => session.token === "member",
         getLocalUser: () => ({ uuid: session.token }),
         getAuthToken: () => session.token,
     },
@@ -182,6 +183,42 @@ describe("Discover in the artifact window", () => {
         expect(cards()).toHaveLength(0);
     });
 
+    it.each(["en-US", "ar-SA"] as const)(
+        "opens Brick templates with the existing kind filter and keeps it while searching (%s)",
+        async (language) => {
+            const { setLocale } = await import("../../../i18n/i18n-svelte");
+            setLocale(language);
+            const said = discoverWords(language);
+            page.mockImplementation(({ format }) => ({
+                items: [format === "brick_template" ? template : quiz],
+                next: null,
+            }));
+            view = new GalleryWindow({ target: list, props: { visible: true } });
+            openBrickTemplates();
+            await arrived(template.title);
+            expect(page).toHaveBeenCalledOnce();
+            expect(page).toHaveBeenCalledWith({ shelf: "new", format: "brick_template" });
+            expect(find(".chips [aria-pressed=true]").textContent?.trim()).toBe(said.templates);
+            expect(find(".gallery").dir).toBe(language === "ar-SA" ? "rtl" : "ltr");
+            await search("music");
+            await arrived(template.title);
+            expect(page).toHaveBeenLastCalledWith({ shelf: "new", format: "brick_template", search: "music" });
+            find("form[role=search] button[type=button]").click();
+            await tick();
+            await arrived(template.title);
+            expect(page).toHaveBeenLastCalledWith({ shelf: "new", format: "brick_template" });
+            await byLabel(said.all);
+            await arrived(quiz.title);
+            expect(find('[data-testid="discoverShelf"]').textContent).toBe(said.all);
+            openBrickTemplates();
+            await arrived(template.title);
+            expect(text()).not.toContain(quiz.title);
+            openDiscover();
+            await arrived(quiz.title);
+            expect(text()).not.toContain(template.title);
+        }
+    );
+
     it("labels only new listings since the previous visit and leaves the full New shelf available", async () => {
         const yesterday = Date.now() - 86400000;
         sessionStorage.setItem("discover:lastVisit:member", String(yesterday));
@@ -202,6 +239,27 @@ describe("Discover in the artifact window", () => {
         await click("AllNew");
         await arrived(template.title);
         expect(text()).not.toContain("New since");
+    });
+
+    it("draws a listed template's first thing to try on its plain cover, and no user picture", async () => {
+        const line = "Make a 30 second jingle for my shop";
+        page.mockImplementation(({ shelf }) => ({
+            items: shelf === "picks" ? [{ ...template, firstThing: line }] : [quiz],
+            next: null,
+        }));
+        mount();
+        await arrived(template.title);
+        const [card, app] = [template.title, quiz.title].map((title) =>
+            Array.from(cards()).find((one) => one.querySelector("strong")?.textContent === title)
+        );
+        const cover = card?.querySelector(".cover");
+        expect(cover?.querySelector(".first")?.textContent).toBe("\u201c" + line + "\u201d");
+        // The mock's Brick cover carries the line, not the name: the name is under the cover.
+        expect(cover?.textContent).not.toContain(template.title);
+        expect(card?.querySelector(".sr")?.textContent).toContain(line);
+        expect(card?.querySelector("img")).toBeNull();
+        expect(app?.querySelector(".first")).toBeNull();
+        expect(app?.querySelector(".cover")?.textContent).toContain(quiz.title);
     });
 
     it("starts with real Picks, All first in the shelf row, then searches by kind using the server", async () => {

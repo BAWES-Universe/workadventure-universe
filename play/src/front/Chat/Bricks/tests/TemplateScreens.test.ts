@@ -13,6 +13,9 @@ const game = vi.hoisted(() => ({
     getMadeFrom: vi.fn<(id: string) => Promise<unknown>>(),
     takeTemplateUpdate: vi.fn<(id: string, version: number, take: string[]) => Promise<unknown>>(),
     closeModal: vi.fn<() => void>(),
+    restore: vi.fn(),
+    openChat: vi.fn(),
+    front: vi.fn(),
     closeAllModals: vi.fn<() => void>(),
     openModal: vi.fn<(component: unknown, props: Record<string, unknown>) => void>(),
     warn: vi.fn<(message: string) => void>(),
@@ -42,6 +45,9 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         takeTemplateUpdate: game.takeTemplateUpdate,
     },
 }));
+vi.mock("../../ChatSheetStore", () => ({ restoreChatAfterFile: game.restore }));
+vi.mock("../../openChat", () => ({ openChat: game.openChat }));
+vi.mock("../../../Stores/WindowInFrontStore", () => ({ windowInFrontStore: { set: game.front } }));
 vi.mock("../MyBricksStore", () => ({ makeMyBrickFromTemplate: game.makeFromTemplate }));
 vi.mock("../BrickChat", () => ({ openBrickChat: game.openBrickChat }));
 vi.mock("../Templates/OpenBrick", () => ({ openBrickPage: game.openBrickPage }));
@@ -237,6 +243,25 @@ describe("Brick templates, the game half (#2008)", () => {
                 ?.dispatchEvent(new Event("submit", { cancelable: true }));
             await settle();
             expect(game.makeFromTemplate).toHaveBeenCalledWith("t1", "Melody", true, 2);
+        });
+
+        it("restores the chat and opens setup in front of Discover after creating a Brick that needs it", async () => {
+            game.getTemplatePreview.mockResolvedValue({ template: template() });
+            game.makeFromTemplate.mockResolvedValue({
+                brick: { id: "new" },
+                used: { view: { setup: { setupRequired: true } }, routinesAdded: 0, routinesLeftOut: 0 },
+            });
+            await open({ discover: { version: 2 } });
+            expect(game.restore).not.toHaveBeenCalled();
+            byId("templateCreate")!
+                .closest("form")!
+                .dispatchEvent(new Event("submit", { cancelable: true }));
+            await settle();
+            expect(game.restore).toHaveBeenCalledOnce();
+            expect(game.openChat).toHaveBeenCalledWith("person");
+            expect(game.front).toHaveBeenCalledWith("chat");
+            expect(game.openBrickPage).toHaveBeenCalledWith("new");
+            expect(game.openBrickChat).not.toHaveBeenCalled();
         });
 
         it("lets the instructions be read on the Discover sheet, and offers nothing to read when there are none", async () => {

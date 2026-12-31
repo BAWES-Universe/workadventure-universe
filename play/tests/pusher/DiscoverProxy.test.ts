@@ -95,6 +95,13 @@ describe("Discover proxy", () => {
         expect((await request("discover/page", {}, "")).status).toBe(401);
     });
 
+    it("passes a template's first thing to try on to the card", async () => {
+        const template = { ...item, kind: "brick_template", artifactKind: null, firstThing: "Start a quiz round" };
+        post.mockResolvedValue({ data: { items: [template], next: null } });
+        const result = await request("discover/page", { shelf: "new" }, "guest");
+        expect(await result.json()).toEqual({ items: [template], next: null });
+    });
+
     it.each([
         ["discover/star", { ...target, starred: true }],
         ["discover/starred", {}],

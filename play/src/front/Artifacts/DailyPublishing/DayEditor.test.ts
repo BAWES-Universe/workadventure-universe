@@ -98,6 +98,25 @@ describe("Private publishing notes and deliberate public pins", () => {
         expect(document.body.textContent).not.toContain(words.saved);
     });
 
+    it("follows a fresh note for the same day until I start writing, including an unsaved deletion", async () => {
+        view = new DayEditor({ target: document.body, props });
+        const field = document.querySelector("textarea") as HTMLTextAreaElement;
+        view.$set({ day: { ...day, note: "Updated elsewhere" } });
+        await tick();
+        expect(field.value).toBe("Updated elsewhere");
+        expect(button(words.saveNote).disabled).toBe(true);
+        await write(field, "");
+        view.$set({ day: { ...day, note: "Updated again" } });
+        await tick();
+        expect(field.value).toBe("");
+        expect(button(words.saveNote).disabled).toBe(false);
+        await write(field, "Updated again");
+        view.$set({ day: { ...day, note: undefined } });
+        await tick();
+        expect(field.value).toBe("");
+        expect(button(words.saveNote).disabled).toBe(true);
+    });
+
     it("does not move a delayed private note into another day", async () => {
         let finish!: (result: { date: string; note: string }) => void;
         vi.mocked(saveNote).mockImplementation(

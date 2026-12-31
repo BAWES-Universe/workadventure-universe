@@ -29,7 +29,9 @@ vi.mock("../../../i18n/i18n-svelte", async () => {
     return { locale: writable("en-US") };
 });
 const account = vi.hoisted(() => ({ signedIn: true }));
-vi.mock("../../Connection/LocalUserStore", () => ({ localUserStore: { isLogged: () => account.signedIn } }));
+vi.mock("../../Connection/LocalUserStore", () => ({
+    localUserStore: { isLogged: () => account.signedIn, storedTokenIsAccounts: () => account.signedIn },
+}));
 vi.mock("../../Stores/CoWebsiteStore", () => ({ activeCoWebsiteStore: readable({ artifactId: "quiz" }) }));
 vi.mock("../chatArtifactsList", () => ({
     yourArtifactsList: () => readable({ artifacts: [{ id: "quiz", title: "Quiz" }] }),

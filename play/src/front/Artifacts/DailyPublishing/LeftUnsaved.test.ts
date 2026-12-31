@@ -21,7 +21,9 @@ vi.mock("svelte", async (importOriginal) => {
 });
 vi.mock("../../../i18n/i18n-svelte", () => ({ locale: readable("en-US") }));
 const signedIn = vi.hoisted(() => ({ value: true }));
-vi.mock("../../Connection/LocalUserStore", () => ({ localUserStore: { isLogged: () => signedIn.value } }));
+vi.mock("../../Connection/LocalUserStore", () => ({
+    localUserStore: { isLogged: () => signedIn.value, storedTokenIsAccounts: () => signedIn.value },
+}));
 vi.mock("../chatArtifactsList", () => ({ yourArtifactsList: () => readable({ artifacts: [] }) }));
 vi.mock("./api", () => ({ loadPersonal: vi.fn(), loadTeam: vi.fn() }));
 

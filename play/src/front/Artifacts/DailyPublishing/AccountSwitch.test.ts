@@ -26,6 +26,7 @@ const stored = vi.hoisted(() => ({ token: "sara" }));
 vi.mock("../../Connection/LocalUserStore", () => ({
     localUserStore: {
         isLogged: () => true,
+        storedTokenIsAccounts: () => !!stored.token,
         getAuthToken: () => stored.token,
         identifierOf: (token: string) => token,
     },
@@ -44,7 +45,7 @@ const personal = (note: string) => ({
     streak: 0,
     points: null,
 });
-const request = vi.fn<(url: string, init: { headers: Record<string, string> }) => Promise<Response>>();
+const request = vi.fn<(url: string, init: { headers: Record<string, string>; body: string }) => Promise<Response>>();
 const answer = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body)));
 const later = () =>
     new Promise<void>((resolve) => {
@@ -63,6 +64,110 @@ describe("Another tab signs in as someone else", () => {
         request.mockReset();
         vi.unstubAllGlobals();
         document.body.replaceChildren();
+    });
+
+    it("retains the selected team on refresh, falling back when membership or the signed-in person changes", async () => {
+        const first = { id: "falcon", name: "Falcon" };
+        const second = { id: "gulls", name: "Gulls" };
+        let teams = [first, second];
+        const loaded: string[] = [];
+        request.mockImplementation((url, init) => {
+            if (url.endsWith("/me")) return answer({ ...personal(""), teams });
+            const { teamId } = JSON.parse(init.body) as { teamId: string };
+            loaded.push(teamId);
+            return answer({ teamId, today: "2026-12-15", members: [] });
+        });
+        shell = new DailyPublishing({ target: document.body, props: { visible: true, tab: "library" } });
+        await vi.waitFor(() => expect(loaded).toEqual(["falcon"]));
+        const select = () => document.querySelector("select") as HTMLSelectElement;
+        const choose = async () => {
+            select().value = "gulls";
+            select().dispatchEvent(new Event("change"));
+            await tick();
+        };
+        await choose();
+        window.dispatchEvent(new Event("focus"));
+        await vi.waitFor(() => expect(loaded).toHaveLength(3));
+        expect(loaded).toEqual(["falcon", "gulls", "gulls"]);
+        expect(select().value).toBe("gulls");
+
+        teams = [first];
+        window.dispatchEvent(new Event("focus"));
+        await vi.waitFor(() => expect(loaded).toHaveLength(4));
+        expect(select().value).toBe("falcon");
+        teams = [first, second];
+        window.dispatchEvent(new Event("focus"));
+        await vi.waitFor(() => expect(loaded).toHaveLength(5));
+        await choose();
+        stored.token = "noor";
+        window.dispatchEvent(new StorageEvent("storage", { key: "authToken" }));
+        await vi.waitFor(() => expect(loaded).toHaveLength(7));
+        expect(select().value).toBe("falcon");
+    });
+
+    it("keeps saves made during an older read while accepting the rest of the refresh", async () => {
+        const item = { artifactId: "quiz", title: "Quiz", makerName: "Brick", kind: "app", version: 1, canPin: true };
+        const day = { date: "2026-12-14", note: "Before", items: [item] };
+        const snapshot = { ...personal(""), days: [day] };
+        const pin = { ...item, why: "Keep this one" };
+        const save = { date: day.date, note: "After" };
+        let finish!: (response: Response) => void;
+        const slow = new Promise<Response>((resolve) => {
+            finish = resolve;
+        });
+        request
+            .mockImplementationOnce(() => answer(snapshot))
+            .mockImplementation((url) => {
+                if (url.endsWith("/note")) return answer(save);
+                if (url.endsWith("/pin")) return answer({ pins: [pin] });
+                return slow;
+            });
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(document.querySelector(".calendar button.published")).toBeTruthy());
+        document.querySelector<HTMLButtonElement>(".calendar button.published")?.click();
+        await tick();
+        const button = (name: string) =>
+            Array.from(document.querySelectorAll("button")).find((b) => b.textContent?.trim() === name);
+        const type = async (value: string) => {
+            const field = document.querySelector("textarea") as HTMLTextAreaElement;
+            field.value = value;
+            field.dispatchEvent(new Event("input"));
+            await tick();
+        };
+        window.dispatchEvent(new Event("focus"));
+        await type(save.note);
+        button(words.saveNote)?.click();
+        await vi.waitFor(() => expect(document.body.textContent).toContain(words.saved));
+        button(words.pin)?.click();
+        await tick();
+        await type(pin.why);
+        button(words.savePin)?.click();
+        await vi.waitFor(() => expect(button(words.unpin)).toBeTruthy());
+        finish(await answer({ ...snapshot, days: [{ ...day, items: [{ ...item, title: "Updated quiz" }] }] }));
+        await vi.waitFor(() => expect(document.body.textContent).toContain("Updated quiz"));
+        expect(button(words.saveNote)?.disabled).toBe(true);
+        expect(document.body.textContent).toContain(pin.why);
+        button(words.close)?.click();
+        await tick();
+        document.querySelector<HTMLButtonElement>(".calendar button.published")?.click();
+        await tick();
+        expect(document.querySelector("textarea")?.value).toBe("After");
+        expect(button(words.unpin)).toBeTruthy();
+    });
+
+    it("removes the current day on a sign-out in another tab, even without a focus event", async () => {
+        request.mockImplementation(() => answer(personal("Sara's note")));
+        shell = new DailyPublishing({ target: document.body, props: { visible: true } });
+        await vi.waitFor(() => expect(document.querySelector(".calendar button.published")).toBeTruthy());
+        document.querySelector<HTMLButtonElement>(".calendar button.published")?.click();
+        await tick();
+        expect(document.querySelector("textarea")?.value).toBe("Sara's note");
+        stored.token = "";
+        window.dispatchEvent(new StorageEvent("storage", { key: null }));
+        await tick();
+        expect(document.querySelector("textarea")).toBeNull();
+        expect(document.body.textContent).toContain(words.signedOut);
+        expect(request).toHaveBeenCalledOnce();
     });
 
     it("sends writing only as the account that loaded the view", async () => {

@@ -18,6 +18,10 @@
     export let tab: (typeof tabs)[number] = "yours";
     export let savedExpanded = false;
     let me: Personal | undefined;
+    let owner: string | undefined;
+    let teamId = "";
+    // Only saves acknowledged during the active read supersede fields in its answer.
+    let savedDuringRead: { notes: Map<string, string>; pins?: Pin[] } | undefined;
     // Library is for a team's members only. Until the server has said so for this opening it is not offered at all (a visitor, a
     // person with no team, an answer that failed or has not come yet), and it is gone once the server says they are in none.
     let access: "unknown" | "member" | "none" = "unknown";
@@ -31,7 +35,7 @@
     let request = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let share: { result: ShareResult; earned: boolean } | undefined;
-    let signedIn = localUserStore.isLogged();
+    let signedIn = localUserStore.storedTokenIsAccounts();
     // A note or a pin reason still being written. Only functions read it, so typing never reloads the view.
     let draft = false;
     // Writing left on a day when the person went to another screen.
@@ -63,18 +67,19 @@
 
     function clear() {
         request++;
+        savedDuringRead = undefined;
         // Unsaved writing keeps the view it is written in, unless the person signed out. Library is asked about afresh.
-        if (!draft || !localUserStore.isLogged()) me = undefined;
+        if (!draft || !localUserStore.storedTokenIsAccounts()) me = undefined;
         access = "unknown";
         share = undefined;
         clearTimeout(timer);
-        if (!localUserStore.isLogged()) drafts.clear();
+        if (!localUserStore.storedTokenIsAccounts()) drafts.clear();
     }
     function draftKey(date: string, owner: string | undefined) {
         return JSON.stringify([owner, date]);
     }
     function keepDraft(date: string, owner: string | undefined, value: Draft | undefined) {
-        if (value && localUserStore.isLogged()) drafts.set(draftKey(date, owner), value);
+        if (value && localUserStore.storedTokenIsAccounts()) drafts.set(draftKey(date, owner), value);
         else drafts.delete(draftKey(date, owner));
     }
     function setDraft(value: boolean) {
@@ -83,8 +88,13 @@
 
     // Another tab signed in as someone else: the view in hand is not theirs to read or to save.
     function dropOtherAccount() {
-        if (!me?.account || me.account === accountNow()) return;
+        if (!owner || owner === accountNow()) return;
+        owner = undefined;
         me = undefined;
+        teamId = "";
+        dayKey = "";
+        month = "";
+        profile = false;
         share = undefined;
         draft = false;
         // Nor is the Library: it comes down until the new account is answered for, then starts afresh
@@ -96,14 +106,14 @@
     async function refresh() {
         clearTimeout(timer);
         const turn = ++request;
-        signedIn = localUserStore.isLogged();
+        dropOtherAccount();
+        signedIn = localUserStore.storedTokenIsAccounts();
         error = false;
         if (!signedIn) {
             clear();
             access = "none";
             return;
         }
-        dropOtherAccount();
         const now = new Date();
         const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
         timer = setTimeout(() => {
@@ -114,18 +124,35 @@
             }
             void refresh();
         }, midnight.getTime() - now.getTime());
+        savedDuringRead = { notes: new Map() };
         try {
             const result = await loadPersonal();
-            if (turn === request) {
-                me = result;
-                access = result.teams.length ? "member" : "none";
-            }
+            if (turn !== request || (result.account && result.account !== accountNow())) return;
+            const { notes, pins } = savedDuringRead;
+            me = {
+                ...result,
+                days: result.days.map((day) => (notes.has(day.date) ? { ...day, note: notes.get(day.date) } : day)),
+                pins: pins ?? result.pins,
+            };
+            owner = result.account;
+            if (!result.teams.some((team) => team.id === teamId)) teamId = result.teams[0]?.id ?? "";
+            access = result.teams.length ? "member" : "none";
         } catch {
             // The last good view stays, with the error beside it. Library is not offered to someone never confirmed.
             if (turn === request) {
                 error = true;
                 if (access !== "member") access = "none";
             }
+        } finally {
+            if (turn === request) savedDuringRead = undefined;
+        }
+    }
+    function storage(event: StorageEvent) {
+        if (event.key !== "authToken" && event.key !== null) return;
+        if (visible) void refresh();
+        else {
+            dropOtherAccount();
+            clear();
         }
     }
     function focus() {
@@ -135,9 +162,11 @@
     onMount(() => {
         document.addEventListener("visibilitychange", focus);
         window.addEventListener("focus", focus);
+        window.addEventListener("storage", storage);
         return () => {
             document.removeEventListener("visibilitychange", focus);
             window.removeEventListener("focus", focus);
+            window.removeEventListener("storage", storage);
         };
     });
     onDestroy(clear);
@@ -183,10 +212,14 @@
         }
     }
     function updateNote(date: string, note: string) {
-        if (me) me.days = me.days.map((day) => (day.date === date ? { ...day, note } : day));
+        if (!me) return;
+        savedDuringRead?.notes.set(date, note);
+        me.days = me.days.map((day) => (day.date === date ? { ...day, note } : day));
     }
     function updatePins(pins: Pin[]) {
-        if (me) me.pins = pins;
+        if (!me) return;
+        if (savedDuringRead) savedDuringRead.pins = pins;
+        me.pins = pins;
     }
     function showDay(key: string) {
         if (!days.has(key)) return;
@@ -231,7 +264,7 @@
     {:else if tab === "library"}
         {#if access === "member"}
             <slot name="library" />
-            {#if me}{#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}{/if}
+            {#if me}{#key me}<TeamActivity {me} bind:teamId {words} locale={$locale} {openTeamCopy} />{/key}{/if}
         {/if}
     {:else if selected && me}
         <button class="back" type="button" on:click={() => (dayKey = "")}>{words.close}</button>
