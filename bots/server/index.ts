@@ -22,6 +22,7 @@ import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
+import { BrickSkillChecks } from './BrickSkillChecks';
 import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
@@ -265,6 +266,7 @@ let stopBrickListening: (() => void) | undefined;
 /** How often Orbit is asked for the goals and tasks that fell due (#2002). Nothing depends on exactly when: Orbit is the scheduler. */
 const BRICK_DUE_EVERY_MS = 60 * 1000;
 let brickRunner: BrickRunner | undefined;
+let brickSkillChecks: BrickSkillChecks | undefined;
 // A request one Brick passed to another has someone waiting on it (game #2277): picked up, checked for Stop and answered within seconds
 const BRICK_WORK_EVERY_MS = 10 * 1000;
 let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
@@ -317,6 +319,20 @@ function startComputers(): void {
     computerRunner.start(COMPUTER_RUNNER_EVERY_MS);
 }
 
+function startSkillChecks(): void {
+    // Every skill is read on the Brick's own AI before it is added
+    brickSkillChecks = new BrickSkillChecks({
+        orbit: (body) => adminApiService.skillCall(body),
+        ai: aiService,
+        brick: async (brickId) => {
+            const config = await adminApiService.getBotConfiguration(brickId, 5000, { bricks: true });
+            if (!config || !config.brick) return null;
+            return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+        },
+    });
+    brickSkillChecks.start();
+}
+
 async function setupMatrix(): Promise<void> {
     const matrixConfig = readMatrixConfig();
     if (!matrixConfig) return;
@@ -348,6 +364,7 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
+        friendDraft: (botId, question) => dmReplyService.friendDraft(botId, question),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
@@ -413,7 +430,13 @@ async function setupMatrix(): Promise<void> {
     directChat = (botId, chatId) => bridge.directChatFor(botId, chatId);
     // A Brick that was just deleted, or taken back with Undo, is read again before its next message (#1996)
     // On every bot server, not only this one
-    const forgetEverywhere = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
+    const forgetEverywhere = brickChangedEverywhere(botRegistry, (botId, ownerId) => {
+        // A copy standing on a map is not in the chats' cache: its skills are read again for it
+        void botManager.refreshBrickSkills(botId, ownerId);
+        // A skill waiting to be checked is looked at now, not at the next half minute
+        void brickSkillChecks?.tick();
+        return dmReplyService.forgetBrickOf(botId, ownerId);
+    });
     brickChanged = (botId, ownerId) => {
         const held = forgetEverywhere(botId, ownerId);
         // Only here, where the change arrived, so one server writes the new chat name and picture
@@ -458,8 +481,9 @@ async function setupMatrix(): Promise<void> {
             brick: async (brickId) => {
                 const config = await dmReplyService.getBotConfig(brickId);
                 if (!config || !config.brick) return null;
-                return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+                return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true, skills: config.brick.skills };
             },
+            skillFile: (body) => adminApiService.skillCall(body),
             readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId), brickId),
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
             apps: new TaskApps({
@@ -531,6 +555,7 @@ async function shutdown(signal: string) {
         // No more tries at hearing Brick changes, even when the game loop never started
         stopBrickListening?.();
         brickRunner?.stop();
+        brickSkillChecks?.stop();
         brickWork?.stop();
         computerReports?.stop();
         
@@ -565,6 +590,7 @@ async function start() {
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
         stopFileLimits = await watchFileLimits(ADMIN_API_URL);
+        startSkillChecks();
         await setupMatrix();
         botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
 
@@ -583,7 +609,10 @@ async function start() {
         const replies = dmReplies;
         if (replies) {
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
-            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId));
+            const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => {
+                void botManager.refreshBrickSkills(botId, ownerId);
+                replies.forgetBrickOf(botId, ownerId);
+            });
             stopBrickListening = listening.stop;
             await listening.firstTry;
         }

@@ -92,7 +92,7 @@ export class TaskApps {
     constructor(private readonly deps: TaskAppsDeps) {}
 
     /** The Apps this run may use: every tool the gate does not refuse for the owner, and none an unreviewed App gives. Null when there are none. */
-    async open(run: AppRun): Promise<TaskAppsSession | null> {
+    async open(run: AppRun, mustAsk: () => boolean = () => false): Promise<TaskAppsSession | null> {
         let found: Awaited<ReturnType<TaskAppsDeps['discover']>>;
         try {
             found = await this.deps.discover(run.brickId);
@@ -131,7 +131,7 @@ export class TaskApps {
             call: (name, args, onSource) => {
                 if (state.waiting) return Promise.resolve(HELD_BY_CARD);
                 state.fault = null;
-                return this.call(run, name, args, servers.get(name), state, onSource);
+                return this.call(run, name, args, servers.get(name), state, mustAsk, onSource);
             },
             waiting: () => state.waiting,
             fault: () => state.fault,
@@ -189,7 +189,7 @@ export class TaskApps {
         return null;
     }
 
-    private async call(run: AppRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: CallState, onSource?: (id: string) => void): Promise<string> {
+    private async call(run: AppRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: CallState, mustAsk: () => boolean, onSource?: (id: string) => void): Promise<string> {
         if (!entry) return JSON.stringify({ error: 'That is not something a check can do.' });
         // Every App under this name, for what the link's lookups answer, whichever App the step goes through
         const listed = entry;
@@ -201,7 +201,7 @@ export class TaskApps {
                 ({ app: entry, args } = routed);
             }
             // A search or a schemas request on a Brick with several Apps is asked of every App that allows it, and the answers are one
-            if (isJoinedLookup(name) && entry.otherApps?.length) return await this.joinedLookup(run, name, args, entry, state);
+            if (isJoinedLookup(name) && entry.otherApps?.length) return await this.joinedLookup(run, name, args, entry, state, mustAsk);
             // The check right before the call: the tool, the person and the settings as they are now
             const decided = await this.decideFor(run, name, entry, args);
             entry = decided.app;
@@ -214,7 +214,8 @@ export class TaskApps {
             }
             if (verdict.kind === 'refuse') return refused(verdict.line);
             const heading = verdict.heading!;
-            const asks = verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading);
+            // After a skill someone else wrote, anything but looking up asks first
+            const asks = verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading) || (mustAsk() && heading !== 'looksUp');
             if (!asks) {
                 const answer = await this.callWithSessionFallback(run.brickId, entry, name, args, run.userId, { heading, callId: stepId(run.runId, name, args) });
                 // A lookup that never got through is a passing fault, to be tried again. A step that changes things is never retried for this
@@ -257,7 +258,7 @@ export class TaskApps {
      * joined, oldest App first, with what is Off in any App taken out. An App that must ask first shows its card before anything is asked,
      * and the check ends with it.
      */
-    private async joinedLookup(run: AppRun, name: string, args: Record<string, unknown>, first: ToolServerEntry, state: CallState): Promise<string> {
+    private async joinedLookup(run: AppRun, name: string, args: Record<string, unknown>, first: ToolServerEntry, state: CallState, mustAsk: () => boolean): Promise<string> {
         const apps = [first, ...(first.otherApps ?? [])];
         const readPolicy = this.deps.gate.appPolicy?.bind(this.deps.gate);
         const policies = readPolicy ? await Promise.all(apps.map((app) => readPolicy(run.brickId, app.serverId))) : apps.map(() => null);
@@ -276,7 +277,7 @@ export class TaskApps {
         for (const { app, args: own, verdict } of usable) {
             const heading = verdict.kind === 'refuse' ? undefined : verdict.heading;
             if (verdict.kind === 'refuse' || !heading) continue;
-            if (verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading)) {
+            if (verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading) || (mustAsk() && heading !== 'looksUp')) {
                 asking.add(app.serverId);
                 if (card === undefined) {
                     // eslint-disable-next-line no-await-in-loop

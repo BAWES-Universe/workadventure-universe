@@ -535,6 +535,20 @@ describe('a ready-made App’s batch of actions in a run', () => {
         expect(call.mock.calls[0][1]).toMatchObject({ serverId: 'cal1' });
     });
 
+    it('honours the same approval rule as a single lookup when a check asks two Apps', async () => {
+        const name = 'COMPOSIO_SEARCH_TOOLS';
+        const { apps, propose, call } = setUp({ [name]: RUN('changesThings') }, {
+            discover: async () => ({ tools: [tool(name)], servers: new Map([[name, { ...gmail, otherApps: [calendar] }]]) }),
+        });
+        let followed = false;
+        const session = await apps.open(run(), () => followed);
+        followed = true;
+        await session!.call(name, { queries: ['meetings'] });
+        expect(propose).toHaveBeenCalledTimes(1);
+        expect(call).not.toHaveBeenCalled();
+        expect(session!.waiting()).toBe(true);
+    });
+
     it('asks a search of every App that lets it be used and joins what they find, so Calendar’s actions are found beside Gmail’s', async () => {
         const LOOKUP = 'COMPOSIO_SEARCH_TOOLS';
         const read = vi.fn(async (_bot: string, serverId: string) => (serverId === 'cal1' ? policyOf('cal1', CALENDAR_ROWS) : policyOf(serverId, GMAIL_ROWS)));

@@ -82,6 +82,8 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         setBrickEnabled: game.setBrickEnabled,
         deleteMyBrick: game.deleteMyBrick,
         undoMyBrick: game.undoMyBrick,
+        // The Skills row reads the Brick's skills (approved item 21); its screens are tested in Skills/tests
+        brickSkills: () => Promise.resolve({ skills: [], universe: [] }),
         tellBrickChanged: game.tellBrickChanged,
         getBot: game.getBot,
         changeMyBrick: game.changeMyBrick,
@@ -103,6 +105,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         getBrickItems: () => Promise.resolve({ items: [] }),
         getAllBrickItems: game.getAllBrickItems,
         onIdentityChange: () => () => undefined,
+        onInitialize: () => () => undefined,
         tapBrickItem: game.tapBrickItem,
         getMyMemory: () => Promise.resolve({ items: [] }),
         getBrickFiles: () => Promise.resolve({}),
@@ -494,6 +497,22 @@ describe("the Bricks page (#1995)", () => {
         expect(byId("brickPage")).not.toBeNull();
     });
 
+    it("leaves a Brick’s open skill draft behind when another Brick’s page is requested", async () => {
+        await open();
+        rows()[1].click();
+        await settle();
+        byId("bot-page-group-skills")?.querySelector("button")?.click();
+        await settle();
+        byId("skillAdd")?.click();
+        await settle();
+        expect(byId("skillLink")).not.toBeNull();
+        openBrickPage(BRICK);
+        await settle();
+        expect(game.getBot).toHaveBeenLastCalledWith(BRICK);
+        expect(byId("brickSkillsPage")).toBeNull();
+        expect(byId("brickPage")).not.toBeNull();
+    });
+
     it("turns a Brick off with its switch, without opening its page, and keeps the row where it is", async () => {
         game.setBrickEnabled.mockResolvedValue({ brick: made({ enabled: false }) });
         await open();
@@ -699,6 +718,7 @@ describe("the Bricks page (#1995)", () => {
                 "bot-page-group-apps",
                 "bot-page-group-goals",
                 "bot-page-group-memory",
+                "bot-page-group-skills",
                 "bot-page-group-files",
                 "bot-page-group-access",
                 "bot-page-group-companion",
