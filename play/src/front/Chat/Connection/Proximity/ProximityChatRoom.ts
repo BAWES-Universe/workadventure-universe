@@ -887,8 +887,9 @@ export class ProximityChatRoom implements ChatRoom {
     private addOutcomingUser(spaceUser: SpaceUserExtended): void {
         forgetBotFeelings(spaceUser.spaceUserId);
         if (isBotUser(spaceUser)) {
+            // Words that did not come through stay: they are the person's own, to edit or send
             this.voiceDrafts.update((drafts) =>
-                drafts.filter((draft) => draft.botSpaceUserId !== spaceUser.spaceUserId)
+                drafts.filter((draft) => draft.botSpaceUserId !== spaceUser.spaceUserId || draft.state === "lost")
             );
         }
         this.sendMessage(get(LL).chat.timeLine.outcoming({ userName: spaceUser.name }), "outcoming", false);
@@ -1226,7 +1227,7 @@ export class ProximityChatRoom implements ChatRoom {
         // A review evicted by a newer card, or handed to the composer because of typing, no longer needs a server copy.
         for (const old of before) {
             if (
-                old.botSpaceUserId &&
+                (old.state === "review" || old.state === "sending") &&
                 !change.drafts.includes(old) &&
                 event.kind !== "confirmed" &&
                 event.kind !== "cleared"
@@ -1281,6 +1282,11 @@ export class ProximityChatRoom implements ChatRoom {
         return true;
     }
 
+    /** Only a review has a copy waiting at the bot: words that were lost have none to drop. */
+    private dropReview(draft: BotVoiceDraft | undefined): void {
+        if (draft?.state === "review" || draft?.state === "sending") this.answerReview(draft, false);
+    }
+
     /** Send on a review requests permission privately first. */
     sendVoiceDraft(turnId: string, botId: string): void {
         const change = sendDraft(get(this.voiceDrafts), turnId, botId);
@@ -1291,13 +1297,13 @@ export class ProximityChatRoom implements ChatRoom {
 
     /** Discard: the words are gone. */
     discardVoiceDraft(turnId: string, botId: string): void {
-        this.answerReview(actionableDraft(get(this.voiceDrafts), turnId, botId), false);
+        this.dropReview(actionableDraft(get(this.voiceDrafts), turnId, botId));
         this.voiceDrafts.set(discardDraft(get(this.voiceDrafts), turnId, botId));
     }
 
     /** Edit: the words leave the draft, to be put in the message box and sent as typed. Undefined if there is nothing to edit. */
     editVoiceDraft(turnId: string, botId: string): string | undefined {
-        this.answerReview(actionableDraft(get(this.voiceDrafts), turnId, botId), false);
+        this.dropReview(actionableDraft(get(this.voiceDrafts), turnId, botId));
         const edited = editDraft(get(this.voiceDrafts), turnId, botId);
         this.voiceDrafts.set(edited.drafts);
         return edited.text;

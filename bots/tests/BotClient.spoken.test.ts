@@ -148,6 +148,20 @@ describe('a spoken line is for the bot that heard it', () => {
         expect(t.behavior.onChatMessage.mock.calls[0][1]).toBe('Actually which of them replied');
     });
 
+    it('takes a Send of words that were offered back, although someone else spoke since its last answer', async () => {
+        const t = await voiceBot('voice-1', true);
+        t.voice.canPostSpeech = () => true;
+        const attention = (t.bot as unknown as { attention: BotAttention }).attention;
+        attention.personJoined(SPACE, 3);
+        attention.personJoined(SPACE, 4);
+        attention.answered(SPACE, 3);
+        t.worker({ type: 'user.turn', turnId: '1-1', outcome: 'lost', reason: 'cap', text: 'and tomorrow?', audioMs: 1800 });
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        attention.spoke(SPACE, 4);
+        await t.receive(line('room_3', 'and tomorrow?', { botId: 'voice-1', turnId: '1-1' }));
+        expect(t.behavior.onChatMessage).toHaveBeenCalledTimes(1);
+    });
+
     it('is an ordinary line when the bot never heard those words, so a made-up mark gains nothing', async () => {
         const t = await voiceBot();
         await t.receive(line('room_3', 'something typed', { botId: 'voice-1', turnId: '9-9' }));

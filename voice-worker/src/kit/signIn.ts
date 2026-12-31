@@ -31,3 +31,6 @@ export function signInFields<const F extends string>(adapter: string, key: Secre
 
 /** The primary language of "ar-KW" or "ar_KW", lowercase: what most companies take. */
 export const baseLanguage = (lang: string): string => lang.split(/[-_]/)[0].toLowerCase();
+
+/** A browser says "fil" where a provider's list says "tl" (both are Tagalog). Use it only for lists that know "tl". */
+export const asTagalog = (code: string): string => (code === 'fil' ? 'tl' : code);

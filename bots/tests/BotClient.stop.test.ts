@@ -434,13 +434,15 @@ describe('a follow-up said aloud that waited before it was posted', () => {
         expect(t.onChatMessage).toHaveBeenCalledTimes(1);
     });
 
-    it('is still left alone when it was not judged on arrival and someone else has spoken since', async () => {
+    it('is taken when the person pressed Send on words that were offered back, whoever spoke since', async () => {
+        // Only words that were offered back have no arrival time: the person's own Send is fresh intent, as a typed line is
         const t = setup();
         await bothAnswered(t);
         await new Promise((resolve) => setTimeout(resolve, 5));
         (t.bot as unknown as { attention: BotAttention }).attention.spoke(SPACE, SARA);
         (t.bot as unknown as { voice: unknown }).voice = { acceptSpoken: () => 'new', spokenHeardAt: () => undefined, typedLineFor: () => undefined };
+        script(t, 'Tomorrow too.');
         await t.receive(spokenFrom(KHALID, 'and what about tomorrow'));
-        expect(t.onChatMessage).not.toHaveBeenCalled();
+        expect(t.onChatMessage).toHaveBeenCalledTimes(1);
     });
 });

@@ -84,6 +84,14 @@ describe('hearing with Gladia', () => {
         stream.close();
     });
 
+    it('asks for Tagalog by Gladia\'s own code when the browser says "fil", once', async () => {
+        const g = await fakeGladia();
+        const stream = new GladiaRecognition().listen(settings(g.base, { language: undefined, languages: ['en', 'fil', 'tl'] }), heard().events);
+        await waitFor('the socket', () => g.seen.sockets.length === 1);
+        expect(g.seen.sessions[0].body.language_config).toEqual({ languages: ['en', 'tl'], code_switching: true });
+        stream.close();
+    });
+
     it('asks for a session with the key, opens its socket, sends binary audio, and ends with the last words when Gladia closes', async () => {
         const g = await fakeGladia({
             onStop: (ws) => {

@@ -136,6 +136,7 @@ describe('hearing with Meta', () => {
     it('names the language Meta biases toward, and leaves one it does not list to Meta', async () => {
         expect(metaLanguage('ar-KW')).toBe('Arabic');
         expect(metaLanguage('zh-CN')).toBe('Mandarin Chinese');
+        expect(metaLanguage('fil')).toBe('Tagalog');
         expect(metaLanguage('sw')).toBeUndefined();
         expect(metaLanguage(undefined)).toBeUndefined();
         const m = await fakeMeta();

@@ -280,7 +280,9 @@ describe("private review of a spoken line", () => {
         const done = history.apply(waiting.drafts, confirmed);
         expect(done.send).toEqual({ botId: "b-1", turnId: "t", text: review.text });
         expect(history.apply(done.drafts, confirmed).send).toBeUndefined();
-        expect(history.apply(done.drafts, final("t", review.text)).send).toBeUndefined();
+        expect(
+            history.apply(done.drafts, { ...final("t", review.text), botSpaceUserId: "room_8" }).send
+        ).toBeUndefined();
     });
 
     it.each(["edit", "discard"])("prevents late or duplicate events after %s, including a delayed Send", (action) => {
@@ -292,8 +294,25 @@ describe("private review of a spoken line", () => {
         const drafts = action === "edit" ? edited.drafts : discardDraft(waiting, "t");
         expect(drafts).toEqual([]);
         for (const event of [live("t", "late"), final("t", "late"), confirmed, review]) {
-            expect(history.apply(drafts, event)).toEqual({ drafts: [] });
+            expect(history.apply(drafts, { ...event, botSpaceUserId: "room_8" })).toEqual({ drafts: [] });
         }
+    });
+
+    it("takes a restarted bot's turns as new, although it numbers them from the start again", () => {
+        const history = new VoiceDraftHistory();
+        const before = { botSpaceUserId: "room_8" };
+        const after = { botSpaceUserId: "room_12" };
+        expect(history.apply([], { ...final("1-1", "first words"), ...before }).send?.text).toBe("first words");
+        expect(history.apply([], { ...final("1-1", "first words"), ...before }).send).toBeUndefined();
+        expect(history.apply([], { ...live("1-1", "new words"), ...after }).drafts).toHaveLength(1);
+        expect(history.apply([], { ...final("1-1", "new words"), ...after }).send?.text).toBe("new words");
+    });
+
+    it("never lets the restarted bot's turn take the place of words still offered back from before", () => {
+        const history = new VoiceDraftHistory();
+        const old = history.apply([], { ...lost("1-1", "old words"), botSpaceUserId: "room_8" }).drafts;
+        const both = history.apply(old, { ...live("1-1", "new words"), botSpaceUserId: "room_12" }).drafts;
+        expect(both.map((d) => d.text)).toEqual(["old words", "new words"]);
     });
 
     it("holds a turn without a preview when the person types during the check", () => {

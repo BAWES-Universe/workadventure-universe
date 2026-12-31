@@ -7,7 +7,7 @@
 // audio: Meta sends what it still owes, then closes the socket.
 import { randomUUID } from 'node:crypto';
 import type { RecognitionConnector, RecognitionSettings } from './connectors.ts';
-import { baseLanguage } from './kit/signIn.ts';
+import { asTagalog, baseLanguage } from './kit/signIn.ts';
 import { socketHearing, type HearingMessage } from './kit/socketHearing.ts';
 import type { Recognizer, RecognizerEvents } from './recognizer.ts';
 
@@ -45,7 +45,7 @@ const LANGUAGE_NAMES: Record<string, string> = {
 
 /** The name Meta takes for a language, or undefined to let Meta work it out. */
 export function metaLanguage(language: string | undefined): string | undefined {
-    return language ? LANGUAGE_NAMES[baseLanguage(language)] : undefined;
+    return language ? LANGUAGE_NAMES[asTagalog(baseLanguage(language))] : undefined;
 }
 
 interface MetaAnswer {

@@ -142,7 +142,14 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
         emit(hears("live", "Actually which"));
         emit(hears("live", "Actually which of them"));
         expect(drafts()).toEqual([
-            { botId: BOT_ID, botName: "Nora", turnId: "1-1", state: "live", text: "Actually which of them" },
+            {
+                botId: BOT_ID,
+                botName: "Nora",
+                botSpaceUserId: nora.spaceUserId,
+                turnId: "1-1",
+                state: "live",
+                text: "Actually which of them",
+            },
         ]);
         expect(sent()).toEqual([]);
         expect(lines()).toEqual([]);
@@ -189,7 +196,14 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
         emit(hears("live", "one two"));
         emit(hears("lost", "one two three"));
         expect(drafts()).toEqual([
-            { botId: BOT_ID, botName: "Nora", turnId: "1-1", state: "lost", text: "one two three" },
+            {
+                botId: BOT_ID,
+                botName: "Nora",
+                botSpaceUserId: nora.spaceUserId,
+                turnId: "1-1",
+                state: "lost",
+                text: "one two three",
+            },
         ]);
         expect(sent()).toEqual([]);
         expect(lines()).toEqual([]);
@@ -283,6 +297,24 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
         emit(hears("final", "late words"));
         expect(drafts()).toEqual([]);
         expect(sent()).toEqual([]);
+    });
+
+    it("tells the bot nothing about a draft that only fills in or was lost, which it keeps no copy of", () => {
+        fake.space.usersStore.set(new Map([[nora.spaceUserId, nora]]));
+        emit(hears("live", "one"));
+        emit(hears("live", "one two"));
+        emit(hears("lost", "one two"));
+        room.discardVoiceDraft("1-1", BOT_ID);
+        expect(fake.space.emitPrivateMessage).not.toHaveBeenCalled();
+    });
+
+    it("takes a bot's unfinished card away when the bot leaves, and keeps words that were lost", () => {
+        fake.space.usersStore.set(new Map([[nora.spaceUserId, nora]]));
+        emit(hears("lost", "offered back"));
+        emit(hears("live", "still going", "1-2"));
+        emit(hears("checking", "", "1-2"));
+        fake.space.observeUserLeft.next(nora);
+        expect(drafts()).toEqual([expect.objectContaining({ state: "lost", text: "offered back" })]);
     });
 
     it("clears a draft the bot says there is nothing to keep of", () => {

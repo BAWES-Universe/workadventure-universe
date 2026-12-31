@@ -4144,7 +4144,15 @@ export class BotClient {
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
                         // An explicit private Send is fresh intent, bound to this exact speaker, turn and text.
                         // Expiry of the original follow-up cannot undo it. The chat access check below still applies.
-                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message, verifiedSpeech, saidAt) && !reviewed) {
+                        // Words offered back and then sent by the person have no time of their own (they were lost, not heard by the bot
+                        // as a finished line): someone speaking since then takes nothing from that Send, as with a typed line
+                        const offeredBack = verifiedSpeech && !reviewed && saidAt === undefined;
+                        if (
+                            !noteForBot &&
+                            !this.attention.hears(spaceName, senderId, spaceMessage.message, verifiedSpeech, saidAt) &&
+                            !(offeredBack && this.attention.hears(spaceName, senderId, spaceMessage.message)) &&
+                            !reviewed
+                        ) {
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)

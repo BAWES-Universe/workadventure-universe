@@ -147,6 +147,14 @@ describe('hearing with Soniox', () => {
         stream.close();
     });
 
+    it('hints Tagalog by the code Soniox knows when the browser says "fil"', async () => {
+        const soniox = await fakeSoniox();
+        const stream = new SonioxRecognition().listen(settings(soniox.url, { languages: ['en', 'fil'] }), heard().events);
+        await waitFor('the settings', () => soniox.configs.length === 1);
+        expect(soniox.configs[0].language_hints).toEqual(['en', 'tl']);
+        stream.close();
+    });
+
     it('hints the plain language when the profile names a regional one', async () => {
         const soniox = await fakeSoniox();
         const stream = new SonioxRecognition().listen(settings(soniox.url, { language: 'ar-KW' }), heard().events);

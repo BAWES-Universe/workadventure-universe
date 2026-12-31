@@ -3,7 +3,7 @@
 // the next answer, so what the person said so far is the final tokens followed by the latest non-final ones.
 import WebSocket from 'ws';
 import { ProviderError, type RecognitionConnector, type RecognitionSettings } from './connectors.ts';
-import { baseLanguage } from './kit/signIn.ts';
+import { asTagalog, baseLanguage } from './kit/signIn.ts';
 import type { RecognitionToken, Recognizer, RecognizerEvents } from './recognizer.ts';
 import { termsWithin } from './terms.ts';
 
@@ -102,7 +102,9 @@ class SonioxStream implements Recognizer {
             // Names to expect, spelled as listed: "Nora" said in Arabic is written "Nora", not "نورا" (https://docs.soniox.com/stt/concepts/context)
             if (terms.length) config.context = { terms };
             // Soniox takes plain language codes ("ar"), not regional ones ("ar-KW")
-            const hints = settings.language ? [baseLanguage(settings.language)] : settings.languages?.filter((code) => SUPPORTED.has(code));
+            const hints = settings.language
+                ? [asTagalog(baseLanguage(settings.language))]
+                : [...new Set(settings.languages?.map(asTagalog))].filter((code) => SUPPORTED.has(code));
             if (hints?.length) config.language_hints = hints;
             this.ws.send(JSON.stringify(config));
             for (const chunk of this.pending) this.ws.send(chunk);

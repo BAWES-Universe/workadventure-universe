@@ -7,7 +7,7 @@
 // Gladia sends the last words, then closes the socket with 1000.
 import type { RecognitionConnector, RecognitionSettings } from './connectors.ts';
 import { answerStatus, failure, readSome } from './kit/errors.ts';
-import { baseLanguage } from './kit/signIn.ts';
+import { asTagalog, baseLanguage } from './kit/signIn.ts';
 import { socketHearing, type HearingMessage } from './kit/socketHearing.ts';
 import type { SocketAddress } from './kit/socketSpeech.ts';
 import type { Recognizer, RecognizerEvents } from './recognizer.ts';
@@ -29,7 +29,9 @@ interface GladiaAnswer {
 /** Asks Gladia for a live session and gives back its socket address. */
 async function openSession(settings: RecognitionSettings, base: string): Promise<SocketAddress> {
     const supported = settings.model === 'solaria-3' ? SOLARIA_3 : SOLARIA_1;
-    const languages = settings.language ? [baseLanguage(settings.language)] : settings.languages?.filter((code) => supported.has(code));
+    const languages = settings.language
+        ? [asTagalog(baseLanguage(settings.language))]
+        : [...new Set(settings.languages?.map(asTagalog))].filter((code) => supported.has(code));
     const body = {
         encoding: 'wav/pcm',
         bit_depth: 16,

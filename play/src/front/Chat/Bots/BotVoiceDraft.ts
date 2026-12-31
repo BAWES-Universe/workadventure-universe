@@ -27,6 +27,7 @@ export interface BotVoiceDraft {
     turnId: string;
     state: VoiceDraftState;
     reason?: ReviewReason;
+    /** The bot as it is connected now. A restarted bot has a new one, and numbers its turns from the start again. */
     botSpaceUserId?: string;
     text: string;
 }
@@ -38,23 +39,11 @@ export interface SpokenLine {
     text: string;
 }
 
-export type VoiceDraftEvent =
-    | { kind: "live"; botId: string; botName: string; turnId: string; text: string }
-    | { kind: "checking"; botId: string; botName: string; turnId: string }
-    | { kind: "retracted"; botId: string; botName: string; turnId: string }
-    | { kind: "confirmed"; botId: string; botName: string; turnId: string; botSpaceUserId?: string }
-    | {
-          kind: "review";
-          botId: string;
-          botName: string;
-          turnId: string;
-          text: string;
-          reason: ReviewReason;
-          botSpaceUserId?: string;
-      }
-    | { kind: "final"; botId: string; botName: string; turnId: string; text: string }
-    | { kind: "lost"; botId: string; botName: string; turnId: string; text: string }
-    | { kind: "cleared"; botId: string; botName: string; turnId: string };
+export type VoiceDraftEvent = { botId: string; botName: string; turnId: string; botSpaceUserId?: string } & (
+    | { kind: "live" | "final" | "lost"; text: string }
+    | { kind: "review"; text: string; reason: ReviewReason }
+    | { kind: "checking" | "retracted" | "confirmed" | "cleared" }
+);
 
 /** Drafts shown at once: a person is never more than a stretch or two behind, so more is a bot gone wrong. */
 export const MAX_VOICE_DRAFTS = 4;
@@ -72,16 +61,15 @@ export function parseBotVoiceDraft(
     const { botId, turnId, state, text, reason } = value as Record<string, unknown>;
     if (typeof botId !== "string" || botId === "" || botId.length > ID_MAX) return undefined;
     if (typeof turnId !== "string" || turnId === "" || turnId.length > ID_MAX) return undefined;
-    const name = botName.trim().slice(0, NAME_MAX);
-    if (state === "confirmed") return { kind: state, botId, botName: name, turnId, botSpaceUserId };
-    if (state === "cleared" || state === "retracted" || state === "checking")
-        return { kind: state, botId, botName: name, turnId };
+    const from = { botId, botName: botName.trim().slice(0, NAME_MAX), turnId, botSpaceUserId };
+    if (state === "confirmed" || state === "cleared" || state === "retracted" || state === "checking")
+        return { kind: state, ...from };
     if (typeof text !== "string" || text.length > TEXT_MAX) return undefined;
     if (state === "review" && (reason === "uncertain" || reason === "unavailable") && text.trim()) {
-        return { kind: state, botId, botName: name, turnId, text, reason, botSpaceUserId };
+        return { kind: state, ...from, text, reason };
     }
     if (state !== "live" && state !== "final" && state !== "lost") return undefined;
-    return { kind: state, botId, botName: name, turnId, text };
+    return { kind: state, ...from, text };
 }
 
 export interface DraftChange {
@@ -94,14 +82,19 @@ export interface DraftChange {
     toComposer?: string;
 }
 
-const same = (draft: BotVoiceDraft, event: { botId: string; turnId: string }): boolean =>
-    draft.botId === event.botId && draft.turnId === event.turnId;
+type Turn = { botId: string; turnId: string; botSpaceUserId?: string };
+
+const same = (draft: Turn, event: Turn): boolean =>
+    draft.botId === event.botId && draft.turnId === event.turnId && draft.botSpaceUserId === event.botSpaceUserId;
+
+const keyOf = (turn: Turn): string => JSON.stringify([turn.botSpaceUserId, turn.botId, turn.turnId]);
 
 function draftOf(
-    event: { botId: string; botName: string; turnId: string; text: string },
+    event: { botId: string; botName: string; turnId: string; botSpaceUserId?: string; text: string },
     state: VoiceDraftState
 ): BotVoiceDraft {
-    return { botId: event.botId, botName: event.botName, turnId: event.turnId, state, text: event.text };
+    const { botId, botName, turnId, botSpaceUserId, text } = event;
+    return { botId, botName, turnId, botSpaceUserId, state, text };
 }
 
 /**
@@ -113,12 +106,15 @@ function capped(drafts: BotVoiceDraft[]): BotVoiceDraft[] {
     return over > 0 ? drafts.filter((draft) => draft.state === "sending" || over-- <= 0) : drafts;
 }
 
-/** A fresh history per visit. Keep only resolved bot and turn ids, including after Edit, Discard or eviction. */
+/**
+ * A fresh history per visit. Keep only resolved turns, including after Edit, Discard or eviction. A turn is known by the bot's
+ * connection too: after a restart the same ids come again for new words.
+ */
 export class VoiceDraftHistory {
     private readonly resolved = new Set<string>();
 
     apply(drafts: BotVoiceDraft[], event: VoiceDraftEvent): DraftChange {
-        const key = JSON.stringify([event.botId, event.turnId]);
+        const key = keyOf(event);
         if (this.resolved.has(key) && event.kind !== "confirmed" && event.kind !== "cleared") return { drafts };
         if (
             event.kind !== "live" &&
@@ -130,8 +126,7 @@ export class VoiceDraftHistory {
         const change = applyDraftEvent(drafts, event);
         // A late final must not send a held draft whose card fell out of the bounded list: whatever left the list is over.
         for (const draft of drafts) {
-            if (!change.drafts.some((d) => same(d, draft)))
-                this.resolved.add(JSON.stringify([draft.botId, draft.turnId]));
+            if (!change.drafts.some((d) => same(d, draft))) this.resolved.add(keyOf(draft));
         }
         return change;
     }
@@ -152,7 +147,7 @@ export function applyDraftEvent(drafts: BotVoiceDraft[], event: VoiceDraftEvent)
     switch (event.kind) {
         case "review": {
             if (known?.state === "held") return held(drafts, known, event.text);
-            const review = { ...draftOf(event, "review"), reason: event.reason, botSpaceUserId: event.botSpaceUserId };
+            const review = { ...draftOf(event, "review"), reason: event.reason };
             return { drafts: capped([...drafts.filter((draft) => draft !== known), review]) };
         }
         case "retracted": {

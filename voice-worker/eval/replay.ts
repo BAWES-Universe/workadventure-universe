@@ -1,7 +1,7 @@
 import { BotAttention } from '../../bots/client/BotAttention.ts';
 import { applyDraftEvent, type BotVoiceDraft } from '../../play/src/front/Chat/Bots/BotVoiceDraft.ts';
 import { Counters } from '../src/counters.ts';
-import { DEFAULT_PAUSE_MS, Recognition, type RecognitionOptions } from '../src/recognition.ts';
+import { DEFAULT_PAUSE_MS, MAX_TEXT_CHARS, Recognition, type RecognitionOptions } from '../src/recognition.ts';
 import type { RecognizerFactory } from '../src/recognizer.ts';
 import type { Clip, Hypothesis, Label, Token, Trace, Variant } from './corpus.ts';
 
@@ -132,10 +132,11 @@ export async function replay(clip: Clip, variant: Variant, trace: Trace, pipelin
         const text = event.text ?? '';
         const draft = { botId: 'bot', botName: label.brickName, turnId: event.turnId, text };
         if (event.type === 'user.partial') {
-            if (!text || !attention.hears('space', 1, text)) continue;
+            if (!text || !attention.hears('space', 1, text, true)) continue;
             drafts = applyDraftEvent(drafts, { ...draft, kind: 'live' }).drafts;
             result.preview = true;
-            result.wrongPreview ||= trace.previews.some(p => p.text.trim() === text && p.wrong);
+            // The worker clips what it sends, so the recorded words are clipped the same way before they are compared
+            result.wrongPreview ||= trace.previews.some(p => p.text.slice(0, MAX_TEXT_CHARS).trim() === text && p.wrong);
             continue;
         }
         if (event.outcome === 'cleared' || !text) continue;
@@ -143,7 +144,7 @@ export async function replay(clip: Clip, variant: Variant, trace: Trace, pipelin
             result.final = true;
             result.wrongFinal = trace.final.text.trim() ? trace.final.wrong : trace.previews.at(-1)?.wrong ?? false;
         }
-        if (!attention.hears('space', 1, text)) continue;
+        if (!attention.hears('space', 1, text, true)) continue;
         let outcome: Outcome = event.outcome === 'lost' ? 'review' : 'send';
         if (outcome === 'send' && pipeline.decide) {
             try {
