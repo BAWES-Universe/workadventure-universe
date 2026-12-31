@@ -3,8 +3,13 @@ import { WebSocket } from "ws";
 
 export type Heard = Record<string, unknown> & { t: string };
 
+/** As long as a sealed device's RSA key (PS256) is written. The stand-in for Orbit checks no signature. */
+export const SEALED_KEY = `sealed-${"k".repeat(556)}`;
+
 export class TestDevice {
     readonly heard: Heard[] = [];
+    /** Every binary frame heard, and how large each was. */
+    readonly sound: Buffer[] = [];
     closeCode?: number;
     private read = 0;
     private readonly ws: WebSocket;
@@ -18,7 +23,11 @@ export class TestDevice {
             this.ws.on("error", reject);
         });
         this.ws.on("error", () => undefined);
-        this.ws.on("message", (data) => {
+        this.ws.on("message", (data, isBinary) => {
+            if (isBinary) {
+                this.sound.push(data as Buffer);
+                return this.wake();
+            }
             this.heard.push(JSON.parse(data.toString()) as Heard);
             this.wake();
         });
@@ -84,10 +93,10 @@ export class TestDevice {
         return (await this.next("challenge")).challenge as string;
     }
 
-    start(challenge: string): void {
+    start(challenge: string, algorithm = "ES256"): void {
         this.send({
             t: "start",
-            algorithm: "ES256",
+            algorithm,
             model: "Brick with a round screen",
             firmwareVersion: "0.6.0",
             challenge,
@@ -106,14 +115,19 @@ export class TestDevice {
         });
     }
 
-    signIn(challenge: string): void {
+    /** A sealed device sends no next secret. */
+    signIn(challenge: string, nextDigest = "b".repeat(64)): void {
         this.send({
             t: "signin",
             firmwareVersion: "0.6.0",
             challenge,
             secret: "secret-of-the-device",
-            nextDigest: "b".repeat(64),
+            nextDigest,
             signature: "signature",
         });
+    }
+
+    bye(challenge: string): void {
+        this.send({ t: "bye", challenge, link: "c".repeat(64), signature: "s".repeat(512) });
     }
 }

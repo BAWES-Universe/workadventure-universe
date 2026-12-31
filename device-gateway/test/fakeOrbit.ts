@@ -35,6 +35,11 @@ export class FakeOrbit {
     seats = [{ seat: "seat-1", name: "Pip", look: "brick-orange" as string | null }];
     linkEnded = false;
     linkNumber = 1;
+    /** What `turn` says instead of a ticket, and whether a turn may still be told to the board. */
+    turnReason?: string;
+    longestSeconds = 60;
+    live = true;
+    tickets = 0;
     private tokens = new Map<string, number>();
     private challenges = 0;
     private readonly server = http.createServer((req, res) => {
@@ -152,7 +157,11 @@ export class FakeOrbit {
                 this.linkEnded = false;
                 return [200, { linked: true, ...this.token(), name: this.name, seats: this.seats }];
             case "signin":
-                return this.linkEnded ? refused : [200, { ...this.token(), name: this.name, seats: this.seats }];
+                // A sealed key is told its link is over; the other kind is refused
+                if (this.linkEnded) return String(body.publicKey).length > 200 ? [410, { error: "Over" }] : refused;
+                return [200, { ...this.token(), name: this.name, seats: this.seats }];
+            case "bye":
+                return [200, {}];
             case "device":
                 return this.linkEnded || this.tokens.get(String(body.token)) !== this.linkNumber
                     ? refused
@@ -164,6 +173,13 @@ export class FakeOrbit {
                               seats: this.seats,
                           },
                       ];
+            case "turn":
+                if (this.linkEnded || this.tokens.get(String(body.token)) !== this.linkNumber) return refused;
+                return this.turnReason
+                    ? [200, { reason: this.turnReason, longestSeconds: this.longestSeconds }]
+                    : [200, { ticket: `bdu_ticket-${++this.tickets}`, longestSeconds: this.longestSeconds }];
+            case "turn-live":
+                return this.linkEnded ? refused : [200, { live: this.live }];
             default:
                 return [404, { error: "no route" }];
         }
