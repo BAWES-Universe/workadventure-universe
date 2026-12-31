@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 import { tick } from "svelte";
 import type * as SvelteRuntime from "svelte";
@@ -18,7 +18,14 @@ import FileViewerCowebsiteComponent from "../../../src/front/Components/Cowebsit
 import { FileViewerCoWebsite } from "../../../src/front/WebRtc/CoWebsite/FileViewerCoWebsite";
 import { inputFormFocusStore } from "../../../src/front/Stores/UserInputStore";
 import { describeCoWebsite } from "../../../src/front/Components/EmbedScreens/describeCoWebsite";
-import LL from "../../../src/i18n/i18n-svelte";
+import { slideLabels } from "../../../src/front/FileViewer/slidesStrings";
+import LL, { setLocale } from "../../../src/i18n/i18n-svelte";
+import { loadLocaleAsync } from "../../../src/i18n/i18n-util.async";
+
+beforeAll(async () => {
+    await loadLocaleAsync("en-US");
+    setLocale("en-US");
+});
 
 describe("the file panel of a file the chat shows as a card", () => {
     it("wears the card's badge and title, and keeps the file's name for saving", async () => {
@@ -44,6 +51,29 @@ describe("the file panel of a file the chat shows as a card", () => {
 
         panel.$destroy();
         target.remove();
+    });
+
+    it("keeps the card title and the slide-specific size notice on a large presentation", async () => {
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        const coWebsite = new FileViewerCoWebsite({
+            key: "chat:blob:http://play/deck",
+            name: "week.pptx",
+            card: { title: "Weekly slides", badge: { label: "PPTX", color: "#BF400C" } },
+            load: () => Promise.resolve(new ArrayBuffer(30 * 1024 * 1024 + 1)),
+            download: () => Promise.resolve(),
+        });
+        const panel = new FileViewerCowebsiteComponent({
+            target,
+            props: { actualCowebsite: coWebsite, visible: true },
+        });
+        try {
+            await vi.waitFor(() => expect(target.textContent).toContain(slideLabels("en-US").size));
+            expect(target.textContent).toContain("Weekly slides");
+        } finally {
+            panel.$destroy();
+            target.remove();
+        }
     });
 });
 

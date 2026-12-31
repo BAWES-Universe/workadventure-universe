@@ -11,6 +11,7 @@ import { openSendTo } from "../Artifacts/sendToStore";
 import { saveMessageFiles, sendFileTo } from "../Chat/Components/Room/MessageActions/availableActions";
 import { extensionOf, fileKindOf, fileKindOfLink, MAP_VIEWER_KINDS, textEncodingOf } from "./fileKinds";
 import { isLaterAddress, resolveFileAddress } from "./laterFiles";
+import { fetchStoredFile } from "./storedFile";
 
 /** The keys of the files the viewer has open now, for the cards of those files. */
 export const openFileViewerKeys: Readable<ReadonlySet<string>> = derived(coWebsites, ($coWebsites) => {
@@ -98,7 +99,7 @@ export function openChatFileInNewTab(file: { url: string; name: string }): void 
     const tab = NEW_TAB_MIME_BY_EXTENSION[extensionOf(file.name)] ? window.open("about:blank", "_blank") : null;
     // The new tab must not reach back to the game.
     if (tab) tab.opener = null;
-    fetch(file.url)
+    fetchStoredFile(file.url)
         .then(readBytes)
         .then((bytes) => openBytesInNewTab(file.name, bytes, tab))
         .catch((error) => {
@@ -177,7 +178,7 @@ export function openChatFileInViewer(file: ChatFileToOpen): void {
               }
             : undefined,
         // A file the chat still holds back is fetched as the window asks for it.
-        load: async (signal) => readBytes(await fetch(await resolveFileAddress(file.url), { signal })),
+        load: async (signal) => readBytes(await fetchStoredFile(await resolveFileAddress(file.url), { signal })),
         // The same save as the card's Download button and the message menu: the share sheet on phones.
         download: (bytes) =>
             held && bytes ? saveReadFile(file.name, bytes) : saveMessageFiles([{ url: file.url, name: file.name }]),
