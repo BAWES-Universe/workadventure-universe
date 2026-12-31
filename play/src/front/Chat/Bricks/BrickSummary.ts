@@ -8,6 +8,7 @@ import type { CreditCategory } from "./Usage";
 export interface BrickSummary {
     sender: string;
     usage?: number;
+    jobs?: number;
     asked?: { at: number; category: CreditCategory };
 }
 
@@ -34,11 +35,12 @@ export function readBrickSummary(
     )
         return undefined;
     const usage = stampOf(content["universe.brick_usage"]);
+    const jobs = stampOf(content["universe.brick_jobs"]);
     const raw = content["universe.brick_asked"];
     const at = stampOf(raw, true);
     const category = (raw as { category?: unknown } | undefined)?.category;
     const asked = at && (category === "apps" || category === "computer") ? ({ at, category } as const) : undefined;
-    return usage || asked ? { sender, usage, asked } : undefined;
+    return usage || jobs || asked ? { sender, usage, jobs, asked } : undefined;
 }
 
 type SummaryMessage = Pick<ChatMessage, "id" | "isDeleted" | "isMyMessage" | "isQuotedMessage" | "local"> & {
@@ -48,7 +50,9 @@ type SummaryMessage = Pick<ChatMessage, "id" | "isDeleted" | "isMyMessage" | "is
 export interface SummarySlot {
     brick: BrickCard;
     usage?: number;
+    jobs?: number;
     refresh: boolean;
+    live: boolean;
 }
 
 /**
@@ -93,6 +97,7 @@ export function brickSummarySlots(
         const partnerAt = members.findIndex((member) => member.id === sender);
         if (!sender || partnerAt < 0 || states[partnerAt] !== "join") return slots;
         let refreshed = false;
+        let newerJobs = false;
         for (let i = matches.length - 1; i >= 0; i--) {
             const message = matches[i];
             const card = message.brickSummary;
@@ -101,7 +106,11 @@ export function brickSummarySlots(
             // that one refresh: only the newest of them reads again.
             const refresh = !refreshed && (!!card.asked || !!card.usage);
             if (refresh) refreshed = true;
-            if (card.usage || refresh) slots.set(message.id, { brick, usage: card.usage, refresh });
+            // Timeline order, independent of what the sender's clock said. Ordinary messages do not age out a card.
+            const live = !!card.jobs && !newerJobs;
+            if (card.jobs) newerJobs = true;
+            if (card.usage || card.jobs || refresh)
+                slots.set(message.id, { brick, usage: card.usage, jobs: card.jobs, refresh, live });
         }
         return slots;
     });

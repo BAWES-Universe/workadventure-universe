@@ -33,6 +33,7 @@ import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
 import { withJobLines } from '../ai/JobStatusLine';
 import { finishUsageReply } from '../ai/UsageTools';
+import { finishJobsReply } from '../ai/BrickJobs';
 import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '../ai/BrickTools';
 import { reportSentText } from '../ai/ReportTools';
 import { workSentText } from './BrickWorkMessages';
@@ -1141,7 +1142,11 @@ export class DmReplyService extends BaseBehavior {
             admin: this.adminApiService, botId, brick: config.brick, person, roomId: hooks.roomId, bricks,
             words: replyText, question: text, lines, turn: playerMemory?.pendingBricks,
         });
-        replyText = withJobLines(usage.words, usage.lines);
+        const jobWords = await finishJobsReply({
+            admin: this.adminApiService, botId, brick: config.brick, person, roomId: hooks.roomId, bricks,
+            confirmations, words: usage.words, lines: usage.lines, question: text,
+        });
+        replyText = withJobLines(jobWords, usage.lines);
         if (usage.kept) historyText = withJobLines(usage.kept, usage.lines);
         // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
         const cardsOutcome = cardsForReply(pendingCards, replyText);

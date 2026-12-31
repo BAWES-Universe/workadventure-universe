@@ -196,6 +196,7 @@ import { callKeyApp, loadKeyAppList } from '../mcp/KeyApps';
 import { ASK_FOR_KEY_TOOL, PAYMENT_TOOL, isKeyTool, keyAppsNote, keyToolDefinitions, runKeyTool } from './KeyTools';
 import { OFFER_APP_TOOL, appToolDefinitions, appsNote, isAppTool, offerableApps, runAppTool, type AppsForBrick } from './AppTools';
 import { SHOW_USAGE_TOOL, runUsageTool, usageToolDefinitions } from './UsageTools';
+import { SHOW_JOBS_TOOL, jobsToolDefinitions, showJobs } from './BrickJobs';
 import { REPORT_TOOL, type ReportTurn, type StepSources, newReportTurn, noteWhatRan, reportToolDefinition, runReportTool } from './ReportTools';
 import {
     InstantOffers,
@@ -4817,6 +4818,7 @@ ${toolsOffClosing()}`;
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...appToolDefinitions());
         if (channel === 'dm' && botId && this.appToolsOn(botId, botClient, adminApiService)) {
             tools.push(...usageToolDefinitions(this.brickOwnerUuids?.get(botId), asking));
+            if (computerOn) tools.push(...jobsToolDefinitions(this.brickOwnerUuids?.get(botId), asking));
         }
         // Tools: lead the owner to add a key for a service, and make a page take a payment (game #2044). The same Bricks, in the same chats.
         if (channel === 'dm' && this.appToolsOn(botId, botClient, adminApiService)) tools.push(...keyToolDefinitions());
@@ -4854,7 +4856,7 @@ ${toolsOffClosing()}`;
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
                 // Keep owner-only card names reserved only where the built-in card is offered.
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL || tool.function?.name === SHOW_USAGE_TOOL).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL || tool.function?.name === SHOW_USAGE_TOOL || tool.function?.name === SHOW_JOBS_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -6507,7 +6509,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === SHOW_USAGE_TOOL && !!toolServerMap?.has(toolCall.name)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || ((toolCall.name === SHOW_USAGE_TOOL || toolCall.name === SHOW_JOBS_TOOL) && !!toolServerMap?.has(toolCall.name)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6932,7 +6934,11 @@ ${toolsOffClosing()}`;
                         );
                         break;
 
+                    case SHOW_JOBS_TOOL:
+                        result = showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && this.appToolsOn(botId, botClient, adminApiService));
+                        break;
                     case COMPUTER_TOOL:
+                        showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && !botClient);
                         // A yes is scoped to the task Brick actually offered. No model-added instructions, files or retry.
                         // …but the App-first check still needs the routing fields (`app`, `app_steps`, `app_cannot`): without them an offer that an App could do would never get past it
                         result = await this.runComputerToolCall(
@@ -6943,6 +6949,7 @@ ${toolsOffClosing()}`;
                         break;
 
                     case OFFER_FILE_TOOL:
+                        showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && !botClient);
                         result = await this.runOfferFileCall(typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 
@@ -6953,6 +6960,7 @@ ${toolsOffClosing()}`;
                     case CANCEL_JOB_TOOL:
                     case STOP_COMPUTER_TOOL:
                     case TELL_JOB_TOOL:
+                        showJobs(botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined, botId && this.brickOwnerUuids?.get(botId), channel === 'dm' && !forOthers && present === undefined && !botClient);
                         result = await this.runComputerControlCall(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {}, { adminApiService, botId, playerId });
                         break;
 

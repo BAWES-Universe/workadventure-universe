@@ -97,3 +97,20 @@ describe('MatrixAppServiceClient.sendMessage hides credentials', () => {
         expect(http.put.mock.calls[2][1]).toBe(plain);
     });
 });
+
+describe('a computer report outside a chat turn', () => {
+    it.each([
+        ['computer-told:j:paused:2', 'm.text', true, true],
+        ['computer-told:j:done', 'm.text', true, true],
+        ['computer-told:j:done:steps', 'm.notice', true, false],
+        ['computer-told:j:done:file', 'm.file', true, false],
+        ['computer-told:j:done', 'm.text', false, false],
+        ['reminder:computer-told:j:done', 'm.text', true, false],
+    ] as const)('projects only private job words for %s %s %s', async (key, msgtype, alone, card) => {
+        const content = { msgtype, body: 'Job status', 'net.bawes.universe.alone': alone };
+        http.put.mockResolvedValueOnce({ data: { event_id: '$accepted' } });
+        expect(await client.sendMessage(USER, ROOM, content, key)).toBe('$accepted');
+        expect(http.put.mock.calls[http.put.mock.calls.length - 1]?.[1]).toEqual(card ? { ...content, 'universe.brick_jobs': { at: expect.any(Number) } } : content);
+        expect(content).not.toHaveProperty('universe.brick_jobs');
+    });
+});

@@ -1,4 +1,5 @@
 import type { TranslationFunctions } from "../../../../i18n/i18n-types";
+import type { JobRowWords } from "../../../../i18n/brickJobs";
 import type { JobRefusal } from "./BrickComputerStore";
 import { jobRowState, type BrickComputerView, type ComputerJob, type WaitingFor } from "./BrickComputer";
 
@@ -7,10 +8,10 @@ import { jobRowState, type BrickComputerView, type ComputerJob, type WaitingFor 
  * 23 Nov). Never a number of minutes, a share of the month or a price.
  */
 
-export const jobTitle = (texts: TranslationFunctions, job: ComputerJob): string =>
+export const jobTitle = (texts: JobRowWords, job: ComputerJob): string =>
     job.title || texts.chat.brick.computer.untitledJob();
 
-export function waitingWhat(texts: TranslationFunctions, waitingFor: WaitingFor | null): string {
+export function waitingWhat(texts: JobRowWords, waitingFor: WaitingFor | null): string {
     const words = texts.chat.brick.computer;
     switch (waitingFor) {
         case "details":
@@ -29,7 +30,7 @@ export function waitingWhat(texts: TranslationFunctions, waitingFor: WaitingFor 
 }
 
 /** Where a working job is: its step and "step 2 of 5" when Orbit knows them, "getting it ready" until it does. */
-export function stepLine(texts: TranslationFunctions, job: ComputerJob): string {
+export function stepLine(texts: JobRowWords, job: ComputerJob): string {
     const words = texts.chat.brick.computer;
     // A job started with a chat file says so between what it is doing and where it is ("Open Budget 2019.doc · with 1 file · step 2 of 4"), so the person sees at a glance what the computer has of theirs
     const withFiles = job.files && job.files.length > 0 ? words.withFiles({ count: job.files.length }) : null;
@@ -39,7 +40,7 @@ export function stepLine(texts: TranslationFunctions, job: ComputerJob): string 
 }
 
 /** The line under a job's title in its row. */
-export function rowLine(texts: TranslationFunctions, view: BrickComputerView, job: ComputerJob): string {
+export function rowLine(texts: JobRowWords, view: BrickComputerView, job: ComputerJob): string {
     const words = texts.chat.brick.computer;
     switch (jobRowState(view, job)) {
         case "waking":
