@@ -2440,6 +2440,7 @@ export class BotClient {
                     const person = playerOf(responseId);
                     if (person !== undefined && (onlyFor === undefined || this.personNumber(onlyFor, false) === person)) {
                         this.attention.replied(spaceName, person, finalContent);
+                        this.voice?.botReplied(spaceName, person, this.attention.replyFacts(spaceName, person).askedQuestion);
                     }
                     if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent);
                     else this.speech.final(spaceName, responseId, finalContent, onlyFor);

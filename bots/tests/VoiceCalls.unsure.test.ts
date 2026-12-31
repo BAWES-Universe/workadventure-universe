@@ -123,7 +123,7 @@ describe('"name, yes" sends the waiting line', () => {
         expect(t.sentLines()).toEqual([['confirmed', LINE]]);
     });
 
-    it.each(['yes', 'Nora, yes?', 'Nora open it', 'Nora, stop', 'ok'])('%s is not that answer', (text) => {
+    it.each(['yes', 'Nora, yes?', 'Nora open it', 'Nora, stop', 'ok', 'Yes, Nora is great', 'Nora, I was wondering about lunch'])('%s is not that answer', (text) => {
         const t = room();
         t.wait();
         t.decisions.next = no;
@@ -138,6 +138,30 @@ describe('"name, yes" sends the waiting line', () => {
         t.say('Nora yes, and close the window');
         await vi.advanceTimersByTimeAsync(0);
         expect(t.sentLines()).toEqual([['confirmed', LINE], ['final', 'and close the window']]);
+    });
+
+    it('leaves the line for a tap once the bot has asked something of its own: the yes is that question\'s', async () => {
+        const t = room();
+        t.calls.playerIdOf = () => 7;
+        const turnId = t.wait();
+        t.calls.botReplied(SPACE, 7, true);
+        expect(t.drafts.filter((d) => d.turnId === turnId).at(-1)).toMatchObject({ state: 'review', byVoice: false });
+        t.decisions.next = yes;
+        t.say('Nora, yes');
+        await settle();
+        expect(t.sentLines()).toEqual([['final', 'Nora, yes']]);
+        expect(t.of(turnId).at(-1)).toBe('review');
+    });
+
+    it('takes a yes for it again when the bot has since said something that asks nothing', async () => {
+        const t = room();
+        t.calls.playerIdOf = () => 7;
+        t.wait();
+        t.calls.botReplied(SPACE, 7, true);
+        t.calls.botReplied(SPACE, 7, false);
+        t.say('Nora, yes');
+        await settle();
+        expect(t.sentLines()).toEqual([['confirmed', LINE]]);
     });
 
     it('"name, no" clears it and sends nothing', () => {
@@ -327,14 +351,24 @@ describe('"Was that for me?"', () => {
         expect(t.sentLines()).toEqual([['confirmed', named]]);
     });
 
-    it('needs the name for a yes when something else was said lately', async () => {
+    it('only shows the sign, and asks nothing, when friends were just talking', async () => {
         const t = room();
         t.decisions.next = no;
         t.say('dinner is ready');
         t.decisions.next = unsure;
         const turnId = t.wait(named);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(t.asks()).toEqual([]);
+        expect(t.of(turnId).at(-1)).toBe('review');
+    });
+
+    it('needs the name for a yes when something else was said since it asked', async () => {
+        const t = room();
+        const turnId = t.wait(named);
         await quiet();
         await t.askHeard();
+        t.decisions.next = no;
+        t.say('dinner is ready');
         t.say('yes');
         expect(t.sentLines()).toEqual([]);
         expect(t.of(turnId).at(-1)).toBe('review');
@@ -363,12 +397,23 @@ describe('the words that answer', () => {
         ['Sam that was for you', 'yes', ''],
         ['hey Sam, yeah and open it', 'yes', 'and open it'],
         ['Sam, no', 'no', ''],
+        ['Sam, yes please', 'yes', ''],
+        ['Sam, sure', 'yes', ''],
+        ['Sam, yes it was', 'yes', ''],
+        ["Sam, no it wasn't", 'no', ''],
+        ['طبعا يا Sam', 'yes', ''],
         ['لا يا Sam', 'no', ''],
     ])('%s', (text, answer, rest) => {
         expect(namedAnswer('Sam', text)).toEqual({ answer, rest });
     });
 
-    it.each(['yes', 'Sam', 'Sam, yes?', 'Sam, no more music', 'Sandy yes', 'say yes to Sam please'])('%s is not one', (text) => {
+    it('hears a name written in the other script', () => {
+        expect(namedAnswer('Brick', 'نعم يا بريك')).toEqual({ answer: 'yes', rest: '' });
+        expect(namedAnswer('Brick', 'بريك، نعم')).toEqual({ answer: 'yes', rest: '' });
+        expect(namedAnswer('Brick', 'نعم يا برق')).toBeUndefined();
+    });
+
+    it.each(['yes', 'Sam', 'Sam, yes?', 'Sam, no more music', 'Sandy yes', 'say yes to Sam please', 'Yes, Sam is great', 'Sam, sure thing let us go'])('%s is not one', (text) => {
         expect(namedAnswer('Sam', text)).toBeUndefined();
     });
 

@@ -27,11 +27,17 @@ function wordsOf(text: string): Word[] {
 const phrases = (list: readonly string[]): string[][] =>
     list.map((phrase) => wordsOf(phrase).map((word) => word.plain)).sort((a, b) => b.length - a.length);
 
-const YES = phrases([
-    'yes', 'yeah', 'yep', 'yup', 'that was for you', 'that was for u', 'yeah you', 'yes you',
-    'نعم', 'إي', 'اي', 'إيه', 'أيوه', 'أيوا', 'أكيد', 'أقصدك',
+/** A yes that may be followed by more, after the name: "Sam, yes, and book it". */
+const CLEAR_YES = phrases([
+    'yes', 'yeah', 'yep', 'yup', 'yes please', 'that was for you', 'that was for u', 'yeah you', 'yes you',
+    'نعم', 'إي', 'اي', 'إيه', 'أيوه', 'أيوا', 'أكيد', 'أقصدك', 'إي والله',
 ]);
-const NO = phrases(['no', 'nope', 'nah', 'no thanks', 'not for you', 'that was not for you', 'لا', 'لا شكرا', 'مو لك', 'مو أنت']);
+/** Words that answer yes alone but just as often begin another sentence ("Sam, I was wondering"): the whole line only. */
+const YES = phrases([...CLEAR_YES.map((words) => words.join(' ')), 'it was', 'I was', 'sure', 'of course', 'correct', 'طبعا', 'صح']);
+const NO = phrases([
+    'no', 'nope', 'nah', 'no thanks', 'not for you', 'not you', 'that was not for you', "no it wasn't", 'no it was not',
+    "it wasn't", 'it was not', 'لا', 'لا شكرا', 'مو لك', 'مو أنت',
+]);
 /** Sounds that are no answer and no line: they leave the question standing. */
 const FILLER = /^(m+|h+m+|mh+m|u+h+|u+m+|e+r+|a+h+|ا+م+|ا+ه+|ه+م+|م+)$/u;
 /** Words people put before a name when they call someone. */
@@ -47,32 +53,40 @@ function run(words: readonly Word[], at: number, list: readonly string[][]): num
     }
 }
 
+/**
+ * The same name in the other script, a little more forgiving than in a group because a yes has to come with it: "ck" is one
+ * sound, and ي between consonants is a vowel ("بريك" is Brick).
+ */
+const sameName = (name: string, candidate: string): boolean => {
+    const loose = (word: string) => word.replace(/ck/g, 'k').replace(/(?<=[\u0621-\u064a])ي(?=[\u0621-\u064a])/g, '');
+    return matchesName(name, candidate) || (candidate !== '' && matchesName(loose(name), loose(candidate)));
+};
+
 /** How many words from `at` are the bot's name, with any calling word before it. 0: it is not there. */
 function nameAt(words: readonly Word[], at: number, name: readonly string[]): number {
     let next = at;
     while (CALLING.has(words[next]?.plain ?? '')) next++;
-    return name.length && name.every((part, i) => matchesName(part, words[next + i]?.plain ?? '')) ? next + name.length - at : 0;
+    return name.length && name.every((part, i) => sameName(part, words[next + i]?.plain ?? '')) ? next + name.length - at : 0;
 }
 
 /**
- * A yes or no said with the bot's name. A yes may go on: `rest` is what was said after it, as heard, which is a line of its own.
- * A no counts only as the whole line.
+ * A yes or no said with the bot's name. With the name first, a clear yes may go on: `rest` is what was said after it, as
+ * heard, which is a line of its own. With the yes first ("Yes, Sam is great" is talk about the bot), and for a no, only the
+ * whole line counts.
  */
 export function namedAnswer(botName: string, text: string): { answer: Answer; rest: string } | undefined {
     const name = wordsOf(botName).map((word) => word.plain);
     const words = wordsOf(text);
     if (!name.length || !words.length || /[?؟]\s*$/u.test(text)) return undefined;
-    const answered = (answer: Answer, end: number): { answer: Answer; rest: string } | undefined => {
-        if (end >= words.length) return { answer, rest: '' };
-        return answer === 'yes' ? { answer, rest: text.slice(words[end].at).trim() } : undefined;
-    };
+
     // The name first: "Sam, yes", "Sam, that was for you", "Sam, no"
     const first = nameAt(words, 0, name);
     if (first) {
         const no = run(words, first, NO);
         if (no && first + no === words.length) return { answer: 'no', rest: '' };
-        const yes = run(words, first, YES);
-        if (yes) return answered('yes', first + yes);
+        if (first + run(words, first, YES) === words.length && words.length > first) return { answer: 'yes', rest: '' };
+        const clear = run(words, first, CLEAR_YES);
+        if (clear) return { answer: 'yes', rest: text.slice(words[first + clear].at).trim() };
     }
     // The answer first: "yes Sam", "نعم يا سام"
     for (const [list, answer] of [[NO, 'no'], [YES, 'yes']] as const) {
@@ -81,7 +95,7 @@ export function namedAnswer(botName: string, text: string): { answer: Answer; re
         const named = nameAt(words, said, name);
         if (!named) continue;
         const after = said + named;
-        return answered(answer, after + (answer === 'yes' ? run(words, after, YES) : 0));
+        if (after + (answer === 'yes' ? run(words, after, YES) : 0) === words.length) return { answer, rest: '' };
     }
     return undefined;
 }

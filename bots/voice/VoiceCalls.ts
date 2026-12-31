@@ -89,6 +89,8 @@ interface SpeechReview extends SpeechCheck {
     cardInView?: boolean;
     asked?: boolean;
     askTimer?: ReturnType<typeof setTimeout>;
+    /** The bot asked them a question of its own after this line began to wait: a yes is that question's, this line needs a tap. */
+    botAsks?: boolean;
 }
 
 type ReviewReason = Extract<AddressDecision, { outcome: 'review' }>['reason'];
@@ -1739,8 +1741,26 @@ export class VoiceCalls {
      * line that starts with the name is the one meant, so a yes always works without hands.
      */
     private voiceTarget(waiting: readonly SpeechReview[]): SpeechReview | undefined {
-        const namedWhileDown = waiting.filter((review) => review.reason !== 'uncertain' && review.opensWithName);
-        return namedWhileDown.at(-1) ?? (waiting.length === 1 ? waiting[0] : undefined);
+        const byVoice = waiting.filter((review) => !review.botAsks);
+        const namedWhileDown = byVoice.filter((review) => review.reason !== 'uncertain' && review.opensWithName);
+        return namedWhileDown.at(-1) ?? (byVoice.length === 1 ? byVoice[0] : undefined);
+    }
+
+    /**
+     * The bot has just replied to them (`player`: the number the game knows them by). If it asked something, the lines that
+     * already wait can't be sent by a yes any more: the yes is the answer to the bot, and their card says so no longer.
+     */
+    botReplied(spaceName: string, player: number, askedQuestion: boolean): void {
+        const people = new Set<string>();
+        for (const review of this.reviews.values()) {
+            if (review.spaceName !== spaceName || this.playerIdOf?.(review.participantId) !== player) continue;
+            review.botAsks = askedQuestion;
+            people.add(review.participantId);
+        }
+        for (const personId of people) {
+            if (askedQuestion) this.endAsk(callKey(spaceName, personId));
+            this.markVoiceTarget(spaceName, personId);
+        }
     }
 
     /** Draws the waiting lines that are new, or that a spoken yes now does or no longer sends. */
@@ -1766,7 +1786,9 @@ export class VoiceCalls {
         const to = message.participantId;
         const key = callKey(spaceName, to);
         const text = message.text!;
-        const waiting = this.waitingFor(spaceName, to);
+        const all = this.waitingFor(spaceName, to);
+        // A yes after the bot's own question is for that question, not for a line that waited before it
+        const waiting = all.filter((review) => !review.botAsks);
         const asked = this.asked.get(key);
         if (!waiting.length && !asked && !this.answeredByVoice.has(key)) return false;
         if (this.actionAskStands(spaceName, to)) {
@@ -1780,6 +1802,7 @@ export class VoiceCalls {
         };
         const named = namedAnswer(this.botName, text);
         if (named) {
+            if (!waiting.length && all.length) return false;
             if (!waiting.length) {
                 return !named.rest && Date.now() - (this.answeredByVoice.get(key) ?? -Infinity) < SAME_ANSWER_MS && consume();
             }
@@ -1869,6 +1892,9 @@ export class VoiceCalls {
             // With other players here everyone would hear it
             && this.roster.get(spaceName)?.size === 1
             && this.waitingFor(spaceName, to).length === 1
+            && !review.botAsks
+            // Friends were just talking: the sign only
+            && !this.otherTalkSince(spaceName, spokenKey(spaceName, to, review.turnId), Date.now() - OTHER_TALK_MS)
             && this.currentSpeech(review)
             && this.modeOf(spaceName, to) === 'talk'
             && !this.crowded(spaceName)
