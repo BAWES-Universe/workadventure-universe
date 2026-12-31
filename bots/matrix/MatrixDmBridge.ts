@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { isOwnUpload, noteOwnUpload } from '../services/OurUploads';
-import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
+import { isOurFileAddress, ourFetch, RefusedAddressError } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { randomUUID } from 'node:crypto';
@@ -35,7 +35,18 @@ import { CARD_PICTURES_EVENT, REPLY_BLOCKS_FIELD, buildCardPictures, parseReplyB
 import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureReportLine, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { withJobLines } from '../ai/JobStatusLine';
-import { claimsFilesSent, filesNotice, plainFileName, withoutFileClaims } from '../ai/FileDelivery';
+import { claimsFilesSent, filesNotice, missingCounts, plainFileName, withoutFileClaims } from '../ai/FileDelivery';
+import {
+    FILES_MISSING_FIELD,
+    FILES_MISSING_VERSION,
+    FILES_SEND_AGAIN_EVENT,
+    filesArrivedLine,
+    missingFilesLine,
+    parseMissingFilesCard,
+    parseSendAgain,
+    type MissingFilesCard,
+} from '../../libs/shared-utils/src/MissingFiles';
+import { MissingFilesStore, SEND_AGAIN_MS, type AgainFile, type AgainRecord, type MissingFilesShared, type UploadedFile } from './SendAgain';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
 import { markReviewStopped, reviewCardBody, reviewCardOf, reviewMoment, reviewSourceOf, REVIEW_NOTES_FILE, type ReviewCardUpdate } from '../ai/ReviewCards';
@@ -270,6 +281,8 @@ function answersCardOf(note: AnswersNote): AnswersCard {
 }
 
 export interface MatrixDmBridgeDeps {
+    /** A file that arrived by "Send again" goes on the person's list of files, like one that arrived at once (#1508). */
+    sentAgain?(botId: string, person: { uuid: string; name: string | null }, roomId: string, item: PendingMedia): void;
     /** "Undo" on the card of a change to how much the Brick says (Orbit saves it): `changed` when it was changed again since. */
     undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'>;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
@@ -296,7 +309,7 @@ export interface MatrixDmBridgeDeps {
     /** The Forgets so far, taken before a post is sent and handed to keepPosted with it. Never throws. */
     forgetMark?(botId: string): Promise<number>;
     /** Optional shared store so the bot still knows its rooms after a restart. */
-    rooms?: {
+    rooms?: MissingFilesShared & {
         rememberDmRoom(roomId: string, botId: string): Promise<void>;
         getDmRoomBot(roomId: string): Promise<string | null>;
         forgetDmRoom(roomId: string): Promise<void>;
@@ -728,6 +741,16 @@ class UnconfirmedSend extends Error {
         super('Matrix did not confirm the file message');
     }
 }
+/** How many of the Brick's own latest messages are read to see whether a file is in the chat already. */
+const SEND_AGAIN_HISTORY = 200;
+/** A file that can never be sent: its link is gone, it is too big, or they may no longer use what it was made from. */
+class NeverSendable extends Error {}
+/** A download that will fail the same way every time: the address is refused, or whoever holds the file says it is not there for us. */
+function goneForGood(error: unknown): boolean {
+    if (error instanceof RefusedAddressError) return !error.message.includes('unresolved');
+    const status = (error as { response?: { status?: unknown } } | null)?.response?.status;
+    return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
+}
 /** Picture requests under way or ended with no answer, kept per room until their wait is over, and how many rooms are kept (memory only). At either number no new picture event is sent. */
 const UNANSWERED_PICTURES_PER_ROOM = 16;
 const UNANSWERED_PICTURE_ROOMS = 500;
@@ -959,8 +982,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         if (event.type === APP_CONNECTED_EVENT) {
             await this.onAppConnected(event, hooks);
+            return;
+        }
+        if (event.type === FILES_SEND_AGAIN_EVENT) {
+            await this.onSendAgain(event, hooks);
         }
     }
+
+    /** The files of replies that did not arrive, kept for "Send again". */
+    private readonly missingFiles = new MissingFilesStore(() => this.deps.rooms);
 
     /**
      * The person connected an App from a Brick's card (game #2001): the Brick carries on with what they asked, exactly as it
@@ -2577,6 +2607,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         for (const state of ['resting', 'unready', 'no_access', 'limited']) this.lastNote.delete(`${roomId}|${state}`);
         if (strict) await this.deps.rooms?.forgetDmRoom(roomId);
         else await this.deps.rooms?.forgetDmRoom(roomId).catch(() => undefined);
+        if (strict) await this.missingFiles.forgetRoom(roomId);
+        else await this.missingFiles.forgetRoom(roomId).catch(() => undefined);
     }
 
     /** The bot in this DM room, or null for a room it never joined or has left. `strict` throws when the store can't be read. */
@@ -3693,6 +3725,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const arrived = new Set<number>();
             const unsure = new Set<number>();
             let stopped = false;
+            // What "Send again" would need: what was uploaded for each file, the ids it was posted under, the ones that can never go, and the messages of those that did
+            const uploads = new Map<number, UploadedFile>();
+            const txns = files.map(() => randomUUID());
+            const never = new Set<number>();
+            const arrivedEvents: string[] = [];
             const ready = new Map<PendingMedia, PreparedMedia>();
             const later = new Set<PendingMedia>();
             let held = 0;
@@ -3704,7 +3741,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         break;
                     }
                     try {
-                        const file = await this.prepareMedia(botUserId, item, GALLERY_HOLD_BYTES - held);
+                        // Tried once more by itself when nothing was sent and it can still work
+                        const prepare = () => this.prepareMedia(botUserId, item, GALLERY_HOLD_BYTES - held);
+                        const file = await prepare().catch((error) => {
+                            if (error instanceof NeverSendable || !alone()) throw error;
+                            return prepare();
+                        });
                         // Held only within the budget: a file past it is made ready when its turn comes, and goes on its own
                         if (!file) {
                             later.add(item);
@@ -3714,6 +3756,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                         ready.set(item, file);
                     } catch (error: any) {
                         parts.missed = true;
+                        if (error instanceof NeverSendable) never.add(files.indexOf(item));
                         console.warn(`[MatrixDmBridge] Could not prepare media from bot ${botId}:`, error?.message ?? error);
                     }
                 }
@@ -3732,19 +3775,36 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // Counted the moment Matrix accepted the file (finding 8), not once its copy is kept
                 const accepted = async (id: string): Promise<void> => {
                     fileEvent = id;
+                    arrivedEvents.push(id);
                     await landed(id);
                 };
                 // A copy made for them alone from one of their spreadsheets goes only while the chat is still only theirs (#2200)
                 const mayItGo = isSheetPart(item) && item.sheetPart.forOne ? () => alone() && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) : alone;
-                const sent = await this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, mayItGo, ready.has(item) ? filesSend : undefined, ready.get(item), { botId, person: user.uuid }))).then(
-                    // Nothing was sent when the Brick was already silenced
-                    (copy) => (began ? { copy } : null),
-                    (error) => {
-                        if (error instanceof UnconfirmedSend) unsure.add(index);
-                        console.warn(`[MatrixDmBridge] Could not send media from bot ${botId}:`, error?.message ?? error);
-                        return null;
-                    }
-                );
+                let file = ready.get(item);
+                // What was uploaded for it: a second try, and a later "Send again", use this very upload
+                const uploaded = (made: PreparedMedia): void => {
+                    file = made;
+                    uploads.set(index, { mxc: made.mxc, mimeType: made.mimeType, filename: made.filename, size: made.size });
+                };
+                if (file) uploaded(file);
+                const once = () => this.say(botId, () => ((began = true), this.sendMedia(botUserId, event.room_id, item, accepted, mayItGo, ready.has(item) ? filesSend : undefined, file, { botId, person: user.uuid }, txns[index], uploaded)));
+                const sent = await once()
+                    .catch((error) => {
+                        // Tried once more by itself, only when the first send surely did not go through: a lost answer may have arrived (it was already retried as the same message)
+                        if (fileEvent || error instanceof UnconfirmedSend || error instanceof NeverSendable || !mayItGo() || this.saysNothing(botId)) throw error;
+                        console.warn(`[MatrixDmBridge] Trying once more to send media from bot ${botId}:`, error?.message ?? error);
+                        return once();
+                    })
+                    .then(
+                        // Nothing was sent when the Brick was already silenced
+                        (copy) => (began ? { copy } : null),
+                        (error) => {
+                            if (error instanceof UnconfirmedSend) unsure.add(index);
+                            if (error instanceof NeverSendable) never.add(index);
+                            console.warn(`[MatrixDmBridge] Could not send media from bot ${botId}:`, error?.message ?? error);
+                            return null;
+                        }
+                    );
                 // On the person's list of files once it reached them (#1508), by the same rule as the line about missing files: Matrix gave its message an id. Keeping it never stops the reply.
                 // The list keeps our own copy (#1572), so a tool link that expires or is signed cannot lose the file.
                 // A file Matrix did not accept (or gave no id for) leaves the answer unproved; one it accepted was counted already
@@ -3760,11 +3820,15 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             // The words of a spreadsheet copy or split were said before its files went: one that was held back or did not go through is said too,
             // so the person is never left thinking it came (#2200). It names no file, so it is safe to say to whoever is in the chat now
-            // One notice per reply. Only confirmed failures of spreadsheet parts get the specific "send the rest" line.
-            // A mixed result or missing acknowledgement uses the full delivery summary below.
             const unsent = files.filter((_, index) => !arrived.has(index) && !unsure.has(index));
-            const sheetNotice = unsure.size === 0 && unsent.length > 0 && unsent.every(isSheetPart);
-            if (sheetNotice) {
+            // What really arrived is told when it is not what the words said (game #2247): the words went first, so a file that could not be fetched or sent was only a log line and the
+            // person read "the files are in this chat" with nothing to open. The line is fixed text from the ids Matrix gave, never the model's; it is kept in the history so the
+            // next turn knows what is missing. Under it the game offers "Send again". Nothing is said when a third person joined (the rest was held back on purpose), or when the Brick was silenced
+            // A line that spells out names of files goes only to a chat still of the two of them, whatever the reply was made from: those files did not reach the room, so no one who joined may read their names.
+            // Asked again right before EVERY try, so a person who joined while the first try was pending (or failing) never gets the second
+            const mayTell = (): boolean => !stopped && alone() && this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
+            // Copies made from a spreadsheet that were held back because someone else is here now: one line that names no file is safe to say to whoever is in the chat (#2200)
+            if (unsure.size === 0 && unsent.length > 0 && unsent.every(isSheetPart) && !mayTell()) {
                 const joined = unsent.some((item) => isSheetPart(item) && item.sheetPart.forOne) && !this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
                 const line = notSentAfterAll(unsent.length, joined);
                 await out
@@ -3772,20 +3836,48 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     .catch((error) => console.warn(`[MatrixDmBridge] Could not say that bot ${botId} did not send a file:`, error?.message ?? error));
             }
             await proveIfWhole();
-            // What really arrived is told when it is not what the words said (game #2247): the words went first, so a file that could not be fetched or sent was only a log line and the
-            // person read "the files are in this chat" with nothing to open. The line is fixed text from the ids Matrix gave, never the model's; it is kept in the history so the
-            // next turn sends only the missing files. Nothing is said when a third person joined (the rest was held back on purpose), or when the Brick was silenced
-            // A line that spells out names of files goes only to a chat still of the two of them, whatever the reply was made from: those files did not reach the room, so no one who joined may read their names.
-            // Asked again right before EVERY try, so a person who joined while the first try was pending (or failing) never gets the second
-            const mayTell = (): boolean => !sheetNotice && !stopped && alone() && this.stillTheirs(event.room_id, botUserId, person.matrixUserId);
-            const filesLine = mayTell()
-                ? filesNotice({ names: files.map((item) => plainFileName(item.name, item.url, noticeLanguage)), arrived, unconfirmed: unsure, claimedWithNone: false, language: noticeLanguage })
-                : null;
+            const names = files.map((item) => plainFileName(item.name, item.url, noticeLanguage));
+            const filesLine = mayTell() ? filesNotice({ names, arrived, unconfirmed: unsure, claimedWithNone: false, language: noticeLanguage }) : null;
             if (filesLine) {
+                const again: AgainRecord = {
+                    v: 1,
+                    botId,
+                    roomId: event.room_id,
+                    person: { matrixUserId: person.matrixUserId, uuid: user.uuid, name: user.name ?? null, isGuest: user.isGuest ?? false },
+                    language: noticeLanguage,
+                    files: files.map((item, index) => {
+                        const name = names[index];
+                        if (arrived.has(index)) return { name, state: 'arrived' as const, send: false };
+                        const upload = uploads.get(index);
+                        return {
+                            name,
+                            state: unsure.has(index) ? ('unsure' as const) : ('missing' as const),
+                            send: !never.has(index),
+                            ...(isSheetPart(item) ? { sheet: true as const } : { item }),
+                            ...(upload ? { upload, txnId: txns[index] } : {}),
+                            ...(filesSend && ready.has(item) ? { group: filesSend } : {}),
+                        };
+                    }),
+                    arrivedEvents,
+                    round: 0,
+                    at: Date.now(),
+                };
+                const id = randomUUID();
+                const sheets = new Map(files.flatMap((item, index) => (isSheetPart(item) && !arrived.has(index) ? [[index, item] as const] : [])));
+                // The button is promised only once what it needs is kept: kept before the row goes, so a tap that comes at once finds it
+                const kept =
+                    again.files.some((file) => file.send) &&
+                    (await this.missingFiles.save(id, again, sheets).then(
+                        () => true,
+                        (error) => {
+                            console.warn(`[MatrixDmBridge] Could not keep files of bot ${botId} to send again:`, error?.message ?? error);
+                            return false;
+                        }
+                    ));
                 // Two tries that are one message to Matrix (the same transaction id): a first try that arrived but whose answer was lost is not sent twice. A notice that still fails is only logged:
                 // the words and the files went, and the person can ask for what is missing
                 const txnId = randomUUID();
-                const content = { msgtype: 'm.text', body: filesLine };
+                const content = this.missingFilesContent(again, id, kept);
                 const tryNotice = async (): Promise<string | undefined> => (mayTell() ? ((await out.sendMessage(botUserId, event.room_id, content, txnId)) as string | undefined) : undefined);
                 const lineEvent = await tryNotice()
                     .catch(() => tryNotice())
@@ -5164,9 +5256,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // Read through the one address rulebook: the name is looked up once and connected to as checked, no redirect is
         // followed, and the time limit and size cap are the call's own
         const maxBytes = outgoingMediaBytes();
-        const response = await ourFetch.read(item.url, { timeoutMs: 60_000, maxBytes });
+        const response = await ourFetch.read(item.url, { timeoutMs: 60_000, maxBytes }).catch((error) => {
+            if (goneForGood(error)) throw new NeverSendable((error as Error).message);
+            throw error;
+        });
         const data = response.data;
-        if (data.byteLength > maxBytes) throw new Error('brick_send_too_large');
+        if (data.byteLength > maxBytes) throw new NeverSendable('brick_send_too_large');
         // Past the bytes a gallery may hold: nothing is uploaded, the file waits for its own turn
         if (bytesLeft !== undefined && data.length > bytesLeft) return null;
         const mimeType = item.mimeType || String(response.contentType || 'application/octet-stream');
@@ -5183,12 +5278,26 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Sends the file (made ready here unless it already is); returns the link of the copy on our uploader that the bot's list keeps, or null when there is none. */
-    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }, prepared?: PreparedMedia, owner?: { botId: string; person: string }): Promise<string | null> {
+    private async sendMedia(botUserId: string, roomId: string, item: PendingMedia, onSent?: (eventId: string) => void | Promise<void>, mayGo?: () => boolean, send?: { id: string; total: number }, prepared?: PreparedMedia, owner?: { botId: string; person: string }, txnId: string = randomUUID(), onUploaded?: (file: PreparedMedia) => void): Promise<string | null> {
         const file = prepared ?? (await this.prepareMedia(botUserId, item))!;
+        onUploaded?.(file);
         // May they still use the file it was made from? Asked right before it goes; anything but a yes holds it back (#2200)
-        if (isSheetPart(item) && !(await item.sheetPart.stillAllowed())) throw new Error('Their access to the source changed, so the file was not sent');
+        if (isSheetPart(item) && !(await item.sheetPart.stillAllowed())) throw new NeverSendable('Their access to the source changed, so the file was not sent');
         // The download and the upload take time: whether the chat is still only theirs is asked again right before the file's message goes
         if (mayGo && !mayGo()) throw new Error('Someone else joined the chat, so the file was not sent');
+        const sentAs = await this.postFile(botUserId, roomId, item, file, send, txnId, mayGo, owner?.botId);
+        if (!sentAs) throw new UnconfirmedSend();
+        // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted. Counting it never fails the send
+        if (isSheetPart(item)) item.sheetPart.sent();
+        await Promise.resolve(onSent?.(sentAs)).catch(() => undefined);
+        return this.keepCopy(item, file.data, file.mimeType, file.filename, owner);
+    }
+
+    /**
+     * The file's message. Only an event id says Matrix took it: a lost answer is tried once more as the same message (the same transaction id, so it is never shown twice),
+     * under the same conditions as the first try; a refusal took nothing, is thrown and is not tried again here. Undefined when no answer says either way.
+     */
+    private async postFile(botUserId: string, roomId: string, item: PendingMedia, file: UploadedFile, send: { id: string; total: number } | undefined, txnId: string, mayGo?: () => boolean, botId?: string): Promise<string | undefined> {
         const msgtype = { image: 'm.image', audio: 'm.audio', video: 'm.video', file: 'm.file' }[item.mediaType] ?? 'm.file';
         const content = {
             msgtype,
@@ -5198,23 +5307,162 @@ export class MatrixDmBridge implements MatrixEventHandler {
             info: { mimetype: file.mimeType, size: file.size },
             ...(send ? { [SEND_GROUP_KEY]: send.id, [SEND_TOTAL_KEY]: send.total } : {}),
         };
-        // Only an event id says Matrix took the message. A lost answer is tried once more as the same message (the same transaction id, so it is never shown twice),
-        // under the same conditions as the first try; a refusal took nothing and is not tried again
-        const txnId = randomUUID();
         const post = async (): Promise<string | undefined> => (await this.client.sendMessage(botUserId, roomId, content, txnId)) || undefined;
-        let sentAs = await post().catch((error) => {
+        const sentAs = await post().catch((error) => {
             if (refusedByMatrix(error)) throw error;
             return undefined;
         });
-        if (!sentAs) {
-            const allowed = !isSheetPart(item) || (await item.sheetPart.stillAllowed().catch(() => false));
-            if (allowed && (!mayGo || mayGo()) && !(owner && this.saysNothing(owner.botId))) sentAs = await post().catch(() => undefined);
+        if (sentAs) return sentAs;
+        const allowed = !isSheetPart(item) || (await item.sheetPart.stillAllowed().catch(() => false));
+        if (!allowed || (mayGo && !mayGo()) || (botId && this.saysNothing(botId))) return undefined;
+        return post().catch(() => undefined);
+    }
+
+    /** The row's notice: plain words for any chat app, and the field the game draws it from. `again`: what a send again needs was kept. */
+    private missingFilesContent(record: AgainRecord, id: string, again: boolean): { msgtype: string; body: string; [FILES_MISSING_FIELD]: MissingFilesCard } {
+        const counts = missingCounts({
+            names: record.files.map((file) => file.name),
+            arrived: record.files.flatMap((file, index) => (file.state === 'arrived' ? [index] : [])),
+            unconfirmed: record.files.flatMap((file, index) => (file.state === 'unsure' ? [index] : [])),
+        });
+        const card: MissingFilesCard = {
+            v: FILES_MISSING_VERSION,
+            id,
+            round: record.round,
+            ...counts,
+            again: again && record.files.some((file) => file.state !== 'arrived' && file.send),
+            until: record.at + SEND_AGAIN_MS,
+        };
+        // Once every one is there, the plain words name the ones that came late
+        const body = missingFilesLine(counts, record.language) || filesArrivedLine(record.files.filter((file) => file.item || file.sheet).map((file) => file.name), record.language);
+        return { msgtype: 'm.notice', body, [FILES_MISSING_FIELD]: card };
+    }
+
+    /**
+     * "Send again" under a reply whose files did not arrive (game #2247). The tap names only the card: which files go is read from what this server kept. The same file and the
+     * same upload go again, never made again, and never twice: the chat is read first, and a file already there is only noted. A second press, or a press on another device,
+     * names an earlier look at the card and does nothing. Only the person the reply was for, in their own two-person chat with the Brick. Never throws.
+     */
+    private async onSendAgain(event: MatrixEvent, hooks?: EventHooks): Promise<void> {
+        if (botIdFromMatrixId(this.config.domain, event.sender)) return;
+        const tap = parseSendAgain(event.content);
+        if (!tap) return;
+        await this.handledOnce(event.event_id, hooks, async () => {
+            try {
+                const botId = await this.botForRoom(event.room_id);
+                if (!botId || this.saysNothing(botId)) return;
+                const access = await this.access(botId, event.sender);
+                if (!mayChat(access)) return;
+                // A resting Brick does nothing on a tap, as with its other buttons
+                const config = await this.deps.getBotConfig(botId).catch(() => null);
+                if (!config || config.enabled === false) return;
+                const botUserId = this.botUserId(botId);
+                if (!this.roomMembers.has(event.room_id)) this.roomMembers.set(event.room_id, await this.readMembers(botUserId, event.room_id));
+                if ((await this.isOnlyTheTwoOf(botId, event.sender, event.room_id)) !== true) return;
+                const record = await this.missingFiles.load(event.room_id, tap.files);
+                if (!record || record.botId !== botId || record.person.matrixUserId !== event.sender || record.round > tap.round) return;
+                const shown = await this.client.getEvent(botUserId, event.room_id, tap.cardEventId);
+                if (!shown || shown.sender !== botUserId || parseMissingFilesCard(shown.content?.[FILES_MISSING_FIELD])?.id !== tap.files) return;
+                await this.sendMissingAgain(botUserId, tap.files, tap.cardEventId, record);
+            } catch (error: any) {
+                // The row stays with its button: tapping again is the retry
+                console.warn(`[MatrixDmBridge] Could not send files again in ${event.room_id}:`, error?.message ?? error);
+            }
+        });
+    }
+
+    private async sendMissingAgain(botUserId: string, id: string, cardEventId: string, record: AgainRecord): Promise<void> {
+        const { botId, roomId } = record;
+        const theirs = (): boolean => !this.saysNothing(botId) && this.stillTheirs(roomId, botUserId, record.person.matrixUserId);
+        const arrivedNow: string[] = [];
+        for (const [index, file] of record.files.entries()) {
+            if (file.state === 'arrived' || !file.send) continue;
+            if (!theirs()) break;
+            try {
+                await this.sendOneAgain(botUserId, id, index, file, record, theirs);
+            } catch (error: any) {
+                // Refused by Matrix, the file could not be read, or nothing could be written down: nothing was posted. A file that was in doubt stays in doubt
+                if (error instanceof NeverSendable) file.send = false;
+                console.warn(`[MatrixDmBridge] Could not send a file again from bot ${botId}:`, error?.message ?? error);
+            }
+            if ((file.state as AgainFile['state']) === 'arrived') arrivedNow.push(file.name);
         }
-        if (!sentAs) throw new UnconfirmedSend();
-        // The id Matrix gave the file's message: the proof that this part of an answer landed (finding 6), counted. Counting it never fails the send
-        if (isSheetPart(item)) item.sheetPart.sent();
-        await Promise.resolve(onSent?.(sentAs)).catch(() => undefined);
-        return this.keepCopy(item, file.data, file.mimeType, file.filename, owner);
+        await this.missingFiles.save(id, record);
+        // The row names files: it is changed only while the chat is still theirs and the Brick's alone, asked right before it goes
+        if (!theirs()) return;
+        const content = this.missingFilesContent({ ...record, round: record.round + 1 }, id, true);
+        const edited = await this.say(botId, () =>
+            this.client.sendMessage(botUserId, roomId, {
+                msgtype: 'm.notice',
+                body: `* ${content.body}`,
+                'm.new_content': content,
+                'm.relates_to': { rel_type: 'm.replace', event_id: cardEventId },
+            })
+        );
+        if (typeof edited !== 'string' || !edited) return;
+        // The press is done only now that the row shows it: if the edit did not go, the button still works (and the chat is read first, so nothing goes twice)
+        record.round += 1;
+        await this.missingFiles.save(id, record);
+        // So the Brick's next turn knows they are there now and does not send them again
+        if (arrivedNow.length) await this.deps.keepPosted?.(botId, record.person, filesArrivedLine(arrivedNow, record.language), Date.now(), edited);
+    }
+
+    /** One file of a tap on "Send again": sets its new state on `file`. */
+    private async sendOneAgain(botUserId: string, id: string, index: number, file: AgainFile, record: AgainRecord, theirs: () => boolean): Promise<void> {
+        const { botId, roomId } = record;
+        const item = this.missingFiles.itemOf(roomId, id, index, file);
+        if (!item) {
+            file.send = false;
+            return;
+        }
+        const owner = { botId, person: record.person.uuid };
+        const uploaded = file.upload;
+        let data: Buffer | undefined;
+        if (!file.upload) {
+            const prepared = (await this.prepareMedia(botUserId, item))!;
+            data = prepared.data;
+            file.upload = { mxc: prepared.mxc, mimeType: prepared.mimeType, filename: prepared.filename, size: prepared.size };
+            file.txnId = randomUUID();
+        }
+        const upload = file.upload;
+        const arrived = async (eventId: string): Promise<void> => {
+            file.state = 'arrived';
+            record.arrivedEvents.push(eventId);
+            if (isSheetPart(item)) item.sheetPart.sent();
+            const bytes = data ?? (await this.client.downloadMedia(botUserId, upload.mxc).then((got) => got.data, () => undefined));
+            const copy = bytes ? await this.keepCopy(item, bytes, upload.mimeType, upload.filename, owner) : null;
+            this.deps.sentAgain?.(botId, record.person, roomId, copy ? { ...item, originalUrl: item.originalUrl ?? item.url, url: copy } : item);
+        };
+        // Did it arrive after all (a lost answer, or the Brick sent it again since)? Asked before anything goes
+        const already = await this.alreadyThere(botUserId, record, upload);
+        if (already) return arrived(already);
+        // The chat could not be read back far enough: a file that may be there is never sent a second time
+        if (already === undefined && (file.state === 'unsure' || uploaded)) return;
+        if (isSheetPart(item) && !(await item.sheetPart.stillAllowed())) throw new NeverSendable('Their access to the source changed, so the file was not sent');
+        // The upload and its transaction id are written down before it goes: if its answer is lost, the next tap finds this very file in the chat
+        await this.missingFiles.save(id, record);
+        if (!theirs()) return;
+        const sentAs = await this.say(botId, () => this.postFile(botUserId, roomId, item, upload, file.group, file.txnId ?? randomUUID(), theirs, botId));
+        if (typeof sentAs === 'string' && sentAs) return arrived(sentAs);
+        file.state = 'unsure';
+    }
+
+    /**
+     * The message of this upload in the chat, if it is there: by its media address, or a file of the same name and size sent since. Null when it is not there,
+     * undefined when the history read does not reach back far enough to say.
+     */
+    private async alreadyThere(botUserId: string, record: AgainRecord, upload: UploadedFile): Promise<string | null | undefined> {
+        const since = record.at - 60_000;
+        const sent = await this.client.getRecentMessages(botUserId, record.roomId, SEND_AGAIN_HISTORY, { types: ['m.room.message'], senders: [botUserId] });
+        const taken = new Set(record.arrivedEvents);
+        const found = sent.find(
+            (event) =>
+                !taken.has(event.event_id) &&
+                (event.content?.url === upload.mxc ||
+                    (event.content?.filename === upload.filename && event.content?.info?.size === upload.size && (event.origin_server_ts ?? 0) >= since))
+        );
+        if (found) return found.event_id;
+        return sent.length >= SEND_AGAIN_HISTORY && (sent[0]?.origin_server_ts ?? 0) > since ? undefined : null;
     }
 
     /**

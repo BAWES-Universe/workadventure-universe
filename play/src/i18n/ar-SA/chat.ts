@@ -13,6 +13,10 @@ const chat: DeepPartial<Translation["chat"]> = {
     noMessage: "لم يتم إرسال أي رسالة حتى الآن!",
     beFirst: "كن الأول وأرسل رسالة",
     enter: "أدخل رسالتك...",
+    filesMissing: {
+        again: "إعادة الإرسال",
+        sending: "جارٍ الإرسال…",
+    },
     answersCard: {
         title: "الإجابات: {how}",
         topicTitle: "إجابات {topic}: {how}",

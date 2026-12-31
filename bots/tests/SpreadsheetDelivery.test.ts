@@ -85,10 +85,12 @@ describe('a spreadsheet file going out in a direct message', () => {
         await bridge.onEvent(say('split it'));
         expect(filesSent(client)).toEqual(['fine.xlsx']);
         expect(gone.sheetPart.sent).not.toHaveBeenCalled();
-        // The words went before the files: the one that did not go is said too
-        expect(client.sendText).toHaveBeenLastCalledWith(BOT_USER, ROOM, '1 of those files didn’t go through. Say “send the rest” and I’ll try again.');
-        // This split already has its own notice. A general missing-files message would duplicate it.
-        expect(client.sendMessage.mock.calls.filter((call) => call[2]?.msgtype === 'm.text')).toHaveLength(0);
+        // The words went before the files: the one that did not go is said too, with no button (they may no longer use what it was made from)
+        const notices = client.sendMessage.mock.calls.filter((call) => call[2]?.msgtype === 'm.notice');
+        expect(notices).toHaveLength(1);
+        expect(notices[0][2].body).toBe('“gone.xlsx” didn’t arrive.');
+        expect(notices[0][2]['universe.files_missing']).toMatchObject({ again: false });
+        expect(client.sendText).not.toHaveBeenCalledWith(BOT_USER, ROOM, expect.stringContaining('send the rest'));
     });
 
     it('is not counted when the chat server would not take it', async () => {
@@ -118,9 +120,9 @@ describe('a spreadsheet file going out in a direct message', () => {
         expect(allowed).toHaveBeenCalledTimes(2);
         expect(filesSent(client)).toHaveLength(1);
         expect(file.sheetPart.sent).not.toHaveBeenCalled();
-        const notices = client.sendMessage.mock.calls.filter((call) => call[2]?.msgtype === 'm.text');
+        const notices = client.sendMessage.mock.calls.filter((call) => call[2]?.msgtype === 'm.notice');
         expect(notices).toHaveLength(1);
-        expect(notices[0][2].body).toContain('I could not confirm');
+        expect(notices[0][2].body).toBe('Couldn’t confirm that “copy.xlsx” arrived.');
     });
 
     it('made for one person, does not go after someone else has come into the chat', async () => {

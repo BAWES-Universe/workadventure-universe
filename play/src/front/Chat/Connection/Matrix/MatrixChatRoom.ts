@@ -895,6 +895,7 @@ export class MatrixChatRoom
                 this.messages.get(event_id)?.modifySteps(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyReview(event.getSender(), newContent);
                 this.messages.get(event_id)?.modifyAnswers(event.getSender(), newContent);
+                this.messages.get(event_id)?.modifyMissingFiles(event.getSender(), newContent);
                 if (readBotAnswers(event.getSender(), newContent)) brickAnswersChanged.update((count) => count + 1);
                 this.messages.get(event_id)?.modifyAsk(event.getSender(), newContent, event.localTimestamp);
                 // What a bot heard in a voice note: the notice that points at it is edited as the hearing goes
