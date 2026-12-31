@@ -717,34 +717,38 @@ describe("Maker visibility", () => {
         await click("savedBack");
         expect(document.querySelector('[data-testid="discoverSearch"]')).toBeTruthy();
     });
-    it("saves privately, previews the visitor response, opts in explicitly and opts out", async () => {
+    it("edits a page that is already on, with nothing to show or hide", async () => {
         mountYours();
         await click("myMakerPage");
-        await shown(w.handle);
+        await shown(w.address);
         await input(0, "sara");
         await input(1, "Sara");
         await input(2, maker.bio);
         await click(w.save);
         await vi.waitFor(() => expect(required(w.preview).disabled).toBe(false));
-        expect(called("save")[0]).toEqual({
-            action: "save",
-            handle: "sara",
-            name: "Sara",
-            bio: maker.bio,
-            enabled: false,
-        });
+        // An Orbit from before every page was on still asks for `enabled`
+        expect(called("save")).toEqual([
+            { action: "save", handle: "sara", name: "Sara", bio: maker.bio, enabled: true },
+        ]);
+        const buttons = [...document.querySelectorAll("button")].map((button) => button.textContent?.trim());
+        expect(buttons.filter((text) => /show my|hide my/i.test(text ?? ""))).toEqual([]);
         await click(w.preview);
         await shown(maker.bio);
         expect(called("preview")).toEqual([{ action: "preview" }]);
         expect(lookup(w.sharePage)).toBeUndefined();
         expect(document.querySelector("a")).toBeNull();
-        await click("savedBack");
-        await click(w.optIn);
-        await shown(w.optOut);
-        expect(called("save")[1]?.enabled).toBe(true);
-        await click(w.optOut);
-        await shown(w.optIn);
-        expect(called("disable")).toHaveLength(1);
+    });
+    it("can save words that are not shown yet without editing them", async () => {
+        const stored = { handle: "sara", name: "Sara", bio: maker.bio, enabled: false };
+        settings = stored;
+        mountYours();
+        await click("myMakerPage");
+        await shown(w.address);
+        // Nothing was edited: the preview of what visitors see now stays open, and Save shows the words
+        await vi.waitFor(() => expect(required(w.save).disabled).toBe(false));
+        expect(required(w.preview).disabled).toBe(false);
+        await click(w.save);
+        await vi.waitFor(() => expect(called("save")).toEqual([{ action: "save", ...stored, enabled: true }]));
     });
     it("lets the browser check a handle by the rule that is shown", async () => {
         mountYours();
@@ -804,11 +808,6 @@ describe("Maker visibility", () => {
         expect(guest?.output.safeParse({ collection: privateCollection }).success).toBe(false);
         expect(guest?.output.safeParse({ collection: curated }).success).toBe(true);
     });
-    it("says on the opt-in what the page adds to the visit card", async () => {
-        mountYours();
-        await click("myMakerPage");
-        await shown(w.optInVisitNote);
-    });
     it("asks nothing per card when the list already carries this person's star", async () => {
         const read = galleryRequest("makers", { action: "get", handle: "sara" }, true);
         const sent = { maker: { ...maker, items: [{ ...page, starred: true }] } };
@@ -820,7 +819,7 @@ describe("Maker visibility", () => {
         await tick();
         expect(fixture.post).not.toHaveBeenCalled();
     });
-    it("keeps matching Arabic controls, including D13 and opt-out", () => {
+    it("keeps matching Arabic controls, including D13", () => {
         const ar = savedWords("ar-SA");
         expect(Object.keys(ar).sort()).toEqual(Object.keys(w).sort());
         for (const value of Object.values(ar)) expect(value).toMatch(/[\u0600-\u06ff]/);

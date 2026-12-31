@@ -88,7 +88,7 @@ export const makerPage = async (
     action: { action: "get"; handle: string } | { action: "visit"; userId: string } | { action: "preview" }
 ) => (await read<{ maker: Maker }>("makers", action)).maker;
 
-export const makerSettings = async (action: { action: "me" | "disable" } | ({ action: "save" } & Profile)) =>
+export const makerSettings = async (action: { action: "me" } | ({ action: "save" } & Profile)) =>
     (await read<{ profile: Profile | null }>("makers", action)).profile;
 
 export function itemCount(collection: Collection, locale: string) {

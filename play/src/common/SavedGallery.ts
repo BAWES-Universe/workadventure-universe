@@ -96,7 +96,6 @@ const collections = {
 const makers = {
     me: action(empty, settings),
     save: action(profile, settings),
-    disable: action(empty, settings),
     get: action(z.object({ handle: id }), page, true),
     visit: action(z.object({ userId: id }), page, true),
     preview: action(empty, page),
