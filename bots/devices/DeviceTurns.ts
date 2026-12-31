@@ -474,15 +474,17 @@ export class DeviceTurns {
         if (!providerId) return this.fail(turn, 'failed');
         const chatId = held.person.matrixUserId;
         const chat = chatId ? this.ports.chat : undefined;
-        if (chat && chatId) {
-            const may = await chat.mayTalk(botId, chatId);
-            if (may === false) return this.fail(turn, 'no-brick');
-            if (may === null) return this.fail(turn, 'failed');
-        }
+        // Nothing is heard or answered that can't be written in their own chat with this Brick
+        if (!chat || !chatId) return this.fail(turn, 'failed');
+        const may = await chat.mayTalk(botId, chatId);
+        if (may === false) return this.fail(turn, 'no-brick');
+        if (may === null) return this.fail(turn, 'failed');
+        const ownRoom = () => chat.roomToSpeakIn(botId, chatId).catch(() => ({ ok: false as const, reason: 'unsure' }));
+        if (!(await ownRoom()).ok) return this.fail(turn, 'failed');
         /** The person's own chat with the Brick, asked each time: making an answer takes a while, and someone may have joined it. */
         const inOwnChat = async (what: string, send: (chat: SpokenChat, roomId: string, ownerId: string) => Promise<void>): Promise<void> => {
             try {
-                if (!chat || !chatId || !(await this.goOn(turn))) return;
+                if (!(await this.goOn(turn))) return;
                 const room = await chat.roomToSpeakIn(botId, chatId);
                 if (!room.ok || turn.stop.signal.aborted) return;
                 await send(chat, room.roomId, chatId);
@@ -530,13 +532,15 @@ export class DeviceTurns {
             await giveUp();
             return this.fail(turn, 'failed');
         }
+        // Asked again: hearing takes a while, and someone may have joined the chat
+        const room = await ownRoom();
+        if (!room.ok) {
+            await giveUp();
+            return this.fail(turn, 'failed');
+        }
         this.set(turn, { state: 'heard' });
 
-        if (acting && chat && chatId && !holdsAKey(words)) {
-            const room = await chat.roomToSpeakIn(botId, chatId).catch(() => ({ ok: false as const, reason: 'unsure' }));
-            // With no chat of their own there is nowhere to ask or show anything: talk only
-            if (room.ok) return this.act(turn, held, heard, room.roomId, chatId, config, bytes, inOwnChat, post);
-        }
+        if (acting && !holdsAKey(words)) return this.act(turn, held, heard, room.roomId, chatId, config, bytes, inOwnChat, post);
 
         let answer: TalkAnswer;
         // Sent while the answer is made, so it costs no time, and waited for before the answer so that the chat has them in order

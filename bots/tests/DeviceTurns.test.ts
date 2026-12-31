@@ -131,16 +131,35 @@ describe('a turn spoken on a linked device', () => {
 
     it('puts nothing in a chat that is no longer theirs alone when the answer is ready', async () => {
         const h = harness();
-        h.chat.roomToSpeakIn.mockResolvedValue({ ok: false, reason: 'unsure' } as never);
+        h.chat.roomToSpeakIn
+            .mockResolvedValueOnce({ ok: true, roomId: ROOM })
+            .mockResolvedValueOnce({ ok: true, roomId: ROOM })
+            .mockResolvedValue({ ok: false, reason: 'unsure' } as never);
         expect(await run(h)).toMatchObject({ state: 'done' });
         expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
     });
 
-    it('still answers an account with no chat', async () => {
+    it.each(['no_chat', 'not_allowed', 'unsure'])('does not talk where it cannot be written in their own chat (%s)', async (reason) => {
         const h = harness();
-        expect(await run(h, h.ticket({ person: { uuid: 'uuid-sara', name: 'Sara', matrixUserId: null } }))).toMatchObject({ state: 'done' });
-        expect(h.chat.deliverSpokenWords).not.toHaveBeenCalled();
-        expect(h.chat.deliverSpokenReply).not.toHaveBeenCalled();
+        h.chat.roomToSpeakIn.mockResolvedValue({ ok: false, reason } as never);
+        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
+        // Nothing paid for: not heard, not answered
+        expect(h.notes.spokenNote).not.toHaveBeenCalled();
+        expect(h.talk).not.toHaveBeenCalled();
+    });
+
+    it('does not talk for an account with no chat', async () => {
+        const h = harness();
+        expect(await run(h, h.ticket({ person: { uuid: 'uuid-sara', name: 'Sara', matrixUserId: null } }))).toMatchObject({ state: 'failed' });
+        expect(h.notes.spokenNote).not.toHaveBeenCalled();
+    });
+
+    it('asks no model when the chat stopped being theirs alone while the turn was heard', async () => {
+        const h = harness();
+        h.chat.roomToSpeakIn.mockResolvedValueOnce({ ok: true, roomId: ROOM }).mockResolvedValue({ ok: false, reason: 'unsure' } as never);
+        expect(await run(h)).toMatchObject({ state: 'failed', reason: 'failed' });
+        expect(h.talk).not.toHaveBeenCalled();
+        expect(h.notes.answerFailed).toHaveBeenCalledWith('note-1', 1);
     });
 
     it('never gives a key said aloud to the model, and never writes it in the chat', async () => {
