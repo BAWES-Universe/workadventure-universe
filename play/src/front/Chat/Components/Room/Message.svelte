@@ -473,6 +473,8 @@
                                 cardedRoomUrl={message.roomLink?.url}
                             />
                         {/if}
+                    {:else if $content.loadFile}
+                        <MessageFile {content} />
                     {:else if !hasLinkCard}
                         <svelte:component
                             this={messageType[contentType]}

@@ -26,6 +26,7 @@ export interface BrickFile {
     /** Only the Brick and the person ("you"), or in a nearby chat with other people there ("chat"). */
     audience: FileAudience;
     store: FileStore;
+    fromEncryptedChat?: boolean;
 }
 
 /** What is on the Brick's computer, from Orbit's last reading (never from waking it). Null until a Brick has one. */
@@ -117,6 +118,7 @@ function parseFile(value: unknown): BrickFile | null {
         at,
         audience: one.audience === "chat" ? "chat" : "you",
         store: placed,
+        ...(typeof one.fromEncryptedChat === "boolean" ? { fromEncryptedChat: one.fromEncryptedChat } : {}),
     };
 }
 

@@ -53,11 +53,11 @@ vi.mock("../BrickFiles", async (original) => ({
     ...(await original<Record<string, unknown>>()),
     downloadEverything: game.zip,
 }));
-vi.mock("../Drive/driveOpen", () => ({ openFile: game.openFile, openDriveItem: game.openDriveItem }));
-vi.mock("../Drive/drivePreview", async (original) => ({
+vi.mock("../../../FileViewer/preview/preview", async (original) => ({
     ...(await original<Record<string, unknown>>()),
-    loadPreview: () => Promise.resolve(undefined),
+    queuePreview: () => Promise.resolve({}),
 }));
+vi.mock("../Drive/driveOpen", () => ({ openFile: game.openFile, openDriveItem: game.openDriveItem }));
 vi.mock("../../../Enum/EnvironmentVariable", () => ({ UPLOADER_URL: "http://uploader.test" }));
 vi.mock("../BrickLookPicture", () => ({ brickPicture: () => ({ subscribe: () => () => undefined }) }));
 vi.mock("../../../Stores/ErrorStore", () => ({ warningMessageStore: { addWarningMessage: game.warn } }));
@@ -164,10 +164,10 @@ describe("The Drive (approved items 28 and 36)", () => {
             await openGroup();
             expect(game.getBrickFiles).toHaveBeenCalledWith(BOT);
             expect(rowsText("filesMadeRow")).toEqual([
-                "visa-receipt.pdf Brick, 10 Nov. 212 KB",
-                "bakery-spending-2026.xlsx Brick, 10 Nov. 48 KB",
+                "visa-receipt.pdf PDF · Brick, 10 Nov. 212 KB",
+                "bakery-spending-2026.xlsx Spreadsheet · Brick, 10 Nov. 48 KB",
             ]);
-            expect(rowsText("filesSentRow")).toEqual(["passport-and-ticket.pdf You sent it, 10 Nov. 1.4 MB"]);
+            expect(rowsText("filesSentRow")).toEqual(["passport-and-ticket.pdf PDF · You sent it, 10 Nov. 1.4 MB"]);
             expect(byId("filesAllMade")?.textContent).toContain("4 artifacts it made");
             expect(byId("filesDownloadAll")?.textContent).toContain("Download all files from chats");
             byId("filesAllMade")?.click();
@@ -631,7 +631,7 @@ describe("The Drive (approved items 28 and 36)", () => {
             expect(byId("driveSafe")?.textContent).toContain("1 GB looks safe to clear");
             expect(rowsText("driveFolder")).toEqual(["Scout 3 GB"]);
             expect(rowsText("driveRecent")).toEqual([
-                "supplier-contract.pdf You sent it, 10 Nov. 1.4 MB",
+                "supplier-contract.pdf PDF · You sent it, 10 Nov. 1.4 MB",
                 "open-day-page Scout, 9 Nov. Page",
                 "shop-website Scout, 8 Nov. 214 files",
             ]);
