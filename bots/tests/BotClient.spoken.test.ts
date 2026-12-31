@@ -128,6 +128,23 @@ describe('a voice bot shows a person what it hears, to them only', () => {
         });
     });
 
+    it('drops the line that waits for their yes when they turn their microphone off', async () => {
+        const t = await voiceBot();
+        t.voice.canPostSpeech = () => true;
+        t.voice.checkAddressed = () => ({ outcome: 'review', reason: 'uncertain' });
+        t.worker({ type: 'user.partial', turnId: '1-1', text: 'open the door' });
+        t.worker({ type: 'user.turn', turnId: '1-1', outcome: 'final', text: 'open the door', audioMs: 1000 });
+        const update = (updateMask: string[], microphoneState: boolean) =>
+            t.receive({ $case: 'updateSpaceUserMessage', updateSpaceUserMessage: { spaceName: SPACE, user: { spaceUserId: 'room_3', microphoneState }, updateMask } });
+        const states = () => t.send.mock.calls.map(([m]) => (m as any).message.privateEvent?.spaceEvent.event.botVoiceDraft?.state).filter(Boolean);
+
+        // Another change of theirs leaves the line where it is
+        await update(['cameraState'], false);
+        expect(states().at(-1)).toBe('review');
+        await update(['microphoneState'], false);
+        expect(states().at(-1)).toBe('cleared');
+    });
+
     it('says why words were lost, and sends nothing in the space for everyone', async () => {
         const t = await voiceBot();
         t.send.mockClear();

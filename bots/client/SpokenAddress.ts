@@ -29,7 +29,7 @@ function crossScript(arabic: string, latin: string): boolean {
  * In a group nothing is forgiven but the same name written in the other script. A vowel the recognizer shifted ("Sem" for a bot
  * called Sam) is the name of someone else in the bubble just as often, and a line said to a friend must not reach the bot.
  */
-function matchesName(name: string, candidate: string): boolean {
+export function matchesName(name: string, candidate: string): boolean {
     if (name === candidate) return true;
     if (!name || !candidate) return false;
     return crossScript(name, candidate) || crossScript(candidate, name);

@@ -558,7 +558,7 @@ describe('VoiceCalls: what a person says to the bot', () => {
         t.say(final);
         t.say(final);
         expect(t.game.drafts).toEqual([['room_7', {
-            turnId: '1-1', state: 'review', text: final.text, reason: reason === 'uncertain' ? 'uncertain' : 'unavailable',
+            turnId: '1-1', state: 'review', text: final.text, reason: reason === 'uncertain' ? 'uncertain' : 'unavailable', byVoice: true,
         }]]);
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
     });
@@ -577,7 +577,7 @@ describe('VoiceCalls: what a person says to the bot', () => {
         const t = talking();
         t.calls.checkAddressed = () => ({ outcome: 'review', reason });
         t.say(final);
-        expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'review', text: final.text, reason: 'unavailable' }]]);
+        expect(t.game.drafts).toEqual([['room_7', { turnId: '1-1', state: 'review', text: final.text, reason: 'unavailable', byVoice: true }]]);
         expect(t.calls.acceptSpoken(SPACE, 'room_7', '1-1', final.text)).toBe('unknown');
     });
 

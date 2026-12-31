@@ -9,6 +9,8 @@
      * sent, and the words wait for Edit, Send or Discard. Review asks for an explicit choice when intent was unclear.
      */
     export let draft: BotVoiceDraft;
+    /** How many lines wait for this bot's card. */
+    export let waiting = 1;
     export let onEdit: (turnId: string, botId: string) => void;
     export let onSend: (turnId: string, botId: string) => void;
     export let onDiscard: (turnId: string, botId: string) => void;
@@ -26,6 +28,11 @@
             <span data-testid="voiceDraftNote" role="status" dir="auto">
                 {$LL.chat.voiceDraft.uncertain({ bot: draft.botName })}
             </span>
+            {#if waiting > 1}
+                <span class="more" data-testid="voiceDraftWaiting" dir="auto"
+                    >{$LL.chat.voiceDraft.waiting({ count: waiting })}</span
+                >
+            {/if}
         {:else if lost}
             <IconAlertCircle font-size="14" />
             <span data-testid="voiceDraftNote">{$LL.chat.voiceDraft.lost()}</span>
@@ -42,6 +49,11 @@
     <div class="words" dir="auto" data-testid="voiceDraftWords">
         {words.settled}<span class="tail">{words.tentative}</span>{#if live}<span class="caret" />{/if}
     </div>
+    {#if draft.state === "review" && draft.byVoice}
+        <div class="say" data-testid="voiceDraftSay" dir="auto">
+            {$LL.chat.voiceDraft.sayYes({ bot: draft.botName })}
+        </div>
+    {/if}
     {#if !live && !checking}
         <div class="acts">
             <button
@@ -89,6 +101,16 @@
         font-size: 12px;
         font-weight: 600;
         color: rgba(255, 255, 255, 0.6);
+    }
+    .more {
+        margin-inline-start: auto;
+        white-space: nowrap;
+    }
+    .say {
+        margin-top: 8px;
+        font-size: 13px;
+        font-weight: 600;
+        color: #c4b5fd;
     }
     .lost .top {
         color: #f5c27a;

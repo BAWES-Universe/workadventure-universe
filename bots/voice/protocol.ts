@@ -78,7 +78,9 @@ export interface VoiceDraft {
     /** Accepted finals may post. A review needs an explicit private Send and a matching confirmation. */
     state: 'live' | 'checking' | 'retracted' | 'final' | 'lost' | 'review' | 'confirmed' | 'cleared';
     text: string;
-    reason?: LostReason | 'uncertain' | 'unavailable';
+    reason?: LostReason | 'uncertain' | 'unavailable' | 'voice';
+    /** A review: saying the bot's name and yes sends this one. */
+    byVoice?: boolean;
 }
 
 export type FromWorker =

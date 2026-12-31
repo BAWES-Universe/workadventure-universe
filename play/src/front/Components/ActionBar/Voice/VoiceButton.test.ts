@@ -65,6 +65,7 @@ vi.mock("../../../../i18n/i18n-svelte", async () => {
 
 import type { SpaceInterface, SpaceUserExtended } from "../../../Space/SpaceInterface";
 import { trackVoiceSpace, voiceChoiceStore, watchBotAudio } from "../../../Chat/Bots/VoiceBots";
+import { voiceForMeStore } from "../../../Chat/Bots/VoiceForMe";
 import VoiceButton from "./VoiceButton.svelte";
 
 const user = (spaceUserId: string, extra: object = {}) =>
@@ -148,6 +149,39 @@ describe("the Voice button", () => {
         expect(button().tabIndex).toBe(-1);
         expect(target.querySelector(".voice-slot")?.getAttribute("aria-hidden")).toBe("true");
         expect(target.querySelector("[data-testid=voice-announce]")?.textContent).toBe("");
+    });
+
+    it('asks "For me?" in words while a line waits out of sight, and a tap opens its card, not the menu', async () => {
+        t.join(nora);
+        await settle();
+        const usual = label();
+        const open = vi.fn();
+        voiceForMeStore.set({ botSpaceUserId: "b1", botName: "Nora", byVoice: true, waiting: 1, open });
+        await settle();
+        const bar = () => target.querySelector("[data-testid=voice-bar]");
+        expect(bar()?.getAttribute("data-bar")).toBe("for_me");
+        expect(bar()?.textContent?.replace(/\s+/g, " ").trim()).toBe("For me? Say “Nora, yes”");
+        expect(label()).toBe("For me?. Say “Nora, yes”");
+        // It never takes the focus
+        expect(document.activeElement).not.toBe(button());
+
+        button().click();
+        await settle();
+        expect(open).toHaveBeenCalledTimes(1);
+        expect(target.querySelector("[data-testid=voice-keep-talking]")).toBeNull();
+        expect(button().getAttribute("aria-expanded")).not.toBe("true");
+
+        voiceForMeStore.set({ botSpaceUserId: "b1", botName: "Nora", byVoice: false, waiting: 2, open });
+        await settle();
+        expect(bar()?.textContent?.replace(/\s+/g, " ").trim()).toBe("For me? 2 waiting");
+
+        // A line waiting for another Brick is not this button's to show
+        voiceForMeStore.set({ botSpaceUserId: "b9", botName: "Sam", byVoice: true, waiting: 1, open });
+        await settle();
+        expect(bar()?.getAttribute("data-bar") ?? null).not.toBe("for_me");
+        voiceForMeStore.set(undefined);
+        await settle();
+        expect(label()).toBe(usual);
     });
 
     it("is not there for a text-only bot", async () => {

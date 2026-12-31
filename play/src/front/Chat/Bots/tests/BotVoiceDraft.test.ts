@@ -10,6 +10,7 @@ import {
     parseBotVoiceDraft,
     sendDraft,
     splitTentativeWord,
+    waitingCount,
     type BotVoiceDraft,
     type VoiceDraftEvent,
 } from "../BotVoiceDraft";
@@ -381,5 +382,22 @@ describe("private review of a spoken line", () => {
                 toComposer: "talking words",
             });
         });
+    });
+});
+
+describe("lines that wait for a yes", () => {
+    const waits = (turnId: string, byVoice: boolean): BotVoiceDraft => ({
+        ...draft(turnId, "review", `line ${turnId}`),
+        byVoice,
+    });
+
+    it("shows the one a spoken yes sends, not just the newest, and counts them all", () => {
+        const drafts = [waits("1-1", true), waits("1-2", false)];
+        expect(cardToShow(drafts)?.turnId).toBe("1-1");
+        expect(waitingCount(drafts, drafts[0])).toBe(2);
+    });
+
+    it("still shows newer live words over them", () => {
+        expect(cardToShow([waits("1-1", true), draft("1-2", "live", "and then")])?.turnId).toBe("1-2");
     });
 });

@@ -7,6 +7,9 @@ import type { SpaceRegistryInterface } from "../../../../Space/SpaceRegistry/Spa
 import type { RemotePlayersRepository } from "../../../../Phaser/Game/RemotePlayersRepository";
 import { blackListManager } from "../../../../WebRtc/BlackListManager";
 import { botFeeling } from "../../../Bots/BotMood";
+import { VOICE_SIGN_MS, voiceForMeStore } from "../../../Bots/VoiceForMe";
+import { chatVisibilityStore } from "../../../../Stores/ChatStore";
+import { selectedRoomStore } from "../../../Stores/SelectRoomStore";
 
 // The front reads its configuration from window.env at import time.
 vi.hoisted(() => {
@@ -235,7 +238,10 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
         emit(review);
         expect(drafts()[0]).toMatchObject({ state: "review", reason: "uncertain" });
         room.sendVoiceDraft("1-1", "wrong-bot");
-        expect(fake.space.emitPrivateMessage).not.toHaveBeenCalled();
+        // Nothing but whether the card can be seen
+        expect(
+            fake.space.emitPrivateMessage.mock.calls.filter(([event]) => !event.voiceModeChoice?.cardSeenTurn)
+        ).toEqual([]);
         room.sendVoiceDraft("1-1", BOT_ID);
         expect(fake.space.emitPrivateMessage).toHaveBeenCalledWith(
             expect.objectContaining({
@@ -280,6 +286,99 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
         expect(discarded()).toHaveLength(1);
         emit(hears("confirmed", ""));
         expect(sent()).toEqual([]);
+    });
+
+    describe("a line the bot was not sure was for it", () => {
+        const waiting = (byVoice: boolean, turnId = "1-1", text = "open the door") => {
+            const review = hears("review", text, turnId);
+            review.botVoiceDraft.reason = "uncertain";
+            return { ...review, botVoiceDraft: { ...review.botVoiceDraft, byVoice } };
+        };
+        /** What this person's game told the bot about seeing the card. */
+        const told = () =>
+            fake.space.emitPrivateMessage.mock.calls
+                .map(([event]) => event.voiceModeChoice)
+                .filter((choice) => choice?.cardSeenTurn)
+                .map((choice) => [choice.cardSeenTurn, choice.cardInView]);
+
+        beforeEach(() => {
+            fake.space.usersStore.set(new Map([[nora.spaceUserId, nora]]));
+            chatVisibilityStore.set(false);
+            selectedRoomStore.set(undefined);
+        });
+        afterEach(() => {
+            vi.useRealTimers();
+            chatVisibilityStore.set(false);
+            selectedRoomStore.set(undefined);
+        });
+
+        it("never opens the chat: a sign shows on the Voice button, and the bot hears the card is unseen", () => {
+            vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+            emit(waiting(true));
+            expect(get(chatVisibilityStore)).toBe(false);
+            expect(get(selectedRoomStore)).toBeUndefined();
+            expect(told()).toEqual([["1-1", false]]);
+            expect(get(voiceForMeStore)).toMatchObject({
+                botSpaceUserId: nora.spaceUserId,
+                botName: "Nora",
+                byVoice: true,
+                waiting: 1,
+            });
+            vi.advanceTimersByTime(VOICE_SIGN_MS);
+            expect(get(voiceForMeStore)).toBeUndefined();
+        });
+
+        it("opens the card on their tap, tells the bot it is in view, and takes the sign away", () => {
+            emit(waiting(true));
+            get(voiceForMeStore)?.open();
+            expect(get(chatVisibilityStore)).toBe(true);
+            expect(get(selectedRoomStore)).toBe(room);
+            expect(told().at(-1)).toEqual(["1-1", true]);
+            expect(get(voiceForMeStore)).toBeUndefined();
+            chatVisibilityStore.set(false);
+            expect(told().at(-1)).toEqual(["1-1", false]);
+        });
+
+        it("counts two that wait, and keeps both when a spoken yes starts or stops sending one", () => {
+            emit(waiting(true));
+            emit(waiting(false, "1-2", "close the window"));
+            emit(waiting(false, "1-1"));
+            expect(drafts().map((draft) => [draft.turnId, !!draft.byVoice])).toEqual([
+                ["1-1", false],
+                ["1-2", false],
+            ]);
+            expect(get(voiceForMeStore)).toMatchObject({ byVoice: false, waiting: 2 });
+            // Redrawn, not thrown away: the bot is told to discard nothing
+            expect(
+                fake.space.emitPrivateMessage.mock.calls.filter(
+                    ([event]) => event.voiceModeChoice?.discardVoiceTurn !== undefined
+                )
+            ).toEqual([]);
+        });
+
+        it("posts the words their card shows when they said yes out loud, once", () => {
+            emit(waiting(true));
+            const confirmed = hears("confirmed", "");
+            confirmed.botVoiceDraft.reason = "voice";
+            emit(confirmed);
+            emit(confirmed);
+            expect(sent()).toHaveLength(1);
+            expect(sent()[0]).toMatchObject({ message: "open the door", spoken: { botId: BOT_ID, turnId: "1-1" } });
+            expect(get(voiceForMeStore)).toBeUndefined();
+        });
+
+        it("posts nothing on a confirmation nobody tapped for or said", () => {
+            emit(waiting(true));
+            emit(hears("confirmed", ""));
+            expect(sent()).toEqual([]);
+        });
+
+        it("takes the sign away when the bot clears the line, as it does when their microphone stops", () => {
+            emit(waiting(true));
+            emit(hears("cleared", ""));
+            expect(get(voiceForMeStore)).toBeUndefined();
+            expect(drafts()).toEqual([]);
+        });
     });
 
     it("revokes a pending Send on Discard and ignores a later confirmation", () => {

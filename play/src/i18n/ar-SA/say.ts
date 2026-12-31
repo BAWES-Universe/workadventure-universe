@@ -72,6 +72,11 @@ const say: DeepPartial<Translation["say"]> = {
     },
     /** زر الصوت فوق «ارفع يدك» وقائمته: كيف تتحدث مع بوتات الصوت (#1666). */
     voice: {
+        forMe: {
+            title: "الكلام لي؟",
+            say: "قل «نعم يا {bot}»",
+            waiting: "{count} في الانتظار",
+        },
         label: {
             talk: "الصوت مع {bot}: تحدّث واستمع",
             speakAndRead: "الصوت مع {bot}: تحدّث واقرأ",
