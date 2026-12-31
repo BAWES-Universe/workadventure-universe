@@ -9,6 +9,7 @@ import {
     brickIdeaWords,
     brickIdeasCard,
     brickStartersCard,
+    cardMessage,
 } from "../BrickHello";
 
 describe("the fixed words of a person's own Brick", () => {
@@ -97,5 +98,33 @@ describe("the fixed words of a person's own Brick", () => {
         const LL = i18nObject("fr-FR");
         expect(brickHello("Brick", LL, "Khalid")).toContain("Hi Khalid, I'm Brick");
         expect(brickStartersCard(LL).title).toBe("Where shall we start?");
+    });
+});
+
+describe("the message whose card shows above the message box", () => {
+    const brick = (id: string, card: Partial<{ appOffer: object; brickIdeas: boolean; brickOffer: object }> = {}) => ({
+        id,
+        isMyMessage: false,
+        ...card,
+    });
+    const mine = (id: string) => ({ id, isMyMessage: true });
+
+    it("is the App offer while only the Brick's own pictures, files or words came after it", () => {
+        const offer = brick("offer", { appOffer: {} });
+        expect(cardMessage([mine("ask"), offer, brick("picture"), brick("file")])).toBe(offer);
+    });
+
+    it("is none once the person wrote after it", () => {
+        expect(cardMessage([brick("offer", { appOffer: {} }), brick("picture"), mine("next")])).toBeUndefined();
+    });
+
+    it("is the newer card when the Brick sent another one", () => {
+        const ideas = brick("ideas", { brickIdeas: true });
+        expect(cardMessage([brick("offer", { appOffer: {} }), ideas, brick("picture")])).toBe(ideas);
+    });
+
+    it("is none in a chat without cards", () => {
+        expect(cardMessage([])).toBeUndefined();
+        expect(cardMessage([mine("hi"), brick("hello")])).toBeUndefined();
     });
 });
