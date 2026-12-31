@@ -20,6 +20,8 @@ const orbit = vi.hoisted(() => ({
     updateCopy: vi.fn(),
     withdrawCopy: vi.fn(),
     fetchTeams: vi.fn(),
+    readPicture: vi.fn(),
+    savePicture: vi.fn(),
 }));
 
 vi.hoisted(() => {
@@ -36,7 +38,8 @@ vi.mock("../../Connection/LocalUserStore", () => ({
 }));
 vi.mock("../ArtifactApi", () => ({
     post: orbit.post,
-    fetchArtifactPicture: vi.fn().mockResolvedValue({ picture: null, createdAt: "today" }),
+    fetchArtifactPicture: orbit.readPicture,
+    saveArtifactPicture: orbit.savePicture,
 }));
 vi.mock("../Library/api", () => ({
     checkCopy: orbit.checkCopy,
@@ -137,6 +140,8 @@ async function show(
 beforeEach(() => {
     vi.clearAllMocks();
     setLocale("en-US");
+    orbit.readPicture.mockResolvedValue({ picture: null, createdAt: "today" });
+    orbit.savePicture.mockResolvedValue({ picture: null, createdAt: "today" });
 });
 afterEach(() => {
     panel?.$destroy();
@@ -145,6 +150,23 @@ afterEach(() => {
 });
 
 describe("the Share panel as drawn", () => {
+    it("offers the Brick's new description once: what was on screen is marked seen when Share closes", async () => {
+        orbit.readPicture.mockResolvedValue({
+            picture: null,
+            createdAt: "today",
+            line: "My own words.",
+            suggestion: "The Brick's newer words.",
+            pictures: { card: "https://files.example/card.webp", clip: null, choice: "auto", moments: [] },
+        });
+        await show();
+        expect(byTestId("descriptionSuggestion")?.textContent).toContain("The Brick's newer words.");
+        expect(orbit.savePicture).not.toHaveBeenCalled();
+        panel?.$destroy();
+        panel = undefined;
+        expect(orbit.savePicture).toHaveBeenCalledOnce();
+        expect(orbit.savePicture.mock.lastCall?.[3]).toEqual({ seenSuggestion: "The Brick's newer words." });
+    });
+
     it("has one coloured button, who can open it in one line, and Discover off with Add", async () => {
         await show();
         expect(document.querySelectorAll(".share-panel .go")).toHaveLength(1);

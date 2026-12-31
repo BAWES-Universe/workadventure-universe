@@ -12,7 +12,7 @@
     import { previewAddress, RETRY_AT } from "./cardPreview";
     import { characters, ownPicture, sharePictureWords } from "./sharePicture";
     import { forgetVersionPictures } from "./versionPicture";
-    import { IconPhotoEdit } from "@wa-icons";
+    import { IconPencil, IconPhotoEdit } from "@wa-icons";
 
     // The caller keys this view to the version that a link actually opens.
     export let id: string;
@@ -28,6 +28,10 @@
     export let forDiscover = false;
     /** Only shown: nothing is changed from here. */
     export let still = false;
+    /** The Brick the page was made with, named beside what it suggests. */
+    export let makerName = "";
+    /** A suggested description is on screen. */
+    export let onSuggestion: (suggestion: string) => void = () => undefined;
 
     const identity = localUserStore.getAuthToken();
     let result: ArtifactVersionPicture | undefined;
@@ -46,7 +50,8 @@
     let custom: string | undefined;
     let line = "";
     let uploader: HTMLInputElement;
-    let field: HTMLInputElement;
+    let field: HTMLTextAreaElement;
+    let row: HTMLButtonElement;
     let change: HTMLButtonElement;
     let back: HTMLButtonElement;
 
@@ -58,9 +63,14 @@
             ? previewAddress(pictures.automatic)
             : previewAddress(pictures?.link ?? pictures?.card ?? result?.picture);
     $: automatic = previewAddress(pictures?.automatic ?? (pictures?.choice === "auto" ? pictures.card : null));
-    $: count = characters(line.trim().replace(/\s+/g, " "));
+    $: count = characters(oneLine(line));
+    // The description is the owner's to change, on the panel's own page. An older Orbit names no choice: nothing is offered.
+    $: describable = !forDiscover && !still && !!pictures?.choice;
+    $: suggestion = describable ? result?.suggestion : undefined;
+    $: if (suggestion && !editing) onSuggestion(suggestion);
     $: void load(language, 0);
 
+    const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
     const allowed = (turn: number) => turn === generation && localUserStore.getAuthToken() === identity;
     function retryLater(lang: "ar" | "en", step: number) {
         if (step < RETRY_AT.length)
@@ -104,7 +114,6 @@
         if (saving) return;
         error = "";
         custom = undefined;
-        editing = false;
         if (picking) {
             picker++;
             reading = false;
@@ -113,9 +122,12 @@
             change?.focus();
         }
     }
-    function cancelLine() {
+    async function cancelLine() {
+        if (saving) return;
         error = "";
         editing = false;
+        await tick();
+        row?.focus();
     }
     async function edit() {
         error = "";
@@ -123,6 +135,14 @@
         editing = true;
         await tick();
         field?.focus();
+        field?.setSelectionRange(line.length, line.length);
+    }
+    async function saveLine() {
+        if (count > 80) return;
+        const written = oneLine(line);
+        // Unchanged is not the owner's own words: the Brick still keeps it right
+        if (written === (result?.line ?? "")) await cancelLine();
+        else await save({ line: written || null });
     }
     async function upload() {
         const file = uploader.files?.[0];
@@ -162,12 +182,15 @@
             if (!finishSaving(turn)) return;
             result = response;
             pending = false;
-            changed = true;
+            if (!("line" in edit)) changed = true;
             broken = undefined;
             onSaved();
-            // A description saved leaves the person where they were, picking; a picture saved goes back
-            if ("line" in edit) editing = false;
-            else await cancel();
+            // A description saved leaves the person on the panel; a picture saved goes back to it
+            if ("line" in edit) {
+                editing = false;
+                await tick();
+                row?.focus();
+            } else await cancel();
             if (allowed(turn) && (!response.pictures?.link || language !== localeAtSave)) void load(language, 0);
         } catch {
             if (finishSaving(turn)) error = words.failed;
@@ -178,6 +201,17 @@
         if (event.key === "Escape") {
             event.preventDefault();
             void cancel();
+        }
+    }
+    function lineKeys(event: KeyboardEvent) {
+        event.stopPropagation();
+        if (event.key === "Escape") {
+            event.preventDefault();
+            void cancelLine();
+        } else if (event.key === "Enter" && !event.isComposing) {
+            // One line: Enter saves it
+            event.preventDefault();
+            void saveLine();
         }
     }
 </script>
@@ -263,32 +297,6 @@
                 on:change={upload}
             />
         </div>
-        {#if editing}
-            <form on:submit|preventDefault={() => save({ line: line.trim() || null })}>
-                <input
-                    dir="auto"
-                    type="text"
-                    maxlength="4096"
-                    bind:value={line}
-                    bind:this={field}
-                    aria-label={words.line}
-                    aria-invalid={count > 80}
-                    on:keydown={keys}
-                    disabled={saving}
-                />
-                <div class="edit">
-                    {#if count >= 60}<span class:bad={count > 80} dir="ltr">{count}/80</span>{/if}
-                    <button type="button" on:click={cancelLine} disabled={saving}>{words.cancel}</button>
-                    <button type="submit" disabled={saving || busy || count > 80}
-                        >{saving ? words.saving : words.done}</button
-                    >
-                </div>
-            </form>
-        {:else if pictures?.choice}
-            <button type="button" class="line" data-testid="editPictureLine" dir="auto" disabled={busy} on:click={edit}
-                >{result?.line || words.line}</button
-            >
-        {/if}
         {#if selected !== "auto" || (pictures?.choice && pictures.choice !== "auto")}
             <button
                 type="button"
@@ -339,6 +347,7 @@
                         disabled={busy}
                         bind:this={change}
                         data-testid="changePicture"
+                        aria-label={words.changeCover}
                         on:click={choose}
                     >
                         <IconPhotoEdit font-size="17" />
@@ -346,6 +355,66 @@
                     </button>
                 {/if}
             </div>
+            {#if describable}
+                <div class="about">
+                    {#if editing}
+                        <form on:submit|preventDefault={saveLine}>
+                            <textarea
+                                rows="2"
+                                dir="auto"
+                                maxlength="4096"
+                                bind:value={line}
+                                bind:this={field}
+                                aria-label={words.line}
+                                aria-invalid={count > 80}
+                                on:keydown={lineKeys}
+                                disabled={saving}
+                            />
+                            <div class="edit">
+                                <span class="count" class:bad={count > 80}
+                                    >{words.of
+                                        .replace("{count}", count.toLocaleString($locale))
+                                        .replace("{max}", (80).toLocaleString($locale))}</span
+                                >
+                                <button type="button" class="pill" on:click={cancelLine} disabled={saving}
+                                    >{words.cancel}</button
+                                >
+                                <button type="submit" class="pill save" disabled={saving || busy || count > 80}
+                                    >{saving ? words.saving : words.save}</button
+                                >
+                            </div>
+                        </form>
+                    {:else}
+                        <button
+                            type="button"
+                            class="row"
+                            data-testid="editDescription"
+                            bind:this={row}
+                            disabled={busy || saving}
+                            on:click={edit}
+                        >
+                            <span dir="auto" class:empty={!result?.line}>{result?.line || words.line}</span>
+                            {#if result?.line}<span class="sr">{words.editLine}</span>{/if}
+                            <IconPencil font-size="17" />
+                        </button>
+                        {#if suggestion}
+                            <div class="suggestion" data-testid="descriptionSuggestion">
+                                <span class="offer">
+                                    <small>{words.suggests.replace("{name}", () => makerName)}</small>
+                                    <span dir="auto">{suggestion}</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    class="pill"
+                                    data-testid="useSuggestion"
+                                    disabled={busy || saving}
+                                    on:click={() => save({ line: suggestion })}>{words.use}</button
+                                >
+                            </div>
+                        {/if}
+                    {/if}
+                </div>
+            {/if}
         </div>
         {#if changed}<small role="status">{words.previous}</small>{/if}
     {/if}
@@ -367,7 +436,6 @@
         overflow-wrap: anywhere;
     }
     small,
-    .line,
     .frame {
         color: #d0cbdc;
         font-size: 12px;
@@ -431,7 +499,7 @@
         justify-content: center;
     }
     button:focus-visible,
-    input:focus-visible {
+    textarea:focus-visible {
         outline: 2px solid #c4b5fd;
         outline-offset: 2px;
     }
@@ -453,30 +521,103 @@
     .caption small {
         font-size: 14px;
     }
-    .line {
-        padding: 2px 0;
-        justify-content: start;
-        text-align: start;
-        overflow-wrap: anywhere;
-        display: block;
-    }
-    .line:hover,
     .reset:hover {
         text-decoration: underline;
     }
-    input[type="text"] {
+    .about {
+        border-top: 1px solid #ffffff1c;
+    }
+    .row {
         box-sizing: border-box;
         width: 100%;
-        padding: 8px;
+        min-height: 46px;
+        padding: 10px 12px;
+        justify-content: space-between;
+        gap: 12px;
+        text-align: start;
+        font-size: 14px;
+    }
+    .row > span:first-child,
+    .offer {
+        flex: 1;
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+    .row :global(svg) {
+        flex: none;
+        color: #d0cbdc;
+    }
+    .empty {
+        color: #c1bbcf;
+    }
+    section[dir="rtl"] .row > span,
+    section[dir="rtl"] .offer > * {
+        text-align: right;
+    }
+    .sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+    form {
+        padding: 10px 12px;
+        display: grid;
+        gap: 10px;
+    }
+    textarea {
+        box-sizing: border-box;
+        width: 100%;
+        margin: 0;
+        padding: 10px 12px;
         color: white;
         background: #181524;
-        border: 1px solid #ffffff40;
-        border-radius: 8px;
+        border: 1px solid #a782ff;
+        border-radius: 12px;
         font: inherit;
+        font-size: 14px;
+        resize: none;
     }
     .edit {
         justify-content: flex-end;
         font-size: 12px;
+    }
+    .count {
+        margin-inline-end: auto;
+        color: #c1bbcf;
+    }
+    .count.bad {
+        color: #ffb6b6;
+    }
+    .pill {
+        flex: none;
+        min-height: 36px;
+        padding: 0 16px;
+        border-radius: 999px;
+        background: #ffffff14;
+        border: 1px solid #ffffff2b;
+        font-weight: 600;
+        font-size: 13px;
+    }
+    .pill.save {
+        background: linear-gradient(95deg, #8629fc, #4156f6);
+        border-color: transparent;
+    }
+    .suggestion {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin: 0 8px 8px;
+        padding: 9px 11px;
+        border-radius: 12px;
+        background: #7642ea2e;
+        border: 1px solid #a782ff55;
+        font-size: 14px;
+    }
+    .offer {
+        display: grid;
     }
     .bad {
         color: #ffb6b6;
