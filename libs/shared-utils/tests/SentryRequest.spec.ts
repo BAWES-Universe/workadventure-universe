@@ -82,7 +82,7 @@ describe("cleanSentryRequest", () => {
     it("cleans a log, also when its message is a String object", () => {
         const log = cleanSentryRequest({
             level: "warn",
-            // eslint-disable-next-line no-new-wrappers
+
             message: new String("could not reach https://api.example.test/v1?key=QUERYSECRET") as string,
             attributes: { "http.request.header.authorization": "AUTHSECRET" },
         });
@@ -480,7 +480,8 @@ describe("every Sentry setup in the repository", () => {
             expect(source).toContain(`${hook}: (`);
         }
         expect(source.match(/withoutProviderWords\(cleanSentryRequest\(/g)).toHaveLength(3);
-        expect(source).toContain('Sentry.httpIntegration({ maxIncomingRequestBodySize: "none" })');
+        // It may also leave some requests out altogether (a device's spoken turn), never read a body
+        expect(source).toMatch(/Sentry\.httpIntegration\(\{ maxIncomingRequestBodySize: "none"(?:,| \}\))/);
     });
 
     it("the browser cleans errors, traces and spans", () => {
