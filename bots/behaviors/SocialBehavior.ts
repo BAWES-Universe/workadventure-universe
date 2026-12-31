@@ -153,7 +153,7 @@ export class SocialBehavior extends SpeakingBehavior {
                             // Send goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
                             const trip = this.tripCount;
-                            this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendPersonArrivalMessage(targetPersonName, hearing)).then(() => {
                                 // After message sent, end leading and return
                                 this.finishTrip(trip);
                             }).catch(error => {
@@ -178,7 +178,7 @@ export class SocialBehavior extends SpeakingBehavior {
                             // Send arrival and goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
                             const trip = this.tripCount;
-                            this.sendAreaArrivalMessage(areaName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendAreaArrivalMessage(areaName, hearing)).then(() => {
                                 // After message sent, end leading and return
                                 this.finishTrip(trip);
                             }).catch(error => {
@@ -748,7 +748,7 @@ export class SocialBehavior extends SpeakingBehavior {
         this.botInitiatedPlayers.clear();
     }
 
-    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now()): Promise<void> {
+    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now(), held = false): Promise<void> {
         if (!this.bot) {
             console.warn(`[SocialBehavior] onChatMessage: bot is null`);
             return;
@@ -758,7 +758,7 @@ export class SocialBehavior extends SpeakingBehavior {
         const spoken = this.bot.saidOutLoud?.(spaceName, senderId) === true;
         const botId = this.bot.getBotId();
         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[SocialBehavior] onChatMessage received: botId=${botId}, senderId=${senderId}, message="${message}", spaceName=${spaceName}`);
+            console.log(`[SocialBehavior] onChatMessage received: botId=${botId}, senderId=${senderId}, message="${held ? '(held)' : message}", spaceName=${spaceName}`);
         }
 
         // If the user sent a file/image/audio/video along with their message,
@@ -778,6 +778,8 @@ export class SocialBehavior extends SpeakingBehavior {
             keepFiles = files.keep;
             arrived = files.arrived;
         }
+        // Said by holding the bot's button: nobody else heard it, so it is kept as said with nobody else there
+        if (held) arrived = { heard: { place: 'nearby', with: [] } };
 
         let conversation = this.activeConversations.get(senderId);
         
@@ -858,7 +860,7 @@ export class SocialBehavior extends SpeakingBehavior {
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt
+            url, mediaType, mimeType, galleryUrls, heardAt, undefined, held
         );
     }
 

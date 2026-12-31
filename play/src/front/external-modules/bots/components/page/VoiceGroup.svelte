@@ -22,6 +22,7 @@
         fullProfile,
         isNoVoiceList,
         isOwnServer,
+        languageChoices,
         languageName,
         limitsOf,
         liveRevision,
@@ -33,16 +34,18 @@
         payerOptions,
         pauseOf,
         providerOf,
+        replacedVoice,
         sameChoice,
         listKey,
         sourceKey,
         sourceOf,
+        styleReaches,
         startingPayer,
         startingVoice,
         viewOf,
         voiceLanguages,
         previewKind,
-        settleTalk,
+        settleVoice,
         speaksLive,
         voicesForOption,
         voiceListPart,
@@ -51,6 +54,7 @@
         type FullVoiceProfile,
         type PayerChoice,
         type PayerOption,
+        type SpeakingNowAnswer,
         type VoiceChoice,
         type VoiceExpression,
         type VoiceKey,
@@ -232,17 +236,50 @@
     $: maker = makerName ?? v.makerFallback();
     $: view = voice ? viewOf(voice) : null;
     $: profile = view?.kind === "on" ? view.profile : null;
-    $: pause = view?.kind === "on" ? view.pause : null;
+    // What it really speaks with: Orbit may swap the saved voice while its company is off (a matched voice). Asked again
+    // after every change; until it answers, and when it can't, the page shows the saved one
+    let speakingNow: { of: BotVoice; answer: SpeakingNowAnswer } | null = null;
+    $: if (voice) void askSpeakingNow(voice);
+    async function askSpeakingNow(of: BotVoice) {
+        const current = viewOf(of);
+        // Only a Universe AI voice is swapped. A bot with a key that is down is not asked: asking uses up that key's retry
+        if (current.kind !== "on" || current.pause || sourceOf(of, current.profile, "speech").kind !== "universe-ai")
+            return;
+        try {
+            const answer = await botApiService.getBotVoiceSpeaking(bot.id);
+            if (voice === of && answer) speakingNow = { of, answer };
+        } catch (e) {
+            console.warn("[VoiceGroup] Could not ask what it speaks with now:", e);
+        }
+    }
+    $: replaced =
+        voice && view?.kind === "on" && !view.pause && speakingNow?.of === voice
+            ? replacedVoice(voice, view.profile, speakingNow.answer)
+            : null;
+    $: shownView = view?.kind === "on" && replaced?.pause ? { ...view, pause: replaced.pause } : view;
+    $: pause = shownView?.kind === "on" ? shownView.pause : null;
+    /** For showing only: every save is made from `profile`, the saved one */
+    $: spoken = replaced?.spoken ?? profile;
     $: speaksSource = voice && profile ? sourceOf(voice, profile, "speech") : null;
     $: listensSource = voice && profile ? sourceOf(voice, profile, "recognition") : null;
     $: speakChoice = speaksSource ? choiceOfSource(speaksSource) : null;
     // A key that speaks on its own and talks live lists its talking voices apart (#1910): the place talking live shows those
     $: speakPart = speakChoice && profile ? voiceListPart(speakChoice, profile.speech?.model) : "speech";
     $: currentList = speakChoice ? lists[listKey(speakChoice, speakPart)] : undefined;
-    $: currentVoice = currentList?.find((candidate) => candidate.voiceId === profile?.speech?.voiceId);
+    // A stand-in is only itself on its own company
+    $: currentVoice = currentList?.find(
+        (candidate) =>
+            candidate.voiceId === spoken?.speech?.voiceId &&
+            (!replaced?.spoken || !candidate.providerId || candidate.providerId === spoken?.speech?.providerId)
+    );
     $: expression = profile?.expression ?? "natural";
+    // "All of it" holds only while speaking is on a key: anywhere else it says the start, whatever was saved
+    $: onSpeakingKey = speaksSource?.kind === "key";
+    $: readsAll = onSpeakingKey && profile?.aloud === "all";
+    // "How it speaks" is offered only where the company uses it
+    $: styleShown = voice && spoken ? styleReaches(voice, spoken) : true;
     $: language = profile?.language ?? { mode: "follow" as const };
-    $: voiceName = profile?.speech?.voiceName ?? currentVoice?.name ?? profile?.speech?.voiceId ?? "";
+    $: voiceName = spoken?.speech?.voiceName ?? currentVoice?.name ?? spoken?.speech?.voiceId ?? "";
     $: busyClass = saving;
 
     /** A speech server of the person's own is named as one, not as a company's key (#1874): "your speech server", "Sara’s speech server" */
@@ -331,7 +368,7 @@
         now: ReturnType<typeof viewOf> | null,
         hasFailed: boolean,
         speaking: string,
-        style: VoiceExpression,
+        style: VoiceExpression | null,
         whose: string,
         who: string,
         remembered: string | null
@@ -353,10 +390,21 @@
                 if (now.pause?.kind === "key-gone")
                     return brick ? v.brick.pausedGone({ key: whose }) : v.pausedGone({ key: whose });
                 if (now.pause?.kind === "universe-ai-off") return v.pausedUniverseAi();
-                return v.briefOn({ voice: speaking, style: v.style[style](), payer: payerBrief(data, now.profile) });
+                return style
+                    ? v.briefOn({ voice: speaking, style: v.style[style](), payer: payerBrief(data, now.profile) })
+                    : v.briefOnPlain({ voice: speaking, payer: payerBrief(data, now.profile) });
         }
     }
-    $: brief = briefOf(voice, view, failed, voiceName, expression, whoKey, botName, rememberedName);
+    $: brief = briefOf(
+        voice,
+        shownView,
+        failed,
+        voiceName,
+        styleShown ? expression : null,
+        whoKey,
+        botName,
+        rememberedName
+    );
 
     // The voice card's second line
     $: speaksOwn = speaksSource?.kind === "key" && isOwnServer(speaksSource.key);
@@ -524,7 +572,7 @@
 
     function commit(next: FullVoiceProfile): Promise<boolean> {
         const data = voice;
-        return run(() => botApiService.saveBotVoice(bot.id, data ? settleTalk(data, next) : next));
+        return run(() => botApiService.saveBotVoice(bot.id, data ? settleVoice(data, next) : next));
     }
 
     const base = (): FullVoiceProfile | null => (profile ? fullProfile(profile) : null);
@@ -567,8 +615,9 @@
                     // The style and language the bot had stay when only the voice or the place to pay changes
                     expression: before?.expression ?? "natural",
                     language: before?.language ?? { mode: "follow" },
+                    ...(before?.aloud ? { aloud: before.aloud } : {}),
                 };
-                await botApiService.saveBotVoice(botId, settleTalk(data, fresh));
+                await botApiService.saveBotVoice(botId, settleVoice(data, fresh));
             }
             return botApiService.setBotVoiceEnabled(botId, true);
         });
@@ -673,7 +722,7 @@
                     ...(picked.voiceName ? { voiceName: picked.voiceName } : {}),
                 };
             }
-            return botApiService.saveBotVoice(botId, settleTalk(data, next));
+            return botApiService.saveBotVoice(botId, settleVoice(data, next));
         });
     }
 
@@ -695,7 +744,7 @@
             const speech = providerOf(data, "speech", option.speech);
             if (!speech) throw new Error(v.voicesFailed());
             next.speech = { providerId: speech.providerId, model: speech.model, voiceId: name, voiceName: name };
-            return botApiService.saveBotVoice(botId, next);
+            return botApiService.saveBotVoice(botId, settleVoice(data, next));
         });
         if (saved) {
             typedPlaces = null;
@@ -728,7 +777,7 @@
             const speech = { ...next.speech, voiceId: picked.voiceId };
             delete speech.voiceName;
             if (picked.voiceName) speech.voiceName = picked.voiceName;
-            return botApiService.saveBotVoice(botId, settleTalk(data, { ...next, speech }));
+            return botApiService.saveBotVoice(botId, settleVoice(data, { ...next, speech }));
         });
     }
 
@@ -736,6 +785,14 @@
         const current = base();
         if (!current || saving || current.expression === next) return;
         void commit({ ...current, expression: next });
+    }
+
+    function chooseAloud(all: boolean) {
+        const current = base();
+        if (!current || saving || (current.aloud === "all") === all) return;
+        const next: FullVoiceProfile = { ...current, aloud: "all" };
+        if (!all) delete next.aloud;
+        void commit(next);
     }
 
     function chooseLanguageMode(mode: "follow" | "fixed") {
@@ -819,7 +876,7 @@
                     ...(picked.voiceName ? { voiceName: picked.voiceName } : {}),
                 };
             }
-            return botApiService.saveBotVoice(botId, settleTalk(data, next));
+            return botApiService.saveBotVoice(botId, settleVoice(data, next));
         });
     }
 
@@ -1026,7 +1083,7 @@
                     heading={pickerHeading}
                     voices={pickerList}
                     failed={pickerFailed}
-                    currentId={view.kind === "on" ? profile?.speech?.voiceId : undefined}
+                    currentId={view.kind === "on" ? spoken?.speech?.voiceId : undefined}
                     startId={view.kind === "off" ? doorPickedId : undefined}
                     offerKeys={noSpeakingKey}
                     {brick}
@@ -1363,17 +1420,61 @@
                         {/key}
                     {/if}
 
-                    <PageField title={v.howItSpeaks()} hint={v.styleHint[expression]()}>
-                        <PageSegment
-                            label={v.howItSpeaks()}
-                            options={VOICE_EXPRESSIONS.map((value) => ({
-                                value,
-                                label: v.style[value](),
-                                testId: `bot-voice-style-${value}`,
-                            }))}
-                            value={expression}
-                            onPick={chooseExpression}
-                        />
+                    {#if styleShown}
+                        <PageField title={v.howItSpeaks()} hint={v.styleHint[expression]()}>
+                            <PageSegment
+                                label={v.howItSpeaks()}
+                                options={VOICE_EXPRESSIONS.map((value) => ({
+                                    value,
+                                    label: v.style[value](),
+                                    testId: `bot-voice-style-${value}`,
+                                }))}
+                                value={expression}
+                                onPick={chooseExpression}
+                            />
+                        </PageField>
+                    {/if}
+
+                    <PageField title={v.longAnswers()}>
+                        <div role="radiogroup" aria-label={v.longAnswers()}>
+                            <button
+                                type="button"
+                                role="radio"
+                                class="vg-opt"
+                                aria-checked={!readsAll}
+                                disabled={saving}
+                                data-testid="bot-voice-aloud-start"
+                                on:click={() => chooseAloud(false)}
+                            >
+                                <span class="bp-radio" class:on={!readsAll} aria-hidden="true" />
+                                <span class="bp-mtx">
+                                    <span class="vg-t">{v.aloudStart()}</span>
+                                    <span class="bp-cn">{v.aloudStartHint()}</span>
+                                </span>
+                            </button>
+                            <div class="vg-optrow">
+                                <button
+                                    type="button"
+                                    role="radio"
+                                    class="vg-opt"
+                                    aria-checked={readsAll}
+                                    disabled={saving || !onSpeakingKey}
+                                    data-testid="bot-voice-aloud-all"
+                                    on:click={() => chooseAloud(true)}
+                                >
+                                    <span class="bp-radio" class:on={readsAll} aria-hidden="true" />
+                                    <span class="bp-mtx">
+                                        <span class="vg-t">{v.aloudAll()}</span>
+                                        <span class="bp-cn">{v.aloudAllHint()}</span>
+                                    </span>
+                                </button>
+                                {#if !onSpeakingKey && noSpeakingKey && viewerIsMaker && canOpenOrbit()}
+                                    <PageButton tall testId="bot-voice-aloud-add-key" on:click={openAiKeys}
+                                        ><IconKey font-size="14" />{v.addKey()}</PageButton
+                                    >
+                                {/if}
+                            </div>
+                        </div>
                     </PageField>
 
                     {#if !moreOpen}
@@ -1494,9 +1595,10 @@
                                 </div>
                                 {#if language.mode === "fixed"}
                                     {@const fixedCode = language.code}
-                                    {@const codes = [
-                                        ...new Set([fixedCode, ...(currentList ? voiceLanguages(currentList) : [])]),
-                                    ]}
+                                    {@const codes = languageChoices(
+                                        [fixedCode, ...(currentList ? voiceLanguages(currentList) : [])],
+                                        $locale
+                                    )}
                                     <label class="bp-select">
                                         <select
                                             aria-label={v.language()}
@@ -1664,15 +1766,24 @@
                                     <div class="vg-ver" class:now={speaking}>
                                         <div class="bp-mtx">
                                             <span class="vg-t"
-                                                >{v.version({
-                                                    number: revision.number,
-                                                    voice:
-                                                        revision.profile.speech?.voiceName ??
-                                                        revision.profile.speech?.voiceId ??
-                                                        "",
-                                                    style: v.style[revision.profile.expression ?? "natural"](),
-                                                    payer: payerBrief(voice, revision.profile),
-                                                })}</span
+                                                >{styleReaches(voice, revision.profile)
+                                                    ? v.version({
+                                                          number: revision.number,
+                                                          voice:
+                                                              revision.profile.speech?.voiceName ??
+                                                              revision.profile.speech?.voiceId ??
+                                                              "",
+                                                          style: v.style[revision.profile.expression ?? "natural"](),
+                                                          payer: payerBrief(voice, revision.profile),
+                                                      })
+                                                    : v.versionPlain({
+                                                          number: revision.number,
+                                                          voice:
+                                                              revision.profile.speech?.voiceName ??
+                                                              revision.profile.speech?.voiceId ??
+                                                              "",
+                                                          payer: payerBrief(voice, revision.profile),
+                                                      })}</span
                                             >
                                             <span class="bp-cn"
                                                 >{who
@@ -1757,6 +1868,36 @@
     .bp-card:focus-visible {
         outline: 2px solid #a78bfa;
         outline-offset: 2px;
+    }
+    .vg-optrow {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+    .vg-opt {
+        display: flex;
+        flex: 1 1 auto;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
+        min-width: 0;
+        min-height: 56px;
+        margin: 0;
+        padding: 6px 8px;
+        border: 0;
+        border-radius: 14px;
+        background: transparent;
+        font: inherit;
+        color: #fff;
+        text-align: start;
+        cursor: pointer;
+    }
+    .vg-opt:disabled {
+        cursor: default;
+    }
+    .vg-opt:focus-visible {
+        outline: 2px solid #a78bfa;
+        outline-offset: -2px;
     }
     .vg-pill {
         font-size: 11px;

@@ -2,7 +2,8 @@
     import { afterUpdate, onDestroy, onMount } from "svelte";
     import { readable } from "svelte/store";
     import LL from "../../../i18n/i18n-svelte";
-    import type { FileViewerCoWebsite } from "../../WebRtc/CoWebsite/FileViewerCoWebsite";
+    import type { FileViewerCoWebsite, LoadedSong } from "../../WebRtc/CoWebsite/FileViewerCoWebsite";
+    import { artifactBadge } from "../../Artifacts/artifactBadge";
     import { inputFormFocusStore } from "../../Stores/UserInputStore";
     import {
         NO_BROWSER_VIEWER_KINDS,
@@ -96,11 +97,18 @@
     $: pageListShown = controller?.pageList?.shown ?? readable(false);
     $: matches = controller?.search?.matches ?? readable(undefined);
 
-    const badge = fileBadgeFor(source.name);
     const isOldWord = fileKindOf(source.name) === "oldword";
     // A song plays from the link chat already holds: nothing is read first. Its name is the chat player's title.
     const audio = source.audio;
-    const shownName = audio ? audioFileTitle(source.name) ?? $LL.chat.audioFile.untitled() : source.name;
+    // A Music artifact (game #1643) is named by its title and wears the artifact's badge, and says which bot made it.
+    const song = audio?.song;
+    let loadedSong: LoadedSong | undefined;
+    $: badge = song ? artifactBadge("music", $LL) : fileBadgeFor(source.name);
+    $: shownName = song
+        ? loadedSong?.title ?? song.title
+        : audio
+        ? audioFileTitle(source.name) ?? $LL.chat.audioFile.untitled()
+        : source.name;
     let audioDuration: number | undefined;
     $: sender = source.sentByMe
         ? $LL.chat.fileViewer.fromYou()
@@ -115,9 +123,12 @@
             : rowCount !== undefined
             ? $LL.chat.fileViewer.rows({ count: rowCount })
             : "";
-    $: subtitle = [sender, pagesLabel, audio && audioDuration ? formatDuration(audioDuration) : ""]
-        .filter(Boolean)
-        .join(" · ");
+    $: subtitle = song
+        ? $LL.chat.audioFile.madeWith({
+              bot: loadedSong?.maker ?? song.maker,
+              version: loadedSong?.version ?? song.version,
+          })
+        : [sender, pagesLabel, audio && audioDuration ? formatDuration(audioDuration) : ""].filter(Boolean).join(" · ");
     // A text file has nothing to hand to a browser viewer: Ctrl or Cmd click on its card opens it as plain text.
     $: canOpenInNewTab =
         !audio &&
@@ -126,6 +137,20 @@
         !(kind && NO_BROWSER_VIEWER_KINDS.has(kind));
 
     async function open(): Promise<void> {
+        if (song) {
+            try {
+                const loaded = await song.load(abort.signal);
+                if (abort.signal.aborted) return;
+                loadedSong = loaded;
+                kind = "audio";
+                phase = "ready";
+            } catch (error) {
+                if (abort.signal.aborted) return;
+                console.warn("Could not open a song", error);
+                phase = "failed";
+            }
+            return;
+        }
         if (audio) {
             kind = "audio";
             phase = "ready";
@@ -268,6 +293,7 @@
 
     onDestroy(() => {
         abort.abort();
+        song?.release();
         clearTimeout(findTimer);
         // Only a panel that had the focus gives the keys back: another box (the chat) may be using them now.
         if (panelFocused) inputFormFocusStore.set(false);
@@ -471,9 +497,15 @@
     {:else if phase === "failed"}
         <div class="state" data-testid="fileViewerFailed">
             <div class="box">
-                <b>{$LL.chat.fileViewer.cantPreview()}</b>
-                <p>{isOldWord ? $LL.chat.fileViewer.oldWord() : $LL.chat.fileViewer.cantPreviewHelp()}</p>
-                {#if canDownload}
+                <b>{song ? $LL.chat.artifacts.cantOpen() : $LL.chat.fileViewer.cantPreview()}</b>
+                <p>
+                    {song
+                        ? $LL.chat.artifacts.cantOpenHelp()
+                        : isOldWord
+                        ? $LL.chat.fileViewer.oldWord()
+                        : $LL.chat.fileViewer.cantPreviewHelp()}
+                </p>
+                {#if canDownload && !song}
                     <button type="button" class="bigbtn" on:click={download}>
                         <IconDownload font-size="18" />
                         {$LL.chat.fileViewer.download()}
@@ -489,8 +521,9 @@
     {:else if audio && kind === "audio"}
         <!-- Before `putAway`: a song keeps playing while another item is in front. -->
         <FileViewerAudio
-            {audio}
-            name={source.name}
+            audio={loadedSong ? { ...audio, url: loadedSong.url } : audio}
+            {loadedSong}
+            name={loadedSong?.fileName ?? source.name}
             senderName={source.senderName}
             sentByMe={source.sentByMe === true}
             {visible}

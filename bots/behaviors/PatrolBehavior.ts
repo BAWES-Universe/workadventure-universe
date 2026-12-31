@@ -116,7 +116,7 @@ export class PatrolBehavior extends SpeakingBehavior {
                             // Send goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
                             const trip = this.tripCount;
-                            this.sendPersonArrivalMessage(targetPersonName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendPersonArrivalMessage(targetPersonName, hearing)).then(() => {
                                 // After message sent, end leading and return
                                 this.finishTrip(trip);
                             }).catch(error => {
@@ -141,7 +141,7 @@ export class PatrolBehavior extends SpeakingBehavior {
                             // Send arrival and goodbye message FIRST (before ending leading)
                             // This ensures the person is still following and in the space
                             const trip = this.tripCount;
-                            this.sendAreaArrivalMessage(areaName, followers).then(() => {
+                            this.sayArrival(followers, (hearing) => this.sendAreaArrivalMessage(areaName, hearing)).then(() => {
                                 // After message sent, end leading and return
                                 this.finishTrip(trip);
                             }).catch(error => {
@@ -968,7 +968,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
     /**
      * Handle chat messages from players
      */
-    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now()): Promise<void> {
+    async onChatMessage(spaceName: string, message: string, senderId: number, url?: string, mediaType?: string, mimeType?: string, galleryUrls?: string[], uploads?: ChatUpload[], heardAt = Date.now(), held = false): Promise<void> {
         if (!this.bot) return;
 
         // Asked before anything is waited for: a typed line that follows would answer for this one
@@ -1001,6 +1001,8 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
             keepFiles = files.keep;
             arrived = files.arrived;
         }
+        // Said by holding the bot's button: nobody else heard it, so it is kept as said with nobody else there
+        if (held) arrived = { heard: { place: 'nearby', with: [] } };
 
         // The memory this line's turn began with: a file of theirs may have been read past the connection's end
         const memory = ConversationMemory.ofTurn(botId, senderId) ?? this.conversationMemory;
@@ -1055,7 +1057,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
         // Interruption-safe generation (handles queue, abort, update, generation tracking)
         await this.safeGenerateResponse(spaceName, senderId, originalUserMessage, message, botId,
             (signal, images) => this.generateAIResponseStream(spaceName, senderId, message, botId, signal, images),
-            url, mediaType, mimeType, galleryUrls, heardAt
+            url, mediaType, mimeType, galleryUrls, heardAt, undefined, held
         );
     }
 

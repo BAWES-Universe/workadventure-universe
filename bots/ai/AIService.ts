@@ -28,7 +28,7 @@ import { sanitizedError } from '../utils/sanitizedError';
 import { MCPConnector, REQUEST_TIMEOUT, narrowedToInputs, signInRefusalOf, toolTimeoutMs, type ToolServerEntry } from '../mcp/MCPConnector';
 import { toolIssueNote, type ToolIssue } from '../mcp/ToolSignIn';
 import { ToolSignInShown, toolSignInCard, type ToolSignInCard, type ToolSignInDelivery } from '../mcp/ToolSignInCard';
-import { asksGitHub, isGitHubAction, nextGitHubCardRevision, pluckGitHubAccess, takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
+import { asksGitHub, isGitHubAction, nextGitHubCardRevision, takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import type { ToolSuggester } from '../mcp/ToolCatalog';
 import { checkGitHubWorkflows } from '../mcp/GitHubWorkflowCheck';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
@@ -3036,8 +3036,6 @@ export class AIService {
                             // Which answers are data a tool read (never attached as files, unless an App action that makes files): decided from our own settings
                             for (const tr of toolResults) if (readsData(tr.name, toolServerMap)) (tr as { readsData?: boolean }).readsData = true;
                             // GitHub said no to the Brick (permission card, 7 Dec 2026): the owner's card, never read by the model as a field
-                            // A shared App's GitHub card is its owner's to act on: anyone else who asked gets none
-                            await this.dropOthersGitHubAccess(toolResults, toolServerMap, botId, playerId, playerUuid, botClient, spaceName);
                             const githubAccess = takeGitHubAccess(toolResults, !(options?.onlyForThem || forOthers));
                             if (githubAccess) {
                                 const shown = this.showGitHubAccess(githubAccess, botId, channel, botClient, spaceName, playerId);
@@ -4824,38 +4822,6 @@ ${toolsOffClosing()}`;
     }
 
     /**
-     * Takes the GitHub card out of answers from an App its owner shares on a map Brick, unless Orbit says the person asking is that
-     * owner (the use check names whom to ask for everyone else). The card names a repository of the owner's, so anything unsure drops it.
-     */
-    private async dropOthersGitHubAccess(
-        toolResults: Array<{ name: string; result: unknown; ranOn?: string | null | string[] }>,
-        toolServerMap: Map<string, ToolServerEntry>,
-        botId: string | undefined,
-        playerId: number | undefined,
-        playerUuid: string | undefined,
-        botClient: BotClient | undefined,
-        spaceName: string | undefined
-    ): Promise<void> {
-        for (const one of toolResults) {
-            const entry = toolServerMap.get(one.name);
-            if (!entry || !pluckGitHubAccess(structuredClone(one.result))) continue;
-            // The App or Apps that ran the call (a Brick can have several under one tool name); every one of them when that is not known
-            const ids = one.ranOn === undefined ? [] : [one.ranOn].flat().map((id) => id ?? '');
-            const ran = appsOf(entry).filter((app) => ids.includes(app.connectionId ?? ''));
-            const shared = (ran.length > 0 ? ran : appsOf(entry)).filter((app) => app.sharedByOwner);
-            const asker = botId && playerId !== undefined ? this.chatCallFor(botId, playerId, botClient, spaceName)?.person.identifier : playerUuid;
-            for (const app of shared) {
-                // eslint-disable-next-line no-await-in-loop
-                const use = botId && asker && this.appUse ? await this.appUse(botId, app.serverId, { requesterKey: asker, callId: crypto.randomUUID(), heading: 'looksUp' }) : null;
-                if (!use?.allowed || use.askOwner) {
-                    pluckGitHubAccess(one.result);
-                    break;
-                }
-            }
-        }
-    }
-
-    /**
      * The GitHub card for the Brick's owner (permission card, mock approved 7 Dec 2026): in a bubble a private event to them alone, sent
      * now; in a direct message it is returned for the reply to send as a notice after its words. A Brick's GitHub works only for its
      * owner, so the person asking is the owner. Never throws.
@@ -6359,7 +6325,7 @@ ${toolsOffClosing()}`;
         /** Where this reply's tools came from (its Apps, and the tools it was offered), to record each step for a note. */
         reportSources?: StepSources,
         computerTurn?: ComputerRequest
-    ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true; ranOn?: string | null | string[] }>> {
+    ): Promise<Array<{ id: string; name: string; result: any; endedAt?: number; gitHubSent?: true }>> {
         // What this reply sends goes to its person alone unless other people read the reply (#1993)
         const only = present === undefined ? playerId : undefined;
         // Filter out invalid tool calls (empty name, undefined, etc.)
@@ -7053,11 +7019,7 @@ ${toolsOffClosing()}`;
         // Wait for all tool calls to complete in parallel
         const results = await Promise.all(toolPromises);
         await recorded.catch(() => undefined);
-        // Where a shared App could have run a call, its answer says which App did: its GitHub card is judged by that one
-        return results.map((ran) => {
-            const entry = toolServerMap?.get(ran.name);
-            return ranOn.has(ran.id) && entry && appsOf(entry).some((app) => app.sharedByOwner) ? { ...ran, ranOn: ranOn.get(ran.id) } : ran;
-        });
+        return results;
     }
 
     /**
@@ -7555,26 +7517,15 @@ ${toolsOffClosing()}`;
         batch?: BatchKind
     ): Promise<{ kind: 'run' } | { kind: 'result'; result: unknown }> {
         const chat = playerId !== undefined ? this.chatCallFor(botId, playerId, botClient, spaceName) : null;
-        // A shared App asks its owner and not the person talking (a map Brick's shares), so a guest can ask too: they never get a card
-        const ofOwner = entry.sharedByOwner === true && chat !== null;
-        const identifier = chat?.person.identifier || (ofOwner && playerId !== undefined ? `guest:${playerId}` : null);
-        if (!this.approvals || !chat || !identifier || (!chat.person.signedIn && !ofOwner)) {
+        if (!this.approvals || !chat || !chat.person.signedIn || !chat.person.identifier) {
             return { kind: 'result', result: { error: "This needs the person's OK first and it was not done. Tell them to message you directly and ask again there." } };
         }
         // In a bubble the card goes to the person who asked alone, and everyone reads one line (#1658)
         const nearby = chat.chat.kind === 'nearby';
-        // Where someone who asked in a bubble hears what came back, after an App's owner says yes
-        const chatId = ofOwner && nearby && playerId !== undefined ? botClient?.chatIdOf(playerId) : undefined;
         const proposed = await this.approvals.propose({
             botId,
             roomId: chat.chat.ref,
-            person: {
-                uuid: identifier,
-                name: chat.person.name,
-                ...(nearby && playerId !== undefined ? { playerId } : {}),
-                ...(chatId ? { matrixUserId: chatId } : {}),
-                ...(!chat.person.signedIn ? { isGuest: true } : {}),
-            },
+            person: { uuid: chat.person.identifier, name: chat.person.name, ...(nearby && playerId !== undefined ? { playerId } : {}) },
             toolName,
             ...(entry.title ? { toolTitle: entry.title } : {}),
             entry,

@@ -50,6 +50,11 @@ export interface RecognitionSettings extends ProviderSettings {
      * when a stretch of speech opens, so a change applies from the next one. A provider that cannot take names ignores it.
      */
     readonly terms?: readonly string[];
+    /**
+     * For hearing by upload: how long the company may take to answer this one, when it is not the connector's usual wait.
+     * Set for a whole clip, whose wait goes with its length (held.ts).
+     */
+    readonly answerWithinMs?: number;
 }
 export interface SpeechSettings extends ProviderSettings {
     voiceId: string;

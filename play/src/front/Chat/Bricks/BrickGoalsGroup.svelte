@@ -5,6 +5,7 @@
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import PageGroup from "../../external-modules/bots/components/page/PageGroup.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
+    import CheckPanel from "./CheckPanel.svelte";
     import { openBrickChat } from "./BrickChat";
     import {
         brickGoalsList,
@@ -217,6 +218,7 @@
                                 on:click={() => tap(item, "done")}>{$LL.chat.brick.goals.markDone()}</PageButton
                             >
                         </div>
+                        <CheckPanel brickId={botId} itemId={item.id} />
                     </div>
                 {/each}
             {/if}
@@ -267,6 +269,7 @@
                             </span>
                         {/if}
                     </div>
+                    {#if item.kind !== "reminder"}<CheckPanel brickId={botId} itemId={item.id} />{/if}
                 {/each}
             {/if}
             {#if parts.done.length > 0}
@@ -285,6 +288,7 @@
                             on:click={() => tap(item, "reopen")}>{$LL.chat.brick.goals.reopen()}</PageButton
                         >
                     </div>
+                    {#if item.kind !== "reminder"}<CheckPanel brickId={botId} itemId={item.id} />{/if}
                 {/each}
                 {#if !allDone && parts.done.length > FIRST_DONE}
                     <button type="button" class="bkg-tap" data-testid="goalsSeeAll" on:click={() => (allDone = true)}>

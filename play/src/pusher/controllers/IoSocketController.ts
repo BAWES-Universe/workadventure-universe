@@ -940,11 +940,37 @@ export class IoSocketController {
                                             this.sendAnswerMessage(socket, answerMessage);
                                             break;
                                         }
+                                        case "friendMetQuery": {
+                                            answerMessage.answer = await socketManager.handleFriendMetQuery(socket);
+                                            this.sendAnswerMessage(socket, answerMessage);
+                                            break;
+                                        }
+                                        case "friendLinkQuery": {
+                                            answerMessage.answer = await socketManager.handleFriendLinkQuery(
+                                                socket,
+                                                message.message.queryMessage.query.friendLinkQuery
+                                            );
+                                            this.sendAnswerMessage(socket, answerMessage);
+                                            break;
+                                        }
+                                        case "friendMessageQuery": {
+                                            answerMessage.answer = await socketManager.handleFriendMessageQuery(
+                                                socket,
+                                                message.message.queryMessage.query.friendMessageQuery
+                                            );
+                                            this.sendAnswerMessage(socket, answerMessage);
+                                            break;
+                                        }
                                         case "ringQuery": {
                                             answerMessage.answer = await socketManager.handleRingQuery(
                                                 socket,
                                                 message.message.queryMessage.query.ringQuery
                                             );
+                                            this.sendAnswerMessage(socket, answerMessage);
+                                            break;
+                                        }
+                                        case "houseRulesQuery": {
+                                            answerMessage.answer = await socketManager.handleHouseRulesQuery(socket);
                                             this.sendAnswerMessage(socket, answerMessage);
                                             break;
                                         }

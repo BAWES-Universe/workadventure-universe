@@ -21,8 +21,12 @@ import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
+import { RedisReceipts } from './BrickReceipts';
+import { brickSpeaker } from './BrickSpeaker';
+import { RedisOffers, setOfferStore } from '../ai/BrickCheckChat';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
+import { rememberingAsks, sayingCallReplies } from './CallReplies';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
 import { TaskApps } from './BrickTaskApps';
@@ -30,7 +34,6 @@ import { readWebPageForTool } from '../ai/AIService';
 import { botMatrixId, matrixIntentionallyOff, readMatrixConfig } from '../matrix/MatrixConfig';
 import { OrbitActions } from '../mcp/OrbitActions';
 import { askOrbitAboutAppUse, sayOwnerNote, settleWithOrbit } from '../mcp/AppUse';
-import { MCPConnector } from '../mcp/MCPConnector';
 import { ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
 import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
@@ -66,6 +69,7 @@ import { ParserPool } from '../services/filereading/ParserPool';
 import { VoiceLoadWatch, readWorkerLoad, voiceLoadSettings, workerStatsUrl } from '../voice/VoiceLoad';
 import { voiceWorkerSettings } from '../voice/settings';
 import { sharedNoteHearing, type NoteHearingService } from '../voice/NoteHearingWiring';
+import { buildReplyListen } from '../voice/ReplyListenWiring';
 import { captureServerEvent } from '../ai/PostHogClient';
 
 // Before anything calls Orbit or an MCP server: a failed call must never put a token or a transcript in the logs
@@ -112,6 +116,8 @@ const aiService = botManager.getAIService();
 wireComputerStartKeys(aiService, () => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected());
 // A bot whose owner turned "Show app use" off stays off through a restart of this server while Orbit does not answer (game #2173)
 BaseBehavior.setToolCallsSettingStore(new RedisToolCallsSettingStore(() => botRegistry.evidenceClient() as unknown as ToolCallsRedis | null));
+// Which offers a yes already made something for: shared between servers, so a replayed yes cannot make it twice
+setOfferStore(new RedisOffers(() => botRegistry.evidenceClient(), undefined, () => botRegistry.sharedStoreExpected()));
 // The address a Brick's computer calls for its AI (OpenAI format, /v1): Orbit checks the key and the room, the provider's key stays here
 // The relay notes what it refused for a person's allowance or rules, and the runner of the same job reads it to tell whose failure a turn was
 // and records how each model call ended in Orbit's durable fault record, which Orbit judges a failed job's refund by (never held up for it)
@@ -161,11 +167,12 @@ const orbitActions = new OrbitActions(() => {
     return ADMIN_API_URL && ADMIN_API_TOKEN && serviceToken ? { adminApiUrl: ADMIN_API_URL, adminApiToken: ADMIN_API_TOKEN, serviceToken } : null;
 });
 // Before every use of an App on a connection (a person's own, lent to a universe, or a universe's own), Orbit is asked (#2001)
-const askAppUse = askOrbitAboutAppUse(() => {
-    const serviceToken = process.env.BOT_SERVICE_TOKEN;
-    return ADMIN_API_URL && serviceToken ? { adminApiUrl: ADMIN_API_URL, serviceToken } : null;
-});
-aiService.useAppUse(askAppUse);
+aiService.useAppUse(
+    askOrbitAboutAppUse(() => {
+        const serviceToken = process.env.BOT_SERVICE_TOKEN;
+        return ADMIN_API_URL && serviceToken ? { adminApiUrl: ADMIN_API_URL, serviceToken } : null;
+    })
+);
 // What a try at a shared job came to is told to Orbit (#2006); the owner is told once, in their own chat with the Brick, that the day's uses ran out
 aiService.useAppSettle(
     settleWithOrbit(() => {
@@ -187,18 +194,20 @@ const questions = new QuestionCards({
     waitMinutes: async (botId) => (await orbitActions.cardSettings(botId)).cardWaitMinutes,
     onlyTheirs: (botId, roomId) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId) ?? false,
     // The bot goes on with the pick in the background: the tap that brought it is not held until the job is done
-    picked: async ({ botId, roomId, person, nearby, text }) => {
+    picked: async ({ botId, roomId, person, nearby, text, alone }) => {
         if (nearby) {
             if (person.playerId === undefined) return false;
             // Whether the bot took it on: false when the person left the bubble or chat is closed to them now
-            return (await botManager.getBot(botId)?.answerFromCard(roomId, person.playerId, text).catch(() => false)) ?? false;
+            return (await botManager.getBot(botId)?.answerFromCard(roomId, person.playerId, text, alone).catch(() => false)) ?? false;
         }
         void matrixBridge?.carryOnWith(roomId, person, text);
     },
 });
+// The approval cards pass through here, so an answer said in a call can say what waits for the person's OK (#2004)
+const approvalAsks = rememberingAsks(cardSurface);
 const approvals = new ToolApprovals({
     orbit: orbitActions,
-    cards: cardSurface,
+    cards: approvalAsks.cards,
     nearby: nearbyAsks,
     questions,
     // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
@@ -213,7 +222,7 @@ const approvals = new ToolApprovals({
                 return askAgainWhenOn(adminApiService, botId, playerUuid, args, async (shown) => {
                     const first = fileJobEntry(botId, COMPUTER_FILE_JOB_TOOL);
                     if (!first) return { error: 'That could not be asked.' };
-                    const proposed = await approvals.propose({ botId, roomId: shown.room, person: { uuid: playerUuid }, toolName: COMPUTER_FILE_JOB_TOOL, toolTitle: first.title, entry: first, args: { ...shown }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL) });
+                    const proposed = await approvals.propose({ botId, roomId: shown.room, person: { uuid: playerUuid }, toolName: COMPUTER_FILE_JOB_TOOL, toolTitle: first.title, entry: first, args: { ...shown }, decision: fileJobVerdict(COMPUTER_FILE_JOB_TOOL), ...(use.spoken !== undefined ? { spoken: use.spoken } : {}), askedAt: use.askedAt ?? 0 });
                     return proposed.kind === 'run' ? { error: 'That could not be asked.' } : proposed.result;
                 });
             }
@@ -224,32 +233,34 @@ const approvals = new ToolApprovals({
     roomStillTheirs: (botId, roomId, matrixUserId) => matrixBridge?.roomStillTheirs(botId, roomId, matrixUserId) ?? false,
     roomIsOnlyTheirs: (botId, roomId, personUuid) => matrixBridge?.roomIsOnlyBrickAnd(botId, roomId, personUuid) ?? false,
     directRoomIs: async (botId, roomId, matrixUserId) => (await matrixBridge?.isDirectRoomOf(botId, roomId, matrixUserId)) ?? false,
-    // An App shared on a map Brick: the use check before its card, and the owner's own chat where the card goes
-    appUse: (botId, serverId, request) => askAppUse(botId, serverId, request),
-    ownerRoom: async (botId, matrixUserId) => (await matrixBridge?.roomToSpeakIn(botId, matrixUserId)) ?? { ok: false },
     unshownCards: {
         mark: (actionId) => botRegistry.markTaskCardUnshown(actionId),
         marked: (actionId) => botRegistry.taskCardUnshown(actionId),
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
-    followUp: async (outcome) => {
-        await matrixBridge?.sayHowItEnded(outcome);
+    cardAudience: {
+        keep: (actionId, audience) => botRegistry.keepCardAudience(actionId, audience),
+        read: (actionId) => botRegistry.cardAudience(actionId),
     },
-    followUpPrivately: (outcome) => matrixBridge?.sayHowItEndedPrivately(outcome) ?? Promise.resolve(false),
+    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);
         if (person.matrixUserId) await matrixBridge?.sendGitHubAccess(botId, roomId, person.matrixUserId, card);
     },
 });
+// A call waiting on a card is not a quiet one (#2004): the server's own quiet end asks before it hangs up
+botManager.setCallCards((botId, roomId, account, since) => approvals.shownSince(botId, roomId, { uuid: account } as Parameters<typeof approvals.shownSince>[2], since));
 aiService.useApprovals(approvals);
-MCPConnector.onReopen = (botId, serverId, reopen) => void approvals.askToReopen(botId, serverId, reopen);
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;
 let brickChanged: ((botId: string, ownerId: string) => boolean) | undefined;
 let carryGuestChat: ((botId: string, chatId: string, carryId: string, lines: GuestChatNote[], part?: CarriedPart | null) => Promise<'sent' | 'already' | 'wait' | 'not_brick'>) | undefined;
 let carryBrick: ((botId: string) => Promise<boolean>) | undefined;
+let listenableReply: ((botId: string, chatId: string, roomId: string, eventId: string) => Promise<string | null>) | undefined;
+/** Says a reply for its Listen button; built once, so two taps and a later one share what was already made. */
+const replyListen = buildReplyListen(adminApiService);
 /** How often Orbit is asked to remove deleted Bricks whose days are over (#1996). Nothing depends on when it runs. */
 const BRICK_SWEEP_EVERY_MS = 60 * 60 * 1000;
 // A job that stopped renewing its room is stopped safely and jobs in line are tried again (#2000)
@@ -345,12 +356,16 @@ async function setupMatrix(): Promise<void> {
         readyApps: (botId, userUuid) => adminApiService.claimReadyAppAsks(botId, userUuid),
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
-        reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
+        // A line said in a live call is answered out loud there too (#2004)
+        reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks), approvalAsks.since),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
         uploadAttachment,
+        // A line said in a call that is not going to be answered ends the call that heard it (#2004)
+        spokenUnanswered: (botId, turnId, words) => void botManager.hangUpHeard(botId, turnId, words),
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
+        canSpeakReply: async (botId) => (await replyListen?.canSpeak(botId)) ?? false,
         noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
         waiting: botRegistry,
@@ -396,6 +411,7 @@ async function setupMatrix(): Promise<void> {
     dmRoom = (botId) => dmReplyService.roomOf(botId);
     // One chat for a person and a bot across their devices (#1995)
     directChat = (botId, chatId) => bridge.directChatFor(botId, chatId);
+    listenableReply = (botId, chatId, roomId, eventId) => bridge.listenableReply(botId, chatId, roomId, eventId);
     // A Brick that was just deleted, or taken back with Undo, is read again before its next message (#1996)
     // On every bot server, not only this one
     const forgetEverywhere = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
@@ -429,13 +445,7 @@ async function setupMatrix(): Promise<void> {
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
             keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },
-        {
-            // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId, extra) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
-                return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
-            },
-        },
+        brickSpeaker(bridge),
         console,
         // Watches, briefings and goals run on the Brick's own model, as system jobs
         new ModelTaskRunner({
@@ -457,7 +467,9 @@ async function setupMatrix(): Promise<void> {
                     return aiService.runApprovedTool(brickId, entry, toolName, args, ownerId, config?.toolTimeoutSeconds, use);
                 },
             }),
-        })
+        }),
+        // A report that Orbit has not kept yet survives a restart or a move of the lease (no Redis: memory only)
+        new RedisReceipts(() => botRegistry.evidenceClient(), console, () => botRegistry.sharedStoreExpected())
     );
     brickRunner.start(BRICK_DUE_EVERY_MS);
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.
@@ -541,7 +553,7 @@ async function start() {
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
         await setupMatrix();
-        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
+        botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined, listenableReply, replyListen });
 
         // Initialize bot manager
         await botManager.initialize();

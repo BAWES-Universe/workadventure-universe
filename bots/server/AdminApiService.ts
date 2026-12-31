@@ -14,6 +14,7 @@ import { SOMEONE_UNKNOWN } from '../memory/Heard';
 import type { WokaList } from '../matrix/wokaPicture';
 import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, VoiceLimits } from '../voice/VoiceSettings';
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
+import type { SpeechEvent } from '../voice/VoiceMeter';
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
@@ -74,7 +75,7 @@ export function canSendSessionTo(adminApiUrl: URL, nodeEnv: string | undefined =
 
 // ---- Live artifacts (game #1422, Orbit #622) -----------------------------------------------------------------------
 
-export type ArtifactKind = 'app' | 'page' | 'markdown' | 'svg';
+export type ArtifactKind = 'app' | 'page' | 'markdown' | 'svg' | 'music';
 
 /** A chat by the id the game uses for it: the bubble's space name, or the direct chat's Matrix room. */
 export interface ArtifactChat {
@@ -321,6 +322,32 @@ export interface ItemRefused {
     limit?: number;
 }
 export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
+
+/** References returned only to this check's owner. Names stay in the delivered chat event. */
+export interface DeliveredCheckRecord {
+    lastActionId: string | null;
+    id: string;
+    version: number;
+    index: number;
+    toldRunId: string;
+    toldEventId: string;
+    settlement: 'open' | 'got_it' | 'done' | 'remind';
+    remindAt: string | null;
+    canUndo: boolean;
+}
+
+export interface DeliveredCheck {
+    raisedCount: number;
+    runId: string;
+    itemId: string;
+    words: string;
+    deliveredEventId: string;
+    deliveredAt: string;
+    current: boolean;
+    pendingApproval: boolean;
+    result: string | null;
+    records: DeliveredCheckRecord[];
+}
 
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
@@ -1767,7 +1794,7 @@ export class AdminApiService {
      * One call to Orbit's goals and tasks routes for the owner of a Brick (game #2002). Orbit's own refusals (not the owner, too many,
      * a time that passed, no time zone kept) come back as an answer the Brick can say plainly; anything else (Orbit down, an error) throws.
      */
-    private async itemCall<T extends object>(method: 'get' | 'post' | 'put' | 'patch', path: string, body?: unknown, params?: Record<string, string>): Promise<ItemAnswer<T>> {
+    private async itemCall<T extends object>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>): Promise<ItemAnswer<T>> {
         try {
             const response = await this.brickCall<T>(method, path, body, params);
             return { ok: true, ...(response.data as T) };
@@ -1806,6 +1833,19 @@ export class AdminApiService {
 
     changeBrickItem(brickId: string, itemId: string, body: Record<string, unknown>): Promise<ItemAnswer<{ item: BrickItemView; run?: { runId: string; state: string; replay: boolean } }>> {
         return this.itemCall('patch', `api/bots/${encodeURIComponent(brickId)}/brick-items/${encodeURIComponent(itemId)}`, body);
+    }
+
+    /** Without a selector Orbit returns recent delivery metadata, without message bodies. */
+    deliveredChecks(brickId: string, userId: string, which?: { eventId: string } | { runId: string }): Promise<ItemAnswer<{ messages: DeliveredCheck[] }>> {
+        return this.itemCall('get', `api/bots/${encodeURIComponent(brickId)}/brick-items/delivered`, undefined, { userId, ...which });
+    }
+
+    changeCheckRecord(brickId: string, itemId: string, body: Record<string, unknown>): Promise<ItemAnswer<{ record: DeliveredCheckRecord }>> {
+        return this.itemCall('patch', `api/bots/${encodeURIComponent(brickId)}/brick-items/${encodeURIComponent(itemId)}/records`, body);
+    }
+
+    forgetCheckRecords(brickId: string, itemId: string, body: Record<string, unknown>): Promise<ItemAnswer<{ forgotten: boolean }>> {
+        return this.itemCall('delete', `api/bots/${encodeURIComponent(brickId)}/brick-items/${encodeURIComponent(itemId)}/records`, body);
     }
 
     /**
@@ -1899,11 +1939,18 @@ export class AdminApiService {
     /**
      * Keeps the chat event a run's message got, and with it how the run is to be reported (a goal that reached its outcome, its progress).
      * True when Orbit kept it (or already had this one). An Orbit from before the report is kept refuses (4xx) the call that carries one: the
-     * event id is then kept alone, because where the message went matters more than how the run is reported.
+     * event id is then kept alone, because where the message went matters more than how the run is reported. A report that names the things
+     * the message carried never falls back: without them the event is not what a later reply to it can be matched to, so that answer is false.
      */
-    async keepItemDelivered(runId: string, eventId: string, report?: { outcome?: string; result?: string; progress?: unknown; reached?: boolean }): Promise<boolean> {
+    async keepItemDelivered(runId: string, eventId: string, report?: { outcome?: string; result?: string; progress?: unknown; reached?: boolean; raised?: unknown[]; held?: unknown[]; complete?: boolean }): Promise<boolean> {
         const path = `api/bricks/items/runs/${encodeURIComponent(runId)}/delivered`;
-        for (const body of report ? [{ eventId, report: this.withoutEmpty(report) }, { eventId }] : [{ eventId }]) {
+        // A report that names the things the message carried is the whole point of the call: an Orbit that refuses it is not told "kept" by the event alone
+        const tracked = (report?.raised?.length ?? 0) > 0;
+        // An Orbit from before held and complete refuses a report that carries them (its schema is strict): the same report without them is tried once
+        const { held: _held, complete: _complete, ...older } = report ?? {};
+        const withoutNew = report && (report.held !== undefined || report.complete !== undefined) ? { eventId, report: this.withoutEmpty(older) } : null;
+        const bodies = report ? (tracked ? [{ eventId, report: this.withoutEmpty(report) }, ...(withoutNew ? [withoutNew] : [])] : [{ eventId, report: this.withoutEmpty(report) }, { eventId }]) : [{ eventId }];
+        for (const body of bodies) {
             // A call that fails for a reason that is not a refusal is tried again a short while later (twice), so a blip does not lose the report
             for (let attempt = 0; attempt <= KEEP_DELIVERED_RETRY_MS.length; attempt++) {
                 try {
@@ -2934,6 +2981,28 @@ export class AdminApiService {
             timeout: timeoutMs,
         });
         return response.data;
+    }
+
+    /**
+     * Writes what live calls used into Orbit's books (POST /api/meter/events). Orbit writes each event once under its id and answers each one,
+     * so a bad event never hides a good one and a repeat adds nothing: True once Orbit answered (nothing is sent again), false when it could not
+     * be asked, refused the token, or failed. Never throws.
+     */
+    async recordMeterEvents(events: SpeechEvent[]): Promise<boolean> {
+        try {
+            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/meter/events'), { events }, { headers: this.voiceHeaders(), timeout: 10_000, validateStatus: () => true });
+            if (response.status !== 200) return false;
+            // A turned-down event is not sent again (it would be turned down again): it is at least written here, so the books' gap can be seen
+            const results: unknown = (response.data as { results?: unknown } | undefined)?.results;
+            for (const result of Array.isArray(results) ? (results as Array<{ eventId?: string; status?: string; error?: string }>) : []) {
+                if (result?.status === 'invalid' || result?.status === 'unknown_bot' || result?.status === 'conflict') {
+                    console.warn(`[AdminApiService] Orbit did not book event ${result.eventId ?? '(no id)'}: ${result.status}${result.error ? ` (${result.error})` : ''}`);
+                }
+            }
+            return true;
+        } catch {
+            return false;
+        }
     }
 
     /** Reserves one voice note before anything is paid. */

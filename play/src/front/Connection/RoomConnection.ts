@@ -35,10 +35,14 @@ import type {
     MoveToPositionMessage as MoveToPositionMessageProto,
     LocatePositionMessage as LocatePositionMessageProto,
     FriendActionAnswer,
+    FriendLinkAnswer,
+    FriendMessageAnswer,
+    FriendMetAnswer,
     FriendsListAnswer,
     FriendSearchResult,
     FriendSettings,
     FriendSettingsUpdate,
+    HouseRules,
     RingAnswer,
     RingReplyAnswer,
     FriendsUpdateMessage,
@@ -1771,6 +1775,18 @@ export class RoomConnection implements RoomConnection {
         return answer.friendSettingsAnswer.settings;
     }
 
+    /** The house rules of this room; undefined when it has none. */
+    public async queryHouseRules(): Promise<HouseRules | undefined> {
+        const answer = await this.query({
+            $case: "houseRulesQuery",
+            houseRulesQuery: {},
+        });
+        if (answer.$case !== "houseRulesAnswer") {
+            throw new Error("Unexpected answer");
+        }
+        return answer.houseRulesAnswer.rules;
+    }
+
     public async queryRing(targetUuid: string): Promise<RingAnswer> {
         const answer = await this.query({
             $case: "ringQuery",
@@ -1780,6 +1796,30 @@ export class RoomConnection implements RoomConnection {
             throw new Error("Unexpected answer");
         }
         return answer.ringAnswer;
+    }
+
+    public async queryFriendMet(): Promise<FriendMetAnswer> {
+        const answer = await this.query({ $case: "friendMetQuery", friendMetQuery: {} });
+        if (answer.$case !== "friendMetAnswer") {
+            throw new Error("Unexpected answer");
+        }
+        return answer.friendMetAnswer;
+    }
+
+    public async queryFriendLink(code: string): Promise<FriendLinkAnswer> {
+        const answer = await this.query({ $case: "friendLinkQuery", friendLinkQuery: { code } });
+        if (answer.$case !== "friendLinkAnswer") {
+            throw new Error("Unexpected answer");
+        }
+        return answer.friendLinkAnswer;
+    }
+
+    public async queryFriendMessage(targetUuid: string): Promise<FriendMessageAnswer> {
+        const answer = await this.query({ $case: "friendMessageQuery", friendMessageQuery: { targetUuid } });
+        if (answer.$case !== "friendMessageAnswer") {
+            throw new Error("Unexpected answer");
+        }
+        return answer.friendMessageAnswer;
     }
 
     public async queryRingReply(ringId: string, action: "stop" | "accept" | "decline"): Promise<RingReplyAnswer> {

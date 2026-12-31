@@ -1,5 +1,5 @@
 /** The checks' final decision is local. Model text alone cannot establish a read, identify a sender or settle an item. */
-import { toldWord, meaning, sameState, keyOf, MAX_RAISED, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
+import { toldWord, meaning, sameState, keyOf, MAX_RAISED, offerOf, offerShown, refOf, type CheckRecords, type RaisedRef } from './BrickCheckRecords';
 import type { CheckReads } from './BrickCheckReads';
 import type { DecidedResult, DueRun } from './BrickRunner';
 import type { TaskResult } from './BrickTaskRun';
@@ -143,7 +143,9 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     // A named thing the parser dropped (a malformed reference, or one past the cap) is as unverified as one the reads never showed
     const unverified = named.length !== verified.length || droppedRows(args.raised, MAX_ROWS) || droppedRows(args.held, MAX_RAISED);
     const quiet = !raised.length && !unverified && (named.length || held.size);
-    const uncertain = partial && !raised.length;
+    // A goal whose date passed asks on the date alone: no read is evidence for that, so no missing read can turn it into a failure.
+    const deadline = result.kind === 'ask' && result.ask === 'date_passed';
+    const uncertain = partial && !raised.length && !deadline;
     // More was listed than is looked at and none of what was looked at is new: the rest may be, so this is no look a watch can end on
     if (run.kind === 'watch' && !raised.length && Array.isArray(args.raised) && args.raised.length > MAX_ROWS) return { kind: 'cannot', reason: INCOMPLETE };
     // A watch that has spoken and is still on gets one more look for the rest. Something was read and nothing is new: that is its look,
@@ -153,12 +155,14 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     const found = result.kind === 'reached';
     if (!schedule && uncertain && !found) return { kind: 'cannot', reason: INCOMPLETE };
     let under = '';
+    // About the things a goal's question is about (what it held back only when it names none), and one that did not stay paid first
+    const later = (verified.length ? verified : heldRefs).filter(({ original, actual }) => !sameState(actual.state, original.state));
+    const differs = later.find(({ actual }) => meaning(actual.state) !== 'paid') ?? later[0];
+    // A goal's own question is sent as written, so a later receipt that changes what it says is put under it
+    if (result.kind === 'ask' && differs) under = changeLine(differs.actual);
     if (result.kind === 'reached') {
         // Nothing read at all shows nothing
         if (!reads.readAnything) return { kind: 'cannot', reason: INCOMPLETE };
-        // About the things the question is about (what it held back only when it names none), and one that did not stay paid first
-        const later = (verified.length ? verified : heldRefs).filter(({ original, actual }) => !sameState(actual.state, original.state));
-        const differs = later.find(({ actual }) => meaning(actual.state) !== 'paid') ?? later[0];
         under = [...(differs ? [changeLine(differs.actual)] : []), ...(partial ? [INCOMPLETE] : [])].join('\n');
         result = { kind: 'ask', ask: 'unsure', message: result.message.slice(0, MESSAGE_MAX), progress: result.progress, ...(result.records ? { records: result.records } : {}) };
     }
@@ -188,6 +192,9 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     };
     // What was cut off may have carried news: it is no complete look, whatever was listed
     if (cut) records.complete = false;
+    // What the message offers (one reminder or one watch) travels with it only when the words the person reads say it
+    const offered = offerOf(args.offer);
+    const offering = (message: string) => (offered && offerShown(offered, message) ? { offer: offered } : {});
     if (result.kind === 'ask') {
         const asked = { ...result, ...(found ? { askAgain: true } : {}) };
         // The line under the question takes its room first: words it pushes off the end are cut as much as any others
@@ -195,7 +202,7 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
         const short = cut || result.message.length > room;
         if (short) records.complete = false;
         const withUnder = (words: string): string => (under ? `${words.slice(0, room)}\n${under}` : words);
-        if (!short || !raised.length) return { ...asked, message: withUnder(result.message), ...facts, ...extras };
+        if (!short || !raised.length) return { ...asked, message: withUnder(result.message), ...facts, ...extras, ...(raised.length && !found && !under ? offering(result.message) : {}) };
         // Nothing is recorded as told, so a later check can say it again. A found outcome may close it now, so the things are said here
         return { ...asked, message: withUnder(found ? withLines(result.message, room).words : result.message), records: { ...records, raised: [] } };
     }
@@ -273,5 +280,6 @@ export function decideCheck(run: DueRun, result: TaskResult, reads: CheckReads, 
     return {
         kind: 'tell', progress: result.progress, needsYou: result.kind === 'tell' && result.needsYou, ...(more ? { more: true } : {}),
         message: message.slice(0, MESSAGE_MAX), ...facts, ...(carried.length ? { names: at.map((index) => names[index]) } : {}),
+        ...(!rebuild && carried.length === 1 ? offering(message) : {}),
     };
 }

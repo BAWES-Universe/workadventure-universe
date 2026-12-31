@@ -1,5 +1,4 @@
 import { savedNearbyPage, type SavedNearbyItem } from "../../../Chat/Components/Room/Details/NearbySaved";
-import type { ShareChange } from "../../../Chat/Bricks/Apps/MapShare";
 import type { BotAiOptions, BotData, BrickChange } from "../types";
 import {
     readPermissions,
@@ -22,16 +21,17 @@ import {
     type AllowedMore,
     type BotToolSettings,
     type Heading,
-    type PayDelete,
     type ServerTools,
     type Setting,
 } from "../toolsModel";
 import {
     readBotVoice,
     readHello,
+    readSpeakingNow,
     readVoiceChoices,
     type BotVoice,
     type FullVoiceProfile,
+    type SpeakingNowAnswer,
     type TypedVoice,
     type VoiceChoice,
     type VoiceListPart,
@@ -43,6 +43,25 @@ interface AuthError extends Error {
     isAuthError: boolean;
     isSessionExpired: boolean;
     status?: number;
+}
+
+/** What a list of sales is asked for with. */
+export interface SalesQuery {
+    filter?: "all" | "tosend" | "sent" | "refunded";
+    q?: string;
+    today?: string;
+    week?: string;
+    kind?: "live" | "test";
+    before?: string;
+    all?: boolean;
+}
+
+function salesQuery(ask: SalesQuery): string {
+    const entries: [string, string][] = [];
+    for (const [key, value] of Object.entries(ask)) {
+        if (value) entries.push([key, value === true ? "1" : value]);
+    }
+    return entries.length > 0 ? `?${new URLSearchParams(entries).toString()}` : "";
 }
 
 const SESSION_KEY = "orbit_admin_session_v2";
@@ -948,6 +967,12 @@ export class BotApiService {
         });
     }
 
+    /** What a bot speaks with right now, as the bot server hears it from Orbit. Null when it can't be read. */
+    async getBotVoiceSpeaking(botId: string): Promise<SpeakingNowAnswer | null> {
+        const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/voice/speaking`);
+        return readSpeakingNow(await response.json());
+    }
+
     /**
      * Voice on or off for one bot. Answers with how it stands; a 409 says why it can't be turned on. Once Orbit has saved it,
      * the bot server is told to look at this room again: the voice tag is part of the bot's token, and the bot server only
@@ -1027,6 +1052,18 @@ export class BotApiService {
         const hello = await this.requestHello(botId, locale, typed);
         const bytes = Uint8Array.from(atob(hello.audio), (character) => character.charCodeAt(0));
         return { text: hello.text, url: URL.createObjectURL(new Blob([bytes], { type: hello.mime })) };
+    }
+
+    /**
+     * A Brick's reply said in its voice, for the Listen button under it. Only the message's address goes: the bot server reads
+     * the words from the person's own chat with the Brick. Throws the bot server's error, with its status and answer.
+     */
+    async listenToReply(botId: string, message: { chatId: string; roomId: string; eventId: string }): Promise<Blob> {
+        const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/listen`, {
+            method: "POST",
+            body: JSON.stringify(message),
+        });
+        return response.blob();
     }
 
     /**
@@ -1850,6 +1887,61 @@ export class BotApiService {
         return await this.appsCall("/api/me/apps");
     }
 
+    /** The pages of the person's that take payments through one of their apps, with what was paid since `since` (game #2330). */
+    async getAppPages(appId: string, since: string): Promise<unknown> {
+        const query = new URLSearchParams({ connectionId: appId, since });
+        return await this.appsCall(`/api/me/apps/pages?${query.toString()}`);
+    }
+
+    /** Stops one page taking payments, at once. A checkout already open can still finish. */
+    async stopAppPage(jobId: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}`, { method: "DELETE" });
+    }
+
+    /** Whether the person has the "Sales" row, and how many orders wait to be sent. */
+    async getSalesSummary(): Promise<unknown> {
+        return await this.appsCall("/api/me/apps/sales?summary=1");
+    }
+
+    /** Everything the person sold, from all their pages; asked for like one page's sales. */
+    async getAllSales(ask: SalesQuery = {}): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/sales${salesQuery(ask)}`);
+    }
+
+    /** A look for refunds among everything the person sold. */
+    async checkAllRefunds(): Promise<unknown> {
+        return await this.appsCall("/api/me/apps/sales", { method: "POST" });
+    }
+
+    /**
+     * What one of the person's pages sold, as asked: a filter, words to find, the start of their day and week (for the
+     * totals), the ones `before` what was shown, or everything at once for an export.
+     */
+    async getPageSales(jobId: string, ask: SalesQuery = {}): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}/sales${salesQuery(ask)}`);
+    }
+
+    /** Asks the page's payment service whether its newest paid sales were refunded. */
+    async checkPageRefunds(jobId: string): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/pages/${encodeURIComponent(jobId)}/refunds`, { method: "POST" });
+    }
+
+    /** The seller marks a paid sale as sent, or takes the mark back. */
+    async markSale(orderId: string, sent: boolean): Promise<unknown> {
+        return await this.appsCall(`/api/me/apps/sales/${encodeURIComponent(orderId)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ sent }),
+        });
+    }
+
+    /** The seller marks an item of a page sold out, or back on sale. */
+    async markItemSoldOut(jobId: string, itemId: string, soldOut: boolean): Promise<unknown> {
+        return await this.appsCall(
+            `/api/me/apps/pages/${encodeURIComponent(jobId)}/items/${encodeURIComponent(itemId)}`,
+            { method: "PATCH", body: JSON.stringify({ soldOut }) }
+        );
+    }
+
     /** What the safe form for a key shows (game #2044): the service, where the key will be sent, and what is checked. Only for the person it was opened for. */
     async getKeyForm(formId: string): Promise<unknown> {
         return await this.appsCall(`/api/me/apps/key-forms/${encodeURIComponent(formId)}`);
@@ -1980,21 +2072,6 @@ export class BotApiService {
             method: "POST",
             body: JSON.stringify({ botId }),
         });
-    }
-
-    /** A map Brick's shared Apps, who may use each, and the person's own connected Apps it does not have yet. */
-    async getSharedApps(botId: string): Promise<unknown> {
-        return await this.appsCall(`/api/bots/${encodeURIComponent(botId)}/shared-apps`);
-    }
-
-    /** Let a map Brick use one of the person's connected Apps, or change who may use it. Answers the grant's id. */
-    async setSharedApp(botId: string, connectionId: string, change: ShareChange): Promise<string> {
-        const answer = (await this.appsCall(
-            `/api/bots/${encodeURIComponent(botId)}/shared-apps/${encodeURIComponent(connectionId)}`,
-            { method: "PUT", body: JSON.stringify(change) }
-        )) as { serverId?: unknown } | undefined;
-        if (typeof answer?.serverId !== "string") throw new Error("The App was not shared");
-        return answer.serverId;
     }
 
     /** "Remove": the Brick stops using the app at once, also in a chat that is already open. */
@@ -2277,6 +2354,28 @@ export class BotApiService {
     /** A Brick's goals and tasks for its owner (game #2002): `{ items }`, each with the part of the page it sits in. */
     async getBrickItems(brickId: string): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items`, {});
+    }
+
+    /** Only Orbit can associate a delivered check message with one of this person's current records. */
+    async getCheckRecords(brickId: string, itemId: string): Promise<unknown> {
+        const path = `/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}/records`;
+        return await this.brickWrite(path, { cache: "no-store" });
+    }
+
+    async tapCheckRecord(
+        brickId: string,
+        itemId: string,
+        change: {
+            recordId: string;
+            lastActionId: string | null;
+            version: number;
+            runId: string;
+            action: "got_it" | "done" | "remind" | "undo";
+            remindAt?: string;
+        }
+    ): Promise<unknown> {
+        const path = `/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}/records`;
+        return await this.brickWrite(path, { method: "PATCH", body: JSON.stringify(change) });
     }
 
     /** Everything the person gave any of their Bricks (game #2002): `{ items }`, each with its `brickId` and `brickName`. */
@@ -3540,11 +3639,11 @@ export class BotApiService {
      * Create an MCP server for a bot
      */
     async createBotMcpServer(botId: string, data: CreateMcpServerDto): Promise<McpServer> {
-        // A deadline, as for every call about Apps: a lost answer is looked into by the sheet that made it
-        return (await this.appsCall(`/api/bots/${botId}/mcp-servers`, {
+        const response = await this.fetch(`/api/bots/${botId}/mcp-servers`, {
             method: "POST",
             body: JSON.stringify(data),
-        })) as McpServer;
+        });
+        return response.json();
     }
 
     /**
@@ -3562,7 +3661,7 @@ export class BotApiService {
      * Delete an MCP server for a bot
      */
     async deleteBotMcpServer(botId: string, id: string): Promise<void> {
-        await this.appsCall(`/api/bots/${botId}/mcp-servers/${id}`, {
+        await this.fetch(`/api/bots/${botId}/mcp-servers/${id}`, {
             method: "DELETE",
         });
     }
@@ -3632,33 +3731,10 @@ export class BotApiService {
     }
 
     /** Confirm all of a server's tools, as the list looked when the person saw it (Orbit refuses if it moved since) */
-    /** "People who manage {brick}": the App's actions wait again, so people there no longer use it */
-    async closeMcpTools(botId: string, serverId: string, policyRevision: number): Promise<ServerTools> {
+    async confirmMcpTools(botId: string, serverId: string, policyRevision: number): Promise<ServerTools> {
         const response = await this.fetch(
             `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/tools/confirm`,
-            { method: "POST", body: JSON.stringify({ policyRevision, managersOnly: true }) }
-        );
-        return readServerTools(await response.json());
-    }
-
-    async confirmMcpTools(
-        botId: string,
-        serverId: string,
-        policyRevision: number,
-        asBefore?: boolean,
-        toolIds?: string[]
-    ): Promise<ServerTools> {
-        // asBefore: a first choice on a list nobody checked keeps what it did, in the same write
-        const response = await this.fetch(
-            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/tools/confirm`,
-            {
-                method: "POST",
-                body: JSON.stringify({
-                    policyRevision,
-                    ...(asBefore ? { asBefore: true } : {}),
-                    ...(toolIds ? { toolIds } : {}),
-                }),
-            }
+            { method: "POST", body: JSON.stringify({ policyRevision }) }
         );
         return readServerTools(await response.json());
     }
@@ -3667,11 +3743,10 @@ export class BotApiService {
     async saveMcpServerSettings(
         botId: string,
         serverId: string,
-        change: Partial<Record<Heading, Setting>> & { payDelete?: PayDelete }
+        change: Partial<Record<Heading, Setting>>
     ): Promise<ServerTools> {
-        // "rows": each row of the App page moves only its own tools. An older Orbit ignores it.
         const response = await this.fetch(
-            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/policy?rows=1`,
+            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/policy`,
             { method: "PUT", body: JSON.stringify(change) }
         );
         return readServerTools(await response.json());
@@ -3711,9 +3786,6 @@ export class BotApiService {
 // ─── MCP Server Types ─────────────────────────────────────────────────────────────
 
 export interface McpServer {
-    connectionId?: string | null;
-    /** This App belongs to this one map bot. A team or lent App stays managed in Apps. */
-    mapApp?: boolean;
     id: string;
     name: string;
     serverUrl: string;
@@ -3725,15 +3797,6 @@ export interface McpServer {
     /** An old server whose tools nobody has checked yet: it works in text as it did (Orbit #738) */
     notCheckedYet?: boolean;
     lastTestedAt?: string | null;
-    /** An App with a key: its key is checked when it is typed, so there is nothing to check here */
-    keyApp?: boolean;
-    /** The account name Universe knows for this sign-in (GitHub's), only for the person whose App it is */
-    account?: string | null;
-    /** A sign-in on a Brick's own App: only that person can use it (the reader, or the one named) */
-    onlyFor?: { you?: boolean; name?: string | null };
-    /** Whose tap pays or deletes, when not the reader's: anyone who may say OK, or the App's own person */
-    tapBy?: "anyone" | "owner";
-    tapName?: string | null;
     /** When the bot server saw this server refuse the bot's sign-in, or not answer (Orbit #821, game #1819); null when not */
     signInLostAt?: string | null;
     noAnswerAt?: string | null;
@@ -3749,7 +3812,6 @@ export interface McpServer {
 }
 
 export interface CreateMcpServerDto {
-    requestKey?: string;
     name: string;
     serverUrl: string;
     authType: "none" | "bearer" | "api-key" | "oauth";

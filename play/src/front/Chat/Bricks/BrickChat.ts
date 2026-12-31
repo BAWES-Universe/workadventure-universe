@@ -12,7 +12,7 @@ import { selectedRoomStore } from "../Stores/SelectRoomStore";
 import { openDirectChatRoom, showRoom } from "../Utils";
 import { withoutBlankEdges } from "../Components/Room/BlankEdges";
 import { wordsAsComposerHtml } from "../Components/Room/ComposerWords";
-import { openBrickChatWith, parseDirectChatAnswer, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
+import { brickChatId, openBrickChatWith, unopenedBrickIds, type BrickCard, type MakeItMemory } from "./Brick";
 import { GUEST_BRICK_ID } from "./GuestBrick";
 import { openGuestBrickChat } from "./GuestBrickStore";
 import { myBricksByChatId, myBricksStore } from "./MyBricksStore";
@@ -176,6 +176,14 @@ function listed(connection: ChatConnectionInterface, roomId: string): boolean {
         get(connection.rooms).some((room) => room.id === roomId) ||
         inFolders(get(connection.folders), roomId)
     );
+}
+
+/** Only the direct chat already on this device. Reading a check never creates a room or fetches history. */
+export async function loadedBrickChat(brickId: string): Promise<ChatRoom | undefined> {
+    const chatId = brickChatId(brickId, localUserStore.getChatId());
+    if (!chatId) return undefined;
+    const room = (await gameManager.getChatConnection()).getDirectRoomFor(chatId);
+    return room?.type === "direct" ? room : undefined;
 }
 
 /** Opens the chat with one of the person's own Bricks: the one chat they have, on every device (see openBrickChatWith). */
@@ -359,21 +367,4 @@ export function bricksWithoutChat(
         },
         [] as BrickCard[]
     );
-}
-
-/**
- * The owner of an App shared on a map Brick is asked in their own chat with it, and only their device can make that chat: it is
- * made quietly when they share. Nothing opens, and a failure changes nothing (the Brick then says it could not ask them).
- */
-export async function makeSureOfBrickChat(brickId: string): Promise<void> {
-    try {
-        const myChatId = localUserStore.getChatId();
-        if (!myChatId) return;
-        const connection = await gameManager.getChatConnection();
-        const answer = parseDirectChatAnswer(await botApiService.askDirectChat(brickId, myChatId));
-        if (!answer || !("create" in answer) || connection.getDirectRoomFor(answer.botChatId)) return;
-        await connection.createDirectRoom(answer.botChatId);
-    } catch (error) {
-        console.warn("Could not make the chat where this Brick asks its App's owner", error);
-    }
 }
