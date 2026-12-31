@@ -42,14 +42,16 @@ import { ourFileAddress, pinnedFetch, RefusedAddressError, uploaderBaseOf } from
 import * as Sentry from '@sentry/node';
 import { sanitizedError } from '../utils/sanitizedError';
 import { VoiceCalls } from '../voice/VoiceCalls';
+import { hearAtWorker, workerHearUrl } from '../voice/HeldTalk';
 import { WorkerLink } from '../voice/VoiceLink';
 import { VOICE_BOT_TAG } from '../voice/VoiceBotTag';
 import { MeetingPresence, type MeetingArea } from '../voice/MeetingAreas';
 import { voiceOrbitSettings, voiceReplyLimits, voiceWorkerSettings } from '../voice/settings';
 import { BotVoiceSettings } from '../voice/VoiceSettings';
-import { BotSpeech } from '../voice/BotSpeech';
+import { BotSpeech, playerOf } from '../voice/BotSpeech';
 import { OrbitTurnGate, pausedLine } from '../voice/VoiceAllowance';
 import { ListeningBudget } from '../voice/VoiceListening';
+import { VoiceMeter } from '../voice/VoiceMeter';
 import { sharedNoteHearing } from '../voice/NoteHearingWiring';
 import { tidyTranscript } from '../voice/NoteHearing';
 import { askAgainLine } from '../voice/NoteWords';
@@ -57,12 +59,15 @@ import { pausedAtCapacityEvent } from '../voice/VoiceLoad';
 import { captureServerEvent } from '../ai/PostHogClient';
 import { BotAttention, followUpSeconds } from './BotAttention';
 import { SpaceAudience } from './SpaceAudience';
-import type { Heard } from '../memory/Heard';
+import { type Heard, SOMEONE_UNKNOWN } from '../memory/Heard';
 import { isBotSpaceUser, type BotAsksPort } from '../mcp/NearbyAsks';
 import type { PrivateEventPusherToFront } from '@workadventure/messages';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { isGreetingReply } from './GreetingReply';
-import { ReplyReaders } from './ReplyReaders';
+import { playerOfReply, ReplyReaders } from './ReplyReaders';
+import { inAloudTurn, type HeardLine } from './AloudTurn';
+import type { SpeechHeard } from '../voice/SpokenSpeech';
+import { heldTurn, inArrivedTurn, inTurn, keepTurnToOne, privateTurn, type PrivateTurn } from './PrivateTurn';
 import { isCallSpaceName, parseCallSpaceName } from '../../libs/shared-utils/src/Space/callSpaceName';
 
 // Get the secret key from environment - must match pusher's SECRET_KEY
@@ -105,6 +110,18 @@ const CALL_ONLY_SPACE_USER_PREFIX = 'call_';
 
 /** A view wide enough for any map: the whole room. */
 const WHOLE_ROOM_RADIUS = 100_000;
+/** Statuses of a person who is in a meeting or on a stage: others may hear what they say. */
+const IN_A_MEETING: ReadonlySet<number> = new Set([
+    AvailabilityStatus.JITSI,
+    AvailabilityStatus.BBB,
+    AvailabilityStatus.SPEAKER,
+    AvailabilityStatus.LIVEKIT,
+    AvailabilityStatus.LISTENER,
+]);
+/** At the reply limit a waiting card's answer is heard this many times in this long, and no more. */
+const PAST_LIMIT_HEARINGS = 3;
+const PAST_LIMIT_WINDOW_MS = 10 * 60_000;
+
 /** How many streamed replies are read at once at most (a reply that is cut off or replaced never sends its last piece). */
 const MAX_STREAM_HIDERS = 64;
 
@@ -162,6 +179,15 @@ export class BotClient {
     private readonly chatIds = new Map<number, string>();
     /** Audio connections with people, for a voice bot only (see isVoiceBot). Null for every other bot. */
     private voice: VoiceCalls | null = null;
+    /** What earlier stops of the voice are still sending to Orbit. */
+    private readonly draining = new Set<Promise<void>>();
+    /** The same for every bot: a bot that left its call is no longer held by anyone, but what its call used must still reach Orbit. */
+    private static readonly allDraining = new Set<Promise<void>>();
+
+    /** Answers when what every bot's calls used has been sent to Orbit. Asked by a server being switched off, last. */
+    static drained(): Promise<void> {
+        return Promise.all([...BotClient.allDraining]).then(() => undefined);
+    }
     /** What a voice bot says out loud of the replies it writes (see voice/BotSpeech.ts). Null for every other bot. */
     private speech: BotSpeech | null = null;
     /** Which meeting room the bot stands in, for a voice bot only (see voice/MeetingAreas.ts). */
@@ -213,6 +239,15 @@ export class BotClient {
     public onCallJoined?: (spaceName: string) => void;
     /** The caller's own space user id in each call space this client is in (#2004). */
     private callerIds: Map<string, string> = new Map();
+    /** Whether the caller of this call may still be in it, asked of Orbit (set by whoever started the call). */
+    public callStillAllowed?: () => Promise<boolean>;
+    /** Set for a call: its words that came through only in part belong to the person's direct chat. */
+    public onCallHalfHeard?: (words: string) => void;
+    /** When something last happened in the call (0: nobody has joined it), and the replies under way. */
+    private callActiveAt = 0;
+    private callReplies = 0;
+    /** A reply that arrived while the call was on hold, to say after Resume. */
+    private heldReply?: { spaceName: string; text: string; mood?: string; readAll?: boolean };
     // A call comes from any room, and player numbers are each room's own: a caller from another one gets a number of their
     // own here, far above any the game gives, so memory never takes them for whoever holds theirs in the bot's room
     private static lastCallerNumber = 1_500_000_000;
@@ -240,6 +275,39 @@ export class BotClient {
             (userId) => this.behavior?.isSummonedBy?.(userId) ?? false,
             (userId) => (this.behavior?.isBusyWith?.(userId) ?? false) || (this.speech?.isSpeakingTo(userId) ?? false)
         );
+    }
+
+    /**
+     * Who each person is for the books, by their whole space user id. Player numbers repeat from room to room and the world space holds
+     * every room's people, so a number alone can be somebody else's: what a call used is booked for the person with that number in the
+     * bot's own room.
+     */
+    private readonly voiceWho = new Map<string, { userId: string; isGuest: boolean }>();
+
+    private noteVoiceWho(user: { spaceUserId?: string; uuid?: string; isLogged?: boolean } | undefined): void {
+        if (!user?.spaceUserId || !user.uuid || !BotClient.playerIdOf(user.spaceUserId)) return;
+        this.voiceWho.set(user.spaceUserId, { userId: user.uuid, isGuest: user.isLogged !== true });
+    }
+
+    /** The person with this player number in the bot's own room, or null while who they are isn't known. */
+    private talkerInOwnRoom(playerId: number): { userId: string; isGuest: boolean } | null {
+        // A caller from another room is known by a number of this connection's own (personNumber)
+        for (const [spaceUserId, number] of this.callerNumbers) if (number === playerId) return this.voiceWho.get(spaceUserId) ?? null;
+        const prefix = this.ownRoomPrefix();
+        return prefix === null ? null : (this.voiceWho.get(`${prefix}${playerId}`) ?? null);
+    }
+
+    /**
+     * What every space user id of the bot's own room starts with ("roomID_"). A call-only connection has no room, so its own id (a random
+     * "call_…") says nothing: the room is the one its caller is in.
+     */
+    private ownRoomPrefix(): string | null {
+        for (const [spaceName, mine] of this.spaces) {
+            const own = mine.startsWith(CALL_ONLY_SPACE_USER_PREFIX) ? this.callerIds.get(spaceName) : mine;
+            const at = own?.lastIndexOf('_') ?? -1;
+            if (own && at !== -1) return own.substring(0, at + 1);
+        }
+        return null;
     }
 
     /**
@@ -340,6 +408,7 @@ export class BotClient {
      */
     async connect(): Promise<void> {
         this.ended = false;
+        this.callerNumbers.clear();
         return new Promise((resolve, reject) => {
             const url = new URL('ws/room', this.config.wsUrl || this.config.pusherUrl);
             url.protocol = url.protocol.replace('http', 'ws');
@@ -420,12 +489,12 @@ export class BotClient {
                 }
                 this.leaveMemory();
                 this.connected = false;
-                this.stopVoice();
+                void this.stopVoice();
                 this.resetJoin();
             });
 
             this.ws.on('message', (data: ArrayBuffer) => {
-                this.handleMessage(data);
+                inTurn(null, () => this.handleMessage(data));
             });
 
             // Handle ping/pong for keepalive
@@ -440,9 +509,9 @@ export class BotClient {
     /**
      * Disconnect from server
      */
-    disconnect(): void {
+    disconnect(): Promise<void> {
         this.leaveMemory();
-        this.stopVoice();
+        const drained = this.stopVoice();
         // Gone from every space: who is in them is no longer known
         this.audience.reset();
         this.readers.reset();
@@ -466,6 +535,7 @@ export class BotClient {
             }
         }
         this.connected = false;
+        return drained;
     }
     
     /**
@@ -476,7 +546,7 @@ export class BotClient {
         this.ended = true;
         const free = [...this.heldNumbers].filter((id) => this.unhold(id));
         this.heldNumbers.clear();
-        this.callerNumbers.clear();
+        // Callers' numbers stay until the next connect: the voice's last report of what a call used still names its caller by one
         for (const behavior of [this.behavior, ...this.pastBehaviors.map((past) => past.deref())]) behavior?.leaveMemory?.(free);
         this.pastBehaviors = [];
     }
@@ -541,7 +611,8 @@ export class BotClient {
         if (this.isMeetingSpace(spaceName)) return false;
         // A call was allowed by Orbit's "Call" rule when it was started, and only its caller and this bot are in it: a space that only
         // starts like a call's (it is not exactly one a call makes, or it is another bot's), or a sender who is not the caller, is not one
-        if (isCallSpaceName(spaceName)) return this.ownCall(spaceName) !== undefined && this.isCaller(spaceName, senderSpaceUserId);
+        // The rule can change during a call, so it is asked again for what is typed into it too (BotManager, which hangs up on a no)
+        if (isCallSpaceName(spaceName)) return this.ownCall(spaceName) !== undefined && this.isCaller(spaceName, senderSpaceUserId) && (await this.callStillAllowed?.()) !== false;
         const gate = this.accessGate;
         if (!gate || !this.behavior) return true;
         // Someone's first words can arrive just before the game says who they are: asking Orbit now would take a
@@ -576,7 +647,7 @@ export class BotClient {
     }
 
     /** Orbit's answer for this person, with the owner's line said once per visit when it is a no. */
-    private async chatAllowed(gate: BotAccessGate, spaceName: string, personId: number): Promise<boolean> {
+    private async chatAllowed(gate: BotAccessGate, spaceName: string, personId: number, only?: number): Promise<boolean> {
         const verdict = await this.chatVerdict(gate, this.behavior!.getPersonForAccess(personId));
         if (verdict.kind === 'allowed') {
             this.toldNoChat.delete(personId);
@@ -587,8 +658,110 @@ export class BotClient {
             if (toldAt !== undefined && Date.now() - toldAt < BotClient.TOLD_NO_CHAT_FOR_MS) return false;
             this.toldNoChat.set(personId, Date.now());
         }
-        this.sendChatMessage(spaceName, verdict.line);
+        if (only === undefined) this.sendChatMessage(spaceName, verdict.line);
+        else this.sendChatMessage(spaceName, verdict.line, only);
         return false;
+    }
+
+    /**
+     * Whether this person may talk with the bot by holding its button: the same answer as for their chat line, asked
+     * before the clip is heard. A refusal is said to them alone, as nobody else knows they held it.
+     */
+    private async mayHold(spaceName: string, playerId: number): Promise<boolean> {
+        if (!playerId || this.isMeetingSpace(spaceName) || isCallSpaceName(spaceName)) return false;
+        if (!this.accessGate || !this.behavior) return true;
+        // Someone who has just arrived is waited for, as for their chat line (see mayChat): asked about now, a signed-in
+        // member would be taken for a guest
+        for (let tries = 0; !this.behavior.isPersonKnown(playerId) && tries * BotClient.PERSON_RETRY_MS < BotClient.PERSON_WAIT_MS; tries++) {
+            await new Promise((resolve) => setTimeout(resolve, BotClient.PERSON_RETRY_MS));
+        }
+        return this.chatAllowed(this.accessGate, spaceName, playerId, playerId);
+    }
+
+    private halfHeard(spaceName: string, playerId: number, words: string): void {
+        if (this.onCallHalfHeard) return this.onCallHalfHeard(words);
+        const person = playerId ? this.getPersonForArtifacts(playerId) : undefined;
+        if (person?.identifier) this.behavior?.halfHeard?.(this.config.botId, spaceName, person.identifier, words);
+    }
+
+    /** When each person at their reply limit was heard for a waiting card. */
+    private readonly heardPastLimit = new Map<string, number[]>();
+
+    private hearsPastLimit(spaceName: string, playerId: number): boolean {
+        const key = `${spaceName}:${this.players.get(playerId)?.uuid ?? playerId}`;
+        const now = Date.now();
+        const heard = (this.heardPastLimit.get(key) ?? []).filter((at) => now - at < PAST_LIMIT_WINDOW_MS);
+        if (heard.length >= PAST_LIMIT_HEARINGS) return false;
+        this.heardPastLimit.set(key, [...heard, now]);
+        return true;
+    }
+
+    /** Whether this person's replies are used up (#1159); if so they are shown the limit card, as a reply would show it. */
+    private async atReplyLimit(spaceName: string, playerId: number): Promise<boolean> {
+        const limit = await this.behavior?.replyLimitFor?.(playerId);
+        if (!limit) return false;
+        // A yes or a no to a card of theirs that waits is still heard, a few times: hearing costs money
+        if (this.behavior?.cardWaits?.(playerId, spaceName) && this.hearsPastLimit(spaceName, playerId)) return false;
+        this.sendReplyLimitCard(spaceName, playerId, limit);
+        return true;
+    }
+
+    /** What a person said by holding the bot's button, heard and allowed: theirs to the bot alone, and answered to them alone. */
+    private takeHeldTurn(spaceName: string, playerId: number, text: string, heard?: HeardLine): void {
+        if (!this.behavior || !playerId) return;
+        this.attention.addressed(spaceName, playerId);
+        this.noteSpoken(spaceName, playerId);
+        const behavior = this.behavior;
+        // The person's turn (memory), as for any line of theirs: what is kept of it stays theirs if the connection ends
+        const asPerson = this.turnFor(playerId);
+        asPerson(() =>
+            inAloudTurn(
+                true,
+                () =>
+                    inTurn(this.privateTurnFor(spaceName, playerId), () =>
+                        behavior.onChatMessage(spaceName, text, playerId, undefined, undefined, undefined, undefined, undefined, Date.now(), true)
+                    ),
+                heard
+            )
+        ).catch((error) => {
+            // What went wrong while answering, not its words: an error message can quote what was said (#1841)
+            console.error(`[Bot ${this.config.botId}] onChatMessage error for a held turn: ${error?.name ?? 'Error'}`);
+            Sentry.captureException(sanitizedError(error, `onChatMessage failed for a held turn (${error?.name ?? 'Error'})`));
+        });
+    }
+
+    /** The private turn of a person who holds the bot's button, or carries on from having held it, here and now. */
+    privateTurnFor(spaceName: string, playerId: number): PrivateTurn {
+        const id = this.spaceUserIdOf(spaceName, playerId);
+        const who = id ? this.audience.who(spaceName, id) : undefined;
+        return { playerId, spaceName, ...(who !== undefined ? { who } : {}) };
+    }
+
+    /** By received message: what `arrivalTurn` found when it arrived, kept for one that is handled again (see mayChat). */
+    private readonly arrivals = new WeakMap<object, PrivateTurn | null>();
+
+    /** The private turn of a typed line arriving now, when its person is alone with the bot; null when others are there or the bot cannot tell. */
+    private arrivalTurn(spaceName: string, playerId: number, message?: object): PrivateTurn | null {
+        const known = message && this.arrivals.get(message);
+        if (known !== undefined) return known;
+        const turn: PrivateTurn | null = this.aloneWith(spaceName, playerId) ? { ...this.privateTurnFor(spaceName, playerId), typed: true } : null;
+        if (message) this.arrivals.set(message, turn);
+        return turn;
+    }
+
+    /** The holder's id in this space, when this is where they may be sent the turn and they are still there; else undefined. */
+    private holderIn(spaceName: string, turn: PrivateTurn): string | undefined {
+        if (turn.spaceName !== undefined && turn.spaceName !== spaceName) return undefined;
+        const id = this.spaceUserIdOf(spaceName, turn.playerId);
+        const who = id ? this.audience.who(spaceName, id) : undefined;
+        // A typed line's person the bot was never told about is still the one with their number: what is addressed to it reaches nobody else
+        if (turn.typed && turn.who === undefined && who === undefined) return id;
+        return who !== undefined && (turn.who === undefined || who === turn.who) ? id : undefined;
+    }
+
+    /** Whether the work running now is a held turn of this person's: built as for them alone, and counted as said out loud. */
+    answersHeld(playerId: number): boolean {
+        return heldTurn()?.playerId === playerId;
     }
 
     /** Orbit's answer to "may this person chat with the bot?". A failed check never lets anyone through. */
@@ -2201,7 +2374,7 @@ export class BotClient {
                 },
             },
         });
-        this.mediaSent(spaceName, asker, [{ url, mediaType, mimeType, caption, fileName }], only !== undefined);
+        this.mediaSent(spaceName, asker, [{ url, mediaType, mimeType, caption, fileName }], to.onlyFor !== undefined);
         return true;
     }
 
@@ -2254,7 +2427,7 @@ export class BotClient {
                 },
             },
         });
-        this.mediaSent(spaceName, asker, urls.map((one, i) => ({ url: one, mediaType: 'image', mimeType: this.inferMimeFromExt(one), caption: i === 0 ? caption : undefined, fileName: fileNames?.[i] })), only !== undefined);
+        this.mediaSent(spaceName, asker, urls.map((one, i) => ({ url: one, mediaType: 'image', mimeType: this.inferMimeFromExt(one), caption: i === 0 ? caption : undefined, fileName: fileNames?.[i] })), to.onlyFor !== undefined);
         return true;
     }
 
@@ -2380,7 +2553,15 @@ export class BotClient {
         }
 
         // A reply written for someone alone with the bot is delivered to them and nobody else, to its last piece (#1993)
-        const onlyFor = this.readerOf(spaceName, responseId);
+        // A reply of a held turn is its holder's alone, whoever sends this piece of it; with the holder gone, nothing is sent.
+        // A wordless last piece of a reply already given to everyone (one a held "stop" cut off) still closes it for everyone
+        const wordless = !token && !finalContent && !errorMessage && steps === undefined;
+        const turn = this.readers.turnOf(responseId) ?? (wordless && this.readers.knownReaderOf(responseId) === undefined ? undefined : privateTurn());
+        const onlyFor = turn ? this.keepForHolder(spaceName, responseId, turn) : this.readerOf(spaceName, responseId);
+        if (turn && !onlyFor) {
+            if (isFinal) this.readers.complete(responseId);
+            return;
+        }
         // For one person who cannot be named yet: not for everyone, so it is not sent at all (a later piece asks again)
         if (onlyFor === null) {
             console.warn(`[Bot ${this.config.botId}] A reply for one person was held back: they cannot be named in ${spaceName} yet`);
@@ -2421,9 +2602,15 @@ export class BotClient {
         // the voice is handed their name with it, and does not say it at all when it cannot keep it to them (#1993)
         if (this.speech && steps === undefined && !isError) {
             if (isFinal) {
-                if (finalContent) {
-                    if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent);
-                    else this.speech.final(spaceName, responseId, finalContent, onlyFor);
+                const listener = playerOf(responseId);
+                const awaited = listener === undefined ? undefined : this.toHear.get(listener);
+                if (awaited && finalContent?.includes(awaited.words)) {
+                    this.toHear.delete(listener!);
+                    void this.speech.heardWhole(responseId, awaited.words).then((whole) => whole && awaited.then());
+                }
+                if (finalContent || this.speech.wantsAll?.(spaceName, responseId)) {
+                    if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent ?? '');
+                    else this.speech.final(spaceName, responseId, finalContent ?? '', onlyFor);
                 }
             } else if (token) {
                 this.speech.begin(responseId);
@@ -2437,11 +2624,28 @@ export class BotClient {
      */
     replyStarts(spaceName: string, playerId: number, alone: boolean): void {
         this.readers.starts(spaceName, playerId, alone);
+        // A typed line judged to be for one person: its turn carries that, so it holds also when they leave before the first words
+        if (alone) keepTurnToOne({ ...this.privateTurnFor(spaceName, playerId), typed: true });
     }
 
     /** Whether this person is alone with the bot in this space right now. Not when the bot cannot tell. */
     private aloneWith(spaceName: string, playerId: number | undefined): boolean {
         return playerId !== undefined && this.othersWith(spaceName, playerId)?.length === 0;
+    }
+
+    /**
+     * Whether another person is in this space with the person and the bot, or was at any moment since `since`: someone with a
+     * different uuid who is no bot, so not the person's own other tab and not another Brick. Also true when the bot cannot
+     * tell.
+     */
+    othersBeside(spaceName: string, playerId: number, since?: number): boolean {
+        const mine = this.spaces.get(spaceName);
+        const there = mine === undefined ? undefined : this.audience.since(spaceName, since);
+        if (!there) return true;
+        const others = there.filter((one) => one.spaceUserId !== mine && this.personNumber(one.spaceUserId, false) !== playerId);
+        const theirs = new Set(there.filter((one) => this.personNumber(one.spaceUserId, false) === playerId).map((one) => one.who));
+        theirs.delete(SOMEONE_UNKNOWN);
+        return others.some((one) => !one.bot && !theirs.has(one.who));
     }
 
     /** The one reader a reply is delivered to (their space user id), undefined when it is for everyone in the space, null when it is for one person who cannot be named yet. */
@@ -2450,6 +2654,15 @@ export class BotClient {
             alone: (playerId) => this.aloneWith(spaceName, playerId),
             spaceUserIdOf: (playerId) => this.spaceUserIdOf(spaceName, playerId),
         });
+    }
+
+    /** Binds a reply of a held turn to its holder. Undefined, and nothing to send, when they are gone or it is someone else's reply. */
+    private keepForHolder(spaceName: string, responseId: string, turn: PrivateTurn): string | undefined {
+        const holder = this.holderIn(spaceName, turn);
+        const forPlayer = playerOfReply(responseId);
+        if (!holder || (forPlayer !== undefined && forPlayer !== turn.playerId)) return undefined;
+        this.readers.keepTo(spaceName, responseId, holder, turn);
+        return holder;
     }
 
     /** A person's id in this space, from the bot's own id there. Undefined when the bot is not in the space. */
@@ -2468,13 +2681,20 @@ export class BotClient {
      * space. Null when that person cannot be named, and the message is then not sent at all.
      */
     private toOnly(spaceName: string, only: number | undefined): { onlyFor?: string } | null {
+        const turn = privateTurn();
+        if (turn) {
+            const holder = only === undefined || only === turn.playerId ? this.holderIn(spaceName, turn) : undefined;
+            return holder ? { onlyFor: holder } : null;
+        }
         if (only === undefined) return {};
         const onlyFor = this.spaceUserIdOf(spaceName, only);
         return onlyFor ? { onlyFor } : null;
     }
 
     /** Who a line about a reply is for, as the reply: `{}` for everyone, null when the reply is not known here (the line is then not sent). */
-    private onlyForOf(_spaceName: string, responseId: string): { onlyFor?: string } | null {
+    private onlyForOf(spaceName: string, responseId: string): { onlyFor?: string } | null {
+        const turn = this.readers.turnOf(responseId);
+        if (turn && !this.holderIn(spaceName, turn)) return null;
         // A line about a reply (a mark, a note) never decides who the reply is for: it follows the reader the reply started with, and when
         // the reply is no longer known (it ended long ago) nothing is sent
         const onlyFor = this.readers.knownReaderOf(responseId);
@@ -2543,8 +2763,11 @@ export class BotClient {
     }
 
     /** Says a voice bot's reply began to be heard, or is over (round 8): the reply in everyone's chat shows Stop speaking meanwhile. */
-    private sendSpeaking(spaceName: string, responseId: string, speaking: boolean): void {
-        const to = this.onlyForOf(spaceName, responseId);
+    private sendSpeaking(spaceName: string, responseId: string, speaking: boolean, audioOnlyFor?: string): void {
+        // The audio's own reader comes first: "read it all" reads an earlier private reply under a new reply's id
+        const turn = this.readers.turnOf(responseId);
+        if (turn && !this.holderIn(spaceName, turn)) return;
+        const to = audioOnlyFor !== undefined ? { onlyFor: audioOnlyFor } : this.onlyForOf(spaceName, responseId);
         if (!to) return;
         this.send({
             message: {
@@ -2554,12 +2777,30 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'spaceStreamMessage',
-                            spaceStreamMessage: { responseId, token: '', isFinal: true, isError: false, reset: false, speaking, ...to },
+                            spaceStreamMessage: {
+                                responseId,
+                                token: '',
+                                isFinal: true,
+                                isError: false,
+                                reset: false,
+                                speaking,
+                                ...to,
+                            },
                         },
                     },
                 },
             },
         });
+    }
+
+    /** Whether a reply could be read to this person in this space. */
+    readsTo(spaceName: string, playerId: number): boolean {
+        return this.voice?.readsTo?.(spaceName, playerId) === true;
+    }
+
+    /** This person asked to have it all read: the reply that answers them reads the one before it in full. */
+    readItAll(spaceName: string, playerId: number): void {
+        this.speech?.readItAll(spaceName, playerId);
     }
 
     /** A tool round or a retry of this person's reply is under way: what finishes meanwhile is not spoken (see BotSpeech). */
@@ -2631,7 +2872,7 @@ export class BotClient {
     sendReplyLimitCard(spaceName: string, playerId: number, card: { limit: string; resetsAt: string; who: string }): void {
         // The person's own id in this space (in a call, the caller's, not the bot's call-only one)
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
-        if (!receiverUserId) return;
+        if (!receiverUserId || !this.mayReach(spaceName, playerId)) return;
         this.send({
             message: {
                 $case: 'privateEvent',
@@ -2649,6 +2890,12 @@ export class BotClient {
         });
     }
 
+    /** Whether the work running now may send this person something of their own: in a held turn, only the holder, still there. */
+    private mayReach(spaceName: string, playerId: number): boolean {
+        const turn = privateTurn();
+        return !turn || (turn.playerId === playerId && this.holderIn(spaceName, turn) !== undefined);
+    }
+
     /**
      * The card this bot needs one answer with, or a reply only one person needs, to that person and nobody else
      * (#1658). Sent as a private event; the pusher passes it on only when a bot sends it about itself. False when the
@@ -2656,7 +2903,7 @@ export class BotClient {
      */
     sendAskEvent(spaceName: string, playerId: number, event: { kind: 'card' | 'reply' | 'signin' | 'github'; id: string; revision: number; body: string }): boolean {
         const receiverUserId = this.spaceUserIdOf(spaceName, playerId);
-        if (!receiverUserId) return false;
+        if (!receiverUserId || !this.mayReach(spaceName, playerId)) return false;
         // A reply for one person is words like any other: no part of a key, token or login code (a card's body is its own fields, left as they are)
         if (event.kind === 'reply') event = { ...event, body: hideSecrets(event.body) };
         // A question card's title and choices are words too; an approval card shows exactly what will be sent, and is left as it is
@@ -2733,13 +2980,33 @@ export class BotClient {
      * with it as it would with any message from them. Only a person in the bubble gets here, and Orbit's chat answer for
      * them is asked again, as for a message.
      */
-    async answerFromCard(spaceName: string, playerId: number, text: string): Promise<boolean> {
+    async answerFromCard(spaceName: string, playerId: number, text: string, alone: boolean | 'typed' = false): Promise<boolean> {
+        // A card asked in a held turn brings its pick back as one: the card says so, never what the person said last
+        const held = alone === true;
+        return inTurn(held ? this.privateTurnFor(spaceName, playerId) : null, () => this.takeCardAnswer(spaceName, playerId, text, alone));
+    }
+
+    private async takeCardAnswer(spaceName: string, playerId: number, text: string, alone: boolean | 'typed'): Promise<boolean> {
         if (!this.behavior || !this.spaces.has(spaceName) || !this.inBubble(playerId)) return false;
         // The owner may have limited who can chat with the bot since the card was shown: a tap is held to it like a message
         if (this.isMeetingSpace(spaceName)) return false;
-        const inTurn = this.turnFor(playerId);
-        if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
-        inTurn(() => this.behavior!.onChatMessage(spaceName, text, playerId)).catch((error) => {
+        // The person's turn (memory), taken before anything is waited for
+        const asPerson = this.turnFor(playerId);
+        // Taken at the tap, as for a typed line (see arrivalTurn). A card asked by a line typed while alone brings its pick back
+        // as theirs alone, whoever is there by now; not as held
+        const held = alone === true;
+        const arrived: PrivateTurn | null = held ? null : alone === 'typed' ? { ...this.privateTurnFor(spaceName, playerId), typed: true } : this.arrivalTurn(spaceName, playerId);
+        const gate = this.accessGate;
+        const allowed = () => this.chatAllowed(gate!, spaceName, playerId);
+        // (held: already in its turn)
+        if (gate && !(await (held ? allowed() : inArrivedTurn(arrived, allowed)))) return false;
+        const behavior = this.behavior;
+        const carryOn = asPerson(() =>
+            held
+                ? behavior.onChatMessage(spaceName, text, playerId, undefined, undefined, undefined, undefined, undefined, undefined, true)
+                : inArrivedTurn(arrived, () => behavior.onChatMessage(spaceName, text, playerId))
+        );
+        carryOn.catch((error) => {
             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
             console.error(`[Bot ${this.config.botId}] onChatMessage error for a card answer: ${error?.name ?? 'Error'}`);
             Sentry.captureException(sanitizedError(error, `onChatMessage failed for a card answer (${error?.name ?? 'Error'})`));
@@ -2750,6 +3017,18 @@ export class BotClient {
     /** Whether this person is in a bubble the bot sees: a card is for people in one, and nobody else. */
     inBubble(playerId: number): boolean {
         return this.getBubbleUserIds(playerId) !== undefined;
+    }
+
+    /**
+     * The number the person with this uuid has in this space now, which a reload changes: `last` while that is still
+     * theirs. Undefined when they are not there.
+     */
+    playerNow(spaceName: string, uuid: string, last?: number): number | undefined {
+        const numbers = this.audience
+            .idsOf(spaceName, uuid)
+            .map((spaceUserId) => BotClient.playerIdOf(spaceUserId))
+            .filter((number) => number > 0);
+        return last !== undefined && numbers.includes(last) ? last : numbers.pop();
     }
 
     /**
@@ -2766,6 +3045,8 @@ export class BotClient {
 
     /** Where a line said in this space right now is heard, and by whom, for what the bot remembers (#1993). */
     heardIn(spaceName: string, playerId: number): Heard | undefined {
+        // Nothing of a held turn is heard by anyone else
+        if (privateTurn()) return { place: 'nearby', with: [] };
         const others = this.othersWith(spaceName, playerId);
         return others ? { place: 'nearby', with: others } : undefined;
     }
@@ -2822,13 +3103,32 @@ export class BotClient {
      * Start typing indicator in space (shows bot is typing)
      */
     startTyping(spaceName: string): void {
-        const spaceUserId = this.spaces.get(spaceName);
-        if (!spaceUserId) {
+        this.showTyping(spaceName, true);
+    }
+
+    /**
+     * Stop typing indicator in space
+     */
+    stopTyping(spaceName: string): void {
+        this.showTyping(spaceName, false);
+    }
+
+    private showTyping(spaceName: string, isTyping: boolean): void {
+        if (!this.spaces.has(spaceName)) {
             return;
         }
 
         if (process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[Bot ${this.config.botId}] Starting typing indicator in space ${spaceName}`);
+            console.log(`[Bot ${this.config.botId}] ${isTyping ? 'Starting' : 'Stopping'} typing indicator in space ${spaceName}`);
+        }
+
+        const spaceIsTyping = { isTyping, characterTextures: [] };
+        // In a private turn the dots are its person's alone, sent to them as a one-person event; with them gone, to nobody
+        const turn = privateTurn();
+        if (turn) {
+            const holder = this.holderIn(spaceName, turn);
+            if (holder) this.sendPrivateEvent(spaceName, holder, { $case: 'spaceIsTyping', spaceIsTyping });
+            return;
         }
 
         // Send typing indicator via PublicEvent with SpaceIsTyping
@@ -2840,43 +3140,7 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'spaceIsTyping',
-                            spaceIsTyping: {
-                                isTyping: true,
-                                characterTextures: [],
-                            },
-                        },
-                    },
-                },
-            },
-        });
-    }
-
-    /**
-     * Stop typing indicator in space
-     */
-    stopTyping(spaceName: string): void {
-        const spaceUserId = this.spaces.get(spaceName);
-        if (!spaceUserId) {
-            return;
-        }
-
-        if (process.env.ENABLE_BOT_DEBUG === 'true') {
-            console.log(`[Bot ${this.config.botId}] Stopping typing indicator in space ${spaceName}`);
-        }
-
-        // Send stop typing indicator via PublicEvent with SpaceIsTyping
-        this.send({
-            message: {
-                $case: 'publicEvent',
-                publicEvent: {
-                    spaceName,
-                    spaceEvent: {
-                        event: {
-                            $case: 'spaceIsTyping',
-                            spaceIsTyping: {
-                                isTyping: false,
-                                characterTextures: [],
-                            },
+                            spaceIsTyping,
                         },
                     },
                 },
@@ -2901,6 +3165,24 @@ export class BotClient {
             }
         }
         return undefined;
+    }
+
+    /**
+     * Whether this bot sees the person with this uuid with others: in a bubble with another person, or in a meeting or on a
+     * stage, where who else is there is not known. False also when it cannot see them.
+     */
+    seesInCompany(uuid: string): boolean {
+        const bots = BotClient.botUserIdsByRoom.get(this.config.roomUrl);
+        return [...this.players.values()].some(
+            (player) =>
+                player.uuid === uuid &&
+                (IN_A_MEETING.has(player.availabilityStatus) || this.getBubbleUserIds(player.userId)?.some((id) => id !== player.userId && !bots?.has(id)) === true)
+        );
+    }
+
+    /** Whether this bot sees the person with this uuid now, and nobody with them. */
+    seesAlone(uuid: string): boolean {
+        return this.connected && [...this.players.values()].some((player) => player.uuid === uuid) && !this.seesInCompany(uuid);
     }
 
     /**
@@ -3015,7 +3297,7 @@ export class BotClient {
 
     /**
      * Hears a voice note and tells everyone who got it, so each shows "Listening…" and then the words under the note (or that it could
-     * not be heard). Returns the words for the bot, '' when the person's replies are used up (the note goes on as before and the reply path shows the limit card), or 'unheard' when there are none to give: the bot then does not answer a file it
+     * not be heard); only its sender when they were alone with the bot as they sent it (`turn`). Returns the words for the bot, '' when the person's replies are used up (the note goes on as before and the reply path shows the limit card), or 'unheard' when there are none to give: the bot then does not answer a file it
      * cannot read.
      */
     private async hearNearbyNote(
@@ -3023,6 +3305,7 @@ export class BotClient {
         senderUserId: string,
         spaceMessage: { id?: string; url?: string; fileName?: string; voiceDurationMs?: number },
         sender: { userId?: string; isGuest?: boolean } = {},
+        turn: PrivateTurn | null = null,
         expect: string[] = []
     ): Promise<string> {
         const hearing = sharedNoteHearing(adminApiService);
@@ -3042,7 +3325,7 @@ export class BotClient {
             },
             sender,
             // "Listening…" once the note is on its way to be heard; never for a note refused before that
-            () => this.sendTranscript(spaceName, note, 'listening')
+            () => this.sendTranscript(spaceName, turn, note, 'listening')
         );
         // The person's replies are used up: the note is read as before, and the reply path shows the usual limit card
         // Not the same as reason 'allowance' (the person's listening minutes, or the hearing provider's own limit, were used up): that one means the note could not be heard, so it shows as a failed transcript below, on purpose.
@@ -3050,26 +3333,33 @@ export class BotClient {
         const words = 'text' in heard ? tidyTranscript(heard.text, hearing.limits.maxChars) : '';
         // Not heard well (or nothing in it): said under the note, and the bot asks for it again rather than act on a guess
         if (('reason' in heard && heard.reason === 'unclear') || (heard.ok && !words)) {
-            this.sendTranscript(spaceName, note, 'failed', 'unclear');
-            this.sendChatMessage(spaceName, askAgainLine(expect, 'language' in heard ? heard.language : undefined));
+            this.sendTranscript(spaceName, turn, note, 'failed', 'unclear');
+            // In the note's turn: for a private note the line asking again is the sender's alone too
+            inTurn(turn, () => this.sendChatMessage(spaceName, askAgainLine(expect, 'language' in heard ? heard.language : undefined)));
             return 'unheard';
         }
         if (!words) {
-            this.sendTranscript(spaceName, note, 'failed');
+            this.sendTranscript(spaceName, turn, note, 'failed');
             return 'unheard';
         }
-        this.sendTranscript(spaceName, note, 'heard', words);
+        this.sendTranscript(spaceName, turn, note, 'heard', words);
         return `[Voice note] ${words}`;
     }
 
-    /** What the bot heard in a note, for everyone in the space: the newest state of the note wins. */
+    /**
+     * What the bot heard in a note, for everyone in the space, or for the sender alone when the note's `turn` is private
+     * (with them gone, for nobody): the newest state of the note wins.
+     */
     private sendTranscript(
         spaceName: string,
+        turn: PrivateTurn | null,
         note: { messageId: string; senderUserId: string },
         state: 'listening' | 'heard' | 'failed',
         text?: string
     ): void {
         if (!this.spaces.get(spaceName)) return;
+        const onlyFor = turn ? this.holderIn(spaceName, turn) : undefined;
+        if (turn && !onlyFor) return;
         this.send({
             message: {
                 $case: 'publicEvent',
@@ -3078,7 +3368,7 @@ export class BotClient {
                     spaceEvent: {
                         event: {
                             $case: 'spaceMessageTranscript',
-                            spaceMessageTranscript: { ...note, state, ...(text ? { text } : {}) },
+                            spaceMessageTranscript: { ...note, state, ...(text ? { text } : {}), ...(onlyFor ? { onlyFor } : {}) },
                         },
                     },
                 },
@@ -3203,6 +3493,7 @@ export class BotClient {
                             state: draft.state,
                             text: draft.text,
                             reason: draft.reason ?? '',
+                            onlyYou: draft.onlyYou === true,
                         },
                     }),
                 sendStatus: (spaceName, receiverUserId, status, left, listen) =>
@@ -3238,7 +3529,7 @@ export class BotClient {
                 ? new OrbitTurnGate(
                       this.config.botId,
                       adminApiService,
-                      (playerId) => this.behavior?.getTalker(playerId) ?? null,
+                      (playerId) => this.talkerInOwnRoom(playerId),
                       (message) => console.warn(`[Bot ${this.config.botId}] ${message}`)
                   )
                 : undefined,
@@ -3254,16 +3545,46 @@ export class BotClient {
         );
         // People call the bot by this name, so the hearing is told to expect it (#1864)
         this.voice.botName = this.config.name;
+        // Hold to talk: the one clip a person recorded for this bot is turned into words by the worker, outside any call
+        this.voice.hearClip = (request) => hearAtWorker(workerHearUrl(settings.url), settings.secret, request);
         // In a group, the bot takes someone's microphone only after they ask it to keep listening (round 8); the confirmed ask counts as its name
         this.voice.groupGate = true;
         this.voice.onListenGranted = (spaceName, personId) => this.attention.listenGranted(spaceName, this.personNumber(personId));
         // Voice paused for someone (the allowance, or a key that isn't working): the one fixed line, in the chat the reply is in
-        this.voice.onPaused = (spaceName) => this.sendChatMessage(spaceName, pausedLine(this.config.name));
+        this.voice.onPaused = (spaceName) => {
+            this.sendChatMessage(spaceName, pausedLine(this.config.name));
+            // A call is only voice: the reply limit or a refusal ends it, so nothing more is heard (and paid for). Not from
+            // inside the voice's own handling of the turn
+            if (this.config.callOnly) setImmediate(() => this.onCallOver?.(spaceName));
+        };
+        // And when the reply cannot be spoken at all, the call ends too: it would go on hearing (and paying) and answer only in text
+        this.voice.onStaysText = (spaceName) => {
+            if (this.config.callOnly) setImmediate(() => this.onCallOver?.(spaceName));
+        };
+        this.voice.onActivity = () => {
+            if (this.callActiveAt !== 0) this.callActiveAt = Date.now();
+        };
+        this.voice.onModeChanged = (spaceName, personId) => this.sayHeldReply(spaceName, personId);
         this.speech = new BotSpeech(this.voice, voiceReplyLimits());
         // With others in the bubble, a spoken turn is the bot's only when it was said to the bot (#1220)
         this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, this.personNumber(personId), text);
         this.voice.playerIdOf = (personId) => this.personNumber(personId);
+        this.voice.isMeeting = (spaceName) => this.isMeetingSpace(spaceName);
+        this.voice.mayHold = (spaceName, personId) => this.mayHold(spaceName, this.personNumber(personId));
+        this.voice.atReplyLimit = (spaceName, personId) => this.atReplyLimit(spaceName, this.personNumber(personId));
+        this.voice.onHeldTurn = (spaceName, personId, text, heard) => this.takeHeldTurn(spaceName, this.personNumber(personId), text, heard);
+        // A no in words that came through only in part still cancels what is asked
+        this.voice.onHalfHeard = (spaceName, personId, text) => this.halfHeard(spaceName, this.personNumber(personId), text);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
+        // What live calls use (the audio heard, the seconds spoken) is booked in Orbit, against the person and whoever paid (0.5.0 spend caps)
+        if (adminApiService.isConfigured() && process.env.BOT_SERVICE_TOKEN) {
+            this.voice.meter = new VoiceMeter(this.config.botId, adminApiService, (message) => console.warn(`[Bot ${this.config.botId}] ${message}`));
+            this.voice.talkerOf = (playerId) => this.talkerInOwnRoom(playerId);
+            // This voice's own speech, not whatever `this.speech` is later: the voice is stopped (and `this.speech` cleared) before the
+            // worker's last report of a reply has come, and that report is still booked for the person it was for
+            const speech = this.speech;
+            this.voice.playerOfSegment = (segmentId) => speech.playerOfSegment(segmentId);
+        }
         // A reply for one person alone that others would have heard is not said, and that person is told why (#1993)
         this.voice.aloneWith = (spaceName, personId) => this.aloneWith(spaceName, this.personNumber(personId));
         this.voice.onKeptQuiet = (spaceName, segmentId, heard) => {
@@ -3276,12 +3597,13 @@ export class BotClient {
         // Orbit's follow-up window (its voice limits) is the one the bot uses, in voice and in nearby chat alike
         this.voice.onFollowUpSeconds = (seconds) => this.attention.useFollowUpSeconds(seconds);
         this.voice.onSessionEnded = (spaceName) => this.speech?.sessionEnded(spaceName);
-        this.voice.onPlayed = (_spaceName, segmentId) => this.speech?.played(segmentId);
+        this.voice.onPlayed = (_spaceName, segmentId, stopped, whole) => this.speech?.played(segmentId, stopped, whole);
+        this.voice.onPersonLeft = (spaceName, player) => this.speech?.left(spaceName, player);
         // A spoken answer is over: the person can go on without the bot's name from now (#1220)
         this.speech.onOver = (spaceName, personId) => this.attention.answered(spaceName, personId);
         this.voice.onCrowded =(spaceName) => this.speech?.crowded(spaceName);
         // A reply being heard shows Stop speaking in everyone's chat, and a tap on it stops it for the bubble as speaking over it would (round 8)
-        this.speech.onSpeaking = (spaceName, responseId, speaking) => this.sendSpeaking(spaceName, responseId, speaking);
+        this.speech.onSpeaking = (spaceName, responseId, speaking, onlyFor) => this.sendSpeaking(spaceName, responseId, speaking, onlyFor);
         this.voice.onStopSpeaking = (spaceName, responseId) => {
             if (this.speech?.stopReply(spaceName, responseId)) this.sendSpeechStopped(spaceName, responseId);
         };
@@ -3298,13 +3620,24 @@ export class BotClient {
         this.meeting.setAreas(this.meetingAreas.areas, this.meetingAreas.roomUrl);
     }
 
-    private stopVoice(): void {
+    /** Ends the voice. Answers when what the calls used has been sent to Orbit, so a server being switched off can wait for it. */
+    private stopVoice(): Promise<void> {
         this.speech?.shutdown();
-        this.voice?.shutdown();
+        const drain = this.voice?.shutdown();
+        if (drain) {
+            // Kept here, not on the voice that is about to be forgotten: the next stop (the server being switched off) waits for this one too
+            const pending: Promise<void> = drain.catch(() => undefined).finally(() => {
+                this.draining.delete(pending);
+                BotClient.allDraining.delete(pending);
+            });
+            this.draining.add(pending);
+            BotClient.allDraining.add(pending);
+        }
         this.voice = null;
         this.speech = null;
         this.meeting?.reset();
         this.meeting = null;
+        return Promise.all([...this.draining]).then(() => undefined);
     }
 
     /** The meeting rooms of the map (areas with a LiveKit room setting). Only a voice bot ever uses them. */
@@ -3366,16 +3699,153 @@ export class BotClient {
         if (!caller?.spaceUserId) return;
         // Kept so a reply meant for the caller alone is addressed to the caller's own id (spaceUserIdOf)
         this.callerIds.set(spaceName, caller.spaceUserId);
+        if (this.callActiveAt === 0) this.callActiveAt = Date.now();
         this.onCallJoined?.(spaceName);
+    }
+
+    /**
+     * What each call's caller says, through their game, about who is beside them. `until`: when someone last stopped being.
+     * `from`: their id in the space, so what an earlier connection of theirs said is not taken for this one.
+     */
+    private readonly besideCallers = new Map<string, { from: string; beside: boolean; until?: number }>();
+
+    /**
+     * Who is beside the caller, as their game says it. Taken only as a statement about the sender's own call: this bot is
+     * in that call, the event is to it, and the sender the game server set is the person the call is for.
+     */
+    private noteCallerBeside(message: any): void {
+        if (message?.$case !== 'privateEvent') return;
+        const event = message.privateEvent as PrivateEventPusherToFront;
+        const inner = event.spaceEvent?.event;
+        if (inner?.$case !== 'callerBeside' || !this.config.callOnly) return;
+        const call = this.ownCall(event.spaceName);
+        const me = this.spaces.get(event.spaceName);
+        const sender = event.sender;
+        if (!call || !me || event.receiverUserId !== me || !sender?.spaceUserId || sender.uuid !== call.callerUuid || isBotSpaceUser(sender)) return;
+        const before = this.besideCallers.get(event.spaceName);
+        const same = before?.from === sender.spaceUserId ? before : undefined;
+        const beside = !inner.callerBeside.alone;
+        const until = same?.beside && !beside ? Date.now() : same?.until;
+        this.besideCallers.set(event.spaceName, { from: sender.spaceUserId, beside, ...(until !== undefined ? { until } : {}) });
+    }
+
+    /**
+     * Whether this call's caller has someone beside them, by their own game: now, or at some moment since `since` (when the
+     * words being judged began, so someone who stepped away right after still counts). Undefined when their game has said
+     * nothing (an older game page).
+     */
+    callerBeside(spaceName: string, since?: number): boolean | undefined {
+        const said = this.besideCallers.get(spaceName);
+        if (!said || said.from !== this.callerIds.get(spaceName)) return undefined;
+        return said.beside || (since !== undefined && said.until !== undefined && said.until >= since);
+    }
+
+    /**
+     * Whether this call's voice heard the caller say exactly these words, as that stretch of speech. Answers true once for
+     * each stretch: it is how a line in their direct messages is known to have been said in the call.
+     */
+    heardInCall(spaceName: string, turnId: string, words: string): boolean {
+        const caller = this.callerIds.get(spaceName);
+        return !!caller && this.voice?.acceptSpoken(spaceName, caller, turnId, words) === 'new';
+    }
+
+    /**
+     * A reply to the caller's direct message that belongs to the live call: it is said in the call, with its mood beside the
+     * bot's face. The words also go into the call's space, which only the two of them are in. Undefined with nobody calling.
+     */
+    startCallReply(spaceName: string): { moreWords(): void; say(text: string, mood?: string, readAll?: boolean): Promise<boolean>; heardWhole(words: string): Promise<boolean>; done(): void } | undefined {
+        const caller = this.callerIds.get(spaceName);
+        if (!caller) return undefined;
+        // The number the voice knows the caller by, or nothing of the reply is said
+        const responseId = `bot-${this.config.botId}-player-${this.personNumber(caller)}-call-${uuidv4()}`;
+        this.speech?.begin(responseId);
+        // While a reply is under way the call is not quiet, however long it takes (callQuietFor)
+        this.callReplies += 1;
+        let over = false;
+        return {
+            moreWords: () => this.speech?.restart(responseId),
+            heardWhole: (words) => this.speech?.heardWhole(responseId, words) ?? Promise.resolve(false),
+            say: async (text, mood, readAll) => {
+                if (!this.spaces.has(spaceName) || !this.speech) return false;
+                // On hold nothing is said: the latest reply is kept, and said after Resume (onModeChanged)
+                if (this.voice && !this.voice.takesMicFrom(spaceName, caller)) {
+                    this.heldReply = { spaceName, text, mood, ...(readAll ? { readAll } : {}) };
+                    return false;
+                }
+                const speech = this.speech;
+                if (readAll) speech.readItAll(spaceName, this.personNumber(caller));
+                const spoken = speech.outcome(responseId);
+                // Sending the finished reply is what has it said (see sendStreamMessage)
+                this.sendStreamMessage(spaceName, responseId, '', true, text, false, undefined, undefined, undefined, mood);
+                speech.settleUnsent(responseId);
+                return spoken;
+            },
+            done: () => {
+                if (over) return;
+                over = true;
+                this.callReplies -= 1;
+                this.callActiveAt = Date.now();
+            },
+        };
+    }
+
+    /** When the stretch of speech behind a spoken line of the caller's began, when the voice path saw it start. */
+    spokenStartInCall(spaceName: string, turnId: string): number | undefined {
+        const caller = this.callerIds.get(spaceName);
+        return caller ? this.voice?.startedAt(spaceName, caller, turnId) : undefined;
+    }
+
+    /** Whether the worker heard a voice in a spoken line of the caller's. */
+    spokenSpeechInCall(spaceName: string, turnId: string): SpeechHeard | undefined {
+        const caller = this.callerIds.get(spaceName);
+        return caller ? this.voice?.speech.heard(caller, turnId) : undefined;
+    }
+
+    /** The question each person's held turn waits to hear said (SpokenAsk). */
+    private readonly toHear = new Map<number, { words: string; then: () => void }>();
+
+    /** Calls `then` once a reply to this person holding `words` has been said to them whole. */
+    whenHeardWhole(playerId: number, words: string, then: () => void): void {
+        this.toHear.delete(playerId);
+        this.toHear.set(playerId, { words, then });
+        if (this.toHear.size > 500) this.toHear.delete(this.toHear.keys().next().value!);
+    }
+
+    /** Says the reply that arrived while the caller had the call on hold, now that they are back. */
+    private sayHeldReply(spaceName: string, personId: string): void {
+        const held = this.heldReply;
+        if (!held || held.spaceName !== spaceName || !this.voice?.takesMicFrom(spaceName, personId)) return;
+        this.heldReply = undefined;
+        this.callActiveAt = Date.now();
+        const turn = this.startCallReply(spaceName);
+        void turn?.say(held.text, held.mood, held.readAll).finally(() => turn.done());
+    }
+
+    /**
+     * How long nothing has happened in this call, in ms: 0 while nobody has joined it, a reply is under way or being
+     * heard, or the caller has it on hold (their microphone is not taken, and only they end a held call).
+     */
+    callQuietFor(spaceName: string): number {
+        const caller = this.callerIds.get(spaceName);
+        if (!caller || this.callActiveAt === 0) return 0;
+        const now = Date.now();
+        const busy =
+            this.callReplies > 0 ||
+            (!!this.voice && !this.voice.takesMicFrom(spaceName, caller)) ||
+            !!this.speech?.isSpeakingTo(this.personNumber(caller, false));
+        if (busy) this.callActiveAt = now;
+        return now - this.callActiveAt;
     }
 
     /** The call is over: the bot leaves its space and closes its connection. Never throws. */
     async endCall(spaceName: string): Promise<void> {
         try {
             if (this.spaces.has(spaceName)) {
+                // The voice stops whole, while the bot is still in the space: leaving the space in the voice first would forget what was
+                // being heard and said, and the link would close before the worker's last report of it (what the call used) came.
+                // Not awaited: that report can take a moment, and whoever switches the server off waits for it (see drained)
+                void this.stopVoice();
                 this.emitRemoveSpaceFilter(spaceName);
-                this.voice?.spaceLeft(spaceName);
-                this.speech?.spaceLeft(spaceName);
                 this.attention.spaceLeft(spaceName);
                 this.audience.spaceLeft(spaceName);
                 this.readers.spaceLeft(spaceName);
@@ -3386,6 +3856,7 @@ export class BotClient {
         }
         this.spaces.delete(spaceName);
         this.callerIds.delete(spaceName);
+        this.besideCallers.delete(spaceName);
         this.disconnect();
     }
 
@@ -3655,11 +4126,15 @@ export class BotClient {
                     if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                         console.log(`[Bot ${this.config.botId}] 📦 Batch message with ${msg.batchMessage.payload.length} sub-messages`);
                     }
+                    // What a caller's game says of who is beside them is taken as it arrives, so it keeps its order: behind a
+                    // sub-message that waits on something, an older word could overtake a newer one
+                    for (const subMessage of msg.batchMessage.payload) this.noteCallerBeside(subMessage.message);
                     for (const subMessage of msg.batchMessage.payload) {
                         await this.handleSubMessage(subMessage.message);
                     }
                     break;
                 default:
+                    this.noteCallerBeside(msg);
                     await this.handleSubMessage(msg);
             }
         } catch (error) {
@@ -3857,6 +4332,7 @@ export class BotClient {
                 this.noteCallerIn(message.initSpaceUsersMessage.spaceName, message.initSpaceUsersMessage.users ?? []);
                 this.audience.seen(message.initSpaceUsersMessage.spaceName, message.initSpaceUsersMessage.users ?? []);
                 for (const user of message.initSpaceUsersMessage.users ?? []) this.noteChatId(message.initSpaceUsersMessage.spaceName, user, true);
+                for (const user of message.initSpaceUsersMessage.users ?? []) this.noteVoiceWho(user);
                 this.voice?.spaceUsers(message.initSpaceUsersMessage.spaceName, message.initSpaceUsersMessage.users ?? []);
                 if (this.isMeetingSpace(message.initSpaceUsersMessage.spaceName)) {
                     for (const user of message.initSpaceUsersMessage.users ?? []) this.rememberMeetingPerson(message.initSpaceUsersMessage.spaceName, user);
@@ -3914,9 +4390,12 @@ export class BotClient {
                 // First of all: from here on a reply in this space is read by them too (#1993)
                 if (message.addSpaceUserMessage.user) this.audience.joined(message.addSpaceUserMessage.spaceName, message.addSpaceUserMessage.user);
                 this.noteChatId(message.addSpaceUserMessage.spaceName, message.addSpaceUserMessage.user, true);
+                this.noteVoiceWho(message.addSpaceUserMessage.user);
                 // And what the bot is saying out loud to someone who was alone with it stops: they would hear it
                 if (message.addSpaceUserMessage.user) this.hushRepliesForOne(message.addSpaceUserMessage.spaceName, message.addSpaceUserMessage.user.spaceUserId);
                 if (message.addSpaceUserMessage.user) this.voice?.spaceUserJoined(message.addSpaceUserMessage.spaceName, message.addSpaceUserMessage.user);
+                // An earlier reply being read again to the bubble is not theirs to hear if they were not there for it. A bot hears nothing
+                if (message.addSpaceUserMessage.user && !isBotSpaceUser(message.addSpaceUserMessage.user)) this.speech?.arrived?.(message.addSpaceUserMessage.spaceName, this.personNumber(message.addSpaceUserMessage.user.spaceUserId, false));
                 // A person who came back (a reload, or walking back to the bubble) gets their cards and replies again (#1658)
                 if (message.addSpaceUserMessage.user && this.asks && !isBotSpaceUser(message.addSpaceUserMessage.user)) {
                     const joined = this.personNumber(message.addSpaceUserMessage.user.spaceUserId);
@@ -3973,13 +4452,15 @@ export class BotClient {
                         const lineFrom =
                             (this.config.callOnly ? this.personNumber(message.updateSpaceUserMessage.user?.spaceUserId) : 0) ||
                             (message.updateSpaceUserMessage.userId ?? 0);
-                        const inTurn = this.turnFor(lineFrom);
+                        const asPerson = this.turnFor(lineFrom);
                         console.log(`[Bot ${this.config.botId}] Received chat via updateSpaceUserMessage (${chatMessage.length} characters) from user ${message.updateSpaceUserMessage.userId}`);
                         // With others in the bubble, only what is said to the bot reaches it (#1220)
                         if (!this.attention.hears(message.updateSpaceUserMessage.spaceName, lineFrom, chatMessage)) {
                             break;
                         }
-                        if (!(await this.mayChat(message.updateSpaceUserMessage.spaceName, lineFrom, message))) {
+                        // Whether they were alone with the bot when the line arrived, taken before anything is waited for
+                        const arrived = this.arrivalTurn(message.updateSpaceUserMessage.spaceName, lineFrom, message);
+                        if (!(await inArrivedTurn(arrived, () => this.mayChat(message.updateSpaceUserMessage.spaceName, lineFrom, message)))) {
                             break;
                         }
                         // Extract ALL URLs (not just the first) so multi-link
@@ -3987,7 +4468,8 @@ export class BotClient {
                         const textUrls = this.extractUrlsFromText(chatMessage);
                         const detectedUrl = textUrls[0] || undefined;
                         const detectedMime = detectedUrl ? await this.inferMimeTypeFromUrl(detectedUrl) : undefined;
-                        inTurn(() => this.behavior!.onChatMessage(
+                        const behavior = this.behavior;
+                        asPerson(() => inArrivedTurn(arrived, () => behavior.onChatMessage(
                             message.updateSpaceUserMessage.spaceName,
                             chatMessage,
                             lineFrom,
@@ -3997,7 +4479,7 @@ export class BotClient {
                             textUrls.length > 1 ? textUrls.slice(1) : undefined,
                             undefined,
                             heardAt
-                        )).catch(error => {
+                        ))).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);
                             Sentry.captureException(sanitizedError(error, `onChatMessage failed (${error?.name ?? 'Error'})`));
@@ -4081,32 +4563,40 @@ export class BotClient {
                         // request, and the bot it is for answers it once, however many times it arrives
                         if (spaceMessage.spoken) {
                             if (spaceMessage.spoken.botId !== this.config.botId) break;
-                            if (this.voice?.acceptSpoken(spaceName, senderUserId, spaceMessage.spoken.turnId, spaceMessage.message) === 'duplicate') break;
+                            const taken = this.voice?.acceptSpoken(spaceName, senderUserId, spaceMessage.spoken.turnId, spaceMessage.message);
+                            if (taken === 'duplicate') break;
                         } else {
                             // Typed: whatever was said out loud before is not what this answers (#1661)
                             this.lastSpoken.delete(`${spaceName}|${senderId}`);
                         }
+                        // Whether they were alone with the bot when the line arrived, taken before anything is waited for
+                        const arrived = this.arrivalTurn(spaceName, senderId, message);
                         // With others in the bubble, a line not meant for the bot goes no further: it is not read, saved or
                         // answered, and the person is not even asked about (#1220). Before anything else is done with it.
                         // A voice note is for the bot only when it was sent to it (alone with it, or as a reply to its message): only then
                         // is its clip ever sent to a hearing provider. A follow-up window alone never is (the note is then read as before).
-                        const inTurn = this.turnFor(senderId);
+                        const asPerson = this.turnFor(senderId);
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
                         if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)
-                        if (!(await this.mayChat(spaceName, senderId, message, senderUserId))) {
+                        if (!(await inArrivedTurn(arrived, () => this.mayChat(spaceName, senderId, message, senderUserId)))) {
                             break;
                         }
                         // Heard once, here; the people who got the note see what was heard under it
                         let lineText = spaceMessage.message;
+                        // Said out loud: a line spoken near the bot, or a voice note it heard. It goes with the turn (see AloudTurn)
+                        let aloud = !!spaceMessage.spoken;
                         if (noteForBot) {
                             // Counted on the person as Orbit knows them (their uuid), like their replies; unknown yet: not heard
                             const talker = this.behavior?.getTalker(senderId) ?? null;
-                            const heard = await this.hearNearbyNote(spaceName, senderUserId, spaceMessage, talker ?? {}, this.behavior?.typedLanguagesOf?.(senderId));
+                            const heard = await this.hearNearbyNote(spaceName, senderUserId, spaceMessage, talker ?? {}, arrived, this.behavior?.typedLanguagesOf?.(senderId));
                             if (heard === 'unheard') break;
-                            if (heard) lineText = lineText ? `${lineText}\n${heard}` : heard;
+                            if (heard) {
+                                lineText = lineText ? `${lineText}\n${heard}` : heard;
+                                aloud = true;
+                            }
                         }
                         // Said out loud, not typed, to this bot and let through: a card waiting for an answer says so (#1661)
                         if (spaceMessage.spoken) this.noteSpoken(spaceName, senderId);
@@ -4132,7 +4622,8 @@ export class BotClient {
                         const detectedMime: string | null | undefined = detectedUrl && !spaceMessage.mimeType
                             ? await this.inferMimeTypeFromUrl(detectedUrl)
                             : spaceMessage.mimeType;
-                        inTurn(() => this.behavior!.onChatMessage(
+                        const behavior = this.behavior;
+                        asPerson(() => inAloudTurn(aloud, () => inArrivedTurn(arrived, () => behavior.onChatMessage(
                             spaceName,
                             lineText,
                             senderId,
@@ -4142,7 +4633,7 @@ export class BotClient {
                             galleryUrls.length > 0 ? galleryUrls : undefined,
                             BotClient.uploadsOf(spaceMessage, detectedMime),
                             heardAt
-                        )).catch(error => {
+                        )))).catch(error => {
                             // What went wrong while answering, not its words: an error message can quote what was said (#1841)
                             console.error(`[Bot ${this.config.botId}] onChatMessage error: ${error?.name ?? 'Error'}`);
                             Sentry.captureException(sanitizedError(error, `onChatMessage failed (${error?.name ?? 'Error'})`));
@@ -4163,7 +4654,10 @@ export class BotClient {
                 const goneId = this.personNumber(message.removeSpaceUserMessage.spaceUserId, false);
                 this.audience.left(message.removeSpaceUserMessage.spaceName, message.removeSpaceUserMessage.spaceUserId);
                 // Gone from the world: their number may be given to someone else
-                if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) this.chatIds.delete(goneId);
+                if (message.removeSpaceUserMessage.spaceName === WORLD_SPACE) {
+                    this.chatIds.delete(goneId);
+                    this.voiceWho.delete(message.removeSpaceUserMessage.spaceUserId);
+                }
                 this.readers.personLeft(message.removeSpaceUserMessage.spaceName, goneId);
                 this.voice?.spaceUserLeft(message.removeSpaceUserMessage.spaceName, message.removeSpaceUserMessage.spaceUserId);
                 // A call has two members, the bot and the caller: the caller leaving is the call ending

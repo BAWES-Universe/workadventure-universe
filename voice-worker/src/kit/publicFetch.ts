@@ -26,9 +26,7 @@ for (const [network, prefix] of [
     blocked.addSubnet(network, prefix, 'ipv4');
 }
 for (const [network, prefix] of [
-    // ::/96 takes in ::, ::1 and the old IPv4-compatible form (::127.0.0.1); ::ffff:0:0:0/96 (IPv4-translated) and
-    // 64:ff9b:1::/48 (a network's own NAT64) reach IPv4 addresses inside a network too, like 64:ff9b::/96
-    ['::', 96], ['::ffff:0:0:0', 96], ['64:ff9b::', 96], ['64:ff9b:1::', 48], ['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['2002::', 16],
+    ['::', 128], ['::1', 128], ['64:ff9b::', 96], ['100::', 64], ['2001::', 23], ['2001:db8::', 32], ['2002::', 16],
     ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8],
 ] as const) {
     blocked.addSubnet(network, prefix, 'ipv6');

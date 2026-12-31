@@ -10,6 +10,7 @@
 //
 // Audio is held only as long as the recognizer needs it: a short run of quiet before the first word (so it is not
 // clipped), then the stretch itself, passed straight on. None of it is stored.
+import type { SpeechEvidence } from './protocol.ts';
 import type { ProviderReporter } from './connectors.ts';
 import type { Counters } from './counters.ts';
 import type { Recognizer, RecognizerFactory } from './recognizer.ts';
@@ -83,6 +84,11 @@ export interface RecognitionOptions {
     onSpeaking?(participantId: string, stopVoice: boolean): void;
     /** The interruption control, only for a bot in the owner rollout. Absent: loud enough is speaking, at once (today). */
     interruptions?: Interruptions;
+    /**
+     * Whether the speech detector heard this person between two moments (SessionObserver.stretch): `done` once, at once
+     * when it can tell; the returned function asks for the answer now. Absent: every stretch is `unknown`.
+     */
+    speechEvidence?(participantId: string, epoch: number, from: number, to: number, done: (speech: SpeechEvidence) => void): () => void;
     /** No audio at all this long while someone is speaking counts as a pause too (a sender that sends nothing while silent). Default: the pause. */
     idleMs?: number;
     counters: Counters;
@@ -121,6 +127,10 @@ interface Turn {
     over: boolean;
     /** When the last audio arrived, and the timer that ends the stretch if no more does. */
     lastAt: number;
+    /** When its first audio (the quiet before the first word included) arrived, about. */
+    startedAt: number;
+    /** When its first voiced audio arrived: when the person began to speak, as far as the worker can tell. */
+    voiceAt: number;
     timer?: NodeJS.Timeout;
 }
 
@@ -139,6 +149,9 @@ interface Person {
 
 const clip = (text: string): string => (text.length > MAX_TEXT_CHARS ? text.slice(0, MAX_TEXT_CHARS) : text).trim();
 
+/** Whole milliseconds since a `performance.now()` reading. */
+const since = (at: number): number => Math.max(0, Math.round(performance.now() - at));
+
 function rms(pcm: Int16Array): number {
     let sum = 0;
     for (const v of pcm) sum += v * v;
@@ -151,6 +164,8 @@ export class Recognition {
     private readonly idleMs: number;
     private seq = 0;
     private disposed = false;
+    /** A person's user.turn that waits for the speech detector: calling this sends it now. At most one each. */
+    private readonly holding = new Map<string, () => void>();
 
     constructor(private readonly options: RecognitionOptions) {
         this.pauseMs = options.pauseMs ?? DEFAULT_PAUSE_MS;
@@ -283,6 +298,8 @@ export class Recognition {
             text: '',
             over: false,
             lastAt: performance.now(),
+            startedAt: performance.now() - person.prerollMs,
+            voiceAt: performance.now(),
             lastVoicedAt: performance.now(),
         };
         const participantId = frame.participantId;
@@ -297,7 +314,7 @@ export class Recognition {
                 if (turn.waiting) this.options.interruptions?.words(id, words);
                 else if (!turn.asked && !turn.announced && (turn.deferred || this.options.interruptions?.owns(participantId))) turn.deferred = true;
                 else this.announce(turn, participantId, frame.epoch);
-                this.options.send({ type: 'user.partial', participantId, epoch: frame.epoch, turnId: id, text: words });
+                this.send({ type: 'user.partial', participantId, epoch: frame.epoch, turnId: id, text: words });
             },
             final: (text) => {
                 if (turn.over || this.disposed) return;
@@ -345,7 +362,45 @@ export class Recognition {
     private announce(turn: Turn, participantId: string, epoch: number): void {
         if (turn.announced) return;
         turn.announced = true;
-        this.options.send({ type: 'user.speech_started', participantId, epoch, turnId: turn.id });
+        this.send({ type: 'user.speech_started', participantId, epoch, turnId: turn.id, startedMsAgo: since(turn.voiceAt) });
+    }
+
+    /** Everything said about a person goes out in order: a user.turn still waiting goes first. */
+    private send(message: Extract<OutgoingMessage, { participantId?: unknown; turnId: string }>): void {
+        this.holding.get(message.participantId)?.();
+        this.options.send(message);
+    }
+
+    /**
+     * Sends a stretch's user.turn with whether the speech detector heard a voice in it. When the detector has not got
+     * through its audio yet, the message waits for it, briefly; anything else to be said about this person, or the end of
+     * their being heard, sends it at once.
+     */
+    private sendTurn(turn: Turn, message: Extract<OutgoingMessage, { type: 'user.turn' }>): void {
+        const { participantId, epoch } = message;
+        this.holding.get(participantId)?.();
+        const ask = this.options.speechEvidence;
+        // Nothing to keep: nothing to approve, so it is not asked about
+        if (!ask || message.outcome === 'cleared') {
+            this.options.send({ ...message, startedMsAgo: since(turn.voiceAt), speech: 'unknown' });
+            return;
+        }
+        let sent = false;
+        const done = (speech: SpeechEvidence): void => {
+            if (sent) return;
+            sent = true;
+            this.holding.delete(participantId);
+            // Audio lost on the way was never given to the detector: it cannot say there was no voice in it
+            // Counted when it goes: the message may have waited for the detector
+            this.options.send({ ...message, startedMsAgo: since(turn.voiceAt), speech: speech === 'none' && turn.gapMs > 0 ? 'unknown' : speech });
+        };
+        try {
+            const now = ask(participantId, epoch, turn.startedAt, turn.lastAt, done);
+            if (!sent) this.holding.set(participantId, now);
+        } catch {
+            this.options.counters.inc('speech_evidence_errors');
+            done('unknown');
+        }
     }
 
     /** Says how a stretch ended, once, and closes its recognizer. */
@@ -367,7 +422,7 @@ export class Recognition {
         // Nothing to keep is nothing to offer back
         const kind = outcome === 'lost' && !text ? 'cleared' : outcome;
         this.options.counters.inc(`speech_${kind}`);
-        this.options.send({
+        this.sendTurn(turn, {
             type: 'user.turn',
             participantId,
             epoch: person.epoch,
@@ -383,6 +438,8 @@ export class Recognition {
     /** Ends every stretch of one person that is not over: lost keeps their words to offer back, cleared drops them. */
     private end(person: Person, outcome: 'lost' | 'cleared', reason: LostReason, participantId: string): void {
         for (const turn of [...person.open]) this.finishAs(person, turn, participantId, outcome, reason, turn.text, 'gone');
+        // This path is over: nothing about it may come after it
+        this.holding.get(participantId)?.();
         person.waitForPause = false;
         person.preroll = [];
         person.prerollMs = 0;
@@ -414,8 +471,12 @@ export class Recognition {
         for (const [participantId, person] of [...this.people]) if (!heard(participantId)) this.interrupt(participantId, person.epoch, 'cleared');
     }
 
-    /** The session is over: recognizers are closed and nothing more is said. */
+    /**
+     * The session is over: what is still being said is ended first, as `cleared` with the audio it took (the hearing provider took
+     * that audio whatever came of the words, so it is still booked), then recognizers are closed and nothing more is said.
+     */
     dispose(): void {
+        if (!this.disposed) this.interruptAll('cleared', 'stopped');
         this.disposed = true;
         for (const person of this.people.values()) {
             for (const turn of person.open) {

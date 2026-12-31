@@ -54,9 +54,6 @@ const OpenedVersionAnswer = VersionView.extend({
     media: z.array(z.unknown()).optional(),
 });
 
-/** The one file beside a Music artifact's page (game #1643): the game's own player plays it, so it is told its name. */
-const Song = z.object({ name: z.string(), contentType: z.string(), sizeBytes: z.number() });
-
 const ArtifactView = z.object({
     id: z.string(),
     title: z.string(),
@@ -115,7 +112,7 @@ export interface ArtifactAddressLife {
     urlHasMedia?: boolean;
 }
 export type OpenedArtifact = Omit<z.infer<typeof Opened>, "version"> & {
-    version: ArtifactVersionView & ArtifactAddressLife & { song?: z.infer<typeof Song> };
+    version: ArtifactVersionView & ArtifactAddressLife;
     renderToken?: string;
 };
 
@@ -126,24 +123,8 @@ export type SharedArtifact = z.infer<typeof Shared>;
  * A page that takes payments, as the game's window may know it (game #2044): whether it does, the checkout the owner's amount
  * made, and where an order stands. Nothing of the key, the amount's terms or the service's own answer comes through.
  */
-/** What a page with items sells, as Orbit says it. */
-const PayMenu = z.object({
-    currency: z.string(),
-    exponent: z.number().int().min(0).max(4),
-    seller: z.string().nullable(),
-    items: z.array(
-        z.object({
-            id: z.string(),
-            name: z.string(),
-            amount: z.string(),
-            amountMinor: z.number().int().positive(),
-            soldOut: z.boolean(),
-        })
-    ),
-});
 const PayAnswer = z.object({
     enabled: z.boolean().optional(),
-    menu: PayMenu.optional(),
     orderId: z.string().nullable().optional(),
     checkoutUrl: z.string().nullable().optional(),
     app: z.string().optional(),
@@ -170,13 +151,6 @@ const PayAnswer = z.object({
     paidAt: z.string().nullable().optional(),
     /** A start sent again found the order it had made */
     reused: z.boolean().optional(),
-    /** The buyer's word to the seller was kept */
-    saved: z.boolean().optional(),
-    /** The seller holds a contact or a note from this buyer. Only `true` is kept: anything else never costs the answer its status */
-    sentWords: z
-        .unknown()
-        .transform((value) => (value === true ? true : undefined))
-        .optional(),
     /** What Orbit used for the person who asked (a real account, or the recovery code): the asking person's kind, not the order's */
     // A word this does not know is dropped (see `pay`), never a reason to lose the rest of the answer (a paid status)
     buyer: z.string().optional(),
@@ -199,12 +173,6 @@ export interface ArtifactPayRequest {
     receiptCode?: string;
     /** With a start: the version the window has open (Orbit never charges terms set on a newer one on it) */
     shownVersion?: number;
-    /** With a start: the buyer was told that the seller sees their name, so it is kept for the seller */
-    named?: boolean;
-    /** With a start, on a page with items: what was picked and the total the buyer was shown */
-    basket?: { items: { id: string; qty: number }[]; total: number; currency: string; note?: string; contact?: string };
-    /** After paying: how the seller can reach the buyer, and a note with the order */
-    reach?: { contact?: string; note?: string };
 }
 
 /**
@@ -231,11 +199,7 @@ const ChatArtifactPage = z.object({
 export type ChatArtifactPage = z.infer<typeof ChatArtifactPage>;
 
 /** A row of Your artifacts (game #1609): every one the person owns, with when it last changed. */
-const OwnedArtifactView = ArtifactView.extend({
-    updatedAt: z.string(),
-    // The size of a song's file, for the player's list (game #1643)
-    songBytes: z.number().optional(),
-});
+const OwnedArtifactView = ArtifactView.extend({ updatedAt: z.string() });
 const OwnedArtifactPage = z.object({
     artifacts: z.array(OwnedArtifactView),
     total: z.number().int().min(0),
@@ -396,13 +360,11 @@ export class ArtifactsService {
         const { urlExpiresAt, media, ...shown } = answer.version;
         // An address that never stops (every artifact but a "Just you" one) has no life to tell
         const life = shown.url !== null && urlExpiresAt ? Date.parse(urlExpiresAt) - this.now() : NaN;
-        const song = answer.artifact.kind === "music" ? Song.safeParse(media?.[0]) : undefined;
         return {
             ...opened,
             ...(renderToken && intent === "window" && !answer.you.owner ? { renderToken } : {}),
             version: {
                 ...shown,
-                ...(song?.success ? { song: song.data } : {}),
                 ...(Number.isFinite(life) && life > 0
                     ? { urlLifeMs: life, ...(media?.length ? { urlHasMedia: true } : {}) }
                     : {}),
@@ -525,10 +487,10 @@ export class ArtifactsService {
 
     /**
      * Every artifact the person owns, from every chat and bot, newest change first, a page at a time (Your artifacts in
-     * the window, game #1609). A guest owns none. `kind` narrows it to the songs, for the player's list (game #1643).
+     * the window, game #1609). A guest owns none.
      */
-    listOwned(person: ArtifactPerson, offset = 0, kind?: "music"): Promise<OwnedArtifactPage> {
-        return this.call("/api/artifacts/owned", { person, offset, ...(kind ? { kind } : {}) }, OwnedArtifactPage);
+    listOwned(person: ArtifactPerson, offset = 0): Promise<OwnedArtifactPage> {
+        return this.call("/api/artifacts/owned", { person, offset }, OwnedArtifactPage);
     }
 
     private async call<T>(

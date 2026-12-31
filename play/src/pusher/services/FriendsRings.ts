@@ -3,7 +3,7 @@ import type { FriendsUpdateMessage, RingAnswer, RingReplyAnswer } from "@workadv
 import { AvailabilityStatus } from "@workadventure/messages";
 import type { SocketData } from "../models/Websocket/SocketData";
 import { cleanRoomName } from "./FriendsPresence";
-import type { FriendPlace, OrbitFriendRelationship, RingReach } from "./FriendsService";
+import type { FriendPlace, OrbitFriendRelationship } from "./FriendsService";
 import { FriendsError } from "./FriendsService";
 
 type RingsSocketData = Pick<
@@ -25,10 +25,8 @@ export interface FriendsRingsDependencies<S extends RingsSocket> {
     getRelationship(userUuid: string, targetUuid: string): Promise<OrbitFriendRelationship>;
     /** Who a signed-in player lets invite them, from Orbit. May reject with a FriendsError. */
     getSettings(userUuid: string): Promise<{ ringFrom: string }>;
-    /** Display names of a room; null when unknown, undefined when Orbit did not answer. Should not reject. */
-    lookupPlace(playUri: string): Promise<FriendPlace | null | undefined>;
-    /** What the house rules of the rooms the target is in say about this caller. May reject. */
-    getRingReach(callerUuid: string, playUris: string[]): Promise<RingReach>;
+    /** Display names of a room; null when unknown. Should not reject. */
+    lookupPlace(playUri: string): Promise<FriendPlace | null>;
     now?: () => number;
     newId?: () => string;
     /** How long the friend's card rings. */
@@ -136,14 +134,6 @@ export class FriendsRings<S extends RingsSocket> {
             return refusal("busy");
         }
 
-        // House rules where they are: a quiet room takes no invites, and a place can keep them to its members.
-        // Nothing is rung when Orbit cannot be asked.
-        const theirRooms = this.roomsOf(targetUuid);
-        const reach = await this.deps.getRingReach(callerUuid, theirRooms);
-        if (reach !== "ok") {
-            return refusal(reach === "off" ? "quiet" : "not_allowed");
-        }
-
         const callerData = callerSocket.getUserData();
         const playUri = callerData.roomId;
         const place = await this.deps.lookupPlace(playUri);
@@ -159,10 +149,6 @@ export class FriendsRings<S extends RingsSocket> {
         const targetSockets = this.deps.socketsOf(targetUuid);
         if (targetSockets.length === 0) {
             return refusal("offline");
-        }
-        // They moved while Orbit was asked: that room's rules are not known yet, so not now.
-        if (this.roomsOf(targetUuid).some((room) => !theirRooms.includes(room))) {
-            return refusal("busy");
         }
         if (BUSY_STATUSES.includes(this.deps.statusOf(targetUuid)) || this.ringByTarget.has(targetUuid)) {
             return refusal("busy");
@@ -180,8 +166,6 @@ export class FriendsRings<S extends RingsSocket> {
         this.ringByCaller.set(callerUuid, ring);
         this.ringByTarget.set(targetUuid, ring);
 
-        // Nothing names the caller's room when a house rule hides it, or when Orbit did not say whether one does.
-        const hideRoom = place === undefined || place?.hideRoomName === true;
         for (const socket of targetSockets) {
             this.send(socket, {
                 update: {
@@ -190,10 +174,8 @@ export class FriendsRings<S extends RingsSocket> {
                         ringId: id,
                         fromUuid: callerUuid,
                         fromName: callerData.name,
-                        // Where to go comes with the answer to "Come over", so the card needs no link to a hidden room.
-                        playUri: hideRoom ? "" : playUri,
-                        sameRoom: socket.getUserData().roomId === playUri,
-                        roomName: hideRoom ? "" : place?.room || cleanRoomName(callerData.roomName),
+                        playUri,
+                        roomName: place?.room || cleanRoomName(callerData.roomName),
                         worldName: place?.world ?? "",
                         universeName: place?.universe ?? "",
                         expiresInMs: this.ringMs,
@@ -220,18 +202,12 @@ export class FriendsRings<S extends RingsSocket> {
         if (action === "accept" && userUuid === ring.targetUuid) {
             this.finish(ring);
             this.sendToTarget(ring, "answered", socket);
-            // Where the caller is now, which is where the friend should go.
-            const playUri = ring.callerSocket.getUserData().roomId;
+            this.sendResult(ring, "accepted");
             // They came: the count of rings they did not answer starts over.
             this.cooldowns.delete(cooldownKey(ring.callerUuid, ring.targetUuid));
-            // Already in that room: they will not join it again, so they have arrived.
-            if (socket.getUserData().roomId === playUri) {
-                this.sendResult(ring, "arrived");
-            } else {
-                this.sendResult(ring, "accepted");
-                this.watchArrival(ring);
-            }
-            return { ok: true, playUri, callerUuid: ring.callerUuid };
+            this.watchArrival(ring);
+            // Where the caller is now, which is where the friend should go.
+            return { ok: true, playUri: ring.callerSocket.getUserData().roomId, callerUuid: ring.callerUuid };
         }
         if (action === "decline" && userUuid === ring.targetUuid) {
             this.finish(ring);
@@ -367,10 +343,6 @@ export class FriendsRings<S extends RingsSocket> {
         return undefined;
     }
 
-    private roomsOf(userUuid: string): string[] {
-        return Array.from(new Set(this.deps.socketsOf(userUuid).map((socket) => socket.getUserData().roomId)));
-    }
-
     /** The caller's own checks, which need no call to Orbit; run again once Orbit answered. */
     private refuseNow(callerUuid: string, targetUuid: string): RingAnswer | undefined {
         if (this.ringByCaller.has(callerUuid)) {
@@ -434,7 +406,7 @@ export class FriendsRings<S extends RingsSocket> {
         }
     }
 
-    private sendResult(ring: Ring<S>, result: "accepted" | "arrived" | "declined" | "no_answer"): void {
+    private sendResult(ring: Ring<S>, result: "accepted" | "declined" | "no_answer"): void {
         this.send(ring.callerSocket, {
             update: { $case: "ringResult", ringResult: { ringId: ring.id, targetUuid: ring.targetUuid, result } },
         });

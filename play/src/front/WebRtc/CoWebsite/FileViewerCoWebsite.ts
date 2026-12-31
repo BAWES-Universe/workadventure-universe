@@ -1,6 +1,4 @@
 import type { Readable } from "svelte/store";
-import type { ChatArtifact } from "../../Artifacts/ArtifactApi";
-import type { ArtifactsList } from "../../Artifacts/chatArtifactsList";
 import type { SharedItem } from "../../Chat/Components/Room/Details/SharedItems";
 import type { ChatFileToOpen } from "../../FileViewer/openFileViewer";
 import { SimpleCoWebsite } from "./SimpleCoWebsite";
@@ -14,38 +12,8 @@ export interface FileViewerAudio {
     startPlaying?: boolean;
     /** Opened from its chat card while it played there: it carries on from that second. */
     startAt?: number;
-    /** Opens another of the chat's songs in its place. Only a chat's song has it. */
-    openOther?: (file: ChatFileToOpen) => void;
-    /** A Music artifact: its file is asked for as the window opens, and `url` is empty until then. */
-    song?: FileViewerSong;
-}
-
-/** A song's file once it was read. */
-export interface LoadedSong {
-    /** A blob: address of it, or where it is served from when the page cannot hold it itself. */
-    url: string;
-    /** The name Download saves it under. */
-    fileName: string;
-    sizeBytes: number;
-    /** When this version was made. */
-    madeAt: string;
-    title: string;
-    maker: string;
-    version: number;
-}
-
-/** A song a Brick made and kept as a Music artifact (game #1643), as the window plays it. */
-export interface FileViewerSong {
-    id: string;
-    title: string;
-    maker: string;
-    version: number;
-    /** Asks for the song. The same answer until it is let go. */
-    load: (signal?: AbortSignal) => Promise<LoadedSong>;
-    /** Lets the file go, when the window no longer shows it. */
-    release: () => void;
-    /** Opened from Your artifacts: the window lists your songs, and a tap opens one in its place. */
-    yourMusic?: { songs: ArtifactsList; open: (artifact: ChatArtifact) => void };
+    /** Opens another of the chat's songs in its place. */
+    openOther: (file: ChatFileToOpen) => void;
 }
 
 /** Where a file the viewer shows comes from, and what its Download and Open in new tab buttons do. */

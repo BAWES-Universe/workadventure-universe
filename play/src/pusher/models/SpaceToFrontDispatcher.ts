@@ -24,8 +24,6 @@ function targetOf(event: NonNullable<PublicEvent["spaceEvent"]>["event"]): strin
         ? event.spaceStreamMessage.onlyFor || undefined
         : event?.$case === "spaceMessage"
         ? event.spaceMessage.onlyFor || undefined
-        : event?.$case === "spaceMessageTranscript"
-        ? event.spaceMessageTranscript.onlyFor || undefined
         : undefined;
 }
 
@@ -63,9 +61,6 @@ export function onlyForOfBotsOnly<E extends SpaceEventOneof>(event: E, sender: P
     }
     if (event?.$case === "spaceMessage") {
         return { ...event, spaceMessage: { ...event.spaceMessage, onlyFor: "" } };
-    }
-    if (event?.$case === "spaceMessageTranscript") {
-        return { ...event, spaceMessageTranscript: { ...event.spaceMessageTranscript, onlyFor: "" } };
     }
     return event;
 }

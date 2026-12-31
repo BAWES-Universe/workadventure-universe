@@ -9,19 +9,11 @@ export const VOICE_EXPRESSIONS: readonly VoiceExpression[] = ["restrained", "nat
 
 export type VoiceLanguage = { mode: "follow" } | { mode: "fixed"; code: string };
 
-/**
- * "all": every answer is read whole, in parts, on the maker's own speaking key. Left out: a long answer is said from its start,
- * then that the rest is in the chat.
- */
-export type VoiceAloud = "all";
-
 export interface VoiceProfile {
     recognition?: { providerId?: string; model?: string };
     speech?: { providerId?: string; model?: string; voiceId?: string; voiceName?: string };
     expression?: VoiceExpression;
     language?: VoiceLanguage;
-    /** Left out: the start, then the chat, as every Brick did before. */
-    aloud?: VoiceAloud;
 }
 
 /** A profile that names everything: what a published version holds. */
@@ -30,7 +22,6 @@ export interface FullVoiceProfile {
     speech: { providerId: string; model: string; voiceId: string; voiceName?: string };
     expression: VoiceExpression;
     language: VoiceLanguage;
-    aloud?: VoiceAloud;
 }
 
 /**
@@ -232,7 +223,6 @@ function readProfile(value: unknown): VoiceProfile {
         const code = text(value.language.code);
         profile.language = value.language.mode === "fixed" && code ? { mode: "fixed", code } : { mode: "follow" };
     }
-    if (value.aloud === "all") profile.aloud = "all";
     return profile;
 }
 
@@ -374,50 +364,6 @@ export function sourceOf(voice: BotVoice, profile: VoiceProfile, part: VoicePart
     return { kind: "gone", providerId };
 }
 
-/**
- * The companies whose connector in the voice worker passes "How it speaks" on to the company, for a speaking model and for a
- * talking model (voice-worker/src: the connectors that read `expression`). Every other company sounds the same whichever is
- * picked, so the row isn't offered for it: a setting that changes nothing is never shown. Add a company here in the same change
- * that makes its connector use the style.
- */
-const STYLE_REACHES: Record<"speech" | "talk", ReadonlySet<string>> = {
-    speech: new Set(["cartesia", "elevenlabs"]),
-    // Azure OpenAI runs on the OpenAI connector, so it passes the style on the same way
-    talk: new Set(["aws", "azure", "google", "openai", "ultravox", "xai", "zoom"]),
-};
-
-/** Cartesia is sent the style only on Sonic 3 and newer: its older models refuse it (voice-worker/src/cartesia.ts). */
-const CARTESIA_TAKES_STYLE = /^sonic-(?:[3-9]|latest)/;
-
-const speakingModelReaches = (adapter: string, model: string | undefined): boolean =>
-    STYLE_REACHES.speech.has(adapter) && (adapter !== "cartesia" || !model || CARTESIA_TAKES_STYLE.test(model));
-
-/**
- * Whether "How it speaks" changes how this profile's speaking sounds. True when the company can't be told (a server provider
- * Universe AI no longer starts bots on, a key that went away), so nothing is hidden on a guess.
- */
-export function styleReaches(voice: BotVoice, profile: VoiceProfile): boolean {
-    const source = sourceOf(voice, profile, "speech");
-    if (source.kind === "key") {
-        const model = source.key.models.find(
-            (candidate) => candidate.id === profile.speech?.model && modelDoes(candidate, "speech")
-        );
-        // A model the key no longer lists can't say whether it speaks or talks live, so nothing is hidden on a guess
-        if (!model) return true;
-        return model.kind === "talk"
-            ? STYLE_REACHES.talk.has(source.key.adapter)
-            : speakingModelReaches(source.key.adapter, model.id);
-    }
-    if (source.kind === "universe-ai") {
-        const uai = voice.universeAi.speech;
-        const providerId = profile.speech?.providerId;
-        // Universe AI speaks with speaking models only
-        if (uai?.adapter && (!providerId || uai.providerId === providerId))
-            return speakingModelReaches(uai.adapter, profile.speech?.model ?? uai.model);
-    }
-    return true;
-}
-
 /** Why the voice of a bot that is on does not speak now, or null when it does. The payer is never changed for it. */
 export type VoicePause =
     | { kind: "key-down"; part: VoicePart; key: VoiceKey; reason: string | null; since: string | null }
@@ -444,64 +390,6 @@ export function pauseOf(voice: BotVoice, profile: VoiceProfile): VoicePause | nu
         }
     }
     return null;
-}
-
-// ---------------------------------------------------------------------------------------------------------------------
-// What it speaks with right now
-
-/**
- * What the bot server says a bot speaks with now (GET <bot server>/api/bots/:id/voice/speaking, Orbit's `voice/active`).
- * Orbit swaps the saved voice while its company is off (a matched voice), and does not save that in the profile.
- */
-export interface SpeakingNowAnswer {
-    speaks: boolean;
-    reason: string | null;
-    profile: { speech: FullVoiceProfile["speech"] } | null;
-}
-
-export function readSpeakingNow(data: unknown): SpeakingNowAnswer | null {
-    if (!isRecord(data) || typeof data.speaks !== "boolean") return null;
-    const { speech } = readProfile(data);
-    const full =
-        speech?.providerId && speech.model && speech.voiceId
-            ? {
-                  speech: {
-                      providerId: speech.providerId,
-                      model: speech.model,
-                      voiceId: speech.voiceId,
-                      ...(speech.voiceName ? { voiceName: speech.voiceName } : {}),
-                  },
-              }
-            : null;
-    return { speaks: data.speaks, reason: text(data.reason) ?? null, profile: full };
-}
-
-/**
- * How a Universe AI voice stands against the saved one, for a bot that is on and not paused. `spoken` is for showing only,
- * never for saving: the saved voice is the one that comes back. Null when the saved voice is what it speaks with.
- */
-export function replacedVoice(
-    voice: BotVoice,
-    saved: VoiceProfile,
-    now: SpeakingNowAnswer
-): { spoken: VoiceProfile; pause: null } | { spoken: null; pause: VoicePause } | null {
-    // A lent key's voice is never swapped
-    if (sourceOf(voice, saved, "speech").kind !== "universe-ai") return null;
-    if (!now.speaks) {
-        // Its voice company is off with nothing to stand in: it answers in text. A lent listening key that no longer
-        // lists its model is another matter, and is not called Universe AI's
-        const listens = sourceOf(voice, saved, "recognition");
-        const ears =
-            listens.kind !== "key" || listens.key.models.some((model) => model.id === saved.recognition?.model);
-        return now.reason === "provider" && ears
-            ? { spoken: null, pause: { kind: "universe-ai-off", part: "speech" } }
-            : null;
-    }
-    if (!now.profile) return null;
-    const { speech } = now.profile;
-    // A newer model of the same company with the same voice is not another voice
-    if (speech.providerId === saved.speech?.providerId && speech.voiceId === saved.speech?.voiceId) return null;
-    return { spoken: { ...saved, speech }, pause: null };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -712,18 +600,6 @@ export function settleTalk(voice: BotVoice, next: FullVoiceProfile): FullVoicePr
     return moved ? { ...next, recognition: moved } : next;
 }
 
-/**
- * A profile as it is saved: a talking model kept whole (`settleTalk`), and "All of it" only while speaking is on a key. Universe
- * AI doesn't pay for reading every answer whole, and Orbit refuses such a profile, so moving speaking off a key drops it.
- */
-export function settleVoice(voice: BotVoice, next: FullVoiceProfile): FullVoiceProfile {
-    const settled = settleTalk(voice, next);
-    if (!settled.aloud || sourceOf(voice, settled, "speech").kind === "key") return settled;
-    const rest = { ...settled };
-    delete rest.aloud;
-    return rest;
-}
-
 /** The models a source offers for a job, as the selects list them. */
 export function modelsOf(voice: BotVoice, part: VoicePart, source: PartSource): Array<{ id: string; label?: string }> {
     if (source.kind === "key") {
@@ -864,7 +740,6 @@ export function fullProfile(profile: VoiceProfile): FullVoiceProfile | null {
         },
         expression: profile.expression ?? "natural",
         language: profile.language ?? { mode: "follow" },
-        ...(profile.aloud ? { aloud: profile.aloud } : {}),
     };
 }
 
@@ -980,28 +855,6 @@ export function voiceLanguages(list: VoiceChoice[]): string[] {
         }
     }
     return seen;
-}
-
-/** Every two-letter language (ISO 639-1). */
-const LANGUAGE_CODES = (
-    "aa ab ae af ak am an ar as av ay az ba be bg bh bi bm bn bo br bs ca ce ch co cr cs cu cv cy da de dv dz ee el " +
-    "en eo es et eu fa ff fi fj fo fr fy ga gd gl gn gu gv ha he hi ho hr ht hu hy hz ia id ie ig ii ik io is it iu " +
-    "ja jv ka kg ki kj kk kl km kn ko kr ks ku kv kw ky la lb lg li ln lo lt lu lv mg mh mi mk ml mn mr ms mt my na " +
-    "nb nd ne ng nl nn no nr nv ny oc oj om or os pa pi pl ps pt qu rm rn ro ru rw sa sc sd se sg si sk sl sm sn so " +
-    "sq sr ss st su sv sw ta te tg th ti tk tl tn to tr ts tt tw ty ug uk ur uz ve vi vo wa wo xh yi yo za zh zu"
-).split(" ");
-
-/**
- * What "Always one language" offers: every language, whatever the company's voices list, as any voice may be picked for any
- * language. `also` (the one set, and the listed ones, some of which have no two-letter code) stays in. Sorted by name in
- * the page's language; one the browser cannot name is left out.
- */
-export function languageChoices(also: string[], lang: string): string[] {
-    const named = LANGUAGE_CODES.filter((code) => languageName(code, lang) !== code);
-    const collator = new Intl.Collator(lang);
-    return [...new Set([...named, ...also])].sort((a, b) =>
-        collator.compare(languageName(a, lang), languageName(b, lang))
-    );
 }
 
 /** The voices that match what was typed and the language picked ("" is any). */

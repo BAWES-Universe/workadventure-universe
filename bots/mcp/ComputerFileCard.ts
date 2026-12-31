@@ -12,6 +12,7 @@
  */
 import type { ToolServerEntry } from './MCPConnector';
 import type { AskLine, CardWords } from './ApprovalCard';
+import { sayable } from './SpokenAsk';
 import type { GateDecision } from './ToolGate';
 
 /** The saved action of the ask-first card. */
@@ -187,6 +188,19 @@ export function fileCardWords(toolName: string, args: Record<string, unknown>): 
         buttons: { approve: 'Start on the computer', decline: 'Not now' },
         unfolded: true,
     };
+}
+
+/** The first card's question, said out loud: the file, the job, what it does and what it uses, from the arguments the card holds. */
+export function fileQuestion(toolName: string, args: unknown, arabic: boolean): string | null {
+    const shown = toolName === COMPUTER_FILE_JOB_TOOL ? fileJobArgsOf(args) : null;
+    if (!shown) return null;
+    const end = (text: string) => text.replace(/[.!؟?]+$/, '');
+    const what = shown.details ? `${end(shown.job)}. ${end(shown.details)}` : end(shown.job);
+    return sayable(
+        arabic
+            ? `سأستخدم الملف ${shown.name} على الكمبيوتر: ${what}. ${shown.writes ? 'قد يغيّر أو يرسل أشياء.' : 'للاطلاع فقط.'} يستهلك من وقت الكمبيوتر. تمام؟`
+            : `I'll use the file ${shown.name} on my computer: ${what}. ${shown.writes ? 'It may change or send things.' : 'It only looks.'} It uses your computer time. OK?`
+    );
 }
 
 /** The gate's answer for these tools: always ask, under the heading that is never remembered. Nothing is looked up in Orbit's tool catalogue. */

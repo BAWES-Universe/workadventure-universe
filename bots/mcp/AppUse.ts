@@ -86,6 +86,8 @@ export interface AppUseRequest {
     /** The job asked for and the names of the inputs this ask carries (never their values): needed when someone else asks (#2006). */
     tool?: string;
     argumentNames?: string[];
+    /** The "allow more" approvals this call was let through by, when no card was shown (see `allowedByHeader`). */
+    grantIds?: readonly string[];
 }
 
 /** Asks Orbit. Never throws: when Orbit can't be asked the answer is `unavailable`. */
@@ -105,6 +107,14 @@ export function useBody(request: AppUseRequest): Record<string, unknown> {
         ...(request.tool ? { tool: request.tool } : {}),
         ...(request.argumentNames ? { argumentNames: request.argumentNames } : {}),
     };
+}
+
+/**
+ * The "allow more" approvals a call was let through by, told to Orbit with the step that sends it: Orbit refuses once one of them has ended
+ * (a new sign-in saved after the lookup). A header, never a body field: Orbit's bodies are strict, so an older Orbit takes the call as before.
+ */
+export function allowedByHeader(grantIds: readonly string[] | undefined): Record<string, string> {
+    return grantIds?.length ? { 'X-Allowed-By-Grant': grantIds.join(',') } : {};
 }
 
 const isNames = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
@@ -142,7 +152,7 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
                 `${where.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use`,
                 useBody(request),
                 {
-                    headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+                    headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...allowedByHeader(request.grantIds) },
                     timeout: TIMEOUT_MS,
                     validateStatus: (status) => (status >= 200 && status < 300) || status === 404,
                 }
@@ -338,7 +348,7 @@ export function withStructured<T extends unknown[]>(content: T, structured: unkn
     if (structured !== null && typeof structured === 'object') Object.defineProperty(content, STRUCTURED, { value: structured, enumerable: false });
     return content;
 }
-function structuredOf(content: unknown[]): unknown {
+export function structuredOf(content: unknown[]): unknown {
     return (content as unknown as Record<symbol, unknown>)[STRUCTURED];
 }
 

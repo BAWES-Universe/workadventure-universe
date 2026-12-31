@@ -20,7 +20,6 @@ import {
     GOOGLE_DRIVE_PICKER_CLIENT_ID,
 } from "../enums/EnvironmentVariable";
 import { validateQuery } from "../services/QueryValidator";
-import { friendLinkTarget } from "../../common/FriendLink";
 import { BaseHttpController } from "./BaseHttpController";
 import { gitHubHandOverPage } from "./GitHubHandOverPage";
 
@@ -170,11 +169,6 @@ export class FrontController extends BaseHttpController {
                 return;
             }
             return this.displayManifestJson(req, res, query.url);
-        });
-
-        // A friend link ("Add a friend" in People): the game shows that player's card.
-        this.app.get("/u/:code", (req: Request, res: Response) => {
-            res.redirect(303, friendLinkTarget(String(req.params.code)));
         });
 
         this.app.get("/login", (req: Request, res: Response) => {

@@ -1,14 +1,19 @@
-import { get } from "svelte/store";
+import { derived, get } from "svelte/store";
 import { FilterType } from "@workadventure/messages";
 import { botApiService } from "../../../external-modules/bots/services/BotApiService";
 import { localUserStore } from "../../../Connection/LocalUserStore";
 import { gameSceneStore } from "../../../Stores/GameSceneStore";
 import { setCallMicGate } from "../../../Space/CallMicGate";
-import { localVoiceIndicatorStore, requestedMicrophoneState } from "../../../Stores/MediaStore";
-import { botCallStore } from "./CallStore";
+import {
+    availabilityStatusStore,
+    localVoiceIndicatorStore,
+    requestedMicrophoneState,
+} from "../../../Stores/MediaStore";
+import { botCallStore, callFeelingStore, callStopSpeakingStore } from "./CallStore";
+import { carryCall, type CallChatSpace } from "./CallChat";
 import { createCallConnection, type CallSpaceLike } from "./CallConnection";
 import { createCallRuntime } from "./CallRuntime";
-import { nearbyNowFor } from "./NearbyNow";
+import { nearbyNowFor, someoneBeside } from "./NearbyNow";
 
 /**
  * The one call this browser can have with a bot (game #2004), wired to the real game: the bot server, the scene's spaces
@@ -25,6 +30,12 @@ function currentScene() {
 let callScene: ReturnType<typeof currentScene> | undefined;
 
 const callerUuid = (): string => localUserStore.getLocalUser()?.uuid ?? "";
+
+/** Who is with the person in the game right now, for the call's walk-up card and for what the bot is told. */
+const nearby = nearbyNowFor(() => ({
+    uuid: localUserStore.getLocalUser()?.uuid,
+    chatId: localUserStore.getChatId() ?? undefined,
+}));
 
 export const callConnection = createCallConnection({
     store: botCallStore,
@@ -48,6 +59,17 @@ export const callConnection = createCallConnection({
     },
     leaveSpace: (space) => (callScene ?? currentScene()).spaceRegistry.leaveSpace(space as never),
     setGate: setCallMicGate,
+    carry: (botId, space, room) =>
+        carryCall({
+            botId,
+            space: space as unknown as CallChatSpace,
+            room,
+            store: botCallStore,
+            stopSpeaking: callStopSpeakingStore,
+            feeling: callFeelingStore,
+            beside: derived([nearby, availabilityStatusStore], ([now, status]) => someoneBeside(now, status)),
+            now: () => Date.now(),
+        }),
     microphone: {
         isOn: () => get(requestedMicrophoneState),
         turnOn: () => requestedMicrophoneState.enableMicrophone(),
@@ -83,10 +105,7 @@ export const stopClearingEndedCalls = botCallStore.subscribe((call) => {
  */
 export const callRuntime = createCallRuntime({
     store: botCallStore,
-    nearby: nearbyNowFor(() => ({
-        uuid: localUserStore.getLocalUser()?.uuid,
-        chatId: localUserStore.getChatId() ?? undefined,
-    })),
+    nearby,
     speaking: localVoiceIndicatorStore,
     now: () => Date.now(),
 });

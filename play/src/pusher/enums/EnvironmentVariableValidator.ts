@@ -302,14 +302,6 @@ export const EnvironmentVariables = z.object({
         .describe(
             "An approximation of the maximum number of videos displayed at once. If there are more videos to display, the user will have to scroll. The number of videos can sometimes be slightly greater (MAX_DISPLAYED_VIDEOS + number of videos to display % number of videos per row). This is useful to avoid overloading the Livekit server when a lot of people are in the same room."
         ),
-    BROADCAST_NEARBY_VOLUME: z
-        .string()
-        .optional()
-        .transform((val) => toNumber(val, 0.5))
-        .refine((val) => val >= 0 && val <= 1, "BROADCAST_NEARBY_VOLUME must be a number from 0 to 1")
-        .describe(
-            "How loud nearby talk (bubbles and meeting rooms) plays while someone broadcasts, from 0 to 1. 1 keeps it at full volume. Defaults to 0.5"
-        ),
     NODE_ENV: z.string().optional().describe("Node.js environment: 'development', 'production', or 'test'"),
     CONTACT_URL: AbsoluteOrRelativeUrl.optional().describe("URL for users to contact support or administrators"),
     POSTHOG_API_KEY: z.string().optional().describe("PostHog API key for analytics tracking"),

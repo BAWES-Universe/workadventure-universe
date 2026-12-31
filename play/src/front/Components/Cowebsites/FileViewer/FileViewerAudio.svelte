@@ -20,8 +20,7 @@
         windowAudioElement,
         type Bands,
     } from "../../../FileViewer/audioWaves";
-    import type { FileViewerAudio, LoadedSong } from "../../../WebRtc/CoWebsite/FileViewerCoWebsite";
-    import type { ChatArtifact } from "../../../Artifacts/ArtifactApi";
+    import type { FileViewerAudio } from "../../../WebRtc/CoWebsite/FileViewerCoWebsite";
     import {
         IconAlertTriangle,
         IconDownload,
@@ -38,12 +37,9 @@
 
     /**
      * A song or other audio file in the window: a stage of ribbons that move with the music, its title, a scrubber with
-     * the song's shape, the controls, and the chat's other songs, or your own songs for a Music artifact (game #1643).
-     * Only one audio plays at a time, as in the chat.
+     * the song's shape, the controls, and the chat's other songs. Only one audio plays at a time, as in the chat.
      */
     export let audio: FileViewerAudio;
-    /** A Music artifact's song, once read: its title, bot, size and time. */
-    export let loadedSong: LoadedSong | undefined = undefined;
     export let name: string;
     export let senderName: string | undefined = undefined;
     export let sentByMe = false;
@@ -102,7 +98,6 @@
     // sheet, whose lower part the chat's sheet can cover.
     $: pinned = $openHereFloatsStore && width > 0 && queue !== null && height - queue.offsetTop >= QUEUE_MIN_HEIGHT;
     $: title =
-        loadedSong?.title ??
         audioFileTitle(name) ??
         (sentByMe
             ? $LL.chat.audioFile.untitled()
@@ -118,72 +113,10 @@
     // The chat's songs, newest first, as its Files list shows them. Nothing is downloaded until one is picked.
     const inChat = audio.inChat;
     const tracks: Readable<SharedItem[]> = inChat?.tracks ?? readable([]);
-    // Opened from Your artifacts, the list is your own songs, a page at a time.
-    const yourMusic = audio.song?.yourMusic;
-    const songs = yourMusic?.songs;
-    const songState: Readable<{
-        artifacts: ChatArtifact[];
-        total: number;
-        next: number | null;
-        loading: boolean;
-        failed: boolean;
-        loaded: boolean;
-    }> = songs ?? readable({ artifacts: [], total: 0, next: null, loading: false, failed: false, loaded: false });
-
-    $: rows = yourMusic
-        ? $songState.artifacts.map((artifact) => ({
-              key: artifact.id,
-              title: artifact.title,
-              sub: [
-                  $LL.chat.artifacts.versionRow({ version: artifact.version }),
-                  artifact.songBytes !== undefined ? formatFileSize(artifact.songBytes) : undefined,
-                  sentLabel(new Date(artifact.updatedAt), $locale),
-              ]
-                  .filter(Boolean)
-                  .join(" · "),
-          }))
-        : $tracks.map((track) => ({
-              key: track.key,
-              title: audioFileTitle(track.name) ?? $LL.chat.audioFile.untitled(),
-              sub: [
-                  sharedSender(track.message, $LL.chat.details.you()),
-                  track.size !== undefined ? formatFileSize(track.size) : undefined,
-                  sentLabel(track.message.date, $locale),
-              ]
-                  .filter(Boolean)
-                  .join(" · "),
-          }));
-    $: currentKey = audio.song?.id ?? inChat?.key;
-    $: index = rows.findIndex((row) => row.key === currentKey);
-    $: currentTrack = inChat && index >= 0 ? $tracks[index] : undefined;
-    // Previous and Next only when the list has other songs to go to.
-    $: hasList = index >= 0 && rows.length > 1;
-    // The song playing may be further down than the first page of your songs.
-    $: if (yourMusic && $songState.loaded && index < 0) moreSongs();
-
-    function moreSongs(): void {
-        if ($songState.failed || $songState.loading || $songState.next === null) return;
-        songs?.loadMore().catch((error) => console.warn(error));
-    }
-
-    // The next page of your songs as the end of the list comes into view.
-    function loadsMore(node: HTMLElement) {
-        if (typeof IntersectionObserver === "undefined") return {};
-        const observer = new IntersectionObserver((entries) => {
-            if (entries.some((entry) => entry.isIntersecting)) moreSongs();
-        });
-        observer.observe(node);
-        return { destroy: () => observer.disconnect() };
-    }
-
-    function openAt(at: number): void {
-        if (!yourMusic) {
-            openTrack($tracks[at]);
-            return;
-        }
-        const artifact = $songState.artifacts[at];
-        if (artifact) yourMusic.open(artifact);
-    }
+    $: index = inChat ? $tracks.findIndex((track) => track.key === inChat.key) : -1;
+    $: currentTrack = index >= 0 ? $tracks[index] : undefined;
+    // Previous and Next only when the chat has other songs to go to.
+    $: hasList = index >= 0 && $tracks.length > 1;
     // The song playing is in sight in the list when the window opens on it.
     $: if (pinned && queueList && index >= 0) showCurrent(index).catch((error) => console.warn(error));
 
@@ -204,7 +137,7 @@
         if (!track || !inChat || openingKey === track.key) return;
         stopOpening?.();
         const go = (trackUrl: string) =>
-            audio.openOther?.({
+            audio.openOther({
                 url: trackUrl,
                 name: track.name,
                 senderName: sharedSender(track.message, $LL.chat.details.you()),
@@ -244,7 +177,7 @@
 
     function previous(): void {
         if (current > RESTART_AFTER_SECONDS || index <= 0) seekTo(0);
-        else openAt(index - 1);
+        else openTrack($tracks[index - 1]);
     }
 
     // The shape of the whole song, read from the copy chat already holds in memory.
@@ -510,22 +443,10 @@
         <div class="track-title">{title}</div>
         <div class="track-sub">
             {[
-                loadedSong
-                    ? loadedSong.maker
-                    : audioFileTitle(name)
-                    ? sentByMe
-                        ? $LL.chat.details.you()
-                        : senderName
-                    : undefined,
-                loadedSong
-                    ? sentLabel(new Date(loadedSong.madeAt), $locale)
-                    : currentTrack
-                    ? sentLabel(currentTrack.message.date, $locale)
-                    : undefined,
+                audioFileTitle(name) ? (sentByMe ? $LL.chat.details.you() : senderName) : undefined,
+                currentTrack ? sentLabel(currentTrack.message.date, $locale) : undefined,
                 kind,
-                loadedSong
-                    ? formatFileSize(loadedSong.sizeBytes)
-                    : currentTrack?.size !== undefined
+                currentTrack?.size !== undefined
                     ? formatFileSize(currentTrack.size)
                     : fileSize !== undefined
                     ? formatFileSize(fileSize)
@@ -628,8 +549,8 @@
                     type="button"
                     class="tbtn"
                     aria-label={$LL.chat.audioFile.next()}
-                    disabled={index >= rows.length - 1}
-                    on:click={() => openAt(index + 1)}
+                    disabled={index >= $tracks.length - 1}
+                    on:click={() => openTrack($tracks[index + 1])}
                 >
                     <IconPlayerSkipForwardFilled font-size="22" />
                 </button>
@@ -685,21 +606,17 @@
 
     {#if hasList}
         <div class="queue" bind:this={queue}>
-            <div class="queue-label">
-                {yourMusic
-                    ? $LL.chat.audioFile.yourMusic({ count: $songState.total })
-                    : $LL.chat.audioFile.inThisChat({ count: $tracks.length })}
-            </div>
+            <div class="queue-label">{$LL.chat.audioFile.inThisChat({ count: $tracks.length })}</div>
             <div class="queue-list" bind:this={queueList}>
-                {#each rows as row, position (row.key)}
+                {#each $tracks as track, position (track.key)}
                     {@const isCurrent = position === index}
                     <button
                         type="button"
                         class="queue-row"
                         class:current={isCurrent}
                         aria-current={isCurrent ? "true" : undefined}
-                        aria-busy={openingKey === row.key}
-                        on:click={() => !isCurrent && openAt(position)}
+                        aria-busy={openingKey === track.key}
+                        on:click={() => !isCurrent && openTrack(track)}
                     >
                         <span class="queue-mark">
                             {#if isCurrent && playing}
@@ -709,14 +626,21 @@
                             {/if}
                         </span>
                         <span class="queue-text">
-                            <span class="queue-title">{row.title}</span>
-                            <span class="queue-sub">{row.sub}</span>
+                            <span class="queue-title"
+                                >{audioFileTitle(track.name) ?? $LL.chat.audioFile.untitled()}</span
+                            >
+                            <span class="queue-sub">
+                                {[
+                                    sharedSender(track.message, $LL.chat.details.you()),
+                                    track.size !== undefined ? formatFileSize(track.size) : undefined,
+                                    sentLabel(track.message.date, $locale),
+                                ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                            </span>
                         </span>
                     </button>
                 {/each}
-                {#if yourMusic && $songState.next !== null}
-                    <span aria-hidden="true" use:loadsMore />
-                {/if}
             </div>
         </div>
     {/if}

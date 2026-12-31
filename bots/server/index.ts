@@ -21,12 +21,10 @@ import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
-import { RedisReceipts } from './BrickReceipts';
-import { brickSpeaker } from './BrickSpeaker';
-import { RedisOffers, setOfferStore } from '../ai/BrickCheckChat';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { rememberingAsks, sayingCallReplies } from './CallReplies';
+import { privateWordsStore } from '../mcp/PrivateWords';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
 import { ModelTaskRunner } from './BrickTaskModel';
 import { TaskApps } from './BrickTaskApps';
@@ -54,6 +52,7 @@ import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
 import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
+import { isOwnAction, ownEntry, ownVerdict } from '../mcp/OwnActionCard';
 import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
 import { createMatrixAppServiceRouter, type MatrixAppServiceRouter } from '../matrix/MatrixAppServiceRouter';
 import { createEventInbox, RECOVER_EVERY_MS } from '../matrix/MatrixEventInbox';
@@ -116,8 +115,6 @@ const aiService = botManager.getAIService();
 wireComputerStartKeys(aiService, () => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected());
 // A bot whose owner turned "Show app use" off stays off through a restart of this server while Orbit does not answer (game #2173)
 BaseBehavior.setToolCallsSettingStore(new RedisToolCallsSettingStore(() => botRegistry.evidenceClient() as unknown as ToolCallsRedis | null));
-// Which offers a yes already made something for: shared between servers, so a replayed yes cannot make it twice
-setOfferStore(new RedisOffers(() => botRegistry.evidenceClient(), undefined, () => botRegistry.sharedStoreExpected()));
 // The address a Brick's computer calls for its AI (OpenAI format, /v1): Orbit checks the key and the room, the provider's key stays here
 // The relay notes what it refused for a person's allowance or rules, and the runner of the same job reads it to tell whose failure a turn was
 // and records how each model call ended in Orbit's durable fault record, which Orbit judges a failed job's refund by (never held up for it)
@@ -211,10 +208,12 @@ const approvals = new ToolApprovals({
     nearby: nearbyAsks,
     questions,
     // The two cards of a chat file going to the Brick's computer are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
+    // So are the Brick's own actions that can't be undone, asked for out loud (ai/OwnActions.ts)
+    gate: { decide: async (call) => (isOwnAction(call.toolName, call.serverId) ? ownVerdict() : isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : aiService.gate.decide(call)) },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: async (botId, toolName, serverId) => (isOwnAction(toolName, serverId) ? ownEntry(botId, toolName) : isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
         run: async (botId, entry, toolName, args, playerUuid, use) => {
+            if (isOwnAction(toolName, entry.serverId)) return aiService.runOwnAction(botId, args, playerUuid, use.callId);
             // The tap on "Start on the computer": the job starts from the arguments the card was saved with
             if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
             // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on
@@ -242,6 +241,15 @@ const approvals = new ToolApprovals({
         keep: (actionId, audience) => botRegistry.keepCardAudience(actionId, audience),
         read: (actionId) => botRegistry.cardAudience(actionId),
     },
+    // A memory's words on a card and in the spoken question are redacted once it ends (PrivateWords). What is still to take out
+    // is kept in the shared store, so a restart does not leave them; with a store expected and away, the words are not sent
+    privateWords: {
+        chat: {
+            find: (botId, roomId, mark, since) => (matrixBridge ? matrixBridge.privateWordsIn(botId, roomId, mark, since) : Promise.reject(new Error('Direct messages are off'))),
+            redact: (botId, roomId, eventId) => (matrixBridge ? matrixBridge.redactPrivateWords(botId, roomId, eventId) : Promise.reject(new Error('Direct messages are off'))),
+        },
+        store: privateWordsStore(() => botRegistry.evidenceClient(), () => botRegistry.sharedStoreExpected()),
+    },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
@@ -252,6 +260,7 @@ const approvals = new ToolApprovals({
 // A call waiting on a card is not a quiet one (#2004): the server's own quiet end asks before it hangs up
 botManager.setCallCards((botId, roomId, account, since) => approvals.shownSince(botId, roomId, { uuid: account } as Parameters<typeof approvals.shownSince>[2], since));
 aiService.useApprovals(approvals);
+approvals.clearPrivateWords();
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;
 let directChat: ((botId: string, chatId: string) => Promise<DirectChatAnswer>) | undefined;
@@ -357,7 +366,7 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         // A line said in a live call is answered out loud there too (#2004)
-        reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks), approvalAsks.since),
+        reply: sayingCallReplies(botManager, (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks), approvalAsks.since, approvals),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
@@ -445,7 +454,13 @@ async function setupMatrix(): Promise<void> {
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
             keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },
-        brickSpeaker(bridge),
+        {
+            // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
+            say: async (brickId, matrixUserId, text, transactionId, extra) => {
+                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
+                return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
+            },
+        },
         console,
         // Watches, briefings and goals run on the Brick's own model, as system jobs
         new ModelTaskRunner({
@@ -467,9 +482,7 @@ async function setupMatrix(): Promise<void> {
                     return aiService.runApprovedTool(brickId, entry, toolName, args, ownerId, config?.toolTimeoutSeconds, use);
                 },
             }),
-        }),
-        // A report that Orbit has not kept yet survives a restart or a move of the lease (no Redis: memory only)
-        new RedisReceipts(() => botRegistry.evidenceClient(), console, () => botRegistry.sharedStoreExpected())
+        })
     );
     brickRunner.start(BRICK_DUE_EVERY_MS);
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.

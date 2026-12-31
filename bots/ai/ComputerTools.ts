@@ -64,7 +64,7 @@ export function computerToolsNote(): string {
     return [
         'Your computer: you have your own computer (use_computer). Choose in this order: answer yourself, then an App you have, then the computer. Use it without hesitation for any job an App or your own knowledge cannot do, such as a page that needs a real browser, files, or code.',
         'It does one writing job at a time: a second job waits its turn, and you say so in one line. Never say how much of their month is left, and never name a price, a size or a machine.',
-        'Paying and sending the person\'s own details are theirs: you stop and ask them, you never do them alone.',
+        'Paying, deleting anything for good and sending the person\'s own details are theirs: you stop and ask them, you never do them alone.',
         OFFER_FILE_NOTE,
         computerControlNote(),
     ].join('\n');
@@ -275,6 +275,10 @@ export interface ComputerToolContext {
     reviewed?: ReadonlySet<string>;
     /** Called once a job is running, so a development server can pretend to do it. */
     onStarted?: (jobId: string) => void;
+    /** Set where a spoken yes allowed this start: whether they have said no or wait since. Asked right before anything is sent. */
+    calledOff?: () => boolean;
+    /** Set where this start takes up a “Start a new job?” card: the card's button and a yes to it share the key kept here. */
+    newJobCard?: { key?: string };
     /**
      * "Try again" (piece 8): the ended job Orbit named for this turn, only when the person's words ask to try again or this is their first message since Brick told them how it ended
      * (`ComputerTryAgain`). A `use_computer` with `try_again: true` carries THAT job on, under its title; without it (or without `try_again`) a start is an ordinary fresh job.
@@ -378,6 +382,7 @@ const dispatchedTurns = new WeakSet<Map<string, StartKeyEntry>>();
 const turnEpochs = new WeakMap<Map<string, StartKeyEntry>, number>();
 const epochOf = (starts: Map<string, StartKeyEntry> | undefined): number => (starts ? (turnEpochs.get(starts) ?? 0) : 0);
 const OVERTAKEN_NOTE = 'They wrote again while this was being checked, so nothing was started by this call.';
+const CALLED_OFF_NOTE = 'They said no or wait after their yes, so nothing was started. Say so in one plain sentence.';
 const START_DISPATCHED_NOTE = 'A start for this person was already sent in this same turn, so this call sent nothing more and asked them nothing. Do not call use_computer again in this turn. Say nothing more about starting: what that start did is told to them separately.';
 const TRY_AGAIN_HELD_NOTE = 'They asked to try a job again and it could not be found just now, so NOTHING was started: a retry never becomes a new job on its own. Say in one plain sentence that it could not be checked and they can ask again in a moment. Do not call use_computer again for it in this turn.';
 /** The note when an ordinary start of this turn is held back by a retry that found nothing (see `TRY_AGAIN_HELD_SLOT`), else undefined. */
@@ -720,6 +725,13 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
     const current: StoredStartPayload = { title: job, ...(brief ? { brief } : {}), ...(args.reads_only === true ? { writes: false } : {}), ...(plan ? { plan } : {}), ...(context.origin ? { origin: context.origin } : {}), ...(carryOn ? { continues: carryOn.id } : {}) };
     // A new start of THIS inbound event has the key its event, chat and ordinal make (the same event again, the same key); a start the chat did not come from has a random one
     const newKey = (): string => {
+        const card = context.newJobCard;
+        if (card?.key) return card.key;
+        const key = freshKey();
+        if (card) card.key = key;
+        return key;
+    };
+    const freshKey = (): string => {
         if (!context.inbound || !context.confirmations) return timedKey(Date.now(), randomUUID().replace(/-/g, ''));
         // A reply written again has a new queue that counts from 0, but the starts the first one made are kept (their entries stay for the turn): a new start never takes the key of a kept one
         const kept = new Set<string>();
@@ -792,6 +804,8 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             // Only a record this call stored (the one another server stored for the same key is that server's: its send may be open), and then only while no other server has been given it since:
             // one that was may be sending the same key right now, and the record is what lets the next ask find that start
             if (ownsRecord) await context.startKeyStore?.delete(scope, startKey, { unlessRead: true }).catch(() => undefined);
+            // Nothing was made under it: a later yes to the card is a new start
+            if (context.newJobCard?.key === startKey) delete context.newJobCard.key;
             leave();
         };
         let looked: StartAnswer | undefined;
@@ -852,6 +866,10 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             if (heldNote) {
                 if (!priorSend) await dropKey();
                 return { started: false, success: false, note: heldNote };
+            }
+            if (context.calledOff?.()) {
+                if (!priorSend) await dropKey();
+                return { started: false, success: false, note: CALLED_OFF_NOTE };
             }
             // From here a start is on its way, whatever comes back: a `try_again` of this turn that begins now must not say that nothing was started
             if (context.startKeys) dispatchedTurns.add(context.startKeys);
@@ -925,6 +943,7 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
             context.startKeys?.set(keptAsked, entry);
             context.startKeys?.set(FOUND_EARLIER_SLOT, { key: startKey, at: now, open: false, found: started.reason, ...(title ? { title } : {}) });
             await context.startKeyStore?.delete(scope, startKey).catch(() => undefined);
+            if (context.newJobCard?.key === startKey) delete context.newJobCard.key;
             return terminalAnswer(started.reason, title, context);
         }
         // The words that went out are an EARLIER ask's (the resend of a start the game could not settle, while the person asks something else now), and they made a job: that job is what every call

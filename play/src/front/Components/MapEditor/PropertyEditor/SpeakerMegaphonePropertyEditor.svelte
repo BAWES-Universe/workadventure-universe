@@ -17,35 +17,7 @@
     const dispatch = createEventDispatcher<{
         change: undefined;
         close: undefined;
-        /** Turn this area into an Audience of the Stage in that area. */
-        makeAudience: string;
     }>();
-
-    // A Stage still under the name we gave it, on a map that has a Stage already, was most likely meant to be that
-    // Stage's seats. Not offered once an Audience points here: that one would lose its Stage.
-    function otherStage(): { areaId: string; name: string } | undefined {
-        if (!/^MySpeakerZone\d+$/.test(savedName)) return undefined;
-        const areas = [
-            ...(gameManager.tryGetCurrentGameScene()?.getGameMap().getGameMapAreas()?.getAreas().values() ?? []),
-        ];
-        const ownArea = areas.find((area) => area.properties.some((candidate) => candidate.id === property.id));
-        const pointedAt = areas.some((area) =>
-            area.properties.some(
-                (candidate) => candidate.type === "listenerMegaphone" && candidate.speakerZoneName === ownArea?.id
-            )
-        );
-        if (!ownArea || pointedAt) return undefined;
-        for (const area of areas) {
-            if (area.id === ownArea.id) continue;
-            const stage = area.properties.find((candidate) => candidate.type === "speakerMegaphone");
-            if (stage?.type === "speakerMegaphone") return { areaId: area.id, name: stage.name };
-        }
-        return undefined;
-    }
-    // Read again when the saved name changes.
-    $: existing = savedName === undefined ? undefined : otherStage();
-    // The sentence around the Stage's name, so the name can stand out wherever the language puts it.
-    $: existingSentence = $LL.mapEditor.properties.speakerMegaphone.otherStage({ name: "\u0000" }).split("\u0000");
 
     // The name is kept as typed: it is what players see on the Stage chat and in the Audience's Stage list. The
     // voice and chat space is named from a safe form of it (areaSpaceName), so spaces, capitals and Arabic are fine.
@@ -120,27 +92,6 @@
         {$LL.mapEditor.properties.speakerMegaphone.label()}
     </span>
     <span slot="content">
-        {#if existing}
-            {@const stage = existing}
-            <div class="other-stage" role="status" data-testid="speaker-other-stage">
-                <p>
-                    {existingSentence[0]}<strong><bdi>{stage.name}</bdi></strong>{existingSentence[1] ?? ""}
-                    <br />
-                    {$LL.mapEditor.properties.speakerMegaphone.watchIt()}
-                </p>
-                <button
-                    type="button"
-                    class="u-cta rounded-full px-5 min-h-11 text-sm font-bold"
-                    data-testid="speaker-make-audience"
-                    on:click={() => dispatch("makeAudience", stage.areaId)}
-                >
-                    {$LL.mapEditor.properties.speakerMegaphone.makeAudience()}
-                </button>
-            </div>
-        {/if}
-        <p class="see-help pairing-note" data-testid="stage-pairing-note">
-            {$LL.mapEditor.properties.speakerMegaphone.pairingNote()}
-        </p>
         <div class="value-input">
             <Input
                 id="tabLink"
@@ -180,19 +131,5 @@
         font-size: 0.8125rem;
         line-height: 1.45;
         color: rgba(255, 255, 255, 0.6);
-    }
-    .pairing-note {
-        margin: 0;
-    }
-    .other-stage {
-        padding: 10px 12px;
-        border: 1px solid rgba(251, 191, 36, 0.4);
-        border-radius: 12px;
-        background: rgba(251, 191, 36, 0.1);
-        font-size: 0.875rem;
-        line-height: 1.45;
-    }
-    .other-stage p {
-        margin: 0 0 8px;
     }
 </style>

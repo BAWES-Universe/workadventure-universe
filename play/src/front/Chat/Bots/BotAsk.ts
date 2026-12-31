@@ -1,4 +1,6 @@
 import { derived, type Readable } from "svelte/store";
+import type { MyApp } from "../Bricks/Apps/Apps";
+import { isConnectedApp } from "../Bricks/Apps/Connectable";
 import { botIdFromChatId } from "./BotChatStatus";
 
 /**
@@ -56,6 +58,8 @@ export interface BotAskAnswer {
     spoken?: boolean;
     /** The person closed the card with X, so nothing was done. */
     closed?: boolean;
+    /** Beside `closed`: nobody closed it, the App was signed in again since it was asked. */
+    signedInAgain?: boolean;
     /** Nobody answered in time, so nothing was done. */
     expired?: boolean;
 }
@@ -66,7 +70,7 @@ export interface BotAsk {
     revision: number;
     /** The tool's own title: "Create a Linear issue". */
     title: string;
-    /** Whose account the bot uses when it is not the person's own: "Sara's Linear". */
+    /** Whose account the bot uses, as the card says it ("Uses {actsAs} account"): the bot sends the App's name. */
     actsAs?: string;
     /** The exact content: team, title, description... */
     lines: BotAskLine[];
@@ -82,6 +86,22 @@ export interface BotAsk {
     notReviewed?: boolean;
     /** Drawn open, not folded to its first lines: its lines are what the person decides on (a file going to the Brick's computer). */
     unfolded?: boolean;
+    /**
+     * A list of things the person could do, made by the game itself (a Brick's ways to start and its ideas): nothing waits
+     * for an answer. A short chat keeps it to the slim bar with Open. Never read from a message.
+     */
+    menu?: true;
+    /** Its question is being asked out loud: a spoken yes answers it as a tap would, and the card says so. */
+    sayYes?: boolean;
+    /** Asked about out loud, but only a tap does it: it pays or deletes, and a spoken yes never does. */
+    needsTap?: boolean;
+    /** When this device got the words the card shows now. */
+    receivedAt?: number;
+    /**
+     * Beside `sayYes` or `needsTap`, for a payment: who is paid and how much, for the slim bar's one line. `request`: the money is asked of
+     * them, not sent.
+     */
+    pay?: { who?: string; amount: string; request?: true };
     /** Where to look when the outcome could not be confirmed. */
     checkAt?: { label: string; url: string };
     /** Only the person who asked sees this card: it came to them alone in nearby chat (#1658), not in a direct message. */
@@ -91,6 +111,8 @@ export interface BotAsk {
      * link to what the Brick may do with it. Shown only on the viewer's own Brick, while the card waits.
      */
     app?: BotAskApp;
+    /** The Brick's grant of the connected App that would act: how the viewer's own App is found, to name its account. */
+    grant?: string;
     /** When the card closes, on THIS device's clock. */
     expiresAt: number;
     /** How long a card waits, for "No answer in 10 min". */
@@ -109,6 +131,7 @@ const TEXT_MAX = 2000;
 const LABEL_MAX = 80;
 const LINES_MAX = 20;
 const ACTS_AS_MAX = 120;
+const AMOUNT_MAX = 40;
 
 const clip = (value: unknown, max: number): string | undefined =>
     typeof value === "string" && value.trim() ? value.trim().slice(0, max) : undefined;
@@ -124,6 +147,15 @@ function parseLines(value: unknown): BotAskLine[] {
         lines.push(label ? { label, text } : { text });
     }
     return lines;
+}
+
+function parsePay(value: unknown): BotAsk["pay"] {
+    if (!value || typeof value !== "object") return undefined;
+    const o = value as Record<string, unknown>;
+    const amount = clip(o.amount, AMOUNT_MAX);
+    if (!amount) return undefined;
+    const who = clip(o.who, ACTS_AS_MAX);
+    return { ...(who ? { who } : {}), amount, ...(o.request === true ? { request: true as const } : {}) };
 }
 
 function parseOptions(value: unknown): BotAskOption[] {
@@ -178,6 +210,7 @@ function parseAnswer(value: unknown): BotAskAnswer | undefined {
     if (o.unknown === true) answer.unknown = true;
     if (o.typed === true) answer.typed = true;
     if (o.closed === true) answer.closed = true;
+    if (o.signedInAgain === true) answer.signedInAgain = true;
     if (o.expired === true) answer.expired = true;
     // An answer that says nothing still ends the card: the bot server wrote it
     return answer;
@@ -263,12 +296,44 @@ function parseAskField(field: unknown, receivedAt: number): BotAsk | undefined {
         everyTime: everyTime || undefined,
         notReviewed: o.notReviewed === true || undefined,
         unfolded: o.unfolded === true || undefined,
+        sayYes: o.sayYes === true || undefined,
+        needsTap: (!isQuestion && o.needsTap === true) || undefined,
+        pay: isQuestion ? undefined : parsePay(o.pay),
         checkAt: parseCheckAt(o.checkAt),
         app: isQuestion ? undefined : parseApp(o.app),
+        grant: !isQuestion && typeof o.grant === "string" && ID.test(o.grant) ? o.grant : undefined,
         expiresAt: receivedAt + (o.expiresAt - o.now),
+        receivedAt,
         waitMinutes,
         answer: parseAnswer(o.answer),
     };
+}
+
+/** A call's start and a card's arrival are read a moment apart. */
+const CALL_SLACK_MS = 5_000;
+
+/** Whether words this device got at `receivedAt` were written in the call that began at `callStartedAt` (undefined: on none). */
+export function writtenInCall(receivedAt: number | undefined, callStartedAt: number | undefined): boolean {
+    return receivedAt !== undefined && callStartedAt !== undefined && receivedAt >= callStartedAt - CALL_SLACK_MS;
+}
+
+const unoffered = new WeakMap<BotAsk, BotAsk>();
+
+/** The card without "say yes", and without who and how much. The same copy each time, so a card drawn from it keeps its state. */
+export function withoutSayYes(ask: BotAsk): BotAsk {
+    if (!ask.sayYes) return ask;
+    let copy = unoffered.get(ask);
+    if (!copy) unoffered.set(ask, (copy = { ...ask, sayYes: undefined, pay: undefined }));
+    return copy;
+}
+
+/**
+ * The card as it is offered now. A direct chat listens for a yes only in a call, and a bot that restarted has forgotten what it
+ * asked: so a card there says a yes answers it only when the bot wrote it during the call that is on. A card in nearby chat
+ * (`private`) is left as it is: it stops saying so when its bot leaves.
+ */
+export function offeredByVoice(ask: BotAsk, callStartedAt: number | undefined): BotAsk {
+    return ask.private || writtenInCall(ask.receivedAt, callStartedAt) ? ask : withoutSayYes(ask);
 }
 
 /** A card closes this long before its end with a warning and a way to ask for more time. */
@@ -304,18 +369,169 @@ export function nextAskChange(asks: readonly BotAsk[], now: number): number | un
 }
 
 /**
- * Which waiting card is on show: the one the person paged to while it still waits, otherwise the oldest. Kept by the
- * card, not its place in the line, so a card that ends never leaves the next one that arrives in the wrong place.
+ * Which waiting card is on show: the one the person paged to while it still waits, otherwise the one on show because it was
+ * asked aloud (`heldId`, see `askPin`), otherwise the newest one asked out loud (`saysYes`, in the same order: a yes answers
+ * it, or it says to tap),
+ * since that is what was just asked, otherwise the oldest. Kept by the card, not its place in the line, so a card that ends
+ * never leaves the next one that arrives in the wrong place.
  */
-export function shownAskPosition(waitingIds: readonly string[], pagedToId: string | undefined): number {
-    const at = pagedToId === undefined ? -1 : waitingIds.indexOf(pagedToId);
-    return at >= 0 ? at : 0;
+export function shownAskPosition(
+    waitingIds: readonly string[],
+    pagedToId: string | undefined,
+    saysYes: readonly boolean[] = [],
+    heldId?: string
+): number {
+    for (const id of [pagedToId, heldId]) {
+        const at = id === undefined ? -1 : waitingIds.indexOf(id);
+        if (at >= 0) return at;
+    }
+    return Math.max(saysYes.lastIndexOf(true), 0);
 }
 
-/** A phone's chat sheet that does not cover the screen: one slim bar instead of the whole card. */
+/**
+ * `shownAskPosition` for one timeline, remembering the card it shows because it was asked aloud: it stays on show when it no
+ * longer says so ("Check the card and tap"), so it never gives way under the person's finger to another one. It gives way
+ * when it ends, when the person pages away, and to a card that is asked aloud after it: one that starts to say yes, or that
+ * the bot wrote again saying so (`writtenAt`, in the same order). That one takes over from a card the person paged to as
+ * well, and `unpage` is told to forget the paging.
+ */
+export function askPin(
+    unpage: () => void = () => undefined
+): (
+    waitingIds: readonly string[],
+    pagedToId: string | undefined,
+    saysYes: readonly boolean[],
+    writtenAt?: readonly (number | undefined)[]
+) => number {
+    let held: string | undefined;
+    let saidYes = new Set<string>();
+    return (waitingIds, pagedToId, saysYes, writtenAt = []) => {
+        const saying = waitingIds.flatMap((id, i) =>
+            saysYes[i] ? [{ id, asked: `${writtenAt[i] ?? ""} ${id}` }] : []
+        );
+        const askedNow = saying.filter(({ asked }) => !saidYes.has(asked)).pop()?.id;
+        saidYes = new Set(saying.map(({ asked }) => asked));
+        if (askedNow !== undefined) {
+            held = askedNow;
+            if (pagedToId !== undefined) unpage();
+            pagedToId = undefined;
+        }
+        const paged = pagedToId !== undefined && waitingIds.includes(pagedToId);
+        const at = shownAskPosition(waitingIds, pagedToId, saysYes, held);
+        held = !paged && (saysYes[at] || waitingIds[at] === held) ? waitingIds[at] : undefined;
+        return at;
+    };
+}
+
+/** A phone's chat sheet that does not cover the screen: a small card instead of the whole one. */
 export function askBarFits(sheetLayout: boolean, rest: "peek" | "half" | "full" | number): boolean {
     if (!sheetLayout) return false;
     return typeof rest === "number" ? rest < 0.85 : rest !== "full";
+}
+
+/** A line's label that says who gets it or how much ("To", "Recipient email", "Amount", "Price"): never cut. */
+const WHO_OR_HOW_MUCH =
+    /(^|[^a-z])(to|cc|bcc|recipients?|receivers?|payee|payer|beneficiary|vendor|merchant|seller|supplier|biller|creditor|store|shop|customers?|amount|price|total|currency|cost|fee|sum|quantity|destination|account|iban|phone|e-?mails?|attendees|invitees|channel)($|[^a-z])/i;
+
+/** A label, letters only, of a line that the pay line can say: how much, its currency, who is paid or asked. */
+const AMOUNT_LINE =
+    /^(total|totalamount|totalprice|totalcost|grandtotal|amounttotal|amount|price|cost|priceamount|unitprice|unitamount)$/;
+const CURRENCY_LINE = /^currency(code|iso)?$/;
+const PAYEE_LINE =
+    /^(to(name|email|phone)?|(recipient|payee|beneficiary|receiver|merchant|vendor|seller|store|shop|customer|requestee|debtor)(name|email|phone)?|request(ed)?from)$/;
+
+/** What a phone's small card shows of a card's facts. */
+export interface BotAskGlance {
+    pay?: BotAsk["pay"];
+    /** `whole`: says who or how much, so it shows in full; the others keep to one row. */
+    lines: Array<BotAskLine & { whole: boolean }>;
+    /** Some of the card's lines are not among these. */
+    more: boolean;
+    /**
+     * It says who gets it, how much or whose account (not the person's only one): where that can't show whole, the full
+     * card opens by itself.
+     */
+    essential: boolean;
+}
+
+/** How many lines the small card starts with; lines that say who or how much all show, however many. */
+const GLANCE_LINES = 3;
+
+const appName = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+
+/**
+ * Whether the person's own list of Apps shows for sure that the card's account is the only one they have of that App, so
+ * the phone's small card need not say whose it uses. Any doubt is false: the list not read, the card's App not found on
+ * this Brick, a name the person typed (a link they added could be any App), or another App that reads as the same one.
+ */
+export function knowsOneAccount(ask: BotAsk, botId: string | undefined, apps: MyApp[] | undefined): boolean {
+    const brickId = ask.app?.botId ?? botId;
+    if (!apps || !ask.actsAs || !brickId) return false;
+    // The App this Brick holds under the card's name; a card of a ready-made App also names the Brick's own grant of it
+    const held = apps.filter(
+        (app) =>
+            app.name === ask.actsAs &&
+            app.bricks.some((brick) => brick.botId === brickId && (!ask.app || brick.serverId === ask.app.serverId))
+    );
+    if (held.length !== 1) return false;
+    const [used] = held;
+    const name = appName(used.name);
+    if (used.source === "link" || !name) return false;
+    // A sign-in that was never finished is no account yet
+    return apps.filter(isConnectedApp).every((other) => {
+        if (other.id === used.id) return true;
+        const theirs = appName(other.name);
+        if (other.source === "link" || !theirs || (used.logo && other.logo === used.logo)) return false;
+        return !theirs.includes(name) && !name.includes(theirs);
+    });
+}
+
+/** The grant a card names, of the Brick that asks: from a bot server that does not send `grant`, the ready-made App's. */
+export const askGrant = (ask: BotAsk): string | undefined => ask.grant ?? ask.app?.serverId;
+
+/**
+ * The address of the account the card would use ("From sara@noor.co on Gmail"), from the VIEWER's own Apps and never from
+ * the card: the one App of theirs whose grant to this Brick the card names, signed in and working. Undefined, and the card
+ * keeps the App's name, for anyone else's account, an App that gives no address and a card that names no grant.
+ */
+export function cardAccount(ask: BotAsk, botId: string | undefined, apps: MyApp[] | undefined): string | undefined {
+    const brickId = ask.app?.botId ?? botId;
+    const grant = askGrant(ask);
+    if (!apps || !ask.actsAs || !brickId || !grant) return undefined;
+    const used = apps.find((app) => app.bricks.some((brick) => brick.botId === brickId && brick.serverId === grant));
+    return used && used.name === ask.actsAs && used.connected && !used.reconnectRequired ? used.account : undefined;
+}
+
+/** `oneAccount`: the card's account is the only one of its App (`knowsOneAccount`), so the small card leaves it out. */
+export function askGlance(ask: BotAsk, oneAccount = false): BotAskGlance {
+    const pay = ask.sayYes || ask.needsTap ? ask.pay : undefined;
+    const plain = (text: string) =>
+        text
+            .replace(/\s+/g, " ")
+            .trim()
+            .replace(/[.!؟?]+$/, "");
+    // The pay line already says the amount, its currency and the payee where it has one. Any other line stays, also one
+    // that only reads the same ("Fee 45 KWD")
+    const said = (line: BotAskLine) => {
+        if (!pay) return false;
+        const label = (line.label ?? "").toLowerCase().replace(/[^a-z]/g, "");
+        const text = plain(line.text);
+        const [number, currency] = pay.amount.split(" ");
+        if (CURRENCY_LINE.test(label)) return text.toUpperCase() === currency;
+        if (AMOUNT_LINE.test(label)) {
+            const bare = currency ? text.replace(currency, "") : text;
+            return text === pay.amount || Number(bare.replace(/,/g, "")) === Number(number.replace(/,/g, ""));
+        }
+        return PAYEE_LINE.test(label) && pay.who !== undefined && text === plain(pay.who);
+    };
+    const rest = ask.lines.filter((line) => !said(line));
+    // With who and how much both said, the other lines wait behind "See all"
+    if (pay?.who) return { pay, lines: [], more: rest.length > 0, essential: true };
+    const whole = rest.map((line) => WHO_OR_HOW_MUCH.test(line.label ?? ""));
+    let room = GLANCE_LINES - whole.filter(Boolean).length;
+    const lines = rest.flatMap((line, i) => (whole[i] || room-- > 0 ? [{ ...line, whole: whole[i] }] : []));
+    const essential = !!pay || (!!ask.actsAs && !oneAccount) || whole.includes(true);
+    return { pay, lines, more: lines.length < rest.length, essential };
 }
 
 /** What a tap sends: only which card and which revision it saw, and what was tapped. */
@@ -395,3 +611,6 @@ export function looksLikeData(text: string): boolean {
         return /^\[\s*(?:[[{"\]]|-?\d+(?:\.\d+)?\s*,|(?:true|false|null)\s*,)/.test(body);
     }
 }
+
+/** A name inside a line of the interface's language, marked to keep its own direction (BotAskWords.svelte). */
+export const isolate = (name: string): string => `\u2068${name}\u2069`;

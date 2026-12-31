@@ -1,7 +1,7 @@
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import type { BotAsk } from "../Bots/BotAsk";
 import { DEFAULT_BRICK_LOOK, type BrickCard, type CarriedChatMedia, type GuestChatLine } from "./Brick";
-import { ownCard } from "./BrickHello";
+import { menuCard, ownCard } from "./BrickHello";
 
 /**
  * The Brick for someone who has not signed in (game #1997). It is Universe's own, one for every universe, and it has no
@@ -394,7 +394,7 @@ export const GUEST_KEEP_NO = "no";
 /** The ways to start under the hello: only what the Brick can do for a guest. */
 export function guestStartersCard(ll: TranslationFunctions): BotAsk {
     const words = ll.chat.brick.guest;
-    return ownCard(GUEST_STARTERS_CARD, ll.chat.brick.startTitle(), [
+    return menuCard(GUEST_STARTERS_CARD, ll.chat.brick.startTitle(), [
         { id: GUEST_STARTER_PLACE, label: words.thisPlaceAsk(), line: words.thisPlaceLine() },
         { id: GUEST_STARTER_BRICK, label: words.whatCanABrickDoAsk(), line: words.whatCanABrickDoLine() },
     ]);

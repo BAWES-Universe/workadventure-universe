@@ -16,14 +16,12 @@
     import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
-    import CheckMessageItems from "../../Bricks/CheckMessageItems.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
     import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
-    import ListenReply from "../Bots/ListenReply.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
     import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
@@ -512,14 +510,8 @@
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />
                     {/if}
-                    {#if message.check && !isMyMessage && !isQuotedMessage && replyDepth === 0 && !$content.forwarded}
-                        <CheckMessageItems check={message.check} eventId={id} />
-                    {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />
-                    {/if}
-                    {#if message.listenable && !isMyMessage && !$isDeleted && !isQuotedMessage}
-                        <ListenReply reply={message.listenable} />
                     {/if}
                     {#if message.brickWork && !$isDeleted && !isQuotedMessage && replyDepth === 0}
                         {#if message.brickWork.at === "start"}

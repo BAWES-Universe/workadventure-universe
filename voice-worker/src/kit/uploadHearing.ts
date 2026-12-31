@@ -63,7 +63,7 @@ class UploadStretch implements Recognizer {
         }
         this.chunks = [];
         // Stopping aborts the call
-        this.timer = setTimeout(() => this.fail(undefined), this.settings.answerWithinMs ?? this.spec.timeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS);
+        this.timer = setTimeout(() => this.fail(undefined), this.spec.timeoutMs ?? DEFAULT_UPLOAD_TIMEOUT_MS);
         this.timer.unref?.();
         void this.send(wavFile(all, HEARING_RATE));
     }

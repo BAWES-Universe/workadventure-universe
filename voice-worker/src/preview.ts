@@ -10,8 +10,6 @@ import { ReplyStream } from './replyStream.ts';
 
 /** The longest line a preview speaks, in characters. The bot server sends a short hello; anything longer is refused. */
 export const MAX_PREVIEW_CHARACTERS = 1000;
-/** The longest whole reply said this way (`reply`: the Listen button). The bot server cuts it to the bot's own reply limit first. */
-export const MAX_REPLY_CHARACTERS = 4000;
 /** The default for how long one preview may play, in seconds (`VOICE_MAX_PREVIEW_SECONDS`). */
 export const DEFAULT_MAX_PREVIEW_SECONDS = 20;
 /** The default for how many previews are made at once (`VOICE_MAX_PREVIEWS`). More are told to come back. */
@@ -25,8 +23,6 @@ export interface PreviewRequest {
     expression?: Expression;
     /** The longest the line may play, in seconds; the worker's own limit still applies. */
     maxSeconds?: number;
-    /** A bot's reply said on request (the Listen button), not a hello: it may be as long as a spoken reply (`VOICE_MAX_REPLY_SECONDS`). */
-    reply?: boolean;
 }
 
 /** Why a preview did not become audio. `status`: the provider's HTTP status, when it answered with one. */
@@ -42,8 +38,6 @@ export interface PreviewHost {
     speechTimeoutMs: number;
     /** The longest any preview plays, in milliseconds. */
     maxPreviewMs: number;
-    /** The longest a reply said on request plays, in milliseconds: the same as a spoken reply in a bubble. */
-    maxReplyMs: number;
     /** How many previews may be made at once. */
     maxPreviews: number;
     inc(counter: string, by?: number): void;
@@ -55,8 +49,8 @@ const optionalText = (value: unknown, max: number): boolean => value === undefin
 /** The request as a typed value, or the reason it is not one. Nothing from it is ever put in the reason. */
 export function readPreviewRequest(body: unknown): PreviewRequest | string {
     if (typeof body !== 'object' || body === null || Array.isArray(body)) return 'the request is not an object';
-    const { speech, text, lang, expression, maxSeconds, reply } = body as Record<string, unknown>;
-    if (!isText(text, reply === true ? MAX_REPLY_CHARACTERS : MAX_PREVIEW_CHARACTERS) || !text.trim()) return 'text is missing or too long';
+    const { speech, text, lang, expression, maxSeconds } = body as Record<string, unknown>;
+    if (!isText(text, MAX_PREVIEW_CHARACTERS) || !text.trim()) return 'text is missing or too long';
     if (typeof speech !== 'object' || speech === null || Array.isArray(speech)) return 'speech is missing';
     const s = speech as Record<string, unknown>;
     if (!isText(s.adapter, 64) || !isText(s.model, 128) || !isText(s.voiceId, 256) || !optionalText(s.key, 4096)) return 'speech needs an adapter, a model and a voiceId, and its key, when it has one';
@@ -70,7 +64,6 @@ export function readPreviewRequest(body: unknown): PreviewRequest | string {
         lang: lang as string | undefined,
         expression: expression as Expression | undefined,
         maxSeconds: maxSeconds as number | undefined,
-        ...(reply === true ? { reply: true } : {}),
     };
 }
 
@@ -113,8 +106,7 @@ export class Previewer {
         try {
             const speech = request.speech;
             const settings: SpeechSettings = { adapter: speech.adapter, model: speech.model, voiceId: speech.voiceId, key: new Secret(speech.key ?? ''), endpoint: speech.endpoint, region: speech.region, language: speech.language };
-            const longest = request.reply ? this.host.maxReplyMs : this.host.maxPreviewMs;
-            const maxMs = Math.min(request.maxSeconds ? request.maxSeconds * 1000 : longest, longest);
+            const maxMs = Math.min(request.maxSeconds ? request.maxSeconds * 1000 : this.host.maxPreviewMs, this.host.maxPreviewMs);
             const capSamples = Math.ceil(maxMs / FRAME_MS) * TTS_FRAME_SAMPLES;
             const stream = new ReplyStream(() => connector.speak({ text: request.text, settings, lang: request.lang ?? settings.language, expression: request.expression, signal: stop.signal }), {
                 signal: stop.signal,

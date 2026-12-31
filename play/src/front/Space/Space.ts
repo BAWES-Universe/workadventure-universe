@@ -22,7 +22,6 @@ import type {
 import { FilterType } from "@workadventure/messages";
 import { raceAbort } from "@workadventure/shared-utils/src/Abort/raceAbort";
 import z from "zod";
-import { isCallSpaceName } from "@workadventure/shared-utils/src/Space/callSpaceName";
 import { CharacterLayerManager } from "../Phaser/Entity/CharacterLayerManager";
 import { RemotePeer } from "../WebRtc/RemotePeer";
 import type { BlackListManager } from "../WebRtc/BlackListManager";
@@ -66,10 +65,6 @@ export interface VideoBox {
     boxStyle?: { [key: string]: unknown };
     // If true, the video box is a megaphone space
     isMegaphoneSpace?: boolean;
-    // A call with a bot is carried by its bar, not by a box on screen (game #2004); its sound plays as any box's does
-    isCallPeer?: boolean;
-    // Someone we are talking with, in a bubble or a meeting room: turned down while a broadcast is live
-    isConversation?: boolean;
 }
 
 /**
@@ -968,11 +963,6 @@ export class Space implements SpaceInterface {
             displayOrder: writable(9999),
             priority: metadata.isMegaphoneSpace ? LIVE_BROADCAST_VIDEO_BOX_PRIORITY : LAST_VIDEO_BOX_PRIORITY,
             isMegaphoneSpace: metadata.isMegaphoneSpace,
-            ...(isCallSpaceName(this.getName())
-                ? { isCallPeer: true }
-                : this.filterType === FilterType.ALL_USERS
-                ? { isConversation: true }
-                : {}),
         };
     }
 

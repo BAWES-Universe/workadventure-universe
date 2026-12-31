@@ -13,7 +13,6 @@ import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
-import type { BotCheck } from "../Bots/BotCheck";
 import type { BotSteps } from "../Bots/BotSteps";
 import type { NoteTranscript } from "../Bots/BotTranscript";
 import type { ListenableReply } from "../Bots/ListenReply";
@@ -270,8 +269,6 @@ export interface ChatMessage {
     replyCards?: ParsedReply;
     /** Set for a message that carries the reply cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards?: string;
-    /** A delivered check in a direct chat. Only its own event can supply its item names. */
-    check?: BotCheck;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
     /** A Brick's reply to a voice note: it has a Listen button. */
@@ -312,7 +309,8 @@ export interface ChatMessage {
      * Set on a Brick's offer of a new computer job, after an answer that says Orbit would not carry one on (GPT's sixth answer, finding 6): while it is the newest message it is a
      * card above the message box with one button, "Start a new job". Nothing was started.
      */
-    newJobOffer?: { title: string; ask?: true; running?: string };
+    /** `receivedAt`: with `sayYes`, when this device got the card. */
+    newJobOffer?: { title: string; ask?: true; running?: string; sayYes?: true; receivedAt?: number };
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;

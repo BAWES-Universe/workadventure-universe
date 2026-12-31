@@ -50,6 +50,13 @@ export interface SpeechConfig { adapter: string; model: string; voiceId: string;
  */
 export const SAY_ONLY_FOR = 'say.onlyFor';
 
+/**
+ * Named by a worker in `session.start` when it answers `session.end` with `session.ended`, sent last: every stretch of speech still open
+ * has been reported (`user.turn`, with the audio it took) and every reply still playing has been reported (`playback.progress`). A bot
+ * server that is switching off keeps the link open for it. A worker from before does not send it, so none is waited for.
+ */
+export const SESSION_ENDED = 'session.ended';
+
 export type ToWorker =
     | { type: 'session.open'; sessionId: string; bubbleId: string; botId: string; recognition?: RecognitionConfig; speech?: SpeechConfig; expression?: VoiceExpression; turnSeconds?: number }
     | { type: 'lane.open'; sessionId: string; participantId: string; epoch: number; mode?: VoiceMode }
@@ -78,11 +85,21 @@ export interface VoiceDraft {
     state: 'live' | 'final' | 'lost' | 'cleared';
     text: string;
     reason?: LostReason;
+    /** A held turn: said to the bot alone, so its line is shown to this person only. */
+    onlyYou?: boolean;
 }
+
+/**
+ * Whether the worker's speech detector heard a person's voice in the audio of one stretch or held clip. `unknown`: it
+ * could not tell. A worker from before this leaves the field out, which means `unknown`.
+ */
+export type SpeechEvidence = 'heard' | 'none' | 'unknown';
 
 export type FromWorker =
     /** `features`: what the worker can do beyond the first version of the bridge (`SAY_ONLY_FOR`). Left out by an older worker. */
     | { type: 'session.start'; sessionId: string; bubbleId: string; mode: VoiceMode; features?: string[] }
+    /** The answer to `session.end`, sent last (see `SESSION_ENDED`). */
+    | { type: 'session.ended'; sessionId: string }
     | { type: 'participant.join'; sessionId: string; participantId: string; epoch: number }
     | { type: 'participant.leave'; sessionId: string; participantId: string; epoch: number; reason: LeaveReason }
     | { type: 'lane.signal'; sessionId: string; participantId: string; epoch: number; signal: VoiceSignal }
@@ -92,9 +109,10 @@ export type FromWorker =
     /** A `mode.set` with a `requestId` is applied: the path that carries the person's audio now (their connection, the room, or none yet) and its epoch. */
     | { type: 'mode.ack'; sessionId: string; participantId: string; requestId: string; mode: VoiceMode; path: 'lane' | 'room' | 'none'; epoch?: number }
     | { type: 'room.state'; sessionId: string; epoch: number; state: 'connected' | 'closed' | 'failed' }
-    | { type: 'user.speech_started'; sessionId: string; participantId: string; epoch: number; turnId: string }
+    /** `startedMsAgo`: how long before this was sent the person's voice was first heard. An older worker leaves it out. */
+    | { type: 'user.speech_started'; sessionId: string; participantId: string; epoch: number; turnId: string; startedMsAgo?: number }
     | { type: 'user.partial'; sessionId: string; participantId: string; epoch: number; turnId: string; text: string }
-    | { type: 'user.turn'; sessionId: string; participantId: string; epoch: number; turnId: string; outcome: 'final' | 'lost' | 'cleared'; text?: string; reason?: LostReason; audioMs: number }
+    | { type: 'user.turn'; sessionId: string; participantId: string; epoch: number; turnId: string; outcome: 'final' | 'lost' | 'cleared'; text?: string; reason?: LostReason; audioMs: number; speech?: SpeechEvidence; startedMsAgo?: number }
     /** A provider call worked (speech: once per spoken reply). */
     | { type: 'provider.ok'; sessionId: string; part: ProviderPart; adapter: string }
     /** A provider call failed. `status`: its HTTP status when it had one. `rejected`: it refused the key itself (401 or 403). */
