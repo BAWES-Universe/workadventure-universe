@@ -1,7 +1,7 @@
 <script lang="ts">
     import { createEventDispatcher, onMount, tick } from "svelte";
     import LL from "../../../../i18n/i18n-svelte";
-    import { fileLimits } from "../../../FileViewer/FileLimits";
+    import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "../../../FileViewer/textFiles";
     import { columnLetters, readSpreadsheet, type SheetView } from "../../../FileViewer/spreadsheet";
     import { listenForPinch, type PinchCentre } from "../../../FileViewer/pinchGesture";
     import type { ViewerView } from "../../../FileViewer/viewerController";
@@ -17,8 +17,6 @@
     let sheets: SheetView[] = [];
     let current = 0;
     let scroller: HTMLDivElement | undefined;
-    /** A tab was asked for that is not among those shown (a hidden or a chart tab). */
-    let tabGone = false;
 
     onMount(() => {
         readSpreadsheet(bytes).then(
@@ -48,10 +46,7 @@
 
     async function restoreView(sheetCount: number): Promise<void> {
         if (!view) return;
-        // A tab asked for by the file's own number: hidden and chart tabs are left out here, so it is looked for, not counted
-        const asked = view.tab === undefined ? view.sheet : sheets.findIndex((read) => read.tab === view?.tab);
-        tabGone = view.tab !== undefined && asked === -1;
-        current = Math.min(Math.max(0, asked ?? 0), sheetCount - 1);
+        current = Math.min(Math.max(0, view.sheet ?? 0), sheetCount - 1);
         // The zoom first: the place is measured on the sheet as it is drawn at that zoom.
         if (typeof view.zoom === "number") zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, view.zoom));
         await tick();
@@ -96,7 +91,6 @@
 
     function pick(index: number): void {
         current = index;
-        tabGone = false;
         if (scroller) {
             scroller.scrollTop = 0;
             scroller.scrollLeft = 0;
@@ -120,10 +114,10 @@
         ? [
               sheet.rowsCut
                   ? sheet.totalRows !== undefined
-                      ? $LL.chat.fileViewer.rowsCut({ shown: fileLimits.tableRows, total: sheet.totalRows })
-                      : $LL.chat.fileViewer.rowsCutUnknown({ shown: fileLimits.tableRows })
+                      ? $LL.chat.fileViewer.rowsCut({ shown: MAX_TABLE_ROWS, total: sheet.totalRows })
+                      : $LL.chat.fileViewer.rowsCutUnknown({ shown: MAX_TABLE_ROWS })
                   : "",
-              sheet.columnsCut ? $LL.chat.fileViewer.columnsCut({ shown: fileLimits.tableColumns }) : "",
+              sheet.columnsCut ? $LL.chat.fileViewer.columnsCut({ shown: MAX_TABLE_COLUMNS }) : "",
               sheet.textCut ? $LL.chat.fileViewer.cellsCut() : "",
           ]
               .filter(Boolean)
@@ -176,13 +170,6 @@
                 </table>
             </div>
         </div>
-        {#if tabGone}
-            <FileViewerLimitNote
-                message={$LL.chat.fileViewer.tabNotShown()}
-                action={$LL.chat.fileViewer.downloadAll()}
-                on:action={() => dispatch("download")}
-            />
-        {/if}
         {#if note}
             <FileViewerLimitNote
                 message={note}

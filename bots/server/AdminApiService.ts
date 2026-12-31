@@ -17,7 +17,6 @@ import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, Voic
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
-import { brickTellingOf, type BrickTelling } from './BrickTellings';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
@@ -40,8 +39,6 @@ export type ReplyLimitKind = (typeof REPLY_LIMIT_KINDS)[number];
 /** Who reached it, so the card shows the one button that fits them: Sign in, Ask the maker, or Use my AI key. */
 export const REPLY_ASKERS = ['guest', 'member', 'maker'] as const;
 export type ReplyAsker = (typeof REPLY_ASKERS)[number];
-/** What Orbit answers when asked for budget warnings. */
-type BudgetWarnings = { messages?: import('./ReportDelivery').BudgetWarningMessage[] };
 export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker };
 
 export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: string): string {
@@ -603,8 +600,6 @@ export type GuestBrickAllowance =
     | { allowed: false; limit: 'guest' | 'universe'; resetsAt: string };
 
 const BRICK_CALL_TIMEOUT_MS = 8_000;
-/** The Instant sweep looks a batch of runs up at the provider, so it may take longer than one Brick call. */
-const INSTANT_SWEEP_TIMEOUT_MS = 60_000;
 /** Claiming due checks reads what each was told before, for a batch of up to fifty. */
 const BRICK_CLAIM_TIMEOUT_MS = 30_000;
 /** What this bot server can do that Orbit must know before it hands the work out. */
@@ -1059,8 +1054,6 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
 };
 
 export class AdminApiService {
-    // One sweep per bot process, even if more than one service instance ticks while Orbit is still answering.
-    private static instantSweepRunning = false;
     private adminApiUrl: string;
     // Cache for room metadata (room URL -> metadata, cached for 5 minutes)
     private roomMetadataCache: Map<string, { data: { universeName: string; worldName: string; roomName: string }; cachedAt: number }> = new Map();
@@ -1690,12 +1683,6 @@ export class AdminApiService {
         return response.data;
     }
 
-    /** The budget warnings waiting to be said to super admins in chat ({ action: 'claim' }), and telling Orbit one was ({ action: 'sent', key }). */
-    async budgetWarnings(body: object): Promise<BudgetWarnings> {
-        const response = await this.brickCall<BudgetWarnings>('post', 'api/bricks/budget-warnings', body);
-        return response.data;
-    }
-
     /** May the suggestion for this topic be shown now? Orbit says yes once per person and topic, on every device (#1996). */
     async claimBrickOffer(viaBotId: string, userId: string, topic: string): Promise<{ show: boolean; topic: string }> {
         const response = await this.brickCall<{ show?: unknown; topic?: unknown }>('post', `api/bots/${encodeURIComponent(viaBotId)}/brick-offers`, { userId, topic });
@@ -1978,13 +1965,9 @@ export class AdminApiService {
     }
 
     /** The person was told their goal or task waits for usage. Called only after it went out. True when Orbit kept it. */
-    async keepItemHeldTold(itemId: string, waitId: string, eventId?: string, delivery?: string): Promise<boolean> {
+    async keepItemHeldTold(itemId: string, waitId: string): Promise<boolean> {
         try {
-            await this.brickCall('post', `api/bricks/items/held/${encodeURIComponent(itemId)}/told`, {
-                waitId,
-                ...(eventId ? { eventId } : {}),
-                ...(delivery ? { delivery } : {}),
-            });
+            await this.brickCall('post', `api/bricks/items/held/${encodeURIComponent(itemId)}/told`, { waitId });
             return true;
         } catch (error) {
             console.warn('[AdminApiService] Could not keep that a wait was told:', error instanceof Error ? error.message : error);
@@ -2044,23 +2027,6 @@ export class AdminApiService {
             if (axios.isAxiosError(error) && error.response?.status === 404) return true;
             console.warn('[AdminApiService] Could not keep that a computer file was delivered:', error instanceof Error ? error.message : error);
             return false;
-        }
-    }
-
-    /** What people's own Bricks are to tell them now (Orbit keeps it; the bot server says it). Throws when Orbit cannot be asked. */
-    async tellings(): Promise<BrickTelling[]> {
-        const response = await this.brickCall<{ tellings?: unknown }>('get', 'api/brick-tellings');
-        const tellings = Array.isArray(response.data?.tellings) ? response.data.tellings : [];
-        return tellings.map(brickTellingOf).filter((telling): telling is BrickTelling => telling !== null);
-    }
-
-    /** That a telling reached the chat, or never can. Never throws: one Orbit did not take is offered again and said as the same message. */
-    async keepTelling(id: string, outcome: { said: true } | { said: false; why: string }): Promise<void> {
-        try {
-            await this.brickCall('post', 'api/brick-tellings', 'why' in outcome ? { id, outcome: 'undeliverable', why: outcome.why.slice(0, 20) } : { id, outcome: 'said' });
-        } catch (error) {
-            if (axios.isAxiosError(error) && error.response?.status === 404) return;
-            console.warn('[AdminApiService] Could not keep that a telling was said:', error instanceof Error ? error.message : error);
         }
     }
 
@@ -2126,13 +2092,8 @@ export class AdminApiService {
     }
 
     /** One file of the review went through (or could not be read), with its short note. */
-    async keepReviewItem(viaBotId: string, userId: string, reviewId: string, item: { name: string; state: 'reviewed' | 'unreadable'; reason?: string; note?: string; findings?: number; problems?: Array<{ text: string; page?: number; tab?: number; onComputer?: boolean }> }, chatRef: string): Promise<ReviewAnswer> {
-        const route = `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`;
-        const body = { userId, origin: { kind: 'dm', ref: chatRef }, action: 'item', ...item };
-        const answer = await this.reviewCall('post', route, body);
-        // An Orbit from before problems had places refuses the field: the note and the count are still kept
-        if (answer.ok === false && answer.reason === 'bad_input' && item.problems) return this.reviewCall('post', route, { ...body, problems: undefined });
-        return answer;
+    keepReviewItem(viaBotId: string, userId: string, reviewId: string, item: { name: string; state: 'reviewed' | 'unreadable'; reason?: string; note?: string; findings?: number }, chatRef: string): Promise<ReviewAnswer> {
+        return this.reviewCall('post', `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`, { userId, origin: { kind: 'dm', ref: chatRef }, action: 'item', ...item });
     }
 
     /** The review ends: Orbit says finished only when every file it can read is reviewed, otherwise stopped, with the reason. */
@@ -2806,22 +2767,6 @@ export class AdminApiService {
             await this.brickCall('post', 'api/computer/sweep', {});
         } catch (error) {
             console.warn('[AdminApiService] Could not sweep computers:', error instanceof Error ? error.message : error);
-        }
-    }
-
-    /**
-     * Has Orbit finish what Instant Apps runs left open: unfinished runs are looked up and settled or released, give-backs and usage
-     * records are mended, trusted prices are checked and page payments nobody watches are asked about. Never throws.
-     */
-    async sweepInstant(): Promise<void> {
-        if (AdminApiService.instantSweepRunning) return;
-        AdminApiService.instantSweepRunning = true;
-        try {
-            await this.brickCall('post', 'api/instant/sweep', {}, undefined, INSTANT_SWEEP_TIMEOUT_MS);
-        } catch (error) {
-            console.warn('[AdminApiService] Could not sweep Instant Apps:', error instanceof Error ? error.message : error);
-        } finally {
-            AdminApiService.instantSweepRunning = false;
         }
     }
 

@@ -16,34 +16,22 @@ export interface FileViewerAudio {
     openOther: (file: ChatFileToOpen) => void;
 }
 
-/** The badge and title of a file the chat shows as a card. */
-export interface FileViewerCard {
-    title: string;
-    badge: { label: string; color: string };
-}
-
 /** Where a file the viewer shows comes from, and what its Download and Open in new tab buttons do. */
 export interface FileViewerSource {
     /** Identifies the file, so the chat card of the file that is open shows as open. */
     key: string;
     /** The file's real name, shown in the header and used when saving. */
     name: string;
-    /** For a file opened from a card: the window wears the card's badge and title. Saving keeps the real name. */
-    card?: FileViewerCard;
     /** Who sent the file, for chat files. */
     senderName?: string;
     /** The file was sent by the person looking at it ("From you"). */
     sentByMe?: boolean;
-    /** An HTML file opens on its code instead of running (the chat card's Code button). */
-    showCode?: boolean;
-    /** Opens at this place: a PDF's page, or a workbook's tab as the file numbers its tabs (both from 1). */
-    start?: { page?: number; tab?: number };
     /** Set for an audio file, which the window plays instead of reading. */
     audio?: FileViewerAudio;
     /** Fetches the file's bytes. Rejects when the file cannot be read. */
     load: (signal: AbortSignal) => Promise<ArrayBuffer>;
     /** Opens "Send to…" for the file (a friend, a chat or a Brick). Only a chat's file has it: a map's file is not the person's to pass on. */
-    sendTo?: (bytes: ArrayBuffer | undefined) => void;
+    sendTo?: () => void;
     /** Saves the file under its real name. `bytes` is undefined when the file could not be read. */
     download: (bytes: ArrayBuffer | undefined) => Promise<void> | void;
     /** Saving needs the file read first: with Hide URL there is no link to fall back to when it could not be. */

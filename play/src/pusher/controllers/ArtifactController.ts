@@ -56,7 +56,7 @@ const PictureEditBody = PictureBody.extend(pictureChange)
     .strict()
     .refine(
         (input) =>
-            (input.choice !== undefined || input.line !== undefined || input.seenSuggestion !== undefined) &&
+            (input.choice !== undefined || input.line !== undefined) &&
             (input.image === undefined || input.choice === "own")
     );
 const InChatBody = z.object({

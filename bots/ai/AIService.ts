@@ -175,9 +175,8 @@ import {
     runArtifactTool,
     type ArtifactCard,
 } from './ArtifactTools';
-import { outgoingMediaBytes, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
+import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
-import { reviewNewsOf, withReviewNews, type ReviewNews } from './ReviewCards';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
 import { uploadAttachmentWithLink } from '../matrix/uploadAttachment';
@@ -204,7 +203,6 @@ import {
     instantReceiptTitle,
     instantToolDefinitions,
     instantToolsNote,
-    isResting,
     isInstantTool,
     newInstantTask,
     instantTaskPending,
@@ -2538,7 +2536,7 @@ export class AIService {
                       connectable: offerableApps(brickApps?.apps ?? null, brickApps?.declined ?? []),
                       computer: computerOn,
                       reminders: !!taskSettings,
-                      instant: !!instantListing && !isResting(instantListing),
+                      instant: !!instantListing,
                       canOffer: !!brickApps?.apps && this.appToolsOn(botId, botClient, adminApiService),
                   })
                 : '';
@@ -3123,8 +3121,6 @@ export class AIService {
                             // A review's notes were read into this turn (the person's own file material): the bridge checks right before the words go that nobody joined
                             if (channel === 'dm' && toolResults.some((tr) => tr.name === START_REVIEW_TOOL || tr.name === KEEP_NOTE_TOOL || tr.name === FINISH_REVIEW_TOOL || tr.name === READ_REVIEW_TOOL)) {
                                 yield { content: '', done: false, usedReviewNotes: true };
-                                // The cards of the review, in the order its steps happened
-                                for (const tr of toolResults) for (const reviewNews of reviewNewsOf(tr.result)) yield { content: '', done: false, reviewNews };
                             }
                             const sharedLine = sharedLineOf(toolResults) || (readForTheGroup && this.someoneCameSince(botClient, spaceName, playerId, present) ? SOMEONE_CAME_READING : '');
                             const sharedLineIds = sharedLineIdsOf(toolResults);
@@ -6075,16 +6071,8 @@ ${toolsOffClosing()}`;
         const who = this.chatCallFor(botId, playerId, botClient, spaceName);
         if (!who) return { error: "Earlier files can't be looked up in this chat." };
         const limits = this.limitsFor(botId);
-        const reviewNews: ReviewNews[] = [];
-        const reviewer = who.person.signedIn ? who.person.identifier : undefined;
-        const result = await runFileTool(name, args, {
+        return runFileTool(name, args, {
             admin,
-            ...(where.channel === 'dm' && !botClient
-                ? {
-                      onReview: (news: ReviewNews) => void reviewNews.push(news),
-                      ...(admin.computerState && reviewer ? { hasComputer: async () => (await admin.computerState(botId, reviewer)).available === true } : {}),
-                  }
-                : {}),
             // With other people reading, Orbit answers with only the files all of them were there for (#1993)
             call: { botId, ...who, ...reachFor(present) },
             everyoneHere: present !== undefined,
@@ -6110,7 +6098,6 @@ ${toolsOffClosing()}`;
             // A review that did not finish shows the person a card: what is left, and "Continue review" or "Report so far" (their pick comes back as their next message)
             ...(where.channel === 'dm' && !botClient ? { askNotFinished: (question: string, choices: Array<{ label: string; line?: string }>) => this.askPerson(botId, { question, choices, before: 'review the files' }, playerId, botClient, spaceName, true, true) } : {}),
         });
-        return withReviewNews(result, reviewNews);
     }
 
     /**
@@ -6217,11 +6204,10 @@ ${toolsOffClosing()}`;
         }
         if (!memory) return "It couldn't be sent right now. Say so simply and offer to try again.";
         // A direct message sends it after the reply, so what would stop it there is checked now, before saying it was sent
-        const maxBytes = outgoingMediaBytes();
-        if (file.sizeBytes != null && file.sizeBytes > maxBytes) {
+        if (file.sizeBytes != null && file.sizeBytes > MAX_OUTGOING_MEDIA_BYTES) {
             // A nearby chat posts a file Orbit keeps as it is; a link kept as typed would be uploaded there, and refused too
             const nearby = file.store && 'bucket' in file.store ? '; it can be sent in a nearby chat' : '';
-            return `It is too big to send in a direct message (over ${Math.round(maxBytes / (1024 * 1024))} MB). Say so simply${nearby}.`;
+            return `It is too big to send in a direct message (over ${Math.round(MAX_OUTGOING_MEDIA_BYTES / (1024 * 1024))} MB). Say so simply${nearby}.`;
         }
         try {
             const { FileParser } = await import('../services/FileParser');

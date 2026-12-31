@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { createEventDispatcher, getContext, hasContext, onDestroy } from "svelte";
+    import { getContext, hasContext, onDestroy } from "svelte";
     import { v4 as uuid } from "uuid";
     import LL from "../../../i18n/i18n-svelte";
     import Lightbox from "../Components/Room/Message/Lightbox.svelte";
@@ -7,6 +7,7 @@
     import type { ArtifactCard } from "../../Artifacts/artifactCard";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../Artifacts/artifactChatContext";
     import { artifactIdOfLink, linkedArtifactCard } from "../../Artifacts/artifactLinkCard";
+    import { openedFromChat } from "../../Stores/CoWebsiteStore";
     import type { LinkKind } from "./LinkKind";
     import { APP_ICONS, youtubeSvg } from "./appIcons";
     import { classifyChatLink, previewedLinkOf } from "./ChatLinkKind";
@@ -39,9 +40,6 @@
 
     // Lets a video in a frame autoplay, go fullscreen and keep playing in picture-in-picture.
     const VIDEO_POLICY = "autoplay; encrypted-media; fullscreen; picture-in-picture;";
-
-    /** `artifactCard`: the message's link turned out to be an artifact this person may open, and its card shows. */
-    const dispatch = createEventDispatcher<{ artifactCard: { url: string } }>();
 
     const previewId = uuid();
     const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
@@ -83,10 +81,8 @@
             linkedArtifactCard(artifactId, chatOf?.())
                 .then((card) => {
                     if (loadedFor !== url) return;
-                    if (card) {
-                        artifact = card;
-                        dispatch("artifactCard", { url });
-                    } else loadLink(url);
+                    if (card) artifact = card;
+                    else loadLink(url);
                 })
                 .catch((error) => console.error(error));
             return;
@@ -145,7 +141,7 @@
 
     function openHere(url: string, allowPolicy?: string) {
         if ($playingChatVideoStore === previewId) playingChatVideoStore.set(undefined);
-        openChatLinkHere(url, allowPolicy);
+        openedFromChat(openChatLinkHere(url, allowPolicy));
     }
 
     /** A plain click on a web card the page allows opens it in the window; other clicks follow the link to a new tab. */

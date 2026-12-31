@@ -65,8 +65,10 @@ export const checkCopy = (teamId: string, artifactId: string, version: number) =
     request<Check>("check", { teamId, artifactId, version });
 /** A team publish counts on the person's own day. */
 const browserZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-export const addCopy = (teamId: string, artifactId: string, version: number, shelfId?: string) =>
-    request<Written>("add", { teamId, artifactId, version, shelfId, timeZone: browserZone() });
+/** `follow`: publishing updates it too. Only to an Orbit that answered the Share panel: one from before refuses the word. */
+export const addCopy = (teamId: string, artifactId: string, version: number, shelfId?: string, follow?: boolean) =>
+    request<Written>("add", { teamId, artifactId, version, shelfId, follow, timeZone: browserZone() });
+export const followCopy = (itemId: string) => request("follow", { itemId, timeZone: browserZone() });
 export const updateCopy = (itemId: string, version: number, teamVersion?: number) =>
     request<Written>("update", { itemId, version, teamVersion, timeZone: browserZone() });
 export const withdrawCopy = (itemId: string) => request("withdraw", { itemId });

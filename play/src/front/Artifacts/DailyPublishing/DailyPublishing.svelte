@@ -1,10 +1,13 @@
 <script lang="ts">
-    import { onDestroy, onMount } from "svelte";
+    import { onDestroy, onMount, tick } from "svelte";
     import { get } from "svelte/store";
     import { locale } from "../../../i18n/i18n-svelte";
     import { wordsFor } from "../../../i18n/dailyPublishing";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { yourArtifactsList } from "../chatArtifactsList";
+    import PageBar from "../Discover/PageBar.svelte";
+    import { focusWayBack, intoTop, keepPlace } from "../Discover/top";
+    import { yoursRequest } from "../Discover/Saved/navigation";
     import { accountNow, loadPersonal, type Draft, type Personal, type Pin } from "./api";
     import { byDate, dayDone, label, monthGrid, moveMonth, openProject, receipt, type ShareResult } from "./calendar";
     import DayEditor from "./DayEditor.svelte";
@@ -188,11 +191,36 @@
     function updatePins(pins: Pin[]) {
         if (me) me.pins = pins;
     }
-    function showDay(key: string) {
-        if (!days.has(key)) return;
+    // A day and your pinned work are pages: back returns to where they were opened from
+    let root: HTMLElement;
+    let place: (() => void) | undefined;
+    function openPage(key: string) {
+        place = keepPlace(root);
         dayKey = key;
-        profile = false;
+        profile = !key;
+        void tick().then(() => {
+            const list = root?.closest(".list");
+            if (list) list.scrollTop = 0;
+        });
+        focusWayBack(root);
     }
+    function closePage() {
+        dayKey = "";
+        profile = false;
+        place?.();
+    }
+    function showDay(key: string) {
+        if (days.has(key)) openPage(key);
+    }
+    // "Your page" asks for the page itself, not for a day or pinned work that was open over it
+    onDestroy(
+        yoursRequest.subscribe((asked) => {
+            if (!asked) return;
+            dayKey = "";
+            profile = false;
+            share = undefined;
+        })
+    );
 </script>
 
 <div
@@ -200,22 +228,26 @@
     class:saved={savedExpanded}
     class:exclusive={tab !== "yours" || !!selected || profile || savedExpanded}
     dir={$locale.startsWith("ar") ? "rtl" : "ltr"}
+    bind:this={root}
 >
-    <nav aria-label={words.activity}>
-        {#each shown as name (name)}
-            <button
-                type="button"
-                class:picked={tab === name}
-                aria-pressed={tab === name}
-                on:click={() => {
-                    tab = name;
-                    dayKey = "";
-                    profile = false;
-                    share = undefined;
-                }}>{words[name]}</button
-            >
-        {/each}
-    </nav>
+    <!-- The tabs are the window's title, so they are moved into its bar -->
+    <div class="tabs-home">
+        <nav aria-label={words.activity} use:intoTop={"tabs"}>
+            {#each shown as name (name)}
+                <button
+                    type="button"
+                    class:picked={tab === name}
+                    aria-current={tab === name ? "page" : undefined}
+                    on:click={() => {
+                        tab = name;
+                        dayKey = "";
+                        profile = false;
+                        share = undefined;
+                    }}>{words[name]}</button
+                >
+            {/each}
+        </nav>
+    </div>
     {#if share}
         {@const line = receipt(share.result, share.earned, words)}
         <div role="status" class="receipt">
@@ -234,8 +266,10 @@
             {#if me}{#key me}<TeamActivity {me} {words} locale={$locale} {openTeamCopy} />{/key}{/if}
         {/if}
     {:else if selected && me}
-        <button class="back" type="button" on:click={() => (dayKey = "")}>{words.close}</button>
-        <h3>{label(selected.date, $locale, { dateStyle: "full" })}</h3>
+        <PageBar
+            back={closePage}
+            name={label(selected.date, $locale, { weekday: "long", day: "numeric", month: "short" })}
+        />
         <DayEditor
             {words}
             day={selected}
@@ -249,7 +283,7 @@
             onKeep={keepDraft}
         />
     {:else if profile && me?.userId}
-        <button class="back" type="button" on:click={() => (profile = false)}>{words.close}</button>
+        <PageBar back={closePage} name={words.profile} />
         <ProfilePinsPage {words} userId={me.userId} onOpen={openProject} />
     {:else}
         <slot name="saved" />
@@ -332,7 +366,7 @@
                 </div>
             </details>
             {#if me.userId && me.pins.length}
-                <button class="profile" type="button" on:click={() => (profile = true)}>{words.profile}</button>
+                <button class="profile" type="button" on:click={() => openPage("")}>{words.profile}</button>
             {/if}
         {/if}
     {/if}
@@ -377,27 +411,52 @@
         outline: 2px solid #d1c2ff;
         outline-offset: 1px;
     }
+    .tabs-home {
+        display: contents;
+    }
     nav {
         display: flex;
-        justify-self: start;
-        max-width: 100%;
-        padding: 3px;
-        background: #06050d;
-        border: 1px solid #ffffff26;
-        border-radius: 24px;
+        flex: 1;
+        gap: 26px;
+        min-width: 0;
+        overflow-x: auto;
+        scrollbar-width: none;
     }
     nav button {
-        min-height: 32px;
-        padding: 6px clamp(10px, 3vw, 18px);
-        border-radius: 20px;
+        position: relative;
+        flex: none;
+        height: 100%;
+        padding: 0;
+        border-radius: 0;
         background: none;
-        font-weight: 600;
-        color: #bbb7cb;
+        font-size: 21px;
+        font-weight: 700;
+        letter-spacing: -0.01em;
+        color: #9b95ae;
+    }
+    nav button:hover:not(:disabled) {
+        background: none;
+        color: #fff;
     }
     nav button.picked {
-        background: linear-gradient(110deg, #8428ff, #4654fa);
         color: #fff;
-        box-shadow: inset 0 0 0 1px #ac8aff80;
+    }
+    nav button.picked::after {
+        content: "";
+        position: absolute;
+        inset-inline: 0;
+        bottom: 0;
+        height: 4px;
+        border-radius: 4px 4px 0 0;
+        background: linear-gradient(100deg, #9b4dff, #5a68ff);
+    }
+    nav button:focus-visible {
+        outline-offset: -4px;
+    }
+    @container (max-width: 360px) {
+        nav {
+            gap: 18px;
+        }
     }
     .quest {
         border: 1px solid #a78bfa40;
@@ -539,7 +598,6 @@
             transform: none;
         }
     }
-    .back,
     .profile {
         justify-self: start;
     }

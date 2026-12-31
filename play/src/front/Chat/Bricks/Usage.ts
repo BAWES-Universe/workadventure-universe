@@ -1,5 +1,3 @@
-import { readGoOn, type WaitsForWord } from "../Bots/BotHeld";
-
 /**
  * A person's usage (game #1999 and the credits and grants work), as Orbit's `/api/me/usage` sends it: real numbers. Universe
  * AI in replies with the time they reset, Instant Apps and computers in dollars, extra credit, what each Brick spent, and one
@@ -169,55 +167,6 @@ export interface ComputerUsage {
     money: Money | null;
 }
 
-/** Why a goal or check is waiting. */
-/** `needs_go_on`: the Brick is on an AI account of its owner's that they have not said go on for. */
-export type WaitReason = "window_full" | "share_full" | "daily_runs" | "needs_go_on";
-
-/** Goals and tasks on Universe AI: their share of the window, what waits and why, and this window's runs. */
-export interface GoalUsage {
-    /** The numbers could not be read: the page says so and draws no bar. */
-    unavailable: boolean;
-    /** A super admin gave extra usage with no personal limit: there is no share to draw. */
-    noLimit: boolean;
-    /** Nothing new starts until the window is back, as Orbit says: runs going on alone don't make it so */
-    full: boolean;
-    total: number;
-    percent: number;
-    share: number;
-    split: { chat: number; tasks: number; inFlight: number };
-    resumesAt: string | null;
-    windowStartedAt: string | null;
-    replies: { perWindow: number; exception: boolean; extra: boolean; windowHours: number };
-    runsToday: { used: number; max: number };
-    waiting: {
-        itemId: string;
-        brickId: string;
-        brickName: string;
-        kind: string;
-        words: string;
-        reason: WaitReason;
-        eligibleAt: string | null;
-        /** With `needs_go_on`: that account's name, and what "Go on" sends back */
-        goOn?: WaitsForWord;
-    }[];
-    /** How many more wait past the ones in `waiting`. */
-    moreWaiting: number;
-    ownKeyBricks: { id: string; name: string }[];
-    /** Runs of this window that are not in `runs`, and their steps */
-    moreRuns: { runs: number; steps: number };
-    /** Steps counted for goals and tasks that no run line shows */
-    stepsWithoutRun: number;
-    runs: {
-        id: string;
-        brickName: string;
-        kind: string;
-        at: string;
-        manual: boolean;
-        running: boolean;
-        steps: number;
-    }[];
-}
-
 export interface MyUsage {
     /** Orbit's stamp: a bigger one is newer, and an older answer never replaces a newer one. null when it sent none. */
     version: number | null;
@@ -235,8 +184,6 @@ export interface MyUsage {
     storagePaidByUniverse: boolean;
     /** While extra usage runs: the day it ends. */
     extraUntil: string | null;
-    /** Goals and tasks; null from an older Orbit, which does not send them */
-    goals: GoalUsage | null;
 }
 
 const WORDS: UsageWords[] = ["plenty", "half", "low", "out"];
@@ -478,102 +425,6 @@ function parseActivity(value: unknown): ActivityItem[] {
     return out;
 }
 
-/** A task's words are the person's own and can be long: what "See the task" shows is read up to here */
-const WORDS_MAX = 4000;
-const WAIT_REASONS: WaitReason[] = ["window_full", "share_full", "daily_runs", "needs_go_on"];
-/** A figure Orbit left out reads as none */
-const whole = (value: unknown): number => count(value) ?? 0;
-const list = (value: unknown, max: number): Raw[] => (Array.isArray(value) ? value.filter(isRaw).slice(0, max) : []);
-
-function parseGoals(value: unknown): GoalUsage | null {
-    if (!isRaw(value)) return null;
-    const split = isRaw(value.split) ? value.split : {};
-    const replies = isRaw(value.replies) ? value.replies : {};
-    const today = isRaw(value.runsToday) ? value.runsToday : {};
-    const more = isRaw(value.moreRuns) ? value.moreRuns : {};
-    const waiting: GoalUsage["waiting"] = [];
-    for (const item of list(value.waiting, 50)) {
-        const itemId = short(item.itemId);
-        const brickId = short(item.brickId);
-        const brickName = short(item.brickName);
-        const reason = WAIT_REASONS.find((one) => one === item.reason);
-        if (!itemId || !brickId || !brickName || !reason) continue;
-        const goOn = reason === "needs_go_on" ? readGoOn(item.goOn) : undefined;
-        // With no account to say and no key to send back, there is nothing to tap
-        if (reason === "needs_go_on" && !goOn) continue;
-        waiting.push({
-            itemId,
-            brickId,
-            brickName,
-            kind: short(item.kind) ?? "",
-            words: typeof item.words === "string" ? item.words.slice(0, WORDS_MAX) : "",
-            reason,
-            eligibleAt: when(item.eligibleAt),
-            ...(goOn ? { goOn } : {}),
-        });
-    }
-    const ownKeyBricks: GoalUsage["ownKeyBricks"] = [];
-    for (const item of list(value.ownKeyBricks, BOTS_MAX)) {
-        const id = short(item.id);
-        const name = short(item.name);
-        if (id && name) ownKeyBricks.push({ id, name });
-    }
-    const runs: GoalUsage["runs"] = [];
-    for (const item of list(value.runs, ACTIVITY_MAX)) {
-        const id = short(item.id);
-        const brickName = short(item.brickName);
-        const at = when(item.at);
-        const steps = count(item.steps);
-        if (!id || !brickName || !at || steps === undefined) continue;
-        runs.push({
-            id,
-            brickName,
-            kind: short(item.kind) ?? "",
-            at,
-            manual: item.manual === true,
-            running: item.running === true,
-            steps,
-        });
-    }
-    // A figure the page draws that is not there: it says it could not load, never a made-up 0
-    const complete = [
-        value.total,
-        value.percent,
-        value.share,
-        split.chat,
-        split.tasks,
-        split.inFlight,
-        replies.perWindow,
-        replies.windowHours,
-        today.used,
-        today.max,
-    ].every((figure) => count(figure) !== undefined);
-    return {
-        unavailable: value.unavailable === true || !complete,
-        noLimit: value.state === "no_limit",
-        full: value.state === "share_full" || value.state === "window_full",
-        total: whole(value.total),
-        percent: whole(value.percent),
-        share: whole(value.share),
-        split: { chat: whole(split.chat), tasks: whole(split.tasks), inFlight: whole(split.inFlight) },
-        moreRuns: { runs: whole(more.runs), steps: whole(more.steps) },
-        stepsWithoutRun: whole(value.stepsWithoutRun),
-        resumesAt: when(value.resumesAt),
-        windowStartedAt: when(value.windowStartedAt),
-        replies: {
-            perWindow: whole(replies.perWindow),
-            exception: replies.exception === true,
-            extra: replies.extra === true,
-            windowHours: whole(replies.windowHours),
-        },
-        runsToday: { used: whole(today.used), max: whole(today.max) },
-        waiting,
-        ownKeyBricks,
-        runs,
-        moreWaiting: whole(value.moreWaiting),
-    };
-}
-
 /** The answer of `/api/me/usage`; undefined when it is not one (the page then says it could not read it). */
 export function parseUsage(value: unknown): MyUsage | undefined {
     if (!isRaw(value)) return undefined;
@@ -628,7 +479,6 @@ export function parseUsage(value: unknown): MyUsage | undefined {
         storageBytes: typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? bytes : null,
         storagePaidByUniverse: isRaw(storage) && storage.payer === "universe",
         extraUntil: when(isRaw(extra) ? extra.until : undefined),
-        goals: parseGoals(value.goals),
     };
 }
 

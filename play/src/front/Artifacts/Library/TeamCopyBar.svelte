@@ -16,6 +16,8 @@
     export let title: string;
     export let kind: string;
     export let makerName: string;
+    /** Publish has newer changes waiting and takes a following Library with it: that one is not offered its own update. */
+    export let coveredByPublish = false;
 
     let team: LibraryTeam | undefined;
     let teamVersion: number | undefined;
@@ -23,16 +25,20 @@
     let turn = 0;
 
     $: words = libraryWords($locale);
-    $: void look(artifactId, version, $libraryChanges);
+    $: void look(artifactId, version, $libraryChanges, coveredByPublish);
     onDestroy(() => turn++);
 
-    async function look(_artifactId: string, _version: number, _changes: number) {
+    async function look(_artifactId: string, _version: number, _changes: number, covered: boolean) {
         const request = ++turn;
         team = undefined;
         try {
             const { teams } = await fetchTeams(artifactId);
             const behind = teams.find(
-                (t) => t.copy?.mine && t.copy.sourceVersion !== null && t.copy.sourceVersion < version
+                (t) =>
+                    t.copy?.mine &&
+                    !(covered && t.copy.follows) &&
+                    t.copy.sourceVersion !== null &&
+                    t.copy.sourceVersion < version
             );
             if (request !== turn || !behind) return;
             // Offered only when the server would take it: someone else may have asked for a change since

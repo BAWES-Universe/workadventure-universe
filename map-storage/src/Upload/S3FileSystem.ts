@@ -33,9 +33,6 @@ function statusOf(error: unknown): number | undefined {
     return error instanceof S3ServiceException ? error.$metadata.httpStatusCode : undefined;
 }
 
-// Carried by every object written here, and kept by copies and moves. A root upload removes only what has it.
-const WRITTEN_HERE = { "written-by": "map-storage" };
-
 /** An ETag without the quotes the store returns it in. */
 function unquoted(etag: string | undefined): string | undefined {
     return etag?.replace(/^"(.*)"$/, "$1");
@@ -341,9 +338,7 @@ export class S3FileSystem implements FileSystemInterface {
         filesFromZip: string[],
         removed?: (key: string) => void
     ): Promise<void> {
-        // The root is the empty prefix, and reaches all of a bucket that other things may share.
-        const root = !directory;
-        if (!root && !directory.endsWith("/")) {
+        if (!directory.endsWith("/")) {
             directory += "/";
         }
 
@@ -362,9 +357,7 @@ export class S3FileSystem implements FileSystemInterface {
             const objects = listObjectsResponse.Contents;
 
             if (objects && objects.length > 0) {
-                let filteredObjects = objects.filter((o) => {
-                    // The map list is brought up to date after the upload: it keeps what still needs repairing.
-                    if (root && o.Key === MapListService.CACHE_NAME) return false;
+                const filteredObjects = objects.filter((o) => {
                     if (o.Key && RECOVERY_COPY.test(o.Key)) return false;
                     // What the ZIP brings under the same name is written over, never removed first.
                     if (o.Key && brought.has(o.Key.replace(directory, ""))) return false;
@@ -378,45 +371,12 @@ export class S3FileSystem implements FileSystemInterface {
                     }
                     return true;
                 });
-                if (root) filteredObjects = await this.writtenHere(filteredObjects);
                 if (filteredObjects.length > 0) {
                     await this.deleteBatch(filteredObjects, removed);
                 }
             }
             continuationToken = listObjectsResponse.NextContinuationToken;
         } while (listObjectsResponse.IsTruncated);
-    }
-
-    private async writtenHere(objects: { Key?: string }[]): Promise<{ Key?: string }[]> {
-        const limit = pLimit(30);
-        let unread = 0;
-        const results = await Promise.allSettled(
-            objects.map((object) =>
-                limit(async () => {
-                    try {
-                        const head = await this.s3.send(
-                            new HeadObjectCommand({ Bucket: this.bucketName, Key: object.Key })
-                        );
-                        return head.Metadata?.["written-by"] === WRITTEN_HERE["written-by"] ? object : undefined;
-                    } catch (error) {
-                        // Gone already is what was wanted.
-                        if (statusOf(error) === 404) return undefined;
-                        // Refused (another service's file, or one encrypted with its own key): not shown to be
-                        // ours, so it stays, and must not stop the upload.
-                        if (statusOf(error) !== 403 && statusOf(error) !== 400) throw error;
-                        unread++;
-                        return undefined;
-                    }
-                })
-            )
-        );
-        if (unread) {
-            console.warn(`[${new Date().toISOString()}] Kept ${unread} files in the bucket that could not be read`);
-        }
-        return results.flatMap((result) => {
-            if (result.status === "rejected") throw result.reason;
-            return result.value ? [result.value] : [];
-        });
     }
 
     async exist(virtualPath: string): Promise<boolean> {
@@ -512,7 +472,6 @@ export class S3FileSystem implements FileSystemInterface {
                     // TODO: the stream() + contentLength would be optimal, but it seems to fail with MinIO or other S3-compatible providers
                     //Body: zipEntry.stream(),
                     ContentType: mime.getType(targetFilePath) ?? undefined,
-                    Metadata: WRITTEN_HERE,
                     //ContentLength: zipEntry.uncompressedSize,
                 })
             );
@@ -656,7 +615,6 @@ export class S3FileSystem implements FileSystemInterface {
                     // "Only if there is still none": another map-storage may have made it since it was looked for.
                     IfNoneMatch: version?.absent && this.ifNoneMatch ? "*" : undefined,
                     ContentType: mime.getType(virtualPath) ?? undefined,
-                    Metadata: WRITTEN_HERE,
                 })
             )
         );
@@ -701,7 +659,6 @@ export class S3FileSystem implements FileSystemInterface {
                         ...target,
                         Body: content,
                         ContentType: mime.getType(virtualPath) ?? undefined,
-                        Metadata: WRITTEN_HERE,
                         // Always sent for a room's file: only a copy is written where the store rejects it.
                         IfNoneMatch: !copy || this.ifNoneMatch ? "*" : undefined,
                     })
@@ -752,7 +709,6 @@ export class S3FileSystem implements FileSystemInterface {
                     Key: virtualPath,
                     Body: Buffer.from(content),
                     ContentType: mime.getType(virtualPath) ?? undefined,
-                    Metadata: WRITTEN_HERE,
                 })
             )
         );

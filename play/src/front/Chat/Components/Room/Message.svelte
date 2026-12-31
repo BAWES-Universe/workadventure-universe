@@ -16,9 +16,7 @@
     import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
-    import BrickTellCard from "../../Bots/BrickTellCard.svelte";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
-    import BotReviewCard from "../../Bots/BotReviewCard.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
     import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
@@ -27,7 +25,6 @@
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
     import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
-    import { pageCardStandsAlone, showsPageAsCard } from "./MessageActions/messageActions";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -134,10 +131,6 @@
         messageId: id,
         sentAt: date ?? undefined,
         brickDirect: message.brickDirect === true,
-        brick: showsPageAsCard(message),
-        chatId: sender?.chatId,
-        uuid: sender?.uuid,
-        nearby: message instanceof ProximityChatMessage,
     });
 
     $: senderPicture = personPicture($wokaByChatId, sender?.chatId, sender?.pictureStore) ?? readable(undefined);
@@ -180,9 +173,6 @@
     // A bot's steps line (#1545) is drawn without a bubble and takes no replies or reactions
     const steps = message.steps ?? readable(undefined);
     $: isSteps = $steps !== undefined && replyDepth === 0 && !isQuotedMessage;
-    // A long file review's card is drawn the same way: its own box, no bubble, no replies or reactions
-    const review = message.review ?? readable(undefined);
-    $: isReview = $review !== undefined && replyDepth === 0 && !isQuotedMessage;
     // The card of a change to how much a Brick says is its own surface: no bubble around it, no replies or reactions
     const answers = message.answers ?? readable(undefined);
     $: isAnswers = $answers !== undefined && replyDepth === 0 && !isQuotedMessage;
@@ -201,7 +191,6 @@
         !plain &&
         !unsent &&
         !isSteps &&
-        !isReview &&
         !isAnswers &&
         replyDepth === 0 &&
         !isQuotedMessage &&
@@ -270,7 +259,6 @@
     $: artifactCard = $isDeleted
         ? undefined
         : message.artifact ?? readArtifactLine($content?.body, sender?.isBot === true);
-    $: pageAlone = !$isDeleted && $content !== undefined && pageCardStandsAlone(message, contentType, $content);
     $: hasLinkCard = replyDepth === 0 && !isQuotedMessage && (contentType === "text" || contentType === "proximity");
     // A video or app link that ends the message is shown by its card, not as a long address. Only what is shown
     // changes: the message keeps its link for copying, replies and bots.
@@ -388,7 +376,6 @@
             class:sending={$sending}
             aria-busy={$sending}
             class:steps-line={isSteps}
-            class:review-card={isReview}
             class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
@@ -396,10 +383,8 @@
             !messageFromSystem &&
             !$isDeleted &&
             !isSteps &&
-            !isReview &&
             !isAnswers &&
             !artifactCard &&
-            !pageAlone &&
             !bareRoomCard &&
             replyDepth === 0
                 ? 'bg-contrast'
@@ -408,7 +393,6 @@
             !messageFromSystem &&
             !$isDeleted &&
             !artifactCard &&
-            !pageAlone &&
             !bareRoomCard &&
             replyDepth === 0 &&
             !notSent
@@ -451,8 +435,6 @@
 
                 {#if isSteps}
                     <BotStepsLine {steps} />
-                {:else if isReview}
-                    <BotReviewCard {review} messageId={id} />
                 {:else if isAnswers}
                     <BotAnswersCard
                         {answers}
@@ -494,14 +476,12 @@
                     {:else if $content.loadFile}
                         <MessageFile {content} />
                     {:else if !hasLinkCard}
-                        <div class:artifact-card-holder={pageAlone} class:contents={!pageAlone}>
-                            <svelte:component
-                                this={messageType[contentType]}
-                                on:updateMessageBody={updateMessageBody}
-                                {content}
-                                {...galleryProps}
-                            />
-                        </div>
+                        <svelte:component
+                            this={messageType[contentType]}
+                            on:updateMessageBody={updateMessageBody}
+                            {content}
+                            {...galleryProps}
+                        />
                     {:else}
                         {#if shownBody !== ""}
                             <svelte:component
@@ -527,20 +507,10 @@
                         </button>
                     {/if}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
-                        <MessageForwarded
-                            forwarded={$content.forwarded}
-                            part="body"
-                            linkCards={hasLinkCard}
-                            mine={isMyMessage}
-                            brick={message.brickDirect === true}
-                            senderUuid={sender?.uuid}
-                        />
+                        <MessageForwarded forwarded={$content.forwarded} part="body" />
                     {/if}
                     {#if message.roomLink && !$isDeleted}
                         <BotRoomCard link={message.roomLink} botName={sender?.username} />
-                    {/if}
-                    {#if message.tellCard && !$isDeleted}
-                        <BrickTellCard card={message.tellCard} />
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />
@@ -624,7 +594,7 @@
                 {#if $reactionsWithUsers.length > 0}
                     <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
-                {#if $isModified && !isSteps && !isReview && !isAnswers}
+                {#if $isModified && !isSteps && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
                         ({$LL.chat.messageEdited()})
                     </div>
@@ -850,10 +820,6 @@
         color: rgb(255 255 255 / 0.55);
     }
 
-    /* A review card brings its own box and width */
-    .message.review-card {
-        background: transparent;
-    }
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
         min-width: 0;
@@ -863,11 +829,6 @@
     .artifact-card-holder {
         width: 318px;
         max-width: 100%;
-    }
-    .artifact-card-holder :global(.brick-page) {
-        width: 100%;
-        max-width: 100%;
-        margin: 0;
     }
 
     .message {
