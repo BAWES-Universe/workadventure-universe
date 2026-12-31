@@ -13,23 +13,21 @@ describe("Drive tile previews", () => {
         vi.restoreAllMocks();
     });
 
-    it.each([
-        { sizeBytes: null, shown: false },
-        { sizeBytes: 1024 * 1024 + 1, shown: false },
-        { sizeBytes: 1024 * 1024, shown: true },
-    ])("only reads small pictures through the lazy image ($sizeBytes bytes)", async ({ sizeBytes, shown }) => {
-        const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
-        const target = document.createElement("div");
-        const tile = new DrivePreview({ target, props: { name: "photo.jpg", href: "/photo.jpg", sizeBytes } });
-        try {
-            await Promise.resolve();
-            expect(target.querySelector("img")?.getAttribute("src")).toBe(shown ? "/photo.jpg" : undefined);
-            expect(target.querySelector(".dp-mark") !== null).toBe(!shown);
-            expect(fetcher).not.toHaveBeenCalled();
-        } finally {
-            tile.$destroy();
+    it.each([{ sizeBytes: null }, { sizeBytes: 12 * 1024 * 1024 }, { sizeBytes: 1024 }])(
+        "shows a picture through the lazy image whatever its size, and reads it only once ($sizeBytes bytes)",
+        async ({ sizeBytes }) => {
+            const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response());
+            const target = document.createElement("div");
+            const tile = new DrivePreview({ target, props: { name: "photo.jpg", href: "/photo.jpg", sizeBytes } });
+            try {
+                await Promise.resolve();
+                expect(target.querySelector("img")?.getAttribute("src")).toBe("/photo.jpg");
+                expect(fetcher).not.toHaveBeenCalled();
+            } finally {
+                tile.$destroy();
+            }
         }
-    });
+    );
 
     it("aborts a stalled body, moves on to the next file and lets the first tile retry", async () => {
         vi.useFakeTimers();

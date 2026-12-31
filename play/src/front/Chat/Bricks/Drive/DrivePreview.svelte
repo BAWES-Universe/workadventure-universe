@@ -40,7 +40,7 @@
 </script>
 
 <span class="dp {kind}" bind:this={box} data-testid="drivePreview" data-kind={kind} aria-hidden="true">
-    {#if kind === "picture" && href && !broken && canReadPreview(kind, sizeBytes)}
+    {#if kind === "picture" && href && !broken}
         <img src={href} alt="" loading="lazy" draggable="false" on:error={() => (broken = true)} />
     {:else if kind === "video" && href && !broken}
         <video src="{href}#t=0.5" preload="metadata" muted playsinline on:error={() => (broken = true)} />

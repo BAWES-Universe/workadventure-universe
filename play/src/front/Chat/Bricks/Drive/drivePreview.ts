@@ -35,7 +35,6 @@ export function previewKind(name: string): PreviewKind {
 
 /** The most that is read to draw one tile. */
 export const PREVIEW_MAX: Partial<Record<PreviewKind, number>> = {
-    picture: 1024 * 1024,
     pdf: 6 * 1024 * 1024,
     sheet: 1024 * 1024,
     text: 256 * 1024,
