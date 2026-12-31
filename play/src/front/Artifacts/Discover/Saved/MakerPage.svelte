@@ -191,7 +191,8 @@
     .cover {
         position: relative;
         height: 150px;
-        border-radius: 18px;
+        /* Edge to edge: the window's list is padded by 16px */
+        margin-inline: -16px;
         background: radial-gradient(ellipse at top right, #6436be, transparent 70%),
             linear-gradient(160deg, #3a2d63, #1b1730);
     }

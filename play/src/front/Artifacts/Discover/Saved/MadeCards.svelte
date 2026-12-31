@@ -227,9 +227,11 @@
     .state {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 4px;
         max-width: 100%;
         font-size: 13px;
+        /* "On Discover · Games" fits under a phone's half-width card */
+        letter-spacing: -0.2px;
     }
     .state span:not(.chev) {
         min-width: 0;
@@ -271,6 +273,9 @@
     }
     .chev {
         display: flex;
+        flex: none;
+        justify-content: center;
+        width: 12px;
         opacity: 0.75;
     }
     :global([dir="rtl"]) .chev {

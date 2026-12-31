@@ -138,7 +138,7 @@
             <h3>{w.youMade}</h3>
             {#if page.total}
                 <button type="button" class="text-action" data-testid="seeAllMade" on:click={seeAll}
-                    >{fill(w.seeAllOf, { n: page.total.toLocaleString($locale) })}</button
+                    >{fill(w.seeAllOf, { n: page.total.toLocaleString($locale + "-u-nu-latn") })}</button
                 >
             {/if}
         </div>
@@ -163,6 +163,13 @@
 {/if}
 
 <style>
+    /* Your page sits in its own panel, apart from your stars, collections and today's post below it */
+    .mine {
+        padding: 16px;
+        border: 1px solid #ffffff14;
+        border-radius: 20px;
+        background: #16141f;
+    }
     .person {
         display: flex;
         align-items: center;
@@ -219,6 +226,8 @@
         align-items: center;
         justify-content: center;
         gap: 7px;
+        padding-inline: 12px;
+        font-size: 13.5px;
     }
     .actions button.wide {
         flex-grow: 2;

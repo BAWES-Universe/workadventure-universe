@@ -107,7 +107,9 @@ export function creationCount(count: number, locale: string) {
     if (count === 1) return words.oneCreation;
     if (count === 2) return words.twoCreations;
     const form = new Intl.PluralRules(locale).select(count);
-    return (form === "few" ? words.fewCreations : words.creations).replace("{n}", count.toLocaleString(locale));
+    // The window's heading counts in Western digits in every language, so the page under it does too
+    const n = count.toLocaleString(locale + "-u-nu-latn");
+    return (form === "few" ? words.fewCreations : words.creations).replace("{n}", n);
 }
 
 export function itemCount(collection: Collection, locale: string) {
