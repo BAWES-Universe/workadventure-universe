@@ -9,6 +9,7 @@
     import { audioFileKind, audioFileTitle } from "../../../Chat/Components/Room/Message/audioFileTitle";
     import { fileLimits, MB } from "../../../FileViewer/FileLimits";
     import { formatFileSize } from "../../../FileViewer/fileKinds";
+    import { fetchStoredFile } from "../../../FileViewer/storedFile";
     import { openHereFloatsStore } from "../../../Stores/CoWebsiteStore";
     import {
         bandsOf,
@@ -185,7 +186,7 @@
     async function readShape(): Promise<void> {
         if (!canListen) return;
         try {
-            const blob = await (await fetch(url)).blob();
+            const blob = await (await fetchStoredFile(url)).blob();
             fileSize = blob.size;
             if (blob.size > MAX_SHAPE_BYTES) return;
             const decoded = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(await blob.arrayBuffer());

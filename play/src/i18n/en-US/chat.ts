@@ -3045,6 +3045,7 @@ const chat: BaseTranslation = {
         waiting: "Leftovers on these computers go the next time each is on: {names}.",
         nothing: "Nothing to clear right now.",
         looking: "Still looking at your computers…",
+        lookingGaveUp: "Couldn't finish looking at your computers.",
     },
     artifacts: {
         kindApp: "Mini app",
