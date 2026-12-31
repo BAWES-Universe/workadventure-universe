@@ -1584,7 +1584,10 @@ export class SocketManager implements ZoneEventListener {
         }
         const { action, targetUuid, chosenAgo, device, seq, seen } = query;
         // Orbit orders the choices of one person's devices by this server's clock
-        const chosenAt = chosenAgo === undefined ? undefined : Math.max(0, Date.now() - chosenAgo);
+        const chosenAt =
+            chosenAgo === undefined || !Number.isFinite(chosenAgo)
+                ? undefined
+                : Math.max(0, Date.now() - Math.max(0, chosenAgo));
         const everydayBlock = action === "block_requests" || action === "unblock_requests";
         if (!(everydayBlock ? this.requestBlockLimiter : this.friendActionLimiter).take(client)) {
             return { $case: "error", error: { message: "rate_limited" } };
@@ -1594,10 +1597,13 @@ export class SocketManager implements ZoneEventListener {
         }
         const userUuid = client.getUserData().userUuid;
         try {
+            // What a page sends of its own choice goes on only as far as Orbit reads it
+            const counted = (value: number | undefined) =>
+                value !== undefined && Number.isFinite(value) && value > 0 ? value : undefined;
             const relationship = await friendsService.act(userUuid, targetUuid, action, chosenAt, {
-                device,
-                seq,
-                seen,
+                device: device !== undefined && device.length <= 100 ? device : undefined,
+                seq: counted(seq),
+                seen: counted(seen),
             });
             if (action === "remove" || action === "block") {
                 this.friendsPresence.unlink(userUuid, targetUuid);

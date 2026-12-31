@@ -67,6 +67,24 @@ describe("an everyday Block sent on to Orbit", () => {
         expect(sentToOrbit.mock.calls.map((call) => call[3])).toEqual([9_820_000, 0, undefined]);
     });
 
+    it("sends on no time ahead of its clock and no number or name Orbit would not read", async () => {
+        vi.spyOn(Date, "now").mockReturnValue(10_000_000);
+        const client = tab("bounds");
+        const sent = (query: { chosenAgo?: number; device?: string; seq?: number; seen?: number }) =>
+            socketManager.handleFriendActionQuery(client, {
+                action: "block_requests",
+                targetUuid: "them",
+                ...query,
+            });
+        await sent({ chosenAgo: -60_000, device: "d".repeat(101), seq: Number.POSITIVE_INFINITY, seen: -1 });
+        await sent({ chosenAgo: Number.NaN, device: "d".repeat(100), seq: 0, seen: Number.NaN });
+        expect(sentToOrbit.mock.calls.map((call) => call[3])).toEqual([10_000_000, undefined]);
+        expect(sentToOrbit.mock.calls.map((call) => call[4])).toEqual([
+            { device: undefined, seq: undefined, seen: undefined },
+            { device: "d".repeat(100), seq: undefined, seen: undefined },
+        ]);
+    });
+
     it("passes a choice's place on as the page said it, however long it took to arrive", async () => {
         const client = tab("place");
         const send = (seen?: number) =>

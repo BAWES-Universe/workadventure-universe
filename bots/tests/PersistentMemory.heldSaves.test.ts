@@ -1306,6 +1306,28 @@ describe('PersistentMemory: saves left for the next bot server', () => {
         expect((JSON.parse([...hash.values()][0]) as { heard?: number }).heard).toBe(42);
     });
 
+    it('names no Brick and no person in the open, and still opens what was left under a name that did', async () => {
+        const { hash, client } = store();
+        const memory = server({ away: true });
+        await annaSays(memory, 'I grow tomatoes');
+        const held = new HeldSaves(() => client, 3000, 'the token');
+        await stop(memory, held);
+        const [[field, raw]] = [...hash];
+        expect(hash.size).toBe(1);
+        expect(field).toMatch(/^[0-9a-f]{32}:[0-9a-f-]{36}$/);
+        const [first] = await held.take();
+        expect(first.botId).toBe(BOT);
+        // As an earlier server named and sealed it
+        const old = `${BOT}:${NUMBER}:earlier`;
+        const { claim, ...save } = first;
+        expect(claim).toEqual({ field, raw });
+        hash.clear();
+        const facts = [...save.memory.personalInfo.facts];
+        const text = JSON.stringify({ ...save, memory: { ...save.memory, personalInfo: { ...save.memory.personalInfo, facts } } });
+        hash.set(old, (held as unknown as { seal(field: string, changed: number, text: string): string }).seal(old, save.memory.lastUpdated, text));
+        expect((await held.take()).map((one) => one.claim.field)).toEqual([old]);
+    });
+
     it('seals what it leaves in the shared store: only a server with the same token reads it', async () => {
         const { hash, client } = store();
         const sealing = (token: string) => new HeldSaves(() => client, 3000, token);

@@ -36,6 +36,11 @@ function statusOf(error: unknown): number | undefined {
 // Carried by every object written here, and kept by copies and moves. A root upload removes only what has it.
 const WRITTEN_HERE = { "written-by": "map-storage" };
 
+/** An ETag without the quotes the store returns it in. */
+function unquoted(etag: string | undefined): string | undefined {
+    return etag?.replace(/^"(.*)"$/, "$1");
+}
+
 const PROBE_RETRY_MS = 60_000;
 const ACCESS_PROOF_MS = 30_000;
 
@@ -43,6 +48,8 @@ export class S3FileSystem implements FileSystemInterface {
     // What the bucket does, as found by checkBucket. Until then assume it honours conditional writes.
     private ifMatch = true;
     private ifNoneMatch = true;
+    // Ceph stores (Hetzner's among them) compare If-Match with the ETag without its quotes, and refuse it with them.
+    private bareIfMatch = false;
     private missingIsForbidden = false;
     // Per folder: credentials can be limited to some of them, so access to one says nothing about another.
     private readonly refusalIsMissingUntil = new Map<string, number>();
@@ -81,6 +88,7 @@ export class S3FileSystem implements FileSystemInterface {
         let forbiddenIfMissing = false;
         let ifMatch = true;
         let ifNoneMatch = true;
+        let bareIfMatch = false;
         try {
             try {
                 await this.s3.send(new HeadObjectCommand(target));
@@ -136,12 +144,25 @@ export class S3FileSystem implements FileSystemInterface {
                 }
                 if (ifMatch) {
                     const current = await this.s3.send(new HeadObjectCommand(target));
-                    try {
-                        await put({ IfMatch: current.ETag });
-                    } catch (error) {
-                        if (!unsupported(error) && statusOf(error) !== 412) throw error;
-                        ifMatch = false;
-                        problems.push("refuses a current If-Match");
+                    const takes = async (etag: string | undefined) => {
+                        try {
+                            await put({ IfMatch: etag });
+                            return true;
+                        } catch (error) {
+                            if (!unsupported(error) && statusOf(error) !== 412) throw error;
+                            return false;
+                        }
+                    };
+                    if (!(await takes(current.ETag))) {
+                        const bare = unquoted(current.ETag);
+                        if (bare !== current.ETag && (await takes(bare))) {
+                            bareIfMatch = true;
+                            // The stale write has to be refused in the form that will be sent, too.
+                            if (await takes("00000000000000000000000000000000")) problems.push("ignores If-Match");
+                        } else {
+                            ifMatch = false;
+                            problems.push("refuses a current If-Match");
+                        }
                     }
                 }
             }
@@ -151,6 +172,7 @@ export class S3FileSystem implements FileSystemInterface {
             // Never back on while running: maps already open were read without an ETag and could not be saved again.
             this.ifMatch &&= ifMatch;
             this.ifNoneMatch = ifNoneMatch;
+            this.bareIfMatch = bareIfMatch;
             this.createsOnce = ifNoneMatch && !problems.includes("ignores If-None-Match");
             this.updatesOnce = ifMatch && !problems.includes("ignores If-Match");
             clearTimeout(this.nextCheck);
@@ -630,7 +652,7 @@ export class S3FileSystem implements FileSystemInterface {
                     Bucket: this.bucketName,
                     Key: virtualPath,
                     Body: content,
-                    IfMatch: condition?.etag,
+                    IfMatch: this.bareIfMatch ? unquoted(condition?.etag) : condition?.etag,
                     // "Only if there is still none": another map-storage may have made it since it was looked for.
                     IfNoneMatch: version?.absent && this.ifNoneMatch ? "*" : undefined,
                     ContentType: mime.getType(virtualPath) ?? undefined,
