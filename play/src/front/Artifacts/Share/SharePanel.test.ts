@@ -7,6 +7,7 @@ import { sharePanelWords } from "../../../i18n/sharePanel";
 import { libraryWords, fill } from "../../../i18n/library";
 import { setLocale } from "../../../i18n/i18n-svelte";
 import type { DiscoverStatus, Shelf } from "../Discover/api";
+import { fetchArtifactPicture } from "../ArtifactApi";
 import { discoverShare } from "../Discover/shareState";
 import { actions, model } from "./testModel";
 import type { ShareActions, ShareModel } from "./model";
@@ -532,6 +533,30 @@ describe("the Library from Share", () => {
         await press("shareLibraryAdd");
         expect(text()).toContain(words2.refusedTitle);
         expect(byTestId("teamCopyAdd")).toBeNull();
+    });
+
+    it("goes back to the panel, which offers Try again, when the Libraries cannot be read after a change", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        orbit.checkCopy.mockResolvedValue({ action: "add", version: 2 });
+        orbit.addCopy.mockRejectedValue({ code: "library_full" });
+        await show({}, { teams: [studio] });
+        await press("shareLibraryAdd");
+        orbit.post.mockRejectedValue({ status: 500, code: "failed" });
+        await press("teamCopyAdd");
+        expect(byTestId("sharePanel")?.getAttribute("data-page")).toBe("main");
+        expect(byTestId("shareLibraryUnknown")?.textContent).toContain(words.retry);
+        expect(byTestId("shareLibraryRefused")?.textContent).toContain("Sunny Studio");
+        warn.mockRestore();
+    });
+
+    it("reads the picture again when another version is shown on the Library page", async () => {
+        orbit.checkCopy.mockResolvedValue({ action: "add", version: 2 });
+        const { data } = await show({}, { teams: [studio] });
+        await press("shareLibraryAdd");
+        vi.mocked(fetchArtifactPicture).mockClear();
+        panel?.$set({ model: { ...data, shownVersion: 1 } });
+        await flush();
+        expect(vi.mocked(fetchArtifactPicture).mock.calls.map((call) => call[1])).toContain(1);
     });
 
     it("lets a person in several universes switch on the page", async () => {

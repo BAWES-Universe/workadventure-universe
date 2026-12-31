@@ -55,6 +55,24 @@ async function fixture(status: DiscoverStatus = off, publication: PublishState =
 }
 
 describe("Discover in Share", () => {
+    it("says it is off only on Orbit's own word, also when the status was never read", async () => {
+        const { controller, client } = await fixture(off, { kind: "notPublished" });
+        // Known to be off: nothing to ask
+        await expect(controller.turnOff()).resolves.toBe(true);
+        expect(client.setDiscover).not.toHaveBeenCalled();
+
+        client.getDiscoverStatus.mockRejectedValue(new Error("offline"));
+        controller.connect(true, page, "en-US");
+        await flush();
+        client.setDiscover.mockRejectedValueOnce(new Error("offline"));
+        await expect(controller.turnOff()).resolves.toBe(false);
+        client.setDiscover.mockResolvedValueOnce({ discover: checking });
+        await expect(controller.turnOff()).resolves.toBe(false);
+        client.setDiscover.mockResolvedValueOnce({ discover: off });
+        await expect(controller.turnOff()).resolves.toBe(true);
+        expect(client.setDiscover).toHaveBeenLastCalledWith("summer", { on: false });
+    });
+
     it("drops a wish to be listed once it is forgotten or taken off, however late the status is read", async () => {
         /* eslint-disable no-await-in-loop -- one way of dropping it after the other */
         for (const drop of ["forgotten", "takenOff"] as const) {

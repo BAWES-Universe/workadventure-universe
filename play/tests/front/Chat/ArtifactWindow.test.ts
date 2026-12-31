@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import type * as SvelteRuntime from "svelte";
 import { get, readable } from "svelte/store";
+import type * as DiscoverState from "../../../src/front/Artifacts/Discover/shareState";
 
 vi.mock("svelte", async (importOriginal) => {
     const svelte = await importOriginal<typeof SvelteRuntime>();
@@ -33,6 +34,20 @@ const api = vi.hoisted(() => {
     };
 });
 vi.mock("../../../src/front/Artifacts/ArtifactApi", () => api);
+// Discover as the window finds it: nothing is listed, and turning it off is confirmed. Its client is handed in, because the
+// window would load the real one beside the made-up Orbit when two of its questions go at once
+vi.mock("../../../src/front/Artifacts/Discover/shareState", async (importOriginal) => {
+    const real = await importOriginal<typeof DiscoverState>();
+    const shelf = { chosen: null, source: null, maker: { state: "unanswered", shelfId: null }, auto: null, lock: null };
+    const off = { itemId: null, state: "off" as const, on: false, version: null, reason: null, shelf };
+    const client = {
+        getDiscoverStatus: () => Promise.resolve({ discover: off }),
+        setDiscover: () => Promise.resolve({ discover: off }),
+        getShelves: () => Promise.resolve([]),
+        requestReview: () => Promise.resolve({ requested: true as const }),
+    };
+    return { ...real, discoverShare: (id: string) => real.discoverShare(id, () => Promise.resolve(client as never)) };
+});
 // The window reads whether the person is signed in (for the guest receipt line); the real store needs the browser's env
 vi.mock("../../../src/front/Connection/LocalUserStore", () => ({
     localUserStore: { isLogged: vi.fn(() => false), getAuthToken: () => "owner" },

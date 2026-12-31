@@ -119,6 +119,8 @@
     $: if (page === "discover" && status && !["on", "checking"].includes(row.kind)) {
         page = row.kind === "notListed" ? "why" : "main";
     }
+    // The Libraries could not be read again after a change: the panel says so, with Try again, not an empty page
+    $: if (page === "library" && $teams.state === "failed") page = "main";
     $: if (page !== "main") pickingPicture = false;
     $: if (team && page === "library" && !team.copy) void ask(team.id, model.shownVersion);
 
@@ -685,15 +687,17 @@
             </div>
         {:else if page === "discoverAdd"}
             <!-- The picture Discover will really use: one a person uploaded is not used there -->
-            <SharePicture
-                id={model.id}
-                version={model.pictureVersion}
-                title={model.pictureVersion === model.shownVersion ? model.title : ""}
-                credit={model.credit}
-                chat={model.chat}
-                forDiscover
-                onSaved={actions.pictureSaved}
-            />
+            {#key model.id + ":" + model.pictureVersion + ":" + model.sharedChoices}
+                <SharePicture
+                    id={model.id}
+                    version={model.pictureVersion}
+                    title={model.pictureVersion === model.shownVersion ? model.title : ""}
+                    credit={model.credit}
+                    chat={model.chat}
+                    forDiscover
+                    onSaved={actions.pictureSaved}
+                />
+            {/key}
             <p class="note">{words.addExplain}</p>
             {#if model.publication.kind !== "published"}
                 <p class="note">{words.alsoPublishes}</p>
@@ -837,15 +841,17 @@
                 </div>
             {/if}
             {#if !team.copy}
-                <SharePicture
-                    id={model.id}
-                    version={model.shownVersion}
-                    title={model.title}
-                    credit={model.credit}
-                    chat={model.chat}
-                    still
-                    onSaved={actions.pictureSaved}
-                />
+                {#key model.id + ":" + model.shownVersion + ":" + model.sharedChoices}
+                    <SharePicture
+                        id={model.id}
+                        version={model.shownVersion}
+                        title={model.title}
+                        credit={model.credit}
+                        chat={model.chat}
+                        still
+                        onSaved={actions.pictureSaved}
+                    />
+                {/key}
                 <div class="facts">
                     <div><IconUsers font-size="19" /><span>{fill(words.onlyMembers, { team: team.name })}</span></div>
                     <!-- An Orbit from before the panel does not update a Library with Publish: nothing says it does -->
