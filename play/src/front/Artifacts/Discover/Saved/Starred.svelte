@@ -47,12 +47,12 @@
     onDestroy(() => turn++);
 </script>
 
-<section aria-label={w.starred}>
+<section aria-label={w.starred} class:part={yours && !all}>
     {#if all}
         <small>{w.privateStars}</small>
     {:else if page.items.length}
         <div class="between">
-            <h3>
+            <h3 class:section={yours}>
                 {w.starred}
                 {#if yours && !page.next}<small>{page.items.length.toLocaleString($locale)}</small>{/if}
             </h3>

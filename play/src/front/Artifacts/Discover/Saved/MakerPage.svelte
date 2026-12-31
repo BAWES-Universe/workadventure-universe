@@ -94,12 +94,12 @@
                     {/if}
                 </header>
                 {#if maker.bricks?.length}
-                    <h3>{fill(w.bricksOf, { name: maker.name })}</h3>
+                    <h3 class="section">{fill(w.bricksOf, { name: maker.name })}</h3>
                     <BrickChips bricks={maker.bricks} open={openBrick} />
                 {/if}
                 {#if maker.pin}
                     {@const pin = maker.pin}
-                    <h3>{w.pinned}</h3>
+                    <h3 class="section">{w.pinned}</h3>
                     <div class="tiles">
                         <button
                             type="button"
@@ -118,7 +118,7 @@
                     </div>
                 {/if}
                 {#if work.length}
-                    <h3>{fill(w.theyMade, { name: maker.name })}</h3>
+                    <h3 class="section">{fill(w.theyMade, { name: maker.name })}</h3>
                     <div class="tiles">
                         {#each work as entry (entry.kind + entry.subjectId)}
                             <slot {entry} by={entry.brickName ? fill(w.withOnly, { brick: entry.brickName }) : ""} />
@@ -126,7 +126,7 @@
                     </div>
                 {/if}
                 {#if maker.collections.length}
-                    <h3>{w.collections}</h3>
+                    <h3 class="section">{w.collections}</h3>
                     {#each maker.collections as collection (collection.id)}
                         <button class="row" type="button" on:click={() => showCollection(collection)}>
                             <span class="collection-cover" aria-hidden="true" />
@@ -179,11 +179,7 @@
         font-size: 24px;
     }
     h3 {
-        margin-top: 10px;
-    }
-    :global(.saved-gallery) h3 {
-        color: #c7b9ff;
-        font-size: 13.5px;
+        margin-top: 18px;
     }
     button.pin {
         display: grid;

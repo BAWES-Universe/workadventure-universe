@@ -132,7 +132,7 @@
             <Starred all={false} {yours} showAll={() => push({ kind: "stars" })} {onOpen} />
             {#if yours}
                 <MyCollections compact show={showMine}>
-                    <h3>
+                    <h3 class="section">
                         <button type="button" data-testid="myCollections" on:click={() => push({ kind: "mine" })}
                             >{w.yourCollections}</button
                         >
@@ -161,6 +161,11 @@
         padding: 0;
         border: 0;
         background: transparent;
+        /* The heading sits by what it introduces, and can still be tapped over its whole height */
+        margin-block: -10px;
+    }
+    h3.section {
+        margin-top: 18px;
     }
     .results:not([hidden]) {
         display: contents;

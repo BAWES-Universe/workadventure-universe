@@ -124,7 +124,7 @@
         {#if page.nameOff}<p class="quiet" data-testid="nameOff">{w.nameOff}</p>{/if}
 
         {#if page.bricks.length}
-            <h3 class="part">{w.yourBricks}</h3>
+            <h3 class="section part">{w.yourBricks}</h3>
             <BrickChips
                 bricks={page.bricks.map((brick) => ({
                     ...brick,
@@ -135,7 +135,7 @@
         {/if}
 
         <div class="between part">
-            <h3>{w.youMade}</h3>
+            <h3 class="section">{w.youMade}</h3>
             {#if page.total}
                 <button type="button" class="text-action" data-testid="seeAllMade" on:click={seeAll}
                     >{fill(w.seeAllOf, { n: page.total.toLocaleString($locale + "-u-nu-latn") })}</button
@@ -229,13 +229,15 @@
         color: var(--mute);
         font-size: 13px;
     }
-    h3.part,
-    .part h3 {
-        color: #c7b9ff;
-        font-size: 13.5px;
-    }
     .part {
-        margin-top: 10px;
+        margin-top: 18px;
+    }
+    div.part {
+        margin-bottom: -4px;
+    }
+    /* Beside its heading without making the row taller: the whole of it can still be tapped */
+    .part button {
+        margin-block: -10px;
     }
     .nothing {
         display: grid;
