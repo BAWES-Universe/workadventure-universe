@@ -592,6 +592,12 @@
                 {#if $reactionsWithUsers.length > 0}
                     <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
                 {/if}
+                {#if message.stopped}
+                    <div class="text-white/60 text-xxs p-0 m-0 px-2 pb-1" data-testid="messageStopped">
+                        <span aria-hidden="true">■</span>
+                        {$LL.chat.botSteps.stopped()}
+                    </div>
+                {/if}
                 {#if $isModified && !isSteps && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
                         ({$LL.chat.messageEdited()})

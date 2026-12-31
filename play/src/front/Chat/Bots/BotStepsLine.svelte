@@ -12,6 +12,7 @@
         type BotStep,
         type BotSteps,
     } from "./BotSteps";
+    import { readable } from "svelte/store";
     import { BOT_REPLY_CONTEXT, latestBuilds, noteBuild, type BotReplyActions } from "./botReply";
     import BotStepItem from "./BotStepItem.svelte";
     import { IconCheck, IconChevronDown, IconChevronUp, IconClock, IconHelpCircle, IconMinus, IconX } from "@wa-icons";
@@ -37,6 +38,7 @@
     const actions: BotReplyActions | undefined = hasContext(BOT_REPLY_CONTEXT)
         ? getContext<BotReplyActions>(BOT_REPLY_CONTEXT)
         : undefined;
+    const composerStops = actions?.composerStops ?? readable(undefined);
 
     let open = false;
     let now = Date.now();
@@ -241,7 +243,7 @@
                         {#if elapsed}<br />{elapsed}{/if}
                     </span>
                 {/if}
-                {#if long && mine && shown.replyId}
+                {#if long && mine && shown.replyId && $composerStops !== shown.replyId}
                     <button
                         type="button"
                         class="bot-steps-pill"

@@ -2869,6 +2869,16 @@ export class BotApiService {
         return headers;
     }
 
+    /** The words of a reply as they are written, for this signed-in person's direct chat alone. Never stored. */
+    liveWords(botId: string, room: string, signal: AbortSignal): Promise<Response> {
+        return this.fetchBotServer(`/api/bots/${encodeURIComponent(botId)}/live-words`, {
+            method: "POST",
+            body: JSON.stringify({ room }),
+            cache: "no-store",
+            signal,
+        });
+    }
+
     /**
      * Call bot-server API (for spawning/despawning bots)
      * Note: room-enter/leave only need the game token, so guests can spawn bots too

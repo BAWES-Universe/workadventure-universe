@@ -1,0 +1,153 @@
+import { describe, expect, it, afterEach, vi } from 'vitest';
+import { LIVE_ID, LiveWords, STOPPED_KEY, visiblePrefix } from '../server/LiveWords';
+import { BATCH_INTERVAL_MS } from '../ai/StreamBatcher';
+import { parseEmotionsFromResponse } from '../ai/EmotionParser';
+import type { LiveWordsMessage } from '@workadventure/messages';
+
+function chat() {
+    vi.useFakeTimers();
+    let alone = true;
+    const service = new LiveWords();
+    const mine: LiveWordsMessage[] = [];
+    const other: LiveWordsMessage[] = [];
+    const disconnect = service.listen('violet', 'cove', 'scout', (packet) => !!mine.push(packet));
+    service.listen('indigo', 'cove', 'scout', (packet) => !!other.push(packet));
+    const turn = service.start('violet', 'cove', 'scout', 'reply-1', () => alone)!;
+    const next = (text: string) => {
+        turn.append(text, () => false);
+        vi.advanceTimersByTime(BATCH_INTERVAL_MS);
+    };
+    return {
+        service,
+        turn,
+        mine,
+        other,
+        next,
+        disconnect,
+        joined: () => {
+            alone = false;
+        },
+    };
+}
+
+afterEach(() => vi.useRealTimers());
+
+describe('Live direct answers', () => {
+    it('renders the post-processed text with one stable event id and no other reader', () => {
+        const { turn, next, mine, other } = chat();
+        const words = 'Three ideas.\n\n**One**: fewer scents.';
+        const mark = '[EMOTION_UPDATE]{}[/EMOTION_UPDATE]';
+        next('Three ');
+        next('ideas.\n\n**One**: fewer scents.');
+        for (const char of mark) next(char);
+        const saved = parseEmotionsFromResponse(words + mark).cleanedResponse;
+        const field = turn.commit(saved);
+        turn.finish(true);
+        expect(mine.length).toBeGreaterThan(0);
+        // The empty one offers Stop before the first word
+        expect(mine[0]).toEqual({ replyId: 'reply-1', state: 'writing', body: '' });
+        expect(mine[1].body).toBe('Three');
+        expect(field[LIVE_ID]).toBe('reply-1');
+        expect(mine.every((packet) => packet.replyId === field[LIVE_ID] && !packet.body.includes('[EMO'))).toBe(true);
+        expect(mine[mine.length - 1]).toEqual({ replyId: field[LIVE_ID], state: 'final', body: saved });
+        expect(other).toEqual([]);
+    });
+    it('holds every split of internal marks, including a case-folding expansion', () => {
+        for (const mark of ['[EMOTION_UPDATE]', '[Room_Card]']) {
+            for (let at = 0; at <= mark.length; at++) expect(visiblePrefix('Straße ' + mark.slice(0, at))).toBe('Straße');
+        }
+        expect(visiblePrefix('Use [the guide]')).toBe('Use [the guide]');
+    });
+    it('refuses a group, and a membership change clears the one recipient before the next word', () => {
+        const { next, service, joined, mine, other } = chat();
+        expect(service.start('violet', 'cove', 'scout', 'reply-2', () => false)).toBeUndefined();
+        next('Hello ');
+        joined();
+        next('everyone');
+        expect(mine.map((packet) => packet.state)).toEqual(['writing', 'writing', 'clear']);
+        expect(other).toHaveLength(0);
+    });
+    it('a stopped reply keeps the words that were shown, marked, under the same id', () => {
+        const { next, turn, mine } = chat();
+        next('Hello ');
+        turn.append('not shown yet', () => false);
+        expect(turn.words).toBe('Hello');
+        const field = turn.commit(turn.words, true);
+        turn.finish(true);
+        expect(field).toEqual({ [LIVE_ID]: 'reply-1', [STOPPED_KEY]: true });
+        expect(mine[mine.length - 1]).toEqual({ replyId: 'reply-1', state: 'stopped', body: 'Hello' });
+    });
+    it('a reply stopped before any word was shown leaves no words and no mark', () => {
+        const { turn, mine } = chat();
+        expect(turn.words).toBe('');
+        expect(turn.commit('I saved the file.', true)).toEqual({});
+        expect(mine.map((packet) => packet.state)).toEqual(['writing', 'clear']);
+    });
+    it('clears pending words at a tool boundary, then allows only the new round', () => {
+        const { turn, next, mine } = chat();
+        next('Checking ');
+        turn.append('discarded', () => false);
+        turn.reset();
+        next('Available ');
+        const field = turn.commit('Available today.');
+        expect(mine.map((p) => [p.state, p.body])).toEqual([
+            ['writing', ''],
+            ['writing', 'Checking'],
+            ['clear', ''],
+            ['writing', ''],
+            ['writing', 'Available'],
+            ['final', 'Available today.'],
+        ]);
+        expect(field[LIVE_ID]).toBe('reply-1');
+    });
+    it('never flushes unchecked or failed words', () => {
+        const { turn, next, mine } = chat();
+        turn.append('A claim still under review.', () => true);
+        vi.runAllTimers();
+        next('and more');
+        expect(mine.map((p) => p.body)).toEqual(['']);
+        turn.reset();
+        next('Hello ');
+        turn.finish(false);
+        expect(mine[mine.length - 1].state).toBe('clear');
+    });
+    it('no preview for another tab after a disconnect, no cancellation of the real answer', () => {
+        const { turn, service, next, mine, disconnect } = chat();
+        next('مرحبا ');
+        disconnect();
+        expect(service.start('violet', 'cove', 'scout', 'reply-2', () => true)).toBeUndefined();
+        const again = vi.fn(() => true);
+        service.listen('violet', 'cove', 'scout', again);
+        next('هناك');
+        turn.commit('مرحبا هناك');
+        expect(again).not.toHaveBeenCalled();
+        expect(mine).toHaveLength(2);
+    });
+    it('clears a displaced reader even if the next tool reset has no saved event', () => {
+        const { service, turn, next, mine, disconnect } = chat();
+        next('First ');
+        const second = vi.fn(() => true);
+        service.listen('violet', 'cove', 'scout', second);
+        expect(mine.map((p) => p.state)).toEqual(['writing', 'writing', 'clear']);
+        disconnect();
+        turn.reset();
+        next('After ');
+        turn.finish(false);
+        expect(second).not.toHaveBeenCalled();
+        const fresh = service.start('violet', 'cove', 'scout', 'reply-3', () => true)!;
+        fresh.append('New ', () => false);
+        vi.advanceTimersByTime(BATCH_INTERVAL_MS);
+        expect(second).toHaveBeenCalledTimes(2);
+        fresh.finish(false);
+    });
+    it('a reader failure never fails the reply', () => {
+        const { service } = chat();
+        service.listen('violet', 'cove', 'scout', () => {
+            throw Error('offline');
+        });
+        const next = service.start('violet', 'cove', 'scout', 'reply-4', () => true)!;
+        next.append('Testing ', () => false);
+        vi.runAllTimers();
+        expect(next.commit('Testing again')).toEqual({});
+    });
+});
