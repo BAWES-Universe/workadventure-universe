@@ -34,6 +34,8 @@ export interface FileSystemInterface {
      */
     readFileAsString(virtualPath: string, version?: FileVersion, readOnly?: boolean): Promise<string>;
 
+    readFileAsBytes(virtualPath: string): Promise<Uint8Array>;
+
     listFiles(virtualDirectory: string, extension?: string): Promise<string[]>;
 
     writeStringAsFile(virtualPath: string, content: string, version?: FileVersion): Promise<void>;

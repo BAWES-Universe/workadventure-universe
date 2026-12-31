@@ -28,7 +28,12 @@
     // opens a box listing every room and how many copies go.
     export let loadPlacedIn: (() => Promise<PlacedIn[]>) | undefined = undefined;
 
-    const dispatch = createEventDispatcher<{ done: undefined; save: EntityPrefab; remove: { id: string } }>();
+    const dispatch = createEventDispatcher<{
+        done: undefined;
+        save: EntityPrefab;
+        remove: { id: string };
+        replace: undefined;
+    }>();
     const TILE = 32;
 
     let file: File | undefined;
@@ -526,7 +531,11 @@
                 data-testid="tags"
             />
         </label>
+        <!-- The same rights as deleting: a new picture changes every placed copy -->
         {#if editing && !deleteBlocked}
+            <button type="button" class="em-link" data-testid="replacePicture" on:click={() => dispatch("replace")}
+                >{$LL.mapEditor.edit.uploads.replace()}</button
+            >
             <button type="button" class="em-delete" data-testid="removeEntity" disabled={checking} on:click={askDelete}
                 >{$LL.mapEditor.edit.upload.delete()}</button
             >

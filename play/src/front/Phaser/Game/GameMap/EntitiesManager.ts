@@ -206,6 +206,21 @@ export class EntitiesManager extends Phaser.Events.EventEmitter {
         return removedEntitiesStatus.every(Boolean);
     }
 
+    /** Every placed copy of an object shows its new picture, once it has loaded. */
+    public replacePicture(prefabId: string, imagePath: string): void {
+        const copies = [...this.getEntities().values()].filter((entity) => entity.getPrefab().id === prefabId);
+        if (copies.length === 0) return;
+        TexturesHelper.loadEntityImage(this.scene, imagePath, imagePath)
+            .then(() => {
+                for (const entity of copies) {
+                    // Deleted while the picture was on its way
+                    if (entity.scene) entity.setPicture(imagePath);
+                }
+                this.scene.markDirty();
+            })
+            .catch((e) => console.error(e));
+    }
+
     public updateEntitiesDepth(modifiedEntityPrefabId: string, depthOffset: number) {
         const entities = this.getEntities();
         for (const entity of entities.values()) {

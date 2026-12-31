@@ -229,6 +229,10 @@ export class DiskFileSystem implements FileSystemInterface {
         });
     }
 
+    async readFileAsBytes(virtualPath: string): Promise<Uint8Array> {
+        return fs.readFile(this.getFullPath(virtualPath));
+    }
+
     async readFileAsString(virtualPath: string, _version?: FileVersion, _readOnly?: boolean): Promise<string> {
         const fullPath = this.getFullPath(virtualPath);
         try {

@@ -17,6 +17,7 @@ import { fileSystem } from "./fileSystem";
 import { passportAuthenticator, passportStrategies } from "./Services/Authentication";
 import { S3FileSystem } from "./Upload/S3FileSystem";
 import { ValidatorController } from "./Upload/ValidatorController";
+import { UploadsController } from "./Upload/UploadsController";
 import {
     SENTRY_DSN,
     RELEASE_VERSION,
@@ -123,6 +124,7 @@ app.get("/ping", (req, res) => {
 
 new UploadController(app, fileSystem, mapsManager.mapListService);
 new ValidatorController(app);
+new UploadsController(app);
 new PingController(app);
 
 // Uploaded documents and sounds (#1626) are read only with the map's access token

@@ -13,6 +13,7 @@
         mapEditorDeleteCustomEntityEventStore,
         mapEditorEntityModeStore,
         mapEditorModifyCustomEntityEventStore,
+        mapEditorReplaceCustomEntityPictureEventStore,
         mapEditorSelectedEntityPrefabStore,
         mapEditorSelectedEntityStore,
         mapEditorVisibilityStore,
@@ -31,6 +32,9 @@
     import ObjectTile from "./ObjectTile.svelte";
     import UploadGuide from "./UploadGuide.svelte";
     import UploadVariants from "./UploadVariants.svelte";
+    import UploadList from "./UploadList.svelte";
+    import ReplacePicture from "./ReplacePicture.svelte";
+    import { replaceMessage } from "./replacePicture";
     import { hasCopyHereOutsideViewerRights, uploadOwnerView } from "./uploadOwner";
     import { describePlacedIn } from "./uploadCopies";
     import type { PlacedIn } from "./uploadCopies";
@@ -72,6 +76,12 @@
     // page's buttons.
     let editingUpload: EntityPrefab | undefined;
     let editingVariants = false;
+    // "Your uploads" is open, and the picture being replaced there
+    let managing = false;
+    let replacing: EntityPrefab | undefined;
+    // The last replaced picture, kept so it can be put back while the panel is open
+    let undo: { id: string; bytes: Uint8Array; fileName: string } | undefined;
+    let replaced = false;
 
     $: view = $editObjectsViewStore;
     $: variants = $variantsStore;
@@ -135,6 +145,18 @@
     }
 
     $: sections = byTag(variants);
+    // Uploads this person may change. Their own show first; the rest stay under Uploads.
+    $: manageable = variants.filter(
+        (variant) => variant.defaultPrefab.type === CUSTOM && uploadOwnerView(variant.defaultPrefab, viewer).canManage
+    );
+    $: mine = manageable.filter((variant) => uploadOwnerView(variant.defaultPrefab, viewer).owner === "mine");
+    $: browsed = sections
+        .map((section) =>
+            section.tag === CUSTOM
+                ? { ...section, items: section.items.filter((variant) => !mine.includes(variant)) }
+                : section
+        )
+        .filter((section) => section.items.length > 0);
     $: category = $selectCategoryStore;
     // An object placed turned or in another colour is kept by that side's id; it shows once, as the object.
     $: recent = [
@@ -186,6 +208,27 @@
         mapEditorSelectedEntityPrefabStore.set(undefined);
     }
 
+    function picturesFor(prefab: EntityPrefab, all: EntityVariant[]): EntityPrefab[] {
+        const variant = all.find((each) => each.prefabs.some((picture) => picture.id === prefab.id));
+        return variant ? variant.prefabs : [prefab];
+    }
+
+    function pictureReplaced(id: string, before: { bytes: Uint8Array; fileName: string } | undefined) {
+        replacing = undefined;
+        editingUpload = undefined;
+        editPickedVariantStore.set(undefined);
+        mapEditorSelectedEntityPrefabStore.set(undefined);
+        undo = before ? { id, ...before } : undefined;
+        replaced = true;
+    }
+
+    function putBack() {
+        if (!undo) return;
+        mapEditorReplaceCustomEntityPictureEventStore.set(replaceMessage(undo.id, undo.bytes, undo.fileName));
+        undo = undefined;
+        replaced = false;
+    }
+
     function saveUploadChanges(customEntity: EntityPrefab) {
         // Name, category, blocking and depth belong to the whole object, so every picture gets them.
         for (const id of picturesOf(customEntity.id)) {
@@ -232,6 +275,7 @@
             uploadId !== undefined &&
             !variants.some((variant) => variant.prefabs.some((prefab) => prefab.id === uploadId))
         ) {
+            replacing = undefined;
             editingUpload = undefined;
             editingVariants = false;
             editPickedVariantStore.set(undefined);
@@ -261,6 +305,15 @@
     </div>
 {:else if editingVariants && picked?.variant.defaultPrefab.type === CUSTOM}
     <UploadVariants variantId={picked.variant.id} color={picked.color} on:done={() => (editingVariants = false)} />
+{:else if replacing}
+    {#key replacing.id}
+        <ReplacePicture
+            pictures={picturesFor(replacing, variants)}
+            loadPlacedIn={() => (replacing ? loadPlacedIn(replacing.id) : Promise.resolve([]))}
+            on:done={() => (replacing = undefined)}
+            on:replaced={({ detail }) => pictureReplaced(detail.id, detail.before)}
+        />
+    {/key}
 {:else if editingUpload}
     <!-- The same page the upload was made on, with its saved values (#1637). -->
     <UploadGuide
@@ -270,6 +323,31 @@
         on:done={() => (editingUpload = undefined)}
         on:remove={({ detail: { id } }) => removeUpload(id)}
         on:save={({ detail }) => saveUploadChanges(detail)}
+        on:replace={() => (replacing = editingUpload)}
+    />
+{:else if managing}
+    {#if replaced}
+        <div class="em-undo" role="status">
+            <span>{$LL.mapEditor.edit.uploads.replaced()}</span>
+            {#if undo}<button type="button" class="em-link" data-testid="replace-undo" on:click={putBack}
+                    >{$LL.mapEditor.edit.uploads.undo()}</button
+                >{/if}
+        </div>
+    {/if}
+    <UploadList
+        uploads={manageable}
+        {viewer}
+        {canUpload}
+        {loadPlacedIn}
+        on:back={() => {
+            managing = false;
+            replaced = false;
+        }}
+        on:open={({ detail }) => {
+            replaced = false;
+            editUpload(detail.defaultPrefab);
+        }}
+        on:add={() => editObjectsViewStore.set("upload")}
     />
 {:else}
     <PanelHeader
@@ -289,6 +367,14 @@
             data-testid="objects-search"
         />
     </label>
+    {#if replaced}
+        <div class="em-undo" role="status">
+            <span>{$LL.mapEditor.edit.uploads.replaced()}</span>
+            {#if undo}<button type="button" class="em-link" on:click={putBack}
+                    >{$LL.mapEditor.edit.uploads.undo()}</button
+                >{/if}
+        </div>
+    {/if}
     {#if !searching}
         <div class="em-cat" data-testid="objects-category">
             <USelect
@@ -358,7 +444,24 @@
                     {/each}
                 </div>
             {/if}
-            {#each sections as section (section.tag)}
+            {#if manageable.length > 0}
+                <div class="em-sech">
+                    <span>{$LL.mapEditor.edit.uploads.title()}</span>
+                    <b>{mine.length}</b>
+                    <button
+                        type="button"
+                        class="em-manage"
+                        data-testid="manage-uploads"
+                        on:click={() => (managing = true)}>{$LL.mapEditor.edit.uploads.manage()}</button
+                    >
+                </div>
+                <div class="em-grid">
+                    {#each mine.slice(0, PREVIEW_COUNT) as variant (variant.id)}
+                        <ObjectTile {variant} active={picked?.variant.id === variant.id} onPick={pick} />
+                    {/each}
+                </div>
+            {/if}
+            {#each browsed as section (section.tag)}
                 <div class="em-sech">
                     <span>{label(section.tag)}</span>
                     <b>{section.items.length}</b>
@@ -493,6 +596,29 @@
         text-transform: none;
         color: rgba(244, 242, 250, 0.64);
         cursor: pointer;
+    }
+    .em-manage {
+        margin: 0;
+        margin-inline-start: auto;
+        padding: 4px 14px;
+        border: 0;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.08);
+        font: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0;
+        text-transform: none;
+        color: #fff;
+        cursor: pointer;
+    }
+    .em-undo {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex: none;
+        font-size: 13px;
+        color: #86efac;
     }
     .em-grid {
         display: grid;

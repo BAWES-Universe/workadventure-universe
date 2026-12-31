@@ -12,6 +12,7 @@ import {
     mapEditorEntityModeStore,
     mapEditorEntityUploadEventStore,
     mapEditorModifyCustomEntityEventStore,
+    mapEditorReplaceCustomEntityPictureEventStore,
     mapEditorSelectedEntityPrefabStore,
     mapEditorSelectedEntityStore,
     mapEditorVisibilityStore,
@@ -24,6 +25,7 @@ import { DeleteEntityFrontCommand } from "../Commands/Entity/DeleteEntityFrontCo
 import { ModifyCustomEntityFrontCommand } from "../Commands/Entity/ModifyCustomEntityFrontCommand";
 import { UpdateEntityFrontCommand } from "../Commands/Entity/UpdateEntityFrontCommand";
 import { UploadEntityFrontCommand } from "../Commands/Entity/UploadEntityFrontCommand";
+import { ReplaceCustomEntityPictureFrontCommand } from "../Commands/Entity/ReplaceCustomEntityPictureFrontCommand";
 import type { MapEditorModeManager } from "../MapEditorModeManager";
 import { AreaPreview } from "../../../Components/MapEditor/AreaPreview";
 import type { Entity } from "../../../ECS/Entity";
@@ -56,6 +58,7 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
     protected mapEditorEntityUploadStoreUnsubscriber: Unsubscriber | undefined;
     protected mapEditorModifyCustomEntityEventStoreUnsubscriber: Unsubscriber | undefined;
     protected mapEditorDeleteCustomEntityEventStoreUnsubscriber: Unsubscriber | undefined;
+    protected mapEditorReplaceCustomEntityPictureEventStoreUnsubscriber: Unsubscriber | undefined;
 
     constructor(mapEditorModeManager: MapEditorModeManager) {
         super(mapEditorModeManager);
@@ -73,6 +76,7 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
         this.subscribeToEntityUpload();
         this.subscribeToModifyCustomEntityEventStore();
         this.subscribeToDeleteCustomEntityEventStore();
+        this.subscribeToReplaceCustomEntityPictureEventStore();
 
         this.bindEventHandlers();
         this.bindEntitiesManagerEventHandlers();
@@ -218,6 +222,18 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
                 );
                 break;
             }
+            case "replaceCustomEntityPictureMessage": {
+                await this.mapEditorModeManager.executeLocalCommand(
+                    new ReplaceCustomEntityPictureFrontCommand(
+                        editMapCommandMessage.editMapMessage.message.replaceCustomEntityPictureMessage,
+                        this.scene.getCustomEntityCollectionUrl(),
+                        this.entitiesManager,
+                        this.scene.getEntitiesCollectionsManager(),
+                        editMapCommandMessage.id
+                    )
+                );
+                break;
+            }
             case "deleteCustomEntityMessage": {
                 const deleteCustomEntityMessage =
                     editMapCommandMessage.editMapMessage?.message.deleteCustomEntityMessage;
@@ -325,6 +341,16 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
                 }
             }
         );
+    }
+
+    /** Sent only: the object changes when map-storage answers, since the new picture is not there before that. */
+    protected subscribeToReplaceCustomEntityPictureEventStore() {
+        this.mapEditorReplaceCustomEntityPictureEventStoreUnsubscriber =
+            mapEditorReplaceCustomEntityPictureEventStore.subscribe((message) => {
+                if (!message) return;
+                this.scene.connection?.emitMapEditorReplaceCustomEntityPicture(uuidv4(), message);
+                mapEditorReplaceCustomEntityPictureEventStore.set(undefined);
+            });
     }
 
     protected subscribeToDeleteCustomEntityEventStore() {
@@ -766,5 +792,6 @@ export class EntityEditorTool extends EntityRelatedEditorTool {
         this.mapEditorEntityUploadStoreUnsubscriber?.();
         this.mapEditorModifyCustomEntityEventStoreUnsubscriber?.();
         this.mapEditorDeleteCustomEntityEventStoreUnsubscriber?.();
+        this.mapEditorReplaceCustomEntityPictureEventStoreUnsubscriber?.();
     }
 }

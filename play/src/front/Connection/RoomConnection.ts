@@ -32,6 +32,7 @@ import type {
     Member,
     ModifiyWAMMetadataMessage,
     ModifyCustomEntityMessage,
+    ReplaceCustomEntityPictureMessage,
     MoveToPositionMessage as MoveToPositionMessageProto,
     LocatePositionMessage as LocatePositionMessageProto,
     FriendActionAnswer,
@@ -1420,6 +1421,26 @@ export class RoomConnection implements RoomConnection {
                         message: {
                             $case: "modifyCustomEntityMessage",
                             modifyCustomEntityMessage,
+                        },
+                    },
+                },
+            },
+        });
+    }
+
+    public emitMapEditorReplaceCustomEntityPicture(
+        commandId: string,
+        replaceCustomEntityPictureMessage: ReplaceCustomEntityPictureMessage
+    ): void {
+        this.send({
+            message: {
+                $case: "editMapCommandMessage",
+                editMapCommandMessage: {
+                    id: commandId,
+                    editMapMessage: {
+                        message: {
+                            $case: "replaceCustomEntityPictureMessage",
+                            replaceCustomEntityPictureMessage,
                         },
                     },
                 },

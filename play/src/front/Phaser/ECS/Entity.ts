@@ -235,6 +235,12 @@ export class Entity extends Phaser.GameObjects.Image implements ActivatableInter
         return this.entityData;
     }
 
+    /** The object's picture was replaced by one of the same size. */
+    public setPicture(imagePath: string): void {
+        this.prefab = { ...this.prefab, imagePath };
+        this.setTexture(imagePath);
+    }
+
     public getPrefab(): EntityPrefab {
         return this.prefab;
     }
