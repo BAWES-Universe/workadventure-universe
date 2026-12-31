@@ -84,6 +84,7 @@ import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { matrixSecurity } from "./MatrixSecurity";
 import { MatrixChatRoomMember } from "./MatrixChatRoomMember";
 import { isInvitationGoneError } from "./isInvitationGoneError";
+import { senderPreview } from "./MatrixPreview";
 import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
 import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
@@ -1553,6 +1554,7 @@ export class MatrixChatRoom
                         file,
                         voice,
                         index === 0 && note !== "" ? note : undefined,
+                        true,
                         true
                     );
                     // Nobody is mentioned by words that were forwarded: no old push rule (a name, @room) runs on the plain copy
@@ -1658,7 +1660,13 @@ export class MatrixChatRoom
     }
 
     /** Uploads the file and builds the message that carries it. Rejects when the upload does. */
-    private async fileContent(file: File, voice?: VoiceNoteDetails, caption?: string, plain = false) {
+    private async fileContent(
+        file: File,
+        voice?: VoiceNoteDetails,
+        caption?: string,
+        plain = false,
+        forwarded = false
+    ) {
         const uploadResponse = await this.matrixRoom.client.uploadContent(file);
         const content: Omit<MediaEventContent, "info"> & {
             info: Partial<MediaEventInfo>;
@@ -1698,6 +1706,14 @@ export class MatrixChatRoom
                 },
                 "org.matrix.msc3245.voice": {},
             });
+        }
+        if (!voice && !forwarded) {
+            const preview = await senderPreview(
+                this.matrixRoom,
+                file,
+                () => !!this.isEncrypted && !get(this.isEncrypted)
+            );
+            if (preview) Object.assign(content.info, preview);
         }
         if (!plain) this.applyReplyContentIfReplyTo(content);
         return content;

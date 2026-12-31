@@ -384,7 +384,11 @@
                         <DriveTile
                             name={tile.kind === "result" ? tile.result.name : tile.file.name}
                             href={tile.kind === "result" ? undefined : previewLink(tile.file.store)}
-                            sizeBytes={tile.kind === "result" ? null : tile.file.sizeBytes}
+                            sizeBytes={tile.kind === "result" ? tile.result.sizeBytes : tile.file.sizeBytes}
+                            result={tile.kind === "result" ? { botId, id: tile.result.id } : undefined}
+                            driveId={tile.kind !== "result" && tile.file.fromEncryptedChat === false
+                                ? tile.file.id
+                                : undefined}
                             line={lineOf(tile, $LL, $locale, name)}
                             testId={testIdOf[tile.kind]}
                             actions={actionsOf(tile, $LL)}

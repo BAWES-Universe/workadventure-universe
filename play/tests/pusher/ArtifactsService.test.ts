@@ -401,6 +401,38 @@ describe("ArtifactsService", () => {
         );
     });
 
+    it("can read an older Orbit picture in Arabic without retrying a denial", async () => {
+        const answer = { createdAt: "today", picture: null };
+        const post = vi.fn().mockRejectedValueOnce(orbitError(400, {})).mockResolvedValueOnce({ data: answer });
+        const service = new ArtifactsService("https://orbit.test", "secret", { post, put: vi.fn() });
+        expect(await service.readPicture(ID, 2, viewer, "ar")).toEqual(answer);
+        expect(post.mock.calls.map((args) => args[1])).toEqual([{ viewer, locale: "ar" }, { viewer }]);
+        post.mockRejectedValueOnce(orbitError(403, {}));
+        await expect(service.readPicture(ID, 2, viewer, "ar")).rejects.toMatchObject({ status: 403 });
+        expect(post).toHaveBeenCalledTimes(3);
+    });
+
+    it("saves the owner's choice on the exact version and keeps the private summary out of Share", async () => {
+        const answer = {
+            picture: null,
+            createdAt: "today",
+            pictures: { card: null, clip: null, link: null, choice: "moment1", moments: ["frame"] },
+            credit: "من Brick",
+            title: "لعبة",
+            line: null,
+        };
+        const http = { put: vi.fn().mockResolvedValue({ data: { ...answer, summary: "notes" } }), post: vi.fn() };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        expect(await service.editPicture(ID, 2, viewer, { choice: "moment1", line: null, locale: "ar" })).toEqual(
+            answer
+        );
+        expect(http.put).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/versions/2/picture`,
+            { viewer, choice: "moment1", line: null, locale: "ar" },
+            expect.anything()
+        );
+    });
+
     it("lists the versions and reads the code of one", async () => {
         const http = {
             put: vi.fn(),
