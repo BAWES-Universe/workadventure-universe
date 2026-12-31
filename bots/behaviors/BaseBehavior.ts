@@ -2678,6 +2678,8 @@ export abstract class BaseBehavior {
                     maxTextChars,
                     ...(where.others?.length ? { others: where.others } : {}),
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
+                    // The note says so, and the Brick can tell them what happened when the file comes up
+                    onFull: () => nameNote?.(file.note, `[file · "${file.upload.name.replace(/[[\]\n\r"]/g, ' ')}" · not kept: their Drive is full]`),
                     onRef: (ref) => {
                         given[at] = ref;
                         if (given.every(Boolean)) done();
