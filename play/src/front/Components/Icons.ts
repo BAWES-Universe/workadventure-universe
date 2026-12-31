@@ -253,3 +253,8 @@ export { default as IconBallFootball } from "~icons/tabler/ball-football";
 export { default as IconBulb } from "~icons/tabler/bulb";
 export { default as IconCat } from "~icons/tabler/cat";
 export { default as IconPlane } from "~icons/tabler/plane";
+export { default as IconCompass } from "~icons/tabler/compass";
+export { default as IconCompassOff } from "~icons/tabler/compass-off";
+export { default as IconLinkOff } from "~icons/tabler/link-off";
+export { default as IconArrowUpRight } from "~icons/tabler/arrow-up-right";
+export { default as IconPhotoEdit } from "~icons/tabler/photo-edit";

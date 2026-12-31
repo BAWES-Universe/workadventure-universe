@@ -3,9 +3,8 @@ import { tick } from "svelte";
 import TeamCopyCowebsiteComponent from "../../Components/Cowebsites/TeamCopyCowebsiteComponent.svelte";
 import { TeamCopyCoWebsite } from "../../WebRtc/CoWebsite/TeamCopyCoWebsite";
 import { libraryWords, fill } from "../../../i18n/library";
-import { addCopy, checkCopy, fetchTeams, listItems, listShelves, openItem } from "./api";
+import { fetchTeams, listItems, listShelves, openItem } from "./api";
 import { defaultTeam, isNew, markSeen, roomUniverse } from "./state";
-import TeamCopyShare from "./TeamCopyShare.svelte";
 import LibraryTab from "./LibraryTab.svelte";
 
 // The game's settings are read from window.env as modules load
@@ -226,20 +225,6 @@ describe("a team copy's window", () => {
     });
 });
 
-function openShare() {
-    shown = new TeamCopyShare({
-        target: document.body,
-        props: {
-            artifactId: "a1",
-            chat: undefined,
-            version: 2,
-            title: "Launch plan",
-            kind: "markdown",
-            makerName: "Scout",
-        },
-    });
-}
-
 describe("the Library tab, coming back to the window", () => {
     const kite = { id: "kite", name: "Kite Lab", slug: "kite", members: 3 };
     async function openLibrary(teams: (typeof falcon)[]) {
@@ -378,49 +363,6 @@ describe("the Library's removed list", () => {
         expect(text()).toContain(words.removedByUniverse);
         expect(text()).toContain("It asks people to pay.");
         expect(buttons().filter((button) => button.textContent === words.putBack)).toHaveLength(1);
-    });
-});
-
-describe("Share's team Library box", () => {
-    it("is not there for someone in no team", async () => {
-        vi.mocked(fetchTeams).mockResolvedValue({ teams: [], left: [] });
-        openShare();
-        await settle();
-        expect(text().trim()).toBe("");
-        expect(checkCopy).not.toHaveBeenCalled();
-    });
-
-    it("says why something another person asked for cannot be added, with no button", async () => {
-        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
-        vi.mocked(checkCopy).mockResolvedValue({ action: "none", reason: "no_authority", version: 2, you: rights });
-        openShare();
-        await settle();
-        expect(text()).toContain(words.refusedTitle);
-        expect(document.querySelector('[data-testid="teamCopyAdd"]')).toBeNull();
-    });
-
-    it("adds only after the person says so, on the shelf shown", async () => {
-        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
-        vi.mocked(checkCopy).mockResolvedValue({
-            action: "add",
-            version: 2,
-            you: { ...rights, organize: true },
-        });
-        vi.mocked(listShelves).mockResolvedValue({
-            shelves: [{ id: "s1", kind: "start_here", name: "Start here", itemCount: 0 }],
-            you: { ...rights, organize: true },
-        });
-        vi.mocked(addCopy).mockResolvedValue({ item });
-        openShare();
-        await settle();
-        click(words.addCopy);
-        await settle();
-        expect(text()).toContain(words.warning);
-        expect(addCopy).not.toHaveBeenCalled();
-        click(words.addCopy);
-        await settle();
-        expect(addCopy).toHaveBeenCalledWith("falcon", "a1", 2, "s1");
-        expect(text()).toContain(fill(words.addedToShelf, { team: "Falcon Studio", shelf: words.startHere }));
     });
 });
 

@@ -32,6 +32,8 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
     let key = "";
     let reading = false;
     let locale = "";
+    // Asked to be listed while nothing was published: asked for once the publish is confirmed
+    let wanted = false;
     function patch(changes: Partial<Model>) {
         current = { ...current, ...changes };
         set(current);
@@ -66,6 +68,7 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
                 delayed: false,
                 problem: undefined,
             });
+            turnOnWhenReady();
         } catch {
             if (call === generation)
                 patch({
@@ -88,10 +91,27 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
         key = tag;
         generation++;
         publication = ownerVisible ? next : undefined;
+        if (!ownerVisible) wanted = false;
         reading = false;
         current = empty();
         set(current);
         if (publication) void read();
+    }
+    function turnOnWhenReady() {
+        const status = current.status;
+        if (!wanted || !status || !publication || current.pending || !canTurnOn(publication, true, false)) return;
+        wanted = false;
+        // Already asked for: the publish itself starts the check
+        if (!status.on) void save({ on: true });
+    }
+    /** "Show it on Discover": now when this version is published, else as soon as it is confirmed to be. */
+    function turnOnNext() {
+        wanted = true;
+        turnOnWhenReady();
+    }
+    /** The publish it waited for did not happen: nothing is listed later on its own. */
+    function forget() {
+        wanted = false;
     }
     async function save(change: { on: boolean } | { shelf: string } | { review: true }) {
         const status = current.status;
@@ -99,6 +119,8 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
         if ("on" in change && (change.on === status.on || (change.on && !canTurnOn(publication, true, false)))) return;
         if ("shelf" in change && status.shelf.lock) return;
         if ("review" in change && (!status.held || !status.itemId || current.requested)) return;
+        // Taken off: an earlier wish to be listed goes with it
+        if ("on" in change && !change.on) wanted = false;
         const call = ++generation;
         reading = false;
         const pending = "review" in change ? "review" : "shelf" in change ? "shelf" : change.on ? "on" : "off";
@@ -128,6 +150,6 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
             }
         }
     }
-    return { subscribe, connect, read, save, shelves };
+    return { subscribe, connect, read, save, shelves, turnOnNext, forget };
 }
 export type ShareState = ReturnType<typeof discoverShare>;
