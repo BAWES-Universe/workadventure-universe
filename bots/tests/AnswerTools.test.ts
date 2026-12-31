@@ -86,6 +86,13 @@ describe('a reply after how much to say was saved', () => {
         expect(reply?.failed).toBeUndefined();
     });
 
+    it('keeps the job card when a request was passed to another Brick and the answer then fails', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const reply = await replies('', true, { kind: 'report' }, [], (memory) => ((memory as { pendingWork?: string }).pendingWork = 'job-1'));
+        expect(reply).toMatchObject({ work: 'job-1', text: 'Request sent. The answer will come to this chat.' });
+        expect(reply?.failed).toBeUndefined();
+    });
+
     it('takes only its own note when the answer fails afterwards', async () => {
         vi.spyOn(console, 'error').mockImplementation(() => {});
         const report = { kind: 'report', id: 'n1' };
