@@ -328,6 +328,15 @@ describe('asking Orbit', () => {
         admin.computerScreenCall.mockResolvedValueOnce({ status: 500, data: {} });
         await expect(orbit.check('t')).rejects.toThrow();
     });
+
+    it('says a check’s input socket was used only when it was (what Orbit’s idle close counts from)', async () => {
+        const admin = { computerScreenCall: vi.fn().mockResolvedValue({ status: 200, data: { ok: true, mode: 'input' } }) };
+        const orbit = screenOrbitFor(admin);
+        await orbit.check('t', 's-0');
+        expect(admin.computerScreenCall).toHaveBeenLastCalledWith('check', { ticket: 't', socket: 's-0' });
+        await orbit.check('t', 's-0', true);
+        expect(admin.computerScreenCall).toHaveBeenLastCalledWith('check', { ticket: 't', socket: 's-0', used: true });
+    });
 });
 
 /** The gateway end to end, with a real viewer, a real bot-server socket and a pretend machine. */
@@ -448,6 +457,33 @@ describe('the screen gateway', () => {
         for (const part of [...handshake, key, pointer]) socket.send(part);
         await until(() => machineReceived.length >= 5);
         expect(machineReceived.slice(3)).toEqual([key, pointer]);
+    });
+
+    it('tells Orbit the person used the keyboard or pointer once after they did, never what, and not while nothing is touched', async () => {
+        orbit.open.mockResolvedValue(opened('input', { checkEveryMs: 1000 }));
+        orbit.check.mockResolvedValue({ ok: true, mode: 'input' });
+        const socket = await viewer();
+        for (const part of [...handshake, update]) socket.send(part);
+        const reported = () => orbit.check.mock.calls.filter((call) => call[2] === true).length;
+        // Asking for pictures is not using it
+        await until(() => orbit.check.mock.calls.length >= 2);
+        expect(reported()).toBe(0);
+        socket.send(key);
+        await until(() => reported() === 1);
+        const asked = orbit.check.mock.calls.length;
+        await until(() => orbit.check.mock.calls.length >= asked + 2);
+        expect(reported()).toBe(1);
+        socket.send(pointer);
+        await until(() => reported() === 2);
+        expect(orbit.check.mock.calls.every((call) => call.length === 2 || call[2] === true)).toBe(true);
+    });
+
+    it('never counts a watching viewer as using it, whatever it sends', async () => {
+        orbit.open.mockResolvedValue(opened('watch', { checkEveryMs: 1000 }));
+        const socket = await viewer();
+        for (const part of [...handshake, key, pointer, update]) socket.send(part);
+        await until(() => orbit.check.mock.calls.length >= 1, 5000);
+        expect(orbit.check.mock.calls.every((call) => call.length === 2)).toBe(true);
     });
 
     it('closes both sockets on a message it does not understand', async () => {

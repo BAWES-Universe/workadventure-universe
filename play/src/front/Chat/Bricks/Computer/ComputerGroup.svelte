@@ -13,8 +13,21 @@
         brickComputers,
         dismissComputerNotice,
         followBrickComputer,
+        openBrickBrowser,
     } from "./BrickComputerStore";
-    import { canWatch, fileSize, holdsComputer, inLine, monthWord, noticeToTell, pausedJobs } from "./BrickComputer";
+    import {
+        canWatch,
+        fileSize,
+        holdsComputer,
+        inLine,
+        isOwnBrowser,
+        monthWord,
+        noticeToTell,
+        pausedJobs,
+    } from "./BrickComputer";
+    import { browserRefusalWords } from "./ComputerJobWords";
+    import BrickHomePreview from "./BrickHomePreview.svelte";
+    import KeptSignIns from "./KeptSignIns.svelte";
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
     import ComputerJobRows from "./ComputerJobRows.svelte";
     import { askToEnd, openComputerJobs } from "./OpenComputerJobs";
@@ -28,6 +41,7 @@
         IconFolder,
         IconSparkles,
         IconChevronRight,
+        IconClock,
     } from "@wa-icons";
 
     export let brick: BrickRef;
@@ -44,12 +58,23 @@
     $: others = view ? [...inLine(view), ...pausedJobs(view)] : [];
     $: active = holdsComputer(job) ? job : null;
     $: working = active !== null;
+    // Their own open browser is not a job of Brick's: the card says so, and gives it back instead of stopping it
+    $: browsing = isOwnBrowser(active);
+    // "Open browser" is offered when Orbit says it can be, and only on a computer no job holds
+    $: browser = view?.browser;
+    $: browserCounts = !browser
+        ? ""
+        : browser.idleMinutes > 0
+        ? `${$LL.chat.brick.browser.counts()} ${$LL.chat.brick.browser.countsIdle({ minutes: browser.idleMinutes })}`
+        : $LL.chat.brick.browser.counts();
     $: brief = !view
         ? ""
         : !view.available
         ? $LL.chat.brick.computer.briefNotOpen()
         : !view.on
         ? $LL.chat.brick.computer.briefOff({ name })
+        : browsing
+        ? $LL.chat.brick.browser.youUse()
         : job?.status === "waiting"
         ? $LL.chat.brick.computer.briefWaiting()
         : active
@@ -101,6 +126,32 @@
     $: follow(brickId);
     onDestroy(() => stopFollowing?.());
 
+    // The Brick whose browser is being opened: a resting computer takes a while to wake
+    let openingFor: string | undefined;
+    $: opening = openingFor === brick.id;
+    let gone = false;
+    onDestroy(() => {
+        gone = true;
+    });
+    function openBrowser() {
+        if (busy || openingFor !== undefined) return;
+        const at = brick;
+        openingFor = at.id;
+        openBrickBrowser(at.id, $LL.chat.brick.browser.title())
+            .then((result) => {
+                if (!result.ok) {
+                    warningMessageStore.addWarningMessage(browserRefusalWords($LL, result, at.name));
+                    return;
+                }
+                // The page may have closed or turned to another Brick meanwhile: nothing is opened over it then
+                if (!gone && brick.id === at.id) openBrickScreen(at);
+            })
+            .catch((error) => console.error(error))
+            .finally(() => {
+                openingFor = undefined;
+            });
+    }
+
     function dismiss() {
         if (busy || !notice) return;
         busy = true;
@@ -113,7 +164,7 @@
 
     // Off from the tap until the Stop request is over, so a second tap sends no second Stop
     let stopping = false;
-    function act(action: "give" | "turn-off" | "stop") {
+    function act(action: "give" | "turn-off" | "stop" | "hand-back") {
         if (busy || stopping) return;
         // Stop ends every job on the computer: it asks first when that is several jobs, and ends a single job at once
         if (action === "stop") {
@@ -191,6 +242,9 @@
                         ></span
                     >
                 </div>
+                {#if view.signInsKept}
+                    <KeptSignIns {brick} />
+                {/if}
                 <button
                     type="button"
                     class="vg-go"
@@ -215,25 +269,46 @@
                         >
                     </div>
                 {/if}
-                <div class="bp-model" data-testid="brickComputerState">
+                <div class="bp-model" class:own={browsing} data-testid="brickComputerState">
+                    {#if browser && !working}
+                        <BrickHomePreview {name} size={browser.size} />
+                    {/if}
                     <div class="bp-mtx">
                         <span class="bp-cap">{$LL.chat.brick.computer.machine({ name })}</span>
                         <span class="bp-mid"
-                            >{job?.status === "waiting"
+                            >{browsing
+                                ? job?.control === "person"
+                                    ? $LL.chat.brick.browser.youUse()
+                                    : $LL.chat.brick.browser.opening()
+                                : job?.status === "waiting"
                                 ? $LL.chat.brick.computer.waitingForYou()
                                 : working
                                 ? $LL.chat.brick.computer.working()
                                 : $LL.chat.brick.computer.resting()}</span
                         >
                         <span class="bp-cn"
-                            >{working
+                            >{browsing
+                                ? browserCounts
+                                : working
                                 ? job?.title
                                     ? `${job.title} · ${stepLine}`
                                     : stepLine
                                 : $LL.chat.brick.computer.restingLine()}</span
                         >
                     </div>
-                    {#if working}
+                    {#if browsing}
+                        <PageButton
+                            tall
+                            disabled={busy}
+                            testId="brickComputerHandBack"
+                            on:click={() => act("hand-back")}>{$LL.chat.brick.screenTouch.handBack()}</PageButton
+                        >
+                        {#if canWatch(view)}
+                            <PageButton tall go testId="brickComputerWatch" on:click={() => openBrickScreen(brick)}
+                                >{$LL.chat.brick.browser.openScreen()}</PageButton
+                            >
+                        {/if}
+                    {:else if working}
                         <PageButton
                             tall
                             disabled={busy || stopping}
@@ -247,8 +322,26 @@
                                     : $LL.chat.brick.computer.watch()}</PageButton
                             >
                         {/if}
+                    {:else if browser}
+                        <button
+                            type="button"
+                            class="vg-go"
+                            disabled={busy || opening}
+                            data-testid="brickComputerOpenBrowser"
+                            on:click={openBrowser}
+                        >
+                            <IconWorld font-size="18" />{opening
+                                ? $LL.chat.brick.browser.opening()
+                                : $LL.chat.brick.browser.open()}
+                        </button>
+                        <p class="bp-note" data-testid="brickComputerBrowserCounts">
+                            <IconClock font-size="14" /><span>{browserCounts}</span>
+                        </p>
                     {/if}
                 </div>
+                {#if view.signInsKept}
+                    <KeptSignIns {brick} />
+                {/if}
                 {#if view && others.length > 0}
                     <ComputerJobRows
                         {brick}
@@ -396,6 +489,10 @@
         gap: 2px;
         min-width: 0;
     }
+    /* Their own browser's line is a whole sentence: it takes the width and the buttons sit under it */
+    .bp-model.own .bp-mtx {
+        flex-basis: 100%;
+    }
     .bp-mid {
         font-size: 15px;
         font-weight: 700;
@@ -424,6 +521,7 @@
         display: flex;
         align-items: center;
         justify-content: center;
+        gap: 8px;
         width: 100%;
         height: 48px;
         margin: 6px 0 4px;

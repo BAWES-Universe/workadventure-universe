@@ -4,7 +4,7 @@
     // title opens what it has done so far. Cancel never acts here: the host asks first. Everything here can also be said to Brick.
     import LL from "../../../../i18n/i18n-svelte";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
-    import { brickComputerJobAction, pendingJobCalls } from "./BrickComputerStore";
+    import { brickComputerAction, brickComputerJobAction, pendingJobCalls } from "./BrickComputerStore";
     import { canWatch, jobControls, jobRowState, type BrickComputerView, type ComputerJob } from "./BrickComputer";
     import { jobTitle, refusalWords, rowLine } from "./ComputerJobWords";
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
@@ -22,6 +22,25 @@
 
     $: pending = $pendingJobCalls.get(brick.id) ?? new Set<string>();
 
+    // The owner's own open browser is given back, not paused or cancelled, and its row opens the screen rather than an Activity
+    let handingBack = false;
+    function handBack() {
+        if (handingBack) return;
+        handingBack = true;
+        brickComputerAction(brick.id, "hand-back")
+            .then((ok) => {
+                if (!ok) warningMessageStore.addWarningMessage($LL.chat.brick.computer.failed());
+            })
+            .catch((error) => console.error(error))
+            .finally(() => {
+                handingBack = false;
+            });
+    }
+    function watch() {
+        openBrickScreen(brick);
+        onWatch?.();
+    }
+
     function act(job: ComputerJob, control: "pause" | "resume" | "first") {
         brickComputerJobAction(brick.id, job.id, control)
             .then((answer) => {
@@ -37,7 +56,8 @@
         {@const state = jobRowState(view, job)}
         {@const controls = jobControls(view, job.id)}
         {@const busy = pending.has(job.id)}
-        {@const running = state === "working" || state === "waking" || state === "waiting-you"}
+        {@const own = state === "browsing"}
+        {@const running = state === "working" || state === "waking" || state === "waiting-you" || own}
         <div class="cj-row" class:on={running} data-testid="computerJob-{job.id}">
             <span class="cj-ico" aria-hidden="true"
                 >{#if running}<IconPlayerPlayFilled
@@ -46,12 +66,30 @@
                         font-size="16"
                     />{:else}<IconClock font-size="18" />{/if}</span
             >
-            <button type="button" class="cj-tx" data-testid="computerJobOpen" on:click={() => onOpen(job)}>
+            <button
+                type="button"
+                class="cj-tx"
+                data-testid="computerJobOpen"
+                on:click={() => (own ? watch() : onOpen(job))}
+            >
                 <span class="cj-t">{jobTitle($LL, job)}<IconChevronRight class="cj-cv" font-size="14" /></span>
                 <span class="cj-m">{rowLine($LL, view, job)}</span>
             </button>
             <span class="cj-bt">
-                {#if running}
+                {#if own}
+                    <button
+                        type="button"
+                        class="cj-btn"
+                        disabled={handingBack}
+                        data-testid="computerJobHandBack"
+                        on:click={handBack}>{$LL.chat.brick.screenTouch.handBack()}</button
+                    >
+                    {#if withWatch && canWatch(view)}
+                        <button type="button" class="cj-btn go" data-testid="computerJobWatch" on:click={watch}
+                            >{$LL.chat.brick.browser.openScreen()}</button
+                        >
+                    {/if}
+                {:else if running}
                     {#if controls.includes("pause")}
                         <button
                             type="button"
@@ -62,14 +100,7 @@
                         >
                     {/if}
                     {#if withWatch && canWatch(view)}
-                        <button
-                            type="button"
-                            class="cj-btn go"
-                            data-testid="computerJobWatch"
-                            on:click={() => {
-                                openBrickScreen(brick);
-                                onWatch?.();
-                            }}
+                        <button type="button" class="cj-btn go" data-testid="computerJobWatch" on:click={watch}
                             >{job.status === "waiting"
                                 ? $LL.chat.brick.computer.takeOver()
                                 : $LL.chat.brick.computer.watch()}</button
