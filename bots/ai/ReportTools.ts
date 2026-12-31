@@ -230,13 +230,18 @@ export function noteWhatRan(
 
 const FAILURE_OF_KIND: Record<Kind, ReportFailure> = { problem: 'failed', cant_do: 'missing_ability', friction: 'corrected', idea: 'idea' };
 
-/** The step a note is about: the one it names, or for a problem the last step that failed; none for anything else. */
-function stepOf(turn: ReportTurn | undefined, kind: Kind, named: unknown): ReportStep | undefined {
-    const steps = turn?.steps ?? [];
+/** Whether a problem that names no step may be about this one: an App's step only in Apps or Other, a Computer problem only the computer's. */
+const couldBeAbout = (step: ReportStep, area: string): boolean =>
+    area === 'computer' ? step.operation.includes('computer') : step.operation !== 'app' || area === 'apps' || area === 'other';
+
+/** The step a note is about: the one it names, or for a problem the last step of its area that failed; none for anything else. */
+function stepOf(turn: ReportTurn | undefined, kind: Kind, named: unknown, area: string): ReportStep | undefined {
+    let steps = turn?.steps ?? [];
     if (typeof named === 'string' && named) {
         for (let i = steps.length - 1; i >= 0; i--) if (steps[i].name === named) return steps[i];
     }
     if (kind !== 'problem') return undefined;
+    steps = steps.filter((step) => couldBeAbout(step, area));
     // A step that failed comes before one that only gave nothing back (an empty list can be a right answer)
     for (let i = steps.length - 1; i >= 0; i--) if (steps[i].failure && steps[i].failure !== 'no_result') return steps[i];
     for (let i = steps.length - 1; i >= 0; i--) if (steps[i].failure) return steps[i];
@@ -326,7 +331,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     // the note names that this reply ran is what it is about instead; an App named beside a step that merely failed last is the App's note.
     const namesAStep = typeof args.step === 'string' && !!args.step && (context.turn?.steps ?? []).some((one) => one.name === args.step);
     const about = !repeated && !namesAStep && (kind === 'problem' || kind === 'cant_do') ? await appAboutNote(args.app, context) : undefined;
-    const step = repeated || about ? undefined : stepOf(context.turn, kind, args.step);
+    const step = repeated || about ? undefined : stepOf(context.turn, kind, args.step, oneOf(args.area, AREAS) ?? 'other');
     const area = repeated ? 'tasks' : about ? 'apps' : oneOf(args.area, AREAS) ?? 'other';
     const operation = step?.operation ?? about?.operation ?? 'none';
     const failure = repeated ? 'repeated' : step?.failure ?? about?.failure ?? FAILURE_OF_KIND[kind];

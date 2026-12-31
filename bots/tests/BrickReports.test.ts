@@ -480,6 +480,23 @@ describe('The send_to_universe_team tool', () => {
         expect(sentOf(quiet)).toMatchObject({ operation: 'list_files', failure: 'no_result' });
     });
 
+    it('a computer problem with no step named never borrows an App that failed in the same reply', async () => {
+        const sources = { apps: new Map([['Blue_Plover_binder_open', { connectionId: CONNECTION }]]), offered: new Set(['use_computer', 'Blue_Plover_binder_open']) };
+        const turn = newReportTurn('$event-1');
+        noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', result: { success: false, error: 'Not found' } }], sources);
+        const ctx = context({ turn });
+        await runReportTool({ kind: 'problem', area: 'computer', effect: 'stopped' }, ctx);
+        expect(sentOf(ctx)).toMatchObject({ area: 'computer', operation: 'none', failure: 'failed' });
+        expect(sentOf(ctx)).not.toHaveProperty('appConnectionId');
+        // The computer's own failed step is still what it is about, even with an App failing after it
+        const both = newReportTurn('$event-2');
+        noteWhatRan(both, [{ name: 'use_computer', result: { started: false, reason: 'expired' } }], sources);
+        noteWhatRan(both, [{ name: 'Blue_Plover_binder_open', result: { success: false, error: 'Not found' } }], sources);
+        const own = context({ turn: both });
+        await runReportTool({ kind: 'problem', area: 'computer', effect: 'stopped' }, own);
+        expect(sentOf(own)).toMatchObject({ operation: 'use_computer', code: 'start_expired' });
+    });
+
     it('the same note again in this reply with words gets the words: the same receipt, nothing new kept, words shown with Send', async () => {
         const ctx = context();
         await runReportTool(args, ctx);
