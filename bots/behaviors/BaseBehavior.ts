@@ -2,6 +2,7 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
+import { ALREADY_FINISHED_LINE } from '../server/SharedTurn';
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -33,7 +34,7 @@ export const BUSY_LINE = "I'll answer your messages once I've finished this one.
 /** The line when so much is already waiting that no more is taken: the person is told at once, never left to think it was kept. */
 export const WAITING_FULL_LINE = "I can't take that one yet. Send it again once I've answered the others.";
 /** What a typed "cancel" gets when the reply ended while the message was being weighed: there is nothing left to stop. */
-export const ALREADY_FINISHED_LINE = 'That one had already finished.';
+export { ALREADY_FINISHED_LINE };
 /** After this many messages wait, the busy line is said once (#315). They all still wait. */
 export const BUSY_AFTER_WAITING = 3;
 /** A safety ceiling on one person's waiting messages, far above what a person types while one reply is written. */

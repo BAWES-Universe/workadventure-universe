@@ -497,6 +497,21 @@ describe('the reply a Stop names (#2346)', () => {
         expect(interim).not.toHaveBeenCalled();
     });
 
+    it('keeps the words the person was shown, and remembers them as what the Brick said', async () => {
+        const stopper = new AbortController();
+        const dm = await service(async function* () {
+            yield { content: 'Half the answer', done: false };
+            stopper.abort();
+            yield { content: ' and the rest, never shown', done: true };
+        });
+        const live = { words: 'Half the answer', append: vi.fn(), reset: vi.fn() };
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal, live });
+        expect(reply).toMatchObject({ text: 'Half the answer', stopped: true });
+        reply.keep('$sent');
+        const history = (dm as any).conversationMemory.getMemory(BOT, (dm as any).playerIdFor(person.matrixUserId)).conversationHistory;
+        expect(history.at(-1)).toMatchObject({ message: 'Half the answer', sender: 'bot' });
+    });
+
     it('drops the words when the Stop won the race with the last one', async () => {
         const dm = await service(async function* () {
             yield answer;

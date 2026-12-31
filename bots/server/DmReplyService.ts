@@ -24,6 +24,7 @@ import type { StepsField } from '../ai/ToolSteps';
 import { ReplyProgress } from '../ai/ReplyProgress';
 import { claimsArtifactSaved } from '../ai/ArtifactTools';
 import type { LiveAnswer } from './LiveWords';
+import type { MidReplyAction } from './SharedTurn';
 import type { ReplyLimitReached } from '../ai/types';
 import type { KeyFailure } from '../ai/keyRefusal';
 import type { ToolSignInCard, ToolSignInDelivery } from '../mcp/ToolSignInCard';
@@ -514,6 +515,30 @@ export class DmReplyService extends BaseBehavior {
         const withUuid = memory as unknown as { setUserUuid?: (b: string, p: number, u: string, l: boolean) => void };
         withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
         return typedLanguages(memory.getMemory(botId, playerId)?.conversationHistory ?? []);
+    }
+
+    /**
+     * What a message sent while the bot was writing means for that reply: the map's own classifier (game #315), one small call with
+     * only the task and the new message. Without a provider, or when the call fails, the message waits.
+     */
+    async weighMidReply(botId: string, person: DmPerson, task: string, words: string): Promise<{ action: MidReplyAction; message: string }> {
+        const config = await this.getBotConfig(botId);
+        if (!config?.aiProviderRef || !this.aiService) return { action: 'queue', message: '' };
+        this.aiService.noteBrick?.(botId, config.brick, config.name);
+        return this.aiService.quickClassify(config.aiProviderRef, task, words, botId, person.uuid, {
+            playerId: this.playerIdFor(person.matrixUserId),
+            channel: 'dm',
+        });
+    }
+
+    /** Words said beside a reply (the classifier's quick answer or confirmation) stay in the chat's memory with what was asked. */
+    async noteExchange(botId: string, person: DmPerson, asked: string, said: string): Promise<void> {
+        const memory = this.conversationMemory;
+        if (!memory) return;
+        await this.ensureMemoriesLoaded(botId);
+        const playerId = this.playerIdFor(person.matrixUserId);
+        memory.addMessage(botId, playerId, asked, 'person', DM_SPACE_NAME, true);
+        memory.addMessage(botId, playerId, said, 'bot', DM_SPACE_NAME, true);
     }
 
     /** A stable negative player id per Matrix user. Map players have positive ids and tests use 999999. */
