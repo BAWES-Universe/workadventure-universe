@@ -149,7 +149,8 @@ const HELD_STATUS_MAX = 300;
 export function heldFieldOf(notices: HeldNotice | HeldNotice[]): Record<string, unknown> {
     const all = Array.isArray(notices) ? notices : [notices];
     const [first] = all;
-    const { eligibleAt: _, ...figures } = first.facts ?? {};
+    const figures = { ...first.facts };
+    delete figures.eligibleAt;
     // The words are cleaned here as any message's are: the chat's own guard reads the body, not this field
     const clean = (notice: HeldNotice) => hideSecrets(notice.words.trim()).slice(0, HELD_WORDS_MAX);
     return {
@@ -415,7 +416,7 @@ function checkMessage(run: DueRun, raised?: RaisedRef[], names?: (string | null)
 
 const ERROR_MAX = 300;
 /** Runs on a model at once on this server (a model call takes a while, and a reminder never waits behind them). Infrastructure, not a product limit. */
-const MODEL_RUNS_AT_ONCE = 3;
+export const MODEL_RUNS_AT_ONCE = 3;
 /** How many said-but-unreported results are kept in memory to be reported whole when the run is handed out again. */
 const UNREPORTED_MAX = 200;
 /** The receipts a round offers to Orbit again: a slow Orbit holds up this many calls, never every one waiting. */

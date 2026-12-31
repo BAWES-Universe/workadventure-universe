@@ -1637,6 +1637,26 @@ describe("the Usage page (#1999)", () => {
         expect(text()).not.toContain("Model calls use the API account behind this key");
     });
 
+    it("offers Go on in Arabic for the account already chosen and does not ask for a new key", async () => {
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        try {
+            game.getMyUsage.mockResolvedValue(forWord());
+            game.tapBrickItem.mockRejectedValue(Object.assign(new Error("busy"), { code: "busy" }));
+            await open();
+            expect(byId("usageWaitingGoOn")?.textContent?.trim()).toBe("تابع");
+            expect(byId("usageWaitingKey")).toBeNull();
+            byId("usageWaitingGoOn")?.click();
+            byId("usageWaitingGoOn")?.click();
+            await settle();
+            expect(game.tapBrickItem).toHaveBeenCalledTimes(1);
+            expect(game.tapBrickItem).toHaveBeenCalledWith("b1", "i1", "run", expect.any(String), "k2");
+            expect(byId("usageWaiting")?.querySelector('[role="status"]')?.textContent).toBe("يجري التنفيذ الآن.");
+        } finally {
+            setLocale("en-US");
+        }
+    });
+
     it("counts the waiting tasks past the ones Orbit listed", async () => {
         game.getMyUsage.mockResolvedValue(withGoals({ moreWaiting: 3 }));
         await open();

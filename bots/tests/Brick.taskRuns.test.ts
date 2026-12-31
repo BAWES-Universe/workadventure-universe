@@ -179,7 +179,7 @@ function setUp(due: DueRun[], model: BrickTaskModel['run'], over: { say?: BrickS
         checkRun: vi.fn((over.check ?? (async () => ({ ok: true }))) as BrickRunnerApi['checkRun']),
         keepDelivered: vi.fn(async () => true),
         keepTold: vi.fn(async () => true),
-        keepHeldTold: vi.fn(async () => true),
+        keepHeldTold: vi.fn<BrickRunnerApi['keepHeldTold']>(async () => true),
         keepAsked: vi.fn(async () => over.keepAsked !== false),
         report: vi.fn(async (runId, report) => {
             reports.push({ runId, report });
@@ -566,7 +566,7 @@ describe('what waits for usage is said once', () => {
         await runner.tick();
         expect(say).toHaveBeenCalledTimes(1);
         expect(say.mock.calls[0][4]).toMatchObject({ fields: { 'universe.held': { words: 'Visa in hand before 12 Dec', more: ['Watch the flight'] } } });
-        expect(api.keepHeldTold.mock.calls).toEqual([
+        expect(vi.mocked(api.keepHeldTold).mock.calls).toEqual([
             ['item-9', 'wait-1', expect.any(String)],
             ['item-10', 'wait-2', expect.any(String)],
         ]);
@@ -578,12 +578,12 @@ describe('what waits for usage is said once', () => {
         const send = (say: ReturnType<typeof setUp>['say']) =>
             say.mockImplementation(async (_bot, _user, _text, id: string) => {
                 if (!chat.has(id)) chat.set(id, `$card-${chat.size + 1}`);
-                return { eventId: chat.get(id)! };
+                return { ok: true as const, eventId: chat.get(id)! };
             });
         const both = [heldNoticeOf({ ...heldNotice(), delivery: 'd-1' })!, heldNoticeOf({ ...heldNotice({ itemId: 'item-10', waitId: 'wait-2' }), delivery: 'd-1' })!];
         const first = setUp([], result({ kind: 'unsure' }), { held: both });
         send(first.say);
-        first.api.keepHeldTold.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+        vi.mocked(first.api.keepHeldTold).mockResolvedValueOnce(true).mockResolvedValueOnce(false);
         await first.runner.tick();
         // A fresh server is handed only the one whose confirm was lost
         const again = setUp([], result({ kind: 'unsure' }), { held: [both[1]] });
@@ -591,7 +591,7 @@ describe('what waits for usage is said once', () => {
         await again.runner.tick();
         expect([...chat.keys()]).toEqual(['brick-held:d-1']);
         // Each confirm names the message it is for
-        expect(again.api.keepHeldTold.mock.calls).toEqual([['item-10', 'wait-2', '$card-1', 'd-1']]);
+        expect(vi.mocked(again.api.keepHeldTold).mock.calls).toEqual([['item-10', 'wait-2', '$card-1', 'd-1']]);
     });
 
     it('keeps waits named for different messages apart', async () => {
@@ -606,7 +606,7 @@ describe('what waits for usage is said once', () => {
         const { runner, say, api } = setUp([], result({ kind: 'unsure' }), { held: [heldNotice({ again: 'card', eventId: '$second' })] });
         await runner.tick();
         expect(say.mock.calls[0][4]).toMatchObject({ replaces: '$second' });
-        expect(api.keepHeldTold.mock.calls).toEqual([['item-9', 'wait-1']]);
+        expect(vi.mocked(api.keepHeldTold).mock.calls).toEqual([['item-9', 'wait-1']]);
     });
 
     it('hides passwords and codes in the words the card carries, as in any message', () => {
