@@ -1,4 +1,6 @@
 // ThinkingCloud.ts
+import { drawSaidEmojis } from "./SaidEmojis";
+
 /**
  * Configuration options for the ThinkingCloud.
  */
@@ -75,6 +77,7 @@ export class ThinkingCloud {
         textElement.classList.add("thinking-text");
         textElement.style.fontSize = `${fontSize}px`;
         textElement.textContent = text;
+        drawSaidEmojis(textElement);
         this.element.appendChild(textElement);
 
         const tailElement = document.createElement("div");

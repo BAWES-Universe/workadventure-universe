@@ -225,7 +225,12 @@
         <div class="flex min-w-0 items-center gap-2">
             <span
                 class="flex min-w-0 grow text-sm {hasUnread ? 'text-white/85' : 'text-white/60'}"
-                data-testid="proximitySessionRowPreview"><RowPreview lead={previewLead} words={previewWords} /></span
+                data-testid="proximitySessionRowPreview"
+                ><RowPreview
+                    lead={previewLead}
+                    words={previewWords}
+                    content={session.unsentDraft || session.unsentVoiceNote ? undefined : $lastContent}
+                /></span
             >
             <!-- What kind of chat this was, under the time, where DM rows keep their menu. -->
             <span class="session-tag shrink-0" data-testid="proximitySessionRowKind">{kind}</span>

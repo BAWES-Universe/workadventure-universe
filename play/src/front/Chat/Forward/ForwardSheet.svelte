@@ -17,6 +17,7 @@
     import { createSendRows, type SendRow } from "../../Artifacts/sendToRows";
     import SendTargetRow from "../../Artifacts/SendTargetRow.svelte";
     import type { TranslationFunctions } from "../../../i18n/i18n-types";
+    import { forwardEmojis } from "../Connection/Matrix/MatrixEmoticons";
     import { unwrapLinks } from "../LinkPreview/ChatLinks";
     import {
         MAX_FORWARD_CHATS,
@@ -24,6 +25,7 @@
         canForwardInto,
         forwardEach,
         wordsTooLong,
+        cleanNote,
         type ForwardingTarget,
     } from "./forward";
     import type { ForwardRequest } from "./forwardStore";
@@ -159,8 +161,9 @@
     // Ticked chats that are still in the list, and may take it
     $: chosen = selectedIds.map((id) => byId.get(id)).filter((row): row is SendRow => !!row && !blocked(row, views));
     // The words alone, and the words with the note as it will be sent (the field and the plain copy hold both)
-    const tooLong = wordsTooLong(material);
-    $: noteTooLong = !tooLong && wordsTooLong(material, sentNote ?? note);
+    const tooLong = wordsTooLong(material, "", forwardEmojis(material, ""));
+    $: noteTooLong =
+        !tooLong && wordsTooLong(material, sentNote ?? note, forwardEmojis(material, cleanNote(sentNote ?? note)));
     $: waiting = access === "checking";
     $: canSend = chosen.length > 0 && !sending && !tooLong && !noteTooLong && !waiting && access !== "unavailable";
 

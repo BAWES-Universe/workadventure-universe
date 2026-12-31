@@ -223,7 +223,11 @@
                     </div>
                 {:else if subtitle}
                     <div class="flex min-w-0 text-xs text-white/60" data-testid="proximityTopRowSubtitle">
-                        <RowPreview lead={subtitleLead} words={subtitle} />
+                        <RowPreview
+                            lead={subtitleLead}
+                            words={subtitle}
+                            content={latestMessageText ? $latestMessageContent : undefined}
+                        />
                     </div>
                 {/if}
             </div>

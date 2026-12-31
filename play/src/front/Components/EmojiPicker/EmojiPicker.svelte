@@ -10,6 +10,8 @@
     import { emojiNeighbour, layoutEmojiList, rowsBetween, sectionAt } from "./emojiLayout";
     import type { EmojiListLayout, EmojiListRow, EmojiMove, EmojiPosition, EmojiSection } from "./emojiLayout";
     import { EMOJI_FONT } from "./emojiSupport";
+    import { asPanelEmoji, refreshStaleUniverseEmojis, universeEmojis } from "./customEmoji";
+    import AddEmojiSheet from "./AddEmojiSheet.svelte";
     import {
         IconApple,
         IconBallFootball,
@@ -20,6 +22,8 @@
         IconHeart,
         IconMoodSmile,
         IconPlane,
+        IconPlanet,
+        IconPlus,
         IconSearch,
     } from "@wa-icons";
 
@@ -78,8 +82,18 @@
     $: columns = Math.max(6, Math.floor(innerWidth / wanted));
     $: cell = Math.floor(innerWidth / columns);
 
-    $: results = emojis && query.trim() !== "" ? searchEmojis(emojis, query) : undefined;
-    $: sections = sectionsFor(emojis, results, frequent, columns, $LL);
+    // The universe's own come first, so they rank first in a search and can be among the often used
+    $: universe = $universeEmojis;
+    $: own = (universe?.emojis ?? []).map(asPanelEmoji);
+    $: everything = emojis && [...own, ...emojis];
+    $: showsUniverse = !!universe && (own.length > 0 || universe.canAdd);
+    $: refreshFrequent(everything);
+    let adding = false;
+
+    $: results = everything && query.trim() !== "" ? searchEmojis(everything, query) : undefined;
+    $: sections = sectionsFor(emojis, results, frequent, columns, $LL, own, showsUniverse ? universe : undefined);
+    // Where the first category's tab is among the sections
+    $: firstCategory = showsUniverse ? 2 : 1;
     $: list = layoutEmojiList(sections, columns, cell);
     $: [first, end] = rowsBetween(list.rows, scrollTop - OVERSCAN, scrollTop + listHeight + OVERSCAN);
     $: visibleRows = list.rows.slice(first, end);
@@ -103,13 +117,18 @@
         found: Emoji[] | undefined,
         often: Emoji[],
         perRow: number,
-        LLNow: typeof $LL
+        LLNow: typeof $LL,
+        ownEmojis: Emoji[],
+        ofUniverse: { universeName: string; canAdd: boolean } | undefined
     ): EmojiSection[] {
         if (!all) return [];
         const words = LLNow.chat.emojiPicker;
         if (found) return found.length > 0 ? [{ id: "results", title: words.results(), emojis: found }] : [];
         return [
             { id: "frequent", title: words.frequentlyUsed(), emojis: often.slice(0, perRow) },
+            ...(ofUniverse
+                ? [{ id: "universe", title: ofUniverse.universeName, emojis: ownEmojis, addable: ofUniverse.canAdd }]
+                : []),
             ...CATEGORIES.map((category) => ({
                 id: category.id,
                 title: words.groups[category.id](),
@@ -118,16 +137,16 @@
         ];
     }
 
-    function refreshFrequent() {
-        if (emojis) frequent = frequentEmojis(emojis, 16);
+    function refreshFrequent(from: Emoji[] | undefined) {
+        if (from) frequent = frequentEmojis(from, 16);
     }
 
     function load() {
         failed = false;
         Promise.all([loadEmojis(), importOldChoices().catch((error) => console.warn(error))])
             .then(([all]) => {
+                // After the choices brought over from the picker before, so that they count among the often used
                 emojis = all;
-                refreshFrequent();
             })
             .catch((error) => {
                 console.error(error);
@@ -135,8 +154,8 @@
             });
     }
 
-    refreshFrequent();
     load();
+    refreshStaleUniverseEmojis();
 
     function scrollTo(top: number) {
         if (!scroller) return;
@@ -265,7 +284,19 @@
         options[(index + step + options.length) % options.length]?.focus();
     }
 
+    function added(name: string) {
+        adding = false;
+        query = "";
+        // To the universe's section, where it now is
+        tick()
+            .then(() => showSection(1))
+            .then(() => (pointed = own.find((emoji) => emoji.names[0] === name)))
+            .catch((error) => console.error(error));
+    }
+
     function close(event?: Event) {
+        // Opened again, the panel starts on its list
+        adding = false;
         if (!isShown()) return;
         emoteMenuStore.closeEmoteMenu();
         onClose(event);
@@ -278,6 +309,10 @@
 
     function onWindowKey(event: KeyboardEvent) {
         if (event.key !== "Escape" || !isShown()) return;
+        if (adding) {
+            adding = false;
+            return;
+        }
         if (toneOpen) {
             toneOpen = false;
             toneButton.focus();
@@ -296,7 +331,8 @@
             }
             // Shown again after being hidden: what was picked since is now among the often used.
             if (listWidth === 0) {
-                refreshFrequent();
+                refreshFrequent(everything);
+                refreshStaleUniverseEmojis();
                 node.scrollTop = scrollTop;
             }
             listWidth = node.clientWidth - 8;
@@ -327,151 +363,195 @@
     class="ep u-surface pointer-events-auto"
     style="width: {width}px; --emoji-font: {EMOJI_FONT}"
     data-testid="emojiPicker"
+    data-emoji-picker
     role="dialog"
     aria-label={$LL.chat.emojiPicker.title()}
     bind:this={root}
     use:outsideClick={onOutside}
 >
-    <div class="ep-search-row">
-        <label class="ep-search">
-            <IconSearch font-size={18} />
-            <input
-                bind:this={searchInput}
-                bind:value={query}
-                type="text"
-                inputmode="search"
-                enterkeyhint="search"
-                autocomplete="off"
-                autocapitalize="off"
-                spellcheck="false"
-                placeholder={$LL.chat.emojiPicker.search()}
-                aria-label={$LL.chat.emojiPicker.search()}
-                data-testid="emojiPickerSearch"
-                on:input={onSearch}
-                on:keydown={onSearchKey}
-            />
-        </label>
-        <button
-            type="button"
-            class="ep-tone-button"
-            bind:this={toneButton}
-            aria-label={$LL.chat.emojiPicker.skinTone()}
-            title={$LL.chat.emojiPicker.skinTone()}
-            aria-haspopup="listbox"
-            aria-expanded={toneOpen}
-            data-testid="emojiSkinTone"
-            on:click={openTones}>{HANDS[$skinTone]}</button
-        >
-        {#if toneOpen}
-            <!-- svelte-ignore a11y-interactive-supports-focus -->
-            <div
-                class="ep-tones u-surface"
-                role="listbox"
+    {#if adding && universe}
+        <AddEmojiSheet universeName={universe.universeName} onAdded={added} onCancel={() => (adding = false)} />
+    {:else}
+        <div class="ep-search-row">
+            <label class="ep-search">
+                <IconSearch font-size={18} />
+                <input
+                    bind:this={searchInput}
+                    bind:value={query}
+                    type="text"
+                    inputmode="search"
+                    enterkeyhint="search"
+                    autocomplete="off"
+                    autocapitalize="off"
+                    spellcheck="false"
+                    placeholder={$LL.chat.emojiPicker.search()}
+                    aria-label={$LL.chat.emojiPicker.search()}
+                    data-testid="emojiPickerSearch"
+                    on:input={onSearch}
+                    on:keydown={onSearchKey}
+                />
+            </label>
+            <button
+                type="button"
+                class="ep-tone-button"
+                bind:this={toneButton}
                 aria-label={$LL.chat.emojiPicker.skinTone()}
-                on:keydown={onToneKey}
+                title={$LL.chat.emojiPicker.skinTone()}
+                aria-haspopup="listbox"
+                aria-expanded={toneOpen}
+                data-testid="emojiSkinTone"
+                on:click={openTones}>{HANDS[$skinTone]}</button
             >
-                {#each TONES as tone (tone)}
-                    <button
-                        type="button"
-                        role="option"
-                        aria-selected={$skinTone === tone}
-                        aria-label={$LL.chat.emojiPicker.skinTones[TONE_NAMES[tone]]()}
-                        title={$LL.chat.emojiPicker.skinTones[TONE_NAMES[tone]]()}
-                        data-testid="emojiSkinTone-{tone}"
-                        on:click={() => setTone(tone)}>{HANDS[tone]}</button
-                    >
-                {/each}
-            </div>
-        {/if}
-    </div>
+            {#if toneOpen}
+                <!-- svelte-ignore a11y-interactive-supports-focus -->
+                <div
+                    class="ep-tones u-surface"
+                    role="listbox"
+                    aria-label={$LL.chat.emojiPicker.skinTone()}
+                    on:keydown={onToneKey}
+                >
+                    {#each TONES as tone (tone)}
+                        <button
+                            type="button"
+                            role="option"
+                            aria-selected={$skinTone === tone}
+                            aria-label={$LL.chat.emojiPicker.skinTones[TONE_NAMES[tone]]()}
+                            title={$LL.chat.emojiPicker.skinTones[TONE_NAMES[tone]]()}
+                            data-testid="emojiSkinTone-{tone}"
+                            on:click={() => setTone(tone)}>{HANDS[tone]}</button
+                        >
+                    {/each}
+                </div>
+            {/if}
+        </div>
 
-    <!-- svelte-ignore a11y-interactive-supports-focus -->
-    <div class="ep-tabs" role="tablist" aria-label={$LL.chat.emojiPicker.title()} on:keydown={onTabKey}>
-        <button
-            type="button"
-            role="tab"
-            class:ep-on={currentSection === 0}
-            aria-selected={currentSection === 0}
-            tabindex={currentSection <= 0 ? 0 : -1}
-            aria-label={$LL.chat.emojiPicker.frequentlyUsed()}
-            title={$LL.chat.emojiPicker.frequentlyUsed()}
-            on:click={() => showSection(0)}><IconClock font-size={20} /></button
-        >
-        {#each CATEGORIES as category, index (category.id)}
+        <!-- svelte-ignore a11y-interactive-supports-focus -->
+        <div class="ep-tabs" role="tablist" aria-label={$LL.chat.emojiPicker.title()} on:keydown={onTabKey}>
             <button
                 type="button"
                 role="tab"
-                class:ep-on={currentSection === index + 1}
-                aria-selected={currentSection === index + 1}
-                tabindex={currentSection === index + 1 ? 0 : -1}
-                aria-label={$LL.chat.emojiPicker.groups[category.id]()}
-                title={$LL.chat.emojiPicker.groups[category.id]()}
-                data-testid="emojiTab-{category.id}"
-                on:click={() => showSection(index + 1)}><svelte:component this={category.icon} font-size={20} /></button
+                class:ep-on={currentSection === 0}
+                aria-selected={currentSection === 0}
+                tabindex={currentSection <= 0 ? 0 : -1}
+                aria-label={$LL.chat.emojiPicker.frequentlyUsed()}
+                title={$LL.chat.emojiPicker.frequentlyUsed()}
+                on:click={() => showSection(0)}><IconClock font-size={20} /></button
             >
-        {/each}
-    </div>
+            {#if showsUniverse && universe}
+                <button
+                    type="button"
+                    role="tab"
+                    class:ep-on={currentSection === 1}
+                    aria-selected={currentSection === 1}
+                    tabindex={currentSection === 1 ? 0 : -1}
+                    aria-label={universe.universeName}
+                    title={universe.universeName}
+                    data-testid="emojiTab-universe"
+                    on:click={() => showSection(1)}><IconPlanet font-size={20} /></button
+                >
+            {/if}
+            {#each CATEGORIES as category, index (category.id)}
+                <button
+                    type="button"
+                    role="tab"
+                    class:ep-on={currentSection === index + firstCategory}
+                    aria-selected={currentSection === index + firstCategory}
+                    tabindex={currentSection === index + firstCategory ? 0 : -1}
+                    aria-label={$LL.chat.emojiPicker.groups[category.id]()}
+                    title={$LL.chat.emojiPicker.groups[category.id]()}
+                    data-testid="emojiTab-{category.id}"
+                    on:click={() => showSection(index + firstCategory)}
+                    ><svelte:component this={category.icon} font-size={20} /></button
+                >
+            {/each}
+        </div>
 
-    <!-- svelte-ignore a11y-no-static-element-interactions a11y-mouse-events-have-key-events -->
-    <div
-        class="ep-scroller"
-        bind:this={scroller}
-        use:follow
-        on:scroll={() => (scrollTop = scroller.scrollTop)}
-        on:click={onListClick}
-        on:pointerover={onListPoint}
-        on:focusin={onListPoint}
-        on:keydown={onListKey}
-    >
-        {#if !emojis}
-            <div class="ep-state" role="status">
-                {#if failed}
-                    <span>{$LL.chat.emojiPicker.loadError()}</span>
-                    <button type="button" class="ep-retry" on:click|stopPropagation={load}
-                        >{$LL.chat.emojiPicker.retry()}</button
-                    >
-                {:else}
-                    <span>{$LL.chat.emojiPicker.loading()}</span>
-                {/if}
-            </div>
-        {:else if results && results.length === 0}
-            <div class="ep-state" role="status">{$LL.chat.emojiPicker.noResults()}</div>
-        {:else}
-            <div class="ep-list" role="menu" aria-label={$LL.chat.emojiPicker.title()} style="height: {list.height}px">
-                {#each visibleRows as row (row.key)}
-                    {#if row.kind === "heading"}
-                        <div class="ep-heading" role="presentation" style="top: {row.top}px">{row.title}</div>
-                    {:else}
-                        <div
-                            class="ep-row"
-                            role="presentation"
-                            style="top: {row.top}px; height: {row.height}px; grid-template-columns: repeat({columns}, 1fr)"
+        <!-- svelte-ignore a11y-no-static-element-interactions a11y-mouse-events-have-key-events -->
+        <div
+            class="ep-scroller"
+            bind:this={scroller}
+            use:follow
+            on:scroll={() => (scrollTop = scroller.scrollTop)}
+            on:click={onListClick}
+            on:pointerover={onListPoint}
+            on:focusin={onListPoint}
+            on:keydown={onListKey}
+        >
+            {#if !emojis}
+                <div class="ep-state" role="status">
+                    {#if failed}
+                        <span>{$LL.chat.emojiPicker.loadError()}</span>
+                        <button type="button" class="ep-retry" on:click|stopPropagation={load}
+                            >{$LL.chat.emojiPicker.retry()}</button
                         >
-                            {#each row.emojis as emoji, column (emoji.char)}
-                                <button
-                                    type="button"
-                                    class="ep-emoji"
-                                    role="menuitem"
-                                    tabindex={tabbable === `${row.line}:${column}` ? 0 : -1}
-                                    aria-label={emoji.label}
-                                    title=":{emoji.names[0]}:"
-                                    data-pos="{row.line}:{column}">{withTone(emoji, $skinTone)}</button
-                                >
-                            {/each}
-                        </div>
+                    {:else}
+                        <span>{$LL.chat.emojiPicker.loading()}</span>
                     {/if}
-                {/each}
-            </div>
-        {/if}
-    </div>
-
-    {#if !coarse}
-        <div class="ep-footer" aria-hidden="true">
-            {#if preview}
-                <span class="ep-big">{withTone(preview, $skinTone)}</span>
-                <span class="ep-name">:{preview.names[0]}:</span>
+                </div>
+            {:else if results && results.length === 0}
+                <div class="ep-state" role="status">{$LL.chat.emojiPicker.noResults()}</div>
+            {:else}
+                <div
+                    class="ep-list"
+                    role="menu"
+                    aria-label={$LL.chat.emojiPicker.title()}
+                    style="height: {list.height}px"
+                >
+                    {#each visibleRows as row (row.key)}
+                        {#if row.kind === "heading"}
+                            <div class="ep-heading" role="presentation" style="top: {row.top}px">
+                                <span class="ep-heading-words">{row.title}</span>
+                                {#if row.addable}
+                                    <button
+                                        type="button"
+                                        class="ep-add"
+                                        data-testid="emojiAdd"
+                                        on:click|stopPropagation={() => (adding = true)}
+                                        ><IconPlus font-size={14} />{$LL.chat.emojiPicker.addEmoji()}</button
+                                    >
+                                {/if}
+                            </div>
+                        {:else}
+                            <div
+                                class="ep-row"
+                                role="presentation"
+                                style="top: {row.top}px; height: {row.height}px; grid-template-columns: repeat({columns}, 1fr)"
+                            >
+                                {#each row.emojis as emoji, column (emoji.char)}
+                                    <button
+                                        type="button"
+                                        class="ep-emoji"
+                                        role="menuitem"
+                                        tabindex={tabbable === `${row.line}:${column}` ? 0 : -1}
+                                        aria-label={emoji.label}
+                                        title=":{emoji.names[0]}:"
+                                        data-pos="{row.line}:{column}"
+                                        >{#if emoji.url}<img class="ep-own" src={emoji.url} alt="" />{:else}{withTone(
+                                                emoji,
+                                                $skinTone
+                                            )}{/if}</button
+                                    >
+                                {/each}
+                            </div>
+                        {/if}
+                    {/each}
+                </div>
             {/if}
         </div>
+
+        {#if !coarse}
+            <div class="ep-footer" aria-hidden="true">
+                {#if preview}
+                    <span class="ep-big"
+                        >{#if preview.url}<img class="ep-own" src={preview.url} alt="" />{:else}{withTone(
+                                preview,
+                                $skinTone
+                            )}{/if}</span
+                    >
+                    <span class="ep-name">:{preview.names[0]}:</span>
+                {/if}
+            </div>
+        {/if}
     {/if}
 </div>
 
@@ -610,6 +690,30 @@
         font-size: 12px;
         font-weight: 700;
         color: rgba(255, 255, 255, 0.65);
+    }
+    .ep-heading-words {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .ep .ep-add {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        gap: 4px;
+        height: 26px;
+        margin-inline-start: auto;
+        padding: 0 10px;
+        border-radius: 9999px;
+        background: rgba(255, 255, 255, 0.1);
+        color: white;
+        font-size: 12px;
+        font-weight: 600;
+    }
+    img.ep-own {
+        width: 26px;
+        height: 26px;
+        object-fit: contain;
     }
     .ep-row {
         position: absolute;

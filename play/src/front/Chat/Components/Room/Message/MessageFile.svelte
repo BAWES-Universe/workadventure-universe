@@ -5,6 +5,7 @@
     import { detailsOf, reasonLabel } from "../../../../FileViewer/preview/preview";
     import { formatFileSize } from "../../../../FileViewer/fileKinds";
     import FilePreview from "../../../../FileViewer/FilePreview.svelte";
+    import EmojiWords from "../../../../Components/EmojiPicker/EmojiWords.svelte";
     import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import ViewableFileCard from "./ViewableFileCard.svelte";
 
@@ -79,5 +80,7 @@
 
 <!-- Caption/text below file card -->
 {#if hasCaption}
-    <div dir="auto" class="px-2 py-1 text-sm text-white/90">{unwrapLinks($content.body)}</div>
+    <div dir="auto" class="px-2 py-1 text-sm text-white/90">
+        <EmojiWords content={$content} words={unwrapLinks($content.body)} />
+    </div>
 {/if}

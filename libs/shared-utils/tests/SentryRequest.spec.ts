@@ -82,7 +82,7 @@ describe("cleanSentryRequest", () => {
     it("cleans a log, also when its message is a String object", () => {
         const log = cleanSentryRequest({
             level: "warn",
-            // eslint-disable-next-line no-new-wrappers
+
             message: new String("could not reach https://api.example.test/v1?key=QUERYSECRET") as string,
             attributes: { "http.request.header.authorization": "AUTHSECRET" },
         });

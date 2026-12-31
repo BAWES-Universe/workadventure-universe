@@ -9,10 +9,12 @@ export interface EmojiSection {
     id: string;
     title: string;
     emojis: Emoji[];
+    /** Its heading offers to add one. */
+    addable?: boolean;
 }
 
 export type EmojiListRow =
-    | { kind: "heading"; key: string; top: number; height: number; title: string; section: number }
+    | { kind: "heading"; key: string; top: number; height: number; title: string; section: number; addable: boolean }
     | {
           kind: "emojis";
           key: string;
@@ -45,6 +47,7 @@ export function layoutEmojiList(sections: EmojiSection[], columns: number, cell:
             height: HEADING_HEIGHT,
             title: section.title,
             section: index,
+            addable: section.addable === true,
         });
         top += HEADING_HEIGHT;
         for (let start = 0; start < section.emojis.length; start += columns) {

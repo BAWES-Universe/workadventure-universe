@@ -1,7 +1,7 @@
 <script lang="ts">
     import type { Readable, Unsubscriber } from "svelte/store";
     import { Marked } from "marked";
-    import { getContext, hasContext, onDestroy, onMount, createEventDispatcher } from "svelte";
+    import { getContext, hasContext, onDestroy, onMount, createEventDispatcher, tick } from "svelte";
     import remend from "remend";
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import { linkifyBareDomains } from "../../../LinkPreview/ChatLinks";
@@ -9,6 +9,9 @@
     import { isPlainClick, opensHere } from "../../../LinkPreview/EmbeddableLinks";
     import { openChatLinkHere } from "../../../LinkPreview/openChatLinkHere";
     import { brickImageLink, sanitizeBrickHTML } from "../../../Bots/BrickText";
+    import { universeEmojis } from "../../../../Components/EmojiPicker/customEmoji";
+    import { drawCustomEmojis, emojiPictureFor, onlyEmojis } from "../../../../Components/EmojiPicker/customEmojiHtml";
+    import { emojiCards } from "../../../../Components/EmojiPicker/emojiCard";
     import { sanitizeHTML } from "./WA-HTML-Sanitizer";
     import { MESSAGE_SENDER_CONTEXT, type MessageSenderInfo } from "./messageSenderContext";
     export let content: Readable<ChatMessageContent>;
@@ -104,6 +107,15 @@
             });
     }
 
+    $: shown = drawCustomEmojis(
+        sanitizeHTML(brick ? sanitizeBrickHTML(html) : html),
+        emojiPictureFor($content, $universeEmojis)
+    );
+    // A message of emojis alone shows them large
+    $: large = !hasDepth && onlyEmojis($content.body, emojiPictureFor($content, $universeEmojis));
+    // A picture drawn once the list arrives can make the message taller
+    $: if (shown.includes('class="custom-emoji"')) tick().then(bodyUpdated).catch(console.error);
+
     // The message reads in the direction of its own words. One with no letters (an emoji, a number) follows the game's.
     $: textDirection = /\p{L}/u.test($content.body) ? ("auto" as const) : undefined;
 
@@ -142,9 +154,10 @@
     style="padding-top: 7px;"
     lang=""
     bind:this={bubble}
+    use:emojiCards={$content}
 >
     <!-- One box around the text, so its first and last block can drop the browser's outer margins. -->
-    <div class="message-body" dir={textDirection}>{@html sanitizeHTML(brick ? sanitizeBrickHTML(html) : html)}</div>
+    <div class="message-body" class:only-emojis={large} dir={textDirection}>{@html shown}</div>
     <style>
         /* A message of several paragraphs (or one starting with a list) kept 14px above its first line. */
         .message-body > :first-child {
@@ -175,6 +188,31 @@
         }
         .message-bubble p:last-of-type {
             margin: 0;
+        }
+        /* A universe's own emoji sits in the line like any other. */
+        .message-bubble img.custom-emoji {
+            display: inline-block;
+            width: 1.6em;
+            height: 1.6em;
+            margin: 0;
+            object-fit: contain;
+            vertical-align: -0.4em;
+            cursor: pointer;
+        }
+        .message-bubble .standard-emoji {
+            cursor: pointer;
+        }
+        .message-bubble .only-emojis .standard-emoji {
+            font-size: 2.75rem;
+            line-height: 1.2;
+        }
+        .message-bubble .only-emojis img.custom-emoji {
+            width: 3rem;
+            height: 3rem;
+            vertical-align: -0.6em;
+        }
+        .message-bubble .only-emojis p {
+            line-height: 1.2;
         }
         /* Links are white. */
         .message-bubble a,

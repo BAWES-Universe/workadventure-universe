@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
-import { readable, writable } from "svelte/store";
+import { get, readable, writable } from "svelte/store";
 
+// The DOM build of Svelte, so that the tray's onMount runs
+// eslint-disable-next-line svelte/no-svelte-internal
+vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../../../Enum/EnvironmentVariable.ts", () => ({
     PEER_SCREEN_SHARE_RECOMMENDED_BANDWIDTH: 0,
     PEER_VIDEO_RECOMMENDED_BANDWIDTH: 0,
@@ -37,6 +40,8 @@ vi.mock("../../../../i18n/i18n-svelte", () => {
 
 import { expressTrayOpenOptions, expressTrayStore } from "../../../Stores/ExpressStore";
 import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
+import { emoteDataStore, emoteStore } from "../../../Stores/EmoteStore";
+import { enterRoomForEmojis, universeEmojis } from "../../EmojiPicker/customEmoji";
 import ExpressButton from "./ExpressButton.svelte";
 
 function trayState(): string {
@@ -100,6 +105,28 @@ describe("ExpressButton", () => {
         expect(button()?.getAttribute("aria-expanded")).toBe("false");
     });
 
+    it("stays open while the emoji panel beside it is used, and closes on a click elsewhere", async () => {
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        component = new ExpressButton({ target });
+        // The panel floats outside the tray, marked so that the tray knows it
+        const panel = document.createElement("div");
+        panel.setAttribute("data-emoji-picker", "");
+        const tab = document.createElement("button");
+        panel.appendChild(tab);
+        document.body.appendChild(panel);
+
+        expressTrayStore.edit();
+        await settle();
+        tab.click();
+        await settle();
+        expect(trayState()).toBe("editing");
+
+        document.body.click();
+        await settle();
+        expect(trayState()).toBe("closed");
+    });
+
     it("opens ready to type when pressed from the keyboard, in Think mode with Ctrl+Enter", async () => {
         const target = document.createElement("div");
         document.body.appendChild(target);
@@ -136,5 +163,84 @@ describe("ExpressButton", () => {
         await settle();
         expect(trayState()).toBe("open");
         expect(options()).toEqual({});
+    });
+
+    it("shows the usual emoji for another universe's favourite, and drops one that was removed", async () => {
+        const universe = (universeId: string, id: string) => ({
+            universeId,
+            universeName: universeId,
+            canAdd: false,
+            emojis: [{ id, name: "karak", url: `blob:${id}`, animated: false, addedByName: null, canRemove: false }],
+        });
+        universeEmojis.set(universe("u1", "k1"));
+        emoteDataStore.pushNewEmoji({ emoji: ":karak:", name: "karak" });
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        component = new ExpressButton({ target });
+        expressTrayStore.open();
+        await settle();
+        const slot = () => target.querySelector<HTMLButtonElement>('[data-testid="express-emote-1"]');
+        expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("blob:k1");
+
+        // Another universe, with its own emoji of the same name
+        universeEmojis.set(universe("u2", "k2"));
+        await settle();
+        expect(target.querySelector('img[src="blob:k2"]')).toBeNull();
+        expect(slot()?.textContent).toContain("👍");
+        expect(slot()?.textContent).not.toContain(":karak:");
+
+        // Back in the first universe the choice is still there
+        universeEmojis.set(universe("u1", "k1"));
+        await settle();
+        expect(slot()?.querySelector("img")?.getAttribute("src")).toBe("blob:k1");
+
+        // Removed there, and another added under its name: it has left for good
+        universeEmojis.set(universe("u1", "k3"));
+        await settle();
+        expect(target.querySelector('img[src="blob:k3"]')).toBeNull();
+        expect(slot()?.textContent).toContain("👍");
+        emoteStore.set(null);
+        slot()?.click();
+        await settle();
+        expect(get(emoteStore)?.emoji).toBe("👍");
+        // One rising emote for one play
+        expect(target.querySelectorAll(".express-burst")).toHaveLength(1);
+        universeEmojis.set(undefined);
+    });
+
+    it("asks for an old list again on opening, so a replaced favourite has left before it is pressed", async () => {
+        let id = "k1";
+        const fetch = vi.fn(() =>
+            Promise.resolve(
+                new Response(
+                    JSON.stringify({
+                        universeId: "u1",
+                        universeName: "Here",
+                        canAdd: false,
+                        emojis: [{ id, name: "karak", url: `blob:${id}`, animated: false, canRemove: false }],
+                    })
+                )
+            )
+        );
+        vi.stubGlobal("fetch", fetch);
+        enterRoomForEmojis("http://play.test/_/global/a", { address: "http://play.test/", token: () => null });
+        await settle();
+        emoteDataStore.pushNewEmoji({ emoji: ":karak:", name: "karak" });
+
+        // Someone else removes it and adds another under its name, some minutes later
+        id = "k2";
+        const later = Date.now() + 5 * 60_000;
+        const now = vi.spyOn(Date, "now").mockReturnValue(later);
+        const target = document.createElement("div");
+        document.body.appendChild(target);
+        component = new ExpressButton({ target });
+        expressTrayStore.open();
+        await settle();
+        await settle();
+
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(target.querySelector('[data-testid="express-emote-1"]')?.textContent).toContain("👍");
+        now.mockRestore();
+        vi.unstubAllGlobals();
     });
 });

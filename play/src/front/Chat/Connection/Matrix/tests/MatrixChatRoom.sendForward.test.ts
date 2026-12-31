@@ -25,6 +25,7 @@ import { selectedChatMessageToReply } from "../../../Stores/ChatStore";
 import { FORWARD_KEEP_TOGETHER_RETRIES_MS, MatrixChatRoom } from "../MatrixChatRoom";
 import type { ForwardMaterial } from "../../../Forward/forward";
 import { PartialForwardError } from "../../../Forward/forwardWire";
+import { universeEmojis } from "../../../../Components/EmojiPicker/customEmoji";
 
 function roomSending(
     overrides: {
@@ -94,6 +95,28 @@ describe("Forward into a Matrix chat", () => {
         expect(content).not.toHaveProperty("m.relates_to");
         expect(content).not.toHaveProperty("m.new_content");
         expect(get(selectedChatMessageToReply)?.id).toBe("$other");
+    });
+
+    it("says which emojis the names mean: the words' as their message said, the note's from here", async () => {
+        const tea = { id: "note-tea", name: "tea", url: "blob:tea", animated: false, addedByName: null };
+        universeEmojis.set({
+            universeId: "u1",
+            universeName: "Here",
+            canAdd: false,
+            emojis: [{ ...tea, canRemove: false }],
+        });
+        const { room, sendMessage } = roomSending();
+        const theirs = { karak: { id: "their-karak", universeId: "u2" } };
+        await room.sendForwardOrThrow({ kind: "text", words: ":karak: now", files: [], emojis: theirs }, "and :tea:");
+        const content = sendMessage.mock.calls[0][1] as Record<string, unknown>;
+        expect(content["universe.forwarded"]).toEqual({
+            v: 1,
+            note: "and :tea:",
+            words: ":karak: now",
+            wordsEmojis: theirs,
+            noteEmojis: { tea: { id: "note-tea", universeId: "u1" } },
+        });
+        universeEmojis.set(undefined);
     });
 
     it("forwards with no note: the field says so and the plain form is only the quoted words", async () => {

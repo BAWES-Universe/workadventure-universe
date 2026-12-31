@@ -124,7 +124,11 @@
                     {:else if latestMessageText}
                         <span class="shrink-0" aria-hidden="true">{$LL.chat.topRow.separator()}</span>
                         <span class="flex min-w-0" data-testid="areaChatRowPreview"
-                            ><RowPreview lead={previewLead} words={latestMessageText} /></span
+                            ><RowPreview
+                                lead={previewLead}
+                                words={latestMessageText}
+                                content={$latestMessageContent}
+                            /></span
                         >
                     {/if}
                 </div>

@@ -56,6 +56,7 @@ describe("pusher cache policy", () => {
             "LocalScript",
             "Ban",
             "LinkPreview",
+            "Emoji",
             "Artifact",
         ]) {
             const controller = name + "Controller";

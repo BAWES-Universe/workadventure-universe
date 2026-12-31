@@ -43,6 +43,17 @@ describe("EmoteValidator", () => {
         expect(isValidEmote(emote)).toBe(false);
     });
 
+    it.each([":karak:", ":bawes_logo_2:", `:${"a".repeat(32)}:`])("accepts a universe's own emoji %s", (emote) => {
+        expect(isValidEmote(emote)).toBe(true);
+    });
+
+    it.each([":a:", ":Karak:", ":ka rak:", ":karak", "karak", ':x"onerror=1:', `:${"a".repeat(33)}:`, ":karak::tea:"])(
+        "refuses what is not one emoji name %j",
+        (emote) => {
+            expect(isValidEmote(emote)).toBe(false);
+        }
+    );
+
     it("enforces the length limit", () => {
         expect(isValidEmote("👍".repeat(MAX_EMOTE_LENGTH / 2))).toBe(true);
         expect(isValidEmote("👍".repeat(MAX_EMOTE_LENGTH / 2 + 1))).toBe(false);

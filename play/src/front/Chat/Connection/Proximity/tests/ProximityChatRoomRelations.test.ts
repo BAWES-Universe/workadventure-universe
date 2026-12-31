@@ -469,4 +469,12 @@ describe("nearby chat relation checks", () => {
         for (const emoji of ["👍", "👍🏽", "❤️", "👨‍👩‍👧", "🇸🇦", "1️⃣"]) expect(isUsableReaction(emoji)).toBe(true);
         for (const text of ["", "lol", "👍 nice", "<b>", "x".repeat(40)]) expect(isUsableReaction(text)).toBe(false);
     });
+
+    it("accepts a universe's own emoji by its name, as long as a name may be", () => {
+        expect(isUsableReaction(":karak:")).toBe(true);
+        expect(isUsableReaction(`:${"a".repeat(32)}:`)).toBe(true);
+        for (const text of [":Karak:", ":a:", ":tea time:", "mxc://server/abc"]) {
+            expect(isUsableReaction(text)).toBe(false);
+        }
+    });
 });

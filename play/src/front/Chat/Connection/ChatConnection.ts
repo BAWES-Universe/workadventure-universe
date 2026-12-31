@@ -9,6 +9,7 @@ import type { BrickReport } from "../Bricks/BrickReport";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
+import type { EmojiOrigin } from "../../../common/CustomEmoji";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
@@ -21,6 +22,7 @@ import type { RoomConnection } from "../../Connection/RoomConnection";
 import type { PictureStore } from "../../Stores/PictureStore";
 import type { HeldRole } from "../Roles/WorldRoles";
 import type { ChatPusher } from "../../Notification/Push/PushChat";
+import type { MessageEmoticon } from "./Matrix/MatrixEmoticons";
 
 export type memberTypingInformation = { id: string; name: string | null; pictureStore: PictureStore };
 /**
@@ -344,7 +346,12 @@ export interface SharedFileInfo {
 
 export interface ChatMessageReaction {
     key: string;
-    users: MapStore<string, ChatUser>;
+    /** `emoji`: which one of a universe's own emojis this person reacted with, when the key names one. */
+    users: MapStore<string, ChatUser & { emoji?: EmojiOrigin }>;
+    /** Nearby: a name in the key means the emoji of the universe the person is in. */
+    universeEmoji?: boolean;
+    /** Holds a copy of a picture that came with a reaction, while it is shown. */
+    holdPicture?: (mxc: string) => { url: Promise<string | undefined>; release: () => void };
     react: () => void;
     reacted: Readable<boolean>;
 }
@@ -360,6 +367,10 @@ export type ChatMessageType =
     | "video"
     | "gallery";
 export type ChatMessageContent = {
+    /** ":name:" in the words is the universe's emoji of that name (nearby chat, where all are in one universe). */
+    universeEmoji?: boolean;
+    /** The custom emojis a Matrix message carries, by name. */
+    emoticons?: Record<string, MessageEmoticon>;
     thumbnail?: string;
     fileSize?: number;
     /** Oversized attachments are held back until the person asks for the file. */
@@ -389,7 +400,13 @@ export type ChatMessageContent = {
      * Set on a message its sender forwarded from another chat: drawn with a "Forwarded" label, the forwarded words in a
      * darker block and the sender's own note under it. For such a message `body` holds no words (the note is here).
      */
-    forwarded?: { note: string; words: string };
+    forwarded?: {
+        note: string;
+        words: string;
+        /** `url`: the picture from the copy the forward carries, once fetched. */
+        wordsEmojis?: Record<string, EmojiOrigin & { url?: string }>;
+        noteEmojis?: Record<string, EmojiOrigin & { url?: string }>;
+    };
     /**
      * The plain words of a text that is shown from its HTML form (a reply, whose `body` is the HTML): what Forward sends on, so
      * the plain copy another app shows holds no tags.

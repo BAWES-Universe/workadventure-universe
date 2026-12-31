@@ -241,6 +241,18 @@ describe("what is read from an event", () => {
         });
         expect(readForwarded({ [FORWARDED_KEY]: { v: 2, note: "n", words: "w" } })).toBeUndefined();
         expect(readForwarded({ [FORWARDED_KEY]: "x" })).toBeUndefined();
+        // A carried picture is kept only when it is on the chat's own media
+        const tea = (mxc: string) => ({ tea: { id: "t", universeId: "u", mxc } });
+        const read = readForwarded({
+            [FORWARDED_KEY]: {
+                v: 1,
+                words: ":tea:",
+                wordsEmojis: tea("mxc://chat.test/t"),
+                noteEmojis: tea("https://track.example/t.png"),
+            },
+        });
+        expect(read?.wordsEmojis).toEqual(tea("mxc://chat.test/t"));
+        expect(read?.noteEmojis).toEqual({ tea: { id: "t", universeId: "u" } });
         expect(readForwarded(undefined)).toBeUndefined();
         expect(readForwarded({})).toBeUndefined();
     });
@@ -288,5 +300,28 @@ describe("forwarding to several chats", () => {
         expect(send).toHaveBeenCalledTimes(MAX_FORWARD_CHATS);
         expect(outcome.sent).toEqual(["1", "2", "3", "4", "5"]);
         expect(outcome.failed).toEqual(["6", "7"]);
+    });
+});
+
+describe("the emojis a forward's words name", () => {
+    it("keeps the ones the message said, so another universe does not draw its own", () => {
+        const karak = { mxc: "mxc://chat.test/karak", id: "k1", universeId: "u2" };
+        const material = forwardMaterialOf(message("text"), content({ body: ":karak:", emoticons: { karak } }));
+        // With the message's own copy of the picture, for a chat read in yet another universe
+        expect(material?.emojis).toEqual({ karak: { id: "k1", universeId: "u2", mxc: "mxc://chat.test/karak" } });
+        expect(material?.emojisFromHere).toBeUndefined();
+    });
+
+    it("says words from nearby mean the emojis of the universe they were said in", () => {
+        const material = forwardMaterialOf(message("proximity"), content({ body: ":karak:", universeEmoji: true }));
+        expect(material?.emojisFromHere).toBe(true);
+    });
+
+    it("reads them back off a forward, and drops what is not an emoji", () => {
+        const origin = { id: "k1", universeId: "u2" };
+        const read = readForwarded({
+            "universe.forwarded": { v: 1, note: "", words: ":karak:", wordsEmojis: { karak: origin, bad: 4 } },
+        });
+        expect(read).toEqual({ note: "", words: ":karak:", wordsEmojis: { karak: origin } });
     });
 });
