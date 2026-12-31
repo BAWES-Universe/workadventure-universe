@@ -432,6 +432,13 @@ export function forgetSettledStarts(starts: Map<string, StartKeyEntry> | undefin
     for (const [asked, entry] of starts) if (!entry.open || now - entry.at >= OPEN_START_KEEP_MS) starts.delete(asked);
 }
 
+/** When the message that made a timed start key was sent (`t<base 36 milliseconds>-…`, see `timedKey`); undefined for a key with no time. */
+const keyIssuedAt = (key: string): number | undefined => {
+    const found = /^t([0-9a-z]{1,11})-./.exec(key);
+    const at = found ? parseInt(found[1], 36) : 0;
+    return at > 0 ? at : undefined;
+};
+
 /** Orbit's answers to a start that are final for the turn: nothing was made, and nothing is started in their place. */
 // `retired_by_game`: a late copy of a key this game itself retired (Orbit round 8): nothing was made, and it is told in the words of `expired` (no new text)
 const TERMINAL_REASONS = ['expired', 'retired', 'stale_consent', 'retired_by_game'];
@@ -644,7 +651,13 @@ async function tryAgainWithoutJob(args: Record<string, unknown>, context: Comput
 }
 
 /** Runs use_computer. Never throws: the model is told in plain words what happened. */
-export async function runComputerTool(args: Record<string, unknown>, context: ComputerToolContext, turn: number = epochOf(context.startKeys)): Promise<Record<string, unknown>> {
+export async function runComputerTool(
+    args: Record<string, unknown>,
+    context: ComputerToolContext,
+    turn: number = epochOf(context.startKeys),
+    /** This call already dropped the key of a job that was over: it is not done twice (a store that would not let the record go). */
+    droppedOver = false
+): Promise<Record<string, unknown>> {
     // "Try again" of the job Orbit named for this turn: that job, under its own title (the bar shows the same job), carried on from where it stopped. Orbit decides again
     // (an explicit `pick` is the person's choice among the jobs a question named: the retry Orbit named never overrides it, and the pick is resolved against the question's list)
     let carryOn = args.try_again === true && context.retry && (args.pick === undefined || args.pick === null) ? context.retry : undefined;
@@ -860,6 +873,16 @@ export async function runComputerTool(args: Record<string, unknown>, context: Co
                     if (again !== 'none') looked = again as unknown as StartAnswer;
                 }
             }
+        }
+        // A job that is over, found again by a LATER message of theirs, is not that message's answer (#1114): it ended before this call could be its job, so what they ask now starts as
+        // its own job (held to their words like any new start). The same message delivered again carries the same time, and a start with no message time keeps the old answer
+        const sentAt = keyIssuedAt(startKey);
+        if (!droppedOver && looked && (looked.reason === 'done' || looked.reason === 'ended') && sentAt !== undefined && (context.inbound?.ts ?? 0) > sentAt) {
+            await context.startKeyStore?.delete(scope, startKey).catch(() => undefined);
+            leave();
+            // They wrote again while it was looked up: this ask is over with the turn it was made in
+            if (epochOf(context.startKeys) !== turn) return { started: false, success: false, note: OVERTAKEN_NOTE };
+            return runComputerTool(args, context, turn, true);
         }
         let sent: StartAnswer | undefined;
         if (!looked) {
