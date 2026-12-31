@@ -548,7 +548,7 @@ function buttons(name: string) {
     );
 }
 async function press(name: string, index = 0) {
-    await vi.waitFor(() => expect(buttons(name)[index], name).toBeDefined(), { interval: 5, timeout: 2000 });
+    await vi.waitFor(() => expect(buttons(name)[index]?.disabled, name).toBe(false), { interval: 5, timeout: 2000 });
     buttons(name)[index].click();
     await tick();
 }
@@ -561,9 +561,16 @@ function card(title: string) {
     return found;
 }
 async function onCard(title: string, testid: string) {
-    await vi.waitFor(() => expect(() => card(title)).not.toThrow(), { interval: 5, timeout: 2000 });
-    const node = card(title).querySelector<HTMLButtonElement>(`[data-testid="${testid}"]`);
-    if (!node) throw new Error(`No ${testid} on ${title}`);
+    // The server can finish a write before the response reaches the card (e.g. Undo then Star again).
+    const node = await vi.waitFor(
+        () => {
+            const button = card(title).querySelector<HTMLButtonElement>(`[data-testid="${testid}"]`);
+            if (!button) throw new Error(`No ${testid} on ${title}`);
+            expect(button.disabled, testid).toBe(false);
+            return button;
+        },
+        { interval: 5, timeout: 2000 }
+    );
     node.click();
     await tick();
 }
@@ -887,7 +894,9 @@ describe("Discover, end to end in the game", () => {
         await press("discoverConfirm");
         await vi.waitFor(() => expect(orbit.sent("discover").at(-1)).toEqual({ viewer: asked("sara"), on: false }));
         await gone(share.checking);
-        expect(document.querySelector('[data-testid="discoverChoice"]')?.getAttribute("aria-checked")).toBe("false");
+        await vi.waitFor(() =>
+            expect(document.querySelector('[data-testid="discoverChoice"]')?.getAttribute("aria-checked")).toBe("false")
+        );
         expect(game.shared).toHaveBeenCalledOnce();
 
         game.token = "omar";
