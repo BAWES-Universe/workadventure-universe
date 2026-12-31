@@ -6,8 +6,8 @@ function base64(bytes: ArrayBuffer) {
     return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/=+$/, "");
 }
 
-/** One fresh Matrix v2 attachment per picture. Only the encrypted message carries the key. */
-export async function sealPicture(bytes: ArrayBuffer) {
+/** Locks a file or picture with a key of its own (a Matrix v2 attachment). Only the encrypted message carries the key. */
+export async function sealAttachment(bytes: ArrayBuffer) {
     const key = await crypto.subtle.generateKey({ name: "AES-CTR", length: 256 }, true, ["encrypt", "decrypt"]);
     const counter = new Uint8Array(16);
     crypto.getRandomValues(counter.subarray(0, 8));
@@ -38,7 +38,7 @@ async function make(room: Room, file: File, plain: () => boolean, controller: Ab
     const thumbnail_info = { mimetype: "image/jpeg", w: 740, h: 444, size: bytes.length };
     if (!plain()) {
         if (!room.hasEncryptionStateEvent()) return undefined;
-        const { encrypted, fields } = await sealPicture(bytes.buffer);
+        const { encrypted, fields } = await sealAttachment(bytes.buffer);
         if (!live() || !room.hasEncryptionStateEvent()) return undefined;
         const response = await room.client.uploadContent(new Blob([encrypted]), {
             includeFilename: false,
