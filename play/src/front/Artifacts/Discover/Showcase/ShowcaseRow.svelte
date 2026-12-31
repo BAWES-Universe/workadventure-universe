@@ -16,7 +16,12 @@
     $: w = showcaseWords($locale);
     $: view = $roomShowcase;
     $: universe = view?.universeName ?? "";
-    $: cards = view?.open ? view.entries.slice(0, 8).map(showcaseCard) : [];
+    $: cards = view?.open
+        ? view.entries
+              .filter((entry) => !entry.unavailable)
+              .slice(0, 8)
+              .map(showcaseCard)
+        : [];
 
     let busy = false;
     let failed = false;

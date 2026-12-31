@@ -223,6 +223,26 @@ describe("a universe's Showcase in Discover", () => {
         );
     });
 
+    it("keeps a work that left Discover out of the tiles and lets whoever was sent it take it out", async () => {
+        const left = { ...entry("left", ""), unavailable: true };
+        showcase = {
+            ...organiser,
+            entries: [...showing.entries, left],
+            offered: [{ entryId: "asked", collectionId: null, state: "waiting", item: { ...left, entryId: "asked" } }],
+        };
+        mount();
+        await click("showcaseAll");
+        await shown("This work is no longer available.");
+        expect(document.querySelectorAll('[data-testid="discoverMenu"]')).toHaveLength(2);
+        expect(document.body.textContent).toContain("2 items");
+        expect(lookup("showcaseNo")).toBeDefined();
+        expect(lookup("showcaseAdd")).toBeUndefined();
+        await click("showcaseLeftOut");
+        await vi.waitFor(() =>
+            expect(called("takeOut")).toEqual([{ action: "takeOut", universeId: "oasis", entryId: "left" }])
+        );
+    });
+
     it("asks a guest to sign in before offering, and remembers where they were", async () => {
         fixture.signedIn = false;
         mount();
