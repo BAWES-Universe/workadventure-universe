@@ -16,6 +16,7 @@ import type { WokaList } from '../matrix/wokaPicture';
 import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, VoiceLimits } from '../voice/VoiceSettings';
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
+import { readFacts, type CostFacts } from '../ai/UsageTools';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
 import { brickTellingOf, type BrickTelling } from './BrickTellings';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
@@ -1574,6 +1575,27 @@ export class AdminApiService {
             headers: { Authorization: `Bearer ${botServiceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(extraHeaders ?? {}) },
             timeout: timeoutMs,
         });
+    }
+
+    /** The service token and the person's id go only where an Orbit session may go (https in production): never over plain http to a public host. */
+    private requireSecureOrbit(): void {
+        let orbit: URL;
+        try {
+            orbit = new URL(this.adminApiUrl);
+        } catch {
+            throw new Error('Orbit is not set up for Bricks');
+        }
+        if (!canSendSessionTo(orbit)) throw new Error('Orbit address is not safe for the service token');
+    }
+
+    async usageCostFacts(botId: string, personId: string): Promise<CostFacts> {
+        try {
+            this.requireSecureOrbit();
+            const response = await this.brickCall<unknown>('post', `api/bricks/${encodeURIComponent(botId)}/usage/facts`, { personId });
+            return readFacts(response.data);
+        } catch {
+            return { status: 'unreadable' };
+        }
     }
 
     /**

@@ -4,6 +4,7 @@ import { isOurFileAddress, ourFetch } from '../services/OurAddresses';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { randomUUID } from 'node:crypto';
+import { ownerCardFields } from './OwnerCardFields';
 import type { MatrixAppServiceClient } from './MatrixAppServiceClient';
 import type { EventHooks, MatrixEvent, MatrixEventHandler, NoticeDelivery, NoticeOutcome } from './MatrixAppServiceRouter';
 import { BOT_LOCALPART_PREFIX, botIdFromMatrixId, botMatrixId, type MatrixAppServiceConfig } from './MatrixConfig';
@@ -3300,8 +3301,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // person's draft words. Then the notes go without them and are not confirmed, so Orbit withdraws them. The pictures event that follows
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
+            const ownerFields = ownerCardFields(reply.bricks);
+            const hasOwnerCard = Object.keys(ownerFields).length > 0;
+            // The owner may have left while a tool ran. Withhold the accompanying private words too,
+            // and never confirm a job or its first explanation if the message could not be delivered.
+            if (hasOwnerCard && (person.isGuest || !person.uuid || config.brick?.ownerUuid !== person.uuid || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId))) return;
             const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed');
-            const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
+            const reportField = { ...ownerFields, ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
             // The request this reply made to another Brick: on the words from the start, since the game never reads it from a later edit
             const workField = reply.work ? { [BRICK_WORK_KEY]: { v: 1, id: reply.work, at: 'start' } } : {};
             if (reply.roomLink && reply.text) {
@@ -3321,7 +3327,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The Bricks this reply made: the game shows a line for each, one tap from its chat (#1996)
                 const made = reply.bricks.flatMap((note) => (note.kind === 'made' ? [{ id: note.id, name: note.name, line: note.line, look: note.look, made: note.made }] : []));
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, [BRICK_MADE_KEY]: made, ...cardsField, ...reportField, ...workField });
-            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || cardsField[REPLY_BLOCKS_FIELD] || reply.work)) {
+            } else if (reply.text && (reportsHere.length > 0 || unconfirmed || hasOwnerCard || cardsField[REPLY_BLOCKS_FIELD] || reply.work)) {
                 wordsEvent = await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body: reply.text, ...cardsField, ...reportField, ...workField });
             } else if (reply.text) {
                 wordsEvent = await out.sendText(botUserId, event.room_id, reply.text);
