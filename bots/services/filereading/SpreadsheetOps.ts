@@ -108,12 +108,12 @@ export function hasContent(cell: Cell): boolean {
 }
 
 /** The library's sheet as this module's tab. */
-function tabOf(sheet: any, name: string, hidden: number): Tab {
+function tabOf(sheet: XLSXTypes.WorkSheet, name: string, hidden: number): Tab {
     const cells = new Map<string, Cell>();
     for (const key of Object.keys(sheet)) {
         if (key.startsWith('!')) continue;
         const source = sheet[key];
-        const notes = Array.isArray(source.c) && source.c.length ? source.c.map((one: any) => ({ a: String(one.a ?? ''), t: String(one.t ?? '') })) : undefined;
+        const notes = Array.isArray(source.c) && source.c.length ? source.c.map((one: XLSXTypes.Comment) => ({ a: String(one.a ?? ''), t: String(one.t ?? '') })) : undefined;
         const target: string | undefined = typeof source.l?.Target === 'string' && source.l.Target ? source.l.Target : undefined;
         const formula: string | undefined = typeof source.f === 'string' && source.f ? source.f : undefined;
         const stub = source.t === 'z' || source.v === undefined || source.v === null;
@@ -127,7 +127,7 @@ function tabOf(sheet: any, name: string, hidden: number): Tab {
         cells.set(key, cell);
     }
     const rows = new Map<number, { hidden?: boolean; height?: number }>();
-    (sheet['!rows'] ?? []).forEach((row: any, index: number) => {
+    (sheet['!rows'] ?? []).forEach((row, index) => {
         if (row && (row.hidden || row.hpt)) rows.set(index, { ...(row.hidden ? { hidden: true } : {}), ...(row.hpt ? { height: row.hpt } : {}) });
     });
     return {
@@ -147,7 +147,7 @@ export function loadBook(XLSX: XLSXModule, bytes: Uint8Array): XLSXTypes.WorkBoo
 }
 
 export function bookOf(workbook: XLSXTypes.WorkBook, raw: RawWorkbook): Book {
-    const states = (workbook as any).Workbook?.Sheets ?? [];
+    const states = workbook.Workbook?.Sheets ?? [];
     return {
         tabs: workbook.SheetNames.map((name, index) => tabOf(workbook.Sheets[name], name, Number(states[index]?.Hidden ?? 0))),
         date1904: raw.date1904,
@@ -212,7 +212,7 @@ function canonical(tab: Tab): string {
 }
 
 function sheetFor(tab: Tab): XLSXTypes.WorkSheet {
-    const sheet: any = {};
+    const sheet: XLSXTypes.WorkSheet = {};
     let lastRow = -1;
     let lastColumn = -1;
     const reach = (r: number, c: number) => {
@@ -234,7 +234,7 @@ function sheetFor(tab: Tab): XLSXTypes.WorkSheet {
     if (lastRow >= 0) sheet['!ref'] = rangeText({ s: { r: 0, c: 0 }, e: { r: lastRow, c: lastColumn } });
     if (tab.merges.length) sheet['!merges'] = tab.merges.map(range);
     if (tab.rows.size) {
-        const rows: any[] = [];
+        const rows: XLSXTypes.RowInfo[] = [];
         for (const [index, row] of tab.rows) rows[index] = { ...(row.hidden ? { hidden: true } : {}), ...(row.height ? { hpt: row.height } : {}) };
         sheet['!rows'] = rows;
     }
@@ -249,10 +249,10 @@ function sheetFor(tab: Tab): XLSXTypes.WorkSheet {
  * bounded, as make_file does: two cells in far corners of the grid must not keep a parser busy until it is stopped. Each tab's used
  * area is first drawn tight round what it holds, whatever the source file declared.
  */
-function tooSpread(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook): boolean {
+function tooSpread(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook, maxCells: number): boolean {
     let places = 0;
     for (const name of workbook.SheetNames) {
-        const sheet: any = workbook.Sheets[name];
+        const sheet = workbook.Sheets[name];
         let lastRow = -1;
         let lastColumn = -1;
         for (const key of Object.keys(sheet)) {
@@ -269,19 +269,19 @@ function tooSpread(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook): boolean {
         sheet['!ref'] = XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: lastRow, c: lastColumn } });
         places += (lastRow + 1) * (lastColumn + 1);
     }
-    return places > MAX_MADE_FILE_CELLS;
+    return places > maxCells;
 }
 
 /** A new workbook holding these tabs and nothing else. */
-function write(XLSX: XLSXModule, book: Book, font: DefaultFont | undefined, formats: readonly (SheetFormat | undefined)[]): Buffer | null {
+function write(XLSX: XLSXModule, book: Book, maxCells: number, font: DefaultFont | undefined, formats: readonly (SheetFormat | undefined)[]): Buffer | null {
     const workbook = XLSX.utils.book_new();
     for (const tab of book.tabs) XLSX.utils.book_append_sheet(workbook, sheetFor(tab), tab.name);
-    (workbook as any).Workbook = {
+    workbook.Workbook = {
         WBProps: { date1904: book.date1904 },
-        Sheets: book.tabs.map((tab) => ({ Hidden: tab.hidden })),
+        Sheets: book.tabs.map((tab) => ({ Hidden: tab.hidden as XLSXTypes.SheetProps['Hidden'] })),
         ...(book.rightToLeft ? { Views: [{ RTL: true }] } : {}),
     };
-    return tooSpread(XLSX, workbook) ? null : writeBytes(XLSX, workbook, font, formats);
+    return tooSpread(XLSX, workbook, maxCells) ? null : writeBytes(XLSX, workbook, font, formats);
 }
 
 /**
@@ -290,7 +290,7 @@ function write(XLSX: XLSXModule, book: Book, font: DefaultFont | undefined, form
  */
 function keepLinksOnEmptyCells(workbook: XLSXTypes.WorkBook): void {
     for (const name of workbook.SheetNames) {
-        const sheet: any = workbook.Sheets[name];
+        const sheet = workbook.Sheets[name];
         for (const key of Object.keys(sheet)) {
             const cell = key.startsWith('!') ? undefined : sheet[key];
             if (cell?.l && typeof cell.f !== 'string' && cell.z === undefined && (cell.t === 'z' || cell.v === undefined || cell.v === null)) Object.assign(cell, { t: 's', v: '' });
@@ -310,7 +310,7 @@ function writeBytes(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook, font: Defaul
     // Its own font is the library's: nothing to put back
     const ownFont = font && !(font.name === 'Calibri' && font.size === '12') ? font : undefined;
     if (!ownFont && !formats.some(Boolean)) return bytes;
-    const CFB = (XLSX as any).CFB ?? (XLSX as any).default.CFB;
+    const CFB = XLSX.CFB ?? (XLSX as XLSXModule & { default: XLSXModule }).default.CFB;
     const zip = CFB.read(bytes, { type: 'buffer' });
     let changed = false;
     const rewrite = (path: string, edit: (xml: string) => string) => {
@@ -403,6 +403,7 @@ async function reopen(XLSX: XLSXModule, bytes: Buffer, names: readonly string[],
 /** Makes one file of these tabs, or says why not. */
 async function makeFile(
     XLSX: XLSXModule,
+    limits: WriteLimits,
     name: string,
     book: Book,
     font: DefaultFont | undefined,
@@ -412,9 +413,9 @@ async function makeFile(
     if (book.tabs.some((tab) => [...tab.cells.values()].some((cell) => typeof cell.v === 'string' && cell.v.length > MAX_SHEET_CELL_CHARS))) return { reason: 'too_big' };
     // Frozen before the writer is given anything: what is compared with the new file never comes from the writer
     const wanted = book.tabs.map(canonical);
-    const bytes = write(XLSX, book, font, formats);
+    const bytes = write(XLSX, book, limits.maxCells, font, formats);
     if (!bytes) return { reason: 'too_many_cells' };
-    if (bytes.length > MAX_MADE_FILE_BYTES) return { reason: 'too_big' };
+    if (bytes.length > limits.maxBytes) return { reason: 'too_big' };
     const tabs = await reopen(XLSX, bytes, book.tabs.map((tab) => tab.name), wanted, book.rightToLeft, deadline);
     if (!Array.isArray(tabs)) return tabs;
     return { name, base64: bytes.toString('base64'), tabs };
@@ -447,6 +448,9 @@ function lossesOf(raw: RawWorkbook, sheets: readonly RawSheet[]): Loss[] {
     for (const sheet of sheets) for (const loss of sheet.losses) all.add(loss);
     return [...all];
 }
+
+type WriteLimits = NonNullable<ReadJob['make']>;
+type WritingSource = Source & { limits: WriteLimits };
 
 export interface Source {
     raw: RawWorkbook;
@@ -509,7 +513,7 @@ function factsOf(source: Source, indexes: readonly number[], tabs: readonly Tab[
 
 async function copyTabs(
     XLSX: XLSXModule,
-    source: Source,
+    source: WritingSource,
     indexes: readonly number[],
     name: string,
     digest: string,
@@ -518,7 +522,7 @@ async function copyTabs(
     const tabs = indexes.map((index) => source.book.tabs[index]);
     const rightToLeft = indexes.some((index) => source.raw.sheets[index].rightToLeft);
     const mixed = new Set(indexes.map((index) => source.raw.sheets[index].rightToLeft)).size > 1;
-    const made = await makeFile(XLSX, fileNameFor(plain(name), 'xlsx'), { tabs, date1904: source.book.date1904, rightToLeft }, source.raw.defaultFont, indexes.map((index) => source.raw.sheets[index].format), deadline);
+    const made = await makeFile(XLSX, source.limits, fileNameFor(plain(name), 'xlsx'), { tabs, date1904: source.book.date1904, rightToLeft }, source.raw.defaultFont, indexes.map((index) => source.raw.sheets[index].format), deadline);
     // Which other tabs can still be offered on their own, when one of several did not check out
     if (isProblem(made)) return declined([made], made.tab ? tabs.map((tab) => tab.name).filter((one) => one !== made.tab) : []);
     const facts = factsOf(source, indexes, tabs);
@@ -528,7 +532,7 @@ async function copyTabs(
     return { status: 'ok', digest, files: [made], facts };
 }
 
-async function copy(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op: 'copy' }>, digest: string, deadline: number): Promise<SheetOpResult> {
+async function copy(XLSX: XLSXModule, source: WritingSource, op: Extract<SheetOp, { op: 'copy' }>, digest: string, deadline: number): Promise<SheetOpResult> {
     let indexes: number[];
     if (op.tabs?.length) {
         const found = op.tabs.map((name) => findTab(source, name));
@@ -538,13 +542,13 @@ async function copy(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op:
         indexes = [...new Set(found as number[])].sort((a, b) => a - b);
     } else indexes = source.book.tabs.flatMap((tab, index) => (tab.hidden ? [] : [index]));
     if (indexes.length === 0) return declined([{ reason: 'empty_tab' }]);
-    if (indexes.length > MAX_MADE_FILE_TABS) return declined([{ reason: 'too_many_tabs' }]);
+    if (indexes.length > source.limits.maxTabs) return declined([{ reason: 'too_many_tabs', limit: source.limits.maxTabs }]);
     const problems = copyProblems(source, indexes);
     if (problems.length) {
         const bad = new Set(problems.map((problem) => problem.tab));
         return declined(problems, indexes.map((index) => source.book.tabs[index].name).filter((name) => !bad.has(name)));
     }
-    if (indexes.reduce((sum, index) => sum + source.book.tabs[index].cells.size, 0) > MAX_MADE_FILE_CELLS) return declined([{ reason: 'too_many_cells' }]);
+    if (indexes.reduce((sum, index) => sum + source.book.tabs[index].cells.size, 0) > source.limits.maxCells) return declined([{ reason: 'too_many_cells' }]);
     const result = await copyTabs(XLSX, source, indexes, op.name?.trim() || `${op.base} (2)`, digest, deadline);
     if (result.status === 'ok') result.facts.hiddenTabsLeftOut = op.tabs?.length ? 0 : source.book.tabs.filter((tab) => tab.hidden).length;
     return result;
@@ -857,7 +861,7 @@ function uniqueName(wanted: string, taken: Set<string>): string {
     return name;
 }
 
-async function split(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op: 'split' }>, digest: string, deadline: number): Promise<SheetOpResult> {
+async function split(XLSX: XLSXModule, source: WritingSource, op: Extract<SheetOp, { op: 'split' }>, digest: string, deadline: number): Promise<SheetOpResult> {
     let index: number;
     if (op.tab?.trim()) {
         const found = findTab(source, op.tab);
@@ -872,7 +876,7 @@ async function split(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op
     const tab = source.book.tabs[index];
     const problems = copyProblems(source, [index]);
     if (problems.length) return declined(problems);
-    if (tab.cells.size > MAX_MADE_FILE_CELLS) return declined([{ reason: 'too_many_cells', tab: tab.name }]);
+    if (tab.cells.size > source.limits.maxCells) return declined([{ reason: 'too_many_cells', tab: tab.name }]);
 
     const rows: RowsOf = new Map();
     for (const [ref, cell] of tab.cells) {
@@ -920,7 +924,7 @@ async function split(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op
     if (merges.some((merge) => merge.e.r > header.row && merge.s.r !== merge.e.r)) return declined([{ reason: 'merged_rows', tab: tab.name }]);
     const parts: Array<{ shown: string | null; rows: number[] }> = [...groups.values(), ...(blank.length ? [{ shown: null, rows: blank }] : [])];
     if (parts.length === 0) return declined([{ reason: 'empty_tab', tab: tab.name }]);
-    if (parts.length > MAX_MADE_FILE_TABS) return declined([{ reason: 'too_many_parts', tab: tab.name }]);
+    if (parts.length > source.limits.maxTabs) return declined([{ reason: 'too_many_parts', limit: source.limits.maxTabs, tab: tab.name }]);
 
     const taken = new Set<string>();
     const files: SheetFile[] = [];
@@ -952,11 +956,11 @@ async function split(XLSX: XLSXModule, source: Source, op: Extract<SheetOp, { op
             ...(filter ? { filter: rangeText({ s: filter.s, e: { r: lastRow, c: filter.e.c } }) } : {}),
         };
         const label = part.shown ?? `${/[\u0600-\u06FF]/.test(columnName) ? 'بدون' : 'no'} ${columnName}`;
-        const made = await makeFile(XLSX, uniqueName(`${op.base} - ${label}`, taken), { tabs: [own], date1904: source.book.date1904, rightToLeft: source.raw.sheets[index].rightToLeft }, source.raw.defaultFont, [source.raw.sheets[index].format], deadline);
+        const made = await makeFile(XLSX, source.limits, uniqueName(`${op.base} - ${label}`, taken), { tabs: [own], date1904: source.book.date1904, rightToLeft: source.raw.sheets[index].rightToLeft }, source.raw.defaultFont, [source.raw.sheets[index].format], deadline);
         if (isProblem(made)) return declined([{ ...made, tab: tab.name }]);
         files.push(made);
         total += made.base64.length;
-        if (total > READ_LIMITS.maxOutputBytes - MAX_MADE_FILE_BYTES) return declined([{ reason: 'too_big', tab: tab.name }]);
+        if (total > READ_LIMITS.maxOutputBytes - source.limits.maxBytes) return declined([{ reason: 'too_big', tab: tab.name }]);
         links += linkCount([own]);
         formulas += formulaCount([own]);
         if (part.shown === null) blankPart = { name: made.name, rows: part.rows.length };
@@ -1133,7 +1137,7 @@ function withEdits(tabs: readonly Tab[], edits: readonly Edit[]): Tab[] {
 /** The same changes made in the loaded workbook, so that what the library keeps of it is kept. */
 function changeWorkbook(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook, source: Source, edits: readonly Edit[]): void {
     for (const edit of edits) {
-        const sheet: any = workbook.Sheets[source.book.tabs[edit.tab].name];
+        const sheet = workbook.Sheets[source.book.tabs[edit.tab].name];
         const after = cellAfter(source.book.tabs[edit.tab].cells.get(edit.ref), edit.value);
         if (!after) {
             delete sheet[edit.ref];
@@ -1152,7 +1156,7 @@ function changeWorkbook(XLSX: XLSXModule, workbook: XLSXTypes.WorkBook, source: 
 
 async function edit(
     XLSX: XLSXModule,
-    source: Source,
+    source: WritingSource,
     op: Extract<SheetOp, { op: 'edit' }>,
     digest: string,
     deadline: number
@@ -1171,12 +1175,12 @@ async function edit(
     const extra = { changed: edits.map(where), ...(already.length ? { already } : {}), ...(linksKept.length ? { linksKept } : {}), ...(linksRemoved.length ? { linksRemoved } : {}) };
     const name = fileNameFor(plain(`${op.base} (2)`), 'xlsx');
     const after = withEdits(tabs, edits);
-    if (after.reduce((sum, tab) => sum + tab.cells.size, 0) > MAX_MADE_FILE_CELLS) return declined([{ reason: 'too_many_cells' }]);
+    if (after.reduce((sum, tab) => sum + tab.cells.size, 0) > source.limits.maxCells) return declined([{ reason: 'too_many_cells' }]);
 
     if (op.valuesOnly) {
         const indexes = tabs.flatMap((tab, index) => (tab.hidden ? [] : [index]));
-        if (indexes.length > MAX_MADE_FILE_TABS) return declined([{ reason: 'too_many_tabs' }]);
-        const values: Source = { ...source, book: { ...source.book, tabs: after } };
+        if (indexes.length > source.limits.maxTabs) return declined([{ reason: 'too_many_tabs', limit: source.limits.maxTabs }]);
+        const values: WritingSource = { ...source, book: { ...source.book, tabs: after } };
         const problems = indexes.flatMap((index) => {
             const problem = formulasToValues(after[index], source.raw.sheets[index]);
             return problem ? [problem] : [];
@@ -1189,12 +1193,12 @@ async function edit(
         return result;
     }
 
-    if (tabs.length > MAX_MADE_FILE_TABS) return declined([{ reason: 'too_many_tabs' }]);
+    if (tabs.length > source.limits.maxTabs) return declined([{ reason: 'too_many_tabs', limit: source.limits.maxTabs }]);
     const wanted = after.map(canonical);
     changeWorkbook(XLSX, source.workbook, source, edits);
-    if (tooSpread(XLSX, source.workbook)) return declined([{ reason: 'too_many_cells' }]);
+    if (tooSpread(XLSX, source.workbook, source.limits.maxCells)) return declined([{ reason: 'too_many_cells' }]);
     const bytes = writeBytes(XLSX, source.workbook, source.raw.defaultFont, source.raw.sheets.map((sheet) => sheet.format));
-    if (bytes.length > MAX_MADE_FILE_BYTES) return declined([{ reason: 'too_big' }]);
+    if (bytes.length > source.limits.maxBytes) return declined([{ reason: 'too_big' }]);
     // Every cell, link, tab and tab order is as before, apart from the cells that were asked for
     const facts = await reopen(XLSX, bytes, after.map((tab) => tab.name), wanted, source.book.rightToLeft, deadline);
     if (!Array.isArray(facts)) return declined([facts]);
@@ -1206,12 +1210,12 @@ async function edit(
     };
 }
 
-async function operate(data: Buffer, bytes: Uint8Array, op: SheetOp, deadline: number): Promise<SheetOpResult> {
+async function operate(data: Buffer, bytes: Uint8Array, op: SheetOp, deadline: number, limits: WriteLimits): Promise<SheetOpResult> {
     const spent = () => {
         if (Date.now() > deadline) throw new ReadRefusal('timeout', 'it took too long to read');
     };
-    const limits = READ_LIMITS.office;
-    await meterOfficeFile(data, { maxEntries: limits.maxEntries, maxEntryBytes: limits.maxEntryBytes, deadline }, new ByteBudget(limits.maxTotalBytes));
+    const office = READ_LIMITS.office;
+    await meterOfficeFile(data, { maxEntries: office.maxEntries, maxEntryBytes: office.maxEntryBytes, deadline }, new ByteBudget(office.maxTotalBytes));
     // The parts are looked at before the library is given the file: what a rewrite would lose is known without loading it
     const raw = await readRawWorkbook(data, deadline);
     const digest = createHash('sha256').update(data).digest('hex');
@@ -1227,7 +1231,7 @@ async function operate(data: Buffer, bytes: Uint8Array, op: SheetOp, deadline: n
     const workbook = loadBook(XLSX, bytes);
     spent();
     if (workbook.SheetNames.length !== raw.sheets.length) return declined([{ reason: 'unreliable_read' }]);
-    const source: Source = { raw, workbook, book: bookOf(workbook, raw) };
+    const source: WritingSource = { limits, raw, workbook, book: bookOf(workbook, raw) };
     const result = op.op === 'copy' ? await copy(XLSX, source, op, digest, deadline) : op.op === 'split' ? await split(XLSX, source, op, digest, deadline) : await edit(XLSX, source, op, digest, deadline);
     spent();
     return result;
@@ -1243,5 +1247,6 @@ export async function runSheetOp(bytes: Uint8Array, job: ReadJob): Promise<ReadO
     }
     if (bytes.length < 4 || bytes[0] !== 0x50 || bytes[1] !== 0x4b) throw new ReadRefusal('invalid', 'it is not a workbook');
     const deadline = Date.now() + job.timeLimitMs;
-    return answer(await operate(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), bytes, op, deadline));
+    const limits = job.make ?? { maxBytes: MAX_MADE_FILE_BYTES, maxCells: MAX_MADE_FILE_CELLS, maxTabs: MAX_MADE_FILE_TABS };
+    return answer(await operate(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength), bytes, op, deadline, limits));
 }

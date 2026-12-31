@@ -54,7 +54,7 @@ COPY bots/tsconfig.json ./bots/tsconfig.json
 WORKDIR /usr/src/app/bots
 
 # Build just the disposable reader and its dependencies once. A plain checkout uses parserChild.cjs.
-RUN command -v prlimit && ../node_modules/.bin/tsc -p tsconfig.parser.json && test -s dist/parser/services/filereading/parserChild.js
+RUN command -v prlimit && ../node_modules/.bin/tsc -p tsconfig.parser.json && test -s dist/parser/bots/services/filereading/parserChild.js
 
 # Expose REST API port
 EXPOSE 3001

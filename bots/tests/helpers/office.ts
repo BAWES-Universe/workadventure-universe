@@ -24,6 +24,10 @@ export interface ZipItem {
     flags?: number;
     /** The "version made by" and external attributes, for a Unix link or folder. */
     unixMode?: number;
+    /** The name's bytes as written, without the UTF-8 flag. */
+    rawName?: Buffer;
+    /** Info-ZIP's added UTF-8 name. */
+    unicodeName?: string;
 }
 
 /** A ZIP built in memory. */
@@ -34,11 +38,20 @@ export function makeZip(entries: ZipItem[]): Uint8Array {
     for (const entry of entries) {
         const raw = typeof entry.data === 'string' ? Buffer.from(entry.data, 'utf8') : entry.data;
         const compressed = entry.stored ? raw : deflateRawSync(raw);
-        const name = Buffer.from(entry.name, 'utf8');
+        const name = entry.rawName ?? Buffer.from(entry.name, 'utf8');
         const size = entry.declaredSize ?? raw.length;
         const crc = crc32(raw);
         const method = entry.stored ? 0 : 8;
-        const flags = (entry.flags ?? 0) | 0x800;
+        // A name given as bytes is not said to be UTF-8, as old tools write it
+        const flags = (entry.flags ?? 0) | (entry.rawName ? 0 : 0x800);
+        // Info-ZIP's extra UTF-8 name: version 1, the checksum of the plain name, the name
+        const extra = entry.unicodeName
+            ? Buffer.concat([Buffer.from([0x75, 0x70, 0, 0, 1, 0, 0, 0, 0]), Buffer.from(entry.unicodeName, 'utf8')])
+            : Buffer.alloc(0);
+        if (extra.length) {
+            extra.writeUInt16LE(extra.length - 4, 2);
+            extra.writeUInt32LE(crc32(name), 5);
+        }
 
         const local = Buffer.alloc(30);
         local.writeUInt32LE(0x04034b50, 0);
@@ -61,9 +74,10 @@ export function makeZip(entries: ZipItem[]): Uint8Array {
         central.writeUInt32LE(compressed.length, 20);
         central.writeUInt32LE(size, 24);
         central.writeUInt16LE(name.length, 28);
+        central.writeUInt16LE(extra.length, 30);
         if (entry.unixMode !== undefined) central.writeUInt32LE((entry.unixMode << 16) >>> 0, 38);
         central.writeUInt32LE(offset, 42);
-        centrals.push(central, name);
+        centrals.push(central, name, extra);
 
         offset += local.length + name.length + compressed.length;
     }
@@ -151,4 +165,34 @@ export function lockedWorkbook(): Uint8Array {
     CFB.utils.cfb_add(cfb, 'EncryptionInfo', Buffer.concat([Buffer.from([4, 0, 4, 0]), Buffer.alloc(60)]));
     CFB.utils.cfb_add(cfb, 'EncryptedPackage', Buffer.alloc(4096, 1));
     return new Uint8Array(CFB.write(cfb, { type: 'buffer' }));
+}
+
+/** A zlib stream of `size` spaces in one Flate block (a real compressor would end a block long before that). */
+export function oneBlock(size: number, ended = true): Buffer {
+    const out: number[] = [0x78, 0x9c];
+    let held = 0;
+    let bits = 0;
+    const put = (value: number, length: number) => {
+        held |= value << bits;
+        bits += length;
+        while (bits >= 8) {
+            out.push(held & 0xff);
+            held >>>= 8;
+            bits -= 8;
+        }
+    };
+    // A Huffman code goes in from its first bit
+    const code = (value: number, length: number) => {
+        for (let i = length - 1; i >= 0; i--) put((value >> i) & 1, 1);
+    };
+    put(1, 1); // the last block
+    put(1, 2); // with the fixed codes
+    code(0x30 + 0x20, 8); // one space
+    for (let i = 0; i < Math.ceil(size / 258); i++) {
+        code(0xc5, 8); // 258 more
+        code(0, 5); // of the byte before
+    }
+    if (ended) code(0, 7);
+    put(0, 7);
+    return Buffer.from(out);
 }

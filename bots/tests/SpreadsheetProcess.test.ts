@@ -3,7 +3,6 @@
  * the whole grid, a broken file, a process that is stopped, and another read going on at the same time.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as XLSX from 'xlsx';
 
 const { mockResolve4, mockResolve6 } = vi.hoisted(() => ({
     mockResolve4: vi.fn().mockResolvedValue(['1.2.3.4']),
@@ -12,6 +11,7 @@ const { mockResolve4, mockResolve6 } = vi.hoisted(() => ({
 vi.mock('dns/promises', () => ({ resolve4: mockResolve4, resolve6: mockResolve6 }));
 
 import { FileParser } from '../services/FileParser';
+import { applyFileLimits, botFileLimits } from '../services/FileLimits';
 import { readDocument } from '../services/filereading/DocumentReaders';
 import { inlineExecutor, ParserPool, PoolRefusal, processExecutor, type PoolConfig } from '../services/filereading/ParserPool';
 import { patched, secondRead, signed, swap, workbook } from './helpers/sheets';
@@ -43,6 +43,21 @@ describe('spreadsheet operations in a parser process', () => {
         ParserPool.useForTests(new ParserPool({ ...ParserPool.configFromEnvironment(), executor: inlineExecutor(readDocument) }));
     });
     beforeEach(() => serve(small()));
+
+    it('keeps the file creation settings from the start of each operation in the child', async () => {
+        const original = botFileLimits();
+        try {
+            applyFileLimits({ ...original, brickMakeCells: 2 });
+            const copy = FileParser.runSheetOp(url, { op: 'copy', base: 'Orders' });
+            applyFileLimits({ ...original, brickMakeTabs: 1 });
+            expect(await copy).toMatchObject({ status: 'declined', problems: [{ reason: 'too_many_cells' }] });
+            serve(small());
+            const split = await FileParser.runSheetOp(url, { op: 'split', column: 'ID', base: 'Orders' });
+            expect(split).toMatchObject({ status: 'declined', problems: [{ reason: 'too_many_parts', limit: 1 }] });
+        } finally {
+            applyFileLimits(original);
+        }
+    }, 20_000);
 
     it('splits and changes a file there, while another file is being read', async () => {
         const [split, edit, read] = await Promise.all([

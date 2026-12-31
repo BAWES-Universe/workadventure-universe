@@ -99,6 +99,41 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
     });
 
+    it("reads the media service ceiling before any file in a batch is uploaded", async () => {
+        const chat = build();
+        vi.spyOn(chat, "mediaUploadCeiling").mockResolvedValue(64);
+        const larger = new File([new Uint8Array(65)], "sample.bin");
+        await expect(chat.sendFilesWithWords(listOf(picture(), larger), "")).rejects.toMatchObject({
+            reason: "tooBig",
+            maxFileSize: 64,
+        });
+        expect(uploadContent).not.toHaveBeenCalled();
+        expect(sendMessage).not.toHaveBeenCalled();
+        await chat.sendFilesWithWords(listOf(picture()), "");
+        expect(uploadContent).toHaveBeenCalledOnce();
+    });
+
+    it("checks a send without words the same way", async () => {
+        const chat = build();
+        vi.spyOn(chat, "includesBrick").mockReturnValue(true);
+        const file = new File(["sample"], "sample.bin");
+        Object.defineProperty(file, "size", { value: 20 * 1024 * 1024 });
+        await expect(chat.sendFiles(listOf(file))).rejects.toMatchObject({ reason: "tooBig" });
+        expect(uploadContent).not.toHaveBeenCalled();
+    });
+
+    it("checks the Brick destination again when sending", async () => {
+        const chat = build();
+        vi.spyOn(chat, "includesBrick").mockReturnValue(true);
+        const file = new File(["sample"], "sample.bin");
+        Object.defineProperty(file, "size", { value: 20 * 1024 * 1024 });
+        await expect(chat.sendFilesWithWords(listOf(file), "")).rejects.toMatchObject({
+            reason: "tooBig",
+            maxFileSize: 10 * 1024 * 1024,
+        });
+        expect(uploadContent).not.toHaveBeenCalled();
+    });
+
     it("sends a picture and its words as ONE message: the words are the caption, the picture's name stays in filename", async () => {
         await build().sendFilesWithWords(listOf(picture()), "what breed is this?");
 
@@ -265,30 +300,27 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
         await expect(build().sendFilesWithWords(listOf(picture()), "look")).resolves.toEqual([]);
 
         expect(sendMessage).toHaveBeenCalledOnce();
-        expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
-    it("replies once, to the message the box was replying to, and the next message does not reply again", async () => {
+    it("replies to the message the box was replying to", async () => {
         selectedChatMessageToReply.set({ id: "$question" } as never);
 
         await build().sendFilesWithWords(listOf(picture()), "this one?");
 
         expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
-        expect(get(selectedChatMessageToReply)).toBeNull();
     });
 
-    it("clears the reply the message carried, and only that one", async () => {
+    it("leaves the selection to the box, which took the reply as it called: the same message picked again stays", async () => {
         selectedChatMessageToReply.set({ id: "$question" } as never);
-        sendMessage.mockImplementationOnce(() => {
-            // picked for the next message while this one is being sent
-            selectedChatMessageToReply.set({ id: "$other" } as never);
-            return Promise.resolve({ event_id: "$sent" });
-        });
+        const sending = build().sendFilesWithWords(listOf(picture()), "this one?");
+        // What the box does right after the call, then the person picks that message again while the file goes up
+        selectedChatMessageToReply.set(null);
+        selectedChatMessageToReply.set({ id: "$question" } as never);
 
-        await build().sendFilesWithWords(listOf(picture()), "this one?");
+        await sending;
 
         expect(sendMessage.mock.calls[0][1]["m.relates_to"]).toEqual({ "m.in_reply_to": { event_id: "$question" } });
-        expect(get(selectedChatMessageToReply)).toEqual({ id: "$other" });
+        expect(get(selectedChatMessageToReply)).toEqual({ id: "$question" });
     });
 
     it("replies to the message chosen when the send began, not to one chosen in another chat while a file uploads", async () => {
@@ -368,8 +400,9 @@ describe("MatrixChatRoom.sendFilesWithWords", () => {
                     : Promise.resolve({ content_uri: `mxc://matrix.test/${file.name}` })
             );
 
-            await build().sendFiles(listOf(picture("a.png"), picture("b.png"), picture("c.png")));
+            const notUploaded = await build().sendFiles(listOf(picture("a.png"), picture("b.png"), picture("c.png")));
 
+            expect(notUploaded).toEqual([1]);
             const contents = sendMessage.mock.calls.map(([, content]) => content);
             expect(contents.map((content) => content.body)).toEqual(["a.png", "c.png"]);
             expect(contents.map((content) => content["universe.send_total"])).toEqual([2, 2]);

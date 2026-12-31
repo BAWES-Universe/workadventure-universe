@@ -1,3 +1,4 @@
+import { quietLinks } from "@workadventure/shared-utils/src/ChatLinks/findLinks";
 import type { ChatMessage, ChatMessageContent } from "../Connection/ChatConnection";
 import { artifactLink } from "../../Artifacts/ArtifactApi";
 import { artifactIdOfLink } from "../../Artifacts/artifactLinkCard";
@@ -42,7 +43,9 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
     const files = getSaveableFiles(message.type, content);
     if (files.length > MAX_FORWARD_FILES) return undefined;
     if (message.type === "text" || message.type === "proximity") {
-        return words === "" ? undefined : { kind: "text", words, files: [] };
+        if (words === "") return undefined;
+        // A reply that carried cards goes on as plain words, where nothing marks a card's: none of its links is previewed
+        return { kind: "text", words: message.wordsOutsideCards === undefined ? words : quietLinks(words), files: [] };
     }
     if (files.length === 0) return undefined;
     if (message.type === "audio" && content.isVoice === true) {
@@ -72,13 +75,14 @@ export interface ForwardOutcome {
  */
 export async function forwardEach(
     targetIds: readonly string[],
-    send: (targetId: string) => Promise<void>
+    send: (targetId: string) => Promise<void>,
+    limit = MAX_FORWARD_CHATS
 ): Promise<ForwardOutcome> {
     const outcome: ForwardOutcome = { sent: [], failed: [], partial: [] };
     const ids = Array.from(new Set(targetIds));
     /* eslint-disable no-await-in-loop -- one chat after the other, so each lands in the order picked */
     for (const [index, id] of ids.entries()) {
-        if (index >= MAX_FORWARD_CHATS) {
+        if (index >= Math.min(limit, MAX_FORWARD_CHATS)) {
             outcome.failed.push(id);
             continue;
         }

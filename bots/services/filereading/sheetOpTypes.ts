@@ -68,6 +68,8 @@ export type DeclineReason =
 
 export interface Problem {
     reason: DeclineReason;
+    /** The tab or part limit used by this job, even if Orbit has refreshed it since. */
+    limit?: number;
     tab?: string;
     cell?: string;
     /** The row they said holds the column names. */

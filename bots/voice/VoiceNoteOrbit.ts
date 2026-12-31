@@ -19,7 +19,7 @@ export interface NoteHearingAnswer {
     route: 'owner-key' | 'universe-ai' | 'none';
     reason: string | null;
     payer: 'owner' | 'universe-ai' | null;
-    provider: { id: string; adapter: string; name: string; endpoint: string | null; region: string | null; apiKeyEncrypted: string } | null;
+    provider: { id: string; adapter: string; name: string; endpoint: string | null; region: string | null; apiKeyEncrypted: string; keyVersion?: string } | null;
     model: string | null;
     language: string | null;
 }
@@ -44,6 +44,8 @@ export interface ReserveInput {
     seconds: number;
     adapters: string[];
     source?: 'universe-ai' | 'provider' | 'own-key';
+    /** A turn spoken on a linked device: that device's id, which its `clientTurnId` names. */
+    deviceId?: string;
 }
 
 export type Reservation =

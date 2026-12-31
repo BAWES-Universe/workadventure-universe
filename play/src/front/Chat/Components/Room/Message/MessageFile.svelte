@@ -3,7 +3,10 @@
     import type { ChatMessageContent } from "../../../Connection/ChatConnection";
     import LL from "../../../../../i18n/i18n-svelte";
     import { chatFileOpensInViewer } from "../../../../FileViewer/fileKinds";
+    import { isPageFile } from "../../../../FileViewer/htmlPage";
+    import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
     import ViewableFileCard from "./ViewableFileCard.svelte";
+    import PageFileCard from "./PageFileCard.svelte";
 
     export let content: Readable<ChatMessageContent>;
 
@@ -60,10 +63,18 @@
     $: viewable = $content.url !== undefined && chatFileOpensInViewer(displayName);
     // A file that no longer exists: no link, and its card says it is gone
     $: gone = $content.mediaGone === true && !$content.url;
+    // A web page file shows itself in the chat: a small one runs, a big one asks first.
+    $: page =
+        isPageFile(displayName) &&
+        !gone &&
+        !$content.mediaFailed &&
+        ($content.url !== undefined || $content.deferred !== undefined || $content.asked === true);
     $: hasCaption = $content.body && $content.body.trim() && $content.body !== $content.filename;
 </script>
 
-{#if viewable && $content.url}
+{#if page}
+    <PageFileCard url={$content.url} name={displayName} deferred={$content.deferred} asked={$content.asked} />
+{:else if viewable && $content.url}
     <ViewableFileCard url={$content.url} name={displayName} />
 {:else}
     <!-- A link only once the file is ready: until its blob: URL is fetched there is nothing to open. -->
@@ -116,5 +127,5 @@
 
 <!-- Caption/text below file card -->
 {#if hasCaption}
-    <div class="px-2 py-1 text-sm text-white/90">{$content.body}</div>
+    <div dir="auto" class="px-2 py-1 text-sm text-white/90">{unwrapLinks($content.body)}</div>
 {/if}

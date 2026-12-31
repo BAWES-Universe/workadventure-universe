@@ -12,7 +12,7 @@ if (require.main === module) {
     process.stdin.on('end', () => process.stdout.write(JSON.stringify({ ok: true, output: { type: 'document', summary: line.trim() } }) + '\n'));
 } else {
     // Preloaded on the normal executor for the image check. A missing build must fail the gate.
-    assert.equal(process.argv[1], join(__dirname, '../dist/parser/services/filereading/parserChild.js'));
+    assert.equal(process.argv[1], join(__dirname, '../dist/parser/bots/services/filereading/parserChild.js'));
     // A single external allocation beyond RLIMIT_DATA. Never fill a buffer or depend on a heap or RSS race.
     const hard = Number(line.trim().split(/\s+/).at(-2));
     Buffer.allocUnsafeSlow(hard + 1);

@@ -1,5 +1,8 @@
-import type { ChatMessageContent, ChatMessageType } from "../../../Connection/ChatConnection";
+import type { ChatMessage, ChatMessageContent, ChatMessageType } from "../../../Connection/ChatConnection";
 import { isSvgAttachmentUrl } from "../../../../Utils/AttachmentUrls";
+import { botIdFromChatId } from "../../../Bots/BotChatStatus";
+import { isPageFile } from "../../../../FileViewer/htmlPage";
+import { unwrapLinks } from "../../../LinkPreview/ChatLinks";
 
 /** The reactions offered in one tap, in the order they are shown (phones show all, the desktop bar the first three). */
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🎉"] as const;
@@ -46,6 +49,9 @@ export function isImageUrl(url: string): boolean {
  */
 export function getSaveableFiles(type: ChatMessageType, content: ChatMessageContent): SaveableFile[] {
     if (!MEDIA_TYPES.has(type)) return [];
+    if (content.deferred && content.url === undefined) {
+        return [{ url: content.deferred.address, name: content.filename ?? content.body }];
+    }
     const files: SaveableFile[] = [];
     // A URL listed twice is saved once. Names stay paired by position in the full list, as the gallery shows them.
     [content.url, ...(content.urls ?? [])].forEach((url, index, all) => {
@@ -65,7 +71,7 @@ function looksLikeFileName(text: string): boolean {
 /** Plain text of a message body, which may hold HTML (Matrix). Parsing with DOMParser runs no script. */
 export function bodyToPlainText(body: string): string {
     if (!/[<&]/.test(body)) return body.trim();
-    const documentFromBody = new DOMParser().parseFromString(body, "text/html");
+    const documentFromBody = new DOMParser().parseFromString(unwrapLinks(body, true), "text/html");
     return (documentFromBody.body.textContent ?? "").trim();
 }
 
@@ -76,7 +82,7 @@ export function getCopyableText(type: ChatMessageType, content: ChatMessageConte
     if (content.forwarded) {
         // Already the words as they were written: read as plain text, not as HTML a second time
         const parts = [content.forwarded.note, content.forwarded.words]
-            .map((part) => part.trim())
+            .map((part) => unwrapLinks(part).trim())
             .filter((part) => part !== "");
         return parts.length > 0 ? parts.join("\n\n") : undefined;
     }
@@ -179,4 +185,45 @@ export function previewLine(
 /** True when every saveable file is an image, so the menu can say "Save photo" instead of "Save file". */
 export function areAllPhotos(files: SaveableFile[]): boolean {
     return files.length > 0 && files.every((file) => isImageUrl(file.url));
+}
+
+/**
+ * Whether a message's web page file is a card that runs nothing until it is tapped: a Brick sent it, or nearby chat no
+ * longer knows who did (they left before it arrived, so it could have been one).
+ */
+export function showsPageAsCard(message: Pick<ChatMessage, "isMyMessage" | "brickDirect" | "sender">): boolean {
+    if (message.isMyMessage) return false;
+    const { sender } = message;
+    return (
+        message.brickDirect === true ||
+        sender?.isBot === true ||
+        // Nearby chat's stand-in for a sender it does not know
+        sender?.uuid === "0" ||
+        botIdFromChatId(sender?.chatId) !== undefined
+    );
+}
+
+/** Whether such a card is the whole message: then it has no bubble behind it, as a Brick's artifact card has none. */
+export function pageCardStandsAlone(
+    message: Pick<ChatMessage, "isMyMessage" | "brickDirect" | "sender">,
+    type: ChatMessageType,
+    content: ChatMessageContent
+): boolean {
+    if (type !== "file" || !showsPageAsCard(message) || content.mediaGone || content.mediaFailed) return false;
+    const { filename } = content;
+    const hasCaption = Boolean(content.body?.trim()) && content.body !== filename;
+    return filename !== undefined && isPageFile(filename) && !hasCaption;
+}
+
+/** The web page file of such a message, for its "Code" action: its card has no button of its own for that. */
+export function pageCodeFile(
+    message: Pick<ChatMessage, "isMyMessage" | "brickDirect" | "sender">,
+    type: ChatMessageType,
+    content: ChatMessageContent
+): SaveableFile | undefined {
+    if (type !== "file" || !showsPageAsCard(message) || content.mediaGone || content.mediaFailed) return undefined;
+    // The same address as the card's, so the window is the one that card shows as open
+    const url = content.deferred?.address ?? content.url;
+    const name = content.filename ?? getSaveableFiles(type, content)[0]?.name;
+    return url !== undefined && name !== undefined && isPageFile(name) ? { url, name } : undefined;
 }

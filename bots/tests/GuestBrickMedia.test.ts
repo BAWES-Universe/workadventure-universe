@@ -22,6 +22,7 @@ import { checkReceipt, readReceiptFile, signReceipt, uploaderPathOf } from '../s
 import { FileParser } from '../services/FileParser';
 import { DmReplyService } from '../server/DmReplyService';
 import type { GuestBrickAllowance, GuestBrickSetup } from '../server/AdminApiService';
+import { setZipSizeLimits, zipSizeLimits } from '../services/filereading/limits';
 
 const SECRET = 'test-secret';
 const GUEST = '5d0a1c3e-1111-4222-8333-944455556666';
@@ -125,6 +126,14 @@ describe('upload receipts', () => {
         expect(await readGuestUpload(GUEST, receipt({ exp: 1 }), SECRET, UPLOADER, fetchBytes)).toEqual({ ok: false, why: 'expired' });
         expect(await readGuestUpload(GUEST, receipt(), SECRET, UPLOADER, async () => new Uint8Array([7]))).toEqual({ ok: false, why: 'refused' });
     });
+
+    it.each(['chat-file', 'chat-note'])('do not give the guest Brick an upload made as %s, in a reply or a carry', async (aud) => {
+        const fetchBytes = vi.fn(async () => new Uint8Array([1, 2, 3]));
+        expect(await readGuestUpload(GUEST, receipt({ aud }), SECRET, UPLOADER, fetchBytes)).toEqual({ ok: false, why: 'refused' });
+        expect(await readGuestUpload(GUEST, receipt({ aud, exp: 1 }), SECRET, UPLOADER, fetchBytes, Date.now(), true)).toEqual({ ok: false, why: 'refused' });
+        // Turned down on the receipt alone: nothing is fetched
+        expect(fetchBytes).not.toHaveBeenCalled();
+    });
 });
 
 describe('reading checked files', () => {
@@ -217,11 +226,32 @@ describe('The Brick for guests reads what a guest sends', () => {
         const { generate, media, admin, service } = makeService();
         const answer = await service.reply(ask({ message: 'What does this say?', files: ['r1', 'r2'] }));
         expect(answer).toEqual({ kind: 'reply', text: 'It says the soup of the day.', needsAccount: false });
-        expect(media.readUpload).toHaveBeenCalledWith(GUEST, 'r1');
+        expect(media.readUpload).toHaveBeenCalledWith(GUEST, 'r1', 15 * 1024 * 1024);
         expect(media.readFiles).toHaveBeenCalledWith('What does this say?', [expect.objectContaining({ url: 'https://cdn.test/r1.png', type: 'image/png' }), expect.objectContaining({ url: 'https://cdn.test/r2.png' })], 3000);
         expect(generate.mock.calls[0][5]).toEqual(['https://cdn.test/r1.png', 'https://cdn.test/r2.png']);
         expect(String(generate.mock.calls[0][1])).toContain('[User also sent an image: https://cdn.test/r1.png]');
         expect(admin.finishGuestBrickReply).toHaveBeenCalledWith('turn-1', expect.objectContaining({ tokensUsed: 120 }));
+    });
+
+    it('has Orbit’s ZIP sizes before the guest’s files are read', async () => {
+        setZipSizeLimits({});
+        SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 3 * 1024 * 1024, zipFileBytes: 1024 * 1024 } as never;
+        const { media, service } = makeService();
+        let atRead = {};
+        media.readFiles.mockImplementationOnce(async (text: string) => ((atRead = zipSizeLimits()), { text, images: [] }));
+        await service.reply(ask({ files: ['r1'] }));
+        expect(atRead).toEqual({ maxTotalBytes: 3 * 1024 * 1024, maxMemberBytes: 1024 * 1024 });
+        setZipSizeLimits({});
+    });
+
+    it('leaves a newer answer standing over the sizes that came with the guest’s setup', async () => {
+        SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 30 * 1024 * 1024 } as never;
+        const { admin, service } = makeService();
+        // Another bot asks Orbit and is answered while the guest's setup is still on its way
+        admin.getGuestBrick.mockImplementationOnce(async () => (setZipSizeLimits({ zipTotalBytes: 2 * 1024 * 1024 }), SETUP));
+        await service.reply(ask({ files: ['r1'] }));
+        expect(zipSizeLimits()).toEqual({ maxTotalBytes: 2 * 1024 * 1024 });
+        setZipSizeLimits({});
     });
 
     it("refuses a file that is not the guest's, or gone, before anything is counted; an expired receipt is renewed by the device", async () => {

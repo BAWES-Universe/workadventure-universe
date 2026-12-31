@@ -3,6 +3,7 @@
  * and never follows a link inside the file, so it can run in a parser process of its own (ParserPool) with nothing else around it.
  */
 
+import type { SheetPreview } from './limits';
 import type { SheetCheckOp, SheetCheckResult, SheetOp, SheetOpResult } from './sheetOpTypes';
 
 /** The most a job's description (everything but the file) may be in the parser process's input. */
@@ -13,6 +14,8 @@ export type ReaderKind = 'word' | 'spreadsheet' | 'presentation' | 'archive' | '
 
 export interface ReadJob {
     kind: ReaderKind;
+    /** One preview policy per job, including all workbook members of an archive. */
+    sheet?: SheetPreview;
     /** The type the file was sent with; only used to word a refusal (a reader decides by the file's own bytes). */
     mimeType: string;
     /** How much text is kept. */
@@ -21,8 +24,18 @@ export interface ReadJob {
     timeLimitMs: number;
     /** A spreadsheet only: copy, split or change it instead of reading it (#2200). */
     op?: SheetOp;
+    /** Orbit's file creation limits when this operation started, carried into the separate reader process. */
+    make?: { maxBytes: number; maxCells: number; maxTabs: number };
     /** A spreadsheet only: count it or compare it with its source (#2200). */
     check?: SheetCheckOp;
+    /** A ZIP: the sizes Orbit's Limits page sets; the reader's own (READ_LIMITS.zip) for any that is not given. */
+    zip?: ZipSizeLimits;
+}
+
+/** The most a ZIP may unpack to: all of it together, and one file inside. */
+export interface ZipSizeLimits {
+    maxTotalBytes?: number;
+    maxMemberBytes?: number;
 }
 
 /** Why a read ended as it did, when it was not a plain success. Nothing here is ever a file's name or text. */

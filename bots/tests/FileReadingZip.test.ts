@@ -46,6 +46,18 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
         expect(out.summary).toMatch(/6 entries found; text extracted from 3, 2 not readable here.*none reviewed yet/);
     });
 
+    it('reads names the archive does not call UTF-8: UTF-8 bytes, an added UTF-8 name, else byte for byte', async () => {
+        const zip = makeZip([
+            { name: 'a', rawName: Buffer.from('العقود.txt', 'utf8'), data: 'one' },
+            { name: 'b', rawName: Buffer.from([0x63, 0x61, 0x66, 0x82, 0x2e, 0x74, 0x78, 0x74]), unicodeName: 'café.txt', data: 'two' },
+            { name: 'c', rawName: Buffer.from([0x63, 0x61, 0x66, 0xe9, 0x2e, 0x74, 0x78, 0x74]), data: 'three' },
+        ]);
+        const text = (await readDocument(archive(), zip)).text!;
+        expect(text).toContain('[1] العقود.txt — extracted');
+        expect(text).toContain('[2] café.txt — extracted');
+        expect(text).toContain('[3] café.txt (2) — extracted');
+    });
+
     it('tells the place each file begins at, and that place is exactly where its text is', async () => {
         const zip = makeZip(Array.from({ length: 12 }, (_, i) => ({ name: `part-${String(i + 1).padStart(2, '0')}.txt`, data: `Body of part ${i + 1}. `.repeat(20) })));
         const out = await readDocument(archive(), zip);
@@ -151,7 +163,7 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
         expect(out.text).toContain('short and honest');
         const big = makeZip([{ name: 'big.txt', data: 'z'.repeat(6 * 1024 * 1024) }, { name: 'small.txt', data: 'tiny' }]);
         const outBig = await readDocument(archive(), big);
-        expect(outBig.text).toMatch(/\[1\] big\.txt — not read: over the 5 MiB limit for one file inside an archive/);
+        expect(outBig.text).toMatch(/\[1\] big\.txt — not read: it is 6 MB, over the 5 MB limit for one file inside a ZIP/);
         expect(outBig.text).toContain('tiny');
     }, 60_000);
 
@@ -178,8 +190,9 @@ describe('ZIP archives: a contents list, then the text of what can be read', () 
         expect(text).toMatch(/\[1\] a\.docx — extracted/);
         expect(text).toMatch(/\[2\] b\.docx — extracted/);
         // The member that takes the archive past its total is refused for that reason, and nothing after it is opened
-        expect(text).toMatch(/\[3\] c\.docx — not read: .*(more than is safe|unpacks to more)/);
-        expect(text).toMatch(/\[4\] after\.txt — not read: the limit for the whole archive was reached before this file/);
+        expect(text).toMatch(/\[3\] c\.docx — not read: it is \d+ KB, and reading it would go past the 50 MB limit for the whole ZIP/);
+        expect(text).toMatch(/\[4\] after\.txt — not read: it is 16 bytes; the 50 MB limit for the whole ZIP was reached before this file/);
+        expect(text).toContain('[4] after.txt (16 bytes; limit 50 MB for the whole ZIP)');
         expect(out.truncated).toBe(true);
     }, 60_000);
 

@@ -261,6 +261,7 @@ services:
       - "traefik.http.services.back.loadbalancer.server.port=8080"
 
   map-storage:
+    stop_grace_period: 90s
     image: thecodingmachine/nodejs:v2-22-bullseye
     command: npm run start:dev
     #command: npm run profile
@@ -316,6 +317,7 @@ services:
       SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-}
       SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE:-}
       UPLOADER_URL: http://uploader.workadventure.localhost
+      ADMIN_API_URL: "${ADMIN_API_URL:-}"
       # Verifies the play session token sent with audio message uploads
       SECRET_KEY: "$SECRET_KEY"
       #AWS

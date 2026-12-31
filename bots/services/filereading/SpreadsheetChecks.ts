@@ -180,7 +180,6 @@ function countTab(sheet: Sheet): TabCount {
         return link ? [{ ref, target: link, shows: shows(sheet, ref) }] : [];
     }));
     for (const ref of refs) {
-        const cell = sheet.tab.cells.get(ref);
         const one = seen(sheet, ref);
         const link = repeated.has(ref) ? '' : one.link;
         // A formula counts when its saved result shows something, or when the file saved none

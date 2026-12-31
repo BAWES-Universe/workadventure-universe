@@ -6,6 +6,7 @@
  * A tab, column or file name is the file's own words. Each one goes through `fileWord` before it is put in a sentence, so that a
  * cell can't end the sentence, start an instruction of its own or turn the letters around.
  */
+import { BOT_FILE_DEFAULTS } from '../services/FileLimits';
 import type { DeclineReason, Difference, Loss, Problem, SheetCheckResult, SheetComparison, SheetFacts, TabCount } from '../services/filereading/sheetOpTypes';
 
 export interface Line {
@@ -346,6 +347,7 @@ function why(problem: Problem, names: readonly string[]): Line {
     const tab = fileWord(problem.tab ?? '');
     const cell = fileWord(problem.cell ?? '');
     const { shown: tabs, more } = few(names);
+    const limit = problem.limit ?? BOT_FILE_DEFAULTS.brickMakeTabs;
     const reasons: Record<DeclineReason, Line> = {
         old_format: { en: 'This is the old spreadsheet format (.xls). Save it as .xlsx and send it again.', ar: 'هذا بصيغة الجداول القديمة (‎.xls). احفظه بصيغة ‎.xlsx وأرسله مرة أخرى.' },
         locked: { en: 'This file is password-protected. Send me an unprotected copy.', ar: 'هذا الملف محمي بكلمة مرور. أرسل لي نسخة غير محمية.' },
@@ -368,9 +370,9 @@ function why(problem: Problem, names: readonly string[]): Line {
             en: `Row ${problem.row ?? ''} on ${tab} has no column names with rows under them. Tell me another row number.`,
             ar: `الصف ${problem.row ?? ''} في ${q(tab)} ليس فيه أسماء أعمدة تحتها صفوف. أعطني رقم صف آخر.`,
         },
-        too_many_parts: { en: 'That would make more than 50 files, the most one split makes.', ar: 'سينتج عن ذلك أكثر من 50 ملفاً، وهو الحد الأقصى للتقسيم الواحد.' },
+        too_many_parts: { en: `That would make more than ${limit} ${limit === 1 ? 'file' : 'files'}, the most one split makes.`, ar: `سينتج عن ذلك أكثر من ${limit === 1 ? 'ملف واحد' : limit === 2 ? 'ملفين' : limit + (limit <= 10 ? ' ملفات' : ' ملفاً')}، وهو الحد الأقصى للتقسيم الواحد.` },
         too_many_cells: { en: 'Its filled area is bigger than one file can take.', ar: 'المساحة المستخدمة فيه أكبر مما يتسع له ملف واحد.' },
-        too_many_tabs: { en: 'It has more than 50 tabs, the most one file takes.', ar: 'فيه أكثر من 50 ورقة، وهو الحد الأقصى للملف الواحد.' },
+        too_many_tabs: { en: `It has more than ${limit} ${limit === 1 ? 'tab' : 'tabs'}, the most one file takes.`, ar: `فيه أكثر من ${limit === 1 ? 'ورقة واحدة' : limit === 2 ? 'ورقتين' : limit + (limit <= 10 ? ' أوراق' : ' ورقة')}، وهو الحد الأقصى للملف الواحد.` },
         too_big: { en: 'The new file would be too big for a chat file.', ar: 'سيكون الملف الجديد أكبر من أن يُرسل في المحادثة.' },
         bad_cell: { en: `“${cell}” isn’t a cell address.`, ar: `${q(cell)} ليس عنوان خلية.` },
         duplicate_cell: { en: `${cell} was listed twice, so I changed nothing. Which value do you want?`, ar: `ذُكرت الخلية ${cell} مرتين، لذلك لم أغيّر شيئاً. أي قيمة تريد؟` },
