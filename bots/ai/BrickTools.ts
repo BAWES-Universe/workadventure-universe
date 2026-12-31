@@ -109,7 +109,6 @@ export type BrickNote =
     | ReportUnconfirmedNote
     | AnswersNote
     | { kind: 'usage'; at: number }
-    | { kind: 'asked'; at: number; category: 'apps' | 'computer' }
     | { kind: 'jobs'; at: number };
 
 const NAME_MAX = 40;

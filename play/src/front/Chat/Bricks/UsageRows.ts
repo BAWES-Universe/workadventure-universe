@@ -9,7 +9,6 @@ import {
     renewsWhen,
     type ChatUsage,
     type MyUsage,
-    type CreditCategory,
     type ComputerUsage,
     type Money,
 } from "./Usage";
@@ -108,14 +107,6 @@ export function creditRow(money: Money, text: Words, locale?: string): UsageRow 
         .filter(Boolean)
         .join(" · ");
     return { title, hint, left: moneyLeft(money) };
-}
-
-/** One secondary action. Computer is on the card, so it gets priority when both categories are exhausted. */
-export function askCategory(usage: MyUsage | undefined): CreditCategory | undefined {
-    const computer = usage?.computer;
-    if (computer?.canAskForMore && !computer.asked && !computer.money?.unavailable) return "computer";
-    const apps = usage?.apps;
-    return apps?.canAskForMore && !apps.asked && !apps.unavailable ? "apps" : undefined;
 }
 
 export interface CardRow extends UsageRow {

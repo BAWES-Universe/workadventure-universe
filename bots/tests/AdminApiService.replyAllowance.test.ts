@@ -52,6 +52,18 @@ describe('asking Orbit for a reply allowance', () => {
         expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual(NO);
     });
 
+    it('only hides the time on an explicit signed-in Universe AI notice, without changing the refusal', async () => {
+        for (const who of ['member', 'maker']) {
+            const notice = { ...NO, who, noTime: true };
+            answer = { status: 200, body: JSON.stringify(notice) };
+            expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual(notice);
+        }
+        for (const card of [{ ...NO, noTime: 'true' }, { ...NO, noTime: false }, { ...NO, limit: 'bot', noTime: true }, { ...NO, who: 'guest', noTime: true }]) {
+            answer = { status: 200, body: JSON.stringify(card) };
+            expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual({ ...NO, limit: card.limit, who: card.who });
+        }
+    });
+
     it('lets the reply through when Orbit fails', async () => {
         answer = { status: 500, body: '{"error":"boom"}' };
         expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual({ allowed: true });

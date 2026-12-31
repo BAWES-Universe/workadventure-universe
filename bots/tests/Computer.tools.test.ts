@@ -78,13 +78,12 @@ describe('use_computer (#2000)', () => {
         expect(String(result.note)).toMatch(/make it again/);
     });
 
-    it('says a second job waits its turn, a used-up month waits for a confirmed request, and a busy server waits in line', async () => {
+    it('says a second job waits its turn, a used-up month waits with "Ask for more", and a busy server waits in line', async () => {
         const turn = await runBare(asking({ ok: true, job: job({ status: 'queued', queuedFor: 'turn' }), restoredFrom: null }));
         expect(turn).toMatchObject({ started: false, queued: true });
         expect(String(turn.note)).toMatch(/one job at a time/);
         const allowance = await runBare(asking({ ok: true, job: job({ status: 'queued', queuedFor: 'allowance' }), restoredFrom: null }));
-        expect(String(allowance.note)).toContain('only if the Universe team received it');
-        expect(String(allowance.note)).not.toMatch(/tap Ask for more/i);
+        expect(String(allowance.note)).toMatch(/Ask for more/);
         expect(String(allowance.note)).toMatch(/Never give a number or a price/);
         const busy = await runBare(asking({ ok: true, job: job({ status: 'queued', queuedFor: 'busy' }), restoredFrom: null }));
         expect(String(busy.note)).toMatch(/nothing needs asking for/);
@@ -926,6 +925,39 @@ describe('asking Orbit for a computer (#2000)', () => {
         await expect(service().sweepComputers()).resolves.toBeUndefined();
         warn.mockRestore();
         expect(request).toHaveBeenCalledWith(expect.objectContaining({ method: 'post', data: {} }));
+    });
+
+    it('skips overlapping Instant sweeps in the same process and allows the next sweep once Orbit answers', async () => {
+        process.env.BOT_SERVICE_TOKEN = 'secret';
+        let finish!: () => void;
+        const pending = new Promise<void>((resolve) => { finish = resolve; });
+        request.mockReturnValueOnce(pending);
+        const first = service().sweepInstant();
+        try {
+            await service().sweepInstant();
+            expect(request).toHaveBeenCalledTimes(1);
+        } finally {
+            finish();
+            await first;
+        }
+        request.mockResolvedValueOnce({ data: {} });
+        await service().sweepInstant();
+        expect(request).toHaveBeenCalledTimes(2);
+        expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ data: {} }));
+    });
+
+    it('asks Orbit to sweep Instant Apps, waits longer for it, and never throws', async () => {
+        process.env.BOT_SERVICE_TOKEN = 'secret';
+        request.mockRejectedValueOnce(new Error('down'));
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await expect(service().sweepInstant()).resolves.toBeUndefined();
+        warn.mockRestore();
+        expect(request).toHaveBeenLastCalledWith(
+            expect.objectContaining({ method: 'post', url: expect.stringContaining('/api/instant/sweep'), timeout: 60_000 })
+        );
+        request.mockResolvedValueOnce({ data: {} });
+        await service().sweepInstant();
+        expect(request).toHaveBeenCalledTimes(2);
     });
 });
 

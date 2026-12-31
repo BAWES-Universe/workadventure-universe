@@ -28,8 +28,6 @@ vi.mock("../BrickPicture.svelte", () => import("../../../external-modules/bots/c
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { forgetMyUsage, loadMyUsage } from "../UsageStore";
-import { parseUsage } from "../Usage";
-import { askCategory } from "../UsageRows";
 import BrickUsageCard from "../BrickUsageCard.svelte";
 import UsagePage from "../UsagePage.svelte";
 
@@ -120,53 +118,76 @@ describe("the usage card in the owner's own chat", () => {
         expect(game.open).toHaveBeenCalledOnce();
     });
 
-    it("sends only an offered request, joins a double tap and updates from the same store as the page", async () => {
+    async function onUsagePage(check: (page: HTMLElement) => Promise<void>) {
+        const page = document.createElement("div");
+        const mounted = new UsagePage({ target: page, props: { onBack: () => {} } });
+        try {
+            await loadMyUsage();
+            await tick();
+            await check(page);
+        } finally {
+            mounted.$destroy();
+        }
+    }
+
+    it("leaves a computer request on Usage and reflects it once the page sends it", async () => {
         await show({ ...legacy, computer: out });
-        game.send.mockResolvedValue({ asked: true });
-        const ask = buttons()[1];
-        expect(ask.textContent).toContain("Ask for more");
-        ask.click();
-        ask.click();
-        await tick();
-        await tick();
-        expect(game.send).toHaveBeenCalledTimes(1);
-        expect(game.send).toHaveBeenCalledWith("computer");
         expect(buttons()).toHaveLength(1);
-        expect(text()).toContain("You asked for more");
+        buttons()[0].click();
+        expect(game.open).toHaveBeenCalledOnce();
+        expect(game.send).not.toHaveBeenCalled();
+        game.send.mockResolvedValue({ asked: true });
+        await onUsagePage(async (page) => {
+            const ask = page.querySelector<HTMLButtonElement>('[data-testid="usageAskForMore"]')!;
+            expect(ask.textContent).toContain("Ask for more");
+            ask.click();
+            ask.click();
+            await tick();
+            await tick();
+            expect(game.send).toHaveBeenCalledTimes(1);
+            expect(game.send).toHaveBeenCalledWith("computer");
+            expect(buttons()).toHaveLength(1);
+            expect(text()).toContain("You asked for more");
+        });
     });
 
-    it("uses the Apps request when it alone can be asked for", async () => {
+    it("shows a request from the Apps page without offering another way to send one", async () => {
         await show({ ...legacy, apps: { ...balance, availableMicros: 0, canAskForMore: true } });
-        game.send.mockResolvedValue({ asked: true });
-        buttons()[1].click();
-        await tick();
-        await tick();
-        expect(game.send).toHaveBeenCalledWith("apps");
         expect(buttons()).toHaveLength(1);
+        expect(game.send).not.toHaveBeenCalled();
+        game.send.mockResolvedValue({ asked: true });
+        await onUsagePage(async (page) => {
+            page.querySelector<HTMLButtonElement>('[data-testid="usageAskForMoreApps"]')!.click();
+            await tick();
+            await tick();
+            expect(game.send).toHaveBeenCalledWith("apps");
+            expect(text()).toContain("You asked for more");
+            expect(buttons()).toHaveLength(1);
+        });
     });
 
-    it("honors Orbit's category and never offers a second request while one is waiting", () => {
-        const eligible = { ...balance, availableMicros: 0, canAskForMore: true };
-        const choice = (apps: unknown, computer: unknown = undefined) =>
-            askCategory(parseUsage({ ...legacy, apps, computer }));
-        expect(choice(eligible)).toBe("apps");
-        expect(choice({ ...eligible, asked: true })).toBeUndefined();
-        expect(choice({ ...eligible, canAskForMore: false })).toBeUndefined();
-        expect(choice({ ...eligible, unavailable: true })).toBeUndefined();
-        expect(choice(eligible, out)).toBe("computer");
-        expect(choice(null, { ...out, asked: true })).toBeUndefined();
-        expect(choice(null, { ...out, unavailable: true })).toBeUndefined();
-    });
+    it.each([{}, { asked: true }, { canAskForMore: false }, { unavailable: true }])(
+        "keeps Open Usage the only action for balance state %j",
+        async (state) => {
+            const eligible = { ...balance, availableMicros: 0, canAskForMore: true };
+            await show({ ...legacy, apps: { ...eligible, ...state }, computer: { ...out, ...state } });
+            expect(buttons()).toHaveLength(1);
+            expect(buttons()[0].textContent).toContain("Open Usage");
+            expect(game.send).not.toHaveBeenCalled();
+        }
+    );
 
     it("claims nothing on failure and never logs the response or its figures", async () => {
         const log = vi.spyOn(console, "warn").mockImplementation(() => {});
         await show({ ...legacy, computer: out });
         game.send.mockRejectedValue(new Error("private text 777"));
-        buttons()[1].click();
-        await tick();
-        await tick();
-        expect(text()).not.toContain("You asked for more");
-        expect(game.warn).toHaveBeenCalledWith("Couldn't send that. Try again.");
+        await onUsagePage(async (page) => {
+            page.querySelector<HTMLButtonElement>('[data-testid="usageAskForMore"]')!.click();
+            await tick();
+            await tick();
+            expect(text()).not.toContain("You asked for more");
+            expect(game.warn).toHaveBeenCalledWith("Couldn't send that. Try again.");
+        });
         game.read.mockRejectedValue(new Error("private text 777"));
         await loadMyUsage();
         await tick();
@@ -183,12 +204,13 @@ describe("the usage card in the owner's own chat", () => {
         expect(buttons()).toHaveLength(1);
     });
 
-    it("renders all new text, both balances and the actions in Arabic", async () => {
+    it("renders all new text, both balances and the link in Arabic", async () => {
         setLocale("ar-SA");
         await show({ ...live, computer: out });
         expect(target.querySelector("[dir=rtl]")).not.toBeNull();
-        for (const words of ["استخدامك", "المتاح من الردود", "نفد رصيد هذا الشهر", "فتح الاستخدام", "طلب المزيد"])
+        for (const words of ["استخدامك", "المتاح من الردود", "نفد رصيد هذا الشهر", "فتح الاستخدام"])
             expect(text()).toContain(words);
+        expect(text()).not.toContain("طلب المزيد");
         expect(text()).not.toMatch(/available|replies|starts again|computer/i);
     });
 });
