@@ -24,8 +24,6 @@ import {
 import type { ITiledMap, ITiledMapLayer, ITiledMapObject, ITiledMapTileset } from "@workadventure/tiled-map-type-guard";
 import type { AreaData, EntityPrefabType } from "@workadventure/map-editor";
 import {
-    ENTITIES_FOLDER_PATH,
-    ENTITY_COLLECTION_FILE,
     EntityPermissions,
     GameMap,
     GameMapProperties,
@@ -39,6 +37,7 @@ import Debug from "debug";
 import { userMessageManager } from "../../Administration/UserMessageManager";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { urlManager } from "../../Url/UrlManager";
+import { openDiscover } from "../../Artifacts/Discover/open";
 import { mediaManager } from "../../WebRtc/MediaManager";
 import { iceServersManager } from "../../WebRtc/IceServersManager";
 import { UserInputManager } from "../UserInput/UserInputManager";
@@ -188,6 +187,7 @@ import type { SpaceRegistryInterface } from "../../Space/SpaceRegistry/SpaceRegi
 import { WorldUserProvider } from "../../Chat/UserProvider/WorldUserProvider";
 import { ChatUserProvider } from "../../Chat/UserProvider/ChatUserProvider";
 import { startChatBlockSync } from "../../Chat/Services/ChatBlockSync";
+import { ensureRequestBlockSync } from "../../Chat/Services/RequestBlockSync";
 import { UserProviderMerger } from "../../Chat/UserProviderMerger/UserProviderMerger";
 import { AdminUserProvider } from "../../Chat/UserProvider/AdminUserProvider";
 import { ExtensionModuleStatusSynchronization } from "../../Rules/StatusRules/ExtensionModuleStatusSynchronization";
@@ -258,6 +258,7 @@ import { IframeEventDispatcher } from "./IframeEventDispatcher";
 import { PlayerVariablesManager } from "./PlayerVariablesManager";
 import { SayManager } from "./Say/SayManager";
 import { EntitiesCollectionsManager } from "./MapEditor/EntitiesCollectionsManager";
+import { customEntityCollectionUrl } from "./MapEditor/customEntityCollectionUrl";
 import { DEPTH_BUBBLE_CHAT_SPRITE, DEPTH_WHITE_MASK } from "./DepthIndexes";
 import { ScriptingEventsManager } from "./ScriptingEventsManager";
 import { FollowManager } from "./FollowManager";
@@ -830,29 +831,7 @@ export class GameScene extends DirtyScene {
             throw new Error("WAM URL is not available");
         }
 
-        const wamUrl = new URL(this.wamUrlFile);
-        // Extract universe/world from WAM path - REQUIRED
-        const pathParts = wamUrl.pathname.split("/").filter((p) => p);
-
-        if (pathParts.length < 3) {
-            throw new Error(`Invalid WAM path format: expected at least 3 path segments, got: ${wamUrl.pathname}`);
-        }
-
-        // If first part looks like a domain, skip it
-        const startIndex = pathParts[0].includes(".") ? 1 : 0;
-
-        if (pathParts.length < startIndex + 3) {
-            throw new Error(`Invalid WAM path format: expected universe/world/room structure, got: ${wamUrl.pathname}`);
-        }
-
-        const universeWorldPath = `${pathParts[startIndex]}/${pathParts[startIndex + 1]}`;
-
-        // Construct URL with universe/world scope
-        // Use room.mapStorageUrl which correctly handles path prefixes for reverse proxy setups
-        // ENTITIES_FOLDER_PATH starts with "/": no "//" here, or the proxy merges it and asks map-storage for another
-        // file than the one it saved (#1636).
-        const entityCollectionPath = `${universeWorldPath}${ENTITIES_FOLDER_PATH}/${ENTITY_COLLECTION_FILE}`;
-        return new URL(entityCollectionPath, mapStorageUrl.toString()).toString();
+        return customEntityCollectionUrl(this.wamUrlFile, mapStorageUrl.toString());
     }
 
     //hook initialisation
@@ -2219,6 +2198,7 @@ export class GameScene extends DirtyScene {
                 // A new connection has not checked any chat ID yet.
                 this.chatIdProofSent = undefined;
                 exploreStore.load(this.connection);
+                ensureRequestBlockSync();
                 friendsStore.attach(this.connection, localUserStore.isLogged());
                 ringStore.attach(this.connection);
 
@@ -2265,6 +2245,10 @@ export class GameScene extends DirtyScene {
                     })
                     .then((chatConnection) => {
                         this._chatConnection = chatConnection;
+                        ensureRequestBlockSync().watchChatBlocks(
+                            chatConnection.ignoredUsers,
+                            () => get(chatConnection.connectionStatus) === "ONLINE"
+                        );
                         const connection = this.connection;
                         const allUserSpace = this.allUserSpace;
 
@@ -2293,6 +2277,7 @@ export class GameScene extends DirtyScene {
                 this.initExtensionModule();
 
                 this.tryOpenMapEditorWithToolEditorParameter();
+                this.tryOpenDiscoverWithParameter();
 
                 this.subscribeToStores();
 
@@ -3872,6 +3857,13 @@ export class GameScene extends DirtyScene {
         }
     }
 
+    /** "#discover=1": a public page's "Explore Discover" link lands here. */
+    private tryOpenDiscoverWithParameter(): void {
+        if (!urlManager.getHashParameter("discover")) return;
+        openDiscover();
+        urlManager.clearHashParameter();
+    }
+
     /**
      * Analyze the #moveTo parameter in the URL.
      * This function will try to move the player
@@ -3927,6 +3919,21 @@ export class GameScene extends DirtyScene {
             this.connection?.emitAskPosition(uuidParam, this.roomUrl, AskPositionMessage_AskType.MOVE, avatarId);
             urlManager.clearHashParameter();
         }
+    }
+
+    /**
+     * A link to a place or a person in the room the player is already in ("#moveTo=…", "#moveToUser=…"): walks there,
+     * as arriving by the link would. False when the link names neither.
+     */
+    public goToSpotInRoom(url: string): boolean {
+        const hash = new URL(url).hash;
+        if (!/[#&](moveTo|moveToUser)=/.test(hash)) return false;
+        urlManager.pushStartLayerNameToUrl(hash);
+        this.tryMovePlayerWithMoveToParameter();
+        this.tryMovePlayerWithMoveToUserParameter();
+        // A place the map does not have leaves its "#moveTo=" behind: cleared, or a reload would try it again.
+        urlManager.clearHashParameter();
+        return true;
     }
 
     /**
@@ -4351,6 +4358,7 @@ export class GameScene extends DirtyScene {
         if (player === undefined) {
             console.error("Cannot find user with id ", userId);
         } else {
+            this.activatablesManager.removeActivatableObject(player);
             player.destroy();
 
             if (player.companion) {

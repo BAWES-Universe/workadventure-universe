@@ -32,7 +32,7 @@
 
     $: page = $LL.mapEditor.edit.bots.page;
     $: text = page.usage;
-    $: name = bot.name || "Bot";
+    $: name = bot.name || "Brick";
 
     // Back from one of its screens, the group keeps the range that was picked
     let loadedFor: string | undefined;

@@ -10,6 +10,10 @@ Off unless `BOT_ARTIFACTS_ENABLED=true` on the bot server (and Orbit set up with
 words as before. Turn it on once Orbit and the game have the artifact release, so a card is never sent to a game that
 cannot draw it.
 
+Self-hosting: the addresses artifacts are served from (Orbit's own, and the files' `ARTIFACTS_PUBLIC_URL`) must have a
+host name of letters, digits, hyphens and dots. A frame at a host with an underscore, such as `my_files.example`, stays
+blank.
+
 ## Tools (`ai/ArtifactTools.ts`)
 
 | Tool | What |

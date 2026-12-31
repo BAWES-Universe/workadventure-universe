@@ -1,21 +1,32 @@
 <script lang="ts">
-    import { getContext, hasContext } from "svelte";
+    import { getContext, hasContext, onDestroy } from "svelte";
+    import { merge } from "rxjs";
     import LL from "../../i18n/i18n-svelte";
+    import { IconApps, IconFileText, IconPhoto, IconWorld } from "../Components/Icons";
     import { coWebsites } from "../Stores/CoWebsiteStore";
+    import { blackListManager } from "../WebRtc/BlackListManager";
     import { ArtifactCoWebsite } from "../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat } from "./ArtifactApi";
-    import { artifactBadge, artifactKindName } from "./artifactBadge";
+    import { artifactKindName } from "./artifactBadge";
     import type { ArtifactCard } from "./artifactCard";
+    import { artifactCredit, type ArtifactMakers } from "./artifactCredit";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
     import { openArtifactFromCard } from "./openArtifact";
+    import Cover from "./Discover/Cover.svelte";
+    import { whenLabel } from "./whenLabel";
 
-    /** A bot's artifact as a card in the chat: tap it to open the artifact in the window. */
+    /** A bot's artifact as a card in the chat: tap it to open the artifact in the window. A card shows with no tap, so
+        nothing the artifact holds is read or run here: its picture is an image Orbit took of it. */
     export let card: ArtifactCard;
     /** The name of the bot that sent the message, when the card itself does not say. */
     export let makerName: string | undefined = undefined;
-    /** A card for a pasted share link (game #1582): it names its maker instead of a version, and says when it is open. */
+    /** A card for a pasted share link (game #1582): it names its maker instead of when it was made. */
     export let fromLink = false;
+    /** On the sender's own (blue) bubble the card is darker, as a link's card is. */
+    export let mine = false;
+    /** Who sent the message: no picture is shown for someone who is blocked. */
+    export let senderUuid: string | undefined = undefined;
 
     const chatOf: ArtifactChatOf | undefined = hasContext(ARTIFACT_CHAT_CONTEXT)
         ? getContext(ARTIFACT_CHAT_CONTEXT)
@@ -26,20 +37,51 @@
             coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === card.id
     );
     $: shownVersion = openWindow?.version;
-    /** A pasted link's card, as asked again on its last tap: the version its window opened at. */
+    /** A pasted link's card, as asked again on its last tap: the version its window opened at. Everything the card
+        shows (title, kind, maker, version) is read from it, so it never names one version and opens another. */
     let tapped: ArtifactCard | undefined;
     $: shownCard = tapped?.id === card.id ? tapped : card;
     $: isOpen = openWindow !== undefined && $shownVersion === shownCard.version;
-    $: badge = artifactBadge(card.kind, $LL);
-    $: kindName = artifactKindName(card.kind, $LL);
-    $: linkMaker = card.maker ?? makerName;
-    $: sub =
-        fromLink && linkMaker
-            ? (isOpen ? $LL.chat.artifacts.linkCardLineOpen : $LL.chat.artifacts.linkCardLine)({
-                  kind: kindName,
-                  maker: linkMaker,
-              })
-            : $LL.chat.artifacts.cardLine({ kind: kindName, version: shownCard.version });
+
+    let blockChanges = 0;
+    const blocks = merge(blackListManager.onBlockStream, blackListManager.onUnBlockStream).subscribe(
+        () => blockChanges++
+    );
+    onDestroy(() => blocks.unsubscribe());
+    $: blocked = isBlocked(senderUuid, blockChanges);
+    function isBlocked(uuid: string | undefined, _changes: number): boolean {
+        return uuid !== undefined && blackListManager.isBlackListed(uuid);
+    }
+
+    let updatedAt: string | undefined;
+    $: linkMaker = shownCard.maker ?? makerName;
+    $: preview = { subjectId: shownCard.id, version: shownCard.version };
+    $: kind = shownCard.kind;
+    $: kindName = artifactKindName(kind, $LL);
+    $: KindIcon =
+        kind === "markdown" ? IconFileText : kind === "svg" ? IconPhoto : kind === "app" ? IconApps : IconWorld;
+    $: sub = line(
+        kindName,
+        fromLink && linkMaker ? { maker: linkMaker, owner: shownCard.owner, yours: shownCard.yours } : undefined,
+        updatedAt,
+        shownCard.version,
+        $LL
+    );
+
+    function line(
+        kind: string,
+        linked: ArtifactMakers | undefined,
+        updatedAt: string | undefined,
+        version: number,
+        texts: typeof $LL
+    ): string {
+        const words = texts.chat.artifacts;
+        if (linked) return words.cardBy({ kind, by: artifactCredit(linked, words) });
+        const when = updatedAt ? whenLabel(updatedAt) : "";
+        if (!updatedAt || !when) return words.cardVersion({ kind, version });
+        if (Date.now() - Date.parse(updatedAt) < 2 * 60_000) return words.cardUpdatedNow({ kind });
+        return words.cardUpdated({ kind, when });
+    }
 
     async function open() {
         const chat: ArtifactChat | undefined = chatOf?.();
@@ -56,63 +98,80 @@
     }
 </script>
 
-<button
-    type="button"
-    class="artifact-card"
-    class:open={isOpen}
-    aria-label={$LL.chat.artifacts.cardAria({ title: card.title, version: card.version })}
-    data-testid="artifactCard"
-    on:click={open}
->
-    <span class="badge" style:background={badge.color} aria-hidden="true">{badge.label}</span>
-    <span class="text">
-        <span class="name">{card.title}</span>
-        <span class="sub">{sub}</span>
-    </span>
-</button>
+<div class="artifact-card" class:open={isOpen} class:mine>
+    <Cover item={preview} format={kind ?? "page"} chatCard {blocked} chat={chatOf?.()} bind:date={updatedAt} />
+    <!-- Its hit area covers the whole card, the picture too -->
+    <button
+        type="button"
+        class="foot"
+        class:open={isOpen}
+        aria-label={$LL.chat.artifacts.cardAria({ title: shownCard.title, version: shownCard.version })}
+        data-testid="artifactCard"
+        on:click={open}
+    >
+        <span class="text">
+            <span class="name" dir="auto">{shownCard.title}</span>
+            <span class="sub">
+                <span class="kind" aria-hidden="true"><svelte:component this={KindIcon} font-size="1em" /></span>
+                <span class="line">{sub}</span>
+            </span>
+        </span>
+        <span class="cta">{$LL.chat.artifacts.cardOpen()}</span>
+    </button>
+</div>
 
 <style>
-    /* The same card as a link's preview, so it reads as part of the message; soft violet when it is the one that is open. */
     .artifact-card {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        container-type: inline-size;
+        width: 100%;
+        min-width: 230px;
+        box-sizing: border-box;
+        overflow: hidden;
+        border: 1px solid rgba(167, 139, 250, 0.26);
+        border-radius: 20px;
+        background: #211d30;
+        box-shadow: 0 14px 34px -14px rgba(0, 0, 0, 0.7);
+        color: #fff;
+    }
+    /* Soft violet when it is the one that is open. */
+    .artifact-card.open {
+        border-color: rgba(167, 139, 250, 0.75);
+        background: #2a2244;
+    }
+    .artifact-card.mine {
+        border-color: rgba(255, 255, 255, 0.24);
+    }
+    .artifact-card:focus-within {
+        outline: 2px solid #c4b5fd;
+        outline-offset: 2px;
+    }
+    .foot {
         display: flex;
         align-items: center;
         gap: 12px;
         width: 100%;
-        min-width: 230px;
-        min-height: 56px;
         box-sizing: border-box;
-        padding: 8px;
+        margin: 0;
+        padding-block: 12px;
+        padding-inline: 14px 12px;
         border: 0;
-        border-radius: 8px;
-        background: rgba(255, 255, 255, 0.05);
-        color: #fff;
+        background: transparent;
+        color: inherit;
         font: inherit;
         text-align: start;
         cursor: pointer;
     }
-    .artifact-card:hover {
-        background: rgba(255, 255, 255, 0.09);
+    .foot::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 1;
     }
-    .artifact-card:focus-visible {
-        outline: 2px solid #c4b5fd;
-        outline-offset: 2px;
-    }
-    .artifact-card.open {
-        outline: 2px solid rgba(167, 139, 250, 0.7);
-        outline-offset: -2px;
-        background: rgba(134, 41, 252, 0.14);
-    }
-    .badge {
-        flex: none;
-        width: 40px;
-        height: 40px;
-        border-radius: 8px;
-        display: grid;
-        place-items: center;
-        font-size: 10px;
-        font-weight: 700;
-        letter-spacing: 0.04em;
-        color: #fff;
+    .foot:focus-visible {
+        outline: none;
     }
     .text {
         flex: 1;
@@ -121,17 +180,84 @@
         flex-direction: column;
     }
     .name {
-        font-size: 14px;
-        line-height: 20px;
-        color: rgba(255, 255, 255, 0.9);
-        white-space: nowrap;
+        font-size: 15.5px;
+        font-weight: 700;
+        line-height: 1.25;
+        display: -webkit-box;
+        -webkit-box-orient: vertical;
+        -webkit-line-clamp: 2;
+        line-clamp: 2;
         overflow: hidden;
-        text-overflow: ellipsis;
+        overflow-wrap: anywhere;
+        text-align: start;
     }
     .sub {
-        font-size: 12px;
-        line-height: 16px;
-        color: rgba(255, 255, 255, 0.6);
+        display: flex;
+        align-items: center;
+        gap: 6px;
         margin-top: 2px;
+        font-size: 13.5px;
+        line-height: 1.38;
+        color: rgba(255, 255, 255, 0.62);
+    }
+    .kind {
+        flex: none;
+        font-size: 15px;
+        display: grid;
+        place-items: center;
+    }
+    /* A long name with no spaces breaks rather than running under Open. */
+    .line {
+        min-width: 0;
+        overflow-wrap: anywhere;
+    }
+    .cta {
+        flex: none;
+        display: inline-flex;
+        align-items: center;
+        height: 36px;
+        padding: 0 16px;
+        border-radius: 99px;
+        background: linear-gradient(90deg, #8629fc, #4156f6);
+        box-shadow: 0 8px 24px -10px rgba(134, 41, 252, 0.7);
+        font-size: 13.5px;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+    @media (pointer: fine) {
+        .cta {
+            height: 32px;
+            padding: 0 14px;
+        }
+    }
+    /* A narrow chat leaves the card less room: tighter, so the line under the title stays on one line. */
+    @container (max-width: 279px) {
+        .foot {
+            gap: 8px;
+            padding-inline: 10px 8px;
+        }
+        .name {
+            font-size: 14.5px;
+        }
+        .sub {
+            gap: 4px;
+            font-size: 12.5px;
+        }
+        .cta {
+            padding: 0 11px;
+        }
+    }
+    /* On a computer the chat's own text is 14px: the title is no larger than that at any width, and the rest is smaller. */
+    @media (pointer: fine) {
+        .name {
+            font-size: 14px;
+        }
+        .sub,
+        .cta {
+            font-size: 12px;
+        }
+        .kind {
+            font-size: 13px;
+        }
     }
 </style>

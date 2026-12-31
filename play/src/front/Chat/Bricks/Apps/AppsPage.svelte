@@ -147,6 +147,10 @@
         const found = list.find((one) =>
             one.bricks.some((brick) => brick.botId === wanted.botId && brick.serverId === wanted.serverId)
         );
+        // The last read failed and the list held (from an earlier read) does not have the App: it may be there on Orbit. The
+        // request stays, and the next read (another tap on a card, or the page opened again) looks again. Used up only by a
+        // list that was read, or by an App the held list has.
+        if (!found && get(myAppsFailed)) return;
         takeAppBrickStart();
         if (found) {
             openUniverseId = undefined;
@@ -177,13 +181,19 @@
     $: yoursOn = yours.filter((app) => !app.switchedOff);
     $: yoursOff = yours.filter((app) => app.switchedOff);
     $: standing = new Map(yours.map((app) => [app.id, standingOf(app)] as const));
-    // Logos of the person's own Apps come from the directory rows that carry their connection
+    // Logos of the person's own Apps: Orbit sends each one with the App. The rows of the list that carry their connection fill in for an
+    // Orbit that does not (GitHub's row carries it only through Orbit's own list, see connectionOfRow)
     $: logoOf = (() => {
         const map = new Map<string, string>();
-        for (const row of [...$feed.apps, ...(groups?.popular ?? [])])
-            if (row.connectionId && row.logo) map.set(row.connectionId, row.logo);
+        for (const row of [...$feed.apps, ...(groups?.popular ?? [])]) {
+            const connectionId = connectionOfRow(row, catalogue);
+            if (connectionId && row.logo) map.set(connectionId, row.logo);
+        }
+        for (const app of mine) if (app.logo) map.set(app.id, app.logo);
         return map;
     })();
+    // An App the person asked for that is ready: its logo, when the part of the list already read has it
+    $: logoByKey = new Map([...$feed.apps, ...(groups?.popular ?? [])].map((row) => [row.key, row.logo] as const));
     $: another = catalogue ? toConnectAnother(catalogue, mine) : [];
     $: shownAnother =
         group === "all" || searching ? another.filter((app) => matchesSearch(query, app.name, app.blurb)) : [];
@@ -552,7 +562,7 @@
                 {/if}
                 {#each ready as ask (ask.key)}
                     <div class="ap-ready" data-testid="appsReady">
-                        <AppLogo name={ask.name} size={38} />
+                        <AppLogo name={ask.name} logo={logoByKey.get(ask.key) ?? null} size={38} />
                         <span class="ap-ready-tx">
                             <span class="ap-ready-t">{words.readyTitle({ app: ask.name })}</span>
                             <span class="ap-ready-m">{words.readyLine()}</span>
