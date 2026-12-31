@@ -9,7 +9,7 @@
  */
 
 import { withoutFileNotes } from '../services/ChatFiles';
-import { ConversationMemory, KEPT_WORK_MAX, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type EmotionalWound, type PendingMedia, type PersonalInfo, type FeltChange } from './ConversationMemory';
+import { ConversationMemory, KEPT_WORK_MAX, MAX_DISLIKES, type MemoryTurn, type BotPlayerMemory, type ConversationMessage, type EmotionalState, type EmotionalWound, type PendingMedia, type PersonalInfo, type FeltChange, type PeopleMark } from './ConversationMemory';
 import { copyHeard, type Heard } from './Heard';
 import { MemoryStorage } from './MemoryStorage';
 import type { HeldClaim, HeldSave, HeldSaves } from './HeldSaves';
@@ -1562,7 +1562,7 @@ export class PersistentMemory extends ConversationMemory {
         learn = true,
         arrived?: { heard: Heard | undefined },
         /** The line was made from a file review's notes: kept marked, so a later reply that reads it from the history is held to the same check. */
-        fromReview = false,
+        fromReview: boolean | PeopleMark = false,
         asks?: { ask: string; room?: string }
     ): void {
         // The number has been let go since this turn began: nothing is written under it. The person's own words stay
@@ -2705,6 +2705,8 @@ export class PersistentMemory extends ConversationMemory {
             linksSeen: undefined,
             newJobAskedLine: undefined,
             newJobAsked: undefined,
+            meet: undefined,
+            metPeople: undefined,
             dmRoomId: undefined,
             dmEventId: undefined,
             workRequest: undefined,

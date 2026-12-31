@@ -53,6 +53,8 @@ import { pretendRunnerOn } from '../ai/ComputerPretendRunner';
 import { ChatPurgeSweeper } from '../services/ChatPurges';
 import { linkOfStore } from '../services/ChatFiles';
 import { COMPUTER_FILE_JOB_TOOL, COMPUTER_FILE_OFF_TOOL, fileJobEntry, fileJobVerdict, isBuiltInFileAction } from '../mcp/ComputerFileCard';
+import { askToMeetEntry, askToMeetVerdict, isAskToMeetAction } from '../mcp/PeopleCard';
+import { sendAskToMeet } from '../ai/PeopleTools';
 import { TEAM_SHARE_TOOL, isBuiltInTeamAction, teamEntry, teamShareWords, teamVerdict } from '../mcp/TeamCard';
 import { runTeamChange } from '../ai/TeamTools';
 import { askAgainWhenOn, startFileJob } from '../ai/ComputerFileJob';
@@ -209,11 +211,23 @@ const approvals = new ToolApprovals({
     cards: cardSurface,
     nearby: nearbyAsks,
     questions,
-    // The two cards of a chat file going to the Brick's computer, and the card of a change to a shared Brick, are asked and run here, never through a tool server: the gate always says "ask" for them
-    gate: { decide: async (call) => (isBuiltInFileAction(call.toolName, call.serverId) ? fileJobVerdict(call.toolName) : isBuiltInTeamAction(call.toolName, call.serverId) ? teamVerdict() : aiService.gate.decide(call)) },
+    // Built-in file, friend and team cards ask here before the action runs.
+    gate: {
+        decide: async (call) => {
+            if (isBuiltInFileAction(call.toolName, call.serverId)) return fileJobVerdict(call.toolName);
+            if (isBuiltInTeamAction(call.toolName, call.serverId)) return teamVerdict();
+            return isAskToMeetAction(call.toolName, call.serverId) ? askToMeetVerdict() : aiService.gate.decide(call);
+        },
+    },
     tools: {
-        find: async (botId, toolName, serverId) => (isBuiltInFileAction(toolName, serverId) ? fileJobEntry(botId, toolName) : isBuiltInTeamAction(toolName, serverId) ? teamEntry(botId, toolName) : aiService.findToolEntry(botId, toolName, serverId)),
+        find: async (botId, toolName, serverId) => {
+            if (isBuiltInFileAction(toolName, serverId)) return fileJobEntry(botId, toolName);
+            if (isBuiltInTeamAction(toolName, serverId)) return teamEntry(botId, toolName);
+            return isAskToMeetAction(toolName, serverId) ? askToMeetEntry(botId) : aiService.findToolEntry(botId, toolName, serverId);
+        },
         run: async (botId, entry, toolName, args, playerUuid, use) => {
+            // The tap on "Send" (Ask to meet): the words the card was saved with, as the person who tapped
+            if (isAskToMeetAction(toolName, entry.serverId)) return sendAskToMeet((targetUuid, hello) => adminApiService.askToMeet(botId, playerUuid, targetUuid, hello), args);
             // The tap on "Start on the computer": the job starts from the arguments the card was saved with
             if (isBuiltInFileAction(toolName, entry.serverId) && toolName === COMPUTER_FILE_JOB_TOOL) return startFileJob(adminApiService, botId, playerUuid, args, use.callId, Date.now(), use.afterCard, use.approvedAt);
             // The tap on "It's on, ask me again": the first card is asked again, only if the computer is on
@@ -372,6 +386,7 @@ async function setupMatrix(): Promise<void> {
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
+        visitorHelp: (help) => adminApiService.recordVisitorHelp(help),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         noteSaid: (botId, userUuid, at) => adminApiService.instructionsTold(botId, userUuid, at),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),

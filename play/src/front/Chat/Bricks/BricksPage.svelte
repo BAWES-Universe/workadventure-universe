@@ -16,6 +16,8 @@
     import BrickPicture from "./BrickPicture.svelte";
     import FriendsSection from "./Friends/FriendsSection.svelte";
     import BricksNow from "./BricksNow.svelte";
+    import { addNeedsYou } from "./NeedsYou";
+    import { meetNeedsYouRows } from "./MeetNeedsYou";
     import DeletedBrickFiles from "./DeletedBrickFiles.svelte";
     import {
         loadMyBricks,
@@ -295,6 +297,8 @@
 
     // Read again each time the page opens: a Brick made or switched on another device shows.
     onMount(load);
+    // Who asked to meet them waits under Needs you too
+    onMount(() => addNeedsYou(meetNeedsYouRows));
 </script>
 
 {#if appsOpen}

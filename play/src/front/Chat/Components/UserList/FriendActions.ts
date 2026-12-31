@@ -33,10 +33,16 @@ export function friendErrorText(code: string, userName: string): string {
 }
 
 /** Sends a friend action; a refusal or a failure shows a notice. Resolves whether it went through. */
-export async function runFriendAction(uuid: string, userName: string, action: FriendAction): Promise<boolean> {
+export async function runFriendAction(
+    uuid: string,
+    userName: string,
+    action: FriendAction,
+    onRefused?: (code: string) => void
+): Promise<boolean> {
     try {
         const answer = await friendsStore.act(uuid, action);
         if (answer.error) {
+            onRefused?.(answer.error);
             showFriendNotice(friendErrorText(answer.error, userName));
             return false;
         }

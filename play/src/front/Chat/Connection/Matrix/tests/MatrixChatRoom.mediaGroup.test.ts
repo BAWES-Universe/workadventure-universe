@@ -869,6 +869,19 @@ describe("files sent together: what the review of the first build asked for", ()
     });
 });
 
+describe("saving a new note from an Ask to meet card", () => {
+    it("sends it the way that leaves no stuck copy behind when it fails", async () => {
+        const sendOrDrop = vi.fn(() => Promise.reject(new Error("offline")));
+        const room = Object.create(MatrixChatRoom.prototype) as MatrixChatRoom;
+        Object.assign(room, { sendOrDrop });
+        const tap = { uuid: "uuid-lina", name: "Lina", hello: "My words" };
+        await expect(room.sendMeet("Change my note", tap)).rejects.toThrow("offline");
+        expect(sendOrDrop).toHaveBeenCalledWith(
+            expect.objectContaining({ body: "Change my note", "universe.meet": { v: 1, ...tap } })
+        );
+    });
+});
+
 describe("the parts of a file review's answer", () => {
     const bot = "@bot_0b7c1d2e-1111-4222-8333-944455556666:domain";
     const told = (content: Record<string, unknown>) => {

@@ -1884,12 +1884,14 @@ export abstract class BaseBehavior {
         homeRoomUrl?: string;
         /** Who is in that room right now, so the retry sees the same people. */
         peopleInRoom?: string[] | null;
+        /** Someone else is in the direct message, as for the first try. */
+        othersInChat?: boolean;
         /**
          * A reply's cards stand aside while its answer checks run. Given for a direct message: it is asked for each replacement attempt's
          * answer (an attempt may make cards of its own), and `restore` puts them back into what the checks gave. Without it the checks see the text as it is.
          */
         shieldReplacement?: (replacement: string) => { text: string; restore: (checked: string) => string };
-    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean; reviewNews?: ReviewNews[] }> {
+    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean; usedPeople?: boolean; reviewNews?: ReviewNews[] }> {
         const {
             botId,
             playerId,
@@ -1930,6 +1932,7 @@ export abstract class BaseBehavior {
         let toolsRan = false;
         // A retry's own tool rounds read a file review's notes: the reply that is sent is made from them, so it is checked again right before it goes (the first try's flag does not cover it)
         let usedReviewNotes = false;
+        let usedPeople = false;
         // What a retry's own tools did to a long review, for its cards
         const reviewNews: ReviewNews[] = [];
         const maxRegenerationAttempts = 3;
@@ -1977,11 +1980,15 @@ export abstract class BaseBehavior {
                     params.toolTimeoutSeconds,
                     params.homeRoomUrl,
                     params.peopleInRoom,
-                    true
+                    true,
+                    ...(params.othersInChat ? ([false, false, true] as const) : ([] as const))
                 ), spaceName, botId, playerId, abortSignal)) {
                     if (chunk.usedReviewNotes) {
                         usedReviewNotes = true;
                         continue;
+                    }
+                    if (chunk.usedPeople) {
+                        usedPeople = true;
                     }
                     if (chunk.reviewNews) {
                         reviewNews.push(chunk.reviewNews);
@@ -2152,7 +2159,7 @@ export abstract class BaseBehavior {
             }
         }
 
-        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}), ...(reviewNews.length ? { reviewNews } : {}) };
+        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}), ...(usedPeople ? { usedPeople } : {}), ...(reviewNews.length ? { reviewNews } : {}) };
     }
 
     /**

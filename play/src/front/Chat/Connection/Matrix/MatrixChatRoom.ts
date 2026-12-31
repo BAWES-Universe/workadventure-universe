@@ -86,6 +86,7 @@ import {
     PartialForwardError,
 } from "../../Forward/forwardWire";
 import { fileFromAddress } from "../../../Artifacts/fileFromAddress";
+import { meetContent, type MeetTap } from "../../Bricks/Meet";
 import { DOWNLOAD_MIME_TYPE } from "../../../Utils/InlineMimeType";
 import { NotSentOutbox } from "./NotSentOutbox";
 import { NotSentRows } from "./NotSentRows";
@@ -1185,6 +1186,20 @@ export class MatrixChatRoom
             msgtype: MsgType.Text,
             formatted_body: message,
             [BRICK_MAKE_KEY]: { topic, name, line, instructions },
+        } as RoomMessageEventContent);
+    }
+
+    /**
+     * "Ask to meet" under a profile, or Save on the send card: the words go as the person's own message, and the event
+     * says who is meant (and their own note), so the Brick shows the send card for exactly that.
+     */
+    async sendMeet(message: string, tap: MeetTap): Promise<void> {
+        // A send that fails leaves no hidden copy behind, so Save and "Ask to meet" can be tried again
+        await this.sendOrDrop({
+            body: message,
+            msgtype: MsgType.Text,
+            formatted_body: message,
+            ...meetContent(tap),
         } as RoomMessageEventContent);
     }
 
