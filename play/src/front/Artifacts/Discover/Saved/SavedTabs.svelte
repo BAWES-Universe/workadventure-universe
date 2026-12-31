@@ -11,14 +11,16 @@
     import Starred from "./Starred.svelte";
     import Curated from "./Curated.svelte";
     import MyCollections from "./MyCollections.svelte";
+    import MakerStats from "./MakerStats.svelte";
     import CollectionPage from "./CollectionPage.svelte";
+    import MakerSettings from "./MakerSettings.svelte";
     import MakerPage from "./MakerPage.svelte";
     import "./saved.css";
 
     type Tab =
         | { kind: "maker"; handle?: string }
         | { kind: "collection"; id: string; owner: boolean }
-        | { kind: "mine" | "stars" };
+        | { kind: "mine" | "stars" | "settings" };
     export let visible: boolean;
     export let home: boolean;
     export let yours = false;
@@ -95,9 +97,12 @@
                     <Starred all showAll={() => push({ kind: "stars" })} {onOpen} bind:depth />
                 {:else if tab.kind === "mine"}
                     <MyCollections show={showMine} />
+                {:else if tab.kind === "settings"}
+                    <MakerSettings preview={() => push({ kind: "maker" })} />
                 {/if}
             {/key}
         {:else if home && signedIn}
+            {#if yours}<MakerStats />{/if}
             <Starred all={false} {yours} showAll={() => push({ kind: "stars" })} {onOpen} />
             {#if yours}
                 <MyCollections compact show={showMine}>
@@ -111,7 +116,7 @@
                             type="button"
                             class="text-action"
                             data-testid="myMakerPage"
-                            on:click={() => push({ kind: "maker" })}>{w.yourPage}</button
+                            on:click={() => push({ kind: "settings" })}>{w.yourPage}</button
                         >
                     </div>
                 </MyCollections>

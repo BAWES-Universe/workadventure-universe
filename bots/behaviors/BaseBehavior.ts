@@ -2,7 +2,6 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
-import { rememberReviewSource, type ReviewNews } from '../ai/ReviewCards';
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -17,6 +16,8 @@ import type { ToolCallsSettingStore } from '../server/ToolCallsSettingStore';
 import type { ConversationStorage } from '../memory/ConversationStorage';
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { copyHeard, namedOthers, viewFor, type Heard } from '../memory/Heard';
+import { cutWithNote } from '../server/BrickAppAnswer';
+import { hideSecrets } from '../server/hideSecretsInChat';
 import type { ResponseProcessor, ProcessedResponse } from '../ai/ResponseProcessor';
 import { parseEmotionsFromResponse, appendStreamedChunk, detectEmotionPrefixAtEnd } from '../ai/EmotionParser';
 import { universeArtifactIdOf } from '../ai/ArtifactReferences';
@@ -62,6 +63,11 @@ export interface ConversationState {
     endedByPerson?: boolean;
     /** When the line being answered now reached the bot: a card shown after that was not there when it was written (#1661) */
     heardAt?: number;
+    /**
+     * This turn answers the system's note about an action the person approved on their card in a bubble (#1658), not their
+     * words: what they say meanwhile waits quietly for its turn, and nothing about it is asked of a quick model.
+     */
+    approvalNote?: boolean;
 }
 
 /**
@@ -143,6 +149,23 @@ async function* eachInTurn<T>(source: AsyncGenerator<T>, inTurn: <R>(work: () =>
 /** How many bots' last "Show app use" value one server keeps. */
 const MAX_TOOL_CALLS_SETTINGS = 500;
 
+/**
+ * Passes a stream's chunks on, binding the reply id in use before each one the caller writes is handed over (#1993): the caller
+ * writes text, or its last piece, into the id it holds when it gets the chunk, so that id is bound before its first piece goes
+ * out. An id that is moved on from with nothing written (a tool round that opens the reply) is never bound, so it is never kept.
+ */
+async function* bindEachReply(stream: AsyncIterable<AIStreamChunk>, bind: () => void): AsyncGenerator<AIStreamChunk> {
+    for await (const chunk of stream) {
+        if (chunk.content || chunk.done) bind();
+        yield chunk;
+    }
+}
+
+/** The longest note about an approved action kept in a bubble's history (#1658), as a direct message keeps one. */
+const APPROVAL_NOTE_HISTORY_MAX = 1500;
+/** What a turn that answers such a note is "about", for whatever checks a line said meanwhile: never what the tool said. */
+const APPROVAL_NOTE_TASK = '[an action they approved on their card]';
+
 export abstract class BaseBehavior {
     protected bot: BotClient | null = null;
     protected config: BehaviorConfig;
@@ -204,6 +227,51 @@ export abstract class BaseBehavior {
     lineHeardAt(userId: number): number | undefined {
         const state = this.activeConversations.get(userId);
         return state?.isGenerating ? state.heardAt : undefined;
+    }
+
+    /**
+     * An action this person approved on their card in the bubble ended (#1658): the bot carries on from it, as a direct
+     * message's bot does. The note is the system's line, never the person's words: nothing is learned about them from it,
+     * and it is kept as heard by nobody else, so what the tool said never reaches a reply other people read. While the bot
+     * is answering them (they wrote again after the tap) the note is only kept: that answer goes on, and the next one knows
+     * how it ended. Answers whether the bot took it.
+     */
+    carryOnAfterApproval(spaceName: string, playerId: number, note: string): boolean {
+        const bot = this.bot;
+        const botId = bot?.getBotId();
+        if (!bot || !botId || !this.aiService) return false;
+        this.conversationMemory?.startConversation(botId, playerId);
+        // Kept as a direct message keeps such a note: cut short, and with no part of a key, token or password from what the tool said
+        // (hidden before the cut, so a key the cut splits is never left half shown, and again after it)
+        this.conversationMemory?.addMessage(botId, playerId, hideSecrets(cutWithNote(hideSecrets(note), APPROVAL_NOTE_HISTORY_MAX)), 'person', spaceName, false, { heard: { place: 'nearby', with: [] } });
+        if (this.isBusyWith(playerId)) return true;
+        bot.startTyping(spaceName);
+        // The turn's task, as anything that checks a line said meanwhile reads it, names the tap and holds nothing the tool said:
+        // only the turn itself is given the note. The turn is marked as the note's, so the server answers it as one (never as their words).
+        void this.safeGenerateResponse(
+            spaceName,
+            playerId,
+            APPROVAL_NOTE_TASK,
+            note,
+            botId,
+            (signal, images) => this.generateAIResponseStream(spaceName, playerId, note, botId, signal, images),
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            Date.now(),
+            undefined,
+            true
+        ).catch((error) => {
+            console.error(`[${this.constructor.name}] Could not carry on after an approved action: ${error?.name ?? 'Error'}`);
+        });
+        return true;
+    }
+
+    /** Whether the turn the bot is writing for this person now answers the system's note about an action they approved (#1658). */
+    answeringApprovalNote(userId: number): boolean {
+        const state = this.activeConversations.get(userId);
+        return !!state?.isGenerating && state.approvalNote === true;
     }
 
     /** Whether the bot is answering this person right now, or has a line of theirs waiting for its turn. */
@@ -1732,18 +1800,33 @@ export abstract class BaseBehavior {
         spaceName: string,
         botId: string,
         playerId: number,
-        abortSignal?: AbortSignal
+        abortSignal?: AbortSignal,
+        /**
+         * The reply id the caller writes this stream's pieces into right now (it moves to a new one after a tool round). Each one is
+         * bound to who the stream's own turn said the reply is for before its first piece goes out (#1993), so a newer turn for the
+         * same person, or the person leaving, never changes who reads it.
+         */
+        currentReply?: () => string
     ): AsyncGenerator<AIStreamChunk> {
+        const turn = this.aiService?.replyTurnOf?.(stream);
+        const belongs = (responseId: string) => {
+            if (turn?.alone !== undefined) this.bot?.replyBelongsTo?.(spaceName, responseId, turn.alone);
+        };
         const steps = withNearbySteps(stream, {
             shouldShow: () => this.shouldShowToolCalls(botId),
             send: (responseId, text, isFinal, field) =>
                 this.bot?.sendStreamMessage(spaceName, responseId, '', isFinal, text, false, undefined, false, JSON.stringify(field)),
-            newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
+            newResponseId: () => {
+                const responseId = `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`;
+                belongs(responseId);
+                return responseId;
+            },
             aborted: () => abortSignal?.aborted === true,
         });
         // Every step of the reply is the person's turn: whatever the AI keeps while making it is kept for them
         const inTurn = this.conversationMemory?.turnOf?.(botId, playerId);
-        return inTurn ? eachInTurn(steps, inTurn) : steps;
+        const turned = inTurn ? eachInTurn(steps, inTurn) : steps;
+        return turn && currentReply ? bindEachReply(turned, () => belongs(currentReply())) : turned;
     }
 
     /**
@@ -1889,7 +1972,7 @@ export abstract class BaseBehavior {
          * answer (an attempt may make cards of its own), and `restore` puts them back into what the checks gave. Without it the checks see the text as it is.
          */
         shieldReplacement?: (replacement: string) => { text: string; restore: (checked: string) => string };
-    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean; reviewNews?: ReviewNews[] }> {
+    }): Promise<{ processed: ProcessedResponse; processedMessage: string; responseId: string; githubAccess?: GitHubAccessCard; toolsRan?: boolean; usedReviewNotes?: boolean }> {
         const {
             botId,
             playerId,
@@ -1921,6 +2004,13 @@ export abstract class BaseBehavior {
             return { processed: initialProcessed, processedMessage: initialProcessedMessage, responseId: initialResponseId };
         }
 
+        // The answer to the note about an action the person approved on their card (#1658) is never written again: a second try
+        // would be an ordinary turn, read again for who is here, with what the tool said in its message (two approvals in a row can
+        // well read alike). The answer stands as it is.
+        if (this.answeringApprovalNote(playerId)) {
+            return { processed: initialProcessed, processedMessage: initialProcessedMessage, responseId: initialResponseId };
+        }
+
         // If high repetition detected (score >= 0.85), block and regenerate (up to 3 attempts)
         // Lower threshold catches near-duplicates like "*snorts* response" vs "*grunts* response"
         let regenerationAttempts = 0;
@@ -1930,8 +2020,6 @@ export abstract class BaseBehavior {
         let toolsRan = false;
         // A retry's own tool rounds read a file review's notes: the reply that is sent is made from them, so it is checked again right before it goes (the first try's flag does not cover it)
         let usedReviewNotes = false;
-        // What a retry's own tools did to a long review, for its cards
-        const reviewNews: ReviewNews[] = [];
         const maxRegenerationAttempts = 3;
         const repetitionThreshold = 0.85; // Block at 85% similarity, not just exact duplicates
         let currentRepetitionScore = initialProcessed.metrics.repetitionScore;
@@ -1948,10 +2036,18 @@ export abstract class BaseBehavior {
 
             // BLOCK the duplicate - clear frontend buffer and start fresh
             this.bot?.sendStreamMessage(spaceName, responseId, '', false, undefined, false, undefined, true);
+            // The new try is built on who is here as it starts, not when the first one did (#1993): its reader is decided again, so a
+            // try made with the person alone is never sent to everyone the first try was for
+            this.bot?.replyStartsOver?.(responseId);
 
             // Instead, generate a new response with explicit anti-repetition instruction
             const urgency = regenerationAttempts > 1 ? `ATTEMPT ${regenerationAttempts} - ` : '';
-            const antiRepetitionPrompt = `${chatInstructions}\n\n${urgency}CRITICAL: You just said "${currentMessage.substring(0, 100)}". DO NOT repeat this. Give a COMPLETELY DIFFERENT response. Use different words and structure.`;
+            // What it just said is quoted only when the new try cannot reach anyone it was not sent to (#1993): with someone else here the new
+            // try is made for them too, and the first may have been for the asker alone. The stream decides it, from who is here as it
+            // starts, so the quoted version goes along and is used there only when nobody else reads the reply
+            const antiRepetition = (said: string) => `${chatInstructions}\n\n${urgency}CRITICAL: ${said}DO NOT repeat this. Give a COMPLETELY DIFFERENT response. Use different words and structure.`;
+            const antiRepetitionPrompt = antiRepetition('You just repeated yourself. ');
+            const quotedAntiRepetitionPrompt = antiRepetition(`You just said "${currentMessage.substring(0, 100)}". `);
 
             // Regenerate with anti-repetition prompt
             let regeneratedMessage = '';
@@ -1977,14 +2073,15 @@ export abstract class BaseBehavior {
                     params.toolTimeoutSeconds,
                     params.homeRoomUrl,
                     params.peopleInRoom,
-                    true
-                ), spaceName, botId, playerId, abortSignal)) {
+                    true,
+                    // A repeat is what a person said again, not a greeting; the stream puts in its own answer of who reads it
+                    false,
+                    false,
+                    undefined,
+                    quotedAntiRepetitionPrompt
+                ), spaceName, botId, playerId, abortSignal, () => responseId)) {
                     if (chunk.usedReviewNotes) {
                         usedReviewNotes = true;
-                        continue;
-                    }
-                    if (chunk.reviewNews) {
-                        reviewNews.push(chunk.reviewNews);
                         continue;
                     }
                     if (chunk.githubAccess) {
@@ -2128,9 +2225,11 @@ export abstract class BaseBehavior {
             // full config — getFullConfig() can return null, silently disabling
             // the fallback when the bot is mid-config-update.
             if (aiProviderRef && this.aiService) {
+                // The line goes out on the reply as it is bound: what was said is quoted only into a reply for the asker alone (#1993)
+                const quoted = !this.bot || params.channel === 'dm' || typeof this.bot.replyReaderOf?.(responseId) === 'string' ? ` (${currentMessage.substring(0, 150)}...)` : '';
                 const fallbackPrompt =
                     `You keep catching yourself about to repeat the same thing you just said to ` +
-                    `the person you're talking to (${currentMessage.substring(0, 150)}...). ` +
+                    `the person you're talking to${quoted}. ` +
                     `Say one short, natural line that genuinely moves the conversation forward — ` +
                     `a new thought, a question, or a fresh angle. Do NOT repeat anything you already said. ` +
                     `No emojis, no apologies for repeating.`;
@@ -2152,7 +2251,7 @@ export abstract class BaseBehavior {
             }
         }
 
-        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}), ...(reviewNews.length ? { reviewNews } : {}) };
+        return { processed, processedMessage, responseId, ...(githubAccess ? { githubAccess } : {}), ...(toolsRan ? { toolsRan } : {}), ...(usedReviewNotes ? { usedReviewNotes } : {}) };
     }
 
     /**
@@ -2178,7 +2277,8 @@ export abstract class BaseBehavior {
             // Drain LLM-generated answers first (one-shot, no new generation)
             while (state.pendingAnswers.length > 0) {
                 const answer = state.pendingAnswers.shift()!;
-                const answerId = `bot-answer-${senderId}-${crypto.randomUUID()}`;
+                // Named for the person, so it goes as the turn it answers went (to them alone when that turn was theirs alone), never to everyone by default (#1993)
+                const answerId = `bot-answer-player-${senderId}-${crypto.randomUUID()}`;
                 this.bot?.sendStreamMessage(state.spaceName, answerId, '', true, answer);
             }
             if (state.messageQueue.length > 0) {
@@ -2207,7 +2307,9 @@ export abstract class BaseBehavior {
         /** When the line reached the bot; a line that waited in line keeps the time it came */
         heardAt = Date.now(),
         /** Who heard the line(s) this answers, for one that waited in line. Left out, it is the line the person just said */
-        answers?: ReadonlyArray<Heard | undefined>
+        answers?: ReadonlyArray<Heard | undefined>,
+        /** The turn answers the system's note about an action the person approved on their card in a bubble (#1658), not their words */
+        approvalNote = false
     ): Promise<'generated' | 'queued' | 'cancelled'> {
         this.pruneStaleConversations();
         // Taken before anything is awaited: the line was kept just now, and a later one may be kept while this one waits
@@ -2224,7 +2326,7 @@ export abstract class BaseBehavior {
         // Send update acknowledgment before starting new generation
         const convState = this.activeConversations.get(senderId);
         if (convState?.pendingUpdateMessage) {
-            this.sendStatusAck(spaceName, convState.pendingUpdateMessage);
+            this.sendStatusAck(spaceName, convState.pendingUpdateMessage, senderId);
             convState.pendingUpdateMessage = undefined;
         }
 
@@ -2233,7 +2335,10 @@ export abstract class BaseBehavior {
 
         this.startGeneration(senderId, spaceName, originalMessage);
         const started = this.activeConversations.get(senderId);
-        if (started) started.heardAt = heardAt;
+        if (started) {
+            started.heardAt = heardAt;
+            started.approvalNote = approvalNote;
+        }
         const capturedGen = started?.generation ?? 0;
         // The AbortController for THIS generation — passed to the stream so
         // cancel/update can actually stop the in-flight provider call.
@@ -2363,6 +2468,13 @@ export abstract class BaseBehavior {
         const state = this.activeConversations.get(senderId);
         if (!state || !state.isGenerating) return 'proceed';
 
+        // The bot is answering the note about an action this person approved on their card (#1658): what it says may hold what the
+        // tool said, so no quick model is asked about this line (its answer goes to everyone here). It waits quietly for its turn.
+        if (state.approvalNote) {
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard);
+            return 'queued';
+        }
+
         // Several people around a voice bot: what a person SAYS while it answers them is kept in line, and never asked about
         // (it costs a call each) nor allowed to cancel or rewrite the answer: the answer may be the one to "stop", and
         // room talk would replace it with an answer to the talk. A TYPED line is never room talk: it is checked as always,
@@ -2409,7 +2521,7 @@ export abstract class BaseBehavior {
                 currentState.pendingAnswers = [];
                 currentState.pendingUpdateMessage = undefined;
                 if (result.message) {
-                    this.sendStatusAck(currentState.spaceName, result.message);
+                    this.sendStatusAck(currentState.spaceName, result.message, senderId);
                 }
                 return 'cancelled';
             }
@@ -2447,7 +2559,7 @@ export abstract class BaseBehavior {
             default: {
                 // Send the LLM-generated acknowledgment immediately
                 if (result.message) {
-                    this.sendStatusAck(currentState.spaceName, result.message);
+                    this.sendStatusAck(currentState.spaceName, result.message, senderId);
                 }
                 await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', false, heardAt, heard);
                 return 'queued';
@@ -2486,7 +2598,7 @@ export abstract class BaseBehavior {
 
         if (state.messageQueue.length >= this.MAX_QUEUED_MESSAGES) {
             // The busy line is fixed text, never an AI call (#1159): a burst of messages must not cost replies
-            if (!quiet) this.sendStatusAck(state.spaceName, BUSY_LINE);
+            if (!quiet) this.sendStatusAck(state.spaceName, BUSY_LINE, senderId);
             return;
         }
 
@@ -2529,10 +2641,11 @@ export abstract class BaseBehavior {
         this.bot?.sendReplyLimitCard(spaceName, playerId, limit);
     }
 
-    private sendStatusAck(spaceName: string, text: string): void {
+    private sendStatusAck(spaceName: string, text: string, playerId?: number): void {
         if (!this.bot) return;
         const botId = this.bot.getBotId();
-        const statusId = `bot-${botId}-status-${crypto.randomUUID()}`;
+        // An answer to what one person said is named for them, so it goes as their turn went (to them alone when it was theirs alone, #1993)
+        const statusId = playerId === undefined ? `bot-${botId}-status-${crypto.randomUUID()}` : `bot-${botId}-status-player-${playerId}-${crypto.randomUUID()}`;
         this.bot.sendStreamMessage(spaceName, statusId, '', true, text);
     }
 
@@ -2566,7 +2679,7 @@ export abstract class BaseBehavior {
             ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
             mp3: 'audio/mpeg', wav: 'audio/wav', aac: 'audio/aac', flac: 'audio/flac', m4a: 'audio/mp4',
             mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', avi: 'video/x-msvideo', mkv: 'video/x-matroska',
-            txt: 'text/plain', md: 'text/markdown', html: 'text/html', htm: 'text/html', eml: 'message/rfc822',
+            txt: 'text/plain', md: 'text/markdown', html: 'text/html', htm: 'text/html',
             zip: 'application/zip', rar: 'application/vnd.rar', '7z': 'application/x-7z-compressed',
         };
         return mimeMap[ext];
@@ -2681,10 +2794,7 @@ export abstract class BaseBehavior {
                     ...(!textual ? {} : readAgain ? { readAgain: { mimeType: file.parsed!.mimeType } } : { text: keptTextOf(file.parsed) }),
                     // The note says so, and the Brick can tell them what happened when the file comes up
                     onFull: () => nameNote?.(file.note, `[file · "${file.upload.name.replace(/[[\]\n\r"]/g, ' ')}" · not kept: their Drive is full]`),
-                    onRef: (ref) => {
-                        if (file.upload.eventId) rememberReviewSource(where.botId, ref, file.upload.eventId);
-                        nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds }));
-                    },
+                    onRef: (ref) => nameNote?.(file.note, fileNote({ ref, name: file.upload.name, kind: file.kind, pages: file.pages, lengthSeconds: file.upload.lengthSeconds })),
                 };
             });
             void chatFileKeeper.keepAll(admin, jobs);

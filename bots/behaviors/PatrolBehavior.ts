@@ -1040,7 +1040,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                 context,
                 this.bot,
                 this.adminApiService
-            ), spaceName, botId, followerPlayer.userId, undefined)) {
+            ), spaceName, botId, followerPlayer.userId, undefined, () => arrivalResponseId)) {
                 if (chunk.reset) {
                     if (fullMessage) {
                         const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;
@@ -1220,7 +1220,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                 context,
                 this.bot,
                 this.adminApiService
-            ), spaceName, botId, followerPlayer.userId, undefined)) {
+            ), spaceName, botId, followerPlayer.userId, undefined, () => arrivalResponseId)) {
                 if (chunk.reset) {
                     if (fullMessage) {
                         const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;
@@ -1378,7 +1378,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                 context,
                 this.bot,
                 this.adminApiService
-            ), spaceName, botId, playerId, undefined)) {
+            ), spaceName, botId, playerId, undefined, () => greetingResponseId)) {
                 if (chunk.content) {
                     fullMessage = appendStreamedChunk(fullMessage, chunk.content);
                     
@@ -1548,7 +1548,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                 context,
                 this.bot,
                 this.adminApiService
-            ), spaceName, botId, playerId, undefined)) {
+            ), spaceName, botId, playerId, undefined, () => greetingResponseId)) {
                 if (chunk.reset) {
                     if (fullMessage) {
                         // Strip any deferred '[' that was not streamed to the frontend
@@ -1820,7 +1820,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                 undefined,
                 false,
                 true // a person said it
-            ), spaceName, botId, playerId, abortSignal)) {
+            ), spaceName, botId, playerId, abortSignal, () => responseId)) {
                 if (chunk.reset) {
                     if (abortSignal?.aborted) break;
                         batchFlush(batchState, sendBatch);
@@ -2052,7 +2052,7 @@ if (shouldRespond && !this.bot.getState().isMoving() && !this.bot.getIsFollowing
                 context,
                 this.bot,
                 this.adminApiService
-            ), spaceName, botId, playerId, undefined)) {
+            ), spaceName, botId, playerId, undefined, () => goodbyeResponseId)) {
                 if (chunk.reset) {
                     if (fullMessage) {
                         const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;

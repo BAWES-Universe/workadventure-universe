@@ -222,6 +222,8 @@ export interface BotPlayerMemory {
     pendingWork?: string;
     /** When that message was written (its `origin_server_ts`). Runtime only. */
     dmEventTs?: number;
+    /** Set only for a turn that may offer to ask a friend's Brick: the message, reread, and the model's call. Runtime only. */
+    friendAsk?: import('../server/FriendAskTool').FriendTurn;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */

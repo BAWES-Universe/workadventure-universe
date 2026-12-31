@@ -1,4 +1,3 @@
-import type { ReviewCard } from "@workadventure/shared-utils/src/ReviewCard";
 import type { IContent, MatrixEvent, Room } from "matrix-js-sdk";
 import { Direction, EventStatus, EventType, MatrixEventEvent, MsgType, RelationType } from "matrix-js-sdk";
 import type { Readable, Writable } from "svelte/store";
@@ -11,17 +10,11 @@ import {
     type AnswersCard,
 } from "@workadventure/shared-utils/src/AnswerSetting";
 import {
-    FILES_SEND_AGAIN_EVENT,
-    sendAgainContent,
-    type MissingFilesCard,
-} from "@workadventure/shared-utils/src/MissingFiles";
-import {
     CARD_PICTURES_EVENT,
     REPLY_BLOCKS_FIELD,
     wordsOutsideCards,
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
-import { readBotMissingFiles } from "../../Bots/BotMissingFiles";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
@@ -50,7 +43,6 @@ import { LL } from "../../../../i18n/i18n-svelte";
 import { readArtifactField, type ArtifactCard } from "../../../Artifacts/artifactCard";
 import { forwardFallbackBody, readForwarded } from "../../Forward/forwardWire";
 import { readBotSteps, type BotSteps } from "../../Bots/BotSteps";
-import { readBotReview } from "../../Bots/BotReview";
 import { readBotAnswers } from "../../Bots/BotAnswers";
 import { readNoteTranscript, type NoteTranscript, type NoteTranscriptNotice } from "../../Bots/BotTranscript";
 import type {
@@ -61,15 +53,14 @@ import type {
     DeleteState,
     SharedFileInfo,
 } from "../ChatConnection";
+import { byteLimit } from "../../../FileViewer/preview/preview";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
-import { isPageFile, PAGE_AUTO_BYTES } from "../../../FileViewer/htmlPage";
-import { forgetLaterAddress, laterAddress } from "../../../FileViewer/laterFiles";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
-import { holdMatrixMedia, resolveMatrixMediaUrl } from "./MatrixMedia";
+import { holdMatrixMedia, matrixPreview } from "./MatrixMedia";
 import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
 import { currentDeleteState, deleteStateOf, setDeleteState } from "./MatrixDeleteState";
 
@@ -160,9 +151,23 @@ function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): stri
 function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]): ChatMessageContent {
     const items = kinds.map((type, i) => ({ type, content: contents[i] }));
     const ready = items.filter((item) => item.content.url !== undefined);
+    const waiting = contents.filter((content) => content.loadFile);
+    const deferredFiles = waiting.length ? waiting : undefined;
     const loading = items.some(
-        (item) => item.content.url === undefined && !item.content.mediaFailed && !item.content.mediaGone
+        (item) =>
+            item.content.url === undefined &&
+            !item.content.loadFile &&
+            !item.content.mediaFailed &&
+            !item.content.mediaGone
     );
+    // A file that could not be fetched, beside files that could or that wait for a tap: it stays in the gallery as a line that says so
+    const missing = items
+        .filter((item) => item.content.url === undefined && !item.content.loadFile)
+        .map((item) => ({
+            name: item.content.filename ?? item.content.body ?? "",
+            gone: item.content.mediaGone === true,
+        }));
+    const unavailable = missing.length > 0 ? missing : undefined;
     const first = contents[0];
     // The words of a Matrix file are its body when that is not its name (MSC2530).
     const body = first.body?.trim() && first.body.trim() !== first.filename?.trim() ? first.body : "";
@@ -175,28 +180,29 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
             // What the gallery holds is known before its addresses are: a notification or a list line can say it.
             fileNames: items.map((item) => item.content.filename ?? item.content.body ?? ""),
             itemTypes: items.map((item) => galleryItemType(item.type)),
-            mediaFailed: !loading && ready.length === 0 ? true : undefined,
+            deferredFiles,
+            unavailable: !loading && deferredFiles ? unavailable : undefined,
+            mediaFailed: !loading && !deferredFiles && ready.length === 0 ? true : undefined,
             mediaGone:
                 !loading && ready.length === 0 && items.every((item) => item.content.mediaGone) ? true : undefined,
             // The send was a forward: its label and note are drawn over the gallery as over any forwarded message.
             forwarded: first.forwarded,
         };
     }
-    // A file that could not be fetched, beside files that could: it stays in the gallery as a line that says so
-    const unavailable = items
-        .filter((item) => item.content.url === undefined)
-        .map((item) => ({
-            name: item.content.filename ?? item.content.body ?? "",
-            gone: item.content.mediaGone === true,
-        }));
     return {
         body,
         url: ready[0].content.url,
         urls: ready.slice(1).map((item) => item.content.url as string),
         filename: undefined,
         fileNames: ready.map((item) => item.content.filename ?? item.content.body ?? ""),
+        deferredFiles,
+        itemMedia: ready.map(({ content: { thumbnail, fileSize, requestedFile } }) => ({
+            thumbnail,
+            fileSize,
+            requestedFile,
+        })),
         itemTypes: ready.map((item) => galleryItemType(item.type)),
-        unavailable: unavailable.length > 0 ? unavailable : undefined,
+        unavailable,
         forwarded: first.forwarded,
     };
 }
@@ -276,12 +282,8 @@ export class MatrixChatMessage implements ChatMessage {
     readonly ask: Writable<BotAsk | undefined>;
     /** A bot's steps line (#1545): the bot server updates this one message while the bot works. */
     readonly steps: Writable<BotSteps | undefined>;
-    /** A long file review's card: the bot server updates it in place while it works. */
-    readonly review: Writable<ReviewCard | undefined>;
     /** The card of a change to how much a Brick says; the bot server edits it once it is taken back. */
     readonly answers: Writable<AnswersCard | undefined>;
-    /** The row about files that did not arrive; the bot server edits it once it has sent them again. */
-    readonly missingFiles: Writable<MissingFilesCard | undefined>;
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
@@ -297,14 +299,8 @@ export class MatrixChatMessage implements ChatMessage {
     readonly canReact = writable(true);
     readonly canReply = writable(true);
     private isShown = false;
+    private previewLoad: AbortController | undefined;
     private mediaHold: MatrixMediaHold | undefined;
-    /** The person tapped "Load" on a file that was held back: from then on it is fetched like any other. */
-    private mediaAsked = false;
-    /** Fetches a held-back file's address when Save, Send to or Forward needs it. */
-    private readonly fetchLater = (): Promise<string | undefined> => {
-        const original = this.event.getOriginalContent();
-        return resolveMatrixMediaUrl(this.room.client, original.url ?? original.file);
-    };
     private myReactions = new Map<string, MyReaction>();
     /** The pictures events of a Brick's card reply that were told to this message as they came (the room timeline's own are read when the cards are). */
     private pictureEvents = new Map<string, MatrixEvent>();
@@ -338,9 +334,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.newJobOffer = cards.newJobOffer;
         this.guestChat = cards.guestChat;
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
-        this.review = writable(readBotReview(event.getSender(), this.stepsContent()));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
-        this.missingFiles = writable(readBotMissingFiles(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
         this.ask = writable(readBotAsk(event.getSender(), this.stepsContent(), this.latestContentReceivedAt()));
@@ -557,7 +551,6 @@ export class MatrixChatMessage implements ChatMessage {
         this.event.off(MatrixEventEvent.Decrypted, this.onDecrypted);
         if (this.groupMembers) get(this.groupMembers).forEach((member) => member !== this && member.destroy());
         this.releaseMedia();
-        forgetLaterAddress(this.id, this.fetchLater);
         this.relations?.destroy();
     }
 
@@ -746,16 +739,47 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     /** Files need the access token to download (authenticated media): the URL arrives once fetched. */
-    private loadMediaUrl() {
+    private loadMediaUrl(requested = false) {
         this.releaseMedia();
         if (!this.isShown || this.type === "text" || this.event.isDecryptionFailure()) return;
-        if (!this.mediaAsked && this.heldBackSize() !== undefined) return;
         const content = this.event.getOriginalContent();
         // In an encrypted chat, files sent by other apps (Element) are encrypted too: they come as `file`, not `url`.
         const info: unknown = content.info;
         let mimetype =
             typeof info === "object" && info !== null ? (info as Record<string, unknown>).mimetype : undefined;
         const filename = content.filename ?? content.body;
+        if (info && typeof info === "object" && this.type !== "audio" && !/\.html?$/i.test(String(filename))) {
+            const hint = info as Record<string, unknown>;
+            const source =
+                hint.thumbnail_file ?? (content.file || this.event.isEncrypted?.() ? undefined : hint.thumbnail_url);
+            if (source) {
+                const controller = new AbortController();
+                this.previewLoad = controller;
+                matrixPreview(this.room.client, source, controller.signal)
+                    .then((thumbnail) => {
+                        if (thumbnail && !controller.signal.aborted)
+                            this.content.update((value) => ({ ...value, thumbnail }));
+                    })
+                    .catch(() => undefined);
+            }
+        }
+        if (
+            !requested &&
+            !/\.html?$/i.test(String(filename)) &&
+            info &&
+            typeof info === "object" &&
+            "size" in info &&
+            typeof info.size === "number" &&
+            info.size > byteLimit()
+        ) {
+            const loadFile = () => {
+                if (!this.isShown || this.mediaHold) return;
+                this.content.update((value) => ({ ...value, loadFile: undefined, requestedFile: true }));
+                this.loadMediaUrl(true);
+            };
+            this.content.update((value) => ({ ...value, loadFile, requestedFile: false }));
+            return;
+        }
         if (mimetype === undefined && typeof filename === "string" && /\.svg$/i.test(filename)) {
             mimetype = "image/svg+xml";
         }
@@ -765,15 +789,7 @@ export class MatrixChatMessage implements ChatMessage {
             typeof mimetype === "string" ? mimetype : undefined
         );
         this.mediaHold = hold;
-        const failed = () => {
-            // A held-back file that did not come goes back to asking: its Load button is there again.
-            if (this.mediaAsked && this.heldBackSize() !== undefined) {
-                this.mediaAsked = false;
-                this.content.update((content) => ({ ...content, asked: undefined }));
-                return;
-            }
-            this.content.update((content) => ({ ...content, mediaFailed: true }));
-        };
+        const failed = () => this.content.update((content) => ({ ...content, mediaFailed: true }));
         hold.url
             .then((url) => {
                 if (this.mediaHold !== hold) return;
@@ -787,48 +803,17 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private releaseMedia() {
+        this.previewLoad?.abort();
+        this.previewLoad = undefined;
         this.mediaHold?.release();
         this.mediaHold = undefined;
     }
 
-    /**
-     * The size of a web page file too big to download before the person asks (`PAGE_AUTO_BYTES`), else undefined. A
-     * file sent with others is in their gallery, which fetches all of them. The size is the sender's word: the card
-     * checks the real one before it runs the page.
-     */
-    private heldBackSize(): number | undefined {
-        if (this.type !== "file" || this.event.isRedacted()) return undefined;
-        const content = this.event.getOriginalContent();
-        // Read from the content: an encrypted message's `groupTag` is set only after its content is first read.
-        if (readMediaGroup(content) !== undefined || !isPageFile(this.getMediaFileName(content))) return undefined;
-        const info: unknown = content.info;
-        const size = typeof info === "object" && info !== null ? (info as Record<string, unknown>).size : undefined;
-        return typeof size === "number" && size > PAGE_AUTO_BYTES ? size : undefined;
-    }
-
-    private loadHeldBack(): void {
-        if (this.mediaAsked) return;
-        this.mediaAsked = true;
-        this.content.update((content) => ({ ...content, asked: true }));
-        this.loadMediaUrl();
-    }
-
     private getMessageContent(): ChatMessageContent {
-        const content = this.getArrivedContent();
-        const size = this.heldBackSize();
-        if (size === undefined) return content;
-        const address = laterAddress(this.id, this.fetchLater);
-        // It stays on the content once loaded too: released and shown again, the file is still one that is asked for.
-        return {
-            ...content,
-            deferred: { size, address, load: () => this.loadHeldBack() },
-            asked: this.mediaAsked || undefined,
-        };
-    }
-
-    /** What the message says, without its file's address. */
-    private getArrivedContent(): ChatMessageContent {
         const content = this.readMessageContent();
+        const info: unknown = this.event.getOriginalContent().info;
+        if (this.type !== "text" && info && typeof info === "object" && "size" in info && typeof info.size === "number")
+            content.fileSize = info.size;
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
         const original = this.event.getOriginalContent();
@@ -870,7 +855,6 @@ export class MatrixChatMessage implements ChatMessage {
             this.guestChat.length > 0 ||
             this.transcriptNotice ||
             get(this.steps) ||
-            get(this.review) ||
             get(this.answers) ||
             get(this.ask)
         );
@@ -1250,13 +1234,6 @@ export class MatrixChatMessage implements ChatMessage {
         if (steps) this.steps.set(steps);
     }
 
-    /** An update of a review card: only its own sender can change it. */
-    public modifyReview(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
-        if (!sender || sender !== this.event.getSender()) return;
-        const review = readBotReview(sender, newContent);
-        if (review) this.review.set(review);
-    }
-
     /** An update of the card of a change to how much a Brick says: only its own sender can change it. */
     public modifyAnswers(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
         if (!sender || sender !== this.event.getSender()) return;
@@ -1270,24 +1247,6 @@ export class MatrixChatMessage implements ChatMessage {
             this.room.roomId,
             ANSWERS_UNDO_EVENT as never,
             answersUndoContent(this.id) as never
-        );
-    }
-
-    /** An update of the row about files that did not arrive: only its own sender can change it. */
-    public modifyMissingFiles(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
-        if (!sender || sender !== this.event.getSender()) return;
-        const files = readBotMissingFiles(sender, newContent);
-        if (files) this.missingFiles.set(files);
-    }
-
-    /** "Send again" on that row: the event names the row and nothing else; the bot server reads which files from what it kept. */
-    async sendFilesAgain(): Promise<void> {
-        const card = get(this.missingFiles);
-        if (!card) return;
-        await this.room.client.sendEvent(
-            this.room.roomId,
-            FILES_SEND_AGAIN_EVENT as never,
-            sendAgainContent(card, this.id) as never
         );
     }
 

@@ -6,16 +6,13 @@
     import { roomListVisibilityStore } from "../../Stores/ModalStore";
     import { exploreFoldedWorldsStore, exploreStore, universeNameStore } from "../../Stores/ExploreStore";
     import { gameManager } from "../../Phaser/Game/GameManager";
-    import LL, { locale } from "../../../i18n/i18n-svelte";
-    import { showcaseWords } from "../../../i18n/showcase";
-    import { openShowcase } from "../../Artifacts/Discover/open";
-    import { loadRoomShowcase, roomShowcase } from "../../Artifacts/Discover/Showcase/state";
+    import LL from "../../../i18n/i18n-svelte";
     import { fold } from "../../Utils/foldTransition";
     import ExploreRoomCard from "./ExploreRoomCard.svelte";
     import { displayName } from "./exploreText";
-    import { IconChevronDown, IconChevronRight, IconPlanet, IconSearch, IconSparkles, IconX } from "@wa-icons";
+    import { IconChevronDown, IconPlanet, IconSearch, IconX } from "@wa-icons";
 
-    // "Rooms in {Universe}": every room the player may see in this universe, one row per world (theirs first), rooms
+    // "Explore {Universe}": every room the player may see in this universe, one row per world (theirs first), rooms
     // most visited first. Picking a room moves there in-game, like Orbit's Visit, without reloading the page.
 
     let search = "";
@@ -23,7 +20,6 @@
     onMount(() => {
         // Visits and stars move: show what we have and refresh it.
         exploreStore.refresh();
-        void loadRoomShowcase();
     });
 
     function matches(query: string, world: UniverseWorldDescription, room: UniverseRoomDescription): boolean {
@@ -84,13 +80,6 @@
         if (room.isCurrent) return;
         // Between scenes (a map exit already under way) there is none to move: that move wins.
         gameManager.tryGetCurrentGameScene()?.goToRoom(room.roomUrl);
-    }
-
-    function openRoomShowcase() {
-        const view = $roomShowcase;
-        if (!view) return;
-        close();
-        openShowcase({ universeId: view.universeId });
     }
 
     function onKeydown(event: KeyboardEvent) {
@@ -156,26 +145,6 @@
         </div>
 
         <div class="overflow-y-auto pb-3 min-h-40">
-            {#if $roomShowcase?.open && !query}
-                {@const universe = $roomShowcase.universeName}
-                <div class="px-4 sm:px-6 pb-2">
-                    <button
-                        type="button"
-                        class="showcase m-0 flex w-full items-center gap-3 rounded-2xl px-4 py-2.5 text-start text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
-                        data-testid="explore-showcase"
-                        on:click={openRoomShowcase}
-                    >
-                        <IconSparkles font-size="18" class="shrink-0 text-violet-300" aria-hidden="true" />
-                        <span class="grow min-w-0">
-                            <span class="block truncate text-sm font-bold"
-                                ><bdi>{showcaseWords($locale).name.replace("{universe}", () => universe)}</bdi></span
-                            >
-                            <span class="block text-xs text-white/70">{showcaseWords($locale).roomsNote}</span>
-                        </span>
-                        <IconChevronRight font-size="18" class="shrink-0 rtl:-scale-x-100" aria-hidden="true" />
-                    </button>
-                </div>
-            {/if}
             {#if !$exploreStore.universe && $exploreStore.status === "loading"}
                 <p class="m-0 px-6 py-10 text-center muted" role="status">
                     {$LL.actionbar.explore.loading()}
@@ -280,10 +249,6 @@
     .explore-search-input::-webkit-search-decoration {
         -webkit-appearance: none;
         appearance: none;
-    }
-    .showcase {
-        background: linear-gradient(110deg, rgba(132, 40, 255, 0.24), rgba(70, 84, 250, 0.2));
-        border: 1px solid rgba(167, 139, 250, 0.45);
     }
     .muted {
         color: hsl(250 15% 74%);

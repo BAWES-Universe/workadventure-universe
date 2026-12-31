@@ -16,11 +16,10 @@
     import { previewRepeatsACard } from "../../Bots/ReplyCards/replyCardLinks";
     import { messageCardTaps } from "../../Bots/ReplyCards/cardTaps";
     import BotRoomCard from "../../Bots/BotRoomCard.svelte";
+    import FriendCard from "../../Bricks/Friends/FriendCard.svelte";
+    import { friendNote } from "../../Bricks/Friends/FriendNote";
     import BotStepsLine from "../../Bots/BotStepsLine.svelte";
-    import BotReviewCard from "../../Bots/BotReviewCard.svelte";
     import BotAnswersCard from "../../Bots/BotAnswersCard.svelte";
-    import BotMissingFilesCard from "../../Bots/BotMissingFilesCard.svelte";
-    import { nothingMissing } from "../../Bots/BotMissingFiles";
     import BrickWorkCard from "../../Bricks/BrickWorkCard.svelte";
     import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
@@ -28,7 +27,8 @@
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
     import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
-    import { pageCardStandsAlone, showsPageAsCard } from "./MessageActions/messageActions";
+    import { universeEmojis } from "../../../Components/EmojiPicker/customEmoji";
+    import { emojiPictureFor, onlyEmojis } from "../../../Components/EmojiPicker/customEmojiHtml";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
     import MessageText from "./Message/MessageText.svelte";
@@ -45,7 +45,7 @@
     import MessageActionMenu from "./MessageActions/MessageActionMenu.svelte";
     import QuotedMessage from "./MessageActions/QuotedMessage.svelte";
     import { messageGestures } from "./MessageActions/messageGestures";
-    import { availableActions, hasAnyAction, replyTo } from "./MessageActions/availableActions";
+    import { availableActions, hasAnyAction, openReactionPicker, replyTo } from "./MessageActions/availableActions";
     import { flashMessage } from "./Details/Pins";
     import { drawEveryHeldMessage } from "./DrawnMessages";
     import { chatTime } from "./MessageTime";
@@ -79,6 +79,7 @@
      */
     let forwardInBar = true;
     const actions = availableActions(message);
+    const friend = replyDepth === 0 ? friendNote(message) : undefined;
     /** One bar button and the gap before it. */
     const BAR_BUTTON_WIDTH = 31;
 
@@ -135,10 +136,6 @@
         messageId: id,
         sentAt: date ?? undefined,
         brickDirect: message.brickDirect === true,
-        brick: showsPageAsCard(message),
-        chatId: sender?.chatId,
-        uuid: sender?.uuid,
-        nearby: message instanceof ProximityChatMessage,
     });
 
     $: senderPicture = personPicture($wokaByChatId, sender?.chatId, sender?.pictureStore) ?? readable(undefined);
@@ -181,16 +178,9 @@
     // A bot's steps line (#1545) is drawn without a bubble and takes no replies or reactions
     const steps = message.steps ?? readable(undefined);
     $: isSteps = $steps !== undefined && replyDepth === 0 && !isQuotedMessage;
-    // A long file review's card is drawn the same way: its own box, no bubble, no replies or reactions
-    const review = message.review ?? readable(undefined);
-    $: isReview = $review !== undefined && replyDepth === 0 && !isQuotedMessage;
     // The card of a change to how much a Brick says is its own surface: no bubble around it, no replies or reactions
     const answers = message.answers ?? readable(undefined);
     $: isAnswers = $answers !== undefined && replyDepth === 0 && !isQuotedMessage;
-    // The row about files that did not arrive sits under the reply with no bubble; once every file is there it is gone
-    const missingFiles = message.missingFiles ?? readable(undefined);
-    $: isMissingFiles = $missingFiles !== undefined && replyDepth === 0 && !isQuotedMessage;
-    $: filesAllThere = isMissingFiles && $missingFiles !== undefined && nothingMissing($missingFiles) && !$isDeleted;
 
     // A message still on its way to the chat server (words written while a Brick's chat was being made): faded until it is there
     const sending = message.sending ?? readable(false);
@@ -206,9 +196,8 @@
         !plain &&
         !unsent &&
         !isSteps &&
-        !isReview &&
         !isAnswers &&
-        !isMissingFiles &&
+        !$friend &&
         replyDepth === 0 &&
         !isQuotedMessage &&
         !$isDeleted &&
@@ -276,8 +265,19 @@
     $: artifactCard = $isDeleted
         ? undefined
         : message.artifact ?? readArtifactLine($content?.body, sender?.isBot === true);
-    $: pageAlone = !$isDeleted && $content !== undefined && pageCardStandsAlone(message, contentType, $content);
     $: hasLinkCard = replyDepth === 0 && !isQuotedMessage && (contentType === "text" || contentType === "proximity");
+    // A message of emojis alone stands without a bubble, unless the bubble has something else to hold
+    $: bare =
+        hasLinkCard &&
+        !quotedMessage &&
+        !$content?.forwarded &&
+        !notSent &&
+        !showNotSentLine &&
+        !deleteFailed &&
+        !$isDeleted &&
+        !isAnswers &&
+        $selectedChatMessageToEdit?.id !== id &&
+        onlyEmojis($content?.body ?? "", emojiPictureFor($content, $universeEmojis));
     // A video or app link that ends the message is shown by its card, not as a long address. Only what is shown
     // changes: the message keeps its link for copying, replies and bots.
     // Some messages (images, files, deleted ones, some bots') come without a text body: they are shown as they are.
@@ -327,7 +327,6 @@
     } select-text block-user-action messageContainer items-center`}
     class:menu-open={menuOpen}
     class:bar-open={barOpen}
-    class:files-arrived={filesAllThere}
     class:top-level={replyDepth === 0}
     bind:this={messageRef}
     on:mouseenter={placeBar}
@@ -395,7 +394,6 @@
             class:sending={$sending}
             aria-busy={$sending}
             class:steps-line={isSteps}
-            class:review-card={isReview}
             class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
@@ -403,23 +401,22 @@
             !messageFromSystem &&
             !$isDeleted &&
             !isSteps &&
-            !isReview &&
             !isAnswers &&
-            !isMissingFiles &&
+            !$friend &&
             !artifactCard &&
-            !pageAlone &&
             !bareRoomCard &&
-            replyDepth === 0
+            replyDepth === 0 &&
+            !bare
                 ? 'bg-contrast'
                 : ''}
                     {isMyMessage &&
             !messageFromSystem &&
             !$isDeleted &&
             !artifactCard &&
-            !pageAlone &&
             !bareRoomCard &&
             replyDepth === 0 &&
-            !notSent
+            !notSent &&
+            !bare
                 ? 'u-bubble-mine'
                 : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
@@ -459,18 +456,13 @@
 
                 {#if isSteps}
                     <BotStepsLine {steps} />
-                {:else if isReview}
-                    <BotReviewCard {review} messageId={id} />
                 {:else if isAnswers}
                     <BotAnswersCard
                         {answers}
                         undo={message.undoAnswers && (() => message.undoAnswers?.() ?? Promise.resolve())}
                     />
-                {:else if isMissingFiles}
-                    <BotMissingFilesCard
-                        files={missingFiles}
-                        sendAgain={message.sendFilesAgain && (() => message.sendFilesAgain?.() ?? Promise.resolve())}
-                    />
+                {:else if $friend}
+                    <FriendCard note={$friend} sender={sender?.chatId} fallback={$content?.body ?? ""} />
                 {:else if !notSent}
                     {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
                         <MessageForwarded forwarded={$content.forwarded} part="label" />
@@ -507,14 +499,12 @@
                     {:else if $content.loadFile}
                         <MessageFile {content} />
                     {:else if !hasLinkCard}
-                        <div class:artifact-card-holder={pageAlone} class:contents={!pageAlone}>
-                            <svelte:component
-                                this={messageType[contentType]}
-                                on:updateMessageBody={updateMessageBody}
-                                {content}
-                                {...galleryProps}
-                            />
-                        </div>
+                        <svelte:component
+                            this={messageType[contentType]}
+                            on:updateMessageBody={updateMessageBody}
+                            {content}
+                            {...galleryProps}
+                        />
                     {:else}
                         {#if shownBody !== ""}
                             <svelte:component
@@ -625,9 +615,16 @@
                     </p>
                 {/if}
                 {#if $reactionsWithUsers.length > 0}
-                    <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
+                    <MessageReactions
+                        classes={isMyMessage ? "right-2" : "left-2"}
+                        mine={isMyMessage}
+                        reactions={$reactionsWithUsers}
+                        onAddReaction={actionable && $actions.react
+                            ? (anchor) => openReactionPicker(message, bubbleRef ?? anchor)
+                            : undefined}
+                    />
                 {/if}
-                {#if $isModified && !isSteps && !isReview && !isAnswers && !isMissingFiles}
+                {#if $isModified && !isSteps && !isAnswers}
                     <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
                         ({$LL.chat.messageEdited()})
                     </div>
@@ -662,11 +659,6 @@
         overflow-x: clip;
     }
 
-    /* Every file the row named is there by now */
-    #message.files-arrived {
-        display: none;
-    }
-
     #message.menu-open {
         z-index: 60;
     }
@@ -682,6 +674,12 @@
         opacity: 0;
         pointer-events: none;
         transition: opacity 120ms ease;
+    }
+
+    /* An emoji's card is open over this message: the quick bar makes way for it */
+    :global(#message[data-emoji-card]) .options {
+        opacity: 0 !important;
+        pointer-events: none !important;
     }
 
     .options.side {
@@ -858,10 +856,6 @@
         color: rgb(255 255 255 / 0.55);
     }
 
-    /* A review card brings its own box and width */
-    .message.review-card {
-        background: transparent;
-    }
     /* A bot's steps line is as wide as its words */
     .message.steps-line {
         min-width: 0;
@@ -871,11 +865,6 @@
     .artifact-card-holder {
         width: 318px;
         max-width: 100%;
-    }
-    .artifact-card-holder :global(.brick-page) {
-        width: 100%;
-        max-width: 100%;
-        margin: 0;
     }
 
     .message {

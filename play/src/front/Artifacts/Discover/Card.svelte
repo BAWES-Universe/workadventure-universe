@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
     import { savedWords } from "../../../i18n/savedGallery";
@@ -9,20 +10,26 @@
     import { requestedMaker } from "./Saved/navigation";
     import AddButton from "./Saved/AddButton.svelte";
     import Cover from "./Cover.svelte";
+    import Numbers from "./Numbers.svelte";
+    import { applyStar, onStar } from "./model";
 
     export let card: DiscoverCard;
     export let onOpen: (card: DiscoverCard) => void;
     // On a universe's Showcase, its maker can take their own work out from the card's menu
     export let takeOut: (() => void) | undefined = undefined;
-    // A Showcase's members-only work: no star, collection or report, and its maker can move it to a newer version
-    export let plain = false;
-    export let update: (() => void) | undefined = undefined;
-    export let note: string | undefined = undefined;
     $: words = discoverWords($locale);
     let format: Format;
     $: format = card.kind === "brick_template" ? "brick_template" : card.artifactKind ?? "page";
     $: line = creditLine(card, $locale);
     $: credit = line && savedWords($locale).byName.replace("{name}", () => line ?? "");
+
+    onDestroy(
+        onStar((kind, id, star) => {
+            if (card.kind !== kind || card.subjectId !== id) return;
+            applyStar(card, star);
+            card = card;
+        })
+    );
 
     function seen(node: HTMLElement) {
         if (typeof IntersectionObserver === "undefined") return;
@@ -58,25 +65,17 @@
             {:else}<bdi>{credit}</bdi>{/if}
         </div>
     {/if}
-    {#if note}<div class="note">{note}</div>{/if}
-    <!-- With nothing to do with it, a card has no menu -->
-    {#if !plain || takeOut || update}
-        <Actions {card} {plain} compact>
-            <svelte:fragment slot="extra">
-                {#if !plain}<AddButton item={card} />{/if}
-                {#if update}
-                    <button type="button" class="take-out" data-testid="showcaseUpdate" on:click={update}
-                        >{showcaseWords($locale).updateVersion}</button
-                    >
-                {/if}
-                {#if takeOut}
-                    <button type="button" class="take-out" data-testid="showcaseTakeOut" on:click={takeOut}
-                        >{showcaseWords($locale).takeOut}</button
-                    >
-                {/if}
-            </svelte:fragment>
-        </Actions>
-    {/if}
+    <Numbers stars={card.stars} opened={card.opened} made={card.made} fresh={card.isNew} />
+    <Actions {card} compact>
+        <svelte:fragment slot="extra">
+            <AddButton item={card} />
+            {#if takeOut}
+                <button type="button" class="take-out" data-testid="showcaseTakeOut" on:click={takeOut}
+                    >{showcaseWords($locale).takeOut}</button
+                >
+            {/if}
+        </svelte:fragment>
+    </Actions>
 </article>
 
 <style>
@@ -125,7 +124,6 @@
         line-height: 1.32;
     }
     small,
-    .note,
     .credit {
         font-size: 12px;
         color: #c2bbd0;

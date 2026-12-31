@@ -14,14 +14,14 @@ import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 import { installEmailRedaction } from "./redactEmails";
 
 import { randomUUID } from 'crypto';
-import { watchFileLimits } from './watchFileLimits';
 import { BotManager } from './BotManager';
 import { BotAPI } from './BotAPI';
 import { deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
-import { BrickRunner } from './BrickRunner';
+import { BrickGoodNews } from './BrickGoodNews';
+import { BrickRunner, type BrickSpeaker } from './BrickRunner';
 import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
@@ -32,7 +32,7 @@ import { readWebPageForTool } from '../ai/AIService';
 import { botMatrixId, matrixIntentionallyOff, readMatrixConfig } from '../matrix/MatrixConfig';
 import { OrbitActions } from '../mcp/OrbitActions';
 import { askOrbitAboutAppUse, sayOwnerNote, settleWithOrbit } from '../mcp/AppUse';
-import { ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
+import { carryOnNearby, ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
 import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
 import { verifyMatrixRegistration } from '../matrix/verifyMatrixRegistration';
@@ -235,6 +235,8 @@ const approvals = new ToolApprovals({
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
+    // In a bubble the bot carries on too, for the person who tapped (#1658): without it the tool ran and its answer went nowhere
+    nearbyFollowUp: (outcome) => carryOnNearby(botManager.getBot(outcome.botId), outcome),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);
@@ -270,6 +272,9 @@ const BRICK_WORK_EVERY_MS = 10 * 1000;
 let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
+// Good news about a person's work (Orbit allows one a week each, so asking now and then is enough)
+let brickGoodNews: BrickGoodNews | undefined;
+const GOOD_NEWS_EVERY_MS = 30 * 60 * 1000;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
@@ -349,15 +354,11 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
+        friendDraft: (botId, question) => dmReplyService.friendDraft(botId, question),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
-        sentAgain: (botId, person, roomId, item) => dmReplyService.keepSentFile(botId, person, roomId, item),
         rooms: botRegistry,
         uploadAttachment,
-        stopReview: async (botId, userUuid, reviewId, roomId) => {
-            const ended = await adminApiService.endFileReview(botId, userUuid, reviewId, 'you_stopped', roomId);
-            return ended.ok ? ended.review : null;
-        },
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
         noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
@@ -435,6 +436,16 @@ async function setupMatrix(): Promise<void> {
     };
     brickSweepInterval = setInterval(() => void adminApiService.sweepBricks(), BRICK_SWEEP_EVERY_MS);
     brickSweepInterval.unref?.();
+    const brickSpeaker: BrickSpeaker = {
+        // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
+        say: async (brickId, matrixUserId, text, transactionId, extra) => {
+            const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
+            return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
+        },
+    };
+    // Good news about a person's own work on Discover, in the same chat
+    brickGoodNews = new BrickGoodNews({ claim: () => adminApiService.claimGoodNews(), keepTold: (id) => adminApiService.keepGoodNewsTold(id) }, brickSpeaker);
+    brickGoodNews.start(GOOD_NEWS_EVERY_MS);
     // Reminders (#2002): what Orbit says is due is said in the owner's own chat with their Brick
     brickRunner = new BrickRunner(
         {
@@ -446,13 +457,7 @@ async function setupMatrix(): Promise<void> {
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
             keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
         },
-        {
-            // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-            say: async (brickId, matrixUserId, text, transactionId, extra) => {
-                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
-                return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
-            },
-        },
+        brickSpeaker,
         console,
         // Watches, briefings and goals run on the Brick's own model, as system jobs
         new ModelTaskRunner({
@@ -521,8 +526,6 @@ if (isDevelopment) {
     console.log('[BotServer] AutoPilot disabled (production mode)');
 }
 
-let stopFileLimits: (() => void) | undefined;
-
 // Graceful shutdown handler
 async function shutdown(signal: string) {
     console.log(`[BotServer] Received ${signal}, shutting down gracefully...`);
@@ -535,11 +538,11 @@ async function shutdown(signal: string) {
         brickRunner?.stop();
         brickWork?.stop();
         computerReports?.stop();
+        brickGoodNews?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();
 
-        stopFileLimits?.();
         voiceLoadWatch?.stop();
         fileReadingWatch?.stop();
         
@@ -566,7 +569,6 @@ async function start() {
         startFileReadingWatch(loadMeter);
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
-        stopFileLimits = await watchFileLimits(ADMIN_API_URL);
         await setupMatrix();
         botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
 

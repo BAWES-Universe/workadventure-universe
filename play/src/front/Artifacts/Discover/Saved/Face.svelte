@@ -1,5 +1,5 @@
 <script lang="ts">
-    import { webAddress } from "./api";
+    import { imageSource } from "./api";
 
     export let layers: string[] | undefined = undefined;
 </script>
@@ -7,7 +7,7 @@
 {#if layers?.length}
     <span class="face" aria-hidden="true">
         {#each layers as layer, position (position)}
-            {@const src = webAddress(layer)}
+            {@const src = imageSource(layer)}
             {#if src}<img {src} alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" />{/if}
         {/each}
     </span>

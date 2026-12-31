@@ -18,6 +18,7 @@ import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation,
 import { brickLimitFrom } from '../ai/BrickLimit';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
+import { goodNewsOf, type GoodNews } from './BrickGoodNews';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
 import { computerJobsNowOf, type ComputerJobsNow } from '../ai/ComputerJobsNow';
 import { parseAnswerSetting, type AnswerLength, type AnswerSetting } from '../../libs/shared-utils/src/AnswerSetting';
@@ -1971,6 +1972,29 @@ export class AdminApiService {
             return true;
         } catch (error) {
             console.warn('[AdminApiService] Could not keep that a wait was told:', error instanceof Error ? error.message : error);
+            return false;
+        }
+    }
+
+    /** The good news to tell people about their work on Discover now. None from an Orbit from before this; throws when Orbit cannot be asked. */
+    async claimGoodNews(): Promise<GoodNews[]> {
+        try {
+            const response = await this.brickCall<{ news?: unknown }>('post', 'api/bricks/news/due', {}, undefined, BRICK_CLAIM_TIMEOUT_MS);
+            const news = Array.isArray(response.data?.news) ? response.data.news : [];
+            return news.map(goodNewsOf).filter((one): one is GoodNews => one !== null);
+        } catch (error) {
+            if ((error as { response?: { status?: number } })?.response?.status === 404) return [];
+            throw error;
+        }
+    }
+
+    /** The news went out. Called only after it did. True when Orbit kept it. */
+    async keepGoodNewsTold(id: string): Promise<boolean> {
+        try {
+            await this.brickCall('post', `api/bricks/news/${encodeURIComponent(id)}/told`, {});
+            return true;
+        } catch (error) {
+            console.warn('[AdminApiService] Could not keep that good news was told:', error instanceof Error ? error.message : error);
             return false;
         }
     }

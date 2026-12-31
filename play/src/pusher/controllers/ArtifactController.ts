@@ -607,7 +607,7 @@ export class ArtifactController extends BaseHttpController {
             });
         });
 
-        for (const endpoint of ["collections", "makers", "showcases"] as const) {
+        for (const endpoint of ["collections", "makers"] as const) {
             const path = `/artifacts/${endpoint}`;
             this.app.options(path, (_req: Request, res: Response) => res.status(200).send(""));
             this.app.post(path, [authenticated], async (req: Request, res: ResponseWithUserIdentifier) => {
@@ -624,7 +624,7 @@ export class ArtifactController extends BaseHttpController {
                             viewer(request.chat),
                             request.output,
                             undefined,
-                            ["not_listed", "changed", "full", "too_many", "removed"]
+                            ["not_listed", "changed", "full", "too_many"]
                         );
                     },
                     true,

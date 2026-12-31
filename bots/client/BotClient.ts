@@ -5,7 +5,6 @@
  * allowing bots to fully participate in the game world.
  */
 
-import { botFileLimits, MiB } from '../services/FileLimits';
 import { StreamHider, hideSecrets, hideSecretsInAsk } from '../server/hideSecretsInChat';
 import WebSocket from 'ws';
 import { activeMatrixConfig, botMatrixId } from '../matrix/MatrixConfig';
@@ -48,7 +47,7 @@ import { VOICE_BOT_TAG } from '../voice/VoiceBotTag';
 import { MeetingPresence, type MeetingArea } from '../voice/MeetingAreas';
 import { voiceOrbitSettings, voiceReplyLimits, voiceWorkerSettings } from '../voice/settings';
 import { BotVoiceSettings } from '../voice/VoiceSettings';
-import { BotSpeech, playerOf } from '../voice/BotSpeech';
+import { BotSpeech } from '../voice/BotSpeech';
 import { OrbitTurnGate, pausedLine } from '../voice/VoiceAllowance';
 import { ListeningBudget } from '../voice/VoiceListening';
 import { sharedNoteHearing } from '../voice/NoteHearingWiring';
@@ -537,45 +536,30 @@ export class BotClient {
      * go no further; when Orbit cannot answer and the bot has no earlier answer for them, they are told so each time.
      * Never throws.
      */
-    private async mayChat(spaceName: string, senderId: number, message: object | undefined, senderSpaceUserId?: string): Promise<boolean> {
+    private async mayChat(spaceName: string, senderId: number, message: object, senderSpaceUserId?: string): Promise<boolean> {
         // A meeting room's chat is not the bot's to answer: there the bot only takes part in the audio
         if (this.isMeetingSpace(spaceName)) return false;
         // A call was allowed by Orbit's "Call" rule when it was started, and only its caller and this bot are in it: a space that only
         // starts like a call's (it is not exactly one a call makes, or it is another bot's), or a sender who is not the caller, is not one
-        if (isCallSpaceName(spaceName)) {
-            if (!message && !this.callerIds.has(spaceName)) return false;
-            return this.ownCall(spaceName) !== undefined && this.isCaller(spaceName, senderSpaceUserId);
-        }
+        if (isCallSpaceName(spaceName)) return this.ownCall(spaceName) !== undefined && this.isCaller(spaceName, senderSpaceUserId);
         const gate = this.accessGate;
-        // No gate installed means the spoken preflight cannot establish permission.
-        if (!gate || !this.behavior) return message !== undefined;
+        if (!gate || !this.behavior) return true;
         // Someone's first words can arrive just before the game says who they are: asking Orbit now would take a
         // signed-in member for a guest. Their join may be right behind it in the same batch, so the message is not
         // waited for here (that would hold the join back too): it is handled again a moment later, and after a few
         // seconds the person is asked about as the guest they look like.
         if (!this.behavior.isPersonKnown(senderId)) {
-            // A spoken preflight has no chat event to retry, so it waits a few seconds here for the game to say who it is (the same time a first
-            // typed message gets). Until then nothing is disclosed: if the person is still unknown the line is dropped without being read.
-            if (!message) {
-                for (let waited = 0; this.behavior?.isPersonKnown(senderId) === false && waited < BotClient.PERSON_WAIT_MS; waited += BotClient.PERSON_RETRY_MS) {
-                    await new Promise((resolve) => setTimeout(resolve, BotClient.PERSON_RETRY_MS));
-                }
-                if (!this.behavior?.isPersonKnown(senderId)) return false;
-            } else {
-                const tries = this.chatIdentityTries.get(message) ?? 0;
-                if (tries * BotClient.PERSON_RETRY_MS < BotClient.PERSON_WAIT_MS) {
-                    this.chatIdentityTries.set(message, tries + 1);
-                    setTimeout(() => {
-                        this.handleSubMessage(message).catch((error) => {
-                            Sentry.captureException(error instanceof Error ? error : new Error(String(error)));
-                        });
-                    }, BotClient.PERSON_RETRY_MS);
-                    return false;
-                }
+            const tries = this.chatIdentityTries.get(message) ?? 0;
+            if (tries * BotClient.PERSON_RETRY_MS < BotClient.PERSON_WAIT_MS) {
+                this.chatIdentityTries.set(message, tries + 1);
+                setTimeout(() => {
+                    this.handleSubMessage(message).catch((error) => {
+                        Sentry.captureException(error instanceof Error ? error : new Error(String(error)));
+                    });
+                }, BotClient.PERSON_RETRY_MS);
+                return false;
             }
         }
-        // A refusal of a private spoken preflight must not itself create a public chat line.
-        if (!message) return (await this.chatVerdict(gate, this.behavior.getPersonForAccess(senderId))).kind === 'allowed';
         return this.chatAllowed(gate, spaceName, senderId);
     }
 
@@ -1776,7 +1760,7 @@ export class BotClient {
     /** Follow HTTP redirects with SSRF validation on each hop (max 5 hops). */
     private async fetchWithRedirectFollow(
         url: string,
-        init: RequestInit & { signal: AbortSignal; maxBytes: number },
+        init: RequestInit & { signal: AbortSignal },
         redirectCount = 0,
     ): Promise<Response> {
         if (redirectCount > 5) {
@@ -1800,7 +1784,7 @@ export class BotClient {
         // (never a second lookup that could answer with a private one). Redirects come back here to be checked as well.
         let response: Response;
         try {
-            response = await pinnedFetch(url, { signal: init.signal, timeoutMs: 30_000, maxBytes: init.maxBytes });
+            response = await pinnedFetch(url, { signal: init.signal, timeoutMs: 30_000, maxBytes: 25 * 1024 * 1024 });
         } catch (error) {
             if (error instanceof RefusedAddressError) {
                 throw new Error(`[BotClient] URL hostname '${parsedUrl.hostname}' resolves to a private/internal IP address or cannot be resolved`);
@@ -1843,19 +1827,17 @@ export class BotClient {
         const controller = new AbortController();
         const timeoutId = setTimeout(() => controller.abort(), 30_000); // 30s timeout
 
-        const limits = botFileLimits();
-        const maxBytes = (mimeType?.startsWith('image/') ? limits.brickImageMb : limits.brickReadMb) * MiB;
+        const MAX_SIZE = 25 * 1024 * 1024;
 
         try {
-            const response = await this.fetchWithRedirectFollow(url, { signal: controller.signal, maxBytes });
+            const response = await this.fetchWithRedirectFollow(url, { signal: controller.signal });
             if (!response.ok) {
                 throw new Error(`[BotClient] Failed to fetch media from ${url}: ${response.status} ${response.statusText}`);
             }
 
-            // Enforce the snapshot on the actual stream, including an image identified by the response.
+            // Stream the response body with a size cap (25 MB)
             // Timeout remains active throughout streaming to prevent hung connections
             const contentType = mimeType || response.headers.get('content-type') || 'application/octet-stream';
-            const MAX_SIZE = contentType.startsWith('image/') ? Math.min(maxBytes, limits.brickImageMb * MiB) : maxBytes;
             const chunks: Buffer[] = [];
             let totalSize = 0;
 
@@ -2440,11 +2422,6 @@ export class BotClient {
         if (this.speech && steps === undefined && !isError) {
             if (isFinal) {
                 if (finalContent) {
-                    const person = playerOf(responseId);
-                    if (person !== undefined && (onlyFor === undefined || this.personNumber(onlyFor, false) === person)) {
-                        this.attention.replied(spaceName, person, finalContent);
-                        this.voice?.botReplied(spaceName, person, this.attention.replyFacts(spaceName, person).askedQuestion);
-                    }
                     if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent);
                     else this.speech.final(spaceName, responseId, finalContent, onlyFor);
                 }
@@ -2460,6 +2437,27 @@ export class BotClient {
      */
     replyStarts(spaceName: string, playerId: number, alone: boolean): void {
         this.readers.starts(spaceName, playerId, alone);
+    }
+
+    /** Who a reply is bound to (#1993): one person's space user id, undefined for everyone, null when it is not bound (yet, or any more). */
+    replyReaderOf(responseId: string): string | undefined | null {
+        return this.readers.knownReaderOf(responseId);
+    }
+
+    /**
+     * A reply id of a turn that has decided who it is for (#1993): bound to that answer before its first piece goes out, so a newer
+     * turn for the same person (their chat message while the bot greets them), or the person leaving, never makes it go to everyone.
+     */
+    replyBelongsTo(spaceName: string, responseId: string, alone: boolean): void {
+        this.readers.belongsTo(spaceName, responseId, alone, { spaceUserIdOf: (playerId) => this.spaceUserIdOf(spaceName, playerId) });
+    }
+
+    /**
+     * A reply is written again from its start, as a repeat was blocked (#1993). The new try is built on its own turn's
+     * answer of who is here, so the reply's reader is decided again from that answer, and never becomes wider than it was.
+     */
+    replyStartsOver(responseId: string): void {
+        this.readers.startsOver(responseId);
     }
 
     /** Whether this person is alone with the bot in this space right now. Not when the bot cannot tell. */
@@ -2768,6 +2766,26 @@ export class BotClient {
             Sentry.captureException(sanitizedError(error, `onChatMessage failed for a card answer (${error?.name ?? 'Error'})`));
         });
         return true;
+    }
+
+    /**
+     * An action this person approved on their card in the bubble ended (#1658): the bot carries on from how it ended, as a
+     * direct message's bot does. `note` is the system's line about it, never the person's words. False when the person is
+     * no longer in the bubble or may no longer chat with the bot: nothing more is said then.
+     */
+    async carryOnAfterApproval(spaceName: string, playerId: number, note: string): Promise<boolean> {
+        if (!this.behavior || !this.spaces.has(spaceName) || !this.inBubble(playerId)) return false;
+        if (this.isMeetingSpace(spaceName)) return false;
+        // The owner may have limited who can chat with the bot since the card was shown
+        if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
+        // Asked again after the wait: they may have left meanwhile
+        if (!this.inBubble(playerId)) return false;
+        return this.behavior.carryOnAfterApproval(spaceName, playerId, note);
+    }
+
+    /** Whether the turn the bot is writing for this person now answers the system's note about an action they approved (#1658). */
+    answeringApprovalNote(playerId: number): boolean {
+        return this.behavior?.answeringApprovalNote(playerId) ?? false;
     }
 
     /** Whether this person is in a bubble the bot sees: a card is for people in one, and nobody else. */
@@ -3226,7 +3244,6 @@ export class BotClient {
                             state: draft.state,
                             text: draft.text,
                             reason: draft.reason ?? '',
-                            ...(draft.byVoice ? { byVoice: true } : {}),
                         },
                     }),
                 sendStatus: (spaceName, receiverUserId, status, left, listen) =>
@@ -3280,37 +3297,15 @@ export class BotClient {
         this.voice.botName = this.config.name;
         // In a group, the bot takes someone's microphone only after they ask it to keep listening (round 8); the confirmed ask counts as its name
         this.voice.groupGate = true;
-        // A meeting room's chat is not the bot's to answer (see mayChat), so it takes no microphone there
-        this.voice.canAnswerIn = (spaceName) => !this.isMeetingSpace(spaceName);
         this.voice.onListenGranted = (spaceName, personId) => this.attention.listenGranted(spaceName, this.personNumber(personId));
-        this.voice.onSpoke = (spaceName, personId) => this.attention.spoke(spaceName, this.personNumber(personId));
-        this.voice.speakingTo = (_spaceName, personId) => this.speech?.isSpeakingTo(this.personNumber(personId)) ?? false;
         // Voice paused for someone (the allowance, or a key that isn't working): the one fixed line, in the chat the reply is in
         this.voice.onPaused = (spaceName) => this.sendChatMessage(spaceName, pausedLine(this.config.name));
         this.speech = new BotSpeech(this.voice, voiceReplyLimits());
         // With others in the bubble, a spoken turn is the bot's only when it was said to the bot (#1220)
-        // Previewing a name, and even checking a final, must not reopen a closed window. The accepted chat line can.
-        this.voice.hears = (spaceName, personId, text, asOf) => this.attention.attention(spaceName, this.personNumber(personId), text, true, asOf) !== 'ignored';
-        this.voice.canPostSpeech = (spaceName, personId) => {
-            const player = this.personNumber(personId);
-            return player > 0 && this.mayChat(spaceName, player, undefined, personId);
-        };
-        this.voice.replyFacts = (spaceName, personId) => this.attention.replyFacts(spaceName, this.personNumber(personId));
-        this.voice.likelyMissed = (spaceName, personId, text) => this.attention.likelyMissed(spaceName, this.personNumber(personId), text);
-        this.voice.onSpeakerRetired = (spaceName, personId) => {
-            const player = this.personNumber(personId, false);
-            this.attention.personLeft(spaceName, player);
-            this.lastSpoken.delete(`${spaceName}|${player}`);
-            this.readers.personLeft(spaceName, player);
-        };
-        const transportTimeoutMs = voiceOrbitSettings().timeoutMs;
-        this.voice.checkAddressed = (input, signal) => adminApiService.checkAddressed(input, signal, transportTimeoutMs);
-        this.voice.onAddressDecision = (reason) => Sentry.metrics.count('voice.addressed', 1, { attributes: { reason } });
-        this.voice.onGroupDrop = (reason) => Sentry.metrics.count('voice.group.drop', 1, { attributes: { reason } });
+        this.voice.hears = (spaceName, personId, text) => this.attention.hears(spaceName, this.personNumber(personId), text);
         this.voice.playerIdOf = (personId) => this.personNumber(personId);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // A reply for one person alone that others would have heard is not said, and that person is told why (#1993)
-        this.voice.aloneWith = (spaceName, personId) => this.aloneWith(spaceName, this.personNumber(personId));
         this.voice.onKeptQuiet = (spaceName, segmentId, heard) => {
             const responseId = this.speech?.stopped(spaceName, segmentId);
             if (responseId) this.sendKeptQuiet(spaceName, responseId, heard ? 'stopped' : 'unsaid');
@@ -4009,10 +4004,6 @@ export class BotClient {
             case 'updateSpaceUserMessage':
                 // Their browser proved its chat login a moment after they joined
                 this.noteChatId(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.user, false);
-                // They muted their microphone: what waits for their spoken yes goes with it
-                if (message.updateSpaceUserMessage.updateMask?.includes('microphoneState') && message.updateSpaceUserMessage.user?.microphoneState === false) {
-                    this.voice?.micStopped(message.updateSpaceUserMessage.spaceName, message.updateSpaceUserMessage.user.spaceUserId);
-                }
                 if (message.updateSpaceUserMessage.message) {
                     const chatMessage = message.updateSpaceUserMessage.message.message;
                     // When the line reached the bot, before anything is asked about it: a card shown after is not answered by it (#1661)
@@ -4128,17 +4119,9 @@ export class BotClient {
                         // A line made from what someone said to a voice bot is for that bot alone: any other bot in
                         // the bubble (text-only, or another voice bot) shows it but does not take it for a new
                         // request, and the bot it is for answers it once, however many times it arrives
-                        let verifiedSpeech = false;
-                        let reviewed = false;
-                        // When what was said arrived, for a line the bot posted by itself: who it is for is judged as of then
-                        let saidAt: number | undefined;
                         if (spaceMessage.spoken) {
                             if (spaceMessage.spoken.botId !== this.config.botId) break;
-                            const receipt = this.voice?.acceptSpoken(spaceName, senderUserId, spaceMessage.spoken.turnId, spaceMessage.message);
-                            if (receipt === 'duplicate') break;
-                            reviewed = receipt === 'reviewed';
-                            verifiedSpeech = receipt === 'new' || reviewed;
-                            if (receipt === 'new') saidAt = this.voice?.spokenHeardAt(spaceName, senderUserId, spaceMessage.spoken.turnId);
+                            if (this.voice?.acceptSpoken(spaceName, senderUserId, spaceMessage.spoken.turnId, spaceMessage.message) === 'duplicate') break;
                         } else {
                             // Typed: whatever was said out loud before is not what this answers (#1661)
                             this.lastSpoken.delete(`${spaceName}|${senderId}`);
@@ -4147,22 +4130,9 @@ export class BotClient {
                         // answered, and the person is not even asked about (#1220). Before anything else is done with it.
                         // A voice note is for the bot only when it was sent to it (alone with it, or as a reply to its message): only then
                         // is its clip ever sent to a hearing provider. A follow-up window alone never is (the note is then read as before).
-                        // Bind to this visit before the asynchronous access checks. No text is examined for hints yet.
-                        const learn = !spaceMessage.spoken && !spaceMessage.mediaType && !spaceMessage.url
-                            ? this.voice?.typedLineFor(spaceName, senderUserId) : undefined;
                         const inTurn = this.turnFor(senderId);
                         const noteForBot = await this.noteIsForMe(spaceName, senderId, spaceMessage);
-                        // An explicit private Send is fresh intent, bound to this exact speaker, turn and text.
-                        // Expiry of the original follow-up cannot undo it. The chat access check below still applies.
-                        // Words offered back and then sent by the person have no time of their own (they were lost, not heard by the bot
-                        // as a finished line): someone speaking since then takes nothing from that Send, as with a typed line
-                        const offeredBack = verifiedSpeech && !reviewed && saidAt === undefined;
-                        if (
-                            !noteForBot &&
-                            !this.attention.hears(spaceName, senderId, spaceMessage.message, verifiedSpeech, saidAt) &&
-                            !(offeredBack && this.attention.hears(spaceName, senderId, spaceMessage.message)) &&
-                            !reviewed
-                        ) {
+                        if (!noteForBot && !this.attention.hears(spaceName, senderId, spaceMessage.message)) {
                             break;
                         }
                         // Before anything is done with the message (links looked up, files read, the AI asked)
@@ -4180,7 +4150,6 @@ export class BotClient {
                         }
                         // Said out loud, not typed, to this bot and let through: a card waiting for an answer says so (#1661)
                         if (spaceMessage.spoken) this.noteSpoken(spaceName, senderId);
-                        else if (!noteForBot) learn?.(spaceMessage.message);
                         if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                             console.log(`[Bot ${this.config.botId}] Calling behavior.onChatMessage (${spaceMessage.message.length} characters) from ${senderName} (userId: ${senderId})`);
                         }
@@ -4694,7 +4663,6 @@ export class BotClient {
             'xml': 'application/xml',
             'csv': 'text/csv',
             'md': 'text/markdown',
-            'eml': 'message/rfc822',
             'ts': 'text/plain',
             'js': 'text/javascript',
             'py': 'text/plain',
