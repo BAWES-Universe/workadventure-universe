@@ -53,7 +53,9 @@ describe("parseRoomCardAnswer", () => {
         status: "open",
         room: { id: "r1", name: " Diwaniya " },
         world: { name: "BAWES World" },
+        universe: { name: "BAWES Universe" },
         pictureUrl: "https://files.example/p.png",
+        mapUrl: "https://storage.example/play/bawes/bawes/diwaniya.wam",
     };
 
     it("reads Orbit's answers", () => {
@@ -62,7 +64,9 @@ describe("parseRoomCardAnswer", () => {
             roomId: "r1",
             room: "Diwaniya",
             world: "BAWES World",
+            universe: "BAWES Universe",
             pictureUrl: "https://files.example/p.png",
+            mapUrl: "https://storage.example/play/bawes/bawes/diwaniya.wam",
         });
         expect(parseRoomCardAnswer({ status: "unavailable" })).toEqual({ status: "unavailable" });
         expect(parseRoomCardAnswer({ status: "sign_in" })).toEqual({ status: "sign_in" });
@@ -72,6 +76,12 @@ describe("parseRoomCardAnswer", () => {
         expect(parseRoomCardAnswer({ ...open, pictureUrl: "javascript:alert(1)" })).toMatchObject({
             pictureUrl: undefined,
         });
+    });
+
+    it("reads an Orbit that names no file and no universe", () => {
+        const before = { ...open, universe: undefined, mapUrl: undefined };
+        expect(parseRoomCardAnswer(before)).toMatchObject({ room: "Diwaniya", universe: "", mapUrl: undefined });
+        expect(parseRoomCardAnswer({ ...open, mapUrl: "file:///etc/passwd" })).toMatchObject({ mapUrl: undefined });
     });
 
     it.each([undefined, null, {}, { error: "Unauthorized" }, { status: "open" }, { ...open, room: { id: "r1" } }])(

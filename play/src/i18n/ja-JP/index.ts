@@ -23,8 +23,18 @@ import area from "./area";
 import externalModule from "./externalModule";
 import form from "./form";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
+import slides from "./slides";
 
 const ja_JP = merge(en_US, {
+    savedGallery,
+    slides,
+    discoverShare,
+    discover,
+    dailyPublishing,
     area,
     audio,
     camera,

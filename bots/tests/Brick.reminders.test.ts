@@ -245,6 +245,20 @@ describe('the Brick speaks in the owner’s own chat, on its own account', () =>
         expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, { msgtype: 'm.text', body: 'Reminder: Pick up the car', 'net.bawes.universe.alone': true }, 'brick-run:run-1');
     });
 
+    it('sends a status card in the owner’s chat without replacing the message or its work reference', async () => {
+        const { bridge, sendMessage } = bridgeWith({});
+        const card = { buttons: [{ label: 'See what stopped', href: '#status' }] };
+        const extra = { work: 'work-1', content: { 'universe.brick_card': card, body: 'ignored', msgtype: 'm.notice' } };
+        expect(await bridge.speakInDirectChat(BRICK, SARA, 'Apps are resting.', 'tell-status', extra)).toEqual({ ok: true, eventId: '$said' });
+        expect(sendMessage).toHaveBeenCalledWith(BRICK_USER, ROOM, {
+            msgtype: 'm.text',
+            body: 'Apps are resting.',
+            'net.bawes.universe.alone': true,
+            'universe.brick_card': card,
+            'universe.brick_work': { v: 1, id: 'work-1', at: 'end' },
+        }, 'tell-status');
+    });
+
     it('says whether an earlier try’s words are what is in the chat, only when a try handed out again asks', async () => {
         const { bridge, client } = bridgeWith({});
         const getEvent = vi.fn(async () => ({ content: { body: 'One parcel arrived.' } }));

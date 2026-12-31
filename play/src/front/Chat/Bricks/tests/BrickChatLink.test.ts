@@ -26,6 +26,8 @@ const { openUsagePage } = vi.hoisted(() => ({ openUsagePage: vi.fn() }));
 vi.mock("../OpenUsage", () => ({ openUsagePage }));
 const { openGoalsPage } = vi.hoisted(() => ({ openGoalsPage: vi.fn() }));
 vi.mock("../OpenGoals", () => ({ GOALS_LINK: "#goals", openGoalsPage }));
+const { openOrbitPage } = vi.hoisted(() => ({ openOrbitPage: vi.fn() }));
+vi.mock("../../../external-modules/admin-api/index", () => ({ openOrbitPage }));
 vi.mock("../BrickChat", () => ({ openBrickChat }));
 vi.mock("../MyBricksStore", () => ({ myBricksStore: bricks, loadMyBricks }));
 
@@ -258,6 +260,19 @@ describe("the Usage link under a Brick's answer after a paid task", () => {
         const action = brickChatLinks(list);
         expect(tap(link.querySelector("b")!).defaultPrevented).toBe(false);
         expect(openUsagePage).not.toHaveBeenCalled();
+        action.destroy();
+    });
+});
+
+describe("the Status link a Brick's words carry when something stopped", () => {
+    it("opens Orbit's Status page here instead of leaving the game", () => {
+        const list = document.createElement("div");
+        list.innerHTML = '<a href="#status">Try again now</a>';
+        const action = brickChatLinks(list);
+        const tap = new MouseEvent("click", { bubbles: true, cancelable: true });
+        list.querySelector("a")?.dispatchEvent(tap);
+        expect(tap.defaultPrevented).toBe(true);
+        expect(openOrbitPage).toHaveBeenCalledWith("/admin/status");
         action.destroy();
     });
 });
