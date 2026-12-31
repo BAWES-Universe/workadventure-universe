@@ -382,29 +382,28 @@ describe('a reply for one person alone is said to that person and nobody else (#
     });
 
     describe('with a worker from before, which speaks to the whole bubble', () => {
-        it('is said while its person is alone, with nobody named on it', async () => {
+        it('is never said, even while its person is alone (a newcomer could hear it before the bot hears of them), and its person is told why', async () => {
             worker.features = undefined;
             const t = await voiceBot();
             t.worker({ type: 'participant.join' });
             t.bot.replyStarts(SPACE, 3, true);
+            t.send.mockClear();
             t.bot.sendStreamMessage(SPACE, REPLY, '', true, 'Your interview is at 10.');
+
+            expect(toWorker('bot.say')).toEqual([]);
+            expect(notes(t.send)).toEqual([[REPLY, 'unsaid', 'room_3']]);
+        });
+
+        it('still says a reply for everyone', async () => {
+            worker.features = undefined;
+            const t = await voiceBot();
+            t.worker({ type: 'participant.join' });
+            t.bot.replyStarts(SPACE, 3, false);
+            await walksUp(t);
+            t.bot.sendStreamMessage(SPACE, REPLY, '', true, 'The demo is on Sunday.');
 
             expect(toWorker('bot.say')).toHaveLength(1);
             expect(toWorker('bot.say')[0]).not.toHaveProperty('onlyFor');
-        });
-
-        it('stops when someone walks up, and its person is told why: not that someone spoke over it', async () => {
-            worker.features = undefined;
-            const t = await voiceBot();
-            t.worker({ type: 'participant.join' });
-            t.bot.replyStarts(SPACE, 3, true);
-            t.bot.sendStreamMessage(SPACE, REPLY, '', true, 'Your interview is at 10.');
-            t.worker({ type: 'playback.progress', segmentId: 's1', playedMs: 300, totalMs: 3000, finished: false, interrupted: false });
-            t.send.mockClear();
-
-            await walksUp(t);
-            expect(toWorker('bot.retract')).toEqual([{ type: 'bot.retract', sessionId: expect.any(String), segmentId: 's1' }]);
-            expect(notes(t.send)).toEqual([[REPLY, 'stopped', 'room_3']]);
         });
 
         it('is not said when someone walked up while it was being written, and its person is told why', async () => {

@@ -546,7 +546,7 @@ export class IdleBehavior extends BaseBehavior {
                 undefined,
                 false,
                 true // a person said it
-            ), spaceName, botId, playerId, abortSignal)) {
+            ), spaceName, botId, playerId, abortSignal, () => responseId)) {
                 if (chunk.reset) {
                     if (abortSignal?.aborted) break;
                     batchFlush(batchState, sendBatch);
@@ -793,7 +793,7 @@ export class IdleBehavior extends BaseBehavior {
                 context,
                 this.bot,
                 this.adminApiService
-            ), spaceName, botId, playerId, undefined)) {
+            ), spaceName, botId, playerId, undefined, () => goodbyeResponseId)) {
                 if (chunk.reset) {
                     if (fullMessage) {
                         const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;
@@ -967,7 +967,7 @@ export class IdleBehavior extends BaseBehavior {
                 context,
                 this.bot,
                 this.adminApiService
-            ), spaceName, botId, playerId, undefined)) {
+            ), spaceName, botId, playerId, undefined, () => greetingResponseId)) {
                 if (chunk.content) {
                     fullMessage = appendStreamedChunk(fullMessage, chunk.content);
 
@@ -1148,7 +1148,7 @@ export class IdleBehavior extends BaseBehavior {
                     context,
                     this.bot,
                     this.adminApiService
-                ), spaceName, botId, followerUserId, undefined)) {
+                ), spaceName, botId, followerUserId, undefined, () => arrivalResponseId)) {
                     if (chunk.reset) {
                         if (fullMessage) {
                             const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;
@@ -1351,7 +1351,7 @@ export class IdleBehavior extends BaseBehavior {
                     context,
                     this.bot,
                     this.adminApiService
-                ), spaceName, botId, followerUserId, undefined)) {
+                ), spaceName, botId, followerUserId, undefined, () => arrivalResponseId)) {
                     if (chunk.reset) {
                         if (fullMessage) {
                             const finalContent = pendingPrefix ? fullMessage.slice(0, -pendingPrefix.length) : fullMessage;
@@ -1549,7 +1549,7 @@ export class IdleBehavior extends BaseBehavior {
                 context,
                 this.bot,
                 this.adminApiService
-            ), spaceName, botId, playerId, undefined)) {
+            ), spaceName, botId, playerId, undefined, () => greetingResponseId)) {
                 if (chunk.reset) {
                     // Only finalize the pre-tool bubble if there was actual text
                     if (fullMessage) {
