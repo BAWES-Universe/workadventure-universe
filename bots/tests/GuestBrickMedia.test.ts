@@ -226,7 +226,7 @@ describe('The Brick for guests reads what a guest sends', () => {
         const { generate, media, admin, service } = makeService();
         const answer = await service.reply(ask({ message: 'What does this say?', files: ['r1', 'r2'] }));
         expect(answer).toEqual({ kind: 'reply', text: 'It says the soup of the day.', needsAccount: false });
-        expect(media.readUpload).toHaveBeenCalledWith(GUEST, 'r1');
+        expect(media.readUpload).toHaveBeenCalledWith(GUEST, 'r1', 15 * 1024 * 1024);
         expect(media.readFiles).toHaveBeenCalledWith('What does this say?', [expect.objectContaining({ url: 'https://cdn.test/r1.png', type: 'image/png' }), expect.objectContaining({ url: 'https://cdn.test/r2.png' })], 3000);
         expect(generate.mock.calls[0][5]).toEqual(['https://cdn.test/r1.png', 'https://cdn.test/r2.png']);
         expect(String(generate.mock.calls[0][1])).toContain('[User also sent an image: https://cdn.test/r1.png]');
@@ -241,6 +241,16 @@ describe('The Brick for guests reads what a guest sends', () => {
         media.readFiles.mockImplementationOnce(async (text: string) => ((atRead = zipSizeLimits()), { text, images: [] }));
         await service.reply(ask({ files: ['r1'] }));
         expect(atRead).toEqual({ maxTotalBytes: 3 * 1024 * 1024, maxMemberBytes: 1024 * 1024 });
+        setZipSizeLimits({});
+    });
+
+    it('leaves a newer answer standing over the sizes that came with the guest’s setup', async () => {
+        SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 30 * 1024 * 1024 } as never;
+        const { admin, service } = makeService();
+        // Another bot asks Orbit and is answered while the guest's setup is still on its way
+        admin.getGuestBrick.mockImplementationOnce(async () => (setZipSizeLimits({ zipTotalBytes: 2 * 1024 * 1024 }), SETUP));
+        await service.reply(ask({ files: ['r1'] }));
+        expect(zipSizeLimits()).toEqual({ maxTotalBytes: 2 * 1024 * 1024 });
         setZipSizeLimits({});
     });
 

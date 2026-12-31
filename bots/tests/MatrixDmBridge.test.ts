@@ -510,7 +510,7 @@ describe('MatrixDmBridge', () => {
         const THREE = ['alpha.pdf', 'bravo.pdf', 'charlie.pdf'];
         const WORDS = "I've attached the three PDFs. They are in this chat.";
 
-        async function reply(media: any[], extra: Record<string, unknown> = {}, words = WORDS, failFetch: (url: string) => boolean = () => false) {
+        async function reply(media: any[], extra: Record<string, unknown> = {}, words = WORDS, failFetch: (url: string) => boolean = () => false, request = 'send me the three PDFs') {
             const { ourFetch } = await import('../services/OurAddresses');
             const { FileParser } = await import('../services/FileParser');
             vi.spyOn(FileParser, 'validateUrl').mockResolvedValue(undefined as never);
@@ -522,7 +522,7 @@ describe('MatrixDmBridge', () => {
             const keepNotice = vi.fn();
             const keep = vi.fn();
             deps.reply.mockResolvedValueOnce({ text: words, media, keepNotice, keep, ...extra });
-            await bridge.onEvent(message('send me the three PDFs'));
+            await bridge.onEvent(message(request));
             // What was said in words, in the order it was said: the reply's words go as plain text, the notice about files as a message with a transaction id
             const spoken = [
                 ...(client.sendText as any).mock.calls.map((call: any[], index: number) => ({ at: (client.sendText as any).mock.invocationCallOrder[index], text: call[2] as string })),
@@ -540,6 +540,13 @@ describe('MatrixDmBridge', () => {
             expect(files.map((content: any) => content.filename)).toEqual(THREE);
             expect(said).toEqual([WORDS]);
             expect(keepNotice).not.toHaveBeenCalled();
+        });
+
+        it('says and keeps the Arabic notice when the person asked in Arabic', async () => {
+            const { said, keepNotice } = await reply(THREE.map(pdf), {}, WORDS, (url) => url.endsWith('bravo.pdf'), 'أرسل لي الملفات الثلاثة');
+            const line = 'وصل إلى هذه المحادثة ملفان من أصل 3 ملفات. لم يصل الملف «\u2068bravo.pdf\u2069». اطلب مني وسأحاول إعادة إرسال هذا الملف فقط.';
+            expect(said).toEqual([WORDS, line]);
+            expect(keepNotice).toHaveBeenCalledWith(line, expect.any(String));
         });
 
         it('a file that cannot be fetched (failed upload) shows "2 of 3" and names only the missing one', async () => {
@@ -2477,6 +2484,19 @@ describe('MatrixDmBridge', () => {
                 const [, , text, attachments] = deps.reply.mock.calls[0] as unknown as [string, unknown, string, { name: string }[]];
                 expect(text).toBe('which one is the cat?');
                 expect(attachments.map((one) => one.name)).toEqual(['f1.png', 'f2.png', 'f3.png', 'f4.png', 'f5.png', 'f6.png', 'f7.png', 'f8.png', 'f9.png', 'f10.png']);
+            });
+
+            it('honours a lower send count on replay and tells the Brick what was left out', async () => {
+                const { applyFileLimits, BOT_FILE_DEFAULTS } = await import('../services/FileLimits');
+                applyFileLimits({ ...BOT_FILE_DEFAULTS, filesPerSend: 2 });
+                try {
+                    await manyFiles(3);
+                    const [, , text, attachments] = deps.reply.mock.calls[0];
+                    expect(text).toContain('1 file sent with these was not included.');
+                    expect(attachments.map((one: { name: string }) => one.name)).toEqual(['f1.png', 'f3.png']);
+                } finally {
+                    applyFileLimits(BOT_FILE_DEFAULTS);
+                }
             });
 
             it('with more than ten files, the first nine and the last are kept and the Brick is told how many were left out', async () => {
@@ -5502,6 +5522,9 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(approvals.onPersonMessage).not.toHaveBeenCalled();
     });
 
+    // A review carried on in that reply shows its cards and notes, so the reply is asked for with the same two hooks as any other
+    const reviewHooks = { onReviewCard: expect.any(Function), onReviewNotes: expect.any(Function) };
+
     it('has the bot say how an approved action ended, as data and not as an instruction, once', async () => {
         deps.reply.mockResolvedValue({ text: 'Done: WEB-12 is filed.', media: [], keep: vi.fn() });
         await bridge.sayHowItEnded({
@@ -5553,7 +5576,7 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         await bridge.onEvent(message('hello'));
         deps.reply.mockResolvedValueOnce({ text: 'The budget file is now on the computer.', media: [] });
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use budget.xlsx on the computer', state: 'done', namesFile: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
-        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, namesFile: true });
+        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, namesFile: true, ...reviewHooks });
     });
 
     it('says the result of a file card as before while the chat is still only theirs', async () => {
@@ -5565,7 +5588,7 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
 
     it('marks that line as a note from the system, so nothing is learned about the person from it', async () => {
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Create issue', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
-        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true });
+        expect(deps.reply.mock.calls.at(-1)[4]).toEqual({ roomId: ROOM, note: true, ...reviewHooks });
     });
 
     it('does not say it worked when it may not have', async () => {
@@ -5909,6 +5932,68 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
         await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Use a file', state: 'done', person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'The payroll file has two problems.');
         expect(keep).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe('a turn spoken on a linked device, in the chat (device link part 8)', () => {
+    const brick = { botId: BOT, name: 'Guide', enabled: true, aiProviderRef: 'p' } as never;
+
+    it("puts the answer in the person's own chat and nothing of what they said, in no other room", async () => {
+        const client = makeClient();
+        const deps = makeDeps();
+        const bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, { text: 'It is noon.' });
+        const sends = [...client.sendText.mock.calls, ...client.sendMessage.mock.calls] as unknown[][];
+        expect(sends.length).toBeGreaterThan(0);
+        expect(sends.every((call) => call[0] === BOT_USER && call[1] === ROOM)).toBe(true);
+        expect(JSON.stringify(sends)).toContain('It is noon.');
+    });
+
+    it('puts nothing in the chat once the turn is over, also while the name for a card was looked up', async () => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        const stillOn = vi.fn(async () => false);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, { text: 'It is noon.' }, stillOn);
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, { text: '', replyLimit: { limit: 'universe-ai', resetsAt: '2027-01-01T00:00:00Z', who: 'member' } }, stillOn);
+        expect(stillOn).toHaveBeenCalledTimes(2);
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it.each(['words', 'card'])('sends no %s once someone else has joined while the turn was asked about', async (which) => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        const stillOn = vi.fn(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', event_id: '$cj', state_key: '@carol:matrix.test', content: { membership: 'join' } });
+            return true;
+        });
+        const reply = which === 'words' ? { text: 'It is noon.' } : { text: '', replyLimit: { limit: 'universe-ai' as const, resetsAt: '2027-01-01T00:00:00Z', who: 'member' as const } };
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, reply, stillOn);
+        expect(stillOn).toHaveBeenCalledTimes(1);
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('says whether the person may talk to the Brick, or that it cannot tell', async () => {
+        const deps = makeDeps();
+        const bridge = new MatrixDmBridge(config, makeClient() as never, deps);
+        expect(await bridge.mayTalk(BOT, ALICE)).toBe(true);
+        deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'restricted', user: null });
+        expect(await bridge.mayTalk(BOT, ALICE)).toBe(false);
+        deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'admin_api_unreachable', user: null });
+        expect(await bridge.mayTalk(BOT, ALICE)).toBeNull();
     });
 });
 

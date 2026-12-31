@@ -196,7 +196,8 @@ const NAMES_SHOWN = 5;
 /** The last part of a link that is an id or holds a secret word: a long run of letters and digits, a hex or uuid-like run, or token, secret, key, sig, auth. */
 const LOOKS_LIKE_AN_ID = /[A-Za-z0-9]{24,}|[0-9a-f-]{20,}|token|secret|key|sig|auth/i;
 /** A file name as the chat shows it: a name from an email or a tool is somebody else's text, so only plain characters and a short length reach the history the Brick reads. */
-export function plainFileName(name: string | undefined, url: string): string {
+export function plainFileName(name: string | undefined, url: string, language: 'en' | 'ar' = 'en'): string {
+    const fallback = language === 'ar' ? 'ملف' : 'a file';
     let candidate = name?.trim();
     if (!candidate) {
         try {
@@ -205,13 +206,13 @@ export function plainFileName(name: string | undefined, url: string): string {
             candidate = '';
         }
         // The last part of a link is often an id or a token, not a name: it is never spelled out
-        if (LOOKS_LIKE_AN_ID.test(candidate)) return 'a file';
+        if (LOOKS_LIKE_AN_ID.test(candidate)) return fallback;
     }
     const plain = candidate
         .replace(/[^\p{L}\p{N} ._()\-]/gu, '')
         .replace(/\s+/g, ' ')
         .trim();
-    if (!plain) return 'a file';
+    if (!plain) return fallback;
     return plain.length > 60 ? `${plain.slice(0, 57)}...` : plain;
 }
 
@@ -224,18 +225,53 @@ function listed(names: string[]): string {
     return names.length > NAMES_SHOWN ? `${shown} and ${names.length - NAMES_SHOWN} more` : shown;
 }
 
+function listedArabic(names: string[]): string {
+    const shown = names.slice(0, NAMES_SHOWN).map((name) => `«\u2068${name}\u2069»`).join('، ');
+    const more = names.length - NAMES_SHOWN;
+    if (more <= 0) return shown;
+    if (more === 1) return `${shown} وملف آخر`;
+    if (more === 2) return `${shown} وملفان آخران`;
+    return `${shown} و${more} ${more <= 10 ? 'ملفات أخرى' : 'ملفًا آخر'}`;
+}
+
+function arabicNotice(total: number, arrived: number, missing: string[], unsure: string[]): string {
+    const count = (n: number) => (n === 1 ? 'ملف واحد' : n === 2 ? 'ملفان' : `${n} ${n <= 10 ? 'ملفات' : 'ملفًا'}`);
+    const went = arrived ? `وصل إلى هذه المحادثة ${count(arrived)} من أصل ${total === 2 ? 'ملفين' : count(total)}. ` : '';
+    const absent = missing.length === 1 ? 'لم يصل الملف' : missing.length === 2 ? 'لم يصل الملفان' : 'لم تصل الملفات';
+    const gone = missing.length ? `${absent} ${listedArabic(missing)}. ` : '';
+    if (unsure.length) {
+        const doubt = `لم أتمكن من تأكيد وصول ${listedArabic(unsure)} إلى هذه المحادثة.`;
+        if (unsure.length === total) {
+            const pronoun = total === 1 ? 'ه' : total === 2 ? 'هما' : 'ها';
+            return `${doubt} إن لم تجد${pronoun} هنا، فاطلب مني وسأحاول إعادة إرسال${pronoun}.`;
+        }
+        return `${went}${gone}${doubt} اطلب مني وسأحاول إرسال ما لم يصلك.`;
+    }
+    if (!arrived) {
+        if (total === 1) return `لم يصل الملف ${listedArabic(missing)} إلى هذه المحادثة. اطلب مني وسأحاول إرساله مجددًا.`;
+        return `لم يصل أيّ من الملفات (${total}) إلى هذه المحادثة (${listedArabic(missing)}). اطلب مني وسأحاول إعادة إرسال${total === 2 ? 'هما' : 'ها'}.`;
+    }
+    const which = missing.length === 1 ? 'هذا الملف' : missing.length === 2 ? 'هذين الملفين' : 'هذه الملفات';
+    return `${went}${gone}اطلب مني وسأحاول إعادة إرسال ${which} فقط.`;
+}
+
 /**
  * The fixed line about the files of a reply, or null when nothing needs saying.
  * `names` are the plain names of the files that were to go, `arrived` how many of them Matrix took.
  */
-export function filesNotice(input: { names: string[]; arrived: Set<number> | number[]; unconfirmed?: Set<number> | number[]; claimedWithNone: boolean }): string | null {
+export function filesNotice(input: { names: string[]; arrived: Set<number> | number[]; unconfirmed?: Set<number> | number[]; claimedWithNone: boolean; language?: 'en' | 'ar' }): string | null {
     const { names, claimedWithNone } = input;
     const arrived = new Set(input.arrived);
     const unconfirmed = new Set(input.unconfirmed);
-    if (names.length === 0) return claimedWithNone ? 'No file went with that message. Ask me and I will try to send it.' : null;
+    if (names.length === 0) {
+        if (!claimedWithNone) return null;
+        return input.language === 'ar' ? 'لم يُرسَل أي ملف مع تلك الرسالة. اطلب مني إرساله وسأحاول.' : 'No file went with that message. Ask me and I will try to send it.';
+    }
     const missing = names.filter((_, index) => !arrived.has(index) && !unconfirmed.has(index));
     const unsure = names.filter((_, index) => !arrived.has(index) && unconfirmed.has(index));
+    if (!missing.length && !unsure.length) return null;
     const total = names.length;
+    if (input.language === 'ar') return arabicNotice(total, arrived.size, missing, unsure);
     // A file Matrix may have taken without saying so is never called missing: the person may be looking at it
     if (unsure.length > 0) {
         const doubt = `I could not confirm that ${listed(unsure)} reached this chat.`;
@@ -244,7 +280,6 @@ export function filesNotice(input: { names: string[]; arrived: Set<number> | num
         const gone = missing.length > 0 ? `Missing: ${listed(missing)}. ` : '';
         return `${went}${gone}${doubt} Ask me and I will try to send whatever is not here.`;
     }
-    if (missing.length === 0) return null;
     if (arrived.size === 0) {
         return total === 1
             ? `That file did not reach this chat: ${listed(missing)}. Ask me and I will try to send it again.`

@@ -140,4 +140,3 @@ describe('MatrixAppServiceClient: an upload that gives no address back (game #22
         await expect(client.uploadMedia(USER, Buffer.from('x'), 'application/pdf', 'a.pdf')).rejects.toThrow('no usable address');
     });
 });
-

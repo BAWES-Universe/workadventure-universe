@@ -1,13 +1,19 @@
 import { get } from "svelte/store";
-import LL from "../../../i18n/i18n-svelte";
+import LL, { locale } from "../../../i18n/i18n-svelte";
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import type { CoWebsite } from "../../WebRtc/CoWebsite/CoWebsite";
 import { BBBCoWebsite } from "../../WebRtc/CoWebsite/BBBCoWebsite";
 import { FileViewerCoWebsite } from "../../WebRtc/CoWebsite/FileViewerCoWebsite";
 import { ArtifactCoWebsite } from "../../WebRtc/CoWebsite/ArtifactCoWebsite";
 import { YourArtifactsCoWebsite } from "../../WebRtc/CoWebsite/YourArtifactsCoWebsite";
+import { TeamCopyCoWebsite } from "../../WebRtc/CoWebsite/TeamCopyCoWebsite";
+import { artifactKindOf } from "../../Artifacts/artifactCard";
+import { fill, libraryWords } from "../../../i18n/library";
+import { DriveCoWebsite } from "../../WebRtc/CoWebsite/DriveCoWebsite";
+import { DRIVE_ICON, DRIVE_ICON_BACKGROUND } from "../../Chat/Bricks/Drive/driveIcon";
 import { artifactBadge, YOUR_ARTIFACTS_ICON, YOUR_ARTIFACTS_ICON_BACKGROUND } from "../../Artifacts/artifactBadge";
 import { yourArtifactsList } from "../../Artifacts/chatArtifactsList";
+import { artifactCredit } from "../../Artifacts/artifactCredit";
 import { badgeOfKind, extensionOf, fileKindOf } from "../../FileViewer/fileKinds";
 import { audioFileTitle } from "../../Chat/Components/Room/Message/audioFileTitle";
 import meetingIcon from "../images/meeting.svg";
@@ -38,11 +44,20 @@ export function fileBadgeFor(name: string): { label: string; color: string } {
 export function describeCoWebsite(coWebsite: CoWebsite, texts: TranslationFunctions = get(LL)): CoWebsiteDescription {
     const line = coWebsite.getHideUrl() ? "" : coWebsite.getUrl().hostname;
     if (coWebsite instanceof ArtifactCoWebsite) {
-        const { title, kind, makerName } = get(coWebsite.summary);
+        const { title, kind, makerName, ownerName, yours } = get(coWebsite.summary);
         return {
             name: title,
-            line: makerName ? texts.chat.artifacts.by({ maker: makerName }) : "",
+            line: makerName ? artifactCredit({ maker: makerName, owner: ownerName, yours }, texts.chat.artifacts) : "",
             badge: artifactBadge(kind, texts),
+        };
+    }
+    if (coWebsite instanceof TeamCopyCoWebsite) {
+        const { title, kind, team } = get(coWebsite.summary);
+        const words = libraryWords(get(locale));
+        return {
+            name: title || words.title,
+            line: team ? fill(words.teamBar, { team }) : "",
+            badge: artifactBadge(artifactKindOf(kind), texts),
         };
     }
     if (coWebsite instanceof YourArtifactsCoWebsite) {
@@ -53,17 +68,27 @@ export function describeCoWebsite(coWebsite: CoWebsite, texts: TranslationFuncti
             iconBackground: YOUR_ARTIFACTS_ICON_BACKGROUND,
         };
     }
+    if (coWebsite instanceof DriveCoWebsite) {
+        return {
+            name: texts.chat.drive.title(),
+            line: "",
+            iconSrc: DRIVE_ICON,
+            iconBackground: DRIVE_ICON_BACKGROUND,
+        };
+    }
     if (coWebsite instanceof FileViewerCoWebsite) {
         const { source } = coWebsite;
         return {
             // A song is named as the chat player names it: a random file name says nothing.
-            name: source.audio ? audioFileTitle(source.name) ?? texts.chat.audioFile.untitled() : source.name,
+            name: source.audio
+                ? audioFileTitle(source.name) ?? texts.chat.audioFile.untitled()
+                : source.card?.title ?? source.name,
             line: source.sentByMe
                 ? texts.chat.fileViewer.fromYou()
                 : source.senderName
                 ? texts.chat.fileViewer.from({ name: source.senderName })
                 : "",
-            badge: fileBadgeFor(source.name),
+            badge: source.card?.badge ?? fileBadgeFor(source.name),
         };
     }
     if (coWebsite instanceof BBBCoWebsite) {

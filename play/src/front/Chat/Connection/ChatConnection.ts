@@ -3,6 +3,7 @@ import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import type { ReviewCard } from "@workadventure/shared-utils/src/ReviewCard";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
@@ -307,6 +308,8 @@ export interface ChatMessage {
     ask?: Readable<BotAsk | undefined>;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
+    /** Set when a bot's notice is a long file review's card: drawn as a card that updates in place. */
+    review?: Readable<ReviewCard | undefined>;
     /** Set when a bot's notice is the card of a change to how much it says: drawn as a slim card with Undo. */
     answers?: Readable<AnswersCard | undefined>;
     /** "Undo" on that card. */
@@ -376,6 +379,13 @@ export type ChatMessageContent = {
     voiceWaveform?: number[];
     /** The file could not be fetched (gone, or the network failed). It is tried again the next time it is shown. */
     mediaFailed?: boolean;
+    /**
+     * A big web page file, not downloaded until the person asks: its size as its sender wrote it, the address Save and
+     * Forward fetch it by, and the tap that brings it into the chat.
+     */
+    deferred?: { size: number; address: string; load: () => void };
+    /** The person asked for a file that was held back: it is on its way, or here. */
+    asked?: boolean;
     /** The file no longer exists (a guest's file that did not come along after sign-in): its bubble says it is gone. */
     mediaGone?: boolean;
     /** A gallery's files that could not be fetched (or are gone) while the others could: the gallery says so beside the files it shows. */

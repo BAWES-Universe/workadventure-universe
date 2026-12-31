@@ -313,3 +313,33 @@ describe('filesNotice: the fixed line about files that did not arrive', () => {
         expect(filesNotice({ names: [], arrived: [], claimedWithNone: false })).toBeNull();
     });
 });
+
+describe('Arabic delivery notices', () => {
+    const language = 'ar' as const;
+    const names = ['a.pdf', 'ب.pdf', 'c.pdf'];
+    const files = { names, arrived: [] as number[], language, claimedWithNone: false };
+
+    it('has the same quiet cases and the same correction when no file accompanied a claim', () => {
+        expect(filesNotice({ ...files, arrived: [0, 1, 2] })).toBeNull();
+        expect(filesNotice({ ...files, names: [] })).toBeNull();
+        expect(filesNotice({ ...files, names: [], claimedWithNone: true })).toBe('لم يُرسَل أي ملف مع تلك الرسالة. اطلب مني إرساله وسأحاول.');
+        expect(plainFileName(undefined, 'https://example.test/', language)).toBe('ملف');
+    });
+
+    it('distinguishes missing files from files with no confirmation and isolates their names', () => {
+        const line = filesNotice({ ...files, arrived: [0], unconfirmed: [2] });
+        expect(line).toContain('لم يصل الملف «\u2068ب.pdf\u2069».');
+        expect(line).toContain('لم أتمكن من تأكيد وصول «\u2068c.pdf\u2069»');
+        expect(line).not.toContain('a.pdf');
+        expect(filesNotice({ ...files, unconfirmed: [0, 1, 2] })).toContain('إن لم تجدها هنا');
+    });
+
+    it('uses the same five-name limit and distinguishes singular, dual and plural files', () => {
+        expect(filesNotice({ ...files, names: ['a.pdf'] })).toContain('لم يصل الملف');
+        expect(filesNotice({ ...files, names: ['a.pdf', 'ب.pdf'] })).toContain('إعادة إرسالهما');
+        expect(filesNotice({ ...files, arrived: [0] })).toContain('إعادة إرسال هذين الملفين فقط');
+        const line = filesNotice({ ...files, names: Array.from({ length: 8 }, (_, index) => `f${index}.pdf`) });
+        expect(line).toContain('و3 ملفات أخرى');
+        expect(line).not.toContain('f5.pdf');
+    });
+});
