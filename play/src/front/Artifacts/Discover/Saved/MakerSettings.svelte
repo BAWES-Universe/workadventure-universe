@@ -18,19 +18,20 @@
         profile = result;
         if (result) ({ name, bio, handle } = result);
     }
-    async function update(action: "me" | "disable" | "save" | "enable") {
+    async function update(action: "me" | "save") {
         if (busy) return;
         busy = true;
         error = undefined;
         try {
             const result = await makerSettings(
-                action === "save" || action === "enable"
+                action === "save"
                     ? {
-                          action: "save",
+                          action,
                           handle: handle.trim(),
                           name: name.trim(),
                           bio: bio.trim(),
-                          enabled: action === "enable" || profile?.enabled === true,
+                          // Every page is on. An Orbit from before that still asks.
+                          enabled: true,
                       }
                     : { action }
             );
@@ -53,10 +54,9 @@
 <div class="stack">
     <h2>{w.yourPage}</h2>
     {#if profile !== undefined}
-        <p>{w.optInNote} {w.optInVisitNote}</p>
         <form class="stack box" on:submit|preventDefault={() => update("save")}>
             <label
-                >{w.handle}
+                >{w.address}
                 <input
                     disabled={busy}
                     required
@@ -77,11 +77,6 @@
                 <button type="button" disabled={busy || !profile || changed} on:click={preview}>{w.preview}</button>
             </div>
         </form>
-        {#if profile?.enabled}
-            <button type="button" on:click={() => update("disable")} class="danger" disabled={busy}>{w.optOut}</button>
-        {:else}
-            <button type="button" on:click={() => update("enable")} disabled={busy || !valid}>{w.optIn}</button>
-        {/if}
     {:else if !error}
         <progress aria-label={w.yourPage} />
     {/if}
