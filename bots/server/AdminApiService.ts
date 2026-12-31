@@ -603,6 +603,8 @@ export type GuestBrickAllowance =
     | { allowed: false; limit: 'guest' | 'universe'; resetsAt: string };
 
 const BRICK_CALL_TIMEOUT_MS = 8_000;
+/** The Instant sweep looks a batch of runs up at the provider, so it may take longer than one Brick call. */
+const INSTANT_SWEEP_TIMEOUT_MS = 60_000;
 /** Claiming due checks reads what each was told before, for a batch of up to fifty. */
 const BRICK_CLAIM_TIMEOUT_MS = 30_000;
 /** What this bot server can do that Orbit must know before it hands the work out. */
@@ -1057,6 +1059,8 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
 };
 
 export class AdminApiService {
+    // One sweep per bot process, even if more than one service instance ticks while Orbit is still answering.
+    private static instantSweepRunning = false;
     private adminApiUrl: string;
     // Cache for room metadata (room URL -> metadata, cached for 5 minutes)
     private roomMetadataCache: Map<string, { data: { universeName: string; worldName: string; roomName: string }; cachedAt: number }> = new Map();
@@ -2793,6 +2797,22 @@ export class AdminApiService {
             await this.brickCall('post', 'api/computer/sweep', {});
         } catch (error) {
             console.warn('[AdminApiService] Could not sweep computers:', error instanceof Error ? error.message : error);
+        }
+    }
+
+    /**
+     * Has Orbit finish what Instant Apps runs left open: unfinished runs are looked up and settled or released, give-backs and usage
+     * records are mended, trusted prices are checked and page payments nobody watches are asked about. Never throws.
+     */
+    async sweepInstant(): Promise<void> {
+        if (AdminApiService.instantSweepRunning) return;
+        AdminApiService.instantSweepRunning = true;
+        try {
+            await this.brickCall('post', 'api/instant/sweep', {}, undefined, INSTANT_SWEEP_TIMEOUT_MS);
+        } catch (error) {
+            console.warn('[AdminApiService] Could not sweep Instant Apps:', error instanceof Error ? error.message : error);
+        } finally {
+            AdminApiService.instantSweepRunning = false;
         }
     }
 
