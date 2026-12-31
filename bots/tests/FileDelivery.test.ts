@@ -275,41 +275,29 @@ describe('filesNotice: the fixed line about files that did not arrive', () => {
         expect(filesNotice({ names, arrived: [0, 1, 2], claimedWithNone: true })).toBeNull();
     });
 
-    it('says how many arrived and which did not, with each name in quotes', () => {
-        expect(filesNotice({ names, arrived: [0, 2], claimedWithNone: false })).toBe(
-            '2 of 3 files reached this chat. Missing: "b.pdf". Ask me and I will try to send just that one again.'
-        );
-        expect(filesNotice({ names, arrived: [1], claimedWithNone: false })).toBe(
-            '1 of 3 files reached this chat. Missing: "a.pdf", "c.pdf". Ask me and I will try to send just those again.'
-        );
+    it('names the one that did not arrive, or counts them when several did not', () => {
+        expect(filesNotice({ names, arrived: [0, 2], claimedWithNone: false })).toBe('“b.pdf” didn’t arrive.');
+        expect(filesNotice({ names, arrived: [1], claimedWithNone: false })).toBe('1 of 3 files arrived. Missing: “a.pdf”, “c.pdf”.');
     });
 
     it('says none arrived, for one file and for several', () => {
-        expect(filesNotice({ names, arrived: [], claimedWithNone: false })).toBe(
-            'None of the 3 files reached this chat: "a.pdf", "b.pdf", "c.pdf". Ask me and I will try to send them again.'
-        );
-        expect(filesNotice({ names: ['a.pdf'], arrived: [], claimedWithNone: false })).toBe('That file did not reach this chat: "a.pdf". Ask me and I will try to send it again.');
+        expect(filesNotice({ names, arrived: [], claimedWithNone: false })).toBe('None of the 3 files arrived.');
+        expect(filesNotice({ names: ['a.pdf'], arrived: [], claimedWithNone: false })).toBe('“a.pdf” didn’t arrive.');
     });
 
     it('does not call a file missing when it is only not confirmed', () => {
-        expect(filesNotice({ names: ['a.pdf'], arrived: [], unconfirmed: [0], claimedWithNone: false })).toBe(
-            'I could not confirm that "a.pdf" reached this chat. If it is not here, ask me and I will try to send it again.'
-        );
-        expect(filesNotice({ names: ['a.pdf', 'b.pdf'], arrived: [], unconfirmed: [0, 1], claimedWithNone: false })).toBe(
-            'I could not confirm that "a.pdf", "b.pdf" reached this chat. If they are not here, ask me and I will try to send them again.'
-        );
-        expect(filesNotice({ names, arrived: [0], unconfirmed: [1], claimedWithNone: false })).toBe(
-            '1 of 3 files reached this chat. Missing: "c.pdf". I could not confirm that "b.pdf" reached this chat. Ask me and I will try to send whatever is not here.'
-        );
+        expect(filesNotice({ names: ['a.pdf'], arrived: [], unconfirmed: [0], claimedWithNone: false })).toBe('Couldn’t confirm that “a.pdf” arrived.');
+        expect(filesNotice({ names: ['a.pdf', 'b.pdf'], arrived: [], unconfirmed: [0, 1], claimedWithNone: false })).toBe('Couldn’t confirm that “a.pdf”, “b.pdf” arrived.');
+        expect(filesNotice({ names, arrived: [0], unconfirmed: [1], claimedWithNone: false })).toBe('“c.pdf” didn’t arrive. Couldn’t confirm that “b.pdf” arrived.');
     });
 
     it('spells out only the first names of a long list', () => {
         const many = Array.from({ length: 8 }, (_, i) => `f${i}.pdf`);
-        expect(filesNotice({ names: many, arrived: [], claimedWithNone: false })).toContain('"f0.pdf", "f1.pdf", "f2.pdf", "f3.pdf", "f4.pdf" and 3 more');
+        expect(filesNotice({ names: many, arrived: [0], claimedWithNone: false })).toBe('1 of 8 files arrived. Missing: “f1.pdf”, “f2.pdf”, “f3.pdf”, “f4.pdf”, “f5.pdf” and 2 more.');
     });
 
-    it('says no file went when the words claimed one and none was queued', () => {
-        expect(filesNotice({ names: [], arrived: [], claimedWithNone: true })).toBe('No file went with that message. Ask me and I will try to send it.');
+    it('says no file was attached when the words claimed one and none was queued', () => {
+        expect(filesNotice({ names: [], arrived: [], claimedWithNone: true })).toBe('No file was attached.');
         expect(filesNotice({ names: [], arrived: [], claimedWithNone: false })).toBeNull();
     });
 });
@@ -322,23 +310,25 @@ describe('Arabic delivery notices', () => {
     it('has the same quiet cases and the same correction when no file accompanied a claim', () => {
         expect(filesNotice({ ...files, arrived: [0, 1, 2] })).toBeNull();
         expect(filesNotice({ ...files, names: [] })).toBeNull();
-        expect(filesNotice({ ...files, names: [], claimedWithNone: true })).toBe('لم يُرسَل أي ملف مع تلك الرسالة. اطلب مني إرساله وسأحاول.');
+        expect(filesNotice({ ...files, names: [], claimedWithNone: true })).toBe('لم يُرفق أيّ ملف.');
         expect(plainFileName(undefined, 'https://example.test/', language)).toBe('ملف');
     });
 
     it('distinguishes missing files from files with no confirmation and isolates their names', () => {
-        const line = filesNotice({ ...files, arrived: [0], unconfirmed: [2] });
-        expect(line).toContain('لم يصل الملف «\u2068ب.pdf\u2069».');
-        expect(line).toContain('لم أتمكن من تأكيد وصول «\u2068c.pdf\u2069»');
-        expect(line).not.toContain('a.pdf');
-        expect(filesNotice({ ...files, unconfirmed: [0, 1, 2] })).toContain('إن لم تجدها هنا');
+        expect(filesNotice({ ...files, arrived: [0], unconfirmed: [2] })).toBe('لم يصل «\u2068ب.pdf\u2069». لم نتمكّن من تأكيد وصول «\u2068c.pdf\u2069».');
     });
 
-    it('uses the same five-name limit and distinguishes singular, dual and plural files', () => {
-        expect(filesNotice({ ...files, names: ['a.pdf'] })).toContain('لم يصل الملف');
-        expect(filesNotice({ ...files, names: ['a.pdf', 'ب.pdf'] })).toContain('إعادة إرسالهما');
-        expect(filesNotice({ ...files, arrived: [0] })).toContain('إعادة إرسال هذين الملفين فقط');
-        const line = filesNotice({ ...files, names: Array.from({ length: 8 }, (_, index) => `f${index}.pdf`) });
+    it('writes the numbers as words', () => {
+        const five = Array.from({ length: 5 }, (_, index) => `f${index}.pdf`);
+        expect(filesNotice({ ...files, names: five, arrived: [0, 1] })).toContain('وصل ملفان من أصل خمسة. لم يصل: ');
+        expect(filesNotice({ ...files, names: five, arrived: [0, 1, 2] })).toContain('وصلت ثلاثة ملفات من أصل خمسة.');
+        expect(filesNotice(files)).toBe('لم يصل أيّ من الملفات الثلاثة.');
+        expect(filesNotice({ ...files, names: ['a.pdf', 'b.pdf'] })).toBe('لم يصل أيّ من الملفين.');
+        expect(filesNotice({ ...files, names: ['a.pdf'] })).toBe('لم يصل «\u2068a.pdf\u2069».');
+    });
+
+    it('uses the same five-name limit', () => {
+        const line = filesNotice({ ...files, names: Array.from({ length: 9 }, (_, index) => `f${index}.pdf`), arrived: [8] });
         expect(line).toContain('و3 ملفات أخرى');
         expect(line).not.toContain('f5.pdf');
     });

@@ -323,6 +323,30 @@ export class BotRegistry {
         else if (this.redis) throw new Error('The shared store is down');
     }
 
+    /** What "Send again" needs for a reply's files that did not arrive (game #2247): kept per room, gone after its time. Throws while a store that was in use is down. */
+    async rememberMissingFiles(roomId: string, id: string, value: string, ttlMs: number): Promise<void> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return;
+        }
+        const key = `bots:matrix:missing-files:${roomId}`;
+        await this.redis.multi().hSet(key, id, value).pExpire(key, ttlMs).exec();
+    }
+
+    /** Null when the store holds no such record, undefined when there is no store. */
+    async getMissingFiles(roomId: string, id: string): Promise<string | null | undefined> {
+        if (!isUp(this.redis)) {
+            if (this.sharedStoreSeen) throw new Error('The shared store is down');
+            return undefined;
+        }
+        return (await this.redis.hGet(`bots:matrix:missing-files:${roomId}`, id)) ?? null;
+    }
+
+    async forgetMissingFiles(roomId: string): Promise<void> {
+        if (isUp(this.redis)) await this.redis.del(`bots:matrix:missing-files:${roomId}`);
+        else if (this.sharedStoreSeen) throw new Error('The shared store is down');
+    }
+
     async owedAnswerCards(): Promise<Array<{ txnId: string; value: string }>> {
         if (!isUp(this.redis)) return [];
         return Object.entries(await this.redis.hGetAll('bots:matrix:owed-answer-cards')).map(([txnId, value]) => ({ txnId, value }));

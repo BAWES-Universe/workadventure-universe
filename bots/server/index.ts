@@ -350,6 +350,7 @@ async function setupMatrix(): Promise<void> {
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
+        sentAgain: (botId, person, roomId, item) => dmReplyService.keepSentFile(botId, person, roomId, item),
         rooms: botRegistry,
         uploadAttachment,
         stopReview: async (botId, userUuid, reviewId, roomId) => {

@@ -4,6 +4,7 @@ import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
 import type { ReviewCard } from "@workadventure/shared-utils/src/ReviewCard";
+import type { MissingFilesCard } from "@workadventure/shared-utils/src/MissingFiles";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
@@ -314,6 +315,10 @@ export interface ChatMessage {
     answers?: Readable<AnswersCard | undefined>;
     /** "Undo" on that card. */
     undoAnswers?: () => Promise<void>;
+    /** Set when a bot's notice says files did not arrive: drawn as a row under its reply, with "Send again". */
+    missingFiles?: Readable<MissingFilesCard | undefined>;
+    /** "Send again" on that row. */
+    sendFilesAgain?: () => Promise<void>;
     /** Set when a bot's notice only carries what it heard in a voice note: never drawn, its words show in the note's bubble. */
     transcriptNotice?: boolean;
     /**

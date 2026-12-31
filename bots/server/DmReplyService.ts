@@ -645,6 +645,19 @@ export class DmReplyService extends BaseBehavior {
      * reply in progress, and what they write next waits behind it. Never throws. False: it could not be kept, so it may be
      * offered again. `posted`: the Forgets so far when it was sent (forgetMark): one of this person since takes it too.
      */
+    keepSentFile(botId: string, person: Pick<DmPerson, 'uuid' | 'name'>, roomId: string | undefined, item: PendingMedia): void {
+        const admin = this.adminApiService;
+        // A file sent again is on the list already
+        if (!admin || !roomId || item.again) return;
+        const where = {
+            call: { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm' as const, ref: roomId } },
+            personRef: person.uuid,
+            maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
+        };
+        const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
+        void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
+    }
+
     keepPosted(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string, posted?: number): Promise<boolean> {
         const key = `${botId}|${person.matrixUserId}`;
         // Words that come from now on are never batched into an answer that was in line before this was posted
@@ -1227,18 +1240,7 @@ export class DmReplyService extends BaseBehavior {
             ? undefined
             : await this.roomLinkFor(config.roomUrl, replyText, askedForRoom, `${botId}:${person.matrixUserId}`);
         // Each file the tools made goes on this person's list once it reached them, with the tool that made it
-        const mediaSent = (item: PendingMedia) => {
-            const admin = this.adminApiService;
-            // A file sent again is on the list already
-            if (!admin || !hooks.roomId || item.again) return;
-            const where = {
-                call: { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm' as const, ref: hooks.roomId } },
-                personRef: person.uuid,
-                maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
-            };
-            const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
-            void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
-        };
+        const mediaSent = (item: PendingMedia) => this.keepSentFile(botId, person, hooks.roomId, item);
         // A reply that said nothing on an own key says why (cut off); one that has words never carries a reason, and the one kept is let go
         const silent = this.keyFailureField(botId, playerId);
         // ...and one that is let go must not keep holding the notice it may have reserved

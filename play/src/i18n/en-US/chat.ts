@@ -1034,6 +1034,10 @@ const chat: BaseTranslation = {
         nowIn: "Now in",
         inThisRoom: "You're in this room",
     },
+    filesMissing: {
+        again: "Send again",
+        sending: "Sending…",
+    },
     answersCard: {
         title: "Answers: {how:string}",
         topicTitle: "{topic:string} answers: {how:string}",

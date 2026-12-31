@@ -11,11 +11,17 @@ import {
     type AnswersCard,
 } from "@workadventure/shared-utils/src/AnswerSetting";
 import {
+    FILES_SEND_AGAIN_EVENT,
+    sendAgainContent,
+    type MissingFilesCard,
+} from "@workadventure/shared-utils/src/MissingFiles";
+import {
     CARD_PICTURES_EVENT,
     REPLY_BLOCKS_FIELD,
     wordsOutsideCards,
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
+import { readBotMissingFiles } from "../../Bots/BotMissingFiles";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
@@ -274,6 +280,8 @@ export class MatrixChatMessage implements ChatMessage {
     readonly review: Writable<ReviewCard | undefined>;
     /** The card of a change to how much a Brick says; the bot server edits it once it is taken back. */
     readonly answers: Writable<AnswersCard | undefined>;
+    /** The row about files that did not arrive; the bot server edits it once it has sent them again. */
+    readonly missingFiles: Writable<MissingFilesCard | undefined>;
     /** What a bot heard in a voice note, when this message is the notice that carries it (never drawn). */
     readonly transcriptOf: NoteTranscriptNotice | undefined;
     readonly transcriptNotice: boolean;
@@ -332,6 +340,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.steps = writable(readBotSteps(event.getSender(), this.stepsContent()));
         this.review = writable(readBotReview(event.getSender(), this.stepsContent()));
         this.answers = writable(readBotAnswers(event.getSender(), this.stepsContent()));
+        this.missingFiles = writable(readBotMissingFiles(event.getSender(), this.stepsContent()));
         this.transcriptOf = readNoteTranscript(event.getSender(), this.stepsContent());
         this.transcriptNotice = this.transcriptOf !== undefined;
         this.ask = writable(readBotAsk(event.getSender(), this.stepsContent(), this.latestContentReceivedAt()));
@@ -1261,6 +1270,24 @@ export class MatrixChatMessage implements ChatMessage {
             this.room.roomId,
             ANSWERS_UNDO_EVENT as never,
             answersUndoContent(this.id) as never
+        );
+    }
+
+    /** An update of the row about files that did not arrive: only its own sender can change it. */
+    public modifyMissingFiles(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
+        if (!sender || sender !== this.event.getSender()) return;
+        const files = readBotMissingFiles(sender, newContent);
+        if (files) this.missingFiles.set(files);
+    }
+
+    /** "Send again" on that row: the event names the row and nothing else; the bot server reads which files from what it kept. */
+    async sendFilesAgain(): Promise<void> {
+        const card = get(this.missingFiles);
+        if (!card) return;
+        await this.room.client.sendEvent(
+            this.room.roomId,
+            FILES_SEND_AGAIN_EVENT as never,
+            sendAgainContent(card, this.id) as never
         );
     }
 
