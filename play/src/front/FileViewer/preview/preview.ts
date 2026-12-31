@@ -107,6 +107,28 @@ export async function cappedBlob(response: Response, limit: number): Promise<Blo
     return new Blob(chunks, { type: response.headers.get("content-type") ?? "" });
 }
 
+let scrolled = -Infinity;
+function moved() {
+    scrolled = performance.now();
+}
+// eslint-disable-next-line listeners/no-missing-remove-event-listener -- One for the whole page, as long as the page
+if (typeof document !== "undefined") document.addEventListener("scroll", moved, { capture: true, passive: true });
+
+/**
+ * Drawing a page holds the screen for a moment, so a list that is moving is left to move first. A second at most: a chat also
+ * scrolls by itself while a Brick writes.
+ */
+export async function untilStill(wanted: () => boolean): Promise<void> {
+    const latest = performance.now() + 1000;
+    for (;;) {
+        const now = performance.now();
+        const wait = Math.min(scrolled + 150, latest) - now;
+        if (wait <= 0 || !wanted()) return;
+        // eslint-disable-next-line no-await-in-loop, no-promise-executor-return -- One look at a time
+        await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+}
+
 let turn: Promise<unknown> = Promise.resolve();
 const session = new Map<string, Promise<Preview>>();
 export function forgetPreviews() {

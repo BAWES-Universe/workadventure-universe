@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     allowedFile,
     byteLimit,
@@ -7,6 +7,7 @@ import {
     forgetPreviews,
     queuePreview,
     reasonLabel,
+    untilStill,
 } from "../preview/preview";
 import { rasterType } from "../preview/canvas";
 import { noteText, renderFile } from "../preview/render";
@@ -108,5 +109,53 @@ describe("one local file preview", () => {
         expect(await inspect("Broken.docx", [9])).toEqual({ reason: "damaged" });
         expect(await inspect("Locked.zip", [80, 75, 3, 4, 0, 0, 1, 0])).toEqual({ reason: "password" });
         expect(await inspect("setup.exe", [77, 90])).toEqual({ reason: "unknown" });
+    });
+});
+
+describe("drawing while a list moves", () => {
+    const scroll = () => document.body.dispatchEvent(new Event("scroll"));
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+        scroll();
+        vi.advanceTimersByTime(5000);
+    });
+    afterEach(() => vi.useRealTimers());
+    const waiting = (wanted = () => true) => {
+        const state = { done: false };
+        void untilStill(wanted).then(() => {
+            state.done = true;
+        });
+        return state;
+    };
+
+    it("starts at once in a list that is still, and just after the last movement in one that is not", async () => {
+        const still = waiting();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(still.done).toBe(true);
+        scroll();
+        const moving = waiting();
+        await vi.advanceTimersByTimeAsync(100);
+        scroll();
+        await vi.advanceTimersByTimeAsync(100);
+        expect(moving.done).toBe(false);
+        await vi.advanceTimersByTimeAsync(60);
+        expect(moving.done).toBe(true);
+    });
+
+    it("waits a second at most, and not for a file that has left the screen", async () => {
+        const kept = waiting();
+        const left = { seen: true };
+        scroll();
+        const gone = waiting(() => left.seen);
+        const long = waiting();
+        for (let i = 0; i < 9; i++) {
+            // eslint-disable-next-line no-await-in-loop -- The list moves on, step by step
+            await vi.advanceTimersByTimeAsync(100);
+            scroll();
+            if (i === 1) left.seen = false;
+        }
+        expect([kept.done, gone.done, long.done]).toEqual([true, true, false]);
+        await vi.advanceTimersByTimeAsync(110);
+        expect(long.done).toBe(true);
     });
 });

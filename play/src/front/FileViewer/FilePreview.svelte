@@ -10,6 +10,7 @@
         detailsOf,
         queuePreview,
         reasonLabel,
+        untilStill,
         type Preview,
     } from "./preview/preview";
 
@@ -134,6 +135,8 @@
                 if (!blob || blob.size > limit) return { reason: "large" };
                 if (!current()) return {};
                 const { renderFile } = await import("./preview/render");
+                await untilStill(current);
+                if (!current()) return {};
                 const answer = await renderFile(
                     new File([blob], filename, { type: blob.type }),
                     id ? (file) => convertFile(file, { driveId: id }, controller.signal) : undefined
