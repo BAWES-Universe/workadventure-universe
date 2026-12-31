@@ -85,7 +85,10 @@ describe("what the Share panel says, from what the server confirmed", () => {
     });
     it("gives each kind of finding its own page", () => {
         const found = (code: string) => whyOf({ ...status, state: "needs_changes", reason: { code, en: "", ar: "" } });
-        expect(found("partly_read_embed")).toEqual({ kind: "unread", what: "embed", fix: true });
+        // Held back by an Orbit that still asks: no page of its own, its own line, and a Brick can fix it
+        expect(found("partly_read_embed")).toEqual({ kind: "reason", fix: true });
+        // A reason this game has never heard of still has a page
+        expect(found("something_new")).toEqual({ kind: "reason", fix: false });
         expect(found("secret_found")).toEqual({ kind: "secret" });
         expect(found("does_not_load")).toEqual({ kind: "reason", fix: true });
         expect(found("coverage_missing")).toEqual({ kind: "reason", fix: false });

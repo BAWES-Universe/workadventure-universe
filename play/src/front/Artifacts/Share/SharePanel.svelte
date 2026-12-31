@@ -25,14 +25,13 @@
         IconCompassOff,
         IconCopy,
         IconDoorExit,
-        IconEyeOff,
         IconKey,
         IconLink,
         IconLinkOff,
         IconLoader,
         IconLock,
         IconRefresh,
-        IconShare,
+        IconShare2,
         IconSparkles,
         IconUsers,
         IconX,
@@ -113,7 +112,7 @@
     // The row shows the universe the person is in; its page lets them switch
     $: rowTeam = known ? defaultTeam(known) : undefined;
     $: team = known?.find((one) => one.id === teamId) ?? rowTeam;
-    $: fixable = why?.kind === "unread" || why?.kind === "secret" || (why?.kind === "reason" && why.fix);
+    $: fixable = why?.kind === "secret" || (why?.kind === "reason" && why.fix);
     $: byLink = model.openScope === "link" || model.openScope === "public";
     // A screen whose reason has gone (it was listed meanwhile, or taken off) gives way to the panel
     $: if (page === "why" && status && row.kind !== "notListed") page = "main";
@@ -409,7 +408,7 @@
                             class="round"
                             aria-label={words.share}
                             data-testid="artifactShareLink"
-                            on:click={actions.shareLink}><IconShare font-size="19" /></button
+                            on:click={actions.shareLink}><IconShare2 font-size="19" /></button
                         >
                     {/if}
                 {:else if !model.isLatest}
@@ -530,6 +529,15 @@
                                 on:click={() => openTeam(shownTeam.id)}>{words.add}</button
                             >
                         {/if}
+                    </div>
+                </div>
+            {:else if $teams.state === "failed"}
+                <!-- Not read is not "none": the row says so instead of going away -->
+                <div class="place" data-testid="shareLibraryUnknown">
+                    <div class="line">
+                        <span class="ico"><IconUsers font-size="21" /></span>
+                        <span class="tx"><b>{words.libraries}</b><small>{words.unknown}</small></span>
+                        <button type="button" class="pill" on:click={teams.load}>{words.retry}</button>
                     </div>
                 </div>
             {/if}
@@ -714,21 +722,9 @@
                 on:click={takeOff}>{words.takeOff}</button
             >
         {:else if page === "why" && status && why}
-            <!-- Part 2 (waits for the strictness vote): the named rule, "Ask a person to check" and its wait go on this page -->
+            <!-- Part 2 (waits for the strictness answer): a named rule and "I think this is a mistake" go on this page -->
             <div class="why" data-testid="shareWhy" data-why={why.kind}>
-                {#if why.kind === "unread"}
-                    <b class="why-title"><IconEyeOff font-size="20" />{words.cantCheckTitle}</b>
-                    <p>{words.notARule} {status.reason?.[language] ?? ""}</p>
-                    <div class="quote">
-                        <small>{words.unreadLabel}</small><b
-                            >{why.what === "code"
-                                ? words.unreadCode
-                                : why.what === "embed"
-                                ? words.unreadEmbed
-                                : words.unreadLong}</b
-                        >
-                    </div>
-                {:else if why.kind === "secret"}
+                {#if why.kind === "secret"}
                     <b class="why-title"><IconKey font-size="20" />{words.secretTitle}</b>
                     <p>{words.secretBody}</p>
                 {:else if why.kind === "held"}

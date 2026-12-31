@@ -385,6 +385,8 @@
         height: 172px;
     }
     .card {
+        /* The picture runs to the card's edges; a page-wide .card rule pads it otherwise */
+        padding: 0;
         background: #ffffff09;
         border: 1px solid #ffffff20;
         overflow: hidden;
@@ -408,6 +410,10 @@
     }
     .details {
         padding: 10px 12px;
+    }
+    /* A title or name in another script stays on the reading side of the panel */
+    section[dir="rtl"] .caption > * {
+        text-align: right;
     }
     .caption {
         display: grid;

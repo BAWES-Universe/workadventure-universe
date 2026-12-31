@@ -234,6 +234,25 @@ describe("the Share panel as drawn", () => {
         await flush();
         expect(byTestId("shareAccess")?.textContent).toContain(words.linkOff);
         expect(byTestId("shareAccess")?.textContent).not.toContain(words.justYou);
+        // Not read is not "no Library": the row says so and offers to read again
+        expect(byTestId("shareLibraryUnknown")?.textContent).toContain(words.unknown);
+        orbit.post.mockResolvedValue({ teams: [holds()] });
+        byTestId("shareLibraryUnknown")?.querySelector("button")?.click();
+        await flush();
+        expect(byTestId("shareLibraryUnknown")).toBeNull();
+        expect(byTestId("shareLibrary")?.textContent).toContain(words.inLibrary);
+        orbit.post.mockRejectedValue({ status: 500, code: "failed" });
+        panel?.$destroy();
+        document.body.replaceChildren();
+        panel = new SharePanel({
+            target: document.body,
+            props: {
+                model: model({ openScope: "me", publication: { kind: "none" }, linkOpens: false }),
+                actions: actions(),
+                discovery,
+            },
+        });
+        await flush();
         await press("shareAccess");
         expect(text()).not.toContain(words.justYou);
         expect(text()).not.toContain(words.nobodyElse);
@@ -339,8 +358,8 @@ describe("Discover from Share", () => {
     it("does not say a partly read page broke a rule", async () => {
         const reason = { code: "partly_read_code", en: "It loads code from another website.", ar: "يحمّل برنامجًا." };
         await show({}, { status: { ...checking, state: "cant_verify", reason }, start: "why" });
-        expect(byTestId("shareWhy")?.getAttribute("data-why")).toBe("unread");
-        expect(text()).toContain(words.notARule);
+        expect(byTestId("shareWhy")?.getAttribute("data-why")).toBe("reason");
+        expect(text()).toContain(reason.en);
         expect(text()).not.toContain("rules");
     });
 

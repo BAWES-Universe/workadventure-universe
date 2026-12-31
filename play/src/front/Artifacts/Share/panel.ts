@@ -124,25 +124,27 @@ export function discoverRowOf(input: {
 
 /** Which "See why" page a finding gets. Each cause has its own words and its own fix. */
 export type Why =
-    /** Part of it could not be read: not a broken rule. */
-    | { kind: "unread"; what: "code" | "embed" | "long"; fix: true }
     | { kind: "secret" }
     | { kind: "held" }
-    /** Said in the server's own line; `fix`: a Brick can change what causes it. */
+    /** Said in the server's own line, so a reason with no page of its own still reads; `fix`: a Brick can change its cause. */
     | { kind: "reason"; fix: boolean };
 
 /** Causes a new version from the maker's Brick can remove. A sound or a video that could not be checked is not one. */
-const FIXABLE = ["policy", "does_not_load", "details_missing", "too_large", "cover_mismatch"];
-const UNREAD: Record<string, "code" | "embed" | "long"> = {
-    partly_read_code: "code",
-    partly_read_embed: "embed",
-    partly_read_long: "long",
-};
+const FIXABLE = [
+    "policy",
+    "does_not_load",
+    "details_missing",
+    "too_large",
+    "cover_mismatch",
+    // An Orbit that still holds a page back for what it could not read: a Brick can bring that into the page
+    "partly_read_code",
+    "partly_read_embed",
+    "partly_read_long",
+];
 
 export function whyOf(status: DiscoverStatus): Why {
     if (status.held) return { kind: "held" };
     const code = status.reason?.code ?? "";
-    if (code in UNREAD) return { kind: "unread", what: UNREAD[code], fix: true };
     if (code === "secret_found") return { kind: "secret" };
     return { kind: "reason", fix: FIXABLE.includes(code) };
 }

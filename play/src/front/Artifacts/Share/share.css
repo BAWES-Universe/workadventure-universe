@@ -402,15 +402,6 @@
     color: #e6e1f0;
     font-size: 14.5px;
 }
-.share-panel .quote {
-    margin-top: 12px;
-    padding: 8px 12px;
-    border-radius: 10px;
-    background: #00000038;
-}
-.share-panel .quote b {
-    font-size: 15px;
-}
 .share-panel .facts {
     display: grid;
     gap: 12px;
