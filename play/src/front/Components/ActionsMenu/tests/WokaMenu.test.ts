@@ -34,8 +34,8 @@ vi.mock("../../../external-modules/bots/botCardInfo", () => ({ botCardInfo: () =
 
 import { wokaMenuStore } from "../../../Stores/WokaMenuStore";
 import WokaMenu from "../WokaMenu.svelte";
-import WokaMenuExit from "./WokaMenuExit.svelte";
 import { settle } from "../../Woka/tests/i18nStub";
+import WokaMenuExit from "./WokaMenuExit.svelte";
 
 describe("WokaMenu: searching for someone far away", () => {
     let target: HTMLElement;
