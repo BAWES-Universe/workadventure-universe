@@ -173,7 +173,10 @@
                     url={team.version.url}
                     content={team.version.content}
                     title={team.version.title}
-                    frameTitle={$LL.chat.artifacts.frameTitle({ title: team.version.title, maker: makerName })}
+                    frameTitle={$LL.chat.artifacts.frameTitle({
+                        title: team.version.title,
+                        by: $LL.chat.artifacts.by({ maker: makerName }),
+                    })}
                 />
             {:else if side === "mine" && mine}
                 <TeamCopyStage
@@ -181,7 +184,10 @@
                     url={mine.url}
                     content={mine.content}
                     {title}
-                    frameTitle={$LL.chat.artifacts.frameTitle({ title, maker: makerName })}
+                    frameTitle={$LL.chat.artifacts.frameTitle({
+                        title,
+                        by: $LL.chat.artifacts.by({ maker: makerName }),
+                    })}
                 />
             {/if}
         </div>

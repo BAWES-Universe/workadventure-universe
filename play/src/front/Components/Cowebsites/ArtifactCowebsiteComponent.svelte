@@ -18,6 +18,7 @@
     } from "../../Artifacts/ArtifactApi";
     import { observeArtifactRender } from "../../Artifacts/artifactRender";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
+    import { artifactCredit, personNameToShow } from "../../Artifacts/artifactCredit";
     import {
         ARTIFACT_LEFT,
         ARTIFACT_RELOADED,
@@ -373,6 +374,15 @@
     $: kind = (opened?.artifact.kind ?? $summaryStore.kind) as ArtifactKind | undefined;
     $: makerName = opened?.artifact.makerName ?? $summaryStore.makerName ?? "";
     $: title = opened?.artifact.title ?? $summaryStore.title;
+    // Who it is by: the person who asked for it with the Brick, so that a page passed on is never read as the reader's own
+    $: credit = artifactCredit(
+        {
+            maker: makerName,
+            owner: opened ? opened.artifact.owner?.name : $summaryStore.ownerName,
+            yours: opened ? opened.you.owner : $summaryStore.yours,
+        },
+        $LL.chat.artifacts
+    );
     $: shown = opened?.version;
     // A newer version may have been made while the window stayed open, and the list of versions is where that shows
     $: latest = (versions ?? []).reduce(
@@ -410,7 +420,7 @@
     $: lastPublished = publishState.kind === "published" ? when(publishState.at) : "";
     // The line under the name on the Send to sheet: who made it, and where it stands for the people who get its link
     $: sendLine = ((): string => {
-        const by = $LL.chat.artifacts.by({ maker: makerName });
+        const by = credit;
         // Only its owner is told what was published
         if (!opened?.you.owner) return by;
         const state =
@@ -460,14 +470,14 @@
             discoverTimer = undefined;
         }
     }
-    $: ownerName = opened?.artifact.owner?.name ?? makerName;
+    $: ownerName = personNameToShow(opened?.artifact.owner?.name) ?? makerName;
     $: if (ownerName) lastOwnerName = ownerName;
     // The row under the page's name says who made it and when: when its owner last edited it (a visitor: when it was published).
     $: visitorView = !!opened && !opened.you.owner && !opened.you.inChat;
     $: everPublished = unpublishedHere || (versions ?? []).some((version) => !!version.publishedAt);
     $: line = ((): string => {
-        if (!shown) return makerName ? $LL.chat.artifacts.by({ maker: makerName }) : "";
-        const by = $LL.chat.artifacts.by({ maker: makerName });
+        if (!shown) return makerName ? credit : "";
+        const by = credit;
         let about: string;
         if (justHappened === "restored") about = $LL.chat.artifacts.restoredNow();
         else if (justHappened === "published")
@@ -652,6 +662,8 @@
                 title: answer.artifact.title,
                 kind: answer.artifact.kind as ArtifactKind,
                 makerName: answer.artifact.makerName,
+                ownerName: answer.artifact.owner?.name ?? undefined,
+                yours: answer.you.owner,
             });
             // What the window shows is now a concrete version, so a card for it can show as open.
             if ($versionStore !== answer.version.number) versionStore.set(answer.version.number);
@@ -1481,7 +1493,7 @@
     bind:clientHeight={panelHeight}
     data-testid="artifactPanel"
 >
-    <OpenHereRow name={denied ? gallery.deniedTitle : title} line={denied ? undefined : line}>
+    <OpenHereRow name={denied ? gallery.deniedTitle : title} line={denied ? undefined : line} wrapLine>
         <span slot="icon"
             >{#if !denied}<OpenHereItemIcon {badge} />{/if}</span
         >
@@ -1825,13 +1837,13 @@
                 {#if leftFor && leftFor.opening === opening}
                     <ArtifactLeftScreen
                         site={leftFor.site}
-                        owner={opened.artifact.owner?.name ?? undefined}
+                        owner={personNameToShow(opened.artifact.owner?.name)}
                         back={backToThePage}
                     />
                 {:else}
                     {#key opening}
                         <iframe
-                            title={$LL.chat.artifacts.frameTitle({ title, maker: makerName })}
+                            title={$LL.chat.artifacts.frameTitle({ title, by: credit })}
                             srcdoc={artifactHolderDocument(opened.version.url)}
                             sandbox={HOLDER_SANDBOX}
                             referrerpolicy="no-referrer"
