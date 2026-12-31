@@ -4,6 +4,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { markedAsPage } from "../services/filereading/pageStore";
 
 vi.mock("@sentry/node", () => ({
     startSpanManual: vi.fn((_opts: unknown, callback: (span: any) => any) =>
@@ -93,13 +94,12 @@ const ownKey = (over: Record<string, unknown> = {}) => ({
     ...over,
 });
 const visionProvider = provider({ providerId: "vision-default", model: "vision-model", defaultVision: true, supportsVision: true });
-const page = (n: number) => `data:image/jpeg;base64,${Buffer.from(`page ${n}`).toString("base64")}`;
+const page = (n: number) => `data:image/jpeg;base64,${markedAsPage(Buffer.from(`??page ${n}`)).toString("base64")}`;
 const photo = "https://cdn.example.com/cat.png";
 
 describe("a PDF's page pictures in a reply", () => {
     let AIService: any;
     let FileParser: any;
-    let keep: (url: string, pictures: string[]) => void;
 
     beforeEach(async () => {
         vi.clearAllMocks();
@@ -109,7 +109,6 @@ describe("a PDF's page pictures in a reply", () => {
         mockSupportsVision.mockReturnValue(true);
         AIService = (await import("../ai/AIService")).AIService;
         FileParser = (await import("../services/FileParser")).FileParser;
-        keep = (await import("../services/filereading/pageStore")).keepPagePictures;
     });
     afterEach(() => {
         vi.resetModules();
@@ -128,7 +127,6 @@ describe("a PDF's page pictures in a reply", () => {
 
     it("asks again with the words and the photos when the model refuses the request with the pages", async () => {
         const { service } = setUp();
-        keep("https://x/a.pdf", [page(1), page(2)]);
         vi.spyOn(console, "warn").mockImplementation(() => {});
         mockGenerateStream.mockImplementationOnce(() => failed(400)).mockImplementation(answer);
 
@@ -141,7 +139,6 @@ describe("a PDF's page pictures in a reply", () => {
 
     it("does not ask twice for any other failure, or for a refused photo with no pages", async () => {
         const { service } = setUp();
-        keep("https://x/a.pdf", [page(1)]);
         vi.spyOn(console, "error").mockImplementation(() => {});
         mockGenerateStream.mockImplementation(() => failed(401));
         await reply(service, [page(1)]);
@@ -174,13 +171,36 @@ describe("a PDF's page pictures in a reply", () => {
         expect(sentImages()[1]).toEqual(["data:image/jpeg;base64,UEFHRQ=="]);
     });
 
+    it("answers from the words when the model refuses a page open_file added, on the step after it", async () => {
+        const { admin, memory, service } = setUp();
+        admin.isConfigured = vi.fn(() => true);
+        service.orbitKeepsFiles = true;
+        memory.getMemory.mockReturnValue({ userUuid: "test-uuid", dmRoomId: "!dm:example.com" });
+        const file = { ref: "f3", name: "plan.pdf", kind: "document", mimeType: "application/pdf", source: "person", line: null, pages: 40, lengthSeconds: null, mine: false, inThisChat: true, text: { state: "kept", chars: 5 }, createdAt: "2026-12-31T10:00:00Z", sizeBytes: 10, made: null, store: { url: "https://x/plan.pdf" } };
+        admin.readBotFile = vi.fn().mockResolvedValue({ file, text: "words", at: 0, end: 5, next: null, hidden: false });
+        vi.spyOn(FileParser, "drawPdfPages").mockResolvedValue({ pages: [{ page: 37, data: page(37).split(",")[1] }], total: 40 });
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        mockGenerateStream
+            .mockImplementationOnce(async function* () {
+                yield { content: "", done: false, toolCalls: [{ id: "call_1", name: "open_file", arguments: JSON.stringify({ id: "f3", page: 37 }) }] };
+                yield { content: "", done: true, metadata: { tokensUsed: 5, latency: 10, error: false } };
+            })
+            .mockImplementationOnce(() => failed(413))
+            .mockImplementation(answer);
+
+        const chunks = await reply(service);
+
+        expect(sentImages()).toEqual([undefined, [page(37)], undefined]);
+        expect(mockGenerateStream.mock.calls[2][2]).toContain("you could read the words but not see the pages");
+        expect(chunks.map((chunk) => chunk.content).join("")).toContain("Hi!");
+    });
+
     it("has a describing model read the pages one by one, without their data as words", async () => {
         const describer = { supportsVision: () => true, generate: vi.fn().mockResolvedValue({ content: "Page 1: a login screen.", tokensUsed: 30, latency: 4 }) };
         mockSupportsVision.mockReturnValue(false);
         const { service } = setUp(ownKey({ vision: { choice: "universe-ai" } }));
         mockGetOrCreateProvider.mockReturnValue(describer);
         mockGenerateStream.mockImplementation(answer);
-        keep("https://x/a.pdf", [page(1), page(2)]);
 
         await reply(service, [page(1), page(2)]);
 

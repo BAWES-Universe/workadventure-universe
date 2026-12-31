@@ -220,7 +220,7 @@ import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNo
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { READ_LIMITS } from '../services/filereading/limits';
-import { isPagePicture, keepPagePictures, PAGES_UNSEEN } from '../services/filereading/pageStore';
+import { isPagePicture, PAGES_UNSEEN } from '../services/filereading/pageStore';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { charsToFree, StepRoom, stepOf, stepsAsText, withStepsAsText, type ReplySteps } from './replySteps';
 
@@ -2214,8 +2214,6 @@ export class AIService {
                 if (visionPlan) return visionPlan.choice === 'this' ? (visionCapable ? 'self' : 'link') : visionPlan.choice;
                 return visionCapable ? 'self' : resolved.source === 'own-key' ? 'link' : 'universe-ai';
             };
-            // Set when the answering model refused the page pictures: no later call of this reply sends one
-            let pagesRefused = false;
             if (visionImages) {
                 const plan = visionPlan;
                 // The pages of a PDF among them: what is said of a look that didn't happen is about the file
@@ -2277,7 +2275,7 @@ export class AIService {
             let pagesShown = images?.filter(isPagePicture).length ?? 0;
             const seePage: SeePage = async (url, page, ref) => {
                 const lookWith = whoLooks();
-                if (pagesRefused || lookWith === 'unavailable' || lookWith === 'link') return { pageError: "Nothing here can look at pictures, so the page can't be seen. Say you can only read its words." };
+                if (this.pagesRefused.has(ledger) || lookWith === 'unavailable' || lookWith === 'link') return { pageError: "Nothing here can look at pictures, so the page can't be seen. Say you can only read its words." };
                 if (pagesShown >= READ_LIMITS.pages.perReply) {
                     return { pageError: `You have been given ${READ_LIMITS.pages.perReply} page pictures in this reply, the most one reply takes. Answer from those and say which pages you saw.` };
                 }
@@ -2294,7 +2292,6 @@ export class AIService {
                     visionImages = [...(visionImages ?? []), picture];
                     return { page, total: drawn.total, shown: true };
                 }
-                keepPagePictures(`${url}#page=${page}`, [picture]);
                 const plan = visionPlan;
                 const seen =
                     lookWith === 'another' && plan?.choice === 'another'
@@ -2651,7 +2648,7 @@ export class AIService {
             const begunOpen = new Set<string>();
 
             // For Qwen models, add /no_think to user message instead of system prompt
-            let userMessageForQwen = isQwenModel 
+            const userMessageForQwen = isQwenModel 
                 ? message + '\n\n/no_think'
                 : message;
 
@@ -2770,20 +2767,16 @@ export class AIService {
 
                 firstCallStartTime = Date.now();
 
-                const firstCall = () =>
-                    this.meteredStream(ledger, providerId, systemPrompt, userMessageForQwen, configWithParent, tools.length > 0 ? tools : undefined, abortSignal, visionImages);
-                // A PDF's pages are extra: a model that refuses the request with them is asked again with the words and any photos
-                const withoutPages = visionImages?.some(isPagePicture)
-                    ? () => {
-                          pagesRefused = true;
-                          const photos = (visionImages ?? []).filter((image) => !isPagePicture(image));
-                          visionImages = photos.length > 0 ? photos : undefined;
-                          userMessageForQwen = `${userMessageForQwen}${PAGES_UNSEEN}`;
-                          return firstCall();
-                      }
-                    : undefined;
-
-                for await (const chunk of this.askedAgainIfRefused(firstCall(), withoutPages)) {
+                for await (const chunk of this.meteredStream(
+                    ledger,
+                    providerId,
+                    systemPrompt,
+                    userMessageForQwen,
+                    configWithParent,
+                    tools.length > 0 ? tools : undefined,
+                    abortSignal,
+                    visionImages
+                )) {
                     // Mid-stream interruption (cancel/update): stop consuming chunks.
                     // The behavior handles the abort via abortCurrentStream(); this
                     // check makes the generator end early so no more content/tool
@@ -4405,17 +4398,33 @@ ${toolsOffClosing()}`;
         return false;
     }
 
+    /** The replies whose model refused a PDF's page pictures: no later call of theirs sends one. */
+    private readonly pagesRefused = new WeakSet<UsageLedger>();
+
     /**
-     * A call's chunks, unless the request itself was refused before anything came of it (400 or 413: it takes no pictures
-     * after all, or they don't fit): then `again` is asked instead, once. Both calls are in the reply's ledger.
+     * meteredCall, for every call of a reply. A PDF's pages are extra: when a request is refused with them before anything came
+     * of it (400 or 413: the model takes no pictures after all, or they don't fit), it is asked once more with the words and any
+     * photos, and so is every later call of that reply. Both calls are in the reply's ledger.
      */
-    private async *askedAgainIfRefused(call: AsyncGenerator<AIStreamChunk>, again?: () => AsyncGenerator<AIStreamChunk>): AsyncGenerator<AIStreamChunk> {
+    private async *meteredStream(...[ledger, providerId, systemPrompt, userMessage, config, tools, signal, images, steps]: Parameters<AIService['meteredCall']>): AsyncGenerator<AIStreamChunk> {
+        const call = (words: string, pictures: string[] | undefined) => this.meteredCall(ledger, providerId, systemPrompt, words, config, tools, signal, pictures, steps);
+        if (!images?.some(isPagePicture)) {
+            yield* call(userMessage, images);
+            return;
+        }
+        const photos = images.filter((image) => !isPagePicture(image));
+        const wordsAlone = () => call(`${userMessage}${PAGES_UNSEEN}`, photos.length > 0 ? photos : undefined);
+        if (this.pagesRefused.has(ledger)) {
+            yield* wordsAlone();
+            return;
+        }
         let begun = false;
-        for await (const chunk of call) {
+        for await (const chunk of call(userMessage, images)) {
             const status = chunk.metadata?.errorStatus;
-            if (again && !begun && chunk.done && chunk.metadata?.error && (status === 400 || status === 413)) {
+            if (!begun && chunk.done && chunk.metadata?.error && (status === 400 || status === 413)) {
+                this.pagesRefused.add(ledger);
                 console.warn(`[AIService] The call was refused with a PDF's pages (${status}); asking again without them`);
-                yield* again();
+                yield* wordsAlone();
                 return;
             }
             begun = true;
@@ -4429,7 +4438,7 @@ ${toolsOffClosing()}`;
      * long-context tier. A call that is stopped before the provider said what it used is added as an estimate from the
      * text, marked as one: it was paid for all the same.
      */
-    private async *meteredStream(
+    private async *meteredCall(
         ledger: UsageLedger,
         providerId: string,
         systemPrompt: string,

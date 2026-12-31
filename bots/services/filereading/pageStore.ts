@@ -1,7 +1,7 @@
 /**
  * The page pictures of PDFs people send (PdfPages), held between the read of a message's files and the reply that shows them to a
- * model, and briefly after for a reply that waits in line. In memory only, under the file's own link, so nothing but a message that
- * carries that link finds them.
+ * model. Each message keeps the pictures picked for it, under its own words and links, so another message about the same file never
+ * changes what a waiting one is shown. In memory only.
  */
 const KEPT_MS = 10 * 60 * 1000;
 const MAX_HELD_CHARS = 64 * 1024 * 1024;
@@ -9,44 +9,61 @@ const MAX_HELD_CHARS = 64 * 1024 * 1024;
 const kept = new Map<string, { at: number; pictures: string[]; size: number }>();
 let held = 0;
 
-function drop(url: string): void {
-    const entry = kept.get(url);
+/** What one message's pictures are kept under: its links, and its words as the model is given them. */
+export function turnKey(urls: ReadonlyArray<string | undefined>, message: string): string {
+    return JSON.stringify([[...new Set(urls.filter(Boolean))], message]);
+}
+
+function drop(key: string): void {
+    const entry = kept.get(key);
     if (!entry) return;
     held -= entry.size;
-    kept.delete(url);
+    kept.delete(key);
 }
 
 /** Oldest first out, when too old or too much. */
 function trim(now: number): void {
-    for (const [url, entry] of kept) {
+    for (const [key, entry] of kept) {
         if (now - entry.at <= KEPT_MS && held <= MAX_HELD_CHARS) break;
-        drop(url);
+        drop(key);
     }
 }
 
-export function keepPagePictures(url: string, pictures: string[], now = Date.now()): void {
-    drop(url);
+export function keepPagePictures(key: string, pictures: string[], now = Date.now()): void {
+    drop(key);
     if (pictures.length > 0) {
-        const size = pictures.reduce((sum, picture) => sum + picture.length, 0);
-        kept.set(url, { at: now, pictures, size });
+        const size = pictures.reduce((sum, picture) => sum + picture.length, key.length);
+        kept.set(key, { at: now, pictures, size });
         held += size;
     }
     trim(now);
 }
 
-export function pagePicturesOf(url: string, now = Date.now()): string[] {
+export function pagePicturesOf(key: string, now = Date.now()): string[] {
     trim(now);
-    return kept.get(url)?.pictures ?? [];
+    return kept.get(key)?.pictures ?? [];
 }
 
 /** Said of a PDF whose page pictures nothing looked at: its words are there all the same. */
 export const PAGES_UNSEEN =
     "\n[The pictures of the PDF's pages could not be looked at, so you have only its words. If what they ask depends on how the pages look, say in one short line that you could read the words but not see the pages.]";
 
+/**
+ * A JPEG comment put first in every drawn page, so a page is known by its own bytes wherever it goes. 15 bytes in all, a multiple
+ * of 3, so it reads the same at the start of every page's base64.
+ */
+const COMMENT = Buffer.from('pdf-page ');
+const PAGE_HEAD = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xfe, 0x00, COMMENT.length + 2]), COMMENT]);
+const PAGE_PREFIX = `data:image/jpeg;base64,${PAGE_HEAD.toString('base64')}`;
+
+/** A drawn page's JPEG with that comment after its first marker. */
+export function markedAsPage(jpeg: Buffer): Buffer {
+    return Buffer.concat([PAGE_HEAD, jpeg.subarray(2)]);
+}
+
 /** Whether a picture going to a model is a page of a PDF rather than a picture somebody sent. */
 export function isPagePicture(picture: string): boolean {
-    for (const entry of kept.values()) if (entry.pictures.includes(picture)) return true;
-    return false;
+    return picture.startsWith(PAGE_PREFIX);
 }
 
 /** For tests. */

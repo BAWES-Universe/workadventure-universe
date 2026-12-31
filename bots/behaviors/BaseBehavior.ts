@@ -23,7 +23,7 @@ import { artifactsEnabled } from '../ai/ArtifactTools';
 import type { BotMetricsCollector } from '../metrics/BotMetricsCollector';
 import { BotBusyError } from '../utils/summonErrors';
 import { READ_LIMITS } from '../services/filereading/limits';
-import { keepPagePictures, pageList, pagePicturesOf, pagesNamed } from '../services/filereading/pageStore';
+import { keepPagePictures, pageList, pagePicturesOf, pagesNamed, turnKey } from '../services/filereading/pageStore';
 import type { ParsedFile } from '../services/FileParser';
 import type { ArtifactCall } from '../server/AdminApiService';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
@@ -2249,7 +2249,7 @@ export abstract class BaseBehavior {
             // main model supports vision, described via the fallback model otherwise.
             // Inside the try so any throw still reaches the finally that calls
             // finishGeneration (a stuck isGenerating would wedge this player's queue).
-            const imageUrls = await this.collectImageUrls(url, mediaType, mimeType, galleryUrls);
+            const imageUrls = await this.collectImageUrls(url, mediaType, mimeType, galleryUrls, augmentedMessage);
             // What this answer's analysis finds (a wound) is heard where the answered line was, not where a later one is (#1993)
             this.conversationMemory?.turnAnswers?.(botId, senderId, heard);
             await generator(abortSignal, imageUrls);
@@ -2586,7 +2586,9 @@ export abstract class BaseBehavior {
         url: string | undefined,
         mediaType: string | undefined,
         mimeType: string | undefined,
-        galleryUrls: string[] | undefined
+        galleryUrls: string[] | undefined,
+        /** The message as formatParsedAttachment gave it back: its PDFs' pages are found by it */
+        message?: string
     ): Promise<string[]> {
         // Single hoisted import — every URL handed to the vision provider (as
         // image_url blocks) must first pass the same SSRF-safe destination
@@ -2633,8 +2635,8 @@ export abstract class BaseBehavior {
             .filter((c) => c.safe && ((c.primary && mediaType === 'image') || (c.m && c.m.startsWith('image/'))))
             .filter((c) => (seen.has(c.u) ? false : (seen.add(c.u), true)))
             .map((c) => c.u);
-        // Then the pages of the PDFs, drawn when their words were read (formatParsedAttachment), in the files' order
-        const pages = [...new Set(candidates.map((c) => c.u))].flatMap((u) => pagePicturesOf(u));
+        // Then the pages of its PDFs, drawn when their words were read (formatParsedAttachment)
+        const pages = message === undefined ? [] : pagePicturesOf(turnKey([url, ...(galleryUrls || [])], message));
         return [...photos, ...pages];
     }
 
@@ -2814,6 +2816,7 @@ export abstract class BaseBehavior {
             return read?.type === 'document' && !read.outcome && read.mimeType?.toLowerCase() === 'application/pdf' ? [{ fileUrl, i }] : [];
         });
         const pictureNotes = new Map<number, string>();
+        const pagePictures: string[] = [];
         let picturesLeft = READ_LIMITS.pages.perReply;
         for (const [n, { fileUrl, i }] of pdfs.entries()) {
             const heading = pdfs.length > 1 ? `File ${n + 1} page` : 'PDF page';
@@ -2821,7 +2824,7 @@ export abstract class BaseBehavior {
                 ? await FileParser.drawPdfPages(fileUrl, { max: picturesLeft, named: pagesNamed(message), heading }, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive' })
                 : { pages: [], total: 0 };
             picturesLeft -= drawn.pages.length;
-            keepPagePictures(fileUrl, drawn.pages.map((page) => `data:image/jpeg;base64,${page.data}`));
+            pagePictures.push(...drawn.pages.map((page) => `data:image/jpeg;base64,${page.data}`));
             pictureNotes.set(i, pictureNote(drawn.pages.map((page) => page.page), drawn.total, heading));
         }
 
@@ -2866,6 +2869,8 @@ export abstract class BaseBehavior {
             const note = pictureNotes.get(i);
             if (note) augmentedMessage = `${augmentedMessage}\n${note}`;
         }
+        // Kept as this message's own, for collectImageUrls: a message that waits in line is shown what was picked for it
+        keepPagePictures(turnKey(linked, augmentedMessage), pagePictures);
         return augmentedMessage;
     }
 }

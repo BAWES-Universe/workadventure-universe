@@ -36,7 +36,11 @@ class Reader extends BaseBehavior {
     async read(message: string, urls: string[]): Promise<{ text: string; pictures: string[] }> {
         const [primary, ...gallery] = urls;
         const text = await this.formatParsedAttachment(message, primary, PDF, 'file', gallery, 'bot-1', undefined, 2000);
-        return { text, pictures: await this.collectImageUrls(primary, 'file', PDF, gallery) };
+        return { text, pictures: await this.pictures(text, urls) };
+    }
+    pictures(text: string, urls: string[]): Promise<string[]> {
+        const [primary, ...gallery] = urls;
+        return this.collectImageUrls(primary, 'file', PDF, gallery, text);
     }
 }
 
@@ -142,10 +146,23 @@ describe('a PDF somebody sends', () => {
         expect(read.pictures).toEqual([]);
     });
 
+    it('keeps a waiting message its own pictures when another message about the same file is read', async () => {
+        const x = 'https://files.example.com/x.pdf';
+        const y = 'https://files.example.com/y.pdf';
+        const files = () => loadedPdfs({ [x]: makePagedPdf(names(25)), [y]: makePagedPdf(names(25)) });
+        const reader = new Reader();
+        const first = await FileParser.withLoadedFiles(files(), () => reader.read('both', [x, y]));
+        const second = await FileParser.withLoadedFiles(files(), () => reader.read('what is on page 23?', [y]));
+        expect(second.pictures).toHaveLength(1);
+        // The first one's budget went to its first file: it still has those twenty, and nothing of the second's
+        expect(await reader.pictures(first.text, [x, y])).toEqual(first.pictures);
+        expect(first.pictures).toHaveLength(20);
+    }, 60_000);
+
     it('forgets the pictures after a while', () => {
-        keepPagePictures('https://x/y.pdf', ['data:image/jpeg;base64,AAAA'], 1_000);
-        expect(pagePicturesOf('https://x/y.pdf', 2_000)).toHaveLength(1);
-        expect(pagePicturesOf('https://x/y.pdf', 1_000 + 11 * 60 * 1000)).toEqual([]);
+        keepPagePictures('a message', ['data:image/jpeg;base64,AAAA'], 1_000);
+        expect(pagePicturesOf('a message', 2_000)).toHaveLength(1);
+        expect(pagePicturesOf('a message', 1_000 + 11 * 60 * 1000)).toEqual([]);
     });
 
     it('is not offered to an artifact as media', () => {

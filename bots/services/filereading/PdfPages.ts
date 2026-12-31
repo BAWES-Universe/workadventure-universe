@@ -5,6 +5,7 @@
  */
 import { dirname, join } from 'node:path';
 import { READ_LIMITS } from './limits';
+import { markedAsPage } from './pageStore';
 import { ReadRefusal, type PagePicture, type ReadJob, type ReadOutput } from './types';
 
 const LABEL_HEIGHT = 40;
@@ -65,7 +66,7 @@ export async function drawPdf(bytes: Uint8Array, job: ReadJob): Promise<ReadOutp
                 context.fillText(`${wanted.heading} ${page} of ${total}`, 12, 28);
                 context.fillRect(0, LABEL_HEIGHT - 2, canvas.width, 2);
                 context.drawImage(image, 0, LABEL_HEIGHT);
-                drawn.push({ page, data: (await canvas.encode('jpeg', READ_LIMITS.pages.jpegQuality)).toString('base64') });
+                drawn.push({ page, data: markedAsPage(await canvas.encode('jpeg', READ_LIMITS.pages.jpegQuality)).toString('base64') });
             } catch {
                 // One page that can't be drawn doesn't stop the others; the reply is told which pages it was given
             }
