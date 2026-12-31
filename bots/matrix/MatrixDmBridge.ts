@@ -47,6 +47,7 @@ import { pictureSettlePolicy } from '../services/pictureSettlePolicy';
 import type { Asker, Outcome } from '../mcp/ToolApprovals';
 import type { AttachedFile, ComputerSpoke, EarlierWords, FilesAnswer } from '../server/ComputerReports';
 import type { CheckMessage } from '../server/BrickCheckRecords';
+import { RunningReplies, createMemoryReplyRecords, type ReplyRecords } from '../server/ReplyRecords';
 
 /** On a check's message: which check and run it is, and the short name of each item it tells, in order. */
 export const CHECK_KEY = 'universe.check';
@@ -147,6 +148,12 @@ export const APP_OFFER_KEY = 'universe.app_offer';
 export const APP_CONNECTED_EVENT = 'universe.app_connected';
 /** The person tapped Stop on the line of the reply being made for them (#2346). */
 export const STOP_EVENT = 'universe.stop';
+/** What the chat says when a card for something the Brick saved could not be posted in it (#2346). */
+export function cardNotShownLine(title: string, arabic: boolean): string {
+    return arabic
+        ? `أنشأتُ «${title}» لكن تعذّر عرض بطاقته هنا. إنه محفوظ، ولا حاجة لإنشائه من جديد.`
+        : `I made “${title}”, but I couldn't show its card here. It's saved, so it doesn't need making again.`;
+}
 /** On the synthesized message that carries a Brick on after an App was connected: `{ app, name }` (never sent by a person). */
 export const APP_CONNECTED_KEY = 'universe.app_connected';
 
@@ -326,9 +333,11 @@ export interface MatrixDmBridgeDeps {
         holdDirectChat?(botId: string, matrixUserId: string, forMs: number, token?: string, takeOver?: boolean): Promise<void>;
         /** Lets the claim go, only while it is still the invite's. */
         releaseDirectChat?(botId: string, matrixUserId: string, token?: string): Promise<void>;
-        /** Tells the other bot servers a Stop arrived that this one has no reply for (#2346). */
-        tellReplyStopped?(roomId: string, sender: string): Promise<void>;
+        /** Tells the other bot servers a reply was stopped that this one is not writing (#2346). */
+        tellReplyStopped?(replyId: string): Promise<void>;
     };
+    /** The record of each reply being written (#2346), shared by the bot servers. Without it, kept here. */
+    replies?: ReplyRecords;
     /** The cards of tools that ask first (#1657). Without it taps are ignored and nothing waits. */
     approvals?: MatrixDmApprovals;
     /** Upload a file someone sent so the bot can read it like a bubble upload. Returns a URL, or null to skip it. */
@@ -807,8 +816,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private handledEvents = new Set<string>();
     /** Joined members per room, kept current from membership events so a reply needs no extra homeserver call. */
     private roomMembers = new Map<string, Set<string>>();
-    /** The newest reply being made for each person in each room, so Stop (#2346) can reach it. */
-    private stoppable = new Map<string, AbortController>();
+    /** The replies being made here, so Stop (#2346) can reach the one it names. */
+    private running: RunningReplies;
     /**
      * By room: the looks at who is in it that wait for the homeserver. Each one is given the joins and leaves that arrive meanwhile, so an
      * answer read before them never undoes them (a third person who joined is still counted).
@@ -859,6 +868,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
         private client: MatrixAppServiceClient,
         private deps: MatrixDmBridgeDeps
     ) {
+        this.running = new RunningReplies(deps.replies ?? createMemoryReplyRecords());
         const draw = deps.wokaPicture;
         this.avatars = draw ? new BotWokaAvatar(client, (botConfig) => draw(botConfig)) : undefined;
     }
@@ -2485,11 +2495,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
         return result;
     }
 
-    /** Ends the reply this server is making for that person in that room; false when it is making none. */
-    stopReply(roomId: string, sender: string): boolean {
-        const stopper = this.stoppable.get(`${roomId}|${sender}`);
-        stopper?.abort();
-        return !!stopper;
+    /** Another bot server marked a reply stopped: ends it at once when it is being made here (#2346). */
+    stoppedElsewhere(replyId: string): void {
+        this.running.stoppedElsewhere(replyId);
     }
 
     /**
@@ -2498,14 +2506,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
      * one leaving is still taken as there, which can only keep a card back. Never throws.
      */
     seen(event: MatrixEvent): void {
-        // Stop can't wait its turn behind the reply it stops (#2346): only the sender's own reply in that room, so nothing else is asked
+        // Stop can't wait its turn behind the reply it stops (#2346). It names one reply, and only the person who asked for that reply can stop it
         if (event.type === STOP_EVENT) {
-            // The reply may be in the making on another bot server
-            if (!this.stopReply(event.room_id, event.sender)) {
-                void this.deps.rooms?.tellReplyStopped?.(event.room_id, event.sender)?.catch((error: any) =>
-                    console.warn(`[MatrixDmBridge] Could not tell the other bot servers about a stop in ${event.room_id}:`, error?.message ?? error)
-                );
-            }
+            const replyId = event.content?.reply;
+            if (typeof replyId !== 'string' || !replyId || replyId.length > 64) return;
+            void this.running
+                .stop(replyId, event.sender)
+                .then(async (where) => {
+                    // The reply is being made on another bot server
+                    if (where === 'elsewhere') await this.deps.rooms?.tellReplyStopped?.(replyId);
+                })
+                .catch((error: any) => console.warn(`[MatrixDmBridge] Could not stop a reply in ${event.room_id}:`, error?.message ?? error));
             return;
         }
         if (event.type !== 'm.room.member' || typeof event.state_key !== 'string' || event.content?.membership !== 'join') return;
@@ -3159,11 +3170,12 @@ export class MatrixDmBridge implements MatrixEventHandler {
             }
             paidBegun = true;
             // Stop (#2346) reaches this reply while it is being made
-            const stopper = new AbortController();
-            const stopKey = `${event.room_id}|${person.matrixUserId}`;
-            this.stoppable.set(stopKey, stopper);
+            const running = this.running.begin({ botId, chat: event.room_id, askerId: person.matrixUserId });
             const reply = await this.deps.reply(botId, person, text, attachments, {
-                signal: stopper.signal,
+                signal: running.signal,
+                replyId: running.replyId,
+                lookForStop: () => running.lookForStop(),
+                stoppedFirst: () => running.stoppedFirst(),
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
@@ -3216,10 +3228,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     if (typing) startTyping();
                     return stepsSent;
                 },
-            }).finally(() => {
-                // Only while this reply is being made: a later one has its own, and a finished one has nothing to stop
-                if (this.stoppable.get(stopKey) === stopper) this.stoppable.delete(stopKey);
-            });
+            }).finally(() => running.close());
             // The Reconnect card for a manager (#1819): a notice after the reply. Its text is made first, and the room is checked
             // right before it goes: a third person who joined meanwhile must not read App names meant for the manager. How the
             // send went is told back, so a card that did not get out is shown again at the next reply.
@@ -3494,10 +3503,21 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 }
                 // A live artifact the bot made or changed: the game shows a card to open it
                 const { body, field } = artifactDirectMessage(card);
-                await out.sendMessage(botUserId, event.room_id, { msgtype: 'm.text', body, [ARTIFACT_KEY]: field }).then(landed, (error) => {
-                    parts.missed = true;
-                    console.warn(`[MatrixDmBridge] Could not send an artifact card from bot ${botId}:`, error?.message ?? error);
-                });
+                const content = { msgtype: 'm.text', body, [ARTIFACT_KEY]: field };
+                const txnId = randomUUID();
+                await out
+                    .sendMessage(botUserId, event.room_id, content, txnId)
+                    // The card alone is tried once more, under the same id so one whose answer was lost is not posted twice. Nothing is made again
+                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .then(landed, async (error) => {
+                        parts.missed = true;
+                        console.warn(`[MatrixDmBridge] Could not send an artifact card from bot ${botId}:`, error?.message ?? error);
+                        // Said, so what they asked for does not just go missing (#2346)
+                        if (!alone()) return;
+                        await out
+                            .sendText(botUserId, event.room_id, cardNotShownLine(card.title, language === 'ar'))
+                            .catch((failed: any) => console.warn(`[MatrixDmBridge] Could not say a card from bot ${botId} was not shown:`, failed?.message ?? failed));
+                    });
             }
             // Files of one reply are one send (like several files from one composer): each carries the same name and the count, so the game shows them as the one gallery
             // instead of a bubble each. A reply of one file is not a send of several and carries none. The count is of the files that are ready (fetched and uploaded),

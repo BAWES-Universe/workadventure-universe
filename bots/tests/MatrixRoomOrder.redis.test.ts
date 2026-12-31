@@ -565,7 +565,8 @@ describe.runIf(!!URL)('room order and unfinished entries survive recovery (GPT s
             const ok = bridgeFor(room, { text: '', media: [], artifacts: [card] }, async () => `$card-${++n}`);
             expect(await run(ok, room, 'artifact-only')).toEqual(['$card-1']);
             const failing = bridgeFor(room, { text: '', media: [], artifacts: [card, { ...card, id: 'art-2' }] }, async (content) => {
-                if ((content as { body?: string }).body?.startsWith('Trip plan') && ++n === 3) throw new Error('Matrix refused it');
+                // The second card is refused on both tries
+                if ((content as { body?: string }).body?.startsWith('Trip plan') && ++n >= 3) throw new Error('Matrix refused it');
                 return `$card-${n}`;
             });
             // one card of two did not get through: no proof (a server that takes the event over tells the person)

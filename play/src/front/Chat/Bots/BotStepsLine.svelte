@@ -148,13 +148,14 @@
     }
 
     function stop() {
-        if (!actions || stopping) return;
+        const replyId = shown?.replyId;
+        if (!actions || !replyId || stopping) return;
         stopping = true;
         stopFailed = false;
         // The button stops answering: focus stays on the line it was about
         box?.focus();
         stopTimer = setTimeout(stopRefused, STOP_ANSWER_MS);
-        actions.stop().catch((error) => {
+        actions.stop(replyId).catch((error) => {
             console.error(error);
             stopRefused();
         });
@@ -240,7 +241,7 @@
                         {#if elapsed}<br />{elapsed}{/if}
                     </span>
                 {/if}
-                {#if long && mine}
+                {#if long && mine && shown.replyId}
                     <button
                         type="button"
                         class="bot-steps-pill"

@@ -152,6 +152,12 @@ export interface DmReplyHooks {
     onSteps?: (field: StepsField, text: string, fromReview?: boolean) => Promise<void>;
     /** Aborted when the person taps Stop on this reply's line (#2346). */
     signal?: AbortSignal;
+    /** This reply's record (#2346): the Stop on its line names it, so a late one never reaches the next reply. */
+    replyId?: string;
+    /** Looks for a Stop that reached another bot server, and aborts `signal` if there is one. */
+    lookForStop?: () => Promise<void>;
+    /** The words are written: finished or stopped is decided once. True when a Stop got there first. */
+    stoppedFirst?: () => Promise<boolean>;
     /** The Matrix room the message came in. Live artifacts made in this chat belong to it. */
     roomId?: string;
     /** The Matrix event of the message (its id): the key of a computer start made for it is made from it, so the same event delivered again makes no second job. */
@@ -873,7 +879,7 @@ export class DmReplyService extends BaseBehavior {
         const showStepsNow = async () => {
             // `usedReviewNotes` rides with the line: a step names what the Brick made or sent (a file made from a review's notes carries its name), so the chat holds it to the same room check
             // `askedBy`: in a chat with more than one person, only the one who asked is offered Stop and "Finish it" (#2346)
-            if (progress.steps && hooks.onSteps) await hooks.onSteps({ ...progress.steps.field(), askedBy: person.matrixUserId }, progress.steps.text(), usedReviewNotes);
+            if (progress.steps && hooks.onSteps) await hooks.onSteps({ ...progress.steps.field(), askedBy: person.matrixUserId, ...(hooks.replyId ? { replyId: hooks.replyId } : {}) }, progress.steps.text(), usedReviewNotes);
         };
         // What the line says while no call runs: thinking, or how far a file written in parts has got (#2346)
         const progress = new ReplyProgress(() => void showStepsNow().catch(() => undefined));
@@ -921,12 +927,14 @@ export class DmReplyService extends BaseBehavior {
                     progress.build(chunk.build);
                     continue;
                 }
+                // Before anything new is done: a Stop that reached another bot server ends the reply here (#2346)
+                if (chunk.toolSteps?.length) await hooks.lookForStop?.();
                 if (chunk.reset || chunk.toolSteps?.length) {
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
-                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes);
+                    if (interim && !hooks.signal?.aborted) await hooks.onInterimMessage?.(interim, usedReviewNotes);
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         const waited = progress.moved();
@@ -974,6 +982,7 @@ export class DmReplyService extends BaseBehavior {
             }
         } catch (error) {
             console.error(`[DmReplyService] AI error for bot ${botId}:`, error);
+            await hooks.lookForStop?.();
             if (!hooks.signal?.aborted) {
                 await stopSteps();
                 // The reply failed before the card could go with it: it is shown at a later reply
@@ -984,8 +993,10 @@ export class DmReplyService extends BaseBehavior {
         progress.close();
         // Stopped by the person (#2346): the line says so and the model's words are dropped. What was already done or is still running is
         // told and sent as for any reply, with the fixed lines: a computer job, a Brick made, a note sent, a file or a card saved
-        const stopped = hooks.signal?.aborted === true;
-        if (stopped) {
+        await hooks.lookForStop?.();
+        let stopped = false;
+        const endAsStopped = async () => {
+            stopped = true;
             await stopSteps(true);
             toolSignInDelivery?.(false);
             toolSignIn = undefined;
@@ -993,7 +1004,8 @@ export class DmReplyService extends BaseBehavior {
             githubAccess = undefined;
             fullMessage = '';
             providerFailed = false;
-        }
+        };
+        if (hooks.signal?.aborted) await endAsStopped();
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
@@ -1063,6 +1075,8 @@ export class DmReplyService extends BaseBehavior {
                     debugLabel: 'DmReplyService',
                     images: images.length ? images : undefined,
                     channel: 'dm',
+                    // Stop ends the second try too (#2346)
+                    abortSignal: hooks.signal,
                     toolTimeoutSeconds: config.toolTimeoutSeconds,
                     homeRoomUrl: config.roomUrl,
                     peopleInRoom,
@@ -1101,6 +1115,12 @@ export class DmReplyService extends BaseBehavior {
             await stopSteps();
             toolSignInDelivery?.(false);
             throw error;
+        }
+        // The words are written: finished or stopped is decided once, here. A Stop that came during a second try counts
+        if (!stopped && ((await hooks.stoppedFirst?.()) || hooks.signal?.aborted)) {
+            await endAsStopped();
+            replyText = '';
+            askedForRoom = false;
         }
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.

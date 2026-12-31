@@ -420,10 +420,10 @@ describe('a person who TYPES while a voice bot answers them, with others in the 
     });
 });
 
-/** The line the game's Stop button sends: the same word, marked. */
-function stopPress(id: number) {
+/** The line the game's Stop button sends: the same word, marked with the reply it is for. */
+function stopPress(id: number, replyId = 'none') {
     const line = chatFrom(id, 'Stop');
-    Object.assign(line.publicEvent.spaceEvent.event.spaceMessage, { id: `universe-stop-${++turn}` });
+    Object.assign(line.publicEvent.spaceEvent.event.spaceMessage, { id: `universe-stop-${replyId}~${++turn}` });
     return line;
 }
 
@@ -449,7 +449,7 @@ describe('the Stop button of the steps line (#2346)', () => {
     it('ends the answer at once with no model call, and is never read, kept or answered', async () => {
         const t = await answering();
         t.memory.addMessage.mockClear();
-        await t.receive(stopPress(KHALID));
+        await t.receive(stopPress(KHALID, t.state.replyId));
         expect(t.signal.aborted).toBe(true);
         expect(t.state.isGenerating).toBe(false);
         expect(t.state.messageQueue).toEqual([]);
@@ -464,7 +464,15 @@ describe('the Stop button of the steps line (#2346)', () => {
 
     it('from someone else leaves the answer alone', async () => {
         const t = await answering();
-        await t.receive(stopPress(SARA));
+        await t.receive(stopPress(SARA, t.state.replyId));
+        expect(t.signal.aborted).toBe(false);
+        expect(t.state.isGenerating).toBe(true);
+        t.release();
+    });
+
+    it('naming another reply, an earlier one or another Brick\'s, leaves this one alone', async () => {
+        const t = await answering();
+        await t.receive(stopPress(KHALID, 'some-earlier-reply'));
         expect(t.signal.aborted).toBe(false);
         expect(t.state.isGenerating).toBe(true);
         t.release();

@@ -33,7 +33,7 @@ const build = (id: string, done: number, state = "building") => ({
     state,
 });
 const field = (extra: Record<string, unknown>) =>
-    parseBotSteps({ v: 1, state: "working", line: "", startedAt: NOW - 154_000, steps: [], askedBy: 7, ...extra })!;
+    parseBotSteps({ v: 1, state: "working", line: "", startedAt: NOW - 154_000, steps: [], askedBy: 7, replyId: "reply-a", ...extra })!;
 
 describe("the steps line while a bot thinks or writes in parts", () => {
     let target: HTMLElement;
@@ -108,6 +108,7 @@ describe("the steps line while a bot thinks or writes in parts", () => {
         find(at, "botStepsStop")!.click();
         await tick();
         expect(actions.stop).toHaveBeenCalledTimes(1);
+        expect(actions.stop).toHaveBeenCalledWith("reply-a");
         expect(at.textContent).toContain("Stopping…");
         expect((find(at, "botStepsStop") as HTMLButtonElement).disabled).toBe(true);
         // Nothing answered: it can be tapped again

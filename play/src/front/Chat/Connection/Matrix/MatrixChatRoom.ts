@@ -1064,9 +1064,13 @@ export class MatrixChatRoom
         );
     }
 
-    /** Stop on the line of the reply a bot is making for this person (#2346): only the bot server reads it. */
-    async stopBotReply(): Promise<void> {
-        await this.matrixRoom.client.sendEvent(this.matrixRoom.roomId, BOT_STOP_EVENT as never, {} as never);
+    /** Stop on the line of the reply a bot is making for this person (#2346): only the bot server reads it. It names that reply. */
+    async stopBotReply(replyId: string): Promise<void> {
+        await this.matrixRoom.client.sendEvent(
+            this.matrixRoom.roomId,
+            BOT_STOP_EVENT as never,
+            { reply: replyId } as never
+        );
     }
 
     /**

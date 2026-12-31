@@ -193,12 +193,13 @@ describe("ProximityChatRoom GitHub card (permission card, 7 Dec 2026)", () => {
     });
 
     it("marks the Stop button's line, so the bot stops by the mark and never by the words (#2346)", async () => {
-        await room.sendBotStop("Stop");
+        await room.sendBotStop("Stop", "reply-a");
         room.sendMessage("Stop");
         const ids = vi
             .mocked(fake.space.emitPublicMessage)
             .mock.calls.map(([sent]) => (sent as unknown as { spaceMessage: { id: string } }).spaceMessage.id);
-        expect(ids[0].startsWith("universe-stop-")).toBe(true);
+        // The mark names the reply, so only the bot writing that one stops
+        expect(ids[0].startsWith("universe-stop-reply-a~")).toBe(true);
         // Typed by hand it is an ordinary line, judged as before
         expect(ids[1].startsWith("universe-stop-")).toBe(false);
     });

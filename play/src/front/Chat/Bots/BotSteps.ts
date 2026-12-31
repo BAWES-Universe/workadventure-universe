@@ -59,6 +59,8 @@ export interface BotSteps {
     byPerson?: boolean;
     /** Whose reply it is: their room user id in a bubble, their chat id in a direct message. */
     askedBy?: number | string;
+    /** The reply this line belongs to: Stop names it. */
+    replyId?: string;
 }
 
 export interface BotBuild {
@@ -130,6 +132,7 @@ export function parseBotSteps(value: unknown): BotSteps | undefined {
         thought: fromMs(field.thoughtMs),
         byPerson: field.byPerson === true || undefined,
         askedBy: typeof field.askedBy === "number" || typeof field.askedBy === "string" ? field.askedBy : undefined,
+        replyId: typeof field.replyId === "string" && /^[\w-]{1,64}$/.test(field.replyId) ? field.replyId : undefined,
     };
 }
 

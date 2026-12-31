@@ -19,6 +19,8 @@ export interface NearbyStepsLine {
     aborted?: () => boolean;
     /** The player who asked: only they are offered Stop (#2346). */
     askedBy?: number;
+    /** The reply being made, which Stop names. */
+    replyId?: string;
 }
 
 export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, line: NearbyStepsLine): AsyncGenerator<AIStreamChunk> {
@@ -30,7 +32,7 @@ export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, lin
         // A reply cut off while something was being read shows nothing new
         if (!progress.steps || (line.aborted?.() && progress.steps.field().state === 'working')) return;
         responseId ??= line.newResponseId();
-        const field = { ...progress.steps.field(), ...(line.askedBy !== undefined ? { askedBy: line.askedBy } : {}) };
+        const field = { ...progress.steps.field(), ...(line.askedBy !== undefined ? { askedBy: line.askedBy } : {}), ...(line.replyId ? { replyId: line.replyId } : {}) };
         line.send(responseId, progress.steps.text(), field.state !== 'working', field);
     };
     // What the line says while no call runs: thinking, or how far a file written in parts has got (#2346)

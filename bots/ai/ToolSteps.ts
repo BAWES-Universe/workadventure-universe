@@ -120,6 +120,8 @@ export interface StepsField {
     byPerson?: true;
     /** In nearby chat, which everyone there reads: the player who asked, the only one offered Stop. */
     askedBy?: number | string;
+    /** The reply this line belongs to: Stop names it, so a late one never reaches the next reply. */
+    replyId?: string;
     /** An artifact is being made or changed right now (#2346). */
     making?: 'new' | 'change';
 }

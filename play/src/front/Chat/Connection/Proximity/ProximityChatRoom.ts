@@ -633,8 +633,11 @@ export class ProximityChatRoom implements ChatRoom {
         return Promise.resolve();
     };
 
-    /** The Stop button on a bot's steps line (#2346): the word goes as the person's own line, marked so the bot acts on it at once. */
-    readonly sendBotStop = (word: string): Promise<void> => {
+    /**
+     * The Stop button on a bot's steps line (#2346): the word goes as the person's own line, marked so the bot acts on it at once. The
+     * mark names the reply, so only the bot writing that one stops.
+     */
+    readonly sendBotStop = (word: string, replyId: string): Promise<void> => {
         if (!this._space || this._space.destroyed)
             return Promise.reject(new Error("No bubble is joined to send this to"));
         this.sendMessage(
@@ -651,7 +654,7 @@ export class ProximityChatRoom implements ChatRoom {
             undefined,
             undefined,
             {
-                idPrefix: BOT_STOP_ID_PREFIX,
+                idPrefix: `${BOT_STOP_ID_PREFIX}${replyId}~`,
             }
         );
         return Promise.resolve();

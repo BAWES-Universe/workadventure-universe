@@ -4078,9 +4078,9 @@ export class BotClient {
                             break;
                         }
                         // The Stop button on the steps line (#2346): ends this person's own reply at once. It is never read, saved, judged, queued or
-                        // answered, and it needs no permission to chat: stopping costs nothing
+                        // answered, and it needs no permission to chat: stopping costs nothing. The id names the reply it is for
                         if (spaceMessage.id?.startsWith(BOT_STOP_ID_PREFIX)) {
-                            this.behavior.stopReply(spaceName, senderId);
+                            this.behavior.stopReply(spaceName, senderId, spaceMessage.id.slice(BOT_STOP_ID_PREFIX.length).split('~')[0]);
                             break;
                         }
                         // A line made from what someone said to a voice bot is for that bot alone: any other bot in

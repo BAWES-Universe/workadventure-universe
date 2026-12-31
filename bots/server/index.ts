@@ -45,6 +45,7 @@ import { wireComputerStartKeys } from './ComputerStartKeys';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { RedisToolCallsSettingStore, type ToolCallsRedis } from './ToolCallsSettingStore';
 import { RedisDraftStore } from '../ai/ArtifactDrafts';
+import { createMemoryReplyRecords, createSharedReplyRecords } from './ReplyRecords';
 import { createComputerRunner, probeRelay, relayUrlFromEnv, runnerOrbitFor, type ComputerRunner } from './ComputerRunner';
 import { createScreenGateway, screenOrbitFor, type ScreenGateway } from './ComputerScreenGateway';
 import { stopInOrder } from './stopInOrder';
@@ -341,6 +342,12 @@ async function setupMatrix(): Promise<void> {
     };
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
+        // One record for each reply being written, so Stop means that reply on whichever bot server it lands (#2346)
+        replies: botRegistry.sharedStoreExpected()
+            ? createSharedReplyRecords({
+                  eval: (script, options) => botRegistry.evidenceClient()?.eval(script, options) ?? Promise.reject(new Error('The shared store is not connected')),
+              })
+            : createMemoryReplyRecords(),
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
@@ -578,8 +585,8 @@ async function start() {
         if (replies) {
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
             const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId), {
-                // A Stop that reached another bot server ends the reply being made here (#2346)
-                stopped: (roomId, sender) => matrixBridge?.stopReply(roomId, sender),
+                // A reply another bot server marked stopped ends here at once (#2346)
+                stopped: (replyId) => matrixBridge?.stoppedElsewhere(replyId),
             });
             stopBrickListening = listening.stop;
             await listening.firstTry;

@@ -4,7 +4,8 @@ import { get, writable } from "svelte/store";
 export interface BotReplyActions {
     /** Whether the reply is the reader's own: only they are offered Stop and "Finish it". */
     isMine: (askedBy: number | string | undefined) => boolean;
-    stop: () => Promise<void>;
+    /** Stops that reply and no other. */
+    stop: (replyId: string) => Promise<void>;
     /** Sends words as the reader's own message. */
     say: (words: string) => Promise<void>;
     /** A bubble, where the words must name the bot. */

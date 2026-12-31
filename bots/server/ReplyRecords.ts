@@ -24,8 +24,8 @@ export type ReplyEnd = 'finished' | 'stopped';
 export type StopOutcome = 'stopped' | 'already-finished' | 'not-theirs';
 
 export interface ReplyRecords {
-    /** A new reply begins. It is the open one for this person in this chat until it ends or another begins. */
-    open(owner: ReplyOwner): Promise<string>;
+    /** A new reply begins. It is the open one for this person in this chat until it ends or another begins. The writer may name it. */
+    open(owner: ReplyOwner, replyId?: string): Promise<string>;
     /** The reply being written to this person here, for a Stop or a message that names none. */
     openReply(owner: ReplyOwner): Promise<string | null>;
     /** Stops that reply, if it is theirs and still open. Asking again for a stopped one says `stopped` again. */
@@ -63,9 +63,8 @@ export function createMemoryReplyRecords(now: () => number = Date.now): ReplyRec
         if (openOnes.get(openKey(held)) === id) openOnes.delete(openKey(held));
     };
     return {
-        open(owner) {
+        open(owner, id = randomUUID()) {
             drop();
-            const id = randomUUID();
             records.set(id, { ...owner, state: 'open', at: now() });
             openOnes.set(openKey(owner), id);
             return Promise.resolve(id);
@@ -131,8 +130,7 @@ export function createSharedReplyRecords(redis: Pick<EvidenceRedis, 'eval'>): Re
     const pointerOf = (owner: ReplyOwner): string => `${OPEN_PREFIX}${openKey(owner)}`;
     const end = (replyId: string, state: ReplyEnd, askerId: string) => run(END, [`${RECORD_PREFIX}${replyId}`], [state, askerId, replyId]);
     return {
-        async open(owner) {
-            const id = randomUUID();
+        async open(owner, id = randomUUID()) {
             await run(OPEN, [`${RECORD_PREFIX}${id}`, pointerOf(owner)], [id, owner.askerId, String(REPLY_RECORD_SECONDS)]);
             return id;
         },
@@ -152,4 +150,87 @@ export function createSharedReplyRecords(redis: Pick<EvidenceRedis, 'eval'>): Re
             return (await run(READ, [`${RECORD_PREFIX}${replyId}`])) === 'stopped';
         },
     };
+}
+
+/** How often the server writing a reply looks for a Stop that reached another one. A lost signal costs this long, no more. */
+export const REPLY_LOOK_MS = 1_000;
+/** A store that stays silent this long is not waited for: the reply goes on, and silence is never taken for a Stop. */
+const REPLY_STORE_WAIT_MS = 2_000;
+
+/** A reply while this server is writing it. */
+export interface RunningReply {
+    replyId: string;
+    /** Aborted by a Stop, wherever it was pressed. */
+    signal: AbortSignal;
+    /** Looks for a Stop that reached another server, and aborts `signal` if there is one. Asked before anything new is done. */
+    lookForStop(): Promise<void>;
+    /** The words are written: the end is decided once. True when a Stop got there first. */
+    stoppedFirst(): Promise<boolean>;
+    /** The reply is over, however it went. */
+    close(): void;
+}
+
+function soon<T>(answer: Promise<T>, otherwise: T): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(otherwise), REPLY_STORE_WAIT_MS);
+    });
+    return Promise.race([answer.catch(() => otherwise), late]).finally(() => clearTimeout(timer));
+}
+
+/**
+ * The replies this server is writing, each under its record. A Stop names a reply: it reaches this one at once when it is written here,
+ * and through the record (with a signal to hurry it) when another server writes it.
+ */
+export class RunningReplies {
+    private running = new Map<string, { askerId: string; stopper: AbortController }>();
+
+    constructor(private readonly records: ReplyRecords, private readonly lookEveryMs = REPLY_LOOK_MS) {}
+
+    begin(owner: ReplyOwner): RunningReply {
+        const replyId = randomUUID();
+        const stopper = new AbortController();
+        this.running.set(replyId, { askerId: owner.askerId, stopper });
+        void this.records.open(owner, replyId).catch((error: unknown) => {
+            console.warn('[ReplyRecords] Could not keep a record of a reply:', error instanceof Error ? error.message : error);
+        });
+        const lookForStop = async () => {
+            if (stopper.signal.aborted) return;
+            if (await soon(this.records.isStopped(replyId), false)) stopper.abort();
+        };
+        const looking = setInterval(() => void lookForStop(), this.lookEveryMs);
+        looking.unref?.();
+        return {
+            replyId,
+            signal: stopper.signal,
+            lookForStop,
+            stoppedFirst: async () => {
+                const ended = await soon(this.records.finish(replyId), 'finished' as ReplyEnd);
+                if (ended === 'stopped') stopper.abort();
+                return stopper.signal.aborted;
+            },
+            close: () => {
+                clearInterval(looking);
+                this.running.delete(replyId);
+                void this.records.finish(replyId).catch(() => undefined);
+            },
+        };
+    }
+
+    /** A Stop from the person. `elsewhere`: the reply is written by another server, which should be told. */
+    async stop(replyId: string, askerId: string): Promise<'here' | 'elsewhere' | 'nothing'> {
+        const here = this.running.get(replyId);
+        if (here) {
+            if (here.askerId !== askerId) return 'nothing';
+            here.stopper.abort();
+            await this.records.stop(replyId, askerId).catch(() => undefined);
+            return 'here';
+        }
+        return (await this.records.stop(replyId, askerId)) === 'stopped' ? 'elsewhere' : 'nothing';
+    }
+
+    /** Another server marked this reply stopped and says so. */
+    stoppedElsewhere(replyId: string): void {
+        this.running.get(replyId)?.stopper.abort();
+    }
 }

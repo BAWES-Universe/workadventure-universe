@@ -239,9 +239,9 @@
                 (askedBy === undefined || askedBy === room.accountId())
             );
         },
-        stop: () => {
-            if (room instanceof ProximityChatRoom) return room.sendBotStop(get(LL).chat.botSteps.stop());
-            return room instanceof MatrixChatRoom ? room.stopBotReply() : Promise.reject(new Error("no chat"));
+        stop: (replyId) => {
+            if (room instanceof ProximityChatRoom) return room.sendBotStop(get(LL).chat.botSteps.stop(), replyId);
+            return room instanceof MatrixChatRoom ? room.stopBotReply(replyId) : Promise.reject(new Error("no chat"));
         },
         say: (words) => room.sendMessageTracked?.(words) ?? Promise.reject(new Error("no chat")),
         get named() {

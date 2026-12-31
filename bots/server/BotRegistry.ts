@@ -400,12 +400,12 @@ export class BotRegistry {
     }
 
     /**
-     * A Stop for a direct reply reached this server, which is not making that reply (#2346): told to the others, so the one that is
-     * can end it. Without Redis this is a no-op: this server is then the only one.
+     * A reply was marked stopped by a server that is not making it (#2346): the others are told, so the one that is ends it at once.
+     * Without Redis this is a no-op: this server is then the only one.
      */
-    async tellReplyStopped(roomId: string, sender: string): Promise<void> {
+    async tellReplyStopped(replyId: string): Promise<void> {
         if (!isUp(this.redis)) return;
-        await this.redis.publish(REPLY_STOPPED_CHANNEL, JSON.stringify({ roomId, sender, from: this.serverId }));
+        await this.redis.publish(REPLY_STOPPED_CHANNEL, JSON.stringify({ replyId }));
     }
 
     /**
@@ -413,16 +413,17 @@ export class BotRegistry {
      * asks of one that listens; this server's own messages are skipped, as it already acted on them. Without Redis
      * there is nothing to hear.
      */
-    async onBrickChanged(heard: (botId: string, ownerId: string) => void, stopped?: (roomId: string, sender: string) => void): Promise<void> {
+    async onBrickChanged(heard: (botId: string, ownerId: string) => void, stopped?: (replyId: string) => void): Promise<void> {
         if (!this.redis || this.brickListener) return;
         const listener = this.redis.duplicate();
         listener.on('error', (err) => console.error('[BotRegistry] Redis error (Brick changes):', err));
         this.brickListener = listener;
+        // No sender to skip: two servers can carry the same id during a deploy, and ending a reply twice changes nothing
         const onStop = (message: string) => {
             try {
-                const said = JSON.parse(message) as { roomId?: unknown; sender?: unknown; from?: unknown };
-                if (said.from === this.serverId || typeof said.roomId !== 'string' || typeof said.sender !== 'string') return;
-                stopped?.(said.roomId, said.sender);
+                const said = JSON.parse(message) as { replyId?: unknown };
+                if (typeof said.replyId !== 'string') return;
+                stopped?.(said.replyId);
             } catch (err) {
                 console.warn('[BotRegistry] Ignored a stopped reply that could not be read:', err);
             }

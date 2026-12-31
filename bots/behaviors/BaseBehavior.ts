@@ -59,6 +59,8 @@ export interface ConversationState {
     abortController?: AbortController;
     /** Monotonically increasing generation counter — used by .finally() to detect stale calls */
     generation: number;
+    /** The id of the reply being written, which the Stop on its line names (#2346) */
+    replyId?: string;
     /** LLM-generated answers for 'answer' classifications, drained after stream finishes */
     pendingAnswers: string[];
     /** LLM-generated acknowledgment for 'update', sent before new generation starts */
@@ -1740,6 +1742,8 @@ export abstract class BaseBehavior {
         playerId: number,
         abortSignal?: AbortSignal
     ): AsyncGenerator<AIStreamChunk> {
+        // None for a greeting, or for the retry of a direct message, which has its own record
+        const current = this.activeConversations?.get(playerId);
         const steps = withNearbySteps(stream, {
             shouldShow: () => this.shouldShowToolCalls(botId),
             send: (responseId, text, isFinal, field) =>
@@ -1747,6 +1751,7 @@ export abstract class BaseBehavior {
             newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
             aborted: () => abortSignal?.aborted === true,
             askedBy: playerId,
+            replyId: current?.isGenerating ? current.replyId : undefined,
         });
         // Every step of the reply is the person's turn: whatever the AI keeps while making it is kept for them
         const inTurn = this.conversationMemory?.turnOf?.(botId, playerId);
@@ -1836,6 +1841,7 @@ export abstract class BaseBehavior {
         state.lastMessageTime = Date.now();
         state.currentTask = currentTask || state.currentTask;
         state.generation = (state.generation || 0) + 1;
+        state.replyId = crypto.randomUUID();
         state.abortController = new AbortController();
     }
 
@@ -2268,11 +2274,12 @@ export abstract class BaseBehavior {
 
     /**
      * The Stop button on the steps line (#2346): ends the reply being made for this person, there and then. Nothing is read, judged by a
-     * model, queued or answered, so a press costs nothing; with no reply running for them here it does nothing at all.
+     * model, queued or answered, so a press costs nothing. It names one reply: a late press, or one meant for another Brick in the
+     * bubble, does nothing at all.
      */
-    stopReply(spaceName: string, senderId: number): void {
+    stopReply(spaceName: string, senderId: number, replyId: string): void {
         const state = this.activeConversations.get(senderId);
-        if (!state?.isGenerating || state.spaceName !== spaceName) return;
+        if (!state?.isGenerating || state.spaceName !== spaceName || state.replyId !== replyId) return;
         this.cancelReply(senderId, state.generation);
     }
 
