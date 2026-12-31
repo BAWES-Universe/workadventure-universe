@@ -56,7 +56,7 @@
                 <span class="avatar" aria-hidden="true">
                     {#each maker.picture as layer, position (position)}
                         {@const src = webAddress(layer)}
-                        {#if src}<img {src} alt="" referrerpolicy="no-referrer" />{/if}
+                        {#if src}<img {src} alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" />{/if}
                     {:else}
                         {maker.name.slice(0, 1)}
                     {/each}
@@ -103,7 +103,7 @@
                 <div class="tiles">
                     <button type="button" class="pin" on:click={() => openProject({ ...pin, makerName: maker.name })}>
                         <Cover
-                            title={pin.title}
+                            item={{ subjectId: pin.artifactId, version: pin.version, pictures: pin.pictures }}
                             format={pin.kind === "app" || pin.kind === "markdown" || pin.kind === "svg"
                                 ? pin.kind
                                 : "page"}
