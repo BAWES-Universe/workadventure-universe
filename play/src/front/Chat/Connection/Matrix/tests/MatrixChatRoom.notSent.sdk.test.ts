@@ -436,6 +436,21 @@ describe("a message the chat server does not take", () => {
         expect(requests).toHaveLength(sends * 2);
     });
 
+    it("does not let the SDK's own retry take words said in a call to someone who joined meanwhile", async () => {
+        const count = (room: Room, there: number) =>
+            room.setSummary({ "m.joined_member_count": there, "m.invited_member_count": 0 } as never);
+        const { room, chat } = open();
+        count(room, 2);
+        answer = () => "trouble";
+        const sending = chat.sendSpoken("said aloud", "t1").catch(() => "not sent");
+        await vi.waitFor(() => expect(requests).toHaveLength(1));
+        count(room, 3);
+        answer = () => "take";
+        await expect(sending).resolves.toBe("not sent");
+        expect(words(chat)).toEqual(["said aloud"]);
+        expect(requests).toHaveLength(1);
+    }, 15000);
+
     it("keeps what each of two tabs could not send, and what one deletes does not come back from the other", async () => {
         answer = () => "refuse";
         const one = open();
