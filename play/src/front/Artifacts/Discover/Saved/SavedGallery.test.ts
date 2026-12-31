@@ -7,6 +7,7 @@ import Discover from "../Discover.svelte";
 import OpenActions from "../OpenActions.svelte";
 import { starChanged } from "../model";
 import { modalVisibilityStore } from "../../../Stores/ModalStore";
+import { openedFromChat } from "../../../Stores/CoWebsiteStore";
 import SavedTabs from "./SavedTabs.svelte";
 import MakerVisit from "./MakerVisit.svelte";
 import ListedCard from "./ListedCard.svelte";
@@ -48,6 +49,7 @@ vi.mock("../open", () => ({ openDiscover: fixture.gallery }));
 vi.mock("../../../Chat/Bricks/BrickPicture.svelte", async () => ({
     default: (await import("../../../Components/Cowebsites/ArtifactTestStub.svelte")).default,
 }));
+vi.mock("../../../Chat/Bricks/BrickChat", () => ({ openBrickChat: vi.fn() }));
 vi.mock("../../DailyPublishing/calendar", () => ({ openProject: fixture.pin }));
 vi.mock("../../DailyPublishing/api", () => ({
     loadProfile: vi.fn(),
@@ -446,7 +448,7 @@ describe("Saving in Discover", () => {
         await click("myCollections");
         await vi.waitFor(() => expect(document.activeElement).toBe(required("savedBack")));
         await click("savedBack");
-        await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(".saved-gallery")));
+        await vi.waitFor(() => expect(document.activeElement).toBe(required("myCollections")));
     });
     it("leaves the keyboard where it is when a maker page is asked for from outside", async () => {
         const outside = document.body.appendChild(document.createElement("button"));
@@ -908,7 +910,11 @@ describe("Your page", () => {
         mountYours();
         await shown(yours.bio);
         document.querySelector<HTMLButtonElement>('[data-testid="madeCard"] button.open')?.click();
-        expect(fixture.pin).toHaveBeenCalledWith(expect.objectContaining({ artifactId: "Sky Harbor", version: 4 }));
+        // Opened from Yours, not from a chat: nothing marks it as the chat's
+        expect(fixture.pin).toHaveBeenCalledWith(
+            expect.objectContaining({ artifactId: "Sky Harbor", version: 4 }),
+            undefined
+        );
 
         await menuOf(0);
         expect(rows()).toEqual([w.seeOnDiscover, "Change it with Scout", w.copy, w.pinTop]);
@@ -916,6 +922,14 @@ describe("Your page", () => {
         expect(fixture.gallery).toHaveBeenCalledWith("Sky Harbor", undefined, true);
         await menuOf(1);
         expect(rows()).toEqual(["Change it with Scout", w.copy]);
+    });
+    it('marks a creation opened by "Change it with" a Brick as opened from a chat', async () => {
+        mountYours();
+        await shown(yours.bio);
+        await menuOf(0);
+        await click("Change it with Scout");
+
+        expect(fixture.pin).toHaveBeenCalledWith(expect.objectContaining({ artifactId: "Sky Harbor" }), openedFromChat);
     });
     it("pins the listed version, unpins a pinned one, and reads the page again", async () => {
         mountYours();

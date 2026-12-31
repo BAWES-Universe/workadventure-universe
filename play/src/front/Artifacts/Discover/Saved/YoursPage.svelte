@@ -163,13 +163,6 @@
 {/if}
 
 <style>
-    /* Your page sits in its own panel, apart from your stars, collections and today's post below it */
-    .mine {
-        padding: 16px;
-        border: 1px solid #ffffff14;
-        border-radius: 20px;
-        background: #16141f;
-    }
     .person {
         display: flex;
         align-items: center;

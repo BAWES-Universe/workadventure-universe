@@ -11,6 +11,8 @@
     import { openCard } from "./target";
     import Card from "./Card.svelte";
     import SavedTabs from "./Saved/SavedTabs.svelte";
+    import PageBar from "./PageBar.svelte";
+    import { keepPlace } from "./top";
     import { IconChevronLeft, IconSearch, IconX } from "@wa-icons";
 
     export let visible: boolean;
@@ -37,6 +39,8 @@
     let failedCard: DiscoverCard | undefined;
     let pages = 1;
     let scroll = 0;
+    // "See all" opens a page: what was under it, for the way back
+    let below: { query: Query; pages: number; back: () => void } | undefined;
     let turn = 0;
     let wasVisible = false;
     let lastFocus: typeof focus;
@@ -105,6 +109,7 @@
             // To see their own card the maker lands on the home view; any other link to one creation shows it alone
             query = { ...fresh(), artifactId: destination?.yours ? undefined : destination?.artifactId };
             mine = undefined;
+            below = undefined;
             pages = 1;
             scroll = 0;
         } else if (wasVisible) return;
@@ -166,11 +171,28 @@
         }
     }
     function select(next: Query) {
+        below = undefined;
         input = next.search;
         query = next;
         pages = 1;
         scroll = 0;
         void read(false);
+    }
+    function openList(next: Query) {
+        const kept = { query, pages, back: keepPlace(view) };
+        select(next);
+        below = kept;
+    }
+    function closeList() {
+        const kept = below;
+        if (!kept) return;
+        below = undefined;
+        query = kept.query;
+        input = query.search;
+        pages = kept.pages;
+        scroll = 0;
+        void read(false);
+        kept.back();
     }
     function retry() {
         if (error === "gone") select(fresh());
@@ -220,7 +242,10 @@
             <span class="turn" aria-hidden="true"><IconChevronLeft font-size="18" /></span>{panelWords.backToShare}
         </button>
     {/if}
-    {#if !expanded}
+    {#if below && !expanded}
+        <PageBar back={closeList} name={heading ?? words.title} />
+    {/if}
+    {#if !expanded && !below}
         <form role="search" on:submit|preventDefault={search}>
             <button type="submit" aria-label={words.search}><IconSearch font-size="17" /></button>
             <input
@@ -266,8 +291,10 @@
         {#if first}
             <div class="title">
                 <h3>{heading ?? ""}</h3>
-                <button type="button" data-testid="discoverAllNew" on:click={() => select({ ...fresh(), allNew: true })}
-                    >{words.seeAll}</button
+                <button
+                    type="button"
+                    data-testid="discoverAllNew"
+                    on:click={() => openList({ ...fresh(), allNew: true })}>{words.seeAll}</button
                 >
             </div>
             <div class="grid">
@@ -280,7 +307,7 @@
             <div class="title">
                 <h3>{words.picks}</h3>
                 <small>{words.pickedBy}</small>
-                <button type="button" on:click={() => select({ ...fresh(), shelf: "picks" })}>{words.seeAll}</button>
+                <button type="button" on:click={() => openList({ ...fresh(), shelf: "picks" })}>{words.seeAll}</button>
             </div>
             <div class="rail">
                 {#each picks as card (card.listingId)}
@@ -295,10 +322,10 @@
                     <button
                         type="button"
                         data-testid="discoverAllNew"
-                        on:click={() => select({ ...fresh(), allNew: true })}>{words.seeAll}</button
+                        on:click={() => openList({ ...fresh(), allNew: true })}>{words.seeAll}</button
                     >
                 </div>
-            {:else if heading}<h3>{heading}</h3>{/if}
+            {:else if heading && !below}<h3>{heading}</h3>{/if}
             <div class="grid" class:preview={home(query)}>
                 {#each home(query) ? (newer.length ? newer : page.items).slice(0, 6) : page.items as card (card.listingId)}
                     <Card {card} onOpen={open} />
@@ -317,7 +344,7 @@
             <button
                 type="button"
                 class="games"
-                on:click={() => select({ ...fresh(), shelf: query.shelf, format: "brick_template" })}
+                on:click={() => openList({ ...fresh(), shelf: query.shelf, format: "brick_template" })}
                 ><span aria-hidden="true">＋</span> {words.gameTemplates} · <strong>{words.seeAll}</strong></button
             >
         {/if}

@@ -174,7 +174,7 @@ describe("Discover in the artifact window", () => {
         expect(showWindow).toHaveBeenCalledOnce();
         expect(detail).toHaveBeenCalledWith({ kind: "artifact", subjectId: "quiz" });
         expect(page).not.toHaveBeenCalled();
-        expect(find("nav button").getAttribute("aria-pressed")).toBe("true");
+        expect(find("nav button").getAttribute("aria-current")).toBe("page");
         const changed = vi.fn();
         const stop = inDiscover.subscribe(changed);
         expect(changed).toHaveBeenLastCalledWith(true);
@@ -298,11 +298,12 @@ describe("Discover in the artifact window", () => {
             expect(page).toHaveBeenLastCalledWith({ shelf: "games", format: "brick_template" });
             expect(text()).not.toContain(elsewhere.title);
             expect(text()).toContain(said.gameTemplates);
-            // The shelf stays picked, and its chip leads back to everything on it
-            expect(find('[data-testid="discoverShelf"]', 1).getAttribute("aria-pressed")).toBe("true");
+            // A page of its own: no chips, and its way back leads to everything on the shelf, which stays picked
+            expect(list.querySelector('[data-testid="discoverShelf"]')).toBeNull();
             expect(list.querySelector(".games")).toBeNull();
-            await click("Shelf", 1);
+            document.querySelector<HTMLButtonElement>('[data-testid="savedBack"]')?.click();
             await arrived(quiz.title);
+            expect(find('[data-testid="discoverShelf"]', 1).getAttribute("aria-pressed")).toBe("true");
             expect(text()).not.toContain(onGames.title);
         }
     );

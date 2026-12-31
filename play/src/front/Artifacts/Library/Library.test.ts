@@ -78,11 +78,6 @@ const settle = async () => {
         });
     }
 };
-function click(name: string) {
-    const all = Array.from(document.querySelectorAll("button")).filter((b) => b.textContent?.trim() === name);
-    if (!all.length) throw new Error(name);
-    all[all.length - 1].click();
-}
 
 let shown: { $destroy(): void } | undefined;
 beforeEach(() => localStorage.clear());
@@ -269,7 +264,7 @@ describe("the Library tab, coming back to the window", () => {
                 ?.click();
         tile("Alpha");
         await settle();
-        click(words.back);
+        document.querySelector<HTMLButtonElement>('[data-testid="savedBack"]')?.click();
         await settle();
         tile("Bravo");
         await settle();

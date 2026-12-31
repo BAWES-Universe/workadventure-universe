@@ -5,6 +5,7 @@
     import type { ChatMessage } from "../../../Connection/ChatConnection";
     import { chatFileOpensInViewer, fileKindOf, formatFileSize } from "../../../../FileViewer/fileKinds";
     import { openChatFileInViewer, openFileViewerKeys } from "../../../../FileViewer/openFileViewer";
+    import { openedFromChat } from "../../../../Stores/CoWebsiteStore";
     import { saveMessageFiles } from "../MessageActions/availableActions";
     import { audioFileTitle } from "../Message/audioFileTitle";
     import FilePreview from "../../../../FileViewer/FilePreview.svelte";
@@ -79,13 +80,15 @@
 
     function openWith(fileUrl: string) {
         if (chatFileOpensInViewer(name) || kind === "audio") {
-            openChatFileInViewer({
-                url: fileUrl,
-                name,
-                senderName: sender,
-                sentByMe: message.isMyMessage,
-                inChat: songs && itemKey ? { tracks: songs, key: itemKey } : undefined,
-            });
+            openedFromChat(
+                openChatFileInViewer({
+                    url: fileUrl,
+                    name,
+                    senderName: sender,
+                    sentByMe: message.isMyMessage,
+                    inChat: songs && itemKey ? { tracks: songs, key: itemKey } : undefined,
+                })
+            );
         } else {
             saveMessageFiles([{ url: fileUrl, name }]).catch((error) => console.error(error));
         }

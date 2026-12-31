@@ -1,19 +1,11 @@
 <script lang="ts">
     import { onMount } from "svelte";
-    import LL, { locale } from "../../../i18n/i18n-svelte";
-    import { discoverWords } from "../../../i18n/discover";
-    import { inDiscover } from "../../Artifacts/Discover/open";
-    import { libraryHeader } from "../../Artifacts/Library/state";
-    import { fill, libraryWords } from "../../../i18n/library";
-    import { YOUR_ARTIFACTS_ICON, YOUR_ARTIFACTS_ICON_BACKGROUND } from "../../Artifacts/artifactBadge";
     import { yourArtifactsList } from "../../Artifacts/chatArtifactsList";
-    import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
-    import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
-    import { wordsFor } from "../../../i18n/dailyPublishing";
+    import WindowTop from "../../Artifacts/Discover/WindowTop.svelte";
 
     /**
-     * Yours in the window (game #1609): the header row, over the gallery the container puts into the list below. What you
-     * made shows there as cards on your page. The list read here gives the header its count.
+     * Yours in the window (game #1609): the bar at the top, over the gallery the container puts into the list below. What
+     * you made shows there as cards on your page. The list read here is what Yours' "Continue with your Brick" works from.
      */
     export let visible: boolean;
 
@@ -29,60 +21,23 @@
     onMount(() => {
         if (!$list.loaded && !$list.loading) list.refresh().catch((error) => console.error(error));
     });
+
+    // Escape inside a page goes one step back, as its arrow does; with no page open the window has the key as before
+    function onKeyDown(event: KeyboardEvent & { currentTarget: HTMLElement }) {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        if ((event.target as Element | null)?.closest?.("input, textarea, select, dialog")) return;
+        const back = event.currentTarget.querySelector<HTMLElement>(
+            '.page-slot > :last-child [data-testid="savedBack"]'
+        );
+        if (!back) return;
+        event.preventDefault();
+        back.click();
+    }
 </script>
 
-<div class="your-artifacts" class:hidden={!visible} data-testid="yourArtifacts">
-    <OpenHereRow
-        name={$libraryHeader
-            ? libraryWords($locale).title
-            : $inDiscover
-            ? discoverWords($locale).title
-            : wordsFor($locale).yours}
-        line={$libraryHeader
-            ? $libraryHeader.team
-                ? fill(libraryWords($locale).line, { team: $libraryHeader.team })
-                : undefined
-            : $inDiscover
-            ? discoverWords($locale).line
-            : $LL.chat.artifacts.yoursLine({ count: $list.total })}
-    >
-        <span slot="icon">
-            {#if $libraryHeader}
-                <span class="discovery library">
-                    <svg
-                        width="22"
-                        height="22"
-                        aria-hidden="true"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    >
-                        <path d="M4 5h4v14H4zM10 5h4v14h-4zM16.5 5.5l3.5 13.3" />
-                    </svg>
-                </span>
-            {:else if $inDiscover}
-                <span class="discovery">
-                    <svg
-                        width="22"
-                        height="22"
-                        aria-hidden="true"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.8"
-                        stroke-linejoin="round"
-                    >
-                        <circle cx="12" cy="12" r="9" /><path d="m16 8-2.4 5.6L8 16l2.4-5.6Z" />
-                    </svg>
-                </span>
-            {:else}
-                <OpenHereItemIcon src={YOUR_ARTIFACTS_ICON} background={YOUR_ARTIFACTS_ICON_BACKGROUND} />
-            {/if}
-        </span>
-    </OpenHereRow>
+<!-- svelte-ignore a11y-no-static-element-interactions -->
+<div class="your-artifacts" class:hidden={!visible} data-testid="yourArtifacts" on:keydown={onKeyDown}>
+    <WindowTop />
     <div class="list">
         <!-- The gallery is put here by the container. -->
         <span hidden data-gallery-anchor />
@@ -90,14 +45,6 @@
 </div>
 
 <style>
-    .discovery {
-        display: grid;
-        place-items: center;
-        width: 36px;
-        height: 36px;
-        border-radius: 10px;
-        background: linear-gradient(120deg, #8128ff, #4654fa);
-    }
     .your-artifacts {
         position: relative;
         display: flex;

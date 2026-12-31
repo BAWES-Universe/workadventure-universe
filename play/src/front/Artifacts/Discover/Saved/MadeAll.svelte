@@ -52,7 +52,6 @@
 </script>
 
 <div class="stack" data-testid="madeAll">
-    <h2>{w.youMade}</h2>
     <input
         type="search"
         maxlength="100"

@@ -4,11 +4,11 @@
     import { fill } from "../../../../i18n/library";
     import Cover from "../Cover.svelte";
     import { openProject } from "../../DailyPublishing/calendar";
+    import PageBar from "../PageBar.svelte";
     import { creationCount, makerPage, webAddress, type Collection, type Entry } from "./api";
     import { showBrickCardOf } from "./brickCard";
     import BrickChips from "./BrickChips.svelte";
     import ShareAddress from "./ShareAddress.svelte";
-    import { IconChevronLeft } from "@wa-icons";
 
     // Types the entry each slot receives (let:entry). Svelte reads this interface; nothing in the script does.
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
@@ -34,11 +34,8 @@
 
 {#key attempt}
     <div class="page">
-        <!-- The page's own back and share, in one row over its picture -->
-        <div class="page-bar">
-            <button type="button" class="round" data-testid="savedBack" aria-label={w.back} on:click={back}>
-                <span class="arrow" aria-hidden="true"><IconChevronLeft font-size="20" /></span>
-            </button>
+        <!-- No bar: back and share sit on the picture -->
+        <PageBar {back} picture>
             {#await page then maker}
                 {#if handle || maker.items.length || maker.collections.length}
                     <ShareAddress resource={{ maker }} icon />
@@ -46,7 +43,7 @@
             {:catch}
                 <!-- Said below, with the way to try again -->
             {/await}
-        </div>
+        </PageBar>
         {#await page}
             <div class="cover" />
             <progress aria-label={w.maker} />
@@ -157,40 +154,10 @@
         grid-template-columns: minmax(0, 1fr);
         gap: 10px;
     }
-    .page-bar {
-        position: absolute;
-        z-index: 2;
-        inset-block-start: 10px;
-        inset-inline: 10px;
-        display: flex;
-        justify-content: space-between;
-        flex-wrap: wrap;
-        gap: 6px;
-    }
-    .page-bar button.round {
-        display: grid;
-        place-items: center;
-        width: 44px;
-        height: 44px;
-        padding: 0;
-        border: 0;
-        border-radius: 50%;
-        background: #0f0d15b8;
-    }
-    .page-bar :global(button.icon) {
-        border: 0;
-        background: #0f0d15b8;
-    }
-    .arrow {
-        display: flex;
-    }
-    :global([dir="rtl"]) .arrow {
-        transform: rotate(180deg);
-    }
     /* Nothing stores a picture of a person's place yet, so the picture behind their avatar is a plain wash */
     .cover {
         position: relative;
-        height: 150px;
+        height: 184px;
         /* Edge to edge: the window's list is padded by 16px */
         margin-inline: -16px;
         background: radial-gradient(ellipse at top right, #6436be, transparent 70%),

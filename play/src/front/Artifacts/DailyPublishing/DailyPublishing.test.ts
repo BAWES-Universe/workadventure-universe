@@ -117,7 +117,7 @@ describe("Sara’s week", () => {
         await tick();
         expect(text()).toContain(quiz.title);
         expect(host.querySelector(".daily.exclusive")).not.toBeNull();
-        click(words.close);
+        document.querySelector<HTMLButtonElement>('[data-testid="savedBack"]')?.click();
         await tick();
         expect(host.querySelector(".daily.exclusive")).toBeNull();
         expect(text()).toContain("Original project");
@@ -140,7 +140,7 @@ describe("Sara’s week", () => {
         shell.$set({ visible: true });
         await vi.waitFor(() => expect(text()).toContain(words.recap));
         expect(tabs()).toEqual([words.yours]);
-        expect(document.querySelector('nav [aria-pressed="true"]')?.textContent).toBe(words.yours);
+        expect(document.querySelector('nav [aria-current="page"]')?.textContent).toBe(words.yours);
     });
 
     it("drops a team’s old work after membership is revoked on return", async () => {
@@ -408,7 +408,7 @@ describe("Sara’s week", () => {
         expect(text()).toContain("Tuesday quiz");
         fail(new Error("offline"));
         await vi.waitFor(() => expect(text()).toContain(words.failed));
-        expect(document.querySelector('nav [aria-pressed="true"]')?.textContent).toBe(words.library);
+        expect(document.querySelector('nav [aria-current="page"]')?.textContent).toBe(words.library);
         expect(text()).toContain("Tuesday quiz");
     });
 });

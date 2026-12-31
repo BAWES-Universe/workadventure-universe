@@ -3,6 +3,8 @@
     import { savedWords } from "../../../../i18n/savedGallery";
     import { fill } from "../../../../i18n/library";
     import { openProject } from "../../DailyPublishing/calendar";
+    import { openedFromChat } from "../../../Stores/CoWebsiteStore";
+    import type { CoWebsite } from "../../../WebRtc/CoWebsite/CoWebsite";
     import { accountNow, savePin } from "../../DailyPublishing/api";
     import { openSharePanel } from "../../Share/open";
     import Cover from "../Cover.svelte";
@@ -35,18 +37,21 @@
     let pinning = false;
     let failed = false;
 
-    function open(item: Creation) {
-        openProject({
-            artifactId: item.id,
-            version: item.version,
-            title: item.title,
-            kind: item.kind,
-            makerName: item.botName,
-        });
+    function open(item: Creation, opened?: (coWebsite: CoWebsite) => void) {
+        openProject(
+            {
+                artifactId: item.id,
+                version: item.version,
+                title: item.title,
+                kind: item.kind,
+                makerName: item.botName,
+            },
+            opened
+        );
     }
     function changeWith(item: Creation, brickId: string) {
         // The creation opens beside the chat with the Brick that made it
-        open(item);
+        open(item, openedFromChat);
         void import("../../../Chat/Bricks/BrickChat")
             .then(({ openBrickChat }) => openBrickChat(brickId))
             .catch((error) => console.error(error));

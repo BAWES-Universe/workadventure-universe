@@ -2,8 +2,6 @@ import { writable } from "svelte/store";
 import { localUserStore } from "../../Connection/LocalUserStore";
 import type { LibraryTeam } from "../../../common/Library";
 
-/** The team whose Library is on show in the window, for the row above it. */
-export const libraryHeader = writable<{ team?: string } | undefined>(undefined);
 /** A one-shot ask to show the Library in Your artifacts, on a team when one is named. */
 export const libraryDestination = writable<{ teamId?: string } | undefined>(undefined);
 /** Counts the changes made to a team's copies here, so a list on show reads them again. */

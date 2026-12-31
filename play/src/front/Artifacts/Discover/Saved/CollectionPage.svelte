@@ -4,6 +4,7 @@
     import Cover from "../Cover.svelte";
     import { creditLine } from "../credit";
     import { openCard } from "../target";
+    import PageBar from "../PageBar.svelte";
     import {
         asCard,
         collectionRequest,
@@ -22,16 +23,7 @@
     import Sheet from "./Sheet.svelte";
     import ShareSheet from "./ShareSheet.svelte";
     import { holdPlace } from "./focus";
-    import {
-        IconAlertTriangle,
-        IconChevronLeft,
-        IconDots,
-        IconEdit,
-        IconLock,
-        IconShare,
-        IconTrash,
-        IconWorld,
-    } from "@wa-icons";
+    import { IconAlertTriangle, IconDots, IconEdit, IconLock, IconShare, IconTrash, IconWorld } from "@wa-icons";
 
     export let id: string;
     export let owner: boolean;
@@ -47,6 +39,7 @@
     let page: HTMLElement;
     let actions: HTMLDivElement;
     let menuButton: HTMLButtonElement;
+    let heading: HTMLHeadingElement | undefined;
     let error: "failed" | "unavailable" | "reviewAgain" | ReturnType<typeof refusal> | undefined;
     $: w = savedWords($locale);
     $: by = !collection
@@ -169,13 +162,11 @@
 
 <div class="stack" tabindex="-1" bind:this={page}>
     {#if editing && collection}
+        <PageBar back={() => (editing = false)} name={w.edit} />
         <CollectionEdit {collection} saved={accept} cancel={() => (editing = false)} />
     {:else}
-        <div class="nav">
-            <button type="button" class="round" data-testid="savedBack" aria-label={w.back} on:click={close}
-                ><IconChevronLeft class="flip" font-size="22" /></button
-            >
-            <span class="where">{w.discover}</span>
+        <!-- The bar names the collection only once its title here has scrolled away -->
+        <PageBar back={close} name={collection?.title ?? ""} title={heading}>
             {#if owner && collection}
                 <span class="menu-anchor" data-menu>
                     <button
@@ -215,10 +206,8 @@
                         </div>
                     {/if}
                 </span>
-            {:else}
-                <span class="round-space" />
             {/if}
-        </div>
+        </PageBar>
         {#if error && !sharing && !reviewing && !deleting}
             <p role="alert">{w[error]}</p>
             <button type="button" disabled={busy} on:click={load}>{w.retry}</button>
@@ -228,7 +217,7 @@
             <div class="hero">
                 <Mosaic entries={current.entries} />
                 <div class="about">
-                    <h2 dir="auto">{current.title}</h2>
+                    <h2 dir="auto" bind:this={heading}>{current.title}</h2>
                     <p class="by" data-testid="collectionBy">
                         {#if !current.curated}<Face layers={current.ownerPicture} />{/if}
                         <span><bdi>{by}</bdi> · {itemCount(current, $locale)}</span>
@@ -363,29 +352,9 @@
 </div>
 
 <style>
-    .nav {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-    }
-    .where {
-        flex: 1;
-        font-weight: 650;
-        font-size: 15px;
-    }
     .round {
         display: grid;
         place-items: center;
-        width: 44px;
-        padding: 0 !important;
-        border-radius: 50% !important;
-    }
-    .round-space {
-        width: 44px;
-    }
-    .nav :global(.flip):dir(rtl) {
-        transform: scaleX(-1);
     }
     .menu-anchor {
         position: relative;

@@ -5,6 +5,8 @@
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import type { DiscoverCard } from "../api";
     import { signIn } from "../target";
+    import PageBar from "../PageBar.svelte";
+    import { keepPlace } from "../top";
     import ListedCard from "./ListedCard.svelte";
     import type { Collection } from "./api";
     import { requestedMaker, yoursRequest } from "./navigation";
@@ -21,7 +23,7 @@
     type Tab =
         | { kind: "maker"; handle?: string }
         | { kind: "collection"; id: string; owner: boolean }
-        | { kind: "mine" | "stars" | "made" };
+        | { kind: "mine" | "stars" | "made" | "curated" };
     export let visible: boolean;
     export let home: boolean;
     export let yours = false;
@@ -31,6 +33,8 @@
 
     let previous: typeof focus;
     let history: Tab[] = [];
+    // The way back to where each page was opened from
+    let places: (() => void)[] = [];
     let panel: HTMLElement;
     let depth = 1;
     let signedIn = false;
@@ -42,6 +46,7 @@
         if (focus !== previous) {
             previous = focus;
             history = focus?.maker ? [{ kind: "maker", handle: focus.maker }] : [];
+            places = [];
         }
         if ($requestedMaker) {
             // Also asked for from outside this panel: the keyboard only follows when it was in here
@@ -51,6 +56,7 @@
         // "Your page", from the avatar menu or your own card
         if (yours && $yoursRequest) {
             history = [];
+            places = [];
             yoursRequest.set(false);
             top(false);
         }
@@ -60,21 +66,33 @@
         void tick().then(() => {
             const list = panel?.closest(".list");
             if (list) list.scrollTop = 0;
-            // The control that led here is gone, so the keyboard goes to the start of what replaced it
-            if (follow && focusLost())
-                (panel?.querySelector<HTMLElement>('[data-testid="savedBack"]') ?? panel)?.focus({
-                    preventScroll: true,
-                });
+            // The control that led here is gone, so the keyboard goes to the page's way back, which may be in the bar
+            if (follow && focusLost()) {
+                const root = panel?.closest(".your-artifacts") ?? panel;
+                const ways = root?.querySelectorAll<HTMLElement>('[data-testid="savedBack"]');
+                (ways?.[ways.length - 1] ?? panel)?.focus({ preventScroll: true });
+            }
         });
     }
     function push(next: Tab, follow = true) {
+        places = [...places, keepPlace(panel)];
         history = [...history, next];
         if (next.kind === "stars") depth = 1;
         top(follow);
     }
     function back() {
+        const place = places[history.length - 1];
+        places = places.slice(0, -1);
         history = history.slice(0, -1);
-        top(true);
+        // A page asked for from outside has no place behind it to go back to
+        if (place) place();
+        else top(true);
+    }
+    function pageName(page: Tab) {
+        if (page.kind === "stars") return w.starred;
+        if (page.kind === "mine") return w.yourCollections;
+        if (page.kind === "made") return w.youMade;
+        return page.kind === "curated" ? w.collections : "";
     }
     function showPublic({ id }: Collection) {
         push({ kind: "collection", id, owner: false });
@@ -87,10 +105,9 @@
 <div class="saved-gallery ph-no-capture" tabindex="-1" bind:this={panel}>
     {#if visible}
         {#if tab}
-            <!-- A collection draws its own way back, with its menu beside it. -->
-            <!-- A person's page too, over its picture. -->
+            <!-- A person's page and a collection draw their own bar -->
             {#if (tab.kind !== "collection" && tab.kind !== "maker") || (tab.kind === "collection" && !signedIn && tab.owner)}
-                <button type="button" class="text-action" data-testid="savedBack" on:click={back}>{w.back}</button>
+                <PageBar {back} name={pageName(tab)} />
             {/if}
             {#key tab}
                 {#if tab.kind === "maker"}
@@ -99,6 +116,8 @@
                     </MakerPage>
                 {:else if tab.kind === "collection" && (signedIn || !tab.owner)}
                     <CollectionPage id={tab.id} owner={tab.owner} close={back} />
+                {:else if tab.kind === "curated"}
+                    <Curated all show={showPublic} />
                 {:else if !signedIn}
                     <p>{w.signIn}</p>
                 {:else if tab.kind === "stars"}
@@ -137,7 +156,7 @@
 </div>
 {#if visible && home && !yours && !tab}
     <div class="saved-gallery ph-no-capture">
-        <Curated show={showPublic} />
+        <Curated show={showPublic} showAll={() => push({ kind: "curated" })} />
     </div>
 {/if}
 
