@@ -8,7 +8,7 @@ export type ExploreState =
     | { status: "failed"; universe?: RoomsFromSameUniverseAnswer };
 
 /**
- * The rooms of the player's universe, grouped by world, for the "Explore {Universe}" button and list. Loaded once the
+ * The rooms of the player's universe, grouped by world, for the "Rooms" button and list. Loaded once the
  * room's connection is up (so the button can show the universe's name) and refreshed each time the list opens.
  */
 function createExploreStore() {
