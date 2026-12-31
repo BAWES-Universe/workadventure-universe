@@ -11,8 +11,9 @@
     {#each shown as entry (entry.kind + entry.subjectId)}
         <span class="tile">
             <Cover
+                passive
                 compact
-                title={entry.title}
+                item={entry}
                 format={entry.kind === "brick_template" ? entry.kind : entry.artifactKind ?? "page"}
             />
         </span>

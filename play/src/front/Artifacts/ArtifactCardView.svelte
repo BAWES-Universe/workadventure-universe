@@ -13,7 +13,7 @@
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
     import { openArtifactFromCard } from "./openArtifact";
-    import { versionPicture } from "./versionPicture";
+    import Cover from "./Discover/Cover.svelte";
     import { whenLabel } from "./whenLabel";
 
     /** A bot's artifact as a card in the chat: tap it to open the artifact in the window. A card shows with no tap, so
@@ -53,58 +53,13 @@
         return uuid !== undefined && blackListManager.isBlackListed(uuid);
     }
 
-    /* Its picture and date are asked only while the card is on screen or near it. */
-    let near = false;
-    let answer: { id: string; version: number; date: string | undefined; picture: string | undefined } | undefined;
-    /** A picture that would not load, so it is not tried again. */
-    let broken: string | undefined;
-    let observer: IntersectionObserver | undefined;
-
-    function watch(node: HTMLElement) {
-        // A browser that cannot say what is on screen asks at once
-        if (typeof IntersectionObserver === "undefined") {
-            near = true;
-            return;
-        }
-        observer = new IntersectionObserver(
-            (entries) => {
-                near = entries[entries.length - 1]?.isIntersecting ?? near;
-            },
-            { rootMargin: "200px" }
-        );
-        observer.observe(node);
-        return { destroy: () => observer?.disconnect() };
-    }
-
-    let asked = 0;
-    async function ask(id: string, version: number) {
-        const turn = ++asked;
-        const found = await versionPicture(id, version, chatOf?.());
-        // The card has moved on to another version since: an answer that comes late says nothing about that one
-        if (turn !== asked) return;
-        const picture = found?.picture && /^https?:\/\//i.test(found.picture) ? found.picture : undefined;
-        answer = { id, version, date: found?.createdAt, picture };
-    }
-
+    let updatedAt: string | undefined;
     $: linkMaker = shownCard.maker ?? makerName;
-    /* A document has no picture, and a pasted link's card names its maker, so that one has nothing to ask. */
-    $: pictured = !blocked && (shownCard.kind === "page" || shownCard.kind === "app" || shownCard.kind === "svg");
-    $: if (near && (pictured || !(fromLink && linkMaker))) {
-        ask(card.id, shownCard.version).catch((error) => console.error(error));
-    }
-
+    $: preview = { subjectId: shownCard.id, version: shownCard.version };
     $: kind = shownCard.kind;
     $: kindName = artifactKindName(kind, $LL);
     $: KindIcon =
         kind === "markdown" ? IconFileText : kind === "svg" ? IconPhoto : kind === "app" ? IconApps : IconWorld;
-    $: current = answer?.id === card.id && answer.version === shownCard.version ? answer : undefined;
-    $: updatedAt = current?.date;
-    $: picture = pictured && current?.picture !== broken ? current?.picture : undefined;
-    /** The artifact whose picture has loaded here. */
-    let loadedFor: string | undefined;
-    /* A plain card until its picture has loaded, so it never opens a place for one that does not come. From then on the
-       place stays while a newer version's picture is on its way. */
-    $: pictureShown = pictured && loadedFor === shownCard.id && (current === undefined || picture !== undefined);
     $: sub = line(
         kindName,
         fromLink && linkMaker ? { maker: linkMaker, owner: shownCard.owner, yours: shownCard.yours } : undefined,
@@ -143,21 +98,8 @@
     }
 </script>
 
-<div class="artifact-card" class:open={isOpen} class:mine use:watch>
-    {#if picture || pictureShown}
-        <div class="picture" hidden={!pictureShown}>
-            {#if picture}
-                <img
-                    src={picture}
-                    alt=""
-                    draggable="false"
-                    data-testid="artifactCardPicture"
-                    on:load={() => (loadedFor = shownCard.id)}
-                    on:error={() => (broken = picture)}
-                />
-            {/if}
-        </div>
-    {/if}
+<div class="artifact-card" class:open={isOpen} class:mine>
+    <Cover item={preview} format={kind ?? "page"} chatCard {blocked} chat={chatOf?.()} bind:date={updatedAt} />
     <!-- Its hit area covers the whole card, the picture too -->
     <button
         type="button"
@@ -205,22 +147,6 @@
     .artifact-card:focus-within {
         outline: 2px solid #c4b5fd;
         outline-offset: 2px;
-    }
-    /* One shape whatever the card's width, as Orbit takes it */
-    .picture {
-        aspect-ratio: 370 / 221;
-        overflow: hidden;
-        background: linear-gradient(150deg, #2f2845, #1d1a2a);
-    }
-    .picture[hidden] {
-        display: none;
-    }
-    .picture img {
-        display: block;
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        object-position: top;
     }
     .foot {
         display: flex;

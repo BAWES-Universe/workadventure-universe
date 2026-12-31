@@ -18,7 +18,7 @@ vi.mock("../../../../../i18n/i18n-svelte", async () => {
         openInPlayer: () => "Open in player",
     };
     const file = { gone: () => "This file is gone" };
-    return { default: readable({ chat: { voiceNote, audioFile, file } }) };
+    return { locale: readable("en-US"), default: readable({ chat: { voiceNote, audioFile, file } }) };
 });
 
 import type { ChatMessage, ChatMessageContent } from "../../../Connection/ChatConnection";

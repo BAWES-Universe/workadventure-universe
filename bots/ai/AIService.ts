@@ -343,6 +343,14 @@ interface TurnFacts {
 }
 
 /**
+ * Whether the reply claims an artifact and the turn saved nothing for it (Orbit #666). A turn that did send a file is left
+ * alone: what the reply says it made is that file, and writing the answer again would make and send it a second time.
+ */
+function claimedUnsavedArtifact(turn: TurnFacts, reply: string): boolean {
+    return turn.guard && turn.artifactTools && !turn.artifactSaved && !turn.fileMade && claimsArtifactSaved(reply);
+}
+
+/**
  * What two answers to one message share (#1993), so the message is recorded once: one row of usage, which is one reply
  * of the person's allowance, with the cost of both.
  */
@@ -1848,7 +1856,7 @@ export class AIService {
             hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
             return;
         }
-        if (isRetry || abortSignal?.aborted || done.metadata?.error || !turn.guard || !turn.artifactTools || turn.artifactSaved || !claimsArtifactSaved(said)) {
+        if (isRetry || abortSignal?.aborted || done.metadata?.error || !claimedUnsavedArtifact(turn, said)) {
             hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
             yield done;
             return;
@@ -3154,7 +3162,7 @@ export class AIService {
                             // Words said before this call that already claim a save are the saved-artifact check's to answer (it says the fixed line
                             // once, and tries again): not said here as well. On a regeneration (`isRetry`: the anti-repetition second run of the
                             // reply) that check is skipped, so the fixed line is said here
-                            const leftToCheck = !isRetry && !!turn?.guard && !!turn.artifactTools && !turn.artifactSaved && claimsArtifactSaved(accumulatedContent) && retryAnswer.held?.tool !== MAKE_FILE_TOOL;
+                            const leftToCheck = !isRetry && !!turn && claimedUnsavedArtifact(turn, accumulatedContent) && retryAnswer.held?.tool !== MAKE_FILE_TOOL;
                             if (retryAnswer.held && !leftToCheck && !abortSignal?.aborted) {
                                 let instead = yield* this.saidInsteadOfHeld(botId, retryAnswer.held, turn, accumulatedContent ? '\n\n' : '');
                                 // Nothing said before, and no artifact or file was the aim: the plain sentence, never an empty reply
