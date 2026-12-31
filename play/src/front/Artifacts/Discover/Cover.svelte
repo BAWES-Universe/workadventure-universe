@@ -135,13 +135,18 @@
         display: flex;
         align-items: center;
         justify-content: space-evenly;
-        width: 35%;
-        aspect-ratio: 1.2;
+        /* Sized by the cover's height, so that the title under it keeps its room on a narrow card */
+        width: 27%;
+        height: 42%;
+        flex: none;
         background: var(--tile);
         box-shadow: inset 0 9cqi #ffffff38, inset 0 -4cqi #0002, 0 4px 6px #0004;
-        margin-top: 13%;
+        margin-top: 5%;
     }
     .compact .brick {
+        width: 35%;
+        height: auto;
+        aspect-ratio: 1.2;
         margin-top: 0;
     }
     .brick i {

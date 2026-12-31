@@ -280,7 +280,7 @@ describe("Saving in Discover", () => {
         gallery.$set({ visible: true });
         await shown(template.title);
         const before = fixture.post.mock.calls.length;
-        starChanged("artifact", "quiz", false);
+        starChanged("artifact", "quiz", { starred: false });
         await vi.waitFor(() =>
             expect(fixture.post.mock.calls.slice(before)).toContainEqual(["discover/starred", { after: undefined }])
         );

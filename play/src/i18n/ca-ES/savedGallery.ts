@@ -2,7 +2,7 @@ import type en from "../en-US/savedGallery";
 const savedGallery: typeof en = {
     starred: "Destacats",
     emptyStars: "Marca alguna cosa amb una estrella per trobar-la aquí.",
-    privateStars: "Només tu veus els teus destacats.",
+    privateStars: "Només tu veus aquesta llista.",
     seeAll: "Mostra-ho tot",
     more: "Mostra’n més",
     yourCollections: "Les teves col·leccions",

@@ -46,6 +46,14 @@ const card = z.object({
     makerHandle: z.string().nullable(),
     brickName: z.string().nullable(),
     starred: z.boolean(),
+    // Public numbers: Orbit sends one only from five. An older Orbit sends none of these.
+    stars: z.number().int().optional(),
+    opened: z.number().int().optional(),
+    made: z.number().int().optional(),
+    isNew: z.boolean().optional(),
+    own: z.boolean().optional(),
+    // The viewer's star is in the public count. False is a private one from before counting.
+    starCounted: z.boolean().optional(),
 });
 export type DiscoverCard = z.infer<typeof card>;
 
@@ -60,7 +68,37 @@ const cursor = z
     })
     .strict();
 const page = z.object({ items: z.array(card), next: cursor.nullable() });
-const detail = z.object({ item: card, collections: z.array(z.object({ id, title: z.string() })) });
+const place = z.object({ rank: z.number().int().positive(), shelfId: id, label });
+const detail = z.object({
+    item: card,
+    collections: z.array(z.object({ id, title: z.string() })),
+    place: place.optional(),
+});
+const rows = z.object({ trending: z.array(card), fresh: z.array(card), popular: z.array(card) });
+export type Rows = z.infer<typeof rows>;
+export const sorts = ["popular", "trending", "fresh"] as const;
+export type Sort = (typeof sorts)[number];
+const ranked = z.object({ items: z.array(card), next: z.number().int().nullable() });
+export type Ranked = z.infer<typeof ranked>;
+const count = z.number().int().optional();
+// A maker's own numbers, for the maker only. A number under five is never sent.
+const ownWork = z.object({
+    card,
+    nobody: z.boolean(),
+    stars: count,
+    opened: count,
+    copies: count,
+    made: count,
+    weeks: z.array(z.object({ start: z.string(), people: count })).optional(),
+    usual: count,
+    better: z.boolean().optional(),
+    ahead: z.object({ tenths: z.number().int(), label }).optional(),
+    place: place.optional(),
+    fresh: z.boolean().optional(),
+});
+export type OwnWork = z.infer<typeof ownWork>;
+const stats = z.object({ items: z.array(ownWork) });
+const language = z.enum(["en", "ar"]).optional();
 export type DiscoverPage = z.infer<typeof page>;
 export type Cursor = z.infer<typeof cursor>;
 export type Detail = z.infer<typeof detail>;
@@ -92,9 +130,25 @@ export const browseRoutes = {
     },
     star: {
         guest: false,
-        body: subject.extend({ starred: z.boolean() }).strict(),
-        answer: z.object({ starred: z.boolean() }),
+        // `public` only goes to an Orbit that counts stars: an older one refuses a field it does not know
+        body: subject.extend({ starred: z.boolean(), public: z.boolean().optional() }).strict(),
+        answer: z.object({ starred: z.boolean(), starCounted: z.boolean().optional(), stars: count }),
     },
+    rows: { guest: true, body: z.object({ language }).strict(), answer: rows },
+    ranked: {
+        guest: true,
+        body: z
+            .object({
+                sort: z.enum(sorts),
+                shelf: id.optional(),
+                tag: tagSlug.optional(),
+                offset: z.number().int().min(0).max(10_000).optional(),
+                language,
+            })
+            .strict(),
+        answer: ranked,
+    },
+    stats: { guest: false, body: empty, answer: stats },
     starred: { guest: false, body: z.object({ after }).strict(), answer: page },
     report: {
         guest: false,

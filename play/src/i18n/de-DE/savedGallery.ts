@@ -2,7 +2,7 @@ import type en from "../en-US/savedGallery";
 const savedGallery: typeof en = {
     starred: "Markiert",
     emptyStars: "Markiere etwas mit einem Stern, um es hier zu finden.",
-    privateStars: "Nur du siehst deine Sterne.",
+    privateStars: "Nur du siehst diese Liste.",
     seeAll: "Alle ansehen",
     more: "Mehr anzeigen",
     yourCollections: "Deine Sammlungen",

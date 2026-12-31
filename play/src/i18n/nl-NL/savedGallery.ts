@@ -2,7 +2,7 @@ import type en from "../en-US/savedGallery";
 const savedGallery: typeof en = {
     starred: "Met ster",
     emptyStars: "Geef iets een ster om het hier terug te vinden.",
-    privateStars: "Alleen jij ziet je sterren.",
+    privateStars: "Alleen jij ziet deze lijst.",
     seeAll: "Alles bekijken",
     more: "Meer tonen",
     yourCollections: "Je verzamelingen",

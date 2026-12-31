@@ -1,4 +1,5 @@
 <script lang="ts">
+    import { onDestroy } from "svelte";
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
     import { savedWords } from "../../../i18n/savedGallery";
@@ -9,6 +10,8 @@
     import { requestedMaker } from "./Saved/navigation";
     import AddButton from "./Saved/AddButton.svelte";
     import Cover from "./Cover.svelte";
+    import Numbers from "./Numbers.svelte";
+    import { applyStar, onStar } from "./model";
 
     export let card: DiscoverCard;
     export let onOpen: (card: DiscoverCard) => void;
@@ -19,6 +22,14 @@
     $: format = card.kind === "brick_template" ? "brick_template" : card.artifactKind ?? "page";
     $: line = creditLine(card, $locale);
     $: credit = line && savedWords($locale).byName.replace("{name}", () => line ?? "");
+
+    onDestroy(
+        onStar((kind, id, star) => {
+            if (card.kind !== kind || card.subjectId !== id) return;
+            applyStar(card, star);
+            card = card;
+        })
+    );
 
     function seen(node: HTMLElement) {
         if (typeof IntersectionObserver === "undefined") return;
@@ -53,6 +64,7 @@
             {:else}<bdi>{credit}</bdi>{/if}
         </div>
     {/if}
+    <Numbers stars={card.stars} opened={card.opened} made={card.made} fresh={card.isNew} />
     <Actions {card} compact>
         <svelte:fragment slot="extra">
             <AddButton item={card} />
