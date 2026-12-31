@@ -26,9 +26,11 @@ import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import slides from "./slides";
 
 const dsb_DE = merge(en_US, {
     savedGallery,
+    slides,
     discoverShare,
     discover,
     dailyPublishing,

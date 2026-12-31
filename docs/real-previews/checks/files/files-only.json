@@ -1,0 +1,578 @@
+{
+  "results": {
+    "Artwork.psd": {
+      "bytes": 25161,
+      "cover": false
+    },
+    "Bakery.ods": {
+      "count": 1,
+      "unit": "sheet",
+      "bytes": 27028,
+      "cover": false
+    },
+    "Bakery.xls": {
+      "count": 1,
+      "unit": "sheet",
+      "bytes": 27028,
+      "cover": false
+    },
+    "Bakery.xlsx": {
+      "count": 1,
+      "unit": "sheet",
+      "bytes": 28907,
+      "cover": false
+    },
+    "Broken.pdf": {
+      "reason": "damaged",
+      "bytes": 0,
+      "cover": false
+    },
+    "Catering agreement.doc": {
+      "bytes": 43271,
+      "cover": false
+    },
+    "Catering agreement.docx": {
+      "count": 1,
+      "unit": "page",
+      "bytes": 8272,
+      "cover": false
+    },
+    "Catering agreement.odt": {
+      "bytes": 6972,
+      "cover": false
+    },
+    "Contact.vcf": {
+      "bytes": 5396,
+      "cover": false
+    },
+    "Deck.key": {
+      "bytes": 25161,
+      "cover": false
+    },
+    "Empty.txt": {
+      "reason": "empty",
+      "bytes": 0,
+      "cover": false
+    },
+    "Exhibit.stl": {
+      "bytes": 5944,
+      "cover": false
+    },
+    "Fees.numbers": {
+      "bytes": 25161,
+      "cover": false
+    },
+    "Lantern.obj": {
+      "bytes": 8201,
+      "cover": false
+    },
+    "Lantern.ts": {
+      "bytes": 16913,
+      "cover": false
+    },
+    "Locked.pdf": {
+      "reason": "password",
+      "bytes": 0,
+      "cover": false
+    },
+    "Meeting.ics": {
+      "bytes": 9696,
+      "cover": false
+    },
+    "Menu.pdf": {
+      "count": 1,
+      "unit": "page",
+      "bytes": 7171,
+      "cover": false
+    },
+    "Note.wav": {
+      "duration": 1,
+      "bytes": 25926,
+      "cover": false
+    },
+    "Notes.md": {
+      "bytes": 22570,
+      "cover": false
+    },
+    "Photo.jpg": {
+      "bytes": 25161,
+      "cover": false
+    },
+    "Pictures.zip": {
+      "count": 2,
+      "unit": "file",
+      "bytes": 25161,
+      "cover": false
+    },
+    "Received.eml": {
+      "bytes": 12103,
+      "cover": false
+    },
+    "Report.pages": {
+      "bytes": 25161,
+      "cover": false
+    },
+    "Rows.csv": {
+      "unit": "sheet",
+      "bytes": 10397,
+      "cover": false
+    },
+    "Sample.heic": {
+      "reason": "heic",
+      "bytes": 0,
+      "cover": false
+    },
+    "Sample.mp3": {
+      "duration": 1,
+      "bytes": 24291,
+      "cover": true
+    },
+    "Sample.ttf": {
+      "bytes": 18455,
+      "cover": false
+    },
+    "Sandbox.html": {
+      "reason": "unknown",
+      "bytes": 0,
+      "cover": false
+    },
+    "Slides.pptx": {
+      "reason": "damaged",
+      "bytes": 0,
+      "cover": false
+    },
+    "Stage.mp4": {
+      "duration": 2,
+      "bytes": 21884,
+      "cover": false
+    },
+    "Store.json": {
+      "bytes": 12041,
+      "cover": false
+    },
+    "Table.glb": {
+      "bytes": 6467,
+      "cover": false
+    },
+    "Unstored.psd": {
+      "reason": "missing",
+      "bytes": 0,
+      "cover": false
+    },
+    "Unsupported.h5": {
+      "reason": "unknown",
+      "bytes": 0,
+      "cover": false
+    },
+    "Wait.rtf": {
+      "bytes": 6271,
+      "cover": false
+    },
+    "Winter opening.odp": {
+      "bytes": 16740,
+      "cover": false
+    },
+    "Winter opening.ppt": {
+      "bytes": 8241,
+      "cover": false
+    },
+    "Winter opening.pptx": {
+      "count": 1,
+      "unit": "slide",
+      "bytes": 14892,
+      "cover": false
+    },
+    "Wrong.heic": {
+      "reason": "damaged",
+      "bytes": 0,
+      "cover": false
+    },
+    "Wrong.png": {
+      "reason": "damaged",
+      "bytes": 0,
+      "cover": false
+    }
+  },
+  "sends": {
+    "Artwork.psd": {
+      "received": {
+        "size": 25161,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Bakery.ods": {
+      "received": {
+        "size": 27028,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Bakery.xls": {
+      "received": {
+        "size": 27028,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Bakery.xlsx": {
+      "received": {
+        "size": 28907,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Broken.pdf": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Catering agreement.doc": {
+      "received": {
+        "size": 43271,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Catering agreement.docx": {
+      "received": {
+        "size": 8272,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Catering agreement.odt": {
+      "received": {
+        "size": 6972,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Contact.vcf": {
+      "received": {
+        "size": 5396,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Deck.key": {
+      "received": {
+        "size": 25161,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Empty.txt": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Exhibit.stl": {
+      "received": {
+        "size": 5944,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Fees.numbers": {
+      "received": {
+        "size": 25161,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Lantern.obj": {
+      "received": {
+        "size": 8201,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Lantern.ts": {
+      "received": {
+        "size": 16913,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Locked.pdf": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Meeting.ics": {
+      "received": {
+        "size": 9696,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Menu.pdf": {
+      "received": {
+        "size": 7171,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Note.wav": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Notes.md": {
+      "received": {
+        "size": 22570,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Photo.jpg": {
+      "received": {
+        "size": 25161,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Pictures.zip": {
+      "received": {
+        "size": 25161,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Received.eml": {
+      "received": {
+        "size": 12103,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Report.pages": {
+      "received": {
+        "size": 25161,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Rows.csv": {
+      "received": {
+        "size": 10397,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Sample.heic": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Sample.mp3": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Sample.ttf": {
+      "received": {
+        "size": 18455,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Sandbox.html": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Slides.pptx": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Stage.mp4": {
+      "received": {
+        "size": 21884,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Store.json": {
+      "received": {
+        "size": 12041,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Table.glb": {
+      "received": {
+        "size": 6467,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Unstored.psd": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Unsupported.h5": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Wait.rtf": {
+      "received": {
+        "size": 6271,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Winter opening.odp": {
+      "received": {
+        "size": 16740,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Winter opening.ppt": {
+      "received": {
+        "size": 8241,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Winter opening.pptx": {
+      "received": {
+        "size": 14892,
+        "mime": ""
+      },
+      "fields": [
+        "thumbnail_info",
+        "thumbnail_file"
+      ],
+      "decoded": true
+    },
+    "Wrong.heic": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    },
+    "Wrong.png": {
+      "received": null,
+      "fields": [],
+      "decoded": false
+    }
+  },
+  "outside": []
+}

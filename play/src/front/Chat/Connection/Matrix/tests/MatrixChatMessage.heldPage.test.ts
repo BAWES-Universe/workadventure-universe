@@ -49,14 +49,15 @@ function file(name: string, size: number | undefined, more: Record<string, unkno
 describe("a big web page file in chat", () => {
     beforeEach(() => vi.clearAllMocks());
 
-    it("is not downloaded until the person asks, and then is", async () => {
-        const message = file("tour.html", PAGE_AUTO_BYTES + 1);
+    it.each([PAGE_AUTO_BYTES + 1, 21 * 1024 * 1024])("waits for one tap at %i bytes", async (size) => {
+        const message = file("tour.html", size);
         const seen = vi.fn();
         const stop = message.content.subscribe(seen);
 
         expect(media.holdMatrixMedia).not.toHaveBeenCalled();
         expect(get(message.content).url).toBeUndefined();
-        expect(get(message.content).deferred?.size).toBe(PAGE_AUTO_BYTES + 1);
+        expect(get(message.content).deferred?.size).toBe(size);
+        expect(get(message.content).loadFile).toBeUndefined();
 
         get(message.content).deferred?.load();
         await vi.waitFor(() => expect(get(message.content).url).toBe("blob:https://play.test/file"));

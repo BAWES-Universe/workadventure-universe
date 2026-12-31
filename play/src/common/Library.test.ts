@@ -15,6 +15,10 @@ describe("team Library questions", () => {
             body: { universeId: "u1", query: "plan", offset: 20 },
         });
         expect(sent("open", { itemId: "i1", version: 2 })).toEqual({ path: "items/i1/open", body: { version: 2 } });
+        expect(sent("picture", { itemId: "i1", version: 2 })).toEqual({
+            path: "items/i1/picture",
+            body: { version: 2 },
+        });
         expect(sent("update", { itemId: "i1", version: 3, teamVersion: 1 })).toEqual({
             path: "items/i1/update",
             body: { version: 3, teamVersion: 1 },

@@ -1,5 +1,6 @@
 import { isLaterAddress, resolveFileAddress } from "../../../../FileViewer/laterFiles";
 import { sanitizeInlineMimeType } from "../../../../Utils/InlineMimeType";
+import { fetchStoredFile } from "../../../../FileViewer/storedFile";
 import type { SaveableFile } from "./messageActions";
 import { isImageUrl } from "./messageActions";
 
@@ -13,7 +14,7 @@ function fetchAsFile(file: SaveableFile): Promise<File | undefined> {
     let pending = prepared.get(key);
     if (!pending) {
         pending = resolveFileAddress(file.url)
-            .then((address) => fetch(address, { mode: "cors", credentials: "omit" }))
+            .then((address) => fetchStoredFile(address, { mode: "cors", credentials: "omit" }))
             .then(async (response) => {
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const blob = await response.blob();
