@@ -180,6 +180,9 @@ describe('change_artifact', () => {
     it('wants an id and either edits or a file, and sends nothing otherwise', async () => {
         const ctx = context();
         expect((await runArtifactTool('change_artifact', { edits: [{ old: 'a', new: 'b' }] }, ctx)).result).toHaveProperty('error');
+        // Orbit keeps these with the version a change makes: sent alone they are refused in words, never dropped in silence
+        const alone = await runArtifactTool('change_artifact', { id: 'art-1', line: 'Fly over islands', play: [] }, ctx);
+        expect(alone.result.error).toContain('only saved together');
         expect((await runArtifactTool('change_artifact', { id: 'art-1' }, ctx)).result).toHaveProperty('error');
         expect((await runArtifactTool('change_artifact', { id: 'art-1', edits: [{ old: 'a' }] }, ctx)).result).toHaveProperty('error');
         expect((await runArtifactTool('change_artifact', { id: 'art-1', edits: [] }, ctx)).result).toHaveProperty('error');
@@ -312,6 +315,13 @@ describe('a reply that says it saved an artifact (Orbit #666)', () => {
         expect(claimsArtifactSaved("I've made a cup of tea.")).toBe(false);
         expect(claimsArtifactSaved('Sure, what should the app do?')).toBe(false);
         expect(claimsArtifactSaved('')).toBe(false);
+    });
+
+    it('does not read the name of a made file as a claim (31 Dec, a file answered twice)', () => {
+        expect(claimsArtifactSaved("I made `multiplayer-artifacts-midas-31-dec.md`, a Markdown file (.md) with my vote. I haven't proofread it.")).toBe(false);
+        expect(claimsArtifactSaved('I made sales-dashboard.csv for you.')).toBe(false);
+        expect(claimsArtifactSaved("Here's **Team calculator.xlsx**, I've added the totals.")).toBe(false);
+        expect(claimsArtifactSaved("I've rebuilt the dashboard, and the notes are in notes.md.")).toBe(true);
     });
 
     it('hears "is in this chat, open the card" and is not switched off by a "won\'t" in another sentence (8 Dec, the Autonode page that was never saved)', () => {

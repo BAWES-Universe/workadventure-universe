@@ -1,4 +1,5 @@
 import { sanitizeInlineMimeType } from "../../../../Utils/InlineMimeType";
+import { fetchStoredFile } from "../../../../FileViewer/storedFile";
 import type { SaveableFile } from "./messageActions";
 import { isImageUrl } from "./messageActions";
 
@@ -11,7 +12,7 @@ function fetchAsFile(file: SaveableFile): Promise<File | undefined> {
     const key = `${file.url}\n${file.name}`;
     let pending = prepared.get(key);
     if (!pending) {
-        pending = fetch(file.url, { mode: "cors", credentials: "omit" })
+        pending = fetchStoredFile(file.url, { mode: "cors", credentials: "omit" })
             .then(async (response) => {
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const blob = await response.blob();

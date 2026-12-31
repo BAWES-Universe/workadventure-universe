@@ -1,3 +1,9 @@
+import {
+    PICTURE_EDIT_TYPE,
+    type CardPictures,
+    type PictureChange,
+    type VersionPictureAnswer,
+} from "../../common/ArtifactPictures";
 import { ABSOLUTE_PUSHER_URL } from "../Enum/ComputedConst";
 import { localUserStore } from "../Connection/LocalUserStore";
 import { ADMIN_URL } from "../Enum/EnvironmentVariable";
@@ -51,13 +57,6 @@ export interface OpenedArtifact {
         version: number;
         openScope: string;
         changeScope: string;
-        /**
-         * Whether the page its link opens names the owner beside the Brick: null until its owner is offered the choice (no
-         * name shows), missing from an older Orbit.
-         */
-        nameOnLink?: boolean | null;
-        /** Told to its owner: the name the link would show, or null when none may be shown. Missing from an older Orbit. */
-        linkName?: string | null;
         /** The kind of chat it was made in; a copy has none. */
         chatKind: string | null;
         expiresAt: string | null;
@@ -77,6 +76,8 @@ export interface OpenedArtifact {
 
 /** One artifact made in a chat, as its Artifacts group and list show it (game #1474). */
 export interface ChatArtifact {
+    pictures?: CardPictures;
+    line?: string | null;
     id: string;
     title: string;
     kind: string;
@@ -113,12 +114,17 @@ export class ArtifactRequestError extends Error {
     }
 }
 
-export async function post<T>(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+export async function post<T>(
+    path: string,
+    body: Record<string, unknown>,
+    signal?: AbortSignal,
+    contentType = "application/json"
+): Promise<T> {
     let response: Response;
     try {
         response = await fetch(`${ABSOLUTE_PUSHER_URL}artifacts/${path}`, {
             method: "POST",
-            headers: { "Content-Type": "application/json", Authorization: localUserStore.getAuthToken() ?? "" },
+            headers: { "Content-Type": contentType, Authorization: localUserStore.getAuthToken() ?? "" },
             body: JSON.stringify(body),
             signal,
         });
@@ -208,10 +214,10 @@ export function restoreArtifactVersion(
 export type ArtifactOpenScope = "me" | "chat" | "link" | "public";
 export type ArtifactChangeScope = "owner" | "openers";
 
-/** The owner says who can open it, who can ask for changes, or whether the link names them; the answer is the artifact as it now is. */
+/** The owner says who can open it and who can ask for changes; the answer is the artifact as it now is. */
 export async function shareArtifact(
     id: string,
-    sharing: { openScope?: ArtifactOpenScope; changeScope?: ArtifactChangeScope; nameOnLink?: boolean },
+    sharing: { openScope?: ArtifactOpenScope; changeScope?: ArtifactChangeScope },
     chat: ArtifactChat | undefined
 ): Promise<OpenedArtifact["artifact"]> {
     return (
@@ -268,18 +274,31 @@ export function fetchArtifactCode(
 }
 
 /** What a chat card asks of one version: when it was made, and the picture Orbit took of it, if it has one. */
-export interface ArtifactVersionPicture {
-    createdAt: string;
-    picture: string | null;
-}
+export type ArtifactVersionPicture = VersionPictureAnswer;
 
 /** Not counted as opening it. */
 export function fetchArtifactPicture(
     id: string,
     number: number,
-    chat: ArtifactChat | undefined
+    chat: ArtifactChat | undefined,
+    locale?: "ar" | "en"
 ): Promise<ArtifactVersionPicture> {
-    return post(`${encodeURIComponent(id)}/versions/${number}/picture`, { chat });
+    return post(`${encodeURIComponent(id)}/versions/${number}/picture`, { chat, locale });
+}
+
+export function saveArtifactPicture(
+    id: string,
+    number: number,
+    chat: ArtifactChat | undefined,
+    edit: PictureChange,
+    locale: "ar" | "en"
+): Promise<ArtifactVersionPicture> {
+    return post(
+        `${encodeURIComponent(id)}/versions/${number}/picture/edit`,
+        { chat, ...edit, locale },
+        undefined,
+        PICTURE_EDIT_TYPE
+    );
 }
 
 /** The payment side of a page that takes payments (game #2044): nothing but what the page's window may know. */
