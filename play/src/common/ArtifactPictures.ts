@@ -20,8 +20,6 @@ export const versionPictureAnswer = z.object({
     createdAt: z.string(),
     picture: z.string().nullable(),
     line: cardPreview.line,
-    /** The Brick's newer description, offered beside the owner's own; the owner is told of it alone. */
-    suggestion: z.string().nullish().catch(undefined),
     credit: z.string().optional(),
     title: z.string().nullish(),
     pictures: z
@@ -44,8 +42,6 @@ export const pictureChange = {
         .regex(/^data:image\/(png|jpeg|webp);base64,/)
         .optional(),
     line: z.string().max(4096).nullish(),
-    /** The offered description that Share has now shown: it is not shown again. */
-    seenSuggestion: z.string().max(4096).optional(),
 };
 export type PictureChange = z.infer<z.ZodObject<typeof pictureChange>>;
 export type PictureChoice = z.infer<typeof pictureChoice>;

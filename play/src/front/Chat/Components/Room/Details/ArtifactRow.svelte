@@ -1,6 +1,6 @@
 <script lang="ts">
     import LL, { locale } from "../../../../../i18n/i18n-svelte";
-    import { coWebsites } from "../../../../Stores/CoWebsiteStore";
+    import { coWebsites, openedFromChat } from "../../../../Stores/CoWebsiteStore";
     import { ArtifactCoWebsite } from "../../../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat, ChatArtifact } from "../../../../Artifacts/ArtifactApi";
     import Cover from "../../../../Artifacts/Discover/Cover.svelte";
@@ -62,17 +62,19 @@
     );
 
     function open() {
-        openArtifactFromCard(
-            {
-                id: artifact.id,
-                version: artifact.version,
-                title: artifact.title,
-                kind,
-                maker: artifact.makerName,
-                owner: artifact.owner?.name ?? undefined,
-                yours: artifact.yours,
-            },
-            chat
+        openedFromChat(
+            openArtifactFromCard(
+                {
+                    id: artifact.id,
+                    version: artifact.version,
+                    title: artifact.title,
+                    kind,
+                    maker: artifact.makerName,
+                    owner: artifact.owner?.name ?? undefined,
+                    yours: artifact.yours,
+                },
+                chat
+            )
         );
     }
 </script>

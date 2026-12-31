@@ -5,7 +5,6 @@ import Debug from "debug";
 import { Color } from "@workadventure/shared-utils";
 
 import type { Socket } from "../services/SocketManager";
-import { callPrivacy, memberId } from "../services/PrivateCalls/MediaIdentity";
 import { clientEventsEmitter } from "../services/ClientEventsEmitter";
 import type { PartialSpaceUser, Space, SpaceUserExtended } from "./Space";
 
@@ -27,7 +26,7 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
     constructor(private readonly _space: Space, private readonly _clientEventsEmitter = clientEventsEmitter) {}
     async registerUser(client: Socket, filterType: FilterType): Promise<void> {
         const socketData = client.getUserData();
-        const spaceUserId = memberId(this._space.localName, socketData);
+        const spaceUserId = socketData.spaceUserId;
 
         if (!spaceUserId) {
             throw new Error("Space user id not found");
@@ -66,7 +65,6 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
                 characterTextures: socketData.characterTextures,
                 visitCardUrl: socketData.visitCardUrl ?? undefined,
                 chatID: socketData.chatID ?? undefined,
-                ...callPrivacy(this._space.localName),
             }),
             lowercaseName: socketData.name.toLowerCase(),
         };
@@ -139,7 +137,7 @@ export class SpaceToBackForwarder implements SpaceToBackForwarderInterface {
     async unregisterUser(socket: Socket): Promise<void> {
         const userData = socket.getUserData();
 
-        const spaceUserId = memberId(this._space.localName, userData);
+        const spaceUserId = userData.spaceUserId;
         if (!spaceUserId) {
             throw new Error("spaceUserId not found");
         }

@@ -18,6 +18,7 @@ import * as Sentry from '@sentry/node';
 import { providerFailureLine } from '../../utils/sanitizedError';
 import { asChatResponse, requiresResponses, responsesBody, responsesStream } from './openAIResponses';
 import { stepMessages, tooLongOf, type ReplySteps } from '../replySteps';
+import { keepThoughtSignatures, withThoughtSignatures } from './thoughtSignatures';
 
 /**
  * True only for OpenAI's own API. The prompt-cache hints below are OpenAI
@@ -442,6 +443,8 @@ export class OpenAIProvider implements AIProvider {
             }
         }
 
+        body.messages = withThoughtSignatures(body.messages, config);
+
         // Handle temperature: some models only support default (1)
         const requiresDefaultTemp = this.requiresDefaultTemperature(config.model);
         if (requiresDefaultTemp) {
@@ -596,6 +599,7 @@ export class OpenAIProvider implements AIProvider {
                                 if (process.env.ENABLE_BOT_DEBUG === 'true') {
                                     console.log(`[OpenAIProvider] Raw tool_calls delta:`, JSON.stringify(delta.tool_calls));
                                 }
+                                keepThoughtSignatures(delta.tool_calls, config);
                                 const toolCalls = delta.tool_calls.map((tc: any) => ({
                                     id: tc.id,
                                     name: tc.function?.name || '',

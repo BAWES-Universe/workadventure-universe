@@ -5,7 +5,6 @@ import { z } from "zod";
 import { MapStore } from "@workadventure/store-utils";
 import type { Readable } from "svelte/store";
 import { derived } from "svelte/store";
-import { inConversation, privateGate } from "../../Chat/Calls/PrivateMediaRoutes";
 import type { SpaceInterface } from "../SpaceInterface";
 import { SpaceAlreadyExistError, SpaceDoesNotExistError } from "../Errors/SpaceError";
 import type { VideoBox } from "../Space";
@@ -55,13 +54,7 @@ export class SpaceRegistry implements SpaceRegistryInterface {
     private spaceDestroyedMessageSubscription: Subscription;
     private roomConnectionStreamSubscription: Subscription;
 
-    // The existing tiles and their audio follow the same owner. Walking into another group cannot mix its sound in.
-    private readonly mediaSpaces = derived(
-        [this.spaces, privateGate],
-        ([spaces, call]) => new Map(Array.from(spaces).filter(([name]) => inConversation(name, call)))
-    );
-
-    public readonly videoStreamStore: Readable<Map<string, VideoBox>> = derived(this.mediaSpaces, ($spaces, set) => {
+    public readonly videoStreamStore: Readable<Map<string, VideoBox>> = derived(this.spaces, ($spaces, set) => {
         if ($spaces.size === 0) {
             set(new Map());
             return () => {};
@@ -88,35 +81,32 @@ export class SpaceRegistry implements SpaceRegistryInterface {
         return unsubscribe;
     });
 
-    public readonly screenShareStreamStore: Readable<Map<string, VideoBox>> = derived(
-        this.mediaSpaces,
-        ($spaces, set) => {
-            if ($spaces.size === 0) {
-                set(new Map());
-                return () => {};
-            }
-
-            const spaceStores = Array.from($spaces.values()).map((space) => space.screenShareStreamStore);
-
-            const combinedStore = derived(spaceStores, (allSpaceStreams) => {
-                const aggregatedPeers = new Map<string, VideoBox>();
-
-                allSpaceStreams.forEach((spaceStreams) => {
-                    spaceStreams.forEach((streamable, userId) => {
-                        aggregatedPeers.set(userId, streamable);
-                    });
-                });
-
-                return aggregatedPeers;
-            });
-
-            const unsubscribe = combinedStore.subscribe((aggregatedPeers) => {
-                set(new Map(aggregatedPeers));
-            });
-
-            return unsubscribe;
+    public readonly screenShareStreamStore: Readable<Map<string, VideoBox>> = derived(this.spaces, ($spaces, set) => {
+        if ($spaces.size === 0) {
+            set(new Map());
+            return () => {};
         }
-    );
+
+        const spaceStores = Array.from($spaces.values()).map((space) => space.screenShareStreamStore);
+
+        const combinedStore = derived(spaceStores, (allSpaceStreams) => {
+            const aggregatedPeers = new Map<string, VideoBox>();
+
+            allSpaceStreams.forEach((spaceStreams) => {
+                spaceStreams.forEach((streamable, userId) => {
+                    aggregatedPeers.set(userId, streamable);
+                });
+            });
+
+            return aggregatedPeers;
+        });
+
+        const unsubscribe = combinedStore.subscribe((aggregatedPeers) => {
+            set(new Map(aggregatedPeers));
+        });
+
+        return unsubscribe;
+    });
 
     public readonly isLiveStreamingStore: Readable<boolean> = derived(this.spaces, ($spaces, set) => {
         if ($spaces.size === 0) {

@@ -393,8 +393,6 @@ export class DmReplyService extends BaseBehavior {
             // An owner this server has been told of must match. Where it has not, the change costs one read of the Brick's own settings
             const owner = held.brick?.ownerId ?? this.brickOwners?.get(botId);
             if (owner && owner !== ownerId) return false;
-            // The saved chat profile can be newer than the copy the map is running.
-            this.forgetConfig(botId);
             this.markAnswersStale(botId);
             return true;
         }
@@ -542,22 +540,6 @@ export class DmReplyService extends BaseBehavior {
             if (this.staleAnswers?.has(botId)) await this.rereadAnswers(botId);
             return live;
         }
-        return this.readSavedConfig(botId, fresh, 'reply');
-    }
-
-    /**
-     * A Brick may still be standing on a map under its previous name (#2486). Its chat follows the saved
-     * profile. Leave the map's copy intact so the room still detects the rename and reconnects the Brick.
-     */
-    async getChatProfile(botId: string, fresh = false): Promise<BotConfiguration | null> {
-        const live = this.botManager.getBot(botId)?.getFullConfig();
-        if (live && !live.brick) return live;
-        const saved = await this.readSavedConfig(botId, fresh, 'profile');
-        if (saved?.brick?.deleted || (live?.brick && live.brick.ownerId !== saved?.brick?.ownerId)) return null;
-        return saved;
-    }
-
-    private async readSavedConfig(botId: string, fresh: boolean, purpose: 'reply' | 'profile'): Promise<BotConfiguration | null> {
         if (!fresh) {
             const cached = this.configCache.get(botId);
             if (cached && Date.now() - cached.at < CONFIG_CACHE_MS) return cached.config;
@@ -581,8 +563,8 @@ export class DmReplyService extends BaseBehavior {
             stale = fence.generation !== generation;
             if (fence.reading === 0 && this.configFence?.get(botId) === fence) this.configFence.delete(botId);
         }
-        // An answer may use a read overtaken by a save once. Never cache it or publish its old name.
-        if (stale) return purpose === 'profile' ? null : config;
+        // Forgotten while it was being read: this answer may be from before the change, so it is used this once and not kept
+        if (stale) return config;
         // What Orbit just said of the switch stands in for a later read that fails (the first reply of a chat reads it here before the tools start)
         if (config) this.rememberToolCallsSetting(botId, config.behaviorConfig?.showToolCalls !== false);
         this.configCache.delete(botId);

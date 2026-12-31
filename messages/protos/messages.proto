@@ -589,7 +589,6 @@ message QueryMessage {
     RingReplyQuery ringReplyQuery = 27;
     ChatPersonQuery chatPersonQuery = 28;
     UploadCopiesQuery uploadCopiesQuery = 29;
-    PrivateCallQuery privateCallQuery = 60;
   }
 }
 
@@ -767,61 +766,12 @@ message FriendsUpdateMessage {
     RingEnded ringEnded = 4;
     // What came of a ring you made.
     RingResult ringResult = 5;
-    PrivateCallEvent privateCallEvent = 6;
-    PrivateCallHistory privateCallHistory = 7;
-    FriendsListChanged privateCallsChanged = 8;
   }
 }
 
 message FriendPresenceUpdate {
   string uuid = 1;
   FriendPresence presence = 2;
-}
-
-// The acting account comes exclusively from the signed-in connection.
-// Page identity is ephemeral and only used to resume a dropped connection.
-message PrivateCallQuery {
-  string action = 1;
-  string targetUuid = 2;
-  string callId = 3;
-  string pageId = 4;
-  string callFrom = 5;
-}
-
-message PrivateCallGrant {
-  string uuid = 1;
-  string name = 2;
-  double allowedAt = 3;
-  bool isFriend = 4;
-}
-
-message PrivateCallAnswer {
-  string result = 1;
-  bool allowed = 2;
-  bool allowedByMe = 3;
-  bool isFriend = 4;
-  string targetUuid = 5;
-  string callFrom = 6;
-  repeated PrivateCallGrant grants = 7;
-}
-
-message PrivateCallEvent {
-  string callId = 1;
-  string phase = 2;
-  string peerUuid = 3;
-  string name = 4;
-  string chatId = 5;
-  string spaceName = 6;
-  double startedAt = 7;
-  bool isFriend = 8;
-}
-
-message PrivateCallHistory {
-  string callId = 1;
-  string chatId = 2;
-  string callerName = 3;
-  bool missed = 4;
-  double durationMs = 5;
 }
 
 message FriendsListChanged {
@@ -951,7 +901,6 @@ message AnswerMessage {
     RingReplyAnswer ringReplyAnswer = 25;
     ChatPersonAnswer chatPersonAnswer = 26;
     UploadCopiesAnswer uploadCopiesAnswer = 27;
-    PrivateCallAnswer privateCallAnswer = 60;
   }
 }
 

@@ -9,10 +9,6 @@ import {
 import type { SocketData } from "../models/Websocket/SocketData";
 import { isMegaphoneChannelSpace } from "../models/MegaphoneRights";
 import { toGlobalSpaceName } from "./SpaceNames";
-import { ownsPrivateSpace } from "./PrivateCalls/Grants";
-import { isPrivateCallSpace } from "./PrivateCalls/MediaIdentity";
-
-const PRIVATE_MEDIA = ["cameraState", "microphoneState", "screenSharingState"];
 
 /**
  * Which spaces a player may join, and how.
@@ -58,8 +54,6 @@ export function toWorldSpaceName(world: string, localSpaceName: string): string 
  * Every other space is named as toGlobalSpaceName says, so the universe broadcast channel reaches every world.
  */
 export function toServerSpaceName(socketData: Pick<SocketData, "world" | "roomId">, localSpaceName: string): string {
-    // One opaque cross-world namespace. World-qualified names always contain a dot.
-    if (isPrivateCallSpace(localSpaceName)) return `private:${localSpaceName}`;
     if (isAreaSpaceName(localSpaceName)) {
         const roomKey = createHash("sha256").update(socketData.roomId).digest("hex");
         return toWorldSpaceName(socketData.world, `${AREA_SPACE_PREFIX}${roomKey}.${localSpaceName}`);
@@ -139,7 +133,7 @@ export function checkSpaceJoin(
         SocketData,
         "grantedBubbleSpaces" | "megaphoneChannels" | "refusedAreaSpaces" | "areaSpacePolicyUnknown"
     > &
-        Partial<Pick<SocketData, "userUuid" | "userIdentifier" | "tags" | "callOnly" | "isLogged" | "disconnecting">>
+        Partial<Pick<SocketData, "userUuid" | "userIdentifier" | "tags" | "callOnly">>
 ): void {
     const { localSpaceName, filterType, propertiesToSync } = request;
 
@@ -147,23 +141,6 @@ export function checkSpaceJoin(
     // world's space or a bubble would list it among the room's people, which is exactly what it must never be.
     if (socketData.callOnly && !isCallSpaceName(localSpaceName)) {
         throw new SpaceJoinRefusedError(localSpaceName, "a call-only connection can only join a call");
-    }
-
-    // The pusher grants exactly the two answering sockets, never every tab of their accounts.
-    if (isPrivateCallSpace(localSpaceName)) {
-        if (
-            !socketData.isLogged ||
-            !socketData.userUuid ||
-            socketData.disconnecting ||
-            socketData.tags?.includes("bot") ||
-            !ownsPrivateSpace(socketData, localSpaceName) ||
-            filterType !== FilterType.ALL_USERS ||
-            propertiesToSync.length !== PRIVATE_MEDIA.length ||
-            !PRIVATE_MEDIA.every((property) => propertiesToSync.includes(property))
-        ) {
-            throw new SpaceJoinRefusedError(localSpaceName, "this connection cannot join the call");
-        }
-        return;
     }
 
     // The back has never been able to read the room's areas, so nothing says who may join this one yet

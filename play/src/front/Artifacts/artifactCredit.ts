@@ -18,13 +18,18 @@ export interface ArtifactCreditWords {
     byYouWith: (values: { maker: string }) => string;
 }
 
+// "Brick" as a word of its own, or starting one inside "BigBossBrick". Not the end of "Kubrick". No lookbehind:
+// older Safari cannot read it.
+const SAYS_BRICK = /(?:^|[^\p{L}])(?:bricks?|(?:ال)?بريك)(?!\p{L})/iu;
+const JOINED_BRICK = /\p{Ll}Bricks?(?!\p{L})/u;
+
 /**
  * A Brick's name as a credit says it: "Midas Brick", so people know Midas is a Brick. A name that already says so is
  * left as it is. Orbit keeps the same rule on its own pages and link previews.
  */
 export function brickCalled(name: string): string {
     const said = name.trim();
-    return !said || /(bricks?|بريك)(?!\p{L})/iu.test(said) ? said : `${said} Brick`;
+    return !said || SAYS_BRICK.test(said) || JOINED_BRICK.test(said) ? said : `${said} Brick`;
 }
 
 export function artifactCredit({ maker: name, owner, yours }: ArtifactMakers, words: ArtifactCreditWords): string {

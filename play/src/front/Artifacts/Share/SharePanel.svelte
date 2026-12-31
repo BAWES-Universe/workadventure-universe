@@ -5,7 +5,6 @@
     import { discoverWords } from "../../../i18n/discoverShare";
     import { fill, libraryWords } from "../../../i18n/library";
     import SharePicture from "../SharePicture.svelte";
-    import { saveArtifactPicture } from "../ArtifactApi";
     import { checkCopy, codeOf, type Check } from "../Library/api";
     import { defaultTeam, libraryChanges, rememberTeam } from "../Library/state";
     import { whenWords } from "../Library/when";
@@ -59,18 +58,6 @@
 
     const teams = panelTeams(model.id);
     onDestroy(() => checkTurn++);
-
-    // A description the Brick suggested is offered once: what was on screen in this opening is not offered at the next
-    const offered = new Map<string, { id: string; version: number; chat: ShareModel["chat"] }>();
-    function suggested(text: string) {
-        offered.set(text, { id: model.id, version: model.pictureVersion, chat: model.chat });
-    }
-    onDestroy(() => {
-        for (const [seenSuggestion, { id, version, chat }] of offered) {
-            // Lost on the way, it is only offered again
-            void saveArtifactPicture(id, version, chat, { seenSuggestion }, language).catch(() => undefined);
-        }
-    });
 
     $: words = sharePanelWords($locale);
     $: gallery = discoverWords($locale);
@@ -365,8 +352,6 @@
                 bind:picking={pickingPicture}
                 busy={model.busy || !!$discovery.pending}
                 onSaved={actions.pictureSaved}
-                makerName={model.makerName}
-                onSuggestion={suggested}
             />
         {/key}
 
@@ -557,7 +542,7 @@
             {:else if $teams.state === "failed"}
                 <!-- Not read is not "none": the row says so instead of going away -->
                 <div class="place" data-testid="shareLibraryUnknown">
-                    <div class="line">
+                    <div class="line bare">
                         <span class="ico"><IconUsers font-size="21" /></span>
                         <span class="tx"><b>{words.libraries}</b><small>{words.unknown}</small></span>
                         <button type="button" class="pill" on:click={teams.load}>{words.retry}</button>

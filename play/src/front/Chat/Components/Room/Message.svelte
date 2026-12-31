@@ -24,8 +24,6 @@
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
-    import { lineOf } from "../../Calls/CallHistory";
-    import CallHistoryLine from "../../Calls/CallHistoryLine.svelte";
     import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
@@ -63,8 +61,6 @@
     export let runStart = true;
     /** Words the game shows itself (a Brick's hello, #1995): drawn as a message, with nothing to do to it. */
     export let plain = false;
-
-    $: callLine = replyDepth === 0 && "privateCallLine" in message ? lineOf(message.privateCallLine) : undefined;
 
     let messageRef: HTMLDivElement | undefined;
     let bubbleRef: HTMLDivElement | undefined;
@@ -303,333 +299,323 @@
     );
 </script>
 
-{#if callLine && !$isDeleted && !unsent}
-    <CallHistoryLine line={callLine} mine={isMyMessage} {date} sender={sender?.chatId} />
-{:else}
-    <!-- Hovering only decides where the hover bar goes; the bar's buttons are reachable with the keyboard. -->
-    <!-- svelte-ignore a11y-no-static-element-interactions -->
+<!-- Hovering only decides where the hover bar goes; the bar's buttons are reachable with the keyboard. -->
+<!-- svelte-ignore a11y-no-static-element-interactions -->
+<div
+    id="message"
+    tabindex="-1"
+    class={`${isMyMessage && "self-end flex-row-reverse relative"} ${
+        messageFromSystem && "justify-center"
+    } select-text block-user-action messageContainer items-center`}
+    class:menu-open={menuOpen}
+    class:bar-open={barOpen}
+    class:top-level={replyDepth === 0}
+    bind:this={messageRef}
+    on:mouseenter={placeBar}
+    on:focusin={placeBar}
+>
     <div
-        id="message"
-        tabindex="-1"
-        class={`${isMyMessage && "self-end flex-row-reverse relative"} ${
-            messageFromSystem && "justify-center"
-        } select-text block-user-action messageContainer items-center`}
-        class:menu-open={menuOpen}
-        class:bar-open={barOpen}
-        class:top-level={replyDepth === 0}
-        bind:this={messageRef}
-        on:mouseenter={placeBar}
-        on:focusin={placeBar}
+        use:messageGestures={{
+            onOpenMenu: openMenu,
+            onSwipeReply: actionable && $actions.reply ? () => replyTo(message) : undefined,
+            onSwipeProgress: (progress) => (swipeProgress = progress),
+            disabled: !actionable,
+        }}
+        style={replyDepth === 0 ? "max-width: calc( 100% - 50px );" : "padding-left: 0"}
+        class="message-grid container-grid justify-start overflow-visible relative {replyDepth === 0
+            ? 'max-w-[calc(100% - 100px)]'
+            : ''} {isMyMessage ? 'justify-end grid-container-inverted pe-4' : 'justify-start ps-3'}"
     >
+        {#if showLabel}
+            <div class="messageHeader" class:mine={isMyMessage} data-testid="messageLabel">
+                {#if !isMyMessage}
+                    <span class="messageHeader-name">{sender?.username ?? ""}</span>
+                {/if}
+                <time class="messageHeader-time" datetime={date?.toISOString()} title={fullDate}>{shownTime}</time>
+                {#if message.spoken}
+                    <!-- Said out loud to a voice bot: a small mic mark beside the time -->
+                    <span
+                        class="messageHeader-spoken"
+                        role="img"
+                        aria-label={$LL.chat.voiceDraft.said()}
+                        data-testid="spokenMark"
+                    >
+                        <IconMicrophoneOn font-size="13" />
+                    </span>
+                {/if}
+            </div>
+        {/if}
+
+        {#if (!isMyMessage || isQuotedMessage) && sender !== undefined && replyDepth === 0}
+            <!-- Not "avatar": that design-system class paints a grey 40px square behind the round woka. -->
+            <!-- Once per run: later messages keep its width so they line up. -->
+            <div class="sender-avatar" class:run-continued={!runStart}>
+                <TopRowAvatar
+                    pictureStore={senderPicture}
+                    name={sender?.username ?? ""}
+                    color={senderColour}
+                    size="xs"
+                    ring={false}
+                />
+            </div>
+        {/if}
+
+        {#if actionable && $actions.reply}
+            <span
+                class="swipe-reply"
+                style="opacity: {swipeProgress}; transform: translateY(-50%) scale({0.6 + swipeProgress * 0.4});"
+                aria-hidden="true"
+            >
+                <IconArrowBackUp font-size={14} />
+            </span>
+        {/if}
+
         <div
-            use:messageGestures={{
-                onOpenMenu: openMenu,
-                onSwipeReply: actionable && $actions.reply ? () => replyTo(message) : undefined,
-                onSwipeProgress: (progress) => (swipeProgress = progress),
-                disabled: !actionable,
-            }}
-            style={replyDepth === 0 ? "max-width: calc( 100% - 50px );" : "padding-left: 0"}
-            class="message-grid container-grid justify-start overflow-visible relative {replyDepth === 0
-                ? 'max-w-[calc(100% - 100px)]'
-                : ''} {isMyMessage ? 'justify-end grid-container-inverted pe-4' : 'justify-start ps-3'}"
-        >
-            {#if showLabel}
-                <div class="messageHeader" class:mine={isMyMessage} data-testid="messageLabel">
-                    {#if !isMyMessage}
-                        <span class="messageHeader-name">{sender?.username ?? ""}</span>
-                    {/if}
-                    <time class="messageHeader-time" datetime={date?.toISOString()} title={fullDate}>{shownTime}</time>
-                    {#if message.spoken}
-                        <!-- Said out loud to a voice bot: a small mic mark beside the time -->
-                        <span
-                            class="messageHeader-spoken"
-                            role="img"
-                            aria-label={$LL.chat.voiceDraft.said()}
-                            data-testid="spokenMark"
-                        >
-                            <IconMicrophoneOn font-size="13" />
-                        </span>
-                    {/if}
-                </div>
-            {/if}
-
-            {#if (!isMyMessage || isQuotedMessage) && sender !== undefined && replyDepth === 0}
-                <!-- Not "avatar": that design-system class paints a grey 40px square behind the round woka. -->
-                <!-- Once per run: later messages keep its width so they line up. -->
-                <div class="sender-avatar" class:run-continued={!runStart}>
-                    <TopRowAvatar
-                        pictureStore={senderPicture}
-                        name={sender?.username ?? ""}
-                        color={senderColour}
-                        size="xs"
-                        ring={false}
-                    />
-                </div>
-            {/if}
-
-            {#if actionable && $actions.reply}
-                <span
-                    class="swipe-reply"
-                    style="opacity: {swipeProgress}; transform: translateY(-50%) scale({0.6 + swipeProgress * 0.4});"
-                    aria-hidden="true"
-                >
-                    <IconArrowBackUp font-size={14} />
-                </span>
-            {/if}
-
-            <div
-                bind:this={bubbleRef}
-                class:lifted={menuOpen}
-                class:sending={$sending}
-                aria-busy={$sending}
-                class:steps-line={isSteps}
-                class="message rounded-md
+            bind:this={bubbleRef}
+            class:lifted={menuOpen}
+            class:sending={$sending}
+            aria-busy={$sending}
+            class:steps-line={isSteps}
+            class="message rounded-md
                     {$isDeleted && !isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {$isDeleted && isMyMessage && !messageFromSystem && replyDepth === 0 ? 'bg-white/10' : ''}
                     {!isMyMessage &&
-                !messageFromSystem &&
-                !$isDeleted &&
-                !isSteps &&
-                !isAnswers &&
-                !artifactCard &&
-                !bareRoomCard &&
-                replyDepth === 0
-                    ? 'bg-contrast'
-                    : ''}
+            !messageFromSystem &&
+            !$isDeleted &&
+            !isSteps &&
+            !isAnswers &&
+            !artifactCard &&
+            !bareRoomCard &&
+            replyDepth === 0
+                ? 'bg-contrast'
+                : ''}
                     {isMyMessage &&
-                !messageFromSystem &&
-                !$isDeleted &&
-                !artifactCard &&
-                !bareRoomCard &&
-                replyDepth === 0 &&
-                !notSent
-                    ? 'u-bubble-mine'
-                    : ''}
+            !messageFromSystem &&
+            !$isDeleted &&
+            !artifactCard &&
+            !bareRoomCard &&
+            replyDepth === 0 &&
+            !notSent
+                ? 'u-bubble-mine'
+                : ''}
                     {notSent ? 'message-not-sent bg-white/5 border border-dashed border-white/20' : ''}
                     {deleteFailed && !$isDeleted ? 'delete-failed border border-dashed border-danger-400/60' : ''}
                     {showNotSentLine ? 'send-failed border border-dashed border-danger-400/60' : ''}
                     {$reactionsWithUsers.length > 0 && !$isDeleted && replyDepth === 0 ? 'mb-4 p-0.5' : ''}
                     {!isQuotedMessage ? 'my' : ''}"
-            >
-                {#if deleting}
-                    <p
-                        class="py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-70"
-                        data-testid="messageDeleting"
-                        aria-live="polite"
-                    >
-                        <IconLoader2 font-size={12} class="animate-spin" />
-                        {deleting.total > 1
-                            ? $LL.chat.deletingFiles({ done: deleting.done, total: deleting.total })
-                            : $LL.chat.deleting()}
-                    </p>
-                {:else if $isDeleted}
-                    <p class="py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-50">
-                        <IconTrash font-size={12} />
-                        {$LL.chat.messageDeleted()}
-                    </p>
-                {:else if $selectedChatMessageToEdit !== null && $selectedChatMessageToEdit.id === id}
-                    <MessageEdition message={$selectedChatMessageToEdit} />
-                {:else}
-                    {#if replyDepth > 0}
-                        <div class="px-2 pt-1 text-xxs font-bold">{isMyMessage ? "You" : sender?.username}</div>
-                    {/if}
-                    {#if quotedMessage && replyDepth === 0}
-                        <QuotedMessage
-                            message={quotedMessage}
-                            onJump={() => jumpToQuoted().catch((error) => console.error(error))}
-                        />
-                    {/if}
+        >
+            {#if deleting}
+                <p
+                    class="py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-70"
+                    data-testid="messageDeleting"
+                    aria-live="polite"
+                >
+                    <IconLoader2 font-size={12} class="animate-spin" />
+                    {deleting.total > 1
+                        ? $LL.chat.deletingFiles({ done: deleting.done, total: deleting.total })
+                        : $LL.chat.deleting()}
+                </p>
+            {:else if $isDeleted}
+                <p class="py-2 px-2 m-0 text-xs flex items-center italic gap-2 opacity-50">
+                    <IconTrash font-size={12} />
+                    {$LL.chat.messageDeleted()}
+                </p>
+            {:else if $selectedChatMessageToEdit !== null && $selectedChatMessageToEdit.id === id}
+                <MessageEdition message={$selectedChatMessageToEdit} />
+            {:else}
+                {#if replyDepth > 0}
+                    <div class="px-2 pt-1 text-xxs font-bold">{isMyMessage ? "You" : sender?.username}</div>
+                {/if}
+                {#if quotedMessage && replyDepth === 0}
+                    <QuotedMessage
+                        message={quotedMessage}
+                        onJump={() => jumpToQuoted().catch((error) => console.error(error))}
+                    />
+                {/if}
 
-                    {#if isSteps}
-                        <BotStepsLine {steps} />
-                    {:else if isAnswers}
-                        <BotAnswersCard
-                            {answers}
-                            undo={message.undoAnswers && (() => message.undoAnswers?.() ?? Promise.resolve())}
+                {#if isSteps}
+                    <BotStepsLine {steps} />
+                {:else if isAnswers}
+                    <BotAnswersCard
+                        {answers}
+                        undo={message.undoAnswers && (() => message.undoAnswers?.() ?? Promise.resolve())}
+                    />
+                {:else if !notSent}
+                    {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
+                        <MessageForwarded forwarded={$content.forwarded} part="label" />
+                    {/if}
+                    {#if artifactCard}
+                        <div class="artifact-card-holder">
+                            <ArtifactCardView
+                                card={artifactCard}
+                                makerName={sender?.username}
+                                mine={isMyMessage}
+                                senderUuid={sender?.uuid}
+                            />
+                        </div>
+                    {:else if cardsDrawn && replyCards}
+                        <ReplyCards
+                            segments={replyCards.segments}
+                            {content}
+                            botName={sender?.username ?? ""}
+                            messageId={id}
+                            taps={cardTaps}
+                            on:updateMessageBody={updateMessageBody}
                         />
-                    {:else if !notSent}
-                        {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
-                            <MessageForwarded forwarded={$content.forwarded} part="label" />
-                        {/if}
-                        {#if artifactCard}
-                            <div class="artifact-card-holder">
-                                <ArtifactCardView
-                                    card={artifactCard}
-                                    makerName={sender?.username}
-                                    mine={isMyMessage}
-                                    senderUuid={sender?.uuid}
-                                />
-                            </div>
-                        {:else if cardsDrawn && replyCards}
-                            <ReplyCards
-                                segments={replyCards.segments}
-                                {content}
-                                botName={sender?.username ?? ""}
-                                messageId={id}
-                                taps={cardTaps}
-                                on:updateMessageBody={updateMessageBody}
-                            />
-                            <!-- A link in the words around the cards, which a card may already show -->
-                            {#if !repeatsACard}
-                                <LinkPreview
-                                    body={previewBody}
-                                    mine={isMyMessage}
-                                    alone={false}
-                                    brick={message.brickDirect === true}
-                                    senderUuid={sender?.uuid}
-                                    cardedRoomUrl={message.roomLink?.url}
-                                />
-                            {/if}
-                        {:else if $content.loadFile}
-                            <MessageFile {content} />
-                        {:else if !hasLinkCard}
-                            <svelte:component
-                                this={messageType[contentType]}
-                                on:updateMessageBody={updateMessageBody}
-                                {content}
-                                {...galleryProps}
-                            />
-                        {:else}
-                            {#if shownBody !== ""}
-                                <svelte:component
-                                    this={messageType[contentType]}
-                                    on:updateMessageBody={updateMessageBody}
-                                    content={shownContent}
-                                />
-                            {/if}
+                        <!-- A link in the words around the cards, which a card may already show -->
+                        {#if !repeatsACard}
                             <LinkPreview
                                 body={previewBody}
                                 mine={isMyMessage}
-                                alone={shownBody === ""}
-                                bare={bareRoomCard}
+                                alone={false}
                                 brick={message.brickDirect === true}
                                 senderUuid={sender?.uuid}
                                 cardedRoomUrl={message.roomLink?.url}
-                                linkHidden={shownBody !== $content?.body?.trim()}
                             />
                         {/if}
-                        {#if cardsAvailable}
-                            <button class="show-as-text" type="button" on:click={() => (showAsText = !showAsText)}>
-                                {showAsText ? $LL.chat.replyCards.showCards() : $LL.chat.replyCards.showText()}
-                            </button>
+                    {:else if $content.loadFile}
+                        <MessageFile {content} />
+                    {:else if !hasLinkCard}
+                        <svelte:component
+                            this={messageType[contentType]}
+                            on:updateMessageBody={updateMessageBody}
+                            {content}
+                            {...galleryProps}
+                        />
+                    {:else}
+                        {#if shownBody !== ""}
+                            <svelte:component
+                                this={messageType[contentType]}
+                                on:updateMessageBody={updateMessageBody}
+                                content={shownContent}
+                            />
                         {/if}
-                        {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
-                            <MessageForwarded forwarded={$content.forwarded} part="body" />
-                        {/if}
-                        {#if message.roomLink && !$isDeleted}
-                            <BotRoomCard link={message.roomLink} botName={sender?.username} />
-                        {/if}
-                        {#if message.voiceReply && !$isDeleted}
-                            <SpokenReplyControl reply={message.voiceReply} />
-                        {/if}
-                        {#if message.brickWork && !$isDeleted && !isQuotedMessage && replyDepth === 0}
-                            {#if message.brickWork.at === "start"}
-                                <BrickWorkCard workId={message.brickWork.id} />
-                            {:else}
-                                <BrickWorkedWith workId={message.brickWork.id} />
-                            {/if}
-                        {/if}
-                    {:else if $content.body.trim() !== ""}
-                        <div class="opacity-70">
-                            <svelte:component this={messageType[contentType]} {content} />
-                        </div>
-                    {/if}
-                    {#if notSent}
-                        {#if $content.fileNames && $content.fileNames.length > 0}
-                            <ul class="m-0 flex list-none flex-col gap-1 px-2 pt-1.5 opacity-70">
-                                {#each $content.fileNames as fileName, index (index)}
-                                    <li class="flex min-w-0 items-center gap-1 text-xs">
-                                        <IconPaperclip font-size="12" class="shrink-0" />
-                                        <span class="truncate">{fileName}</span>
-                                    </li>
-                                {/each}
-                            </ul>
-                        {/if}
-                        <p
-                            class="m-0 flex items-center gap-1.5 px-2 pb-1.5 pt-1 text-xs text-white/70"
-                            data-testid="messageNotSent"
-                        >
-                            <IconInfoCircle font-size="14" class="shrink-0" />
-                            {$LL.chat.thread.notSent()}
-                        </p>
-                    {/if}
-
-                    {#if unsent && showNotSentLine}
-                        <p
-                            class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
-                            data-testid="messageSendFailed"
-                            role="status"
-                        >
-                            <IconAlertTriangle font-size="14" class="mt-[3px] shrink-0 text-danger-400" />
-                            <span
-                                >{$LL.chat.messageNotSent()}
-                                <button
-                                    type="button"
-                                    class="send-failed-action m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
-                                    data-testid="messageSendRetry"
-                                    on:click={() => unsent?.retry()}>{$LL.chat.deleteRetry()}</button
-                                >
-                                <button
-                                    type="button"
-                                    class="send-failed-action m-0 ms-4 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
-                                    data-testid="messageSendDelete"
-                                    on:click={() => unsent?.discard()}>{$LL.chat.delete()}</button
-                                ></span
-                            >
-                        </p>
-                    {/if}
-                    {#if deleteFailed}
-                        <p
-                            class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
-                            data-testid="messageDeleteFailed"
-                            role="status"
-                        >
-                            <IconAlertTriangle font-size="14" class="mt-[3px] shrink-0 text-danger-400" />
-                            <span
-                                >{deleteFailed.total > 1
-                                    ? $LL.chat.deleteFailedFiles({
-                                          failed: deleteFailed.failed,
-                                          total: deleteFailed.total,
-                                      })
-                                    : $LL.chat.deleteFailed()}
-                                <button
-                                    type="button"
-                                    class="m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
-                                    data-testid="messageDeleteRetry"
-                                    on:click={() => message.remove()}>{$LL.chat.deleteRetry()}</button
-                                ></span
-                            >
-                        </p>
-                    {/if}
-                    {#if $reactionsWithUsers.length > 0}
-                        <MessageReactions
-                            classes={isMyMessage ? "right-2" : "left-2"}
-                            reactions={$reactionsWithUsers}
+                        <LinkPreview
+                            body={previewBody}
+                            mine={isMyMessage}
+                            alone={shownBody === ""}
+                            bare={bareRoomCard}
+                            brick={message.brickDirect === true}
+                            senderUuid={sender?.uuid}
+                            cardedRoomUrl={message.roomLink?.url}
+                            linkHidden={shownBody !== $content?.body?.trim()}
                         />
                     {/if}
-                    {#if $isModified && !isSteps && !isAnswers}
-                        <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
-                            ({$LL.chat.messageEdited()})
-                        </div>
+                    {#if cardsAvailable}
+                        <button class="show-as-text" type="button" on:click={() => (showAsText = !showAsText)}>
+                            {showAsText ? $LL.chat.replyCards.showCards() : $LL.chat.replyCards.showText()}
+                        </button>
                     {/if}
+                    {#if $content?.forwarded && !isQuotedMessage && replyDepth === 0}
+                        <MessageForwarded forwarded={$content.forwarded} part="body" />
+                    {/if}
+                    {#if message.roomLink && !$isDeleted}
+                        <BotRoomCard link={message.roomLink} botName={sender?.username} />
+                    {/if}
+                    {#if message.voiceReply && !$isDeleted}
+                        <SpokenReplyControl reply={message.voiceReply} />
+                    {/if}
+                    {#if message.brickWork && !$isDeleted && !isQuotedMessage && replyDepth === 0}
+                        {#if message.brickWork.at === "start"}
+                            <BrickWorkCard workId={message.brickWork.id} />
+                        {:else}
+                            <BrickWorkedWith workId={message.brickWork.id} />
+                        {/if}
+                    {/if}
+                {:else if $content.body.trim() !== ""}
+                    <div class="opacity-70">
+                        <svelte:component this={messageType[contentType]} {content} />
+                    </div>
                 {/if}
-            </div>
-            {#if actionable && !menuOpen}
-                <div
-                    bind:this={barRef}
-                    class="options {barPlacement}"
-                    class:mine={isMyMessage}
-                    data-testid="messageHoverBar"
-                >
-                    <MessageOptions {message} {messageRef} {forwardInBar} bind:open={barOpen} />
-                </div>
+                {#if notSent}
+                    {#if $content.fileNames && $content.fileNames.length > 0}
+                        <ul class="m-0 flex list-none flex-col gap-1 px-2 pt-1.5 opacity-70">
+                            {#each $content.fileNames as fileName, index (index)}
+                                <li class="flex min-w-0 items-center gap-1 text-xs">
+                                    <IconPaperclip font-size="12" class="shrink-0" />
+                                    <span class="truncate">{fileName}</span>
+                                </li>
+                            {/each}
+                        </ul>
+                    {/if}
+                    <p
+                        class="m-0 flex items-center gap-1.5 px-2 pb-1.5 pt-1 text-xs text-white/70"
+                        data-testid="messageNotSent"
+                    >
+                        <IconInfoCircle font-size="14" class="shrink-0" />
+                        {$LL.chat.thread.notSent()}
+                    </p>
+                {/if}
+
+                {#if unsent && showNotSentLine}
+                    <p
+                        class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
+                        data-testid="messageSendFailed"
+                        role="status"
+                    >
+                        <IconAlertTriangle font-size="14" class="mt-[3px] shrink-0 text-danger-400" />
+                        <span
+                            >{$LL.chat.messageNotSent()}
+                            <button
+                                type="button"
+                                class="send-failed-action m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageSendRetry"
+                                on:click={() => unsent?.retry()}>{$LL.chat.deleteRetry()}</button
+                            >
+                            <button
+                                type="button"
+                                class="send-failed-action m-0 ms-4 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageSendDelete"
+                                on:click={() => unsent?.discard()}>{$LL.chat.delete()}</button
+                            ></span
+                        >
+                    </p>
+                {/if}
+                {#if deleteFailed}
+                    <p
+                        class="m-0 flex items-start gap-1.5 px-2 pb-1.5 pt-1.5 text-xs leading-5 text-white/85"
+                        data-testid="messageDeleteFailed"
+                        role="status"
+                    >
+                        <IconAlertTriangle font-size="14" class="mt-[3px] shrink-0 text-danger-400" />
+                        <span
+                            >{deleteFailed.total > 1
+                                ? $LL.chat.deleteFailedFiles({ failed: deleteFailed.failed, total: deleteFailed.total })
+                                : $LL.chat.deleteFailed()}
+                            <button
+                                type="button"
+                                class="m-0 ms-1 p-0 bg-transparent border-0 text-xs font-bold text-white underline underline-offset-2 cursor-pointer"
+                                data-testid="messageDeleteRetry"
+                                on:click={() => message.remove()}>{$LL.chat.deleteRetry()}</button
+                            ></span
+                        >
+                    </p>
+                {/if}
+                {#if $reactionsWithUsers.length > 0}
+                    <MessageReactions classes={isMyMessage ? "right-2" : "left-2"} reactions={$reactionsWithUsers} />
+                {/if}
+                {#if $isModified && !isSteps && !isAnswers}
+                    <div class="text-white/50 text-xxs p-0 m-0 px-2 pb-1 text-right">
+                        ({$LL.chat.messageEdited()})
+                    </div>
+                {/if}
             {/if}
         </div>
-        {#if menuOpen && bubbleRef}
-            <MessageActionMenu {message} anchor={bubbleRef} onClose={() => (menuOpen = false)} />
+        {#if actionable && !menuOpen}
+            <div
+                bind:this={barRef}
+                class="options {barPlacement}"
+                class:mine={isMyMessage}
+                data-testid="messageHoverBar"
+            >
+                <MessageOptions {message} {messageRef} {forwardInBar} bind:open={barOpen} />
+            </div>
         {/if}
     </div>
-{/if}
+    {#if menuOpen && bubbleRef}
+        <MessageActionMenu {message} anchor={bubbleRef} onClose={() => (menuOpen = false)} />
+    {/if}
+</div>
 
 <style>
     #message {

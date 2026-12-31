@@ -133,7 +133,7 @@ export function artifactLinkHelp(sendAgain: boolean): string {
 const previewParameters = {
     line: {
         type: 'string',
-        description: 'One truthful public sentence about what this is, in its own language. Aim for 50 visible characters, at most 80. It is shown under the title, so people know what they are opening. Send it when you make something; with a change, send it when what this is has changed, or it has none yet. Never include change notes.',
+        description: 'One truthful public sentence about what this is, in its own language. Aim for 50 visible characters, at most 80. Update only when inaccurate. Never include change notes.',
     },
     play: {
         type: 'array',
@@ -501,19 +501,16 @@ const IN_CHAT_SAID = /\b(?:is|are|it(?:'s|’s)) (?:now )?(?:in|up in) (?:this|t
 const RESENT_SAID = /\b(?:again|still|above|up there|re-?sent|sent (?:it|them) back)\b/;
 /** "the dashboard I built earlier", "v2 from yesterday": a sentence about one saved in an earlier turn. */
 const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last time|the other day|last (?:week|night|month|session|chat))\b/;
+/** A build recalled by pointing to the copy that is still there (#2248). Remove only that phrase, so a
+ * separate claim of a new save in the same sentence is still checked. A current "I just built" never matches. */
+const RECALLED_BUILD =
+    /\bi (?:built|made|created) (?:it (?:out )?into )?the (?:artifact|dashboard|calculator|mockup)\b(?:\s+["'“‘][^"'”’\n]{1,120}["'”’])?,?\s+(?:that(?:'s|’s| is)|which is)\s+still in (?:your|our|the) files\b(?=(?:,\s*(?:so )?(?:you can )?open it (?:any ?time|whenever you (?:like|want)))?\s*(?:[.!?\n]|$))/g;
 
 /**
  * The name of a file make_file makes (.md, .csv, .xlsx). What is in a name is not a claim: "I made
- * multiplayer-artifacts.md" says a file was made, not an artifact. Between backticks or bold marks a name may hold spaces.
+ * multiplayer-artifacts.md" says a file was made, not an artifact. Between backticks or bold marks the name may hold spaces.
  */
-const MARKED_FILE_NAME = /`[^`\n]*\.(?:md|csv|xlsx)`|\*\*[^*\n]*\.(?:md|csv|xlsx)\*\*/g;
-const BARE_FILE_NAME = /[^\s`"'()[\]<>*]+\.(?:md|csv|xlsx)\b/g;
-
-/** The reply with file names taken out. Marked words that say something was done are a sentence, not a name: only the name in them goes. */
-function withoutFileNames(text: string): string {
-    const saysDone = new RegExp(`\\b${DONE_VERB}\\b`);
-    return text.replace(MARKED_FILE_NAME, (marked) => (saysDone.test(marked) ? marked : 'the file')).replace(BARE_FILE_NAME, 'the file');
-}
+const FILE_NAME = /`[^`\n]*\.(?:md|csv|xlsx)`|\*\*[^*\n]*\.(?:md|csv|xlsx)\*\*|[^\s`"'()[\]<>*]+\.(?:md|csv|xlsx)\b/g;
 
 /**
  * Whether a reply says an artifact was made or changed. Read only when no make or change was saved in the turn, so it
@@ -524,10 +521,10 @@ function withoutFileNames(text: string): string {
  * built earlier"): that one was saved in an earlier turn.
  */
 export function claimsArtifactSaved(reply: string): boolean {
-    const text = withoutFileNames(reply.toLowerCase());
+    const text = reply.toLowerCase().replace(FILE_NAME, 'the file');
     if (!text.trim()) return false;
     // A period between digits ("v2.0") does not end a sentence
-    const sentences = text.split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
+    const sentences = text.replace(RECALLED_BUILD, '').split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
     // An app, game, board or tracker counts with a cue in the same sentence or the one after ("... the game. Tap the card")
     const cued = (index: number) => ARTIFACT_CUE.test(sentences[index]) || ARTIFACT_CUE.test(sentences[index + 1] ?? '');
     // A sentence saying it did not ("couldn't save", "nothing was saved") is not a claim. Read one sentence at a time: a "won't" anywhere else in the

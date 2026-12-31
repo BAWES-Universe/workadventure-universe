@@ -41,12 +41,19 @@ const collection = z.object({
 const item = z.object({ collection });
 const many = z.object({ collections: z.array(collection) });
 const visible = collection.extend({ state: z.literal("public") });
+// One of a person's Bricks, as far as the person looking may see it
+const brick = z.object({ id, name: z.string(), look: z.string().optional(), line: z.string().optional() });
+const link = z.object({ label: z.string(), url: z.string() });
 const maker = z.object({
     handle: id,
     name: z.string(),
     bio: z.string(),
     // An Orbit from before one profile sends none
-    links: z.array(z.object({ label: z.string(), url: z.string() })).optional(),
+    links: z.array(link).optional(),
+    // Sent to someone signed in to the game: the Bricks they may already see, and for someone else's page who the maker
+    // is to the friends list. Never sent to a guest or to the public web page.
+    bricks: z.array(brick).optional(),
+    person: z.string().optional(),
     picture: z.array(z.string()),
     items: z.array(entry),
     collections: z.array(visible),
@@ -62,6 +69,50 @@ const maker = z.object({
         .nullable(),
 });
 const page = z.object({ maker });
+// Your own page: only ever answered to the person themselves
+const creation = z.object({
+    id,
+    title: z.string(),
+    kind: z.string(),
+    version,
+    botId: z.string(),
+    botName: z.string(),
+    openScope: z.string(),
+    published: z.boolean(),
+    discover: z
+        .object({
+            state: z.enum(["on_discover", "checking", "not_listed"]),
+            shelf: z.object({ en: z.string(), ar: z.string() }).optional(),
+            version: version.optional(),
+        })
+        .optional(),
+    teams: z.array(z.string()),
+    pin: z.object({ version, why: z.string() }).optional(),
+});
+const count = z.number().int().nonnegative();
+const yours = z.object({
+    yours: z.object({
+        handle: id,
+        name: z.string(),
+        bio: z.string(),
+        links: z.array(link),
+        picture: z.array(z.string()),
+        // Whether anyone else can open the page yet
+        open: z.boolean(),
+        // Their name is left off the pages they share
+        nameOff: z.boolean(),
+        bricks: z.array(brick.extend({ made: count })),
+        items: z.array(creation),
+        total: count,
+        next: z.number().int().positive().nullable(),
+    }),
+});
+const paging = z.object({
+    offset: count.optional(),
+    limit: z.number().int().min(1).max(30).optional(),
+    bot: id.optional(),
+    q: z.string().trim().min(1).max(100).optional(),
+});
 const profile = maker.pick({ handle: true, name: true, bio: true }).extend({ enabled: z.boolean() });
 const settings = z.object({ profile: profile.nullable() });
 const fields = z.object({ title: id, intro: z.string().optional() });
@@ -102,12 +153,16 @@ const makers = {
     get: action(z.object({ handle: id }), page, true),
     visit: action(z.object({ userId: id }), page, true),
     preview: action(empty, page),
+    yours: action(paging, yours),
 };
 export type GalleryEndpoint = "collections" | "makers";
 export type Subject = z.infer<typeof subject>;
 export type Entry = z.infer<typeof entry>;
 export type Collection = z.infer<typeof collection>;
 export type Maker = z.infer<typeof maker>;
+export type Creation = z.infer<typeof creation>;
+export type Yours = z.infer<typeof yours>["yours"];
+export type YoursRequest = z.infer<typeof paging>;
 
 export function galleryRequest(endpoint: GalleryEndpoint, raw: unknown, signedIn: boolean) {
     const parsed = z.object({ action: id }).passthrough().safeParse(raw);

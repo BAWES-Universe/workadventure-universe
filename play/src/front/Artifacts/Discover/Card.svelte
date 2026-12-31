@@ -14,12 +14,14 @@
     export let onOpen: (card: DiscoverCard) => void;
     /** The maker's own card, told to them alone: "Yours" takes the place of its kind. */
     export let yours = false;
+    /** On a person's own page the credit names only the Brick ("with Scout"), and leads nowhere. */
+    export let by: string | undefined = undefined;
     $: panelWords = sharePanelWords($locale);
     $: words = discoverWords($locale);
     let format: Format;
     $: format = card.kind === "brick_template" ? "brick_template" : card.artifactKind ?? "page";
     $: line = creditLine(card, $locale);
-    $: credit = line && savedWords($locale).byName.replace("{name}", () => line ?? "");
+    $: credit = by ?? (line && savedWords($locale).byName.replace("{name}", () => line ?? ""));
 
     function seen(node: HTMLElement) {
         if (typeof IntersectionObserver === "undefined") return;
@@ -47,12 +49,13 @@
             {#if yours}<span class="mark" data-testid="discoverYours">{panelWords.yours}</span>{/if}
         </span>
         <strong dir="auto">{card.title}</strong>
+        {#if card.line}<small class="summary" dir="auto">{card.line}</small>{/if}
         {#if !yours}<span class="sr">{words[format]}</span>{/if}
         {#if card.kind === "brick_template"}<small>{words.make}</small>{/if}
     </button>
     {#if credit}
         <div class="credit">
-            {#if card.makerHandle}
+            {#if card.makerHandle && by === undefined}
                 <button
                     type="button"
                     class="maker"
@@ -124,6 +127,10 @@
     }
     /* A title in another script stays on the reading side of the card */
     .rtl strong,
+    .rtl .summary {
+        text-align: right;
+    }
+    .summary,
     strong {
         white-space: nowrap;
         overflow: hidden;

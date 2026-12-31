@@ -1,10 +1,19 @@
-import type { Collection, Entry, GalleryEndpoint, Maker, Subject } from "../../../../common/SavedGallery";
+import type {
+    Collection,
+    Creation,
+    Entry,
+    GalleryEndpoint,
+    Maker,
+    Subject,
+    Yours,
+    YoursRequest,
+} from "../../../../common/SavedGallery";
 import { savedWords } from "../../../../i18n/savedGallery";
 import { localUserStore } from "../../../Connection/LocalUserStore";
 import type { ArtifactChat } from "../../ArtifactApi";
 import type { DiscoverCard } from "../api";
 
-export type { Collection, Entry, Maker, Subject };
+export type { Collection, Creation, Entry, Maker, Subject, Yours, YoursRequest };
 export type Versioned = Subject & { version: number };
 
 async function read<T>(path: GalleryEndpoint, data: Record<string, unknown>): Promise<T> {
@@ -88,6 +97,21 @@ export const makerPage = async (
     action: { action: "get"; handle: string } | { action: "visit"; userId: string } | { action: "preview" }
 ) => (await read<{ maker: Maker }>("makers", action)).maker;
 
+/** Your own page: your profile as it shows, your Bricks and what you made (only you are answered). */
+export const yoursPage = async (request: YoursRequest = {}) =>
+    (await read<{ yours: Yours }>("makers", { action: "yours", ...request })).yours;
+
+/** "14 creations", in the person's language. */
+export function creationCount(count: number, locale: string) {
+    const words = savedWords(locale);
+    if (count === 1) return words.oneCreation;
+    if (count === 2) return words.twoCreations;
+    const form = new Intl.PluralRules(locale).select(count);
+    // The window's heading counts in Western digits in every language, so the page under it does too
+    const n = count.toLocaleString(locale + "-u-nu-latn");
+    return (form === "few" ? words.fewCreations : words.creations).replace("{n}", n);
+}
+
 export function itemCount(collection: Collection, locale: string) {
     const count = collection.entries.length;
     const words = savedWords(locale);
@@ -97,7 +121,7 @@ export function itemCount(collection: Collection, locale: string) {
     return (form === "few" ? words.fewItems : words.items).replace("{n}", count.toLocaleString(locale));
 }
 
-type Shared = { collection: Collection } | { maker: Maker };
+type Shared = { collection: Collection } | { maker: Pick<Maker, "handle"> };
 
 /** The address of a public page, once Orbit has said that it is still public. */
 export async function publicAddress(resource: Shared): Promise<string> {
