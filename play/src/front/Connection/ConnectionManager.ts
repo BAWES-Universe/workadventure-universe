@@ -48,6 +48,7 @@ import { forgetNotSentMessages } from "../Chat/Connection/Matrix/notSentStorage"
 import { errorScreenStore } from "../Stores/ErrorScreenStore";
 import { refusedOnLoad } from "../Stores/WokaRefusedStore";
 import { gameTokenToJoinWith } from "../external-modules/admin-api/orbitAccessToken";
+import { forgetSeenPages } from "../Artifacts/seenPages";
 import { forgetDeviceLink, OptionalSignIn, pendingDeviceLink, takeDeviceLinkSignIn } from "../Url/deviceLink";
 import { axiosToPusher, axiosWithRetry } from "./AxiosUtils";
 import { Room } from "./Room";
@@ -241,6 +242,7 @@ class ConnectionManager {
         localUserStore.dropGuestTokenAside();
         // A chat a guest had with the Brick does not stay on the device for the next person
         localUserStore.dropGuestBrickChat();
+        forgetSeenPages();
         // A device's square scanned by this person is not opened for whoever signs in next
         forgetDeviceLink();
         forgetSentRequestBlocks(localUserStore.getLocalUser()?.uuid);

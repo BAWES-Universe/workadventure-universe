@@ -164,6 +164,8 @@ export interface DmReplyHooks {
     onReviewNotes?: (notes: string) => Promise<void>;
     /** Where this request came in, in the order of messages and "Stop" taps (`reviewMoment`). Left out: now. */
     askedAt?: number;
+    /** Only the bridge can supply this single-event draft. Never written to memory. */
+    lesson?: import('./BrickTeachingRequest').LessonDraft;
     /** The Matrix room the message came in. Live artifacts made in this chat belong to it. */
     roomId?: string;
     /** The Matrix event of the message (its id): the key of a computer start made for it is made from it, so the same event delivered again makes no second job. */
@@ -970,6 +972,11 @@ export class DmReplyService extends BaseBehavior {
             await showStepsNow();
         };
 
+        // Do not let a joined batch, synthetic note, file or reviewed text borrow a live message's draft.
+        const lessonArgs: [boolean?, boolean?, boolean?, DmReplyHooks['lesson']?] =
+            hooks.lesson && !hooks.note && !usedReviewNotes && !attachments.length && !hooks.pointedArtifactIds?.length && hooks.lesson.words === augmented
+                ? [false, false, false, hooks.lesson]
+                : [];
         try {
             for await (const chunk of this.aiService.generateBotResponseStream(
                 botId,
@@ -987,7 +994,8 @@ export class DmReplyService extends BaseBehavior {
                 'dm',
                 config.toolTimeoutSeconds,
                 config.roomUrl,
-                peopleInRoom
+                peopleInRoom,
+                ...lessonArgs
             )) {
                 if (chunk.reset || chunk.toolSteps?.length) {
                     ranTools = true;

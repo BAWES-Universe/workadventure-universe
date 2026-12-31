@@ -41,6 +41,7 @@
     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
+    import TeachingInbox from "../../Bricks/Teaching/TeachingInbox.svelte";
     import BotAskCard from "../Bots/BotAskCard.svelte";
     import BotToolSignInCard from "../Bots/BotToolSignInCard.svelte";
     import { closeToolSignIn, isToolSignInClosed } from "../../Bots/BotToolSignIn";
@@ -1953,6 +1954,16 @@
                         {/if}
                     </li>
                 {/each}
+                {#if matrixRoom && partnerBotId && ownBrick && !botClosed && !botLeft && matrixRoom.stillJoined()}
+                    {#key room.id + partnerBotId}
+                        <TeachingInbox
+                            botId={partnerBotId}
+                            name={ownBrick.name}
+                            language={$locale}
+                            refresh={newestMessage?.id}
+                        />
+                    {/key}
+                {/if}
                 {#if botLeftLine}
                     <li class="last:pb-3" data-testid="botLeftLine"><MessageSystem message={botLeftLine} /></li>
                 {/if}

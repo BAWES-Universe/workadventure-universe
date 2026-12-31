@@ -30,6 +30,11 @@ export class SpaceAudience {
         for (const user of users) this.joined(spaceName, user);
     }
 
+    /** Who this space user is (their uuid), while they are in the space; undefined when they are not. */
+    whoIs(spaceName: string, spaceUserId: string): string | undefined {
+        return this.spaces.get(spaceName)?.get(spaceUserId);
+    }
+
     left(spaceName: string, spaceUserId: string | undefined): void {
         if (spaceUserId) this.spaces.get(spaceName)?.delete(spaceUserId);
     }

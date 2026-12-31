@@ -374,6 +374,7 @@ async function setupMatrix(): Promise<void> {
             return ended.ok ? ended.review : null;
         },
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
+        offerLesson: (request) => adminApiService.offerLesson(request),
         noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
         waiting: botRegistry,

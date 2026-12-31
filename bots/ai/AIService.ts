@@ -192,6 +192,7 @@ import type { StartKeyStore } from '../server/ComputerStartKeys';
 import { ASK_FRIEND_DEFINITION, ASK_FRIEND_TOOL, takeFriendAsk } from '../server/FriendAskTool';
 import { draftFor, type FriendQuestion, type Preview } from '../server/FriendAskDraft';
 import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL, computerControlToolDefinitions, newControlState, runComputerControlTool, startControlTurn } from './ComputerControlTools';
+import { LESSON_TOOL, lessonTool, takeLessonOffer, type LessonDraft } from '../server/BrickTeachingRequest';
 import { acceptedOfferArgs, askBeforeNewJob, blockedComputerCall, computerRequest, NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, settleCarryOn, READ_ONLY_NOTE, unavailableForRequest, type ComputerRequest } from './ComputerRequest';
 import { asksToTryAgain, offersTryAgain, tryAgainNote, type RetryJob } from './ComputerTryAgain';
 import { NO_COMPUTER_NOTE, computerJobsNote, type ComputerJobsNow } from './ComputerJobsNow';
@@ -310,6 +311,7 @@ interface CutOffOutcome {
 
 /** What one turn did, for the "Say when nothing was saved" check (Orbit #666). */
 interface TurnFacts {
+    lesson?: LessonDraft;
     /** The bot could make or change artifacts in this turn. */
     artifactTools: boolean;
     /** A make or a change was saved in this turn. */
@@ -1636,9 +1638,11 @@ export class AIService {
         // True only when this is what a person said to the bot: a greeting, an arrival or a goodbye is the bot's own prompt
         personSaid = false,
         // A greeting the bot makes on its own (see generateGreetingStream): free for the person
-        greeting = false
+        greeting = false,
+        lesson?: LessonDraft
     ): AsyncGenerator<AIStreamChunk> {
         const turn: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false };
+        if (lesson && channel === 'dm' && !greeting && !isRetry && lesson.words === message) turn.lesson = lesson;
         // Direct messages have no bot on the map: their first answer passes no client, and their second try (after a repeat) a null one
         const hearing = spaceName !== undefined && botClient ? { spaceName, botClient } : undefined;
         // A new turn starts with nothing held, whatever an earlier one that was cut short left behind
@@ -2548,7 +2552,7 @@ export class AIService {
                 for (const [name, entry] of [...toolServerMap]) if (!sharedForOthers(entry)) toolServerMap.delete(name);
             }
             const canOffer = (name: string) => !brickChat || toolServerMap.has(name) || !unavailableForRequest(computerTurn, name, !!turnMemory?.computerRetry);
-            const canAnnounce = (name: string) => name !== ASK_FRIEND_TOOL && canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
+            const canAnnounce = (name: string) => name !== ASK_FRIEND_TOOL && (name !== LESSON_TOOL || toolServerMap.has(name)) && canOffer(name) && (!brickChat || toolServerMap.has(name) || !computerTurn.readOnly || !isComputerTool(name) || name === COMPUTER_JOBS_TOOL);
             if (brickChat && (computerTurn.control || computerTurn.rejected || computerTurn.readOnly || computerTurn.carriesOn || computerTurn.conditionalControl || computerTurn.destination || computerTurn.assent || computerTurn.decline)) {
                 for (let at = tools.length - 1; at >= 0; at--) {
                     if (!canOffer(tools[at]?.function?.name ?? '')) tools.splice(at, 1);
@@ -2572,6 +2576,12 @@ export class AIService {
                 turnMemory.friendAsk.botId === botId && turnMemory.friendAsk.eventId === turnMemory.dmEventId &&
                 turnMemory.friendAsk.ownerUuid === talker.userId && !toolServerMap.has(ASK_FRIEND_TOOL) ? turnMemory.friendAsk : undefined;
             if (friendAsk) tools.push(ASK_FRIEND_DEFINITION);
+            // This private, first-round-only proposal rides the normal billed reply. It is never an App action.
+            const lesson = brickChat && !isRetry && !botClient && !options?.shared && turn?.lesson &&
+                turn.lesson.botId === botId && turn.lesson.userUuid === talker.userId && turn.lesson.requestId === turnMemory?.dmEventId &&
+                !toolServerMap.has(LESSON_TOOL) ? turn.lesson : undefined;
+            const draftTool = lesson ? lessonTool(lesson.language) : undefined;
+            if (draftTool) tools.push(draftTool);
             // A tool whose sign-in expired, or that did not answer: the bot is told which, and the people who manage it get the card (#1819).
             // Never for an answer for one person alone or for a Brick standing in for others: they use none of the owner's apps (#1993, #2005)
             const toolSignIn = options?.onlyForThem || forOthers ? undefined : await this.toolSignInFor(botId, toolIssues, channel, botClient, spaceName, playerId);
@@ -2887,6 +2897,17 @@ export class AIService {
                                 accumulatedContent = firstCallContent = asked.question;
                                 yield { content: asked.question, done: false };
                             }
+                        }
+                    }
+                    // Consume the auxiliary argument before generic dispatch. A proposal alone must never require
+                    // a follow-up model call. Later rounds, including anything a file or page said, have no such tool.
+                    if (chunk.done && lesson && draftTool) {
+                        const at = tools.indexOf(draftTool);
+                        if (at >= 0) tools.splice(at, 1);
+                        const answer = takeLessonOffer(lesson, toolCallAccumulator, !!(chunk.metadata?.truncated || chunk.metadata?.error || chunk.metadata?.cancelled));
+                        if (answer && !toolCallAccumulator.size && !accumulatedContent && !chunk.content) {
+                            accumulatedContent = firstCallContent = answer;
+                            yield { content: answer, done: false };
                         }
                     }
                     // If we have tool calls and chunk is done, execute them BEFORE yielding any content

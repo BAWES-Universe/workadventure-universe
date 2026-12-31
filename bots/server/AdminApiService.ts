@@ -1595,6 +1595,10 @@ export class AdminApiService {
         return { made: response.data?.made === true, brick };
     }
 
+    async offerLesson(request: import('./BrickTeachingRequest').LessonRequest): Promise<void> {
+        await this.brickCall('post', 'api/bricks/teaching/offer', request);
+    }
+
     /** Skills: the one to check next, what the check found, and a skill's files for the Brick to read (Orbit `POST /api/bricks/skills`). */
     async skillCall<T>(body: Record<string, unknown>): Promise<T> {
         return (await this.brickCall<T>('post', 'api/bricks/skills', body)).data;

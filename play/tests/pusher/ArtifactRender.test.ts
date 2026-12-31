@@ -44,7 +44,7 @@ describe("the pusher vouches for the viewer", () => {
     it("passes intent for a real window, never the identity from a browser", async () => {
         const open = vi.spyOn(artifactsService, "open").mockResolvedValue({} as never);
         await route("open")({ version: 2, intent: "window", viewer: { person: { identifier: "someone else" } } });
-        expect(open).toHaveBeenCalledWith(id, viewer, 2, "window", true);
+        expect(open).toHaveBeenCalledWith(id, viewer, 2, "window", true, undefined);
     });
 
     it("forwards one receipt as the signed token's viewer, even when Orbit fails", async () => {
@@ -89,8 +89,8 @@ describe("the pusher vouches for the viewer", () => {
             await Promise.all(paths.map((path) => route(path)(bodies[path], "test-viewer", id, true, headers)));
             for (const path of paths) {
                 const args = calls[path].mock.calls[0] as unknown[];
-                // The last word about measuring is the last argument, except before publish's time zone
-                expect(args[path === "publish" ? 3 : args.length - 1], path).toBe(false);
+                // The last word about measuring is the last argument, except before publish's time zone and open's proof
+                expect(args[path === "publish" ? 3 : path === "open" ? 4 : args.length - 1], path).toBe(false);
             }
         }
     );
