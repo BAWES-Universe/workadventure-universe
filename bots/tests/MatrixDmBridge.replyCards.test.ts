@@ -225,6 +225,21 @@ describe('a Brick card reply on Matrix', () => {
         expect(pictureEvents()).toHaveLength(0);
     });
 
+    it('sends the words alone, with no card and no pictures, when the files notice rewrote them (#2247)', async () => {
+        const claiming = buildReplyBlocks([{ text: 'I have attached the file. Three warm lamps.' }, { card: bare }]);
+        if (!claiming.ok) throw new Error('fixture does not build');
+        deps.reply.mockResolvedValue({ text: claiming.reply.body, media: [], cards: { blocks: claiming.reply.blocks, wanted } });
+        found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
+        client.sendMessage.mockResolvedValue('$words');
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('lamps?'));
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        const said = [...client.sendMessage.mock.calls, ...client.sendText.mock.calls].map((call: any[]) => JSON.stringify(call[2])).join('\n');
+        expect(said).not.toContain('I have attached the file');
+        expect(cardSends()).toHaveLength(0);
+        expect(pictureEvents()).toHaveLength(0);
+    });
+
     it('adds nothing when the words did not get an event id (nothing to point at)', async () => {
         found.answers = [{ thumbnail: thumb }, { thumbnail: thumb }];
         client.sendMessage.mockResolvedValue(undefined);

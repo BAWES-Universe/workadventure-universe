@@ -154,6 +154,12 @@ describe("an artifact card in the chat", () => {
         const made = (picture: string | null = PICTURE) => ({ createdAt: new Date().toISOString(), picture });
         const page = (version: number) => ({ card: { ...card(version), kind: "page" } });
         const image = () => target.querySelector<HTMLImageElement>('[data-testid="artifactCardPicture"]');
+        /** Whether the card is the large one, with a place for its picture. */
+        const open = () => target.querySelector(".picture:not([hidden])") !== null;
+        const loads = () => {
+            image()?.dispatchEvent(new Event("load"));
+            return tick();
+        };
         const CHAT = { kind: "nearby", ref: "bubble" };
 
         beforeEach(() => {
@@ -180,11 +186,14 @@ describe("an artifact card in the chat", () => {
             mountCard(2, page(2));
             await tick();
             expect(api.fetchArtifactPicture).not.toHaveBeenCalled();
-            // Its place is held meanwhile
-            expect(target.querySelector(".picture")).not.toBeNull();
+            expect(open()).toBe(false);
 
             show(true);
             await vi.waitFor(() => expect(image()?.getAttribute("src")).toBe(PICTURE));
+            // A plain card until the image itself is there
+            expect(open()).toBe(false);
+            await loads();
+            expect(open()).toBe(true);
             expect(api.fetchArtifactPicture).toHaveBeenCalledWith(ID, 2, CHAT);
             expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow(");
             // Neither an opening (counted) nor the page's text, and nothing that could run
@@ -200,8 +209,44 @@ describe("an artifact card in the chat", () => {
             api.fetchArtifactPicture.mockResolvedValue(made(picture));
             mountCard(2, page(2));
             show(true);
-            await vi.waitFor(() => expect(target.querySelector(".picture")).toBeNull());
-            expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow(");
+            await vi.waitFor(() => expect(target.textContent).toContain("chat.artifacts.cardUpdatedNow("));
+            expect(target.querySelector(".picture")).toBeNull();
+        });
+
+        it("is never the large card when no picture comes, however long the answer takes", async () => {
+            let answer: (value: unknown) => void = () => undefined;
+            api.fetchArtifactPicture.mockReturnValue(
+                new Promise((done) => {
+                    answer = done;
+                })
+            );
+            mountCard(2, { ...page(2), fromLink: true });
+            show(true);
+            await vi.waitFor(() => expect(api.fetchArtifactPicture).toHaveBeenCalled());
+            expect(open()).toBe(false);
+            answer(made(null));
+            await vi.waitFor(() => expect(target.textContent).toContain("chat.artifacts.cardBy("));
+            expect(open()).toBe(false);
+        });
+
+        it("keeps the picture's place while a newer version's picture is on its way", async () => {
+            mountCard(1, page(1));
+            show(true);
+            await vi.waitFor(() => expect(image()).not.toBeNull());
+            await loads();
+
+            let answer: (value: unknown) => void = () => undefined;
+            api.fetchArtifactPicture.mockReturnValue(
+                new Promise((done) => {
+                    answer = done;
+                })
+            );
+            (component as unknown as { $set(props: Record<string, unknown>): void }).$set(page(2));
+            await tick();
+            expect(image()).toBeNull();
+            expect(open()).toBe(true);
+            answer(made(null));
+            await vi.waitFor(() => expect(open()).toBe(false));
         });
 
         it("is a plain card when the image will not load", async () => {
@@ -217,7 +262,9 @@ describe("an artifact card in the chat", () => {
             api.fetchArtifactPicture.mockRejectedValue(new api.ArtifactRequestError(404, "not_found"));
             const button = mountCard(2, page(2));
             show(true);
-            await vi.waitFor(() => expect(target.querySelector(".picture")).toBeNull());
+            await vi.waitFor(() => expect(api.fetchArtifactPicture).toHaveBeenCalled());
+            await tick();
+            expect(target.querySelector(".picture")).toBeNull();
             expect(button.textContent).toContain("Quests board");
             expect(button.textContent).toContain("chat.artifacts.cardVersion(");
         });

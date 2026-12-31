@@ -116,6 +116,27 @@ describe("the artifact window", () => {
         return website;
     }
 
+    it.each([
+        ["a link someone followed", true, "This page isn’t available. It may have been removed or not shared with you"],
+        ["their own list or calendar", false, "cantOpen"],
+    ])("says why a page does not open from %s", async (_from, fromLink, words) => {
+        api.fetchArtifact.mockRejectedValue(new api.ArtifactRequestError(404, "not_found"));
+        const website = new ArtifactCoWebsite(
+            ID,
+            undefined,
+            { title: "Quests board", kind: "app", makerName: "Scout" },
+            undefined
+        );
+        website.fromLink = fromLink;
+        component = new ArtifactCowebsiteComponent({ target, props: { actualCowebsite: website, visible: true } });
+        await vi.waitFor(() => expect(byTestId("artifactFailed")).not.toBeNull());
+        const shown = byTestId("artifactFailed")?.textContent;
+        if (words === "cantOpen") {
+            expect(shown).not.toContain("shared with you");
+            expect(shown).not.toContain("Ask the person who sent it");
+        } else expect(shown).toContain(words);
+    });
+
     it("opens the version asked for in a locked frame, with no note when it is the latest", async () => {
         api.fetchArtifact.mockResolvedValue(opened(3));
         const website = mountWindow(3);
@@ -1848,6 +1869,21 @@ describe("the artifact window", () => {
                 expect(byTestId("artifactOff")).not.toBeNull();
                 expect(byTestId("artifactFrame")).toBeNull();
                 expect(byTestId("artifactFailed")).toBeNull();
+            });
+
+            it("is told the page was taken back when opening it again, having been shown it before", async () => {
+                api.fetchArtifact.mockRejectedValue(new api.ArtifactRequestError(404, "unpublished"));
+                mountWindow();
+                await settle();
+                expect(byTestId("artifactOff")).not.toBeNull();
+                expect(byTestId("artifactFailed")).toBeNull();
+            });
+
+            it("keeps the proof an opening by link answers with", async () => {
+                api.fetchArtifact.mockResolvedValue({ ...visitor(3), seen: "proof-of-a-visit" });
+                mountWindow();
+                await settle();
+                expect(localStorage.getItem("universe.seenPages")).toContain("proof-of-a-visit");
             });
 
             it("takes a page that is not found away without saying its owner did it", async () => {

@@ -117,7 +117,7 @@
             return;
         }
         if (view.at === "draft") {
-            if (view.id !== adding) cancel(view.id);
+            cancel(view.id);
             return;
         }
         show({ at: "list" });
@@ -218,17 +218,21 @@
         return !why;
     }
 
+    const isDraft = (id: string) => view.at === "draft" && view.id === id;
+
     function cancel(id: string) {
-        // Cancel only throws the draft away: the screen does not wait for it
+        // A second tap can already be queued before the disabled button is painted.
+        if (id === adding || !isDraft(id)) return;
         void changeSkills(botId, { action: "cancel", id });
         show({ at: "add" });
     }
 
     async function add(id: string) {
-        if (busy) return;
+        if (busy || !isDraft(id)) return;
         adding = id;
         const added = await change({ action: "add", id });
         adding = undefined;
+        if (gone) return;
         // Only from that draft, or the files read from it: a refusal stays there, to be pressed again
         const shown = view.at === "files" ? view.from : view;
         if (added && shown.at === "draft" && shown.id === id) show({ at: "list" });

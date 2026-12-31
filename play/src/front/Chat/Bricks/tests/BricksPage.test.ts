@@ -105,6 +105,7 @@ vi.mock("../../../external-modules/bots/services/BotApiService", () => ({
         getBrickItems: () => Promise.resolve({ items: [] }),
         getAllBrickItems: game.getAllBrickItems,
         onIdentityChange: () => () => undefined,
+        onInitialize: () => () => undefined,
         tapBrickItem: game.tapBrickItem,
         getMyMemory: () => Promise.resolve({ items: [] }),
         getBrickFiles: () => Promise.resolve({}),
@@ -493,6 +494,22 @@ describe("the Bricks page (#1995)", () => {
         rows()[0].dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
         await settle();
         expect(game.getBot).toHaveBeenLastCalledWith(BRICK);
+        expect(byId("brickPage")).not.toBeNull();
+    });
+
+    it("leaves a Brick’s open skill draft behind when another Brick’s page is requested", async () => {
+        await open();
+        rows()[1].click();
+        await settle();
+        byId("bot-page-group-skills")?.querySelector("button")?.click();
+        await settle();
+        byId("skillAdd")?.click();
+        await settle();
+        expect(byId("skillLink")).not.toBeNull();
+        openBrickPage(BRICK);
+        await settle();
+        expect(game.getBot).toHaveBeenLastCalledWith(BRICK);
+        expect(byId("brickSkillsPage")).toBeNull();
         expect(byId("brickPage")).not.toBeNull();
     });
 

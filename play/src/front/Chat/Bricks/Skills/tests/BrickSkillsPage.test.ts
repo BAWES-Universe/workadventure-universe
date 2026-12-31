@@ -23,6 +23,7 @@ import { loadLocale } from "../../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../../i18n/i18n-svelte";
 import BrickSkillOfferCard from "../BrickSkillOfferCard.svelte";
 import BrickSkillsPage from "../BrickSkillsPage.svelte";
+import { brickSkills } from "../BrickSkillStore";
 
 const skill = {
     id: "s1",
@@ -78,6 +79,7 @@ beforeEach(() => {
 
 afterEach(() => {
     page?.$destroy();
+    setLocale("en-US");
     target.remove();
     vi.clearAllMocks();
 });
@@ -125,7 +127,7 @@ describe("a Brick's Skills", () => {
     });
 
     /** A checked draft on screen, and an Add whose answer the test gives when it likes */
-    async function pressAdd(replaces?: string) {
+    async function pressAdd(replaces?: string, cancelImmediately = false) {
         await settle();
         game.changeBrickSkills.mockResolvedValueOnce({ id: "d1" });
         game.brickSkill.mockResolvedValue({
@@ -146,6 +148,7 @@ describe("a Brick's Skills", () => {
             })
         );
         byId("skillAddTo")?.click();
+        if (cancelImmediately) byId("skillCancel")?.click();
         await settle();
         return { answer, refuse };
     }
@@ -158,21 +161,56 @@ describe("a Brick's Skills", () => {
 
     it.each([
         ["a new skill", undefined, "en-US" as const, "Adding…"],
+        ["one that replaces a skill", "Check supplier invoices", "en-US" as const, "Adding…"],
+        ["a new skill", undefined, "ar-SA" as const, "جارٍ الإضافة…"],
         ["one that replaces a skill", "Check supplier invoices", "ar-SA" as const, "جارٍ الإضافة…"],
-    ])("waits for the Add of %s: Cancel and Back throw nothing away", async (_what, replaces, language, label) => {
-        loadLocale(language);
-        setLocale(language);
-        const { answer } = await pressAdd(replaces);
-        expect(byId("skillAddTo")?.textContent).toBe(label);
-        expect(byId<HTMLButtonElement>("skillAddTo")?.disabled).toBe(true);
-        expect(byId<HTMLButtonElement>("skillCancel")?.disabled).toBe(true);
-        await tapCancelAndBack();
+    ])(
+        "waits for the Add of %s (%s, %s): Cancel and Back throw nothing away",
+        async (_what, replaces, language, label) => {
+            loadLocale(language);
+            setLocale(language);
+            const { answer } = await pressAdd(replaces);
+            expect(byId("skillAddTo")?.textContent).toBe(label);
+            if (replaces) expect(byId("skillChecked")?.textContent).toContain(replaces);
+            expect(byId<HTMLButtonElement>("skillAddTo")?.disabled).toBe(true);
+            expect(byId<HTMLButtonElement>("skillCancel")?.disabled).toBe(true);
+            await tapCancelAndBack();
+            expect(sent()).toEqual(["look", "add"]);
+            expect(byId("skillChecked")).not.toBeNull();
+            answer(list);
+            await settle();
+            expect(byId("skillRow")).not.toBeNull();
+        }
+    );
+
+    it("ignores a Cancel already dispatched before the disabled button is painted", async () => {
+        const { answer } = await pressAdd(undefined, true);
         expect(sent()).toEqual(["look", "add"]);
         expect(byId("skillChecked")).not.toBeNull();
         answer(list);
         await settle();
         expect(byId("skillRow")).not.toBeNull();
-        setLocale("en-US");
+    });
+
+    it.each([
+        ["en-US" as const, "It already has 100 skills. Remove one first.", "Add to Scout"],
+        ["ar-SA" as const, "لديه 100 مهارة بالفعل. أزل واحدة أولاً.", "أضف إلى Scout"],
+    ])("keeps the checked skill and explains a refused Add in %s before retry", async (language, reason, addTo) => {
+        loadLocale(language);
+        setLocale(language);
+        const { refuse } = await pressAdd();
+        await tapCancelAndBack();
+        refuse({ code: "full" });
+        await settle();
+        expect(warn).toHaveBeenCalledWith(reason);
+        expect(byId("skillChecked")).not.toBeNull();
+        expect(byId("skillAddTo")?.textContent).toBe(addTo);
+        expect(byId<HTMLButtonElement>("skillCancel")?.disabled).toBe(false);
+        game.changeBrickSkills.mockResolvedValueOnce(list);
+        byId("skillAddTo")?.click();
+        await settle();
+        expect(sent()).toEqual(["look", "add", "add"]);
+        expect(byId("skillRow")).not.toBeNull();
     });
 
     it("stays on the review when the Add is refused, says why, and takes Add again", async () => {
@@ -248,7 +286,14 @@ describe("the Brick's offer to keep the steps", () => {
         const offer = { botId: "brick-1", title: "Check invoices", steps: "Add up the lines." };
         const card = new BrickSkillOfferCard({ target: holder, props: { offer, messageId: "$m1", deleted } });
         await settle();
-        game.changeBrickSkills.mockResolvedValue(list);
+        game.changeBrickSkills.mockResolvedValue({ skills: [{ ...skill, title: offer.title }], universe: [] });
+        game.brickSkill.mockResolvedValue({
+            ...skill,
+            title: offer.title,
+            status: "added",
+            reason: null,
+            files: [{ path: "SKILL.md", text: `\n# ${offer.title}\n\n${offer.steps}\n` }],
+        });
         holder.querySelector<HTMLButtonElement>(`[data-testid="skillOfferSave"]`)?.click();
         await settle();
         expect(game.changeBrickSkills).toHaveBeenCalledWith("brick-1", {
@@ -297,6 +342,40 @@ describe("the Brick's offer to keep the steps", () => {
         expect(other.find("skillOfferSaved")).toBeNull();
         expect(other.find("skillOfferSave")).not.toBeNull();
         other.done();
+    });
+
+    it("stops saying saved once the skill is replaced or removed", async () => {
+        // Orbit keeps one taught skill per title: saving again replaces it under a new id
+        let kept: { id: string; steps: string } | undefined;
+        game.brickSkills.mockResolvedValue({ skills: [], universe: [] });
+        game.changeBrickSkills.mockImplementation((_id, change) => {
+            kept = { id: kept ? "s3" : "s2", steps: String(change.steps) };
+            return Promise.resolve({ skills: [{ ...skill, id: kept.id }], universe: [] });
+        });
+        game.brickSkill.mockImplementation(() => Promise.resolve({ ...taught(kept?.steps ?? ""), id: kept?.id }));
+        const first = await offerCard();
+        const second = await offerCard();
+        second.find("skillOfferChange")?.click();
+        await tick();
+        const steps = second.find<HTMLTextAreaElement>("skillOfferSteps")!;
+        steps.value = "Only add up the lines.";
+        steps.dispatchEvent(new Event("input"));
+        await tick();
+
+        first.find("skillOfferSave")?.click();
+        await settle();
+        expect(first.find("skillOfferSaved")).not.toBeNull();
+        second.find("skillOfferSave")?.click();
+        await settle();
+        expect(second.find("skillOfferSaved")).not.toBeNull();
+        expect(first.find("skillOfferSaved")).toBeNull();
+        expect(first.find("skillOfferSave")).not.toBeNull();
+
+        brickSkills.update((all) => new Map(all).set("brick-1", { skills: [], universe: [] }));
+        await settle();
+        expect(second.find("skillOfferSaved")).toBeNull();
+        first.done();
+        second.done();
     });
 
     it("holds the offer still while it is being saved", async () => {

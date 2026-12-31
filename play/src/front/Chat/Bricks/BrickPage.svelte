@@ -45,6 +45,7 @@
     $: if (brick.id !== loadedFor) {
         didOpen = false;
         appsOpen = false;
+        skillsOpen = false;
     }
 
     $: if (brick.id !== loadedFor) load(brick);
