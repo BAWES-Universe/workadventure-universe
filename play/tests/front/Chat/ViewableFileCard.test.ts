@@ -34,7 +34,7 @@ vi.mock("../../../src/front/FileViewer/openFileViewer", async () => {
 // Every text is the key it comes from, so the test reads the buttons by their test ids.
 vi.mock("../../../src/i18n/i18n-svelte", () => {
     const deep = (): unknown => new Proxy(() => "", { get: () => deep() });
-    return { default: readable(deep()) };
+    return { locale: readable("en-US"), default: readable(deep()) };
 });
 
 import MessageFile from "../../../src/front/Chat/Components/Room/Message/MessageFile.svelte";
@@ -145,22 +145,22 @@ describe("a chat file card", () => {
             });
         }
 
-        it("keeps every other file a plain download link", async () => {
+        it("gives a ZIP its own picture while keeping the download link", async () => {
             mountMessageFile("bundle.zip", "blob:http://play/zip");
             await tick();
 
             const link = target.querySelector("a");
             expect(link?.getAttribute("download")).toBe("bundle.zip");
             expect(link?.getAttribute("href")).toBe("blob:http://play/zip");
-            expect(document.querySelector('[data-testid="fileCard"]')).toBeNull();
+            expect(document.querySelector('[data-testid="fileCard"]')).not.toBeNull();
         });
 
-        it("keeps a PowerPoint file a plain download link", async () => {
+        it("uses the existing viewer for a PowerPoint file", async () => {
             mountMessageFile("Slides.pptx", "blob:http://play/pptx");
             await tick();
 
             expect(target.querySelector("a")?.getAttribute("download")).toBe("Slides.pptx");
-            expect(document.querySelector('[data-testid="fileCard"]')).toBeNull();
+            expect(document.querySelector('[data-testid="fileCard"]')).not.toBeNull();
         });
 
         it("shows a spreadsheet as a card with the badge of its own type", async () => {
@@ -169,7 +169,7 @@ describe("a chat file card", () => {
 
             const card = document.querySelector('[data-testid="fileCard"]');
             expect(card?.textContent).toContain("XLS");
-            expect(card?.textContent).toContain("Excel");
+            expect(card?.textContent).toContain("Spreadsheet");
         });
 
         it("shows a PDF as a card once its file is ready", async () => {
