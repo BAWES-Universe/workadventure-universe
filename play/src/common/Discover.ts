@@ -85,6 +85,8 @@ const count = z.number().int().optional();
 const ownWork = z.object({
     card,
     nobody: z.boolean(),
+    // When openings began to be counted, for work listed before then that is still under five
+    since: z.string().optional(),
     stars: count,
     opened: count,
     copies: count,

@@ -17,6 +17,8 @@
     let shown: string | undefined;
     let shared: "copied" | "failed" | undefined;
     let gone = false;
+    // The sheet opens under this on a computer, so it stays inside the panel
+    let section: HTMLElement | undefined;
     onDestroy(() => (gone = true));
     getStats()
         .then((answer) => {
@@ -38,9 +40,12 @@
     const numbered = (work: OwnWork) =>
         work.stars !== undefined || work.opened !== undefined || work.made !== undefined;
     function quiet(work: OwnWork, said: typeof words) {
-        if (!work.nobody) return said.fewPeople;
-        return template(work) ? said.nobodyMade : said.nobody;
+        if (work.nobody) return template(work) ? said.nobodyMade : said.nobody;
+        return work.since ? sinceWords(work.since, said, $locale) : said.fewPeople;
     }
+    // "Fewer than 5" is not true of work people saw before counting began: say since when instead
+    const sinceWords = (since: string, said: typeof words, language: string) =>
+        said.countingSince.replace("{day}", () => day(since, language));
     const value = (n: number | undefined, language: string, under: string) =>
         n === undefined ? under : n.toLocaleString(language);
     const day = (start: string, language: string) =>
@@ -69,7 +74,7 @@
 </script>
 
 {#if items.length}
-    <section class="doing" aria-label={words.doing} data-testid="makerStats">
+    <section class="doing" bind:this={section} aria-label={words.doing} data-testid="makerStats">
         <div class="between">
             <h3>{words.doing}</h3>
             <small>{words.onlyYou}</small>
@@ -92,7 +97,7 @@
 {/if}
 
 {#if open}
-    <Sheet label={open.card.title} close={() => (shown = undefined)}>
+    <Sheet label={open.card.title} close={() => (shown = undefined)} anchor={section}>
         <div class="top">
             <span class="thumb"><Cover compact title={open.card.title} format={formatOf(open)} /></span>
             <span class="grow">
@@ -121,7 +126,9 @@
                         <span>{counted(words.openedWeek, thisWeek, $locale)}</span>
                     </div>
                 {:else}
-                    <div class="hero none"><strong>{words.fewWeek}</strong></div>
+                    <div class="hero none" data-testid="makerStatsFewWeek">
+                        <strong>{open.since ? sinceWords(open.since, words, $locale) : words.fewWeek}</strong>
+                    </div>
                 {/if}
                 {#if drawn}
                     <ol class="bars">

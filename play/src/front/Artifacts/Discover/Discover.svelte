@@ -84,7 +84,7 @@
     const rowNames = ["trending", "fresh", "popular"] as const;
     const orders = [
         ["popular", "popular"],
-        ["trending", "trending"],
+        ["trending", "trendingTab"],
         ["new", "newest"],
     ] as const;
     // A row with nothing in it is not drawn; with no rows at all the front page is as it was

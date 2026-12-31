@@ -81,6 +81,8 @@ const discover = {
     done: "Done",
     pickedForYou: "Picked for you. Change them any time.",
     trending: "Trending",
+    // The same, on the order control
+    trendingTab: "Trending",
     fresh: "Fresh finds",
     popular: "Popular",
     newest: "New",
@@ -131,6 +133,7 @@ const discover = {
     nobodyMade: "Nobody has made a Brick from it yet",
     fewPeople: "Fewer than 5 people so far",
     fewWeek: "Fewer than 5 people opened it this week",
+    countingSince: "Counting since {day}",
     underFive: "Under 5",
     inFresh: "It’s showing in Fresh finds now",
     shareIt: "Share",

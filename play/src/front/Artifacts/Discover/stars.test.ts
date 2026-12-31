@@ -224,6 +224,28 @@ describe("Stars and popular rows", () => {
         expect(sheet).toContain(words.underFive);
     });
 
+    it("says since when it counts, not that fewer than 5 opened work from before", async () => {
+        answers["discover/stats"] = () => ({
+            items: [
+                {
+                    card: card("older", { own: true }),
+                    nobody: false,
+                    since: "2026-12-31T12:00:00.000Z",
+                    weeks: [{ start: "2026-12-31T12:00:00.000Z" }],
+                },
+            ],
+        });
+        view = new MakerStats({ target });
+        await until(() => expect(all('[data-testid="makerStatsRow"]')).toHaveLength(1));
+        const since = words.countingSince.replace("{day}", "Dec 31");
+        expect(one('[data-testid="makerStatsRow"]').textContent).toContain(since);
+        one('[data-testid="makerStatsRow"]').click();
+        await tick();
+        expect(one('[data-testid="makerStatsFewWeek"]').textContent).toContain(since);
+        expect(target.textContent).not.toContain(words.fewPeople);
+        expect(target.textContent).not.toContain(words.fewWeek);
+    });
+
     it("draws nothing for a maker with an older Orbit", async () => {
         view = new MakerStats({ target });
         await until(() => expect(sent("discover/stats")).toHaveLength(1));
