@@ -1,0 +1,155 @@
+/**
+ * One record for each reply a Brick is writing, so that "stop" means the same reply wherever it is pressed or typed.
+ *
+ * A record has a random id, who asked, and its state: open, then finished or stopped. The end is decided once, in one atomic step: of
+ * a Stop and the last word arriving together exactly one wins, and a late Stop is told the reply had already finished. It names one
+ * reply, so it can never reach the next one.
+ *
+ * The map runs in one process and keeps records in memory. Private chat is served by more than one process during a deploy, so it
+ * keeps them in the shared store.
+ */
+import { randomUUID } from 'crypto';
+import type { EvidenceRedis } from './ComputerEvidenceStore';
+
+export interface ReplyOwner {
+    botId: string;
+    /** Where it is being written: a chat room's id, or a bubble's space name. */
+    chat: string;
+    /** The person who asked. Only they can stop it. */
+    askerId: string;
+}
+
+export type ReplyEnd = 'finished' | 'stopped';
+/** What a Stop came to. `already-finished` also answers for a reply nobody knows: there is nothing left to stop. */
+export type StopOutcome = 'stopped' | 'already-finished' | 'not-theirs';
+
+export interface ReplyRecords {
+    /** A new reply begins. It is the open one for this person in this chat until it ends or another begins. */
+    open(owner: ReplyOwner): Promise<string>;
+    /** The reply being written to this person here, for a Stop or a message that names none. */
+    openReply(owner: ReplyOwner): Promise<string | null>;
+    /** Stops that reply, if it is theirs and still open. Asking again for a stopped one says `stopped` again. */
+    stop(replyId: string, askerId: string): Promise<StopOutcome>;
+    /** The writer is done. `stopped` means a Stop got there first, and the reply must say so. */
+    finish(replyId: string): Promise<ReplyEnd>;
+    isStopped(replyId: string): Promise<boolean>;
+}
+
+/** Far longer than any reply: a record left by a server that died goes by itself. */
+export const REPLY_RECORD_SECONDS = 24 * 60 * 60;
+const RECORD_PREFIX = 'brick:reply:';
+const OPEN_PREFIX = 'brick:reply-open:';
+
+interface Held extends ReplyOwner {
+    state: 'open' | ReplyEnd;
+    at: number;
+}
+
+const openKey = (owner: ReplyOwner): string => JSON.stringify([owner.botId, owner.chat, owner.askerId]);
+
+export function createMemoryReplyRecords(now: () => number = Date.now): ReplyRecords {
+    const records = new Map<string, Held>();
+    const openOnes = new Map<string, string>();
+    const drop = (): void => {
+        // Oldest first: they are kept in the order they were opened
+        for (const [id, held] of records) {
+            if (now() - held.at < REPLY_RECORD_SECONDS * 1000) return;
+            records.delete(id);
+            if (openOnes.get(openKey(held)) === id) openOnes.delete(openKey(held));
+        }
+    };
+    const end = (id: string, held: Held, state: ReplyEnd): void => {
+        held.state = state;
+        if (openOnes.get(openKey(held)) === id) openOnes.delete(openKey(held));
+    };
+    return {
+        open(owner) {
+            drop();
+            const id = randomUUID();
+            records.set(id, { ...owner, state: 'open', at: now() });
+            openOnes.set(openKey(owner), id);
+            return Promise.resolve(id);
+        },
+        openReply(owner) {
+            return Promise.resolve(openOnes.get(openKey(owner)) ?? null);
+        },
+        stop(replyId, askerId) {
+            const held = records.get(replyId);
+            if (!held) return Promise.resolve('already-finished');
+            if (held.askerId !== askerId) return Promise.resolve('not-theirs');
+            if (held.state === 'finished') return Promise.resolve('already-finished');
+            end(replyId, held, 'stopped');
+            return Promise.resolve('stopped');
+        },
+        finish(replyId) {
+            const held = records.get(replyId);
+            if (!held) return Promise.resolve('finished');
+            if (held.state === 'open') end(replyId, held, 'finished');
+            return Promise.resolve(held.state === 'stopped' ? 'stopped' : 'finished');
+        },
+        isStopped(replyId) {
+            return Promise.resolve(records.get(replyId)?.state === 'stopped');
+        },
+    };
+}
+
+// KEYS: the record, the open pointer. ARGV: id, askerId, seconds.
+const OPEN = `
+redis.call('HSET', KEYS[1], 'askerId', ARGV[2], 'state', 'open', 'pointer', KEYS[2])
+redis.call('EXPIRE', KEYS[1], ARGV[3])
+redis.call('SET', KEYS[2], ARGV[1], 'EX', ARGV[3])
+return 'open'`;
+
+// KEYS: the record. ARGV: the end wanted, who asks (empty for the writer), id.
+const END = `
+local state = redis.call('HGET', KEYS[1], 'state')
+if not state then
+  return 'finished'
+end
+if ARGV[2] ~= '' and redis.call('HGET', KEYS[1], 'askerId') ~= ARGV[2] then
+  return 'not-theirs'
+end
+if state ~= 'open' then
+  return state
+end
+redis.call('HSET', KEYS[1], 'state', ARGV[1])
+local pointer = redis.call('HGET', KEYS[1], 'pointer')
+if redis.call('GET', pointer) == ARGV[3] then
+  redis.call('DEL', pointer)
+end
+return ARGV[1]`;
+
+const READ = `return redis.call('HGET', KEYS[1], 'state')`;
+const POINTER = `return redis.call('GET', KEYS[1])`;
+
+/**
+ * The same records in the shared store. A store that does not answer throws: the caller keeps writing and keeps the message, it
+ * never takes silence for a Stop.
+ */
+export function createSharedReplyRecords(redis: Pick<EvidenceRedis, 'eval'>): ReplyRecords {
+    const run = async (script: string, keys: string[], args: string[] = []): Promise<unknown> => redis.eval(script, { keys, arguments: args });
+    const pointerOf = (owner: ReplyOwner): string => `${OPEN_PREFIX}${openKey(owner)}`;
+    const end = (replyId: string, state: ReplyEnd, askerId: string) => run(END, [`${RECORD_PREFIX}${replyId}`], [state, askerId, replyId]);
+    return {
+        async open(owner) {
+            const id = randomUUID();
+            await run(OPEN, [`${RECORD_PREFIX}${id}`, pointerOf(owner)], [id, owner.askerId, String(REPLY_RECORD_SECONDS)]);
+            return id;
+        },
+        async openReply(owner) {
+            const id = await run(POINTER, [pointerOf(owner)]);
+            return typeof id === 'string' ? id : null;
+        },
+        async stop(replyId, askerId) {
+            const outcome = await end(replyId, 'stopped', askerId);
+            if (outcome === 'stopped' || outcome === 'not-theirs') return outcome;
+            return 'already-finished';
+        },
+        async finish(replyId) {
+            return (await end(replyId, 'finished', '')) === 'stopped' ? 'stopped' : 'finished';
+        },
+        async isStopped(replyId) {
+            return (await run(READ, [`${RECORD_PREFIX}${replyId}`])) === 'stopped';
+        },
+    };
+}
