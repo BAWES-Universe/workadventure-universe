@@ -2,13 +2,13 @@
     import { onDestroy, onMount } from "svelte";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
-    import { inDiscover } from "../../Artifacts/Discover/open";
-    import { libraryHeader } from "../../Artifacts/Library/state";
+    import { destination, inDiscover } from "../../Artifacts/Discover/open";
+    import { libraryDestination, libraryHeader } from "../../Artifacts/Library/state";
     import { fill, libraryWords } from "../../../i18n/library";
     import type { ChatArtifact } from "../../Artifacts/ArtifactApi";
     import { YOUR_ARTIFACTS_ICON, YOUR_ARTIFACTS_ICON_BACKGROUND } from "../../Artifacts/artifactBadge";
     import { yourArtifactsList } from "../../Artifacts/chatArtifactsList";
-    import ArtifactRow from "../../Chat/Components/Room/Details/ArtifactRow.svelte";
+    import { Opens, OwnedRow, type Selection } from "../../Artifacts/opens";
     import { sharedSectionOf, type SharedSection } from "../../Chat/Components/Room/Details/SharedItems";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
     import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
@@ -79,9 +79,21 @@
         if (sentinel) observer.observe(sentinel);
     }
     onDestroy(() => observer?.disconnect());
+
+    let selected: Selection | undefined;
+    // The gallery waits for the list to become visible before consuming a new destination.
+    $: if (
+        selected &&
+        (!visible || $destination || $libraryDestination || !$list.artifacts.includes(selected.artifact))
+    ) {
+        selected = undefined;
+    }
 </script>
 
-<div class="your-artifacts" class:hidden={!visible} data-testid="yourArtifacts">
+{#if selected}
+    <Opens {selected} back={() => (selected = undefined)} />
+{/if}
+<div class="your-artifacts" class:hidden={!visible || !!selected} data-testid="yourArtifacts">
     <OpenHereRow
         name={$libraryHeader
             ? libraryWords($locale).title
@@ -141,7 +153,7 @@
                 <h3 class="shared-heading">{section.label}</h3>
                 <div class="shared-group">
                     {#each section.items as artifact (artifact.id)}
-                        <ArtifactRow {artifact} showMaker />
+                        <OwnedRow {artifact} inspect={(item) => (selected = item)} />
                     {/each}
                 </div>
             </section>
