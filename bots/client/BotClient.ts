@@ -2307,6 +2307,8 @@ export class BotClient {
     private streamHiders?: Map<string, StreamHider>;
     /** Replies whose filter was let go of: nothing more of them is said until they end or start over. */
     private letGoStreams?: Set<string>;
+    /** Replies the person stopped, by space and id: nothing more is said under one. */
+    private stoppedStreams?: Set<string>;
 
 
     /**
@@ -2324,11 +2326,20 @@ export class BotClient {
         errorMessage?: string,
         reset?: boolean,
         steps?: string,
-        mood?: string
-    ): void {
+        mood?: string,
+        /** With isFinal: the person stopped this reply. Its words so far stay, and nothing more is said under this id */
+        stopped?: boolean
+    ): string | undefined {
         const spaceUserId = this.spaces.get(spaceName);
         if (!spaceUserId) {
             return;
+        }
+        // Finished or stopped is decided once: a stream that was stopped and ends afterwards changes nothing
+        const ended = (this.stoppedStreams ??= new Set<string>());
+        if (ended.has(`${spaceName}:${responseId}`)) return;
+        if (stopped) {
+            ended.add(`${spaceName}:${responseId}`);
+            while (ended.size > MAX_STREAM_HIDERS) ended.delete(ended.values().next().value as string);
         }
 
         // No part of a key, token, password or login code is said on the map either (mock "tell once" 6 Dec, frame 1). A streamed reply is read as one text, so a key
@@ -2406,6 +2417,7 @@ export class BotClient {
                                 ...(steps !== undefined ? { steps } : {}),
                                 ...(mood ? { mood } : {}),
                                 ...(onlyFor ? { onlyFor } : {}),
+                                ...(stopped ? { stopped } : {}),
                             },
                         },
                     },
@@ -2422,7 +2434,8 @@ export class BotClient {
         // the voice is handed their name with it, and does not say it at all when it cannot keep it to them (#1993)
         if (this.speech && steps === undefined && !isError) {
             if (isFinal) {
-                if (finalContent) {
+                // Stopped words are not read out
+                if (finalContent && !stopped) {
                     if (onlyFor === undefined) this.speech.final(spaceName, responseId, finalContent);
                     else this.speech.final(spaceName, responseId, finalContent, onlyFor);
                 }
@@ -2430,6 +2443,34 @@ export class BotClient {
                 this.speech.begin(responseId);
             }
         }
+        if (stopped) return finalContent;
+    }
+
+    /** Says that a reply to this person is being written, or is over (`playerId` left out): their message box offers Stop meanwhile. */
+    sendWriting(spaceName: string, replyId: string, playerId?: number): void {
+        if (!this.spaces.get(spaceName)) return;
+        this.send({
+            message: {
+                $case: 'publicEvent',
+                publicEvent: {
+                    spaceName,
+                    spaceEvent: {
+                        event: {
+                            $case: 'spaceStreamMessage',
+                            spaceStreamMessage: {
+                                responseId: `bot-writing-${replyId}`,
+                                token: '',
+                                isFinal: false,
+                                isError: false,
+                                reset: false,
+                                writingId: replyId,
+                                ...(playerId !== undefined ? { writingFor: playerId } : {}),
+                            },
+                        },
+                    },
+                },
+            },
+        });
     }
 
     /**
