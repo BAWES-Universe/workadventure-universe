@@ -58,9 +58,18 @@ test("AV-002 Phone bar at the bottom: menu left, mic and cam centre, chat right,
     const column = player.getByTestId("actions-explorer");
     await expect(column.getByRole("button", { name: "Zoom In +" })).toHaveCount(0);
     await expect(column.getByRole("button", { name: "Zoom Out -" })).toHaveCount(0);
+    const discover = await boxOf(player.getByTestId("discover-tile"));
     const explore = await boxOf(player.getByTestId("explore-tile"));
     const overview = await boxOf(player.getByTestId("map-overview-button"));
     const express = await boxOf(player.getByTestId("express-button"));
+    for (const tile of [discover, explore, overview]) {
+        expect(tile.height).toBeGreaterThanOrEqual(44);
+        expect(tile.width).toBeGreaterThanOrEqual(44);
+    }
+    await expect(column).toContainText("Discover");
+    await expect(column).toContainText("Rooms");
+    await expect(column).toContainText("Map");
+    expect(discover.y).toBeLessThan(explore.y);
     expect(explore.y).toBeLessThan(overview.y);
     expect(overview.y).toBeLessThan(express.y);
     expect(express.y + express.height).toBeLessThan(mic.y);

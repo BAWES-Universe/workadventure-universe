@@ -417,6 +417,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
     },
     explorer: {
+        map: "Karte",
         title: "Raum erkunden",
         description:
             "Erlaubt das Erkunden des Raums. Sie können sich im Raum bewegen und mit Objekten interagieren. Es gibt 2 Modi: 'Erkundung' und 'Suche'. Im 'Suchmodus' können Sie nach Entitäten und Bereichen im Raum suchen oder filtern. Im 'Erkundungsmodus' können Sie sich frei im Raum bewegen.",

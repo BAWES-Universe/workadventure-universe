@@ -92,6 +92,15 @@ body {
     iframe {
         pointer-events: all;
     }
+
+    // Phaser's layer for page elements on the map (names, popups: the one child without a class) and each element in
+    // it are placed from the left edge by their transform, but are given no side. A right-to-left page anchored them
+    // to the right instead: names were drawn off the screen, and where the layer is wider than the screen before it is
+    // scaled down (a 360px phone) the whole game slid sideways, taking the side buttons with it.
+    > div:not([class]),
+    > div:not([class]) > div {
+        left: 0;
+    }
 }
 
 .chat-mode > div {

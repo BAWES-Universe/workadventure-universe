@@ -2,13 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { get, readable } from "svelte/store";
 
-const mocks = vi.hoisted(() => ({ fetchChatArtifacts: vi.fn() }));
+const mocks = vi.hoisted(() => ({ fetchChatArtifacts: vi.fn(), openDiscover: vi.fn() }));
 
 // The tests run Svelte's server build, where onMount does nothing; the group reads its list on mount.
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
 vi.mock("../ArtifactRow.svelte", async () => await import("./ArtifactRowStub.svelte"));
 vi.mock("../../../../../Artifacts/ArtifactApi", () => ({ fetchChatArtifacts: mocks.fetchChatArtifacts }));
+vi.mock("../../../../../Artifacts/Discover/open", () => ({ openDiscover: mocks.openDiscover }));
 // Every text is the path it was asked by, with the bot's name when it is given one.
 vi.mock("../../../../../../i18n/i18n-svelte", () => {
     const text = (path: string[]): unknown =>
@@ -17,7 +18,7 @@ vi.mock("../../../../../../i18n/i18n-svelte", () => {
             apply: (_target, _this, args: { name?: string }[]) =>
                 args[0]?.name ? `${path.join(".")}:${args[0].name}` : path.join("."),
         });
-    return { default: readable(text([])), LL: readable(text([])) };
+    return { default: readable(text([])), LL: readable(text([])), locale: readable("en-US") };
 });
 
 import type { ChatRoom } from "../../../../Connection/ChatConnection";
@@ -87,6 +88,20 @@ describe("a chat's Artifacts group", () => {
         await show({ botName: "Scout" });
         expect(find("artifactsBotHint")?.textContent?.trim()).toBe("chat.details.artifactsBotHint:Scout");
         expect(find("artifactsSummaryOpen")?.hasAttribute("disabled")).toBe(true);
+    });
+
+    it("offers what others made while a bot's chat has nothing of its own", async () => {
+        mocks.fetchChatArtifacts.mockResolvedValue({ artifacts: [], total: 0, next: null });
+        await show({ botName: "Scout" });
+        expect(find("seeOthers")?.textContent?.trim()).toBe("See what others made");
+        find("seeOthers")?.click();
+        expect(mocks.openDiscover).toHaveBeenCalledOnce();
+        component?.$destroy();
+
+        // Once the chat has something, its own list is what the group shows.
+        mocks.fetchChatArtifacts.mockResolvedValue({ artifacts: [artifact("a")], total: 1, next: null });
+        await show({ botName: "Scout" });
+        expect(find("seeOthers")).toBeNull();
     });
 
     it("stays out of a chat between people with none, of one it could not read, and of a chat with no artifacts", async () => {

@@ -2,7 +2,9 @@
     import { getContext, hasContext } from "svelte";
     import { readable } from "svelte/store";
     import type { Readable } from "svelte/store";
-    import LL from "../../../../../i18n/i18n-svelte";
+    import LL, { locale } from "../../../../../i18n/i18n-svelte";
+    import { discoverWords } from "../../../../../i18n/discover";
+    import { openDiscover } from "../../../../Artifacts/Discover/open";
     import type { ChatRoom } from "../../../Connection/ChatConnection";
     import { openArtifactsListStore } from "../../../Stores/ChatDetailsStore";
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "../../../../Artifacts/artifactChatContext";
@@ -78,9 +80,19 @@
             <ArtifactRow {artifact} {chat} />
         {/each}
         {#if hint && botName !== undefined}
-            <p class="m-0 px-3 pb-3 pt-0 text-xs leading-5 text-white/55" data-testid="artifactsBotHint">
+            <p class="m-0 px-3 pb-1 pt-0 text-xs leading-5 text-white/55" data-testid="artifactsBotHint">
                 {$LL.chat.details.artifactsBotHint({ name: botName })}
             </p>
+            <button type="button" class="u-menu-row !m-0" data-testid="seeOthers" on:click={() => openDiscover()}>
+                <span class="u-menu-label min-w-0 flex-1 truncate">{discoverWords($locale).others}</span>
+                <span class="u-menu-tile !w-6">
+                    {#if direction === "rtl"}
+                        <IconChevronLeft />
+                    {:else}
+                        <IconChevronRight />
+                    {/if}
+                </span>
+            </button>
         {/if}
     </div>
 {/if}

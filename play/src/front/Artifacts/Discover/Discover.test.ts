@@ -3,14 +3,21 @@ import { tick } from "svelte";
 import { writable } from "svelte/store";
 import { discoverWords } from "../../../i18n/discover";
 import arabic from "../../../i18n/ar-SA/chat";
+import { GUEST_BRICK_ID } from "../../Chat/Bricks/GuestBrick";
 import { REPORT_MAX } from "../../../common/Discover";
 import { type DiscoverCard, getStarred } from "./api";
-import { destination, inDiscover, openDiscover } from "./open";
+import { destination, inDiscover, openDiscover, yoursAsked } from "./open";
 import Discover from "./Discover.svelte";
 import OpenActions from "./OpenActions.svelte";
 import GalleryWindow from "./GalleryWindow.svelte";
 
-const { post, session, open, showTemplate, signIn, showWindow } = vi.hoisted(() => ({
+const { post, session, open, showTemplate, signIn, showWindow, openBrickChat, bricks } = vi.hoisted(() => ({
+    openBrickChat: vi.fn(),
+    bricks: [
+        { id: "off", name: "Lina", enabled: false, isDefault: false },
+        { id: "first", name: "Sami", enabled: true, isDefault: false },
+        { id: "mine", name: "Brick", enabled: true, isDefault: true },
+    ],
     post: vi.fn(),
     session: { token: "member" },
     open: vi.fn(),
@@ -21,7 +28,12 @@ const { post, session, open, showTemplate, signIn, showWindow } = vi.hoisted(() 
 vi.mock("../../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "https://test.example/" }));
 vi.mock("../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "" }));
 vi.mock("../openArtifact", () => ({ openArtifactFromCard: open }));
-vi.mock("../openYourArtifacts", () => ({ openYourArtifacts: showWindow }));
+vi.mock("../../Chat/Bricks/BrickChat", () => ({ openBrickChat }));
+vi.mock("../../Chat/Bricks/MyBricksStore", async () => {
+    const { writable } = await import("svelte/store");
+    return { myBricksStore: writable(bricks), loadMyBricks: vi.fn() };
+});
+vi.mock("../openYourArtifacts", () => ({ openYourArtifacts: showWindow, openArtifactsWindow: showWindow }));
 vi.mock("../../Chat/Bricks/Templates/OpenTemplates", () => ({ openTemplateSheet: showTemplate }));
 vi.mock("../../Connection/ConnectionManager", () => ({ connectionManager: { goToSignIn: signIn } }));
 vi.mock("../../Connection/LocalUserStore", () => ({
@@ -182,6 +194,58 @@ describe("Discover in the artifact window", () => {
         expect(cards()).toHaveLength(0);
     });
 
+    it("turns to Yours when their own things are asked for, and back when Discover is", async () => {
+        view = new GalleryWindow({ target: list, props: { visible: true } });
+        openDiscover();
+        await arrived(quiz.title);
+        yoursAsked.set(true);
+        await vi.waitFor(() => expect(find("nav button", 1).getAttribute("aria-pressed")).toBe("true"));
+        expect(cards()).toHaveLength(0);
+        // Asked for Discover in the same breath as the window: Discover wins.
+        yoursAsked.set(true);
+        openDiscover();
+        await arrived(quiz.title);
+        expect(find("nav button").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it("offers what others made from a Yours with nothing in it", async () => {
+        session.token = "guest";
+        view = new GalleryWindow({ target: list, props: { visible: true } });
+        await vi.waitFor(() => expect(list.querySelector('[data-testid="seeOthers"]')).not.toBeNull());
+        expect(find('[data-testid="seeOthers"]').textContent?.trim()).toContain(words.others);
+        find('[data-testid="seeOthers"]').click();
+        await arrived(quiz.title);
+        expect(find("nav button").getAttribute("aria-pressed")).toBe("true");
+    });
+
+    it.each([
+        ["guest", GUEST_BRICK_ID],
+        ["member", "mine"],
+    ])("says why a nearly empty gallery is quiet and opens a %s's Brick", async (who, brickId) => {
+        session.token = who;
+        openBrickChat.mockResolvedValue({ id: "room" });
+        mount();
+        await arrived(quiz.title);
+        expect(text()).toContain(words.newHere);
+        await click("Make");
+        await vi.waitFor(() => expect(openBrickChat).toHaveBeenCalledWith(brickId));
+    });
+
+    it("has nothing to explain once the front page is full, or has more to read", async () => {
+        const six = Array.from({ length: 6 }, (_, i) => ({ ...quiz, listingId: `l${i}`, subjectId: `s${i}` }));
+        page.mockImplementation(({ shelf }) => ({ items: shelf === "picks" ? [] : six, next: null }));
+        const gallery = mount();
+        await arrived(quiz.title);
+        expect(text()).not.toContain(words.newHere);
+        gallery.$destroy();
+        list.innerHTML = "";
+
+        page.mockImplementation(({ shelf }) => ({ items: shelf === "picks" ? [] : [quiz], next: cursor }));
+        mount();
+        await arrived(quiz.title);
+        expect(text()).not.toContain(words.newHere);
+    });
+
     it("labels only new listings since the previous visit and leaves the full New shelf available", async () => {
         const yesterday = Date.now() - 86400000;
         sessionStorage.setItem("discover:lastVisit:member", String(yesterday));
@@ -319,7 +383,7 @@ describe("Discover in the artifact window", () => {
                 : { items: search ? [template] : [], next: null }
         );
         mount();
-        await arrived(words.empty);
+        await arrived(words.newHere);
         await search("old");
         await vi.waitFor(() => expect(resolve).toBeDefined());
         await search("new");
@@ -336,13 +400,13 @@ describe("Discover in the artifact window", () => {
         page.mockRejectedValue(new Error("unavailable"));
         mount();
         await arrived(words.offline);
-        expect(text()).not.toContain(words.empty);
+        expect(text()).not.toContain(words.newHere);
         page.mockResolvedValue({ items: [], next: null });
         await byLabel(words.retry);
-        await arrived(words.empty);
+        await arrived(words.newHere);
         await search("empty");
         await arrived(words.noResults);
-        expect(text()).not.toContain(words.empty);
+        expect(text()).not.toContain(words.newHere);
     });
 
     it("a guest can read and open but must sign in to star or report", async () => {

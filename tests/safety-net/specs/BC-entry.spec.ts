@@ -210,7 +210,7 @@ test("BC-011 Opening Settings or the room list closes the Broadcast card", async
     await openBroadcast(page);
     const explore = isPhone(testInfo)
         ? page.getByTestId("explore-tile")
-        : page.getByRole("button", { name: /^Explore/ });
+        : page.getByTestId("explore-button");
     await expect(explore, "room list entry").toBeVisible();
     await explore.click();
     await expect(panel(page)).toBeHidden();

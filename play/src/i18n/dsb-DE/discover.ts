@@ -1,7 +1,7 @@
 import type en from "../en-US/discover";
 const discover: typeof en = {
     title: "Wótkryś",
-    line: "Wót luźi napórane, do pokazanja pśeglědane",
+    line: "Wót luźi napórane",
     search: "Graśe, nałoženja a Brick-pśedłogi pytaś",
     results: "Wuslědki za „{query}“",
     shelves: "Regale",
@@ -51,7 +51,9 @@ const discover: typeof en = {
     sent: "Zdźěleńka pósłana",
     cancel: "Pśetergnuś",
     signIn: "Pśizjawiś",
-    empty: "Hyšći nic njejo nalicone",
+    newHere: "Nowe wěcy se how pó krotkem pśeglědanju pokazuju.",
+    makeWithBrick: "Napóraj něco ze swójim Brickom",
+    others: "Glědaj, což su druge napórali",
     noResults: "Žedne wuslědki",
     offline: "Wótkryś njejo dostupne.",
     retry: "Hyšći raz wopytaś",

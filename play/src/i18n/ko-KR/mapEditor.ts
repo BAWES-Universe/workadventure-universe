@@ -402,6 +402,7 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         },
     },
     explorer: {
+        map: "지도",
         title: "방 탐색",
         description:
             "방을 탐색하면서 이곳저곳을 돌아다니고 오브젝트와 상호작용할 수 있습니다. '탐색' 모드와 '검색' 모드 두 가지가 있습니다. 검색 모드에서는 방 안의 오브젝트와 영역을 검색/필터링할 수 있고, 탐색 모드에서는 자유롭게 이동할 수 있습니다.",

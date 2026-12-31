@@ -1,7 +1,7 @@
 import type en from "../en-US/discover";
 const discover: typeof en = {
     title: "Descobreix",
-    line: "Coses fetes per la gent, revisades abans de mostrar-se",
+    line: "Coses fetes per la gent",
     search: "Cerca jocs, apps i plantilles de Brick",
     results: "Resultats per a «{query}»",
     shelves: "Prestatges",
@@ -51,7 +51,9 @@ const discover: typeof en = {
     sent: "Denúncia enviada",
     cancel: "Cancel·la",
     signIn: "Inicia la sessió",
-    empty: "Encara no hi ha res",
+    newHere: "Les novetats apareixen aquí després d’una revisió ràpida.",
+    makeWithBrick: "Crea alguna cosa amb el teu Brick",
+    others: "Mira què han fet els altres",
     noResults: "Cap resultat",
     offline: "No s’ha pogut accedir a Descobreix.",
     retry: "Torna-ho a provar",

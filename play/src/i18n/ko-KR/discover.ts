@@ -1,7 +1,7 @@
 import type en from "../en-US/discover";
 const discover: typeof en = {
     title: "둘러보기",
-    line: "사람들이 만든 것, 검토 후 표시됩니다",
+    line: "사람들이 만든 것",
     search: "게임, 앱, Brick 템플릿 검색",
     results: "“{query}” 검색 결과",
     shelves: "선반",
@@ -51,7 +51,9 @@ const discover: typeof en = {
     sent: "신고를 보냈습니다",
     cancel: "취소",
     signIn: "로그인",
-    empty: "아직 아무것도 없습니다",
+    newHere: "새 작품은 간단한 검토 후 여기에 표시됩니다.",
+    makeWithBrick: "Brick과 함께 만들기",
+    others: "다른 사람들이 만든 것 보기",
     noResults: "결과 없음",
     offline: "둘러보기에 연결할 수 없습니다.",
     retry: "다시 시도",

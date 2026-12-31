@@ -1,7 +1,7 @@
 import type en from "../en-US/discover";
 const discover: typeof en = {
     title: "发现",
-    line: "大家的作品，审核后才展示",
+    line: "大家的作品",
     search: "搜索游戏、应用和 Brick 模板",
     results: "“{query}”的结果",
     shelves: "分类架",
@@ -51,7 +51,9 @@ const discover: typeof en = {
     sent: "举报已发送",
     cancel: "取消",
     signIn: "登录",
-    empty: "暂无内容",
+    newHere: "新作品经过快速审核后会显示在这里。",
+    makeWithBrick: "和你的 Brick 一起创作",
+    others: "看看别人做了什么",
     noResults: "没有结果",
     offline: "无法连接“发现”。",
     retry: "重试",
