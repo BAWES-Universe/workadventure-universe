@@ -113,11 +113,16 @@ export interface PersonalInfo {
     drawnFrom?: Record<string, number>;
 }
 
+/** How many requests to another Brick a chat's memory remembers it has written down: far more than can be open at once. */
+export const KEPT_WORK_MAX = 100;
+
 export interface RelationshipContext {
     firstMet: number;           // Timestamp of first conversation
     lastMet: number;            // Timestamp of last conversation
     totalConversations: number; // Number of conversations
     totalMessages: number;      // Total messages exchanged
+    /** The latest requests to another Brick whose outcome is already in the history (game #2277): offered again, it is not added again, however far the history has moved on. */
+    keptWork?: string[];
     importantEvents: Array<{    // Significant events in relationship
         event: string;
         timestamp: number;
@@ -209,6 +214,12 @@ export interface BotPlayerMemory {
     dmRoomId?: string;
     /** The Matrix event of the message this turn answers (the start of a computer job is keyed by it). Runtime only. */
     dmEventId?: string;
+    /** What the owner just wrote in this chat and the files sent with it: all a request to another Brick may be made from (game #2277). This turn only. */
+    workRequest?: { instruction: string; files: import('../ai/BrickTasks').WorkTurn['files'] };
+    /** The request tools' view of this reply (who asks, from which message, on which route). This turn only. */
+    workTurn?: import('../ai/BrickTasks').WorkTurn;
+    /** The id of the request this reply made: the reply carries it, so the game draws the job card. */
+    pendingWork?: string;
     /** When that message was written (its `origin_server_ts`). Runtime only. */
     dmEventTs?: number;
     /** Set only for a turn that may offer to ask a friend's Brick: the message, reread, and the model's call. Runtime only. */

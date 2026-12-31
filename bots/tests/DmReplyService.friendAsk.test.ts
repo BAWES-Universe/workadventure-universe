@@ -58,6 +58,12 @@ describe('a reply that asked a friend', () => {
         expect(await reply(onlyAsked)).toBe(card);
     });
 
+    it('keeps a request sent to another of the owner’s Bricks in the same turn', async () => {
+        const made = await reply(onlyAsked, (held) => (held.pendingWork = 'job-1'));
+        expect(made.work).toBe('job-1');
+        expect(made.answeredTogether).toBeUndefined();
+    });
+
     it('still delivers a file made in the same turn', async () => {
         const made = await reply(
             [{ reset: true, content: '', done: false }, { content: '', done: true }],
