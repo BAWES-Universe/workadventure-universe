@@ -17,6 +17,8 @@ export interface ShowcaseWorkSummary {
 export class ShowcaseWorkCoWebsite extends SimpleCoWebsite {
     /** The version the Showcase listed when it was last asked for. */
     readonly version: Writable<number>;
+    /** Counts the times this open window was asked for again: one that is not showing the work then asks again. */
+    readonly asked = writable(0);
     readonly summary: Writable<ShowcaseWorkSummary>;
 
     constructor(

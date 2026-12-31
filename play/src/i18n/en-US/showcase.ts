@@ -62,6 +62,7 @@ const showcase = {
     cantOpen: "You can’t open this",
     takenOut: "It was taken out of the Showcase, or you’re no longer a member.",
     leftTitle: "Your work in Showcases you left",
+    closedBar: "Closed after an hour, so the Showcase stays with its members",
     reopenAnyone: "Opening it again lets anyone see these collections:",
 };
 export default showcase;

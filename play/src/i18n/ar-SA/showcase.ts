@@ -63,6 +63,7 @@ const showcase: ShowcaseWords = {
     cantOpen: "لا يمكنك فتح هذا",
     takenOut: "أُخرج من المعرض، أو لم تعد عضوًا.",
     leftTitle: "أعمالك في معارض غادرتها",
+    closedBar: "أُغلقت بعد ساعة، كي يبقى المعرض لأعضائه",
     reopenAnyone: "إعادة فتحه تتيح للجميع رؤية هذه المجموعات:",
 };
 export default showcase;

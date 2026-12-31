@@ -279,6 +279,7 @@ describe("Discover proxy", () => {
             ["changed", "changed"],
             ["full", "full"],
             ["too_many", "too_many"],
+            ["removed", "removed"],
             ["not_found", "refused"],
             ["Private text", "refused"],
         ];

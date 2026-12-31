@@ -12,6 +12,7 @@
     import {
         changeShowcase,
         getCandidates,
+        getShowcase,
         refusal,
         seenBy,
         type Refusal,
@@ -51,6 +52,14 @@
     }
     if (signedIn) void load();
 
+    async function reread() {
+        try {
+            done(await getShowcase({ universeId: view.universeId }));
+        } catch {
+            // The next refusal tries again
+        }
+    }
+
     async function offer() {
         if (!picked || busy) return;
         const { kind, subjectId, version } = picked;
@@ -72,6 +81,8 @@
             // What can be offered is not what it was: read it again
             if (failed === "notListed" || failed === "changed") {
                 const why = failed;
+                // The universe may have turned private or public since: who would see it is read again too
+                if (why === "changed") await reread();
                 await load();
                 // eslint-disable-next-line require-atomic-updates -- busy keeps a second tap out meanwhile.
                 failed = why;

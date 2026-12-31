@@ -63,6 +63,7 @@
     let loadFailed = false;
     let busy = false;
     let failed: Refusal | undefined;
+    let openFailed = false;
     let menu = false;
     let editing = false;
     let offering = false;
@@ -81,6 +82,7 @@
         shownAt = at;
         menu = editing = offering = sharing = creating = deleting = false;
         failed = undefined;
+        openFailed = false;
     }
     // Read again each time it comes back into sight: what was offered or added may have changed
     $: if (visible) void load();
@@ -120,6 +122,7 @@
 
     // A members-only entry is opened through the Showcase; anything else as Discover opens it
     function open(entry: ShowcaseEntry) {
+        openFailed = false;
         if (!entry.membersOnly) return onOpen(showcaseCard(entry));
         const credit = creditLine(entry, $locale);
         void openShowcaseWork(
@@ -127,7 +130,7 @@
             universe,
             entry,
             credit ? sw.byName.replace("{name}", () => credit) : ""
-        ).catch(() => (failed = "notSaved"));
+        ).catch(() => (openFailed = true));
     }
     function signInToSee() {
         rememberOffer(at.universeId, at.collectionId, false);
@@ -359,6 +362,7 @@
                         >
                     {/if}
                 </div>
+                {#if openFailed}<p role="alert">{discoverWords($locale).offline}</p>{/if}
                 {#if failed && !offering && !creating && !deleting}
                     <p role="alert">{failed === "notSaved" || failed === "notListed" ? sw.notSaved : w[failed]}</p>
                 {/if}

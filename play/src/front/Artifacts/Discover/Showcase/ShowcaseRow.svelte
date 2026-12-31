@@ -22,6 +22,7 @@
     $: cards = view?.open ? view.entries.slice(0, 8).map((entry) => ({ entry, card: showcaseCard(entry) })) : [];
 
     function open(entry: ShowcaseEntry, card: DiscoverCard) {
+        openFailed = false;
         if (!entry.membersOnly || !view) return onOpen(card);
         const credit = creditLine(entry, $locale);
         void openShowcaseWork(
@@ -29,11 +30,12 @@
             universe,
             entry,
             credit ? savedWords($locale).byName.replace("{name}", () => credit) : ""
-        ).catch(() => (failed = true));
+        ).catch(() => (openFailed = true));
     }
 
     let busy = false;
     let failed = false;
+    let openFailed = false;
     async function start() {
         if (!view || busy) return;
         const { universeId, open } = view;
@@ -75,7 +77,7 @@
             />
         {/each}
     </div>
-    {#if failed}<p role="alert">{discoverWords($locale).offline}</p>{/if}
+    {#if openFailed}<p role="alert">{discoverWords($locale).offline}</p>{/if}
 {:else if view?.organiser}
     <button type="button" class="start" data-testid="showcaseStart" disabled={busy} on:click={start}>
         <span class="plus" aria-hidden="true"><IconPlus font-size="20" /></span>

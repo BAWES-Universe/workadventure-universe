@@ -1,7 +1,9 @@
 <script lang="ts">
     import { onDestroy } from "svelte";
+    import { get } from "svelte/store";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import { showcaseWords } from "../../../i18n/showcase";
+    import { libraryWords } from "../../../i18n/library";
     import type { ShowcaseWorkCoWebsite } from "../../WebRtc/CoWebsite/ShowcaseWorkCoWebsite";
     import { getShowcase, openShowcaseEntry, type ShowcaseOpened } from "../../Artifacts/Discover/Showcase/api";
     import TeamCopyStage from "../../Artifacts/Library/TeamCopyStage.svelte";
@@ -16,6 +18,7 @@
 
     const { universeId, entryId } = actualCowebsite;
     const versionStore = actualCowebsite.version;
+    const askedStore = actualCowebsite.asked;
     const summaryStore = actualCowebsite.summary;
 
     /** `gone`: not there for this person any more (taken out, or they are no longer a member). */
@@ -23,14 +26,21 @@
     let opened: ShowcaseOpened | undefined;
     let turn = 0;
     let shownVersion: number | null = null;
+    let timesAsked = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
 
     $: w = showcaseWords($locale);
     $: rtl = $locale.startsWith("ar");
     $: title = state === "gone" ? w.cantOpen : opened?.title ?? $summaryStore.title;
     $: badge = artifactBadge(artifactKindOf(opened?.kind ?? $summaryStore.kind), $LL);
-    // The maker moved it to a newer version, and it was opened again
-    $: if ($versionStore !== shownVersion) void load($versionStore);
+    $: follow($versionStore, $askedStore);
+
+    /** Another version than the one asked for, or the card tapped again while the work is not on screen: ask. */
+    function follow(version: number, times: number) {
+        const again = times !== timesAsked;
+        timesAsked = times;
+        if (version !== shownVersion || (again && state !== "ready" && state !== "opening")) void load(version);
+    }
 
     function close() {
         clearTimeout(timer);
@@ -85,7 +95,11 @@
                 const rows = view ? [...view.entries, ...[...view.mine, ...view.offered].map((row) => row.item)] : [];
                 const entry = rows.find((one) => one.entryId === entryId && one.membersOnly);
                 if (!entry) refuse();
-                else if (entry.version !== shown) void load(entry.version);
+                // Through the store, so it is asked for once
+                else if (entry.version !== shown) {
+                    if (get(versionStore) === entry.version) void load(entry.version);
+                    else versionStore.set(entry.version);
+                }
             })
             .catch(() => {
                 if (request !== turn) return;
@@ -116,10 +130,12 @@
     {#if state === "ready" || state === "closed"}
         <div class="bar" role="status">
             <IconLock font-size="16" />
-            <span><bdi>{$summaryStore.universe}</bdi> · {w.onlyMembers}</span>
+            <span
+                >{#if state === "closed"}{w.closedBar}{:else}<bdi>{$summaryStore.universe}</bdi> · {w.onlyMembers}{/if}</span
+            >
             {#if state === "closed"}
                 <button type="button" data-testid="showcaseWorkReopen" on:click={() => load($versionStore)}
-                    >{$LL.chat.artifacts.tryAgain()}</button
+                    >{libraryWords($locale).reopen}</button
                 >
             {/if}
         </div>

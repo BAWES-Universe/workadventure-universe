@@ -29,6 +29,7 @@ export async function openShowcaseWork(
     );
     if (existing instanceof ShowcaseWorkCoWebsite) {
         existing.version.set(entry.version);
+        existing.asked.update((times) => times + 1);
         if (get(coWebsites).length > 1) {
             coWebsites.remove(existing);
             coWebsites.add(existing);

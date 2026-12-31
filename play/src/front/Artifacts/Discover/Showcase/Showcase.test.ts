@@ -377,6 +377,48 @@ describe("a Showcase for members", () => {
         );
     });
 
+    it("reads who would see it again when an offer is refused because that changed", async () => {
+        const answer = fixture.post.getMockImplementation();
+        let refused = false;
+        fixture.post.mockImplementation((path: string, body) => {
+            const result = answer?.(path, body);
+            if (body?.action !== "offer" || refused) return result;
+            refused = true;
+            // The universe turned public while the sheet was open
+            showcase = showing;
+            return result;
+        });
+        const send = globalThis.fetch;
+        let fail = true;
+        vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+            const result = await send(url, init);
+            if (!fail || typeof init.body !== "string" || !init.body.includes('"offer"')) return result;
+            fail = false;
+            return { ok: false, status: 409, json: () => Promise.resolve({ error: "changed" }) };
+        });
+        mount();
+        await click("showcaseAll");
+        await click("showcaseOffer");
+        await shown("only Falcon Team’s members can see it");
+        await click("showcaseSend");
+        await vi.waitFor(() => expect(called("get").length).toBeGreaterThan(1));
+        await vi.waitFor(() => expect(lookup("showcaseSend")?.disabled).toBe(false));
+        await click("showcaseSend");
+        await vi.waitFor(() => expect(called("offer")[1]).toMatchObject({ audience: "anyone" }));
+    });
+
+    it("says a work could not be opened, not that something was not saved", async () => {
+        fixture.openWork.mockRejectedValueOnce(new Error("offline"));
+        mount();
+        await shown("Only members can see this");
+        const open = () => document.querySelector<HTMLButtonElement>('[data-testid="discoverOpen"]')?.click();
+        open();
+        await shown("Couldn’t reach Discover.");
+        fixture.openWork.mockResolvedValueOnce(undefined);
+        open();
+        await vi.waitFor(() => expect(document.body.textContent).not.toContain("Couldn’t reach Discover."));
+    });
+
     it("asks who a new collection is for, members unless said otherwise", async () => {
         showcase = { ...team, organiser: true };
         mount();
