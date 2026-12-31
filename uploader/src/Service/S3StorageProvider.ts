@@ -79,7 +79,13 @@ export class S3StorageProvider implements StorageProvider {
     /** A stored file's bytes, or one part of them (both ends included). */
     read(key: string, part?: { start: number; end: number }): Readable {
         const range = part ? { Range: `bytes=${part.start}-${part.end}` } : {};
-        return this.S3().getObject({ Bucket: this.bucketName, Key: key, ...range }).createReadStream();
+        const request = this.S3().getObject({ Bucket: this.bucketName, Key: key, ...range });
+        const stream = request.createReadStream();
+        // Closing the stream does not end the request: a cancelled download would hold its connection to storage.
+        stream.once("close", () => {
+            if (!stream.readableEnded) request.abort();
+        });
+        return stream;
     }
 
     async deleteFileById(fileId: string): Promise<void> {
