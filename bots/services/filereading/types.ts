@@ -4,6 +4,10 @@
  */
 
 import type { SheetPreview } from './limits';
+import type { SheetCheckOp, SheetCheckResult, SheetOp, SheetOpResult } from './sheetOpTypes';
+
+/** The most a job's description (everything but the file) may be in the parser process's input. */
+export const MAX_JOB_BYTES = 64 * 1024;
 
 /** Which reader a file goes to. */
 export type ReaderKind = 'word' | 'spreadsheet' | 'presentation' | 'archive' | 'pdf';
@@ -18,6 +22,12 @@ export interface ReadJob {
     maxChars: number;
     /** How long the reader may spend, in milliseconds; it stops early and says so rather than run past it. */
     timeLimitMs: number;
+    /** A spreadsheet only: copy, split or change it instead of reading it (#2200). */
+    op?: SheetOp;
+    /** Orbit's file creation limits when this operation started, carried into the separate reader process. */
+    make?: { maxBytes: number; maxCells: number; maxTabs: number };
+    /** A spreadsheet only: count it or compare it with its source (#2200). */
+    check?: SheetCheckOp;
     /** A ZIP: the sizes Orbit's Limits page sets; the reader's own (READ_LIMITS.zip) for any that is not given. */
     zip?: ZipSizeLimits;
 }
@@ -67,6 +77,10 @@ export interface ReadOutput {
     outcome?: ReadOutcome;
     /** Set by a reader that read the file and found no text in it: a caller reads this, never the words of `text` (a file's own words can look like a diagnostic). */
     noText?: boolean;
+    /** What a spreadsheet operation made, or why it made nothing. */
+    op?: SheetOpResult;
+    /** What a spreadsheet check counted or found. */
+    check?: SheetCheckResult;
 }
 
 /** A refusal with a reason a person can be told; the reader's caller turns it into a plain line. */
