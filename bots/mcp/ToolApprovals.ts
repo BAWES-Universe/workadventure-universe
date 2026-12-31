@@ -276,8 +276,10 @@ interface Card {
     batch?: BatchKind;
     /** What a bubble's lines call this card when its title holds an amount: the tool's own title. */
     lineTitle?: string;
-    /** Its tool is running now: the end of the run draws the card. */
+    /** A tap on it is being carried out: the end of that draws the card. */
     running?: boolean;
+    /** A slow edit of the waiting card returned meanwhile, so the chat may still show the buttons. */
+    overdrawn?: boolean;
 }
 
 /** The card as its question out loud leaves it: a spoken yes answers it, or only a tap does, with who and how much either way. */
@@ -1112,10 +1114,16 @@ export class ToolApprovals {
         if (!answer && card.facts.sayYes && !card.saidYes && !this.yesCounts(id, card.facts.action.revision, card.botId, card.roomId, card.person)) card.facts = { ...card.facts, sayYes: false, pay: undefined };
         // What it ended with, for a person who comes back to the bubble (#1658)
         card.lastAnswer = answer;
+        // This ending goes out after any waiting edit that has returned
+        if (answer) card.overdrawn = false;
         const shown = await this.put(id, card, buildAsk(card.facts, this.now(), answer), answer !== undefined);
         // A tap settled the card while this edit of the waiting card was on its way: the chat may have taken it last, so the
-        // ending is drawn again. With no ending drawn yet, the one still to come follows this edit, as it does while the tool runs
-        if (!answer && !card.waiting && !card.running && card.lastAnswer) await this.redraw(id, card, undefined, card.lastAnswer);
+        // ending is drawn again. With no ending drawn yet, the one still to come follows this edit. While a tap is being carried
+        // out it waits for the end of it
+        if (!answer && !card.waiting && card.lastAnswer) {
+            if (card.running) card.overdrawn = true;
+            else await this.redraw(id, card, undefined, card.lastAnswer);
+        }
         return shown;
     }
 
@@ -1352,6 +1360,8 @@ export class ToolApprovals {
         const { botId, roomId, person } = card;
         const action = await this.deps.orbit.read(botId, id);
         if (!action || action.requesterKey !== person.uuid || action.status !== 'closed' || action.closedReason === 'declined') return;
+        // A new card would lose whose work it was and run as this Brick
+        if (isWork(action)) return void (await this.tell(botId, roomId, person, 'That changed since, so I need you to ask me again.'));
         // What would be forgotten was not saved with the card, so a new one could not say it
         if (action.toolFingerprint === OWN_ACTION_FINGERPRINT && ownArgsOf(action.arguments)?.kind === 'forget') {
             return void (await this.tell(botId, roomId, person, 'Ask me again, so I can say what would be forgotten.'));
@@ -1431,6 +1441,7 @@ export class ToolApprovals {
             }
             const action = claim.action;
             attempt = { attemptId: claim.attemptId, action };
+            card.running = true;
             // The person has answered: the card they tapped shows their pick now, not only once the tool is done, so the game takes
             // it off the waiting cards and brings the next one forward while this runs. The end of the run adds how it went. (A card
             // this process never sent, after a restart, still gets one new notice, at the end.)
@@ -1493,8 +1504,7 @@ export class ToolApprovals {
             started = true;
             // The request this tap belongs to, taken before the tool runs: a person who writes again meanwhile starts a new one
             const requestEpoch = this.made.epochOf(this.countKey(botId, roomId, person));
-            card.running = true;
-            const result = await this.deps.tools.run(executionId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, approved: true, afterCard: (task) => void afterCard.push(task), ...(card.spoken !== undefined ? { spoken: card.spoken } : {}), ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) }).finally(() => (card.running = false));
+            const result = await this.deps.tools.run(executionId, entry, action.toolName, action.arguments, person.uuid, { heading: action.heading, callId: claim.attemptId, approved: true, afterCard: (task) => void afterCard.push(task), ...(card.spoken !== undefined ? { spoken: card.spoken } : {}), ...(card.askedAt !== undefined ? { askedAt: card.askedAt } : {}), ...(approvedAtOf(action) !== undefined ? { approvedAt: approvedAtOf(action) } : {}) });
             // GitHub's card is taken out first, so no line the card or the bot reads holds it; it goes to the owner once the run is told
             const access = pluckGitHubAccess(result);
             this.noteResult(botId, roomId, person.uuid, entry, action.toolName, action.arguments, result);
@@ -1543,6 +1553,9 @@ export class ToolApprovals {
         } finally {
             this.dispatching.delete(id);
             card.waiting = false;
+            card.running = false;
+            // Nothing drew the card since that edit (the outcome was not Orbit's to show): put back what it showed last
+            if (card.overdrawn && card.lastAnswer) await this.redraw(id, card, undefined, card.lastAnswer);
             this.yesEnded(id, ended);
             if (showAccess) await showAccess();
         }

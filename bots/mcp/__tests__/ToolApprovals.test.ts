@@ -297,6 +297,33 @@ describe('a card that also asks about changing a GitHub workflow (consensus 9 De
         expect(field(held.sent.at(-1)!.content).answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
     });
 
+    it('keeps how the run ended when the slow edit returns while Orbit is still being told', async () => {
+        let release: () => void = () => undefined;
+        const held = setup({ hold: { call: 1, until: new Promise<void>((resolve) => (release = resolve)) } });
+        const finish = held.orbit.finish.bind(held.orbit);
+        let told: () => void = () => undefined;
+        const telling = new Promise<void>((resolve) => (told = resolve));
+        vi.spyOn(held.orbit, 'finish').mockImplementation(async (...args: Parameters<typeof finish>) => {
+            await telling;
+            return finish(...args);
+        });
+        await held.approvals.propose(input());
+        const edited = held.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
+        await settle();
+        await held.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        const before = held.sent.length;
+        release();
+        await edited;
+        await settle();
+        // Only the slow edit itself: a redraw of the bare pick now could land after the ending and hide it
+        expect(held.sent).toHaveLength(before + 1);
+        told();
+        await settle();
+        await settle();
+        expect(field(held.sent.at(-1)!.content).answer).toMatchObject({ option: 'approve', result: 'Created WEB-12' });
+    });
+
     it('stops a tap on a card that did not ask about a workflow when the check now finds the change touches one, and runs nothing', async () => {
         await s.approvals.propose(input({ decision: { ...ASK, workflowUnchecked: true } }));
         s.decide.mockResolvedValue({ ...ASK, coversWorkflows: true });
