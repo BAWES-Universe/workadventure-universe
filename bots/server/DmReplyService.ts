@@ -36,7 +36,7 @@ import type { AppOfferNote, BrickNote, BrickOfferNote, ReportSentNote } from '..
 import { reportSentText } from '../ai/ReportTools';
 import { workSentText } from './BrickWorkMessages';
 import type { AnswersNote } from '../ai/AnswerTools';
-import { SPOKEN_TURN, SYSTEM_NOTE_TURN } from '../ai/brickRules';
+import { DEVICE_ASKS_BRICKS, SPOKEN_TURN, SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 import { isArabic, type ComputerYes } from '../mcp/SpokenAsk';
@@ -802,7 +802,7 @@ export class DmReplyService extends BaseBehavior {
         // A person's own first Brick can make Bricks and suggest one (#1996)
         this.aiService.noteBrick?.(botId, config.brick, config.name);
         this.aiService.noteAnswerLength?.(botId, config.behaviorConfig);
-        const chatInstructions = hooks.device ? `${instructionsFor(config)}${SPOKEN_TURN}` : instructionsFor(config);
+        const chatInstructions = hooks.device ? `${instructionsFor(config)}${SPOKEN_TURN}${DEVICE_ASKS_BRICKS}` : instructionsFor(config);
         const playerId = this.playerIdFor(person.matrixUserId);
         const memory = this.conversationMemory;
 

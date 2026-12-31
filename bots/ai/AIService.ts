@@ -230,7 +230,7 @@ import { brickFollowUpRules } from './brickRules';
 import { knownLookUp, takesAway } from '../mcp/SaidBack';
 import { brickAbilitiesNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
-import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, keepCancelled, noteCancel, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
+import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, keepCancelled, noteCancel, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, isWorkTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
 import { addTurnMedia, startTurnMedia, turnMediaNotice, type TurnMedia } from './ArtifactMedia';
 import { keepSongs, makesSongs, songTitle } from './MusicArtifacts';
@@ -6786,7 +6786,9 @@ ${toolsOffClosing()}`;
                 let acceptedTask: string | undefined;
                 // Said out loud in a call (game #2004): what spends and has no card of its own waits for a typed line (see SpokenTurn)
                 const saidOutLoud = this.saidOutLoud(botId, playerId, botClient);
-                if (saidOutLoud && !toolServerMap?.has(toolCall.name) && waitsForTyping(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments)) {
+                // From their own device, asking another of their Bricks is the yes, as typed (#2380). The task is still read from their words alone
+                const deviceAsk = saidOutLoud && isWorkTool(toolCall.name) && playerId !== undefined && !!this.conversationMemory?.getMemory(botId!, playerId)?.dmVia;
+                if (saidOutLoud && !deviceAsk && !toolServerMap?.has(toolCall.name) && waitsForTyping(toolCall.name, typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments)) {
                     // What can't be undone and has no card when typed waits on one that names it (OwnActions). Only where the typed path would offer the tool
                     const spokenArgs = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : (toolCall.arguments ?? {});
                     const offered = !forOthers && !botClient && (toolCall.name === FORGET_MEMORY_TOOL ? channel === 'dm' && this.memoryToolsOn(botId, botClient)
