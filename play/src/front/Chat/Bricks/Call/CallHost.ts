@@ -5,8 +5,7 @@ import { localUserStore } from "../../../Connection/LocalUserStore";
 import { gameSceneStore } from "../../../Stores/GameSceneStore";
 import { setCallMicGate } from "../../../Space/CallMicGate";
 import { localVoiceIndicatorStore, requestedMicrophoneState } from "../../../Stores/MediaStore";
-import { botCallStore, callFeelingStore, callStopSpeakingStore } from "./CallStore";
-import { carryCall, type CallChatSpace } from "./CallChat";
+import { botCallStore } from "./CallStore";
 import { createCallConnection, type CallSpaceLike } from "./CallConnection";
 import { createCallRuntime } from "./CallRuntime";
 import { nearbyNowFor } from "./NearbyNow";
@@ -49,16 +48,6 @@ export const callConnection = createCallConnection({
     },
     leaveSpace: (space) => (callScene ?? currentScene()).spaceRegistry.leaveSpace(space as never),
     setGate: setCallMicGate,
-    carry: (botId, space, room) =>
-        carryCall({
-            botId,
-            space: space as unknown as CallChatSpace,
-            room,
-            store: botCallStore,
-            stopSpeaking: callStopSpeakingStore,
-            feeling: callFeelingStore,
-            now: () => Date.now(),
-        }),
     microphone: {
         isOn: () => get(requestedMicrophoneState),
         turnOn: () => requestedMicrophoneState.enableMicrophone(),

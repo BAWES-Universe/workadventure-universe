@@ -6,7 +6,7 @@ import { derived, get, writable, readable } from "svelte/store";
 import { v4 as uuidv4 } from "uuid";
 import { Subject, type Subscription } from "rxjs";
 import type { CharacterTextureMessage, SpaceMessageQuote, SpaceMessageReaction } from "@workadventure/messages";
-import { AvailabilityStatus, FilterType } from "@workadventure/messages";
+import { AvailabilityStatus, FilterType, VoiceModeChoiceMessage } from "@workadventure/messages";
 import { ChatMessageTypes } from "@workadventure/shared-utils";
 import { asError } from "catch-unknown";
 import { eventToAbortReason } from "@workadventure/shared-utils/src/Abort/raceAbort";
@@ -46,7 +46,11 @@ import { botAskTapJson, readNearbyBotAsk, type BotAsk, type BotAskTap } from "..
 import { continuePrivatelyTapJson } from "../../Bots/PrivateAnswer";
 import {
     afterTypedSend,
-    applyDraftEvent,
+    actionableDraft,
+    cardToShow,
+    sameTurn,
+    waitingCount,
+    VoiceDraftHistory,
     discardDraft,
     editDraft,
     parseBotVoiceDraft,
@@ -54,6 +58,7 @@ import {
     type BotVoiceDraft,
     type SpokenLine,
 } from "../../Bots/BotVoiceDraft";
+import { VOICE_SIGN_MS, voiceForMeStore } from "../../Bots/VoiceForMe";
 import { msUntilStale, parseBotSteps, stoppedIfStale, type BotSteps } from "../../Bots/BotSteps";
 import {
     clearBotWork,
@@ -358,6 +363,11 @@ export class ProximityChatRoom implements ChatRoom {
      * What a voice bot hears this person say (#1664), for them only, above the message box: words filling in, and
      * words that did not come through.
      */
+    private draftHistory = new VoiceDraftHistory();
+    /** Each waiting line, by its bot and turn: when it arrived, and what its bot was last told about seeing its card. */
+    private readonly voiceWaiting = new Map<string, { since: number; told?: boolean }>();
+    private voiceViewUnwatch: (() => void) | undefined;
+    private voiceSignTimer: ReturnType<typeof setTimeout> | undefined;
     readonly voiceDrafts: Writable<BotVoiceDraft[]> = writable([]);
     /**
      * Words for the message box, as Edit puts them: what the person was still saying when they sent a typed line.
@@ -884,6 +894,12 @@ export class ProximityChatRoom implements ChatRoom {
 
     private addOutcomingUser(spaceUser: SpaceUserExtended): void {
         forgetBotFeelings(spaceUser.spaceUserId);
+        if (isBotUser(spaceUser)) {
+            // Words that did not come through stay: they are the person's own, to edit or send
+            this.voiceDrafts.update((drafts) =>
+                drafts.filter((draft) => draft.botSpaceUserId !== spaceUser.spaceUserId || draft.state === "lost")
+            );
+        }
         this.sendMessage(get(LL).chat.timeLine.outcoming({ userName: spaceUser.name }), "outcoming", false);
         this.removeTypingUserbyID(spaceUser.spaceUserId.toString());
 
@@ -1211,13 +1227,31 @@ export class ProximityChatRoom implements ChatRoom {
         if (reply && reply.sender === sender) reply.message.keptQuiet.set(how);
     }
 
-    /** What a voice bot says it hears. A finished stretch whose every word came through goes out as this person's own line. */
+    /** Only an accepted final or a private confirmation of this person's Send can post a spoken line. */
     private onVoiceDraft(event: NonNullable<ReturnType<typeof parseBotVoiceDraft>>): void {
-        const change = applyDraftEvent(get(this.voiceDrafts), event);
+        const before = get(this.voiceDrafts);
+        const change = this.draftHistory.apply(before, event);
         this.voiceDrafts.set(change.drafts);
+        // A review evicted by a newer card, or handed to the composer because of typing, no longer needs a server copy.
+        for (const old of before) {
+            if (
+                (old.state === "review" || old.state === "sending") &&
+                !change.drafts.some((draft) => sameTurn(draft, old)) &&
+                event.kind !== "confirmed" &&
+                event.kind !== "cleared"
+            ) {
+                this.answerReview(old, false);
+            }
+        }
+        if (event.kind === "review" && change.toComposer) this.answerReview(event, false);
         if (change.send) this.sendSpokenLine(change.send);
         if (change.toComposer) this.voiceWordsForComposer.next(change.toComposer);
-        if (event.kind === "lost" && change.drafts.some((draft) => draft.turnId === event.turnId)) {
+        this.showVoiceCardState();
+        // A line the bot was not sure was for it never opens the chat: it shows a sign on the Voice button instead
+        if (
+            event.kind === "lost" &&
+            change.drafts.some((draft) => draft.botId === event.botId && draft.turnId === event.turnId)
+        ) {
             // Words that did not come through wait for a choice: the chat opens if it is closed
             openChat("bubble");
             this.showIfNothingOpen();
@@ -1240,22 +1274,51 @@ export class ProximityChatRoom implements ChatRoom {
         );
     }
 
-    /** Send on a draft offered back: its words go out as their line. */
-    sendVoiceDraft(turnId: string): void {
-        const change = sendDraft(get(this.voiceDrafts), turnId);
+    private answerReview(
+        draft: Pick<BotVoiceDraft, "botSpaceUserId" | "turnId"> | undefined,
+        confirm: boolean
+    ): boolean {
+        const space = this._space;
+        if (!draft?.botSpaceUserId || !space || space.destroyed || !this.users?.has(draft.botSpaceUserId)) return false;
+        space.emitPrivateMessage(
+            {
+                $case: "voiceModeChoice",
+                voiceModeChoice: VoiceModeChoiceMessage.create(
+                    confirm ? { confirmVoiceTurn: draft.turnId } : { discardVoiceTurn: draft.turnId }
+                ),
+            },
+            draft.botSpaceUserId
+        );
+        return true;
+    }
+
+    /** Only a review has a copy waiting at the bot: words that were lost have none to drop. */
+    private dropReview(draft: BotVoiceDraft | undefined): void {
+        if (draft?.state === "review" || draft?.state === "sending") this.answerReview(draft, false);
+    }
+
+    /** Send on a review requests permission privately first. */
+    sendVoiceDraft(turnId: string, botId: string): void {
+        const change = sendDraft(get(this.voiceDrafts), turnId, botId);
+        if (change.confirm && !this.answerReview(change.confirm, true)) return;
         this.voiceDrafts.set(change.drafts);
         if (change.send) this.sendSpokenLine(change.send);
+        this.showVoiceCardState();
     }
 
     /** Discard: the words are gone. */
-    discardVoiceDraft(turnId: string): void {
-        this.voiceDrafts.set(discardDraft(get(this.voiceDrafts), turnId));
+    discardVoiceDraft(turnId: string, botId: string): void {
+        this.dropReview(actionableDraft(get(this.voiceDrafts), turnId, botId));
+        this.voiceDrafts.set(discardDraft(get(this.voiceDrafts), turnId, botId));
+        this.showVoiceCardState();
     }
 
     /** Edit: the words leave the draft, to be put in the message box and sent as typed. Undefined if there is nothing to edit. */
-    editVoiceDraft(turnId: string): string | undefined {
-        const edited = editDraft(get(this.voiceDrafts), turnId);
+    editVoiceDraft(turnId: string, botId: string): string | undefined {
+        this.dropReview(actionableDraft(get(this.voiceDrafts), turnId, botId));
+        const edited = editDraft(get(this.voiceDrafts), turnId, botId);
         this.voiceDrafts.set(edited.drafts);
+        this.showVoiceCardState();
         return edited.text;
     }
 
@@ -1263,7 +1326,91 @@ export class ProximityChatRoom implements ChatRoom {
     private endVoiceDrafts(): void {
         this.spaceVoiceDraftSubscription?.unsubscribe();
         this.spaceVoiceDoneSubscription?.unsubscribe();
+        this.voiceViewUnwatch?.();
+        this.voiceViewUnwatch = undefined;
+        this.voiceWaiting.clear();
         this.voiceDrafts.set([]);
+        this.draftHistory = new VoiceDraftHistory();
+        this.showVoiceCardState();
+    }
+
+    /** Whether the person can see the card above the message box right now. A hidden browser tab is not seeing it. */
+    private voiceCardInView(): boolean {
+        return document.visibilityState === "visible" && !!isAChatRoomIsVisible() && get(selectedRoomStore) === this;
+    }
+
+    /** Looks again each time what the person sees changes: the chat, the room in it, or the browser tab. */
+    private watchVoiceCard(): void {
+        this.voiceViewUnwatch?.();
+        const look = () => this.showVoiceCardState();
+        const stores = [
+            chatVisibilityStore.subscribe(look),
+            selectedRoomStore.subscribe(look),
+            navChat.subscribe(look),
+        ];
+        document.addEventListener("visibilitychange", look);
+        this.voiceViewUnwatch = () => {
+            for (const unsubscribe of stores) unsubscribe();
+            document.removeEventListener("visibilitychange", look);
+        };
+    }
+
+    /**
+     * Tells each bot whether the card of its waiting line can be seen (it asks out loud only when it can't), and shows or
+     * takes away the sign on the Voice button.
+     */
+    private showVoiceCardState(): void {
+        const drafts = get(this.voiceDrafts);
+        const inView = this.voiceCardInView();
+        const waiting = drafts.filter((draft) => draft.state === "review");
+        const keys = new Set<string>();
+        for (const draft of waiting) {
+            const key = JSON.stringify([draft.botSpaceUserId, draft.botId, draft.turnId]);
+            keys.add(key);
+            let line = this.voiceWaiting.get(key);
+            if (!line) this.voiceWaiting.set(key, (line = { since: Date.now() }));
+            if (line.told !== inView && this.tellCardInView(draft, inView)) line.told = inView;
+        }
+        for (const key of this.voiceWaiting.keys()) if (!keys.has(key)) this.voiceWaiting.delete(key);
+
+        clearTimeout(this.voiceSignTimer);
+        const card = cardToShow(drafts);
+        const since =
+            card?.state === "review"
+                ? this.voiceWaiting.get(JSON.stringify([card.botSpaceUserId, card.botId, card.turnId]))?.since
+                : undefined;
+        const left = since === undefined ? 0 : since + VOICE_SIGN_MS - Date.now();
+        // One line that a yes can't send (the bot has asked something of its own since) has no sign: its card waits for a tap
+        const nothingToSay = !!card && !card.byVoice && waitingCount(drafts, card) === 1;
+        if (!card?.botSpaceUserId || inView || left <= 0 || nothingToSay) {
+            voiceForMeStore.set(undefined);
+            return;
+        }
+        voiceForMeStore.set({
+            botSpaceUserId: card.botSpaceUserId,
+            botName: card.botName,
+            byVoice: !!card.byVoice,
+            waiting: waitingCount(drafts, card),
+            open: () => {
+                openChat("bubble");
+                navChat.switchToChat();
+                this.showLatest();
+            },
+        });
+        this.voiceSignTimer = setTimeout(() => voiceForMeStore.set(undefined), left);
+    }
+
+    private tellCardInView(draft: BotVoiceDraft, inView: boolean): boolean {
+        const space = this._space;
+        if (!draft.botSpaceUserId || !space || space.destroyed || !this.users?.has(draft.botSpaceUserId)) return false;
+        space.emitPrivateMessage(
+            {
+                $case: "voiceModeChoice",
+                voiceModeChoice: VoiceModeChoiceMessage.create({ cardSeenTurn: draft.turnId, cardInView: inView }),
+            },
+            draft.botSpaceUserId
+        );
+        return true;
     }
 
     /** The fixed reply limit card, in place of the bot's last one, opening the chat if it is closed. */
@@ -2110,11 +2257,16 @@ export class ProximityChatRoom implements ChatRoom {
         // What a voice bot hears this person say (#1664), sent to them only. The pusher passes it on only from a bot
         // about itself; it is checked here again.
         this.spaceVoiceDraftSubscription?.unsubscribe();
+        this.watchVoiceCard();
         this.spaceVoiceDraftSubscription = this._space.observePrivateEvent("botVoiceDraft").subscribe((event) => {
             if (!isBotUser(event.sender) || event.sender.uuid !== `bot-${event.botVoiceDraft.botId}`) return;
             // A bot this person blocked shows nothing, as with its messages
             if (blackListManager.isBlackListed(event.sender.uuid)) return;
-            const draft = parseBotVoiceDraft(event.botVoiceDraft, event.botVoiceDraft.botName || event.sender.name);
+            const draft = parseBotVoiceDraft(
+                event.botVoiceDraft,
+                event.botVoiceDraft.botName || event.sender.name,
+                event.sender.spaceUserId
+            );
             if (draft) this.onVoiceDraft(draft);
         });
 

@@ -43,11 +43,6 @@ export function openArtifactFromLink(id: string, title: string): void {
     openArtifact(id, undefined, { title, kind: undefined, makerName: undefined }, undefined, true);
 }
 
-/** Opens an artifact's latest version for its owner's Share panel (see Share/open). */
-export function openArtifactForShare(id: string, title: string): void {
-    openArtifact(id, undefined, { title, kind: undefined, makerName: undefined }, undefined);
-}
-
 function openArtifact(
     id: string,
     chat: ArtifactChat | undefined,

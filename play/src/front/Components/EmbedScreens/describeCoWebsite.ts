@@ -7,6 +7,7 @@ import { FileViewerCoWebsite } from "../../WebRtc/CoWebsite/FileViewerCoWebsite"
 import { ArtifactCoWebsite } from "../../WebRtc/CoWebsite/ArtifactCoWebsite";
 import { YourArtifactsCoWebsite } from "../../WebRtc/CoWebsite/YourArtifactsCoWebsite";
 import { TeamCopyCoWebsite } from "../../WebRtc/CoWebsite/TeamCopyCoWebsite";
+import { ShowcaseWorkCoWebsite } from "../../WebRtc/CoWebsite/ShowcaseWorkCoWebsite";
 import { artifactKindOf } from "../../Artifacts/artifactCard";
 import { fill, libraryWords } from "../../../i18n/library";
 import { DriveCoWebsite } from "../../WebRtc/CoWebsite/DriveCoWebsite";
@@ -60,6 +61,10 @@ export function describeCoWebsite(coWebsite: CoWebsite, texts: TranslationFuncti
             badge: artifactBadge(artifactKindOf(kind), texts),
         };
     }
+    if (coWebsite instanceof ShowcaseWorkCoWebsite) {
+        const { title, kind, maker } = get(coWebsite.summary);
+        return { name: title, line: maker, badge: artifactBadge(artifactKindOf(kind), texts) };
+    }
     if (coWebsite instanceof YourArtifactsCoWebsite) {
         return {
             name: texts.chat.artifacts.yours(),
@@ -80,13 +85,15 @@ export function describeCoWebsite(coWebsite: CoWebsite, texts: TranslationFuncti
         const { source } = coWebsite;
         return {
             // A song is named as the chat player names it: a random file name says nothing.
-            name: source.audio ? audioFileTitle(source.name) ?? texts.chat.audioFile.untitled() : source.name,
+            name: source.audio
+                ? audioFileTitle(source.name) ?? texts.chat.audioFile.untitled()
+                : source.card?.title ?? source.name,
             line: source.sentByMe
                 ? texts.chat.fileViewer.fromYou()
                 : source.senderName
                 ? texts.chat.fileViewer.from({ name: source.senderName })
                 : "",
-            badge: fileBadgeFor(source.name),
+            badge: source.card?.badge ?? fileBadgeFor(source.name),
         };
     }
     if (coWebsite instanceof BBBCoWebsite) {

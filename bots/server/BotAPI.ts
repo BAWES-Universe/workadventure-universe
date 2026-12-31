@@ -733,7 +733,7 @@ export class BotAPI {
                     return;
                 }
 
-                const call = await this.botManager.startCall(botId, playerUuid, callId, req.sessionUuid);
+                const call = await this.botManager.startCall(botId, playerUuid, callId);
                 res.json({ botId, started: true, spaceName: call.spaceName });
             } catch (error: any) {
                 if (error instanceof BotCannotCallError) {

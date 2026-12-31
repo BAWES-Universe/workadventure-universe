@@ -3,6 +3,8 @@ import type { PublishState } from "./publishState";
 export const sharePictureWords = (locale: string) =>
     locale.startsWith("ar")
         ? {
+              share: "مشاركة",
+              close: "إغلاق",
               title: "هذا ما سيراه الآخرون",
               preparing: "جارٍ إعداد الصورة",
               unavailable: "لا توجد صورة بعد",
@@ -23,6 +25,8 @@ export const sharePictureWords = (locale: string) =>
               saving: "جارٍ الحفظ",
           }
         : {
+              share: "Share",
+              close: "Close",
               title: "This is what people see",
               preparing: "Making the picture",
               unavailable: "No picture yet",

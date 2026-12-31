@@ -9,12 +9,13 @@
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import { ReplyReviews, asReviewRequest, reviewAsked, reviewMoment, reviewSourceOf, reviewStopped, reviewStoppedBetween, type ReviewCardUpdate, type ReviewDone } from '../ai/ReviewCards';
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
 import { BaseBehavior } from '../behaviors/BaseBehavior';
 import { typedLanguages } from '../voice/NoteWords';
 import { BotClient } from '../client/BotClient';
-import { parseEmotionsFromResponse, appendStreamedChunk, moodOf } from '../ai/EmotionParser';
+import { parseEmotionsFromResponse, appendStreamedChunk } from '../ai/EmotionParser';
 import { cardTextsOf, wholeReplyOf, cardsForReply, shieldCards, type PendingCards, type ReplyCardsToSend } from '../ai/ReplyCards';
 import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerRequest';
 import { ROOM_CARD_MARK } from '../ai/AIService';
@@ -28,6 +29,7 @@ import type { ParsedFile } from '../services/FileParser';
 import { cutWithNote } from './BrickAppAnswer';
 import { withoutNoteIds, type ChatUpload } from '../services/ChatFiles';
 import { chatFileKeeper, sentMediaJob } from '../services/ChatFileKeeper';
+import { takeSheetParts } from '../ai/SpreadsheetTools';
 import type { BotConfiguration } from './AdminApiService';
 import { BrickLimitReached } from '../ai/BrickLimit';
 import { BRICK_CHAT_LINK } from '../ai/BrickTools';
@@ -136,17 +138,11 @@ export interface DmAttachment {
     name?: string;
     sizeBytes?: number | null;
     lengthSeconds?: number | null;
+    /** The message it came in. */
+    eventId?: string;
 }
 
 export interface DmReplyHooks {
-    /** This message was made from words the person said in a call: the stretch of speech it came from. */
-    spoken?: { turnId: string; words: string };
-    /** The message carries the mark of words said in a call, whether or not that call still hears it: what it says agrees to nothing (game #2004). */
-    outLoud?: boolean;
-    /** A later message of the person's is being answered together with this one. */
-    onMoreWords?: () => void;
-    /** Says an answer in the call: for a spoken line answered together with an earlier typed one, whose own reply knows of no call. */
-    sayAnswer?: (answer: DmReply) => Promise<void>;
     /** A change to how much it says was just saved: its card is written down as owed, and the id it is sent under is given back. */
     answersSaved?: (note: AnswersNote) => Promise<string | undefined>;
     /** Text the bot says before it runs a tool ("Let me look that up"), sent as its own message like a bubble. */
@@ -157,6 +153,12 @@ export interface DmReplyHooks {
      * sends the line, later ones update that same message. `text` is the line for chat apps that can't draw it.
      */
     onSteps?: (field: StepsField, text: string, fromReview?: boolean) => Promise<void>;
+    /** A card of a long review to show or update (see `ReviewCards`): one message per review and kind, updated in place. Never throws. */
+    onReviewCard?: (update: ReviewCardUpdate) => Promise<void>;
+    /** The notes of a finished review, when the reply that finished it has no words to come after. */
+    onReviewNotes?: (notes: string) => Promise<void>;
+    /** Where this request came in, in the order of messages and "Stop" taps (`reviewMoment`). Left out: now. */
+    askedAt?: number;
     /** The Matrix room the message came in. Live artifacts made in this chat belong to it. */
     roomId?: string;
     /** The Matrix event of the message (its id): the key of a computer start made for it is made from it, so the same event delivered again makes no second job. */
@@ -167,13 +169,6 @@ export interface DmReplyHooks {
     pointedArtifactIds?: string[];
     /** A line from the system about something the person did (a card they tapped), not words they typed: nothing is learned about them from it. */
     note?: boolean;
-    /**
-     * For a `note`: whether the request it carries on was said out loud in a call (game #2004), kept with whatever raised the line (the Connect offer, the approval
-     * card). Absent when nothing knows (a restart, an older card): that counts as spoken.
-     */
-    noteSpoken?: boolean;
-    /** When that was asked. A line carries a typed request only with this, and only while nothing was said out loud in the chat since. */
-    noteAskedAt?: number;
     /** Set by this service: several messages that waited are answered as one, so none of them alone can be a request to another Brick (game #2277). */
     joined?: boolean;
     /** The line is about the person's own file (a file card's result names it): the reply, and the history that keeps it, are held to the same room check as one made from a file review's notes. */
@@ -193,16 +188,6 @@ export interface DmReplyHooks {
 
 export interface DmReply {
     text: string;
-    /** The turn was taken as said out loud (game #2004): kept with a Connect offer, so the line that carries on from it is taken the same way. */
-    askedOutLoud?: boolean;
-    /** With it: when the answer that offers the App was made. */
-    askedAt?: number;
-    /** How the bot feels as it says this (#1667), for the face on the call bar. */
-    mood?: string;
-    /** It was said in the person's live call: the chat shows the mic mark beside it. */
-    spokenInCall?: boolean;
-    /** Said in a call and waiting for the person's OK: what for, in one line (see CALL_ASK_KEY) */
-    callAsk?: string;
     /** Media the bot's tools produced, to send after the text. */
     media: PendingMedia[];
     /** The AI provider failed on this message, so there is no answer; the person can send it again. */
@@ -212,14 +197,22 @@ export interface DmReply {
      * or empty reply that ran on an own key; the chat shows the owner a card with it, anyone else the plain note.
      */
     keyFailure?: KeyFailure;
+    /** Set only when fixed job lines were put under the words: the words alone, and those lines. The chat may change the words, never the lines (each one is confirmed by the event that carries it). */
+    ownWords?: string;
+    jobLines?: string[];
     /** Remembers the text as said. Call it once the text reached the person, so an answer that never arrived isn't. */
-    keep?: (eventId?: string) => void;
+    keep?: (eventId?: string, said?: string) => void;
     /** Called once the “Start a new job?” card (`newJob.ask`) reached the chat: only then does a typed yes accept it. */
     newJobDelivered?: () => void;
     /** Kept in the history INSTEAD of the reply's own words when a held-back reply was replaced by a fixed line (`keep` is then not called). Confirms nothing the held-back reply named. */
     keepWarning?: (words: string, eventId?: string) => void;
     /** Puts a file in `media` on the person's list of files (#1508). Call it once it reached them. */
     mediaSent?: (item: PendingMedia) => void;
+    /**
+     * Kept in the history after the reply when a fixed line told the person which files did not arrive (game #2247), so the next turn knows what is missing and
+     * sends only that. Call it once the line reached them (with the event Matrix gave it).
+     */
+    keepNotice?: (words: string, eventId?: string) => void;
     /** The bot's room, when the text names it: the game shows a card under the message to go there. */
     roomLink?: DmRoomLink;
     /** Live artifacts the bot made or changed in this turn: a card for each, sent after the text. */
@@ -260,6 +253,8 @@ export interface DmReply {
     toolSignIn?: ToolSignInCard;
     /** The reply was made from a file review's notes: it must not go where anyone else has joined the chat. */
     usedReviewNotes?: boolean;
+    /** The review cards (and the notes of a finished review) that come after the words. */
+    reviewDone?: ReviewDone;
     /** Says how the Reconnect card's send went (see AIStreamChunk.toolSignInDelivery) */
     toolSignInDelivery?: ToolSignInDelivery;
     /** GitHub said no to the Brick: the owner's card to send after the reply (permission card, 7 Dec 2026). */
@@ -284,16 +279,6 @@ const RESTING_PROMPT =
     "Right now you are switched off for a while and can't chat. Answer the person's message with one short sentence, " +
     "in character and in the same language they wrote in, saying you can't talk right now and they can come back later. " +
     "Don't answer their question, and don't mention AI, settings or anyone who runs you.";
-
-/** What was asked before this process began counts as spoken: what was said in between is not known. */
-const STARTED_AT = Date.now();
-
-/** Whether this turn counts as said out loud (see `markSpoken`). */
-function spokenTurnOf(hooks: DmReplyHooks, typedStillStands: (askedAt: number) => boolean): boolean {
-    if (!hooks.note) return hooks.outLoud === true;
-    // The model carries on with what was asked last, which may be something said after the card went up
-    return hooks.noteSpoken !== false || hooks.noteAskedAt === undefined || !typedStillStands(hooks.noteAskedAt);
-}
 
 /** Chats whose last files are remembered for telling a message tried again from a new one. */
 const MAX_LAST_FILES = 500;
@@ -327,7 +312,7 @@ function workRequestOf(
 export class DmReplyService extends BaseBehavior {
     private queues = new Map<string, Promise<unknown>>();
     /** Per chat, the words that wait behind the answer in progress, to be answered together once it is done. */
-    private waiting = new Map<string, { texts: string[]; pointed: string[]; note: boolean; starter: boolean; outLoud: boolean; noteSpoken: boolean; noteAskedAt?: number; saysItself: boolean; say?: (answer: DmReply) => Promise<void>; answer: Promise<DmReply | null>; moreWords?: () => void }>();
+    private waiting = new Map<string, { asked: number; texts: string[]; pointed: string[]; note: boolean; starter: boolean; answer: Promise<DmReply | null> }>();
     /**
      * What a model reads of the files a guest sent the Brick for guests (plan v3 section 5): the same reading every bot does (the
      * text of each file, then the pictures for a model that sees them), from bytes the caller already read and checked. Nothing
@@ -428,6 +413,8 @@ export class DmReplyService extends BaseBehavior {
             // An owner this server has been told of must match. Where it has not, the change costs one read of the Brick's own settings
             const owner = held.brick?.ownerId ?? this.brickOwners?.get(botId);
             if (owner && owner !== ownerId) return false;
+            // The saved chat profile can be newer than the copy the map is running.
+            this.forgetConfig(botId);
             this.markAnswersStale(botId);
             return true;
         }
@@ -480,6 +467,11 @@ export class DmReplyService extends BaseBehavior {
      * Returns null when the bot has no AI provider (it stays silent, as it does in a bubble).
      */
     reply(botId: string, person: DmPerson, text: string, attachments: DmAttachment[] = [], hooks: DmReplyHooks = {}): Promise<DmReply | null> {
+        // The review tools of this reply tell a "Stop" tapped after the request from one tapped before it
+        return asReviewRequest(hooks.askedAt ?? reviewMoment(), () => this.replyTo(botId, person, text, attachments, hooks));
+    }
+
+    private replyTo(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null> {
         const key = `${botId}|${person.matrixUserId}`;
         // One reply at a time (#1159): messages that come in while the bot is answering wait, and the ones that are
         // only words get one answer together. A message with a file is answered on its own, as before.
@@ -488,18 +480,8 @@ export class DmReplyService extends BaseBehavior {
         // Nor is a starter they tapped (#1995): its answer is fixed words, which would leave what they typed unanswered
         // Nor an App they just connected: each one gets its own steps line ("Connected Notion"), which one batch cannot show twice
         // Nor a "Start a new job" they tapped: its title, its event and its fresh start belong to that one reply, and words typed beside it are answered on their own
-        // Nor two system lines of which only one carries on something typed: one mark would cover both
-        if (waiting && attachments.length === 0 && waiting.note === !!hooks.note && this.countAlike(botId, person, waiting, hooks) && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
+        if (waiting && attachments.length === 0 && !reviewStoppedBetween(botId, person.uuid, waiting.asked, reviewAsked()) && waiting.note === !!hooks.note && !hooks.namesFile && !waiting.starter && !hooks.starter && !hooks.makeOffered && !hooks.connectedApp && !hooks.newJobAsked) {
             waiting.texts.push(text);
-            // One answer covers them all: a spoken line among them makes the whole of it one that agrees to nothing
-            if (hooks.outLoud) waiting.outLoud = true;
-            // ... and so does a system line carrying on something said
-            if (waiting.note && hooks.noteSpoken !== false) waiting.noteSpoken = true;
-            // ... and one answer for several typed ones is only as fresh as the oldest
-            if (waiting.note) waiting.noteAskedAt = hooks.noteAskedAt === undefined || waiting.noteAskedAt === undefined ? undefined : Math.min(waiting.noteAskedAt, hooks.noteAskedAt);
-            // A line said in a call that waits behind typed ones is still answered out loud
-            if (!waiting.saysItself && hooks.sayAnswer) waiting.say = hooks.sayAnswer;
-            waiting.moreWords?.();
             // A card replied to in a message that waits is pointed at by the one answer that covers it (game #1781)
             waiting.pointed.push(...(hooks.pointedArtifactIds ?? []));
             return waiting.answer.then((reply) => ({
@@ -509,17 +491,12 @@ export class DmReplyService extends BaseBehavior {
             }));
         }
         const previous = this.queues.get(key);
-        const batch = { texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked, outLoud: !!hooks.outLoud, noteSpoken: !!hooks.note && hooks.noteSpoken !== false, noteAskedAt: hooks.noteAskedAt, saysItself: !!hooks.sayAnswer, moreWords: hooks.onMoreWords } as {
+        const batch = { asked: reviewAsked(), texts: [text], pointed: [...(hooks.pointedArtifactIds ?? [])], note: !!hooks.note, starter: !!hooks.starter || !!hooks.makeOffered || !!hooks.connectedApp || !!hooks.newJobAsked } as {
+            asked: number;
             texts: string[];
-            moreWords?: () => void;
             pointed: string[];
             note: boolean;
             starter: boolean;
-            outLoud: boolean;
-            noteSpoken: boolean;
-            noteAskedAt?: number;
-            saysItself: boolean;
-            say?: (answer: DmReply) => Promise<void>;
             answer: Promise<DmReply | null>;
         };
         const next = (previous ?? Promise.resolve())
@@ -527,13 +504,8 @@ export class DmReplyService extends BaseBehavior {
             .then(() => {
                 if (this.waiting.get(key) === batch) this.waiting.delete(key);
                 const pointedArtifactIds = [...new Set(batch.pointed)];
-                const merged = { ...hooks, ...(batch.outLoud ? { outLoud: true } : {}), ...(batch.noteSpoken ? { noteSpoken: true } : {}), noteAskedAt: batch.noteAskedAt, ...(batch.texts.length > 1 ? { joined: true } : {}) };
-                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, pointedArtifactIds.length ? { ...merged, pointedArtifactIds } : merged);
-            })
-            .then(async (reply) => {
-                // Before the answer goes to the chat, which marks it as said
-                if (reply && batch.say) await batch.say(reply).catch(() => undefined);
-                return reply;
+                const asked = { ...hooks, ...(pointedArtifactIds.length ? { pointedArtifactIds } : {}), ...(batch.texts.length > 1 ? { joined: true } : {}) };
+                return this.replyNow(botId, person, batch.texts.join('\n'), attachments, asked);
             });
         batch.answer = next.catch(() => null);
         // Words that come after a file wait behind the file, never in a batch from before it
@@ -596,6 +568,22 @@ export class DmReplyService extends BaseBehavior {
             if (this.staleAnswers?.has(botId)) await this.rereadAnswers(botId);
             return live;
         }
+        return this.readSavedConfig(botId, fresh, 'reply');
+    }
+
+    /**
+     * A Brick may still be standing on a map under its previous name (#2486). Its chat follows the saved
+     * profile. Leave the map's copy intact so the room still detects the rename and reconnects the Brick.
+     */
+    async getChatProfile(botId: string, fresh = false): Promise<BotConfiguration | null> {
+        const live = this.botManager.getBot(botId)?.getFullConfig();
+        if (live && !live.brick) return live;
+        const saved = await this.readSavedConfig(botId, fresh, 'profile');
+        if (saved?.brick?.deleted || (live?.brick && live.brick.ownerId !== saved?.brick?.ownerId)) return null;
+        return saved;
+    }
+
+    private async readSavedConfig(botId: string, fresh: boolean, purpose: 'reply' | 'profile'): Promise<BotConfiguration | null> {
         if (!fresh) {
             const cached = this.configCache.get(botId);
             if (cached && Date.now() - cached.at < CONFIG_CACHE_MS) return cached.config;
@@ -619,8 +607,8 @@ export class DmReplyService extends BaseBehavior {
             stale = fence.generation !== generation;
             if (fence.reading === 0 && this.configFence?.get(botId) === fence) this.configFence.delete(botId);
         }
-        // Forgotten while it was being read: this answer may be from before the change, so it is used this once and not kept
-        if (stale) return config;
+        // An answer may use a read overtaken by a save once. Never cache it or publish its old name.
+        if (stale) return purpose === 'profile' ? null : config;
         // What Orbit just said of the switch stands in for a later read that fails (the first reply of a chat reads it here before the tools start)
         if (config) this.rememberToolCallsSetting(botId, config.behaviorConfig?.showToolCalls !== false);
         this.configCache.delete(botId);
@@ -675,6 +663,19 @@ export class DmReplyService extends BaseBehavior {
      * reply in progress, and what they write next waits behind it. Never throws. False: it could not be kept, so it may be
      * offered again. `posted`: the Forgets so far when it was sent (forgetMark): one of this person since takes it too.
      */
+    keepSentFile(botId: string, person: Pick<DmPerson, 'uuid' | 'name'>, roomId: string | undefined, item: PendingMedia): void {
+        const admin = this.adminApiService;
+        // A file sent again is on the list already
+        if (!admin || !roomId || item.again) return;
+        const where = {
+            call: { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm' as const, ref: roomId } },
+            personRef: person.uuid,
+            maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
+        };
+        const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
+        void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
+    }
+
     keepPosted(botId: string, person: Pick<DmPerson, 'matrixUserId' | 'uuid' | 'isGuest'>, words: string, at: number, eventId: string, posted?: number): Promise<boolean> {
         const key = `${botId}|${person.matrixUserId}`;
         // Words that come from now on are never batched into an answer that was in line before this was posted
@@ -734,30 +735,6 @@ export class DmReplyService extends BaseBehavior {
         this.loadedBots.add(botId);
     }
 
-    /** When each chat last heard words said out loud. Kept here by person, not on the chat's memory or player number, which can be dropped and read back from before them. */
-    private lastSpokenAt?: Map<string, number>;
-
-    /** Whether this turn counts as said out loud: a typed message or a tap clears it; a system line takes the mark kept with what raised it, unknown counting as spoken. */
-    private markSpoken(botId: string, playerId: number, person: DmPerson, hooks: DmReplyHooks): void {
-        const held = this.conversationMemory?.getMemory(botId, playerId);
-        const spoken = this.spokenTurn(botId, person, hooks);
-        if (held) held.dmSpoken = spoken;
-        // Words said in a call are a transcript: marked on the line just kept, so they never pass for what the person types
-        if (!hooks.note && hooks.outLoud) this.conversationMemory?.markSpoken?.(botId, playerId);
-        // Only words said now are stamped: a system line counted as spoken for want of a mark says nothing about what was said
-        if (spoken && !hooks.note) (this.lastSpokenAt ??= new Map()).set(`${botId}|${person.matrixUserId}`, Date.now());
-    }
-
-    /** Whether a system line may be answered together with those waiting: both count as said, or both as typed. */
-    private countAlike(botId: string, person: DmPerson, waiting: { noteSpoken: boolean; noteAskedAt?: number }, hooks: DmReplyHooks): boolean {
-        if (!hooks.note) return true;
-        return this.spokenTurn(botId, person, hooks) === this.spokenTurn(botId, person, { note: true, noteSpoken: waiting.noteSpoken, noteAskedAt: waiting.noteAskedAt });
-    }
-
-    private spokenTurn(botId: string, person: DmPerson, hooks: DmReplyHooks): boolean {
-        return spokenTurnOf(hooks, (askedAt) => askedAt >= STARTED_AT && (this.lastSpokenAt?.get(`${botId}|${person.matrixUserId}`) ?? -1) < askedAt);
-    }
-
     private async replyNow(botId: string, person: DmPerson, text: string, attachments: DmAttachment[], hooks: DmReplyHooks): Promise<DmReply | null> {
         const config = await this.getBotConfig(botId);
         if (!config?.aiProviderRef || !this.aiService || !this.conversationMemory) return null;
@@ -779,7 +756,6 @@ export class DmReplyService extends BaseBehavior {
             if (Date.now() - this.lastTalked(botId, playerId) > NEW_CONVERSATION_AFTER_MS) memory.startConversation(botId, playerId);
             // Their tap, not words they typed: nothing is learned about them from it
             memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
-            this.markSpoken(botId, playerId, person, hooks);
             if (memory.getMemory(botId, playerId)?.userUuid !== person.uuid) {
                 withUuid.setUserUuid?.(botId, playerId, person.uuid, !person.isGuest);
             }
@@ -797,7 +773,6 @@ export class DmReplyService extends BaseBehavior {
             const offered = hooks.makeOffered;
             const admin = this.adminApiService;
             memory.addMessage(botId, playerId, text, 'person', DM_SPACE_NAME, false);
-            this.markSpoken(botId, playerId, person, hooks);
             let said = false;
             const keepAs = (words: string) => () => {
                 if (said) return;
@@ -825,6 +800,7 @@ export class DmReplyService extends BaseBehavior {
         // failed, or was queued in a bubble: it is dropped, never sent with an answer it doesn't belong to. After the
         // uuid is set, because that restores the person's saved memory, queued media included.
         memory.getMemory(botId, playerId)?.pendingMedia?.splice(0);
+        takeSheetParts(memory.getMemory(botId, playerId));
 
         // Same attachment handling as a bubble: parsed text for the model, image URLs for vision.
         let augmented = text;
@@ -850,6 +826,7 @@ export class DmReplyService extends BaseBehavior {
             mediaType: a.mediaType,
             sizeBytes: a.sizeBytes,
             lengthSeconds: a.lengthSeconds,
+            ...(a.eventId ? { eventId: a.eventId } : {}),
         }));
         const noted = uploads.length
             ? this.noteSentFiles({
@@ -909,7 +886,6 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.dmRoomId = hooks.roomId;
             turnMemory.dmEventId = hooks.eventId;
             turnMemory.dmEventTs = hooks.eventTs;
-            this.markSpoken(botId, playerId, person, hooks);
             // What a request to another Brick may be made from: this message alone. Whatever the last reply made is not this one's
             turnMemory.workRequest = workRequestOf(text, attachments, read, person, hooks);
             delete turnMemory.workTurn;
@@ -946,6 +922,30 @@ export class DmReplyService extends BaseBehavior {
         let usedReviewNotes = hooks.namesFile === true || memory.holdsReviewWords?.(botId, playerId) === true;
         let toolSignInDelivery: ToolSignInDelivery | undefined;
         let githubAccess: GitHubAccessCard | undefined;
+        // The cards of a long review this reply works on
+        const reviews = new ReplyReviews(
+            (review) => reviewStopped(botId, person.uuid, review.id) || reviewStopped(botId, person.uuid, review.file.ref),
+            (review) => reviewSourceOf(botId, review.file.ref),
+        );
+        const showReviews = async (updates: ReviewCardUpdate[]) => {
+            for (const update of updates) await hooks.onReviewCard?.(update);
+        };
+        const endReviews = async (failed: boolean): Promise<ReviewDone | undefined> => {
+            // Every file gone through and no finish call: the record is closed, so the card and the notes are of a finished review
+            for (const id of reviews.allRead()) {
+                const ended = hooks.roomId
+                    ? await this.adminApiService?.endFileReview(botId, person.uuid, id, undefined, hooks.roomId).catch(() => undefined)
+                    : undefined;
+                if (ended?.ok) await showReviews(reviews.heard({ kind: 'end', review: ended.review }));
+            }
+            const ended = reviews.end(failed);
+            await showReviews(ended.updates);
+            if (!failed || !ended.done) return ended.done;
+            // No words will come: what a finished review found goes now
+            await showReviews(ended.done.cards);
+            for (const notes of ended.done.notes ?? []) await hooks.onReviewNotes?.(notes);
+            return undefined;
+        };
         // The bot's own "Show tool calls" switch (#742) decides whether this reply shows its steps line (#1545)
         let steps: ReplySteps | undefined;
         let showSteps: boolean | undefined;
@@ -994,7 +994,9 @@ export class DmReplyService extends BaseBehavior {
                     // only began (their arguments are still coming in) say it now too, so the chat shows the work from the
                     // first second instead of after a minute; the reset that follows adds nothing to say.
                     const interim = withoutRoomCardMark(parseEmotionsFromResponse(fullMessage).cleanedResponse);
-                    if (interim) await hooks.onInterimMessage?.(interim, usedReviewNotes);
+                    if (interim) {
+                        await hooks.onInterimMessage?.(interim, usedReviewNotes);
+                    }
                     if (chunk.toolSteps?.length) {
                         showSteps ??= await this.shouldShowToolCalls(botId);
                         if (showSteps) {
@@ -1014,6 +1016,10 @@ export class DmReplyService extends BaseBehavior {
                     usedReviewNotes = true;
                     continue;
                 }
+                if (chunk.reviewNews) {
+                    await showReviews(reviews.heard(chunk.reviewNews));
+                    continue;
+                }
                 if (chunk.githubAccess) {
                     // The newest refusal of this reply is the card: one card per reply
                     githubAccess = chunk.githubAccess;
@@ -1027,6 +1033,7 @@ export class DmReplyService extends BaseBehavior {
                 // A reply limit: nothing was said and nothing is remembered as said
                 if (chunk.replyLimit) {
                     await stopSteps();
+                    await endReviews(true);
                     toolSignInDelivery?.(false);
                     return { text: '', media: [], replyLimit: chunk.replyLimit };
                 }
@@ -1042,6 +1049,7 @@ export class DmReplyService extends BaseBehavior {
         } catch (error) {
             console.error(`[DmReplyService] AI error for bot ${botId}:`, error);
             await stopSteps();
+            await endReviews(true);
             // The reply failed before the card could go with it: it is shown at a later reply
             toolSignInDelivery?.(false);
             return this.savedAnyway(memory, botId, playerId, text) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
@@ -1049,19 +1057,18 @@ export class DmReplyService extends BaseBehavior {
         if (providerFailed) {
             console.error(`[DmReplyService] AI provider failed for bot ${botId}; the answer so far is dropped`);
             await stopSteps();
+            await endReviews(true);
             toolSignInDelivery?.(false);
             return this.savedAnyway(memory, botId, playerId, text) ?? { text: '', media: [], failed: true, ...this.keyFailureField(botId, playerId) };
         }
 
         let replyText = '';
-        let replyMood: string | undefined;
         let askedForRoom = false;
         // A failure past the stream still stops the line, so it never spins on
         try {
             const responseTime = latency || Date.now() - startTime;
             const parsed = parseEmotionsFromResponse(fullMessage);
             replyText = parsed.cleanedResponse;
-            replyMood = moodOf(parsed.emotions);
             memory.updateEmotionsFromAI(
                 botId,
                 playerId,
@@ -1140,6 +1147,7 @@ export class DmReplyService extends BaseBehavior {
                 if (regenerated.toolsRan || regenerated.githubAccess) githubAccess = regenerated.githubAccess;
                 // Notes of a file review read only by the retry count too: the first try's flag and the retry's are one
                 usedReviewNotes = usedReviewNotes || regenerated.usedReviewNotes === true;
+                for (const news of regenerated.reviewNews ?? []) await showReviews(reviews.heard(news));
             }
 
             // The bot marks a reply that answers where it is: the person asked, so it always gets the card. Read from the
@@ -1151,6 +1159,7 @@ export class DmReplyService extends BaseBehavior {
             replyText = hideSecrets(withoutRoomCardMark(replyText));
         } catch (error) {
             await stopSteps();
+            await endReviews(true);
             toolSignInDelivery?.(false);
             throw error;
         }
@@ -1160,12 +1169,13 @@ export class DmReplyService extends BaseBehavior {
         // The computer jobs this reply names are confirmed to Orbit once it is delivered to the person's chat (the bridge calls `keep` after a send without error), never before. A reply that
         // failed or was not sent never calls it, and a newer message drops them
         const confirmations = memory.getMemory(botId, playerId)?.computerConfirmations;
-        const keep = (eventId?: string) => {
+        const keep = (eventId?: string, said?: string) => {
             // Only the event Matrix accepted (its id) confirms the jobs whose lines it carries: a send that was suppressed, or that gave no id, confirmed nothing
             if (replyText.trim()) void confirmations?.deliver(eventId);
             if (kept || !replyText) return;
             kept = true;
-            memory.addMessage(botId, playerId, replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+            // `said`: the words as they went when the chat changed them (a claim of a file that did not go was cut, game #2247): the history keeps what the person read
+            memory.addMessage(botId, playerId, said ?? replyText, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
         };
 
         // When a reply made from a review's notes is held back and a fixed line goes instead, that line is what the chat's history keeps: never the held-back words, and no job line they carried is confirmed
@@ -1175,6 +1185,16 @@ export class DmReplyService extends BaseBehavior {
             memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME);
         };
 
+        // The fixed line about files that did not arrive (game #2247) is the Brick's own last word in this chat: the next turn reads it, so it knows what is missing
+        const keepNotice = (words: string, eventId?: string) => {
+            if (!eventId || !words.trim()) return;
+            // A file made from a review's notes can be named in the line: it carries the reply's review mark, so the next turn is held to the same room check (CodeRabbit on #2254)
+            memory.addMessage(botId, playerId, words, 'bot', DM_SPACE_NAME, true, undefined, usedReviewNotes);
+        };
+
+        // No review card is left saying it is still working
+        const reviewDone = await endReviews(false);
+
         // The line folds into its summary as the answer arrives
         if (steps) {
             steps.end();
@@ -1183,7 +1203,8 @@ export class DmReplyService extends BaseBehavior {
 
         // Media the tools produced waits in memory; a DM delivers it as attachments right after the text.
         const playerMemory = memory.getMemory(botId, playerId);
-        const media = playerMemory?.pendingMedia?.splice(0) ?? [];
+        // A copy of one of their spreadsheets waits apart from the rest, with the checks to run as it goes (#2200)
+        const media = [...(playerMemory?.pendingMedia?.splice(0) ?? []), ...takeSheetParts(playerMemory)];
         const artifacts = playerMemory?.pendingArtifacts?.splice(0) ?? [];
         // Reply cards the turn made (`show_cards`): taken whatever the words turned out to be, so none is left for the next reply
         const pendingCards = playerMemory?.pendingCards;
@@ -1219,6 +1240,8 @@ export class DmReplyService extends BaseBehavior {
         // Every job this reply names has its fixed status line APPENDED to the reply's own words, built from what Orbit really said of it (started, waiting and not started yet, still going, done,
         // ended), in the SAME text event: that event is the only one that confirms those jobs. The model's own sentence can say anything (or something else: "The clock is ready.")
         const lines = confirmations?.tell() ?? [];
+        // The reply's own words, apart from the fixed lines under them: a chat that changes the words (game #2247) reads and changes only these, never a job's line
+        const ownWords = replyText;
         replyText = withJobLines(replyText, lines);
         // The cards go with the words only when the words that are sent are the ones they were built with (a status line may follow them)
         const cardsOutcome = cardsForReply(pendingCards, replyText);
@@ -1235,25 +1258,14 @@ export class DmReplyService extends BaseBehavior {
             ? undefined
             : await this.roomLinkFor(config.roomUrl, replyText, askedForRoom, `${botId}:${person.matrixUserId}`);
         // Each file the tools made goes on this person's list once it reached them, with the tool that made it
-        const mediaSent = (item: PendingMedia) => {
-            const admin = this.adminApiService;
-            // A file sent again is on the list already
-            if (!admin || !hooks.roomId || item.again) return;
-            const where = {
-                call: { botId, person: { signedIn: true, identifier: person.uuid, name: person.name }, chat: { kind: 'dm' as const, ref: hooks.roomId } },
-                personRef: person.uuid,
-                maxTextChars: this.aiService?.botLimitsFor(botId).fileTextChars ?? 0,
-            };
-            const made = this.aiService?.madeFor(item.originalUrl, item.url) ?? null;
-            void chatFileKeeper.keepAll(admin, [sentMediaJob({ ...item, mimeType: item.mimeType || null, caption: item.caption || null }, where, made)]);
-        };
+        const mediaSent = (item: PendingMedia) => this.keepSentFile(botId, person, hooks.roomId, item);
         // A reply that said nothing on an own key says why (cut off); one that has words never carries a reason, and the one kept is let go
         const silent = this.keyFailureField(botId, playerId);
         // ...and one that is let go must not keep holding the notice it may have reserved
         if (replyText.trim()) silent.keyFailure?.noticeFailed?.();
         return {
             text: replyText,
-            ...(replyMood ? { mood: replyMood } : {}),
+            ...(lines.length > 0 ? { ownWords, jobLines: lines } : {}),
             media,
             newJobDelivered: () => {
                 if (newJob?.ask && askedLine) rememberAskedNewJob(askedLine, hooks.roomId, newJob.title);
@@ -1270,6 +1282,7 @@ export class DmReplyService extends BaseBehavior {
                 }
             },
             keepWarning,
+            keepNotice,
             mediaSent,
             ...(replyText.trim() ? {} : silent),
             ...(roomLink ? { roomLink } : {}),
@@ -1279,13 +1292,14 @@ export class DmReplyService extends BaseBehavior {
             ...(bricks.length ? { bricks } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
-            ...(claimApp ? { claimApp, askedOutLoud: turnMemory?.dmSpoken ?? this.spokenTurn(botId, person, hooks), askedAt: Date.now() } : {}),
+            ...(claimApp ? { claimApp } : {}),
             ...(releaseOffer ? { releaseOffer } : {}),
             ...(releaseApp ? { releaseApp } : {}),
             ...(reportsDelivered ? { reportsDelivered } : {}),
             ...(toolSignIn ? { toolSignIn, ...(toolSignInDelivery ? { toolSignInDelivery } : {}) } : {}),
             ...(usedReviewNotes ? { usedReviewNotes: true } : {}),
             ...(githubAccess ? { githubAccess } : {}),
+            ...(reviewDone ? { reviewDone } : {}),
         };
     }
 

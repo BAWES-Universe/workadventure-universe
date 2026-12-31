@@ -1,5 +1,4 @@
 import { get, type Readable } from "svelte/store";
-import { CALL_QUIET_MS } from "@workadventure/shared-utils/src/Space/callSpaceName";
 import { isLive, type CallState } from "./CallSession";
 import type { botCallStore } from "./CallStore";
 import { createWalkUpTracker, type Nearby } from "./WalkUpTracker";
@@ -9,7 +8,7 @@ import { createWalkUpTracker, type Nearby } from "./WalkUpTracker";
  * the bot's voice listening (and the owner's key paying), while someone who has simply stopped to think is not cut off
  * in the first five minutes. Anything the bot says counts as someone speaking.
  */
-export const QUIET_STRETCH_MS = CALL_QUIET_MS;
+export const QUIET_STRETCH_MS = 5 * 60 * 1000;
 /** How often the call looks at the clock. */
 export const CALL_TICK_MS = 5000;
 

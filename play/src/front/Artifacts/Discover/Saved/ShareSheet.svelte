@@ -14,16 +14,23 @@
     export let publish: () => void;
     export let close: () => void;
     export let anchor: HTMLElement | undefined = undefined;
+    // For a page that is not a person's collection (a universe's Showcase): its own address and who it is by
+    export let address: (() => Promise<string>) | undefined = undefined;
+    export let byline: string | undefined = undefined;
+    // For a link that asks who the reader is: what to say in place of "anyone with the link"
+    export let members: string | undefined = undefined;
 
     $: w = savedWords($locale);
     $: shown = w.shareTitle.replace("{title}", () => collection.title);
-    $: by = collection.curated
+    $: by = byline
+        ? byline
+        : collection.curated
         ? w.byTeam
         : collection.ownerName
         ? w.collectionBy.replace("{name}", () => collection.ownerName ?? "")
         : w.collection;
 
-    let address = "";
+    let link = "";
     let copy: "ready" | "copied" | "byHand" = "ready";
     let failed = false;
     let field: HTMLElement | undefined;
@@ -39,14 +46,14 @@
         asked = wanted.id;
         failed = false;
         try {
-            address = await publicAddress({ collection: wanted });
+            link = await (address ? address() : publicAddress({ collection: wanted }));
         } catch {
             failed = true;
         }
     }
     async function put() {
         try {
-            await navigator.clipboard.writeText(address);
+            await navigator.clipboard.writeText(link);
             copy = "copied";
         } catch {
             // Not an error to report: the whole link is shown, already selected
@@ -57,7 +64,7 @@
     }
     function passOn() {
         // Closing the phone's sheet without picking anything is not a failure
-        navigator.share({ title: collection.title, url: address }).catch(() => undefined);
+        navigator.share({ title: collection.title, url: link }).catch(() => undefined);
     }
 </script>
 
@@ -71,24 +78,26 @@
         </span>
     </div>
     {#if collection.state === "public"}
-        <p class="who"><IconWorld font-size="18" />{w.anyone}</p>
+        <p class="who">
+            {#if members}<IconLock font-size="18" />{members}{:else}<IconWorld font-size="18" />{w.anyone}{/if}
+        </p>
         {#if failed}
             <p role="alert">{w.failed}</p>
             <button type="button" on:click={() => find(collection)}>{w.retry}</button>
-        {:else if !address}
+        {:else if !link}
             <progress aria-label={w.copy} />
         {:else if copy === "byHand"}
-            <code class="whole" dir="ltr" data-testid="savedAddress" bind:this={field}>{address}</code>
+            <code class="whole" dir="ltr" data-testid="savedAddress" bind:this={field}>{link}</code>
             <p class="hint how" role="status">{touch ? w.holdToCopy : w.keysToCopy.replace("{keys}", keys)}</p>
         {:else}
             <div class="field">
-                <span dir="ltr" data-testid="savedAddress">{address.replace(/^https?:\/\//, "")}</span>
+                <span dir="ltr" data-testid="savedAddress">{link.replace(/^https?:\/\//, "")}</span>
                 <button type="button" class="pill primary" class:done={copy === "copied"} on:click={put}>
                     {#if copy === "copied"}<IconCheck font-size="18" />{w.linkCopied}{:else}{w.copyLink}{/if}
                 </button>
             </div>
         {/if}
-        {#if canPassOn && touch && address}
+        {#if canPassOn && touch && link}
             <button type="button" class="pill wide" on:click={passOn}><IconShare2 font-size="18" />{w.otherApp}</button>
         {/if}
     {:else}

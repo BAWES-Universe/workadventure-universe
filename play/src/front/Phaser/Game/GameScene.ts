@@ -37,7 +37,8 @@ import Debug from "debug";
 import { userMessageManager } from "../../Administration/UserMessageManager";
 import { connectionManager } from "../../Connection/ConnectionManager";
 import { urlManager } from "../../Url/UrlManager";
-import { openDiscover } from "../../Artifacts/Discover/open";
+import { openDiscover, openShowcase } from "../../Artifacts/Discover/open";
+import { resumeOffer } from "../../Artifacts/Discover/Showcase/state";
 import { mediaManager } from "../../WebRtc/MediaManager";
 import { iceServersManager } from "../../WebRtc/IceServersManager";
 import { UserInputManager } from "../UserInput/UserInputManager";
@@ -69,8 +70,6 @@ import { refreshThisDeviceOnce } from "../../Notification/Push/PushDevice";
 import { clearHandsOffHere, myHandRaisedStore, raisedHandsStore } from "../../Space/RaiseHand/RaiseHandStore";
 import { attendeeCameraAreaSpacesStore, stopShowingCameraToSpeakers } from "../../Space/AttendeeCamera";
 import { shareOnACall } from "../../Chat/Bricks/Call/CallPresence";
-import { ownOnACallCaption } from "../../Chat/Bricks/Call/OnACallCaption";
-import { onACallStore } from "../../Chat/Bricks/Call/CallStore";
 import { bindPodiumToRaiseHand, clearStageState } from "../../Space/RaiseHand/PodiumStore";
 import { Loader } from "../Components/Loader";
 import { RemotePlayer } from "../Entity/RemotePlayer";
@@ -435,7 +434,6 @@ export class GameScene extends DirtyScene {
     private _userProviderMergerDeferred: Deferred<UserProviderMerger> = new Deferred();
     private unsubscribeChatBlockSync: (() => void) | undefined;
     private unsubscribeOnACall: (() => void) | undefined;
-    private unsubscribeOwnOnACall: (() => void) | undefined;
     private _worldUserCounter: ForwardableStore<number> = new ForwardableStore(0);
     private _worldPeopleCounter: ForwardableStore<number> = new ForwardableStore(0);
     // Everyone in the world space (the unfiltered source behind the People tab), undefined until the space is joined
@@ -1016,10 +1014,6 @@ export class GameScene extends DirtyScene {
 
         //notify game manager can to create currentUser in map
         this.createCurrentPlayer();
-        // "On a call" under our own name while a call with a Brick lasts (#2004)
-        this.unsubscribeOwnOnACall = ownOnACallCaption(onACallStore, LL).subscribe((caption) =>
-            this.CurrentPlayer.setCaption(caption)
-        );
         this.removeAllRemotePlayers(); //cleanup the list  of remote players in case the scene was rebooted
 
         this.tryMovePlayerWithMoveToParameter();
@@ -1377,8 +1371,6 @@ export class GameScene extends DirtyScene {
         this.unsubscribeChatBlockSync = undefined;
         this.unsubscribeOnACall?.();
         this.unsubscribeOnACall = undefined;
-        this.unsubscribeOwnOnACall?.();
-        this.unsubscribeOwnOnACall = undefined;
         // No broadcast join may land on a destroyed registry.
         this.broadcastSceneClosing = true;
         this.pendingBroadcastJoins.clear();
@@ -3868,8 +3860,16 @@ export class GameScene extends DirtyScene {
 
     /** "#discover=1": a public page's "Explore Discover" link lands here. */
     private tryOpenDiscoverWithParameter(): void {
+        // A guest who signed in to offer their work comes back to the offer
+        resumeOffer();
         if (!urlManager.getHashParameter("discover")) return;
-        openDiscover();
+        // A Showcase's web page sends "#discover=1&showcase=<universe>[&collection=<id>]" to offer work there. The
+        // link a member shares to a members-only page adds "view=1": it only opens the page
+        const universeId = urlManager.getHashParameter("showcase");
+        if (universeId) {
+            const offer = urlManager.getHashParameter("view") !== "1";
+            openShowcase({ universeId, collectionId: urlManager.getHashParameter("collection"), offer });
+        } else openDiscover();
         urlManager.clearHashParameter();
     }
 

@@ -3,37 +3,33 @@
  * and never follows a link inside the file, so it can run in a parser process of its own (ParserPool) with nothing else around it.
  */
 
+import type { SheetPreview } from './limits';
+import type { SheetCheckOp, SheetCheckResult, SheetOp, SheetOpResult } from './sheetOpTypes';
+
+/** The most a job's description (everything but the file) may be in the parser process's input. */
+export const MAX_JOB_BYTES = 64 * 1024;
+
 /** Which reader a file goes to. */
-export type ReaderKind = 'word' | 'spreadsheet' | 'presentation' | 'archive' | 'pdf';
+export type ReaderKind = 'word' | 'spreadsheet' | 'presentation' | 'archive' | 'pdf' | 'email';
 
 export interface ReadJob {
     kind: ReaderKind;
+    /** One preview policy per job, including workbooks in archives and saved emails. */
+    sheet?: SheetPreview;
     /** The type the file was sent with; only used to word a refusal (a reader decides by the file's own bytes). */
     mimeType: string;
     /** How much text is kept. */
     maxChars: number;
     /** How long the reader may spend, in milliseconds; it stops early and says so rather than run past it. */
     timeLimitMs: number;
+    /** A spreadsheet only: copy, split or change it instead of reading it (#2200). */
+    op?: SheetOp;
+    /** Orbit's file creation limits when this operation started, carried into the separate reader process. */
+    make?: { maxBytes: number; maxCells: number; maxTabs: number };
+    /** A spreadsheet only: count it or compare it with its source (#2200). */
+    check?: SheetCheckOp;
     /** A ZIP: the sizes Orbit's Limits page sets; the reader's own (READ_LIMITS.zip) for any that is not given. */
     zip?: ZipSizeLimits;
-    /** A PDF: draw its pages as pictures instead of reading its text (PdfPages). */
-    draw?: PagesWanted;
-}
-
-/** Which pages of a PDF to draw. */
-export interface PagesWanted {
-    /** The most pages drawn. */
-    max: number;
-    /** The pages the person asked about: drawn in place of the first ones when the file is longer than `max`. */
-    named?: number[];
-    /** What each picture is headed with, before the page number ("PDF page", "File 2 page"). */
-    heading: string;
-}
-
-/** One page as a picture: a JPEG in base64. */
-export interface PagePicture {
-    page: number;
-    data: string;
 }
 
 /** The most a ZIP may unpack to: all of it together, and one file inside. */
@@ -79,10 +75,12 @@ export interface ReadOutput {
     totalChars?: number;
     metadata?: ReadMetadata;
     outcome?: ReadOutcome;
-    /** A PDF's pages as pictures, when the job asked to draw them. */
-    drawn?: PagePicture[];
     /** Set by a reader that read the file and found no text in it: a caller reads this, never the words of `text` (a file's own words can look like a diagnostic). */
     noText?: boolean;
+    /** What a spreadsheet operation made, or why it made nothing. */
+    op?: SheetOpResult;
+    /** What a spreadsheet check counted or found. */
+    check?: SheetCheckResult;
 }
 
 /** A refusal with a reason a person can be told; the reader's caller turns it into a plain line. */
@@ -103,4 +101,5 @@ export const READER_LABEL: Record<ReaderKind, string> = {
     presentation: 'PowerPoint file',
     archive: 'ZIP file',
     pdf: 'PDF',
+    email: 'email',
 };

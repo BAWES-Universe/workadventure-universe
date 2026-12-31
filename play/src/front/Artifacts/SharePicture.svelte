@@ -12,7 +12,6 @@
     import { previewAddress, RETRY_AT } from "./cardPreview";
     import { characters, ownPicture, sharePictureWords } from "./sharePicture";
     import { forgetVersionPictures } from "./versionPicture";
-    import { IconPhotoEdit } from "@wa-icons";
 
     // The caller keys this view to the version that a link actually opens.
     export let id: string;
@@ -22,12 +21,7 @@
     export let picking = false;
     export let onSaved: () => void;
     export let busy = false;
-    /** Who it is by, while the picture's own answer has not said it. */
-    export let credit = "";
-    /** The picture Discover will use: one a person uploaded is not used there, and nothing is changed from here. */
-    export let forDiscover = false;
-    /** Only shown: nothing is changed from here. */
-    export let still = false;
+    export let onClose: (() => void) | undefined = undefined;
 
     const identity = localUserStore.getAuthToken();
     let result: ArtifactVersionPicture | undefined;
@@ -53,10 +47,7 @@
     $: words = sharePictureWords($locale);
     $: language = $locale.startsWith("ar") ? ("ar" as const) : ("en" as const);
     $: pictures = result?.pictures;
-    $: image =
-        forDiscover && pictures?.choice === "own"
-            ? previewAddress(pictures.automatic)
-            : previewAddress(pictures?.link ?? pictures?.card ?? result?.picture);
+    $: image = previewAddress(pictures?.link ?? pictures?.card ?? result?.picture);
     $: automatic = previewAddress(pictures?.automatic ?? (pictures?.choice === "auto" ? pictures.card : null));
     $: count = characters(line.trim().replace(/\s+/g, " "));
     $: void load(language, 0);
@@ -104,7 +95,6 @@
         if (saving) return;
         error = "";
         custom = undefined;
-        editing = false;
         if (picking) {
             picker++;
             reading = false;
@@ -112,9 +102,6 @@
             await tick();
             change?.focus();
         }
-    }
-    function cancelLine() {
-        error = "";
         editing = false;
     }
     async function edit() {
@@ -165,9 +152,7 @@
             changed = true;
             broken = undefined;
             onSaved();
-            // A description saved leaves the person where they were, picking; a picture saved goes back
-            if ("line" in edit) editing = false;
-            else await cancel();
+            await cancel();
             if (allowed(turn) && (!response.pictures?.link || language !== localeAtSave)) void load(language, 0);
         } catch {
             if (finishSaving(turn)) error = words.failed;
@@ -263,32 +248,6 @@
                 on:change={upload}
             />
         </div>
-        {#if editing}
-            <form on:submit|preventDefault={() => save({ line: line.trim() || null })}>
-                <input
-                    dir="auto"
-                    type="text"
-                    maxlength="4096"
-                    bind:value={line}
-                    bind:this={field}
-                    aria-label={words.line}
-                    aria-invalid={count > 80}
-                    on:keydown={keys}
-                    disabled={saving}
-                />
-                <div class="edit">
-                    {#if count >= 60}<span class:bad={count > 80} dir="ltr">{count}/80</span>{/if}
-                    <button type="button" on:click={cancelLine} disabled={saving}>{words.cancel}</button>
-                    <button type="submit" disabled={saving || busy || count > 80}
-                        >{saving ? words.saving : words.done}</button
-                    >
-                </div>
-            </form>
-        {:else if pictures?.choice}
-            <button type="button" class="line" data-testid="editPictureLine" dir="auto" disabled={busy} on:click={edit}
-                >{result?.line || words.line}</button
-            >
-        {/if}
         {#if selected !== "auto" || (pictures?.choice && pictures.choice !== "auto")}
             <button
                 type="button"
@@ -311,6 +270,22 @@
             >{saving ? words.saving : words.done}</button
         >
     {:else}
+        {#if onClose}
+            <div class="head share-head">
+                <strong>{words.share} <bdi>{result?.title ?? title}</bdi></strong>
+                <button type="button" disabled={saving} on:click={onClose} aria-label={words.close}>
+                    <svg viewBox="0 0 20 20" width="18" height="18" fill="none" aria-hidden="true"
+                        ><path
+                            d="M4 4L16 16M4 16L16 4"
+                            stroke="currentColor"
+                            stroke-width="1.7"
+                            stroke-linecap="round"
+                        /></svg
+                    >
+                </button>
+            </div>
+        {/if}
+        <small>{words.title}</small>
         <div class="card">
             <div class="frame">
                 {#if image && image !== broken}
@@ -330,9 +305,42 @@
             <div class="details">
                 <div class="caption">
                     <strong dir="auto">{result?.title ?? title}</strong>
-                    {#if result?.credit || credit}<small dir="auto">{result?.credit || credit}</small>{/if}
+                    {#if editing}
+                        <form on:submit|preventDefault={() => save({ line: line.trim() || null })}>
+                            <input
+                                dir="auto"
+                                type="text"
+                                maxlength="4096"
+                                bind:value={line}
+                                bind:this={field}
+                                aria-label={words.line}
+                                aria-invalid={count > 80}
+                                on:keydown={keys}
+                                disabled={saving}
+                            />
+                            <div class="edit">
+                                {#if count >= 60}<span class:bad={count > 80} dir="ltr">{count}/80</span>{/if}
+                                <button type="button" on:click={cancel} disabled={saving}>{words.cancel}</button>
+                                <button type="submit" disabled={saving || busy || count > 80}
+                                    >{saving ? words.saving : words.done}</button
+                                >
+                            </div>
+                        </form>
+                    {:else if pictures?.choice}
+                        <button
+                            type="button"
+                            class="line"
+                            data-testid="editPictureLine"
+                            dir="auto"
+                            disabled={busy}
+                            on:click={edit}>{result?.line || words.line}</button
+                        >
+                    {:else if result?.line}
+                        <span dir="auto">{result.line}</span>
+                    {/if}
+                    {#if result?.credit}<small dir="auto">{result.credit}</small>{/if}
                 </div>
-                {#if !forDiscover && !still && pictures?.choice}
+                {#if !editing && pictures?.choice}
                     <button
                         type="button"
                         class="change"
@@ -341,7 +349,20 @@
                         data-testid="changePicture"
                         on:click={choose}
                     >
-                        <IconPhotoEdit font-size="17" />
+                        <svg
+                            viewBox="0 0 20 20"
+                            width="16"
+                            height="16"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.4"
+                            aria-hidden="true"
+                            ><rect x="2" y="3" width="16" height="14" rx="3" /><path d="m3 14 4-4 3 3 3-4 5 5" /><circle
+                                cx="7"
+                                cy="7"
+                                r="1"
+                            /></svg
+                        >
                         {words.change}
                     </button>
                 {/if}
@@ -360,10 +381,10 @@
         gap: 8px;
         min-width: 0;
         flex: none;
+        margin: 5px 3px 10px;
     }
     strong {
-        font-size: 16px;
-        font-weight: 600;
+        font-size: 15px;
         overflow-wrap: anywhere;
     }
     small,
@@ -382,11 +403,9 @@
         justify-content: center;
     }
     .frame {
-        height: 172px;
+        aspect-ratio: 1200/630;
     }
     .card {
-        /* The picture runs to the card's edges; a page-wide .card rule pads it otherwise */
-        padding: 0;
         background: #ffffff09;
         border: 1px solid #ffffff20;
         overflow: hidden;
@@ -411,9 +430,22 @@
     .details {
         padding: 10px 12px;
     }
-    /* A title or name in another script stays on the reading side of the panel */
-    section[dir="rtl"] .caption > * {
-        text-align: right;
+    .share-head {
+        justify-content: space-between;
+        padding-bottom: 8px;
+        border-bottom: 1px solid #ffffff20;
+    }
+    .share-head strong {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .share-head button {
+        border-radius: 50%;
+        background: #ffffff12;
+        width: 38px;
+        height: 38px;
+        flex: none;
     }
     .caption {
         display: grid;
@@ -440,18 +472,9 @@
         cursor: default;
     }
     .change {
-        flex: none;
-        min-height: 38px;
-        padding: 0 16px;
         border-radius: 999px;
-        background: #ffffff14;
-        border: 1px solid #ffffff2b;
-        font-weight: 600;
-        font-size: 14px;
-        white-space: nowrap;
-    }
-    .caption small {
-        font-size: 14px;
+        background: #ffffff12;
+        border: 1px solid #ffffff2a;
     }
     .line {
         padding: 2px 0;

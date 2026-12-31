@@ -5,6 +5,7 @@
     import type { ArtifactChat } from "../ArtifactApi";
     import { copyListed, getListedArtifact } from "./api";
     import Actions from "./Actions.svelte";
+    import FindMore from "./FindMore.svelte";
     import { openMaker } from "./Saved/navigation";
     import AddButton from "./Saved/AddButton.svelte";
     import { IconCopy, IconLink, IconUser } from "@wa-icons";
@@ -55,6 +56,7 @@
 
 {#await detail then result}
     {#if result?.item.version === version && result.item.subjectId === id && result.item.kind === "artifact"}
+        <FindMore card={result.item} />
         <Actions card={result.item}>
             <svelte:fragment slot="before">
                 {#if canCopy}
