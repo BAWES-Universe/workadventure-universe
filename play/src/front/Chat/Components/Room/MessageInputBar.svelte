@@ -14,10 +14,6 @@
         restoreReply: (messageId: string) => Promise<void>;
     }[] = [];
 
-    // Words a chat has not sent yet because an emoji's picture is still uploading, for whichever box shows that chat
-    type WordsOnTheWay = { words: string; sent: Promise<void> };
-    const wordsOnTheWay = new Map<string, WordsOnTheWay>();
-
     // Per chat, two counts that say whether a reply waited for (a lookup, an upload) is still wanted: `touches` goes up
     // when a message is picked to reply to and when the chat's box opens (not for the second one of a slide), `sends` when
     // anything is sent.
@@ -81,6 +77,7 @@
     import type { PickedEmoji } from "../../../Components/EmojiPicker/emojiData";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
     import { draftMessageService } from "../../Services/DraftMessageService";
+    import { composerWordsStore } from "../../Stores/ComposerWordsStore";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import { MatrixChatRoom } from "../../Connection/Matrix/MatrixChatRoom";
@@ -91,14 +88,10 @@
     import { isVoiceNoteFileName, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
     import { askForNotifications, replyMoment } from "../../../Notification/Push/NotificationAsk";
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
-    import { universeEmojisByName } from "../../../Components/EmojiPicker/customEmoji";
-    import { loadedEmojis } from "../../../Components/EmojiPicker/emojiData";
-    import { skinTone } from "../../../Components/EmojiPicker/emojiUsage";
+    import { MB, freshenFileLimits, sendLimit } from "../../../FileViewer/FileLimits";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
     import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
-    import { namesAsEmoji } from "./EmojiNameTyping";
-    import { composerWords, drawComposerEmojis } from "./ComposerEmojis";
     import { withoutBlankEdges } from "./BlankEdges";
     import { withWordsAdded } from "./ComposerWords";
     import { canHover } from "./FocusAfterSend";
@@ -107,14 +100,14 @@
     import { captureSendDestination, isSendDestinationOpen, spaceGenerationOf } from "./SendDestination";
     import { mainUploadFailure, UploadFailure } from "./UploadFailure";
     import { uploadToUploader } from "./UploadToUploader";
+    import { fewAtATime } from "./fewAtATime";
     import { TypingSignal } from "./TypingSignal";
     import TypingUsers from "./TypingUsers.svelte";
     import VoiceNoteComposer from "./VoiceNote/VoiceNoteComposer.svelte";
     import type { DirectPartner } from "./DirectChat/DirectPartnerStore";
-    import { IconGif, IconLoader, IconMoodSmile, IconPaperclip, IconSend, IconX } from "@wa-icons";
+    import { IconGif, IconMoodSmile, IconPaperclip, IconSend, IconX } from "@wa-icons";
 
     // Frontend pre-check constants (server enforces the real limits)
-    const UPLOAD_MAX_FILESIZE = 10485760; // 10 MB — matches UPLOAD_MAX_FILESIZE env var
     const MAX_FILE_COUNT = 10;
     const UNSAFE_EXTENSIONS = [
         ".exe",
@@ -177,8 +170,6 @@
     let fileAttachementEnabled = false;
     let voiceUploadEnabled = false;
     let isUploading = false;
-    // Words waiting on their emojis' pictures: Send turns while they do
-    let wordsWaiting = false;
     let uploadError: string | null = null;
     // The files an upload failed for, each with why, so the line can be rebuilt when one of them is removed.
     let failedFiles: Map<string, UploadFailure> = new Map();
@@ -252,13 +243,19 @@
             : $LL.chat.fileAttachment.filesNotSent({ count });
         switch (main.reason) {
             case "tooBig":
+                // Something in front of the uploader refused it without saying its limit: no number is better than ours.
+                if (main.maxFileSize === undefined) return `${head} ${$LL.chat.fileAttachment.reasonOther()}`;
                 return `${head} ${$LL.chat.fileAttachment.reasonTooBig({
-                    size: Math.round((main.maxFileSize ?? UPLOAD_MAX_FILESIZE) / 1048576),
+                    size: Math.round(main.maxFileSize / 1048576),
                 })}`;
             case "disabled":
                 return `${head} ${$LL.chat.fileAttachment.reasonDisabled()}`;
             case "refused":
                 return `${head} ${$LL.chat.fileAttachment.reasonRefused()}`;
+            case "busy":
+                return `${head} ${$LL.chat.fileAttachment.reasonBusy()}`;
+            case "stalled":
+                return `${head} ${$LL.chat.fileAttachment.reasonStalled()}`;
             default:
                 return `${head} ${$LL.chat.fileAttachment.reasonOther()}`;
         }
@@ -267,7 +264,7 @@
     function reportUploadFailure(failures: UploadFailure[], count: number) {
         const main = mainUploadFailure(failures) ?? new UploadFailure("other");
         analyticsClient.chatUploadFailed(main.reason, main.status, count);
-        if (main.reason === "other") {
+        if (main.reason === "other" || main.reason === "busy" || main.reason === "stalled") {
             Sentry.captureMessage(`Chat upload failed: ${main.message}`, "warning");
         }
     }
@@ -316,6 +313,14 @@
     let draftLoaded = false;
     let restoredDraftFor: string | undefined;
     $: restoreContinuedDraft($proximitySessions, draftLoaded);
+    // Words asked for this chat from elsewhere ("Ask Brick to fix it") go in after its draft, and are never sent by themselves
+    $: takeAskedWords($composerWordsStore, draftLoaded);
+
+    function takeAskedWords(asked: { roomId: string; words: string } | undefined, loaded: boolean) {
+        if (!loaded || !asked || asked.roomId !== draftRoomId) return;
+        composerWordsStore.set(undefined);
+        void putText(asked.words);
+    }
 
     function restoreContinuedDraft(sessions: ProximitySession<ChatMessage>[], loaded: boolean) {
         if (!loaded || !(room instanceof ProximityChatRoom)) return;
@@ -427,13 +432,8 @@
         if (keyHeld) return;
         // Every send path (Enter, the Send button, files) ends the typing status.
         stopTypingNow();
-        let messageToSend = namesAsEmoji(
-            withoutBlankEdges(
-                closedLinkPreviews.length > 0 ? withoutPreview(typedMessage, closedLinkPreviews) : typedMessage
-            ),
-            loadedEmojis() ?? [],
-            get(skinTone),
-            $universeEmojisByName
+        let messageToSend = withoutBlankEdges(
+            closedLinkPreviews.length > 0 ? withoutPreview(typedMessage, closedLinkPreviews) : typedMessage
         );
 
         // Where this message is meant to go, captured now: an upload may finish after the bubble has changed.
@@ -470,8 +470,8 @@
                     clearUploadError();
                     isUploading = true;
                     // Upload all files, tracking success/failure per file
-                    const uploadResults = await Promise.allSettled(
-                        pendingFiles.map(({ file }) => uploadToUploader(file, userToken))
+                    const uploadResults = await fewAtATime(pendingFiles, ({ file }) =>
+                        uploadToUploader(file, userToken)
                     );
                     if (!isSendDestinationOpen(destination)) {
                         // The conversation ended while uploading: nothing goes to the next bubble.
@@ -723,55 +723,8 @@
                 const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
                 if (moment) askForNotifications(moment);
             }
-            // The first use of a universe's emoji uploads its picture first: the words stay in the box until they are in
-            // the chat, so that they are still there if the page is closed meanwhile
-            const waiting = destination.room instanceof MatrixChatRoom ? destination.room.wordsOnTheWay() : undefined;
-            if (waiting) {
-                // Saved as this chat's draft too, so that they come back after a reload
-                if (keepsDraft && !hasSpaceDrafts) {
-                    draftMessageService.saveDraft({
-                        id: draftId,
-                        roomId: destination.room.id,
-                        userId: localUserStore.getChatId(),
-                        message: submittedDraft,
-                        replyingToMessageId: null,
-                    });
-                }
-                const onTheWay = { words: submittedDraft, sent: waiting };
-                wordsOnTheWay.set(draftRoomId, onTheWay);
-                waiting
-                    .finally(() => {
-                        if (wordsOnTheWay.get(draftRoomId) === onTheWay) wordsOnTheWay.delete(draftRoomId);
-                    })
-                    .catch((error) => console.error(error));
-                await holdUntilSent(onTheWay);
-                return;
-            }
             clearComposerIfUnchanged(submittedDraft);
         }
-    }
-
-    /**
-     * The box keeps words that are on their way, and sends nothing else, until they are in the chat; then they leave it,
-     * and the chat's saved draft. Anything typed after them stays.
-     */
-    async function holdUntilSent({ words, sent }: WordsOnTheWay) {
-        isUploading = true;
-        wordsWaiting = true;
-        await sent.finally(() => {
-            isUploading = false;
-            wordsWaiting = false;
-        });
-        const rest = (held: string) => (held.startsWith(words) ? held.slice(words.length) : held);
-        message = rest(message);
-        composerDraftStore.clearIfUnchanged(draftRoomId, words);
-        if (!keepsDraft || hasSpaceDrafts) return;
-        const where = { id: draftId, roomId: room.id, userId: localUserStore.getChatId() };
-        await draftMessageService.updateDraft(draftId, (saved) => ({
-            ...saved,
-            ...where,
-            message: rest(saved?.message ?? ""),
-        }));
     }
 
     /**
@@ -871,7 +824,7 @@
 
     function onInputHandler() {
         // The field itself: the bound message can still hold what was there before this key.
-        if (isEmptyMessage(messageInput ? composerWords(messageInput) : message)) typingSignal.stop();
+        if (isEmptyMessage(messageInput?.innerHTML ?? message)) typingSignal.stop();
         else typingSignal.keyTyped();
     }
 
@@ -941,9 +894,6 @@
         checkedTextOnly = textOnly;
         // Taken before anything is waited for: the field takes typing from the start
         const typedBeforeRead = message;
-        // Words this chat is still sending are in its draft: they come back held, and leave once they are in the chat
-        const onTheWay = wordsOnTheWay.get(draftRoomId);
-        if (onTheWay) isUploading = true;
         await checkUploads(textOnly);
         // The reply a draft names is over if something was sent since it was written: before this read, or during it
         const sentBeforeRead = sentSinceSaved.has(draftRoomId);
@@ -976,7 +926,6 @@
                 await restoreReply(draft.replyingToMessageId);
             }
         }
-        if (onTheWay) holdUntilSent(onTheWay).catch((error) => console.error(error));
         // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
         // Not into a box already gone: what was kept stays for the screen shown next
         if (room instanceof PendingBrickChatRoom && !destroyed) {
@@ -1216,9 +1165,7 @@
 
     function putEmoji(emoji: string) {
         if (messageInput && insertAtCaret(messageInput, caret, emoji)) {
-            // At once, so that the kept cursor stays after it
-            drawComposerEmojis(messageInput, (name) => $universeEmojisByName.get(name)?.url, caret ? [caret] : []);
-            message = composerWords(messageInput);
+            message = messageInput.innerHTML;
         } else {
             message = appendEmoji(message, emoji);
         }
@@ -1243,6 +1190,13 @@
         focusMessageInputAtEnd();
     }
 
+    /** The paperclip, opened from elsewhere in the chat. Call it from the person's own tap: browsers open a picker for nothing else. */
+    export function openFilePicker(): boolean {
+        if (textOnly || !fileAttachementEnabled || !fileInputElement) return false;
+        fileInputElement.click();
+        return true;
+    }
+
     export function handleFiles(event: CustomEvent<FileList>) {
         if (textOnly) return;
         const incoming = [...event.detail];
@@ -1250,9 +1204,23 @@
         // Clear previous upload errors
         clearUploadError();
 
+        // The values held now; newer ones are read behind the selection.
+        freshenFileLimits();
+        let transport: number | undefined;
+        if (room instanceof MatrixChatRoom) {
+            transport = room.knownMediaCeiling;
+            void room.mediaUploadCeiling?.();
+        }
+        const brick =
+            keysHeldHere ||
+            (room instanceof MatrixChatRoom && room.includesBrick?.()) ||
+            (room instanceof ProximityChatRoom && get(room.participants).some((person) => person.bot));
+        const limit = sendLimit(brick, transport);
+        const maxCount = Math.min(limit.count, MAX_FILE_COUNT);
+
         // Pre-check: file count (hard rejection — no files added)
-        if (files.length + incoming.length > MAX_FILE_COUNT) {
-            showUploadError($LL.chat.fileAttachment.maxFileCount({ count: MAX_FILE_COUNT }));
+        if (files.length + incoming.length > maxCount) {
+            showUploadError($LL.chat.fileAttachment.maxFileCount({ count: maxCount }));
             return;
         }
 
@@ -1265,9 +1233,14 @@
                 reasons.push($LL.chat.fileAttachment.unsafeFileType({ name: file.name }));
                 continue;
             }
-            if (file.size > UPLOAD_MAX_FILESIZE) {
+            if (file.size > limit.bytes) {
                 reasons.push(
-                    $LL.chat.fileAttachment.fileTooLarge({ name: file.name, size: UPLOAD_MAX_FILESIZE / 1048576 })
+                    $LL.chat.fileAttachment.overSendLimit({
+                        name: file.name,
+                        actual: (file.size / MB).toLocaleString(),
+                        bytes: file.size.toLocaleString(),
+                        size: limit.bytes / MB,
+                    })
                 );
                 continue;
             }
@@ -1753,11 +1726,9 @@
             data-testid="sendMessageButton"
             class="send-button disabled:opacity-30 disabled:!cursor-none text-white py-0 px-3 m-0 h-full rounded-none"
             disabled={isUploading}
-            aria-busy={wordsWaiting}
-            class:!opacity-100={wordsWaiting}
             on:click={() => sendMessage(message).catch((error) => console.error(error))}
         >
-            {#if wordsWaiting}<IconLoader class="animate-spin" />{:else}<IconSend />{/if}
+            <IconSend />
         </button>
     {/if}
 </div>

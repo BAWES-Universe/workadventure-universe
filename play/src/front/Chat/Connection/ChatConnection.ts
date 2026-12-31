@@ -3,13 +3,15 @@ import type { AvailabilityStatus } from "@workadventure/messages";
 import type { MapStore } from "@workadventure/store-utils";
 import type { StateEvents } from "matrix-js-sdk";
 import type { ParsedReply } from "@workadventure/shared-utils/src/ReplyCards";
+import type { ReviewCard } from "@workadventure/shared-utils/src/ReviewCard";
 import type { AnswersCard } from "@workadventure/shared-utils/src/AnswerSetting";
+import type { BrickTellCard } from "../Bots/BrickTellCard";
 import type { AppOffer, BrickOffer, GuestChatLine, MadeBrick } from "../Bricks/Brick";
 import type { BrickReport } from "../Bricks/BrickReport";
+import type { BotHeld } from "../Bots/BotHeld";
 import type { BrickWorkNote } from "../Bricks/BrickWork";
 import type { BotStatusNote } from "../Bots/BotChatStatus";
 import type { BotRoomLink } from "../Bots/BotRoomLink";
-import type { EmojiOrigin } from "../../../common/CustomEmoji";
 import type { BotReplyLimit } from "../Bots/BotReplyLimit";
 import type { BotKeyRefused } from "../Bots/BotKeyRefused";
 import type { BotToolSignIn } from "../Bots/BotToolSignIn";
@@ -22,7 +24,6 @@ import type { RoomConnection } from "../../Connection/RoomConnection";
 import type { PictureStore } from "../../Stores/PictureStore";
 import type { HeldRole } from "../Roles/WorldRoles";
 import type { ChatPusher } from "../../Notification/Push/PushChat";
-import type { MessageEmoticon } from "./Matrix/MatrixEmoticons";
 
 export type memberTypingInformation = { id: string; name: string | null; pictureStore: PictureStore };
 /**
@@ -238,8 +239,12 @@ export interface ChatMessage {
     botStatusAt?: number;
     /** Set when a bot's reply names the room it lives in: a card under the message takes you there. */
     roomLink?: BotRoomLink;
+    /** The buttons under something a Brick tells its owner. */
+    tellCard?: BrickTellCard;
     /** Set when a bot did not answer because the person reached a reply limit (#1159): drawn as the fixed card. */
     replyLimit?: BotReplyLimit;
+    /** Set when a Brick says a goal or task of the person's waits for usage: drawn as its short card. */
+    held?: BotHeld;
     /** Set when the owner's own AI key refused a Brick's reply (or three in a row): drawn as the plain-reason card with a way out. */
     keyRefused?: BotKeyRefused;
     /** Set when a bot says a tool's sign-in expired and this person manages it (#1819): drawn as a card pinned above the message box. */
@@ -267,7 +272,7 @@ export interface ChatMessage {
     wordsOutsideCards?: string;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
-    /** Set on a Brick's fixed "what I can do" answer (#1995): until the person writes on, its ideas show above the message box. */
+    /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */
     brickMade?: MadeBrick[];
@@ -294,13 +299,13 @@ export interface ChatMessage {
     sending?: Readable<boolean>;
     /** Set while a delete of this message is on its way, or when it did not go through (then `remove` tries again). */
     deleteState?: Readable<DeleteState | undefined>;
-    /** Set on a Brick's suggestion of a Brick for a job that keeps coming back (#1996): until the person writes on
+    /** Set on a Brick's suggestion of a Brick for a job that keeps coming back (#1996): while it is the newest message
      * it is a card above the message box, afterwards its question stays in the chat. */
     brickOffer?: BrickOffer;
-    /** Set on a Brick's offer to connect an App (#2001): until the person writes on it is a card above the message box. */
+    /** Set on a Brick's offer to connect an App (#2001): while it is the newest message it is a card above the message box. */
     appOffer?: AppOffer;
     /**
-     * Set on a Brick's offer of a new computer job, after an answer that says Orbit would not carry one on (GPT's sixth answer, finding 6): until the person writes on it is a
+     * Set on a Brick's offer of a new computer job, after an answer that says Orbit would not carry one on (GPT's sixth answer, finding 6): while it is the newest message it is a
      * card above the message box with one button, "Start a new job". Nothing was started.
      */
     newJobOffer?: { title: string; ask?: true; running?: string };
@@ -309,6 +314,8 @@ export interface ChatMessage {
     ask?: Readable<BotAsk | undefined>;
     /** Set when a bot's notice is the steps line of its reply (#1545): drawn as a quiet line that updates in place. */
     steps?: Readable<BotSteps | undefined>;
+    /** Set when a bot's notice is a long file review's card: drawn as a card that updates in place. */
+    review?: Readable<ReviewCard | undefined>;
     /** Set when a bot's notice is the card of a change to how much it says: drawn as a slim card with Undo. */
     answers?: Readable<AnswersCard | undefined>;
     /** "Undo" on that card. */
@@ -346,12 +353,7 @@ export interface SharedFileInfo {
 
 export interface ChatMessageReaction {
     key: string;
-    /** `emoji`: which one of a universe's own emojis this person reacted with, when the key names one. */
-    users: MapStore<string, ChatUser & { emoji?: EmojiOrigin }>;
-    /** Nearby: a name in the key means the emoji of the universe the person is in. */
-    universeEmoji?: boolean;
-    /** Holds a copy of a picture that came with a reaction, while it is shown. */
-    holdPicture?: (mxc: string) => { url: Promise<string | undefined>; release: () => void };
+    users: MapStore<string, ChatUser>;
     react: () => void;
     reacted: Readable<boolean>;
 }
@@ -367,10 +369,6 @@ export type ChatMessageType =
     | "video"
     | "gallery";
 export type ChatMessageContent = {
-    /** ":name:" in the words is the universe's emoji of that name (nearby chat, where all are in one universe). */
-    universeEmoji?: boolean;
-    /** The custom emojis a Matrix message carries, by name. */
-    emoticons?: Record<string, MessageEmoticon>;
     thumbnail?: string;
     fileSize?: number;
     /** Oversized attachments are held back until the person asks for the file. */
@@ -392,6 +390,13 @@ export type ChatMessageContent = {
     voiceWaveform?: number[];
     /** The file could not be fetched (gone, or the network failed). It is tried again the next time it is shown. */
     mediaFailed?: boolean;
+    /**
+     * A big web page file, not downloaded until the person asks: its size as its sender wrote it, the address Save and
+     * Forward fetch it by, and the tap that brings it into the chat.
+     */
+    deferred?: { size: number; address: string; load: () => void };
+    /** The person asked for a file that was held back: it is on its way, or here. */
+    asked?: boolean;
     /** The file no longer exists (a guest's file that did not come along after sign-in): its bubble says it is gone. */
     mediaGone?: boolean;
     /** A gallery's files that could not be fetched (or are gone) while the others could: the gallery says so beside the files it shows. */
@@ -400,13 +405,7 @@ export type ChatMessageContent = {
      * Set on a message its sender forwarded from another chat: drawn with a "Forwarded" label, the forwarded words in a
      * darker block and the sender's own note under it. For such a message `body` holds no words (the note is here).
      */
-    forwarded?: {
-        note: string;
-        words: string;
-        /** `url`: the picture from the copy the forward carries, once fetched. */
-        wordsEmojis?: Record<string, EmojiOrigin & { url?: string }>;
-        noteEmojis?: Record<string, EmojiOrigin & { url?: string }>;
-    };
+    forwarded?: { note: string; words: string };
     /**
      * The plain words of a text that is shown from its HTML form (a reply, whose `body` is the HTML): what Forward sends on, so
      * the plain copy another app shows holds no tags.

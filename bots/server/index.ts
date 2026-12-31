@@ -14,14 +14,15 @@ import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 import { installEmailRedaction } from "./redactEmails";
 
 import { randomUUID } from 'crypto';
+import { watchFileLimits } from './watchFileLimits';
 import { BotManager } from './BotManager';
 import { BotAPI } from './BotAPI';
-import { deliverReports, saidNotices } from './ReportDelivery';
+import { deliverBudgetWarnings, deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
-import { BrickGoodNews } from './BrickGoodNews';
-import { BrickRunner, type BrickSpeaker } from './BrickRunner';
+import { BrickRunner } from './BrickRunner';
+import { BrickTellings } from './BrickTellings';
 import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
@@ -32,7 +33,7 @@ import { readWebPageForTool } from '../ai/AIService';
 import { botMatrixId, matrixIntentionallyOff, readMatrixConfig } from '../matrix/MatrixConfig';
 import { OrbitActions } from '../mcp/OrbitActions';
 import { askOrbitAboutAppUse, sayOwnerNote, settleWithOrbit } from '../mcp/AppUse';
-import { carryOnNearby, ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
+import { ToolApprovals, type CardSurface } from '../mcp/ToolApprovals';
 import { NearbyAsks } from '../mcp/NearbyAsks';
 import { QuestionCards } from '../mcp/QuestionCards';
 import { verifyMatrixRegistration } from '../matrix/verifyMatrixRegistration';
@@ -235,8 +236,6 @@ const approvals = new ToolApprovals({
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
     followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
-    // In a bubble the bot carries on too, for the person who tapped (#1658): without it the tool ran and its answer went nowhere
-    nearbyFollowUp: (outcome) => carryOnNearby(botManager.getBot(outcome.botId), outcome),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);
@@ -252,10 +251,13 @@ let carryGuestChat: ((botId: string, chatId: string, carryId: string, lines: Gue
 let carryBrick: ((botId: string) => Promise<boolean>) | undefined;
 /** How often Orbit is asked to remove deleted Bricks whose days are over (#1996). Nothing depends on when it runs. */
 const BRICK_SWEEP_EVERY_MS = 60 * 60 * 1000;
+/** How often Orbit is asked to settle what Instant Apps runs left open. */
+const INSTANT_SWEEP_EVERY_MS = 5 * 60 * 1000;
 // A job that stopped renewing its room is stopped safely and jobs in line are tried again (#2000)
 const COMPUTER_SWEEP_EVERY_MS = 60 * 1000;
 const COMPUTER_RUNNER_EVERY_MS = 10 * 1000;
 let brickSweepInterval: NodeJS.Timeout | undefined;
+let instantSweepInterval: NodeJS.Timeout | undefined;
 let matrixRecoverInterval: NodeJS.Timeout | undefined;
 let computerSweepInterval: NodeJS.Timeout | undefined;
 let computerRunner: ComputerRunner | undefined;
@@ -272,9 +274,7 @@ const BRICK_WORK_EVERY_MS = 10 * 1000;
 let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
-// Good news about a person's work (Orbit allows one a week each, so asking now and then is enough)
-let brickGoodNews: BrickGoodNews | undefined;
-const GOOD_NEWS_EVERY_MS = 30 * 60 * 1000;
+let brickTellings: BrickTellings | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
@@ -294,6 +294,12 @@ function resumeEvidence(attempt = 0): void {
         const timer = setTimeout(() => resumeEvidence(attempt + 1), delays[attempt + 1]);
         timer.unref?.();
     });
+}
+
+function startInstantSweep(): void {
+    if (instantSweepInterval) return;
+    instantSweepInterval = setInterval(() => void adminApiService.sweepInstant(), INSTANT_SWEEP_EVERY_MS);
+    instantSweepInterval.unref?.();
 }
 
 function startComputers(): void {
@@ -345,7 +351,6 @@ async function setupMatrix(): Promise<void> {
     matrixBridge = new MatrixDmBridge(matrixConfig, matrixClient, {
         approvals,
         getBotConfig: (botId, fresh) => dmReplyService.getBotConfig(botId, fresh),
-        getChatProfile: (botId, fresh) => dmReplyService.getChatProfile(botId, fresh),
         checkAccess: (botId, chatId) => adminApiService.checkDmAccess(botId, chatId),
         appConnected: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).some((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected),
         appName: async (botId, userUuid, app) => (await adminApiService.appsOfferableFor(botId, userUuid)).find((one) => one.key.toLowerCase() === app.toLowerCase() && one.connected)?.name ?? null,
@@ -354,11 +359,14 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
-        friendDraft: (botId, question) => dmReplyService.friendDraft(botId, question),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
         uploadAttachment,
+        stopReview: async (botId, userUuid, reviewId, roomId) => {
+            const ended = await adminApiService.endFileReview(botId, userUuid, reviewId, 'you_stopped', roomId);
+            return ended.ok ? ended.review : null;
+        },
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
         noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
@@ -386,15 +394,13 @@ async function setupMatrix(): Promise<void> {
     }
     const saidReportNotices = saidNotices(() => botRegistry.evidenceClient());
     // Every half minute: the events whose server went away are taken up here, oldest first
+    // What Orbit has waiting is said in the Brick's direct chat with that one person, and nowhere else
+    const sayInDirectChat = async (botId: string, address: string, text: string, key: string) =>
+        'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key));
     matrixRecoverInterval = setInterval(() => {
         void matrixRouter?.recover();
-        void deliverReports(
-            (body) => adminApiService.reportWork(body),
-            async (botId, address, text, key) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key)),
-            undefined,
-            undefined,
-            saidReportNotices
-        );
+        void deliverReports((body) => adminApiService.reportWork(body), sayInDirectChat, undefined, undefined, saidReportNotices);
+        void deliverBudgetWarnings((body) => adminApiService.budgetWarnings(body), sayInDirectChat, saidReportNotices);
     }, RECOVER_EVERY_MS);
     matrixRecoverInterval.unref?.();
     // The game shows a bot's state in its chat header and the People list. Same cached lookup the replies use.
@@ -436,16 +442,6 @@ async function setupMatrix(): Promise<void> {
     };
     brickSweepInterval = setInterval(() => void adminApiService.sweepBricks(), BRICK_SWEEP_EVERY_MS);
     brickSweepInterval.unref?.();
-    const brickSpeaker: BrickSpeaker = {
-        // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
-        say: async (brickId, matrixUserId, text, transactionId, extra) => {
-            const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
-            return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
-        },
-    };
-    // Good news about a person's own work on Discover, in the same chat
-    brickGoodNews = new BrickGoodNews({ claim: () => adminApiService.claimGoodNews(), keepTold: (id) => adminApiService.keepGoodNewsTold(id) }, brickSpeaker);
-    brickGoodNews.start(GOOD_NEWS_EVERY_MS);
     // Reminders (#2002): what Orbit says is due is said in the owner's own chat with their Brick
     brickRunner = new BrickRunner(
         {
@@ -455,9 +451,16 @@ async function setupMatrix(): Promise<void> {
             report: (runId, report) => adminApiService.reportItemRun(runId, report),
             keepTold: (runId) => adminApiService.keepItemTold(runId),
             keepAsked: (runId) => adminApiService.keepItemAsked(runId),
-            keepHeldTold: (itemId, waitId) => adminApiService.keepItemHeldTold(itemId, waitId),
+            keepHeldTold: (itemId, waitId, eventId, delivery) =>
+                adminApiService.keepItemHeldTold(itemId, waitId, eventId, delivery),
         },
-        brickSpeaker,
+        {
+            // A goal or reminder has no conversation it began in and no result to keep: a chat that turned it down is tried again, as it always was
+            say: async (brickId, matrixUserId, text, transactionId, extra) => {
+                const spoke = await bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra);
+                return 'eventId' in spoke ? spoke : { ok: false, reason: spoke.reason === 'origin_gone' || spoke.reason === 'refused' ? 'unsure' : spoke.reason };
+            },
+        },
         console,
         // Watches, briefings and goals run on the Brick's own model, as system jobs
         new ModelTaskRunner({
@@ -494,6 +497,9 @@ async function setupMatrix(): Promise<void> {
         console
     );
     computerReports.start(COMPUTER_REPORTS_EVERY_MS);
+    // What Orbit wants a person's own Brick to tell them (something stopped, or works again): said in their chat
+    brickTellings = new BrickTellings(adminApiService, { say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra) }, console);
+    brickTellings.start(COMPUTER_REPORTS_EVERY_MS);
     console.log(`[BotServer] Matrix direct messages on for ${matrixConfig.domain}`);
 }
 // Made in start(), once direct messages are settled: their routes are part of the API.
@@ -526,6 +532,8 @@ if (isDevelopment) {
     console.log('[BotServer] AutoPilot disabled (production mode)');
 }
 
+let stopFileLimits: (() => void) | undefined;
+
 // Graceful shutdown handler
 async function shutdown(signal: string) {
     console.log(`[BotServer] Received ${signal}, shutting down gracefully...`);
@@ -535,14 +543,17 @@ async function shutdown(signal: string) {
         stopGameLoop();
         // No more tries at hearing Brick changes, even when the game loop never started
         stopBrickListening?.();
+        if (instantSweepInterval) clearInterval(instantSweepInterval);
+        instantSweepInterval = undefined;
         brickRunner?.stop();
         brickWork?.stop();
         computerReports?.stop();
-        brickGoodNews?.stop();
+        brickTellings?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();
 
+        stopFileLimits?.();
         voiceLoadWatch?.stop();
         fileReadingWatch?.stop();
         
@@ -569,6 +580,7 @@ async function start() {
         startFileReadingWatch(loadMeter);
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
+        stopFileLimits = await watchFileLimits(ADMIN_API_URL);
         await setupMatrix();
         botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
 
@@ -598,6 +610,8 @@ async function start() {
         screenGateway = createScreenGateway({ orbit: screenOrbitFor(adminApiService) });
         botAPI.addUpgradeHandler((request, socket, head) => screenGateway?.handleUpgrade(request, socket, head) ?? false);
         startComputers();
+        // Held credit and late Instant Apps runs are Orbit's to settle, with or without chat
+        startInstantSweep();
         matrixBridge?.start();
 
         console.log(`[BotServer] Bot server started on port ${BOT_SERVER_PORT}`);

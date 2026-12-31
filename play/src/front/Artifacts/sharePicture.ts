@@ -3,8 +3,6 @@ import type { PublishState } from "./publishState";
 export const sharePictureWords = (locale: string) =>
     locale.startsWith("ar")
         ? {
-              share: "مشاركة",
-              close: "إغلاق",
               title: "هذا ما سيراه الآخرون",
               preparing: "جارٍ إعداد الصورة",
               unavailable: "لا توجد صورة بعد",
@@ -18,6 +16,12 @@ export const sharePictureWords = (locale: string) =>
               cancel: "إلغاء",
               back: "رجوع",
               line: "أضف وصفًا قصيرًا",
+              changeCover: "تغيير الغلاف",
+              editLine: "تغيير الوصف",
+              of: "{count} من {max}",
+              save: "حفظ",
+              suggests: "يقترح {name}",
+              use: "استخدام",
               invalid: "اختر صورة بصيغة PNG أو JPEG أو WebP بحجم لا يتجاوز 10 ميغابايت.",
               failed: "تعذر الحفظ. حاول مرة أخرى.",
               previous: "قد تحتفظ التطبيقات الأخرى بالصورة السابقة.",
@@ -25,8 +29,6 @@ export const sharePictureWords = (locale: string) =>
               saving: "جارٍ الحفظ",
           }
         : {
-              share: "Share",
-              close: "Close",
               title: "This is what people see",
               preparing: "Making the picture",
               unavailable: "No picture yet",
@@ -40,6 +42,12 @@ export const sharePictureWords = (locale: string) =>
               cancel: "Cancel",
               back: "Back",
               line: "Add a short description",
+              changeCover: "Change cover",
+              editLine: "Change the description",
+              of: "{count} of {max}",
+              save: "Save",
+              suggests: "{name} suggests",
+              use: "Use",
               invalid: "Choose a PNG, JPEG or WebP picture up to 10 MB.",
               failed: "Couldn’t save. Try again.",
               previous: "Other apps may keep the earlier picture.",

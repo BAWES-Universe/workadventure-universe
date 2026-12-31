@@ -1596,12 +1596,6 @@ export class BotApiService {
         return response.json();
     }
 
-    /** Only the two owner routes. The runner is a separate service, never called by a card. */
-    async friendBricks(page: "connections" | "asks", action?: object): Promise<unknown> {
-        const path = page === "asks" ? "/api/brick-friends/asks" : "/api/brick-friends";
-        return this.brickWrite(path, action ? { method: "POST", body: JSON.stringify(action) } : { cache: "no-store" });
-    }
-
     /** Turns one of the person's own Bricks on or off. Answers with the Brick as it is now. */
     async setBrickEnabled(brickId: string, enabled: boolean): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {
@@ -1827,7 +1821,7 @@ export class BotApiService {
      * Orbit reads none as the computer's). Only a request to the Universe team: no debt. Throws when Orbit refuses or
      * can't be reached.
      */
-    async askForMoreUsage(category?: "apps" | "computer"): Promise<unknown> {
+    async askForMoreUsage(category?: "apps" | "computer" | "replies"): Promise<unknown> {
         const response = await this.fetch("/api/me/usage/ask-for-more", {
             method: "POST",
             ...(category
@@ -2281,12 +2275,19 @@ export class BotApiService {
 
     /**
      * The owner's own tap on a goal or task (game #2002): Pause, Resume, Mark done, Reopen, Snooze, Keep going or Run now. Answers `{ item }`
-     * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run.
+     * (and `{ run }` for Run now). `key` is Run now's own idempotency key: the same tap sent twice is one run. `onKey` is the AI
+     * account the waiting card's "Go on" named, so the word is for that one only.
      */
-    async tapBrickItem(brickId: string, itemId: string, action: string, key?: string): Promise<unknown> {
+    async tapBrickItem(
+        brickId: string,
+        itemId: string,
+        action: string,
+        key?: string,
+        onKey?: string
+    ): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/items/${encodeURIComponent(itemId)}`, {
             method: "PATCH",
-            body: JSON.stringify(key === undefined ? { action } : { action, key }),
+            body: JSON.stringify({ action, key, onKey }),
         });
     }
 

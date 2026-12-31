@@ -38,6 +38,7 @@
     import { nextReplyLimitExpiry, shownReplyLimitIds } from "../../Bots/BotReplyLimit";
     import BotStatusNoteCard from "../Bots/BotStatusNoteCard.svelte";
     import BotReplyLimitCard from "../Bots/BotReplyLimitCard.svelte";
+    import BotHeldCard from "../Bots/BotHeldCard.svelte";
     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
@@ -105,7 +106,6 @@
         brickIdeasCard,
         brickOfferCard,
         brickStartersCard,
-        cardMessage,
     } from "../../Bricks/BrickHello";
     import { connectFromCard } from "../../Bricks/Apps/ChatConnect";
     import { connectApp } from "../../Bricks/Apps/ConnectApp";
@@ -131,6 +131,7 @@
     } from "../../Bricks/GuestBrick";
     import { guestChatCarrying } from "../../Bricks/GuestBrickCarry";
     import { drawnGuestChats } from "../../Bricks/GuestBrickMessages";
+    import { retiredReviews } from "../../Bots/BotReview";
     import { bringGuestChatInto, guestBrickShownAt } from "../../Bricks/GuestBrickStore";
     import { brickChatLinks } from "../../Bricks/BrickChatLink";
     import KeySheetHost from "../../Bricks/Apps/KeySheetHost.svelte";
@@ -236,6 +237,15 @@
             room instanceof MatrixChatRoom
                 ? room.sendMessageConfirmed(words, pick)
                 : Promise.reject(new Error("no chat")),
+        pickFiles: () => messageInputBarRef?.openFilePicker(),
+        stopReview: (review, cardEventId) =>
+            room instanceof MatrixChatRoom
+                ? room.stopReview(review, cardEventId)
+                : Promise.reject(new Error("no chat")),
+        reviewedFile: (name, bytes, cardMessageId, sourceEventId) =>
+            room instanceof MatrixChatRoom
+                ? room.reviewedFile(name, bytes, cardMessageId, sourceEventId)
+                : Promise.resolve(undefined),
         holdPicture: (reference) =>
             room instanceof MatrixChatRoom
                 ? room.holdCardPicture(reference)
@@ -431,6 +441,9 @@
         : messages;
     $: drawnStore = drawnGuestChats(allMessages, LL, () => gameManager.getPlayerName());
     $: drawnMessages = $drawnStore;
+    // The card that counted a long file review leaves the chat once its finished card is there
+    $: retiredStore = retiredReviews(drawnMessages);
+    $: retired = $retiredStore;
     $: timelineEntries = (
         shownSession
             ? (shownSession.entries as TimelineEntry<ChatMessage & { session?: ProximitySessionMarker }>[])
@@ -438,7 +451,13 @@
                   drawnMessages as (ChatMessage & { session?: ProximitySessionMarker })[],
                   $spaceJoinedAt
               )
-    ).filter((entry) => !entry.message.transcriptNotice && !entry.message.toolSignIn && !entry.message.githubAccess);
+    ).filter(
+        (entry) =>
+            !entry.message.transcriptNotice &&
+            !entry.message.toolSignIn &&
+            !entry.message.githubAccess &&
+            !retired.has(entry.message.id)
+    );
     function isNoticeEntry(entry: TimelineEntry<ChatMessage & { session?: ProximitySessionMarker }>): boolean {
         return (
             ((entry.role === "start" || entry.role === "resume") && entry.message.session !== undefined) ||
@@ -474,6 +493,10 @@
         drawnForStay = shownSession?.id;
         firstDrawDone = false;
         drawnFromId = undefined;
+    }
+    // A counting card that left was the oldest drawn: drawing starts at the one after it, not back at the top
+    $: if (drawnFromId !== undefined && retired.has(drawnFromId)) {
+        drawnFromId = drawnMessages[drawnMessages.findIndex((message) => message.id === drawnFromId) + 1]?.id;
     }
     $: entryIds = timelineEntries.map((entry) => entry.message.id);
     $: if (!firstDrawDone && entryIds.length > 0) {
@@ -727,11 +750,6 @@
     // A deleted message drives no card: its ideas or suggestion went with it
     $: newestDeletedStore = newestMessage?.isDeleted ?? noneDeleted;
     $: newestLive = newestMessage && !$newestDeletedStore ? newestMessage : undefined;
-    // The message whose card shows: the newest one with a card, until the person writes on. The Brick's own picture, file or
-    // other message after it leaves it shown (a reply's pictures come after its card); a deleted one shows none.
-    $: cardSource = cardMessage($messages);
-    $: cardDeletedStore = cardSource?.isDeleted ?? noneDeleted;
-    $: cardLive = cardSource && !$cardDeletedStore ? cardSource : undefined;
     $: brickCardKey =
         !ownBrick || (pendingRoom && $messages.length > 0)
             ? undefined
@@ -742,22 +760,22 @@
             ? newestLive?.guestKeep
                 ? keepCardKey(newestLive.id)
                 : undefined
-            : cardLive?.brickIdeas
-            ? ideasCardKey(cardLive.id)
-            : cardLive?.brickOffer
-            ? offerCardKey(cardLive.id)
-            : cardLive?.appOffer
-            ? appCardKey(cardLive.id)
-            : cardLive?.newJobOffer
-            ? newJobCardKey(cardLive.id)
+            : newestLive?.brickIdeas
+            ? ideasCardKey(newestLive.id)
+            : newestLive?.brickOffer
+            ? offerCardKey(newestLive.id)
+            : newestLive?.appOffer
+            ? appCardKey(newestLive.id)
+            : newestLive?.newJobOffer
+            ? newJobCardKey(newestLive.id)
             : undefined;
-    // A Brick's suggestion (#1996) is a card until the person wrote on, tapped or closed it; then its question stays in
-    // the chat as the Brick's words.
-    $: shownOffer = cardLive?.brickOffer && brickCardKey === offerCardKey(cardLive.id) ? cardLive : undefined;
-    // A Brick's offer to connect an App (#2001) is a card the same way: a picture the Brick sends after it does not close it
-    $: shownApp = cardLive?.appOffer && brickCardKey === appCardKey(cardLive.id) ? cardLive : undefined;
+    // A Brick's suggestion (#1996) is a card only while it is the newest message: once the person wrote on, tapped
+    // or closed it, its question stays in the chat as the Brick's words.
+    $: shownOffer = newestLive?.brickOffer && brickCardKey === offerCardKey(newestLive.id) ? newestLive : undefined;
+    // A Brick's offer to connect an App (#2001) is a card the same way: only while it is the newest message
+    $: shownApp = newestLive?.appOffer && brickCardKey === appCardKey(newestLive.id) ? newestLive : undefined;
     // "Start a new job", after an answer that says Orbit would not carry a job on (finding 6): the same way again
-    $: shownNewJob = cardLive?.newJobOffer && brickCardKey === newJobCardKey(cardLive.id) ? cardLive : undefined;
+    $: shownNewJob = newestLive?.newJobOffer && brickCardKey === newJobCardKey(newestLive.id) ? newestLive : undefined;
     $: brickCard =
         brickCardKey === undefined || !brickAnswers || shownAsk || $closedBrickCards.has(brickCardKey)
             ? undefined
@@ -1847,6 +1865,8 @@
                             />
                         {:else if entry.message.type === "outcoming" || entry.message.type === "incoming"}
                             <MessageSystem message={entry.message} />
+                        {:else if entry.message.held}
+                            <BotHeldCard held={entry.message.held} deleted={entry.message.isDeleted} />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
                                 <BotReplyLimitCard replyLimit={entry.message.replyLimit} />

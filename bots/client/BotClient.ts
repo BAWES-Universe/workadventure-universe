@@ -2439,27 +2439,6 @@ export class BotClient {
         this.readers.starts(spaceName, playerId, alone);
     }
 
-    /** Who a reply is bound to (#1993): one person's space user id, undefined for everyone, null when it is not bound (yet, or any more). */
-    replyReaderOf(responseId: string): string | undefined | null {
-        return this.readers.knownReaderOf(responseId);
-    }
-
-    /**
-     * A reply id of a turn that has decided who it is for (#1993): bound to that answer before its first piece goes out, so a newer
-     * turn for the same person (their chat message while the bot greets them), or the person leaving, never makes it go to everyone.
-     */
-    replyBelongsTo(spaceName: string, responseId: string, alone: boolean): void {
-        this.readers.belongsTo(spaceName, responseId, alone, { spaceUserIdOf: (playerId) => this.spaceUserIdOf(spaceName, playerId) });
-    }
-
-    /**
-     * A reply is written again from its start, as a repeat was blocked (#1993). The new try is built on its own turn's
-     * answer of who is here, so the reply's reader is decided again from that answer, and never becomes wider than it was.
-     */
-    replyStartsOver(responseId: string): void {
-        this.readers.startsOver(responseId);
-    }
-
     /** Whether this person is alone with the bot in this space right now. Not when the bot cannot tell. */
     private aloneWith(spaceName: string, playerId: number | undefined): boolean {
         return playerId !== undefined && this.othersWith(spaceName, playerId)?.length === 0;
@@ -2766,26 +2745,6 @@ export class BotClient {
             Sentry.captureException(sanitizedError(error, `onChatMessage failed for a card answer (${error?.name ?? 'Error'})`));
         });
         return true;
-    }
-
-    /**
-     * An action this person approved on their card in the bubble ended (#1658): the bot carries on from how it ended, as a
-     * direct message's bot does. `note` is the system's line about it, never the person's words. False when the person is
-     * no longer in the bubble or may no longer chat with the bot: nothing more is said then.
-     */
-    async carryOnAfterApproval(spaceName: string, playerId: number, note: string): Promise<boolean> {
-        if (!this.behavior || !this.spaces.has(spaceName) || !this.inBubble(playerId)) return false;
-        if (this.isMeetingSpace(spaceName)) return false;
-        // The owner may have limited who can chat with the bot since the card was shown
-        if (this.accessGate && !(await this.chatAllowed(this.accessGate, spaceName, playerId))) return false;
-        // Asked again after the wait: they may have left meanwhile
-        if (!this.inBubble(playerId)) return false;
-        return this.behavior.carryOnAfterApproval(spaceName, playerId, note);
-    }
-
-    /** Whether the turn the bot is writing for this person now answers the system's note about an action they approved (#1658). */
-    answeringApprovalNote(playerId: number): boolean {
-        return this.behavior?.answeringApprovalNote(playerId) ?? false;
     }
 
     /** Whether this person is in a bubble the bot sees: a card is for people in one, and nobody else. */
@@ -3306,6 +3265,7 @@ export class BotClient {
         this.voice.playerIdOf = (personId) => this.personNumber(personId);
         this.voice.onAudience = (spaceName) => this.speech?.audience(spaceName);
         // A reply for one person alone that others would have heard is not said, and that person is told why (#1993)
+        this.voice.aloneWith = (spaceName, personId) => this.aloneWith(spaceName, this.personNumber(personId));
         this.voice.onKeptQuiet = (spaceName, segmentId, heard) => {
             const responseId = this.speech?.stopped(spaceName, segmentId);
             if (responseId) this.sendKeptQuiet(spaceName, responseId, heard ? 'stopped' : 'unsaid');

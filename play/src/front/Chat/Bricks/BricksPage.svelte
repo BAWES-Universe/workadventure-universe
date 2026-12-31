@@ -13,7 +13,6 @@
     import BrickPage from "./BrickPage.svelte";
     import { openBrickChat } from "./BrickChat";
     import BrickPicture from "./BrickPicture.svelte";
-    import FriendsSection from "./Friends/FriendsSection.svelte";
     import BricksNow from "./BricksNow.svelte";
     import DeletedBrickFiles from "./DeletedBrickFiles.svelte";
     import {
@@ -149,6 +148,14 @@
         hadBrickPage = has;
     }
 
+    /** "Use my own AI key" on the Usage page: that Brick's page, open on its AI. */
+    function openFromUsage(brickId: string, group: "mind" | "goals") {
+        openNextOn(group);
+        usageOpen = false;
+        pageFromChat = false;
+        pageOfId = brickId;
+    }
+
     /** A goal or task tapped on the Goals and tasks page: its Brick's page, open on Goals and tasks. */
     function openGoalOn(brickId: string) {
         openNextOn("goals");
@@ -241,6 +248,7 @@
         receiptId={usageReceiptId}
         receiptRequest={usageReceiptRequest}
         looks={brickLooks}
+        onOpenBrick={openFromUsage}
     />
 {:else if pageOf}
     <BrickPage
@@ -355,7 +363,6 @@
                         </div>
                     {/each}
                 {/if}
-                <FriendsSection />
                 <DeletedBrickFiles />
             </div>
             <div class="bk-use">
