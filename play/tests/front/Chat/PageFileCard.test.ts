@@ -28,7 +28,14 @@ vi.mock("../../../src/front/FileViewer/ownFiles", () => ({
 }));
 // Every text is the key it comes from, so the test reads the buttons by their test ids.
 vi.mock("../../../src/i18n/i18n-svelte", () => {
-    const deep = (): unknown => new Proxy(() => "", { get: () => deep() });
+    const deep = (): unknown =>
+        new Proxy(() => "", {
+            get: (_, key) => {
+                if (key === "by") return ({ maker }: { maker: string }) => `By ${maker}`;
+                if (key === "cardBy") return ({ by }: { by: string }) => by;
+                return deep();
+            },
+        });
     return { default: readable(deep()) };
 });
 
@@ -223,6 +230,7 @@ describe("when a web page file in the chat waits instead", () => {
         mount({ uuid: "sara", messageId: "$brick", brickDirect: true });
         await vi.waitFor(() => expect(find("brickPageOpen")?.textContent).toContain("Orders this week"));
         expect(frames()).toBe(0);
+        expect(target.textContent).toContain("By Sara");
         expect(find("pageCardLoad")).toBeNull();
 
         find("brickPageOpen")?.click();

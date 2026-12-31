@@ -26,8 +26,16 @@ import refreshPrompt from "./refreshPrompt";
 import statusModal from "./statusModal";
 import say from "./say";
 import locate from "./locate";
+import dailyPublishing from "./dailyPublishing";
+import discover from "./discover";
+import discoverShare from "./discoverShare";
+import savedGallery from "./savedGallery";
 
 const pt_BR = merge(en_US, {
+    savedGallery,
+    discoverShare,
+    discover,
+    dailyPublishing,
     audio,
     camera,
     chat,
