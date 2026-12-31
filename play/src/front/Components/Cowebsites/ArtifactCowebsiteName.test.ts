@@ -46,7 +46,6 @@ const artifact = (over: Record<string, unknown> = {}) => ({
     version: 2,
     openScope: "link",
     changeScope: "owner",
-    nameOnLink: true,
     chatKind: null,
     expiresAt: null,
     published: { version: 2, at: "2026-11-20T09:12:00.000Z" },
@@ -119,127 +118,15 @@ describe("whose page it is, in the artifact window (game #1816)", () => {
         theirs.view.$destroy();
     });
 
-    it("lets the owner take their name off the link and put it back", async () => {
-        const { target, view } = await open();
+    it("asks nothing about names in Share: that is one setting on Orbit's Sharing page", async () => {
+        const { target, view } = await open({ openScope: "chat", published: null });
         await share(target);
-        const choice = () => byId(target, "artifactNameOnLink");
-        expect(choice()?.getAttribute("aria-checked")).toBe("true");
-        expect(words(choice())).toBe("Show my namePeople with the link see “By AH(Melon) with Brick”");
-
-        api.shareArtifact.mockResolvedValue(artifact({ nameOnLink: false }));
-        choice()?.click();
-        await settle();
-        expect(api.shareArtifact).toHaveBeenCalledWith("d1", { nameOnLink: false }, undefined);
-        expect(choice()?.getAttribute("aria-checked")).toBe("false");
-        expect(words(choice())).toBe("Show my nameOnly people in this chat see your name");
-
-        api.shareArtifact.mockResolvedValue(artifact({ nameOnLink: true }));
-        choice()?.click();
-        await settle();
-        expect(api.shareArtifact).toHaveBeenLastCalledWith("d1", { nameOnLink: true }, undefined);
-        expect(choice()?.getAttribute("aria-checked")).toBe("true");
-        view.$destroy();
-    });
-
-    it("quotes the public name Orbit sends, not the account's, and offers nothing when there is none", async () => {
-        const chosen = await open({ linkName: "Melon Studio" });
-        await share(chosen.target);
-        expect(words(byId(chosen.target, "artifactNameOnLink"))).toBe(
-            "Show my namePeople with the link see “By Melon Studio with Brick”"
-        );
-        chosen.view.$destroy();
-        document.body.innerHTML = "";
-
-        const none = await open({ linkName: null });
-        await share(none.target);
-        expect(byId(none.target, "artifactNameOnLink")).toBeNull();
-        none.view.$destroy();
-    });
-
-    it("stays as it was, and says so, when the choice can't be saved", async () => {
-        vi.spyOn(console, "warn").mockImplementation(() => undefined);
-        const { target, view } = await open({ nameOnLink: false });
-        await share(target);
-        api.shareArtifact.mockRejectedValue(new Error("offline"));
-        byId(target, "artifactNameOnLink")?.click();
-        await settle();
-        expect(byId(target, "artifactNameOnLink")?.getAttribute("aria-checked")).toBe("false");
-        expect(byId(target, "artifactShareFailed")).not.toBeNull();
-        view.$destroy();
-    });
-
-    it("sends the name the first time the owner shares it by link, and waits for it to be saved", async () => {
-        const { target, view } = await open({ openScope: "chat", published: null, nameOnLink: null });
-        await share(target);
-        api.shareArtifact.mockResolvedValue(artifact({ published: null, nameOnLink: true }));
+        api.shareArtifact.mockResolvedValue(artifact({ published: null }));
         byId(target, "artifactOpenLink")?.click();
         await settle();
-        expect(api.shareArtifact).toHaveBeenCalledWith("d1", { openScope: "link", nameOnLink: true }, undefined);
-        expect(byId(target, "artifactNameOnLink")?.getAttribute("aria-checked")).toBe("true");
+        expect(api.shareArtifact).toHaveBeenCalledWith("d1", { openScope: "link" }, undefined);
+        expect(target.querySelector('[role="switch"]')).toBeNull();
+        expect(words(byId(target, "artifactPanel"))).not.toContain("my name");
         view.$destroy();
-    });
-
-    it("sends no name for a link that was already open, or when there is none to show", async () => {
-        const already = await open({ nameOnLink: null });
-        await share(already.target);
-        // Already open by its link: off until its owner turns it on
-        expect(byId(already.target, "artifactNameOnLink")?.getAttribute("aria-checked")).toBe("false");
-        already.view.$destroy();
-        document.body.innerHTML = "";
-
-        // A page published before shows again the moment its link opens: nothing is offered for it either
-        const published = { version: 1, at: "2026-11-20T09:12:00.000Z" };
-        for (const over of [{ owner: null }, { owner: { name: "melon@example.com" } }, { published }]) {
-            const { target, view } = await open({ openScope: "chat", published: null, nameOnLink: null, ...over });
-            await share(target);
-            api.shareArtifact.mockResolvedValue(artifact({ published: null, nameOnLink: null, ...over }));
-            byId(target, "artifactOpenLink")?.click();
-            await settle();
-            expect(api.shareArtifact).toHaveBeenLastCalledWith("d1", { openScope: "link" }, undefined);
-            view.$destroy();
-            document.body.innerHTML = "";
-        }
-    });
-
-    it("lets nothing overtake the choice while it is being saved", async () => {
-        const { target, view } = await open({ published: { version: 1, at: "2026-11-20T09:12:00.000Z" } });
-        await share(target);
-        let saved: (value: unknown) => void = () => undefined;
-        api.shareArtifact.mockReturnValue(
-            new Promise((resolve) => {
-                saved = resolve;
-            })
-        );
-        const choice = byId(target, "artifactNameOnLink");
-        choice?.click();
-        await settle();
-        // Still in the tab order, so the keyboard stays where it was
-        expect(choice?.getAttribute("aria-disabled")).toBe("true");
-        expect(choice?.hasAttribute("disabled")).toBe(false);
-        expect(byId(target, "artifactOpenLink")?.hasAttribute("disabled")).toBe(true);
-        choice?.click();
-        expect(api.shareArtifact).toHaveBeenCalledOnce();
-        saved(artifact({ nameOnLink: false }));
-        await settle();
-        expect(byId(target, "artifactOpenLink")?.hasAttribute("disabled")).toBe(false);
-        view.$destroy();
-    });
-
-    it("offers no such choice where it would do nothing", async () => {
-        for (const over of [
-            // Not open by a link
-            { openScope: "chat", published: null },
-            // An Orbit that does not have the choice yet
-            { nameOnLink: undefined },
-            // Nobody to name, or a name that reads as an email address, which the link never shows
-            { owner: null },
-            { owner: { name: "melon@example.com" } },
-        ]) {
-            const { target, view } = await open(over);
-            await share(target);
-            expect(byId(target, "artifactNameOnLink"), JSON.stringify(over)).toBeNull();
-            view.$destroy();
-            document.body.innerHTML = "";
-        }
     });
 });
