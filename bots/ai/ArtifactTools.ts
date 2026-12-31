@@ -474,6 +474,12 @@ const RESENT_SAID = /\b(?:again|still|above|up there|re-?sent|sent (?:it|them) b
 const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last time|the other day|last (?:week|night|month|session|chat))\b/;
 
 /**
+ * The name of a file make_file makes (.md, .csv, .xlsx). What is in a name is not a claim: "I made
+ * multiplayer-artifacts.md" says a file was made, not an artifact. Between backticks or bold marks the name may hold spaces.
+ */
+const FILE_NAME = /`[^`\n]*\.(?:md|csv|xlsx)`|\*\*[^*\n]*\.(?:md|csv|xlsx)\*\*|[^\s`"'()[\]<>*]+\.(?:md|csv|xlsx)\b/g;
+
+/**
  * Whether a reply says an artifact was made or changed. Read only when no make or change was saved in the turn, so it
  * leans on the wording, one sentence at a time: "I've built / here's the updated" followed closely by something an
  * artifact is (an app, game, board or tracker only next to a sentence pointing at its card or opening it), or a
@@ -482,7 +488,7 @@ const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last 
  * built earlier"): that one was saved in an earlier turn.
  */
 export function claimsArtifactSaved(reply: string): boolean {
-    const text = reply.toLowerCase();
+    const text = reply.toLowerCase().replace(FILE_NAME, 'the file');
     if (!text.trim()) return false;
     // A period between digits ("v2.0") does not end a sentence
     const sentences = text.split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
