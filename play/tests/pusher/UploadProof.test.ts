@@ -36,6 +36,7 @@ function message(uploadReceipts: string[], provenFileIds: string[] = []): NonNul
             voiceWaveform: [],
             uploadReceipts,
             provenFileIds,
+            mentions: [],
         },
     };
 }

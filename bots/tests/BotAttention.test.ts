@@ -342,3 +342,170 @@ describe('a person who asks the bot to keep listening in a group (round 8)', () 
         expect(attention.attention(SPACE, KHALID, 'go on')).toBe('follow-up');
     });
 });
+
+describe('@ mentions and replies (a mention rides on the message; it is never guessed from the words)', () => {
+    function group(name = 'Salma') {
+        const t = setup(name);
+        t.attention.personJoined(SPACE, KHALID);
+        t.attention.personJoined(SPACE, SARA);
+        return t;
+    }
+
+    it('hears a line that mentions it, wherever the mention is in the line', () => {
+        const { attention } = group();
+        expect(attention.attention(SPACE, SARA, 'what about a logo?', { mentionsMe: true })).toBe('mentioned');
+        expect(attention.attention(SPACE, SARA, 'make it more modern @Salma', { mentionsMe: true })).toBe('mentioned');
+        expect(attention.hears(SPACE, SARA, 'a good name, do you think @Salma?', { mentionsMe: true })).toBe(true);
+    });
+
+    it('hears a typed reply to its own message', () => {
+        const { attention } = group();
+        expect(attention.attention(SPACE, SARA, 'make it more modern', { repliesToMe: true })).toBe('reply');
+    });
+
+    it('does not hear a line that mentions someone else (another bot, a person), or that says nothing for it', () => {
+        const { attention } = group();
+        expect(attention.attention(SPACE, SARA, '@Khalid can you share the menu file?', { mentionsMe: false, repliesToMe: false })).toBe('ignored');
+        expect(attention.attention(SPACE, SARA, '@Khalid can you share the menu file?')).toBe('ignored');
+    });
+
+    it('does not hear its own name in the middle of a sentence when nothing says the line is for it', () => {
+        const { attention } = group();
+        expect(attention.attention(SPACE, SARA, 'what about a logo Salma?')).toBe('ignored');
+    });
+
+    it('still hears the name at the start, the summoner and the follow-up window, as before', () => {
+        const { attention, summonedTo, advance } = group();
+        expect(attention.attention(SPACE, SARA, 'Salma, a logo?')).toBe('named');
+        summonedTo.add(KHALID);
+        expect(attention.attention(SPACE, KHALID, 'talk to me')).toBe('summoned');
+        attention.answered(SPACE, SARA);
+        expect(attention.attention(SPACE, SARA, 'and tomorrow?')).toBe('follow-up');
+        advance(31_000);
+        expect(attention.attention(SPACE, SARA, 'and tomorrow?')).toBe('ignored');
+    });
+
+    it('brings back someone who said they were done, as the name does', () => {
+        const { attention } = group();
+        attention.ended(SPACE, SARA);
+        expect(attention.attention(SPACE, SARA, 'ok go on')).toBe('ignored');
+        expect(attention.hears(SPACE, SARA, 'ok go on', { mentionsMe: true })).toBe(true);
+        expect(attention.attention(SPACE, SARA, 'and after that?')).toBe('ignored');
+        attention.ended(SPACE, SARA);
+        expect(attention.hears(SPACE, SARA, 'wait', { repliesToMe: true })).toBe(true);
+    });
+
+    it('keeps a line it let through for a mention for later: a line waiting its turn is still for it when asked again without the hints', () => {
+        const { attention } = group();
+        attention.hears(SPACE, SARA, 'add the prices', { mentionsMe: true });
+        expect(attention.stillForBot(SPACE, SARA, 'add the prices')).toBe(true);
+        expect(attention.stillForBot(SPACE, SARA, 'something else entirely')).toBe(false);
+    });
+
+    it('puts "done" first: after they said they were done, a waiting @ line is not for it, and does not bring them back', () => {
+        const { attention } = group();
+        attention.hears(SPACE, SARA, 'add the prices', { mentionsMe: true });
+        attention.ended(SPACE, SARA);
+        expect(attention.stillForBot(SPACE, SARA, 'add the prices')).toBe(false);
+        expect(attention.attention(SPACE, SARA, 'and the dates?')).toBe('ignored');
+        // their name still does, as for any line
+        expect(attention.stillForBot(SPACE, SARA, 'Salma and the dates?')).toBe(true);
+    });
+
+    it('takes the waiting line off once it is asked again: the same words said later are a new line, and not for it', () => {
+        const { attention } = group();
+        attention.hears(SPACE, SARA, 'ok', { mentionsMe: true });
+        expect(attention.stillForBot(SPACE, SARA, 'ok')).toBe(true);
+        // "ok" said again, to someone else, after they said they were done
+        attention.ended(SPACE, SARA);
+        expect(attention.attention(SPACE, SARA, 'ok')).toBe('ignored');
+        expect(attention.stillForBot(SPACE, SARA, 'ok')).toBe(false);
+    });
+
+    it('does not read the same words as a mention in a plain line, even right after', () => {
+        const { attention } = group();
+        attention.hears(SPACE, SARA, 'yes', { mentionsMe: true });
+        expect(attention.attention(SPACE, SARA, 'yes')).toBe('ignored');
+    });
+
+    it('lets a waiting line go stale: a line that waited for minutes is not for it', () => {
+        const t = group();
+        t.attention.hears(SPACE, SARA, 'add the prices', { mentionsMe: true });
+        t.advance(121_000);
+        expect(t.attention.stillForBot(SPACE, SARA, 'add the prices')).toBe(false);
+    });
+
+    it('forgets what it kept when the person leaves', () => {
+        const { attention } = group();
+        attention.hears(SPACE, SARA, 'add the prices', { mentionsMe: true });
+        attention.personLeft(SPACE, SARA);
+        attention.personJoined(SPACE, SARA);
+        expect(attention.attention(SPACE, SARA, 'add the prices')).toBe('ignored');
+    });
+
+    it('on its own with one person, every line is still for it', () => {
+        const { attention } = setup('Salma');
+        attention.personJoined(SPACE, KHALID);
+        expect(attention.attention(SPACE, KHALID, 'hello', {})).toBe('alone');
+    });
+});
+
+describe('telling someone the bot did not read their line', () => {
+    function group(name = 'Salma') {
+        const t = setup(name);
+        t.attention.personJoined(SPACE, KHALID);
+        t.attention.personJoined(SPACE, SARA);
+        return t;
+    }
+
+    it('does so when its name comes later in the sentence, once per person per visit', () => {
+        const { attention } = group();
+        expect(attention.shouldExplain(SPACE, SARA, 'what about a logo Salma?')).toBe(true);
+        expect(attention.shouldExplain(SPACE, SARA, 'what about a logo Salma? again')).toBe(false);
+        expect(attention.shouldExplain(SPACE, KHALID, 'a logo Salma?')).toBe(true);
+    });
+
+    it('does so for a line that comes right after it answered someone else, and not after the follow-up window', () => {
+        const { attention } = group();
+        attention.answered(SPACE, KHALID);
+        expect(attention.shouldExplain(SPACE, SARA, 'make it more modern')).toBe(true);
+        const later = group();
+        later.attention.answered(SPACE, KHALID);
+        later.advance(31_000);
+        expect(later.attention.shouldExplain(SPACE, SARA, 'make it more modern')).toBe(false);
+    });
+
+    it('stays quiet for people talking to each other, and for the person it just answered', () => {
+        const { attention } = group();
+        expect(attention.shouldExplain(SPACE, SARA, 'Khalid, lunch at one?')).toBe(false);
+        attention.answered(SPACE, SARA);
+        // Inside their own window the line is read, so there is nothing to explain
+        expect(attention.shouldExplain(SPACE, SARA, 'and tomorrow? Salma')).toBe(false);
+    });
+
+    it('stays quiet for a line it did read, and for a person alone with it', () => {
+        const { attention } = group();
+        expect(attention.shouldExplain(SPACE, SARA, 'a logo?')).toBe(false);
+        // A line it did read is never turned away, so it is never explained (named at the start, or mentioned)
+        expect(attention.shouldExplain(SPACE, SARA, 'Salma what about a logo?')).toBe(false);
+        expect(attention.shouldExplain(SPACE, SARA, 'x Salma')).toBe(true);
+        const alone = setup('Salma');
+        alone.attention.personJoined(SPACE, KHALID);
+        expect(alone.attention.shouldExplain(SPACE, KHALID, 'what about a logo Salma?')).toBe(false);
+    });
+
+    it('does not take part of a longer word for its name, and says nothing for an empty line', () => {
+        const { attention } = group('Al');
+        expect(attention.shouldExplain(SPACE, SARA, 'a salad for Khalid')).toBe(false);
+        expect(attention.shouldExplain(SPACE, SARA, '   ')).toBe(false);
+        expect(attention.shouldExplain(SPACE, SARA, 'do you know Al?')).toBe(true);
+    });
+
+    it('asks again after the person left and came back', () => {
+        const { attention } = group();
+        expect(attention.shouldExplain(SPACE, SARA, 'a logo Salma?')).toBe(true);
+        attention.personLeft(SPACE, SARA);
+        attention.personJoined(SPACE, SARA);
+        expect(attention.shouldExplain(SPACE, SARA, 'a logo Salma?')).toBe(true);
+    });
+});

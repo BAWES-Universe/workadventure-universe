@@ -338,3 +338,91 @@ describe('BotClient: a bot only hears the person talking to it', () => {
         expect(t.onChatMessage.mock.calls[0][2]).toBe(KHALID);
     });
 });
+
+/** A line with what the sender's game wrote on it: an id, who it mentions, what it replies to. */
+function lineFrom(id: number, message: string, extra: Record<string, unknown> = {}) {
+    return {
+        $case: 'publicEvent',
+        publicEvent: {
+            spaceName: SPACE,
+            senderUserId: `room_${id}`,
+            spaceEvent: {
+                event: { $case: 'spaceMessage', spaceMessage: { name: id === KHALID ? 'Khalid' : 'Sara', message, id: `m-${message.length}-${id}`, ...extra } },
+            },
+        },
+    };
+}
+
+describe('BotClient: @ mentions, typed replies and the note when a line was not read', () => {
+    /** The bot is `room_1` in this space, as the game would have told it. */
+    function inBubble() {
+        const t = setup();
+        (t.bot as unknown as { spaces: Map<string, string> }).spaces.set(SPACE, 'room_1');
+        const sent = vi.spyOn(t.bot as unknown as { send(m: unknown): void }, 'send').mockImplementation(() => undefined);
+        const notes = () =>
+            sent.mock.calls
+                .map((call) => call[0] as { message?: { $case?: string; privateEvent?: { receiverUserId: string; spaceEvent: { event: { $case: string; botNotRead?: { botId: string; botName: string; messageId: string } } } } } })
+                .filter((call) => call.message?.privateEvent?.spaceEvent.event.$case === 'botNotRead')
+                .map((call) => call.message!.privateEvent!);
+        return { ...t, notes };
+    }
+
+    it('reads a line that mentions it, anywhere in the line', async () => {
+        const t = inBubble();
+        await t.receive(joined(KHALID));
+        await t.receive(joined(SARA));
+        await t.receive(lineFrom(SARA, 'what about a logo, do you think?', { mentions: ['room_1'] }));
+        expect(t.onChatMessage).toHaveBeenCalledTimes(1);
+        expect(t.onChatMessage.mock.calls[0].slice(0, 3)).toEqual([SPACE, 'what about a logo, do you think?', SARA]);
+        expect(t.notes()).toEqual([]);
+    });
+
+    it('reads a typed reply to its own message', async () => {
+        const t = inBubble();
+        await t.receive(joined(KHALID));
+        await t.receive(joined(SARA));
+        await t.receive(lineFrom(SARA, 'make it more modern', { replyTo: { id: 'bot-line', senderUserId: 'room_1', message: 'Bayt Qahwa' } }));
+        expect(t.onChatMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not read a line that mentions a person or another bot, or replies to someone else', async () => {
+        const t = inBubble();
+        await t.receive(joined(KHALID));
+        await t.receive(joined(SARA));
+        await t.receive(lineFrom(SARA, 'can you share the menu file?', { mentions: ['room_7'] }));
+        await t.receive(lineFrom(SARA, 'do you think so?', { mentions: ['room_40'] }));
+        await t.receive(lineFrom(SARA, 'thanks!', { replyTo: { id: 'k-line', senderUserId: 'room_7', message: 'menu' } }));
+        t.nothingKept();
+    });
+
+    it('tells the sender once, and only them, when its name comes later in a sentence; nothing is read or kept', async () => {
+        const t = inBubble();
+        await t.receive(joined(KHALID));
+        await t.receive(joined(SARA));
+        await t.receive(lineFrom(SARA, 'what about a logo Nora?'));
+        await t.receive(lineFrom(SARA, 'and a slogan Nora?'));
+        t.nothingKept();
+        const notes = t.notes();
+        expect(notes).toHaveLength(1);
+        expect(notes[0].receiverUserId).toBe('room_8');
+        expect(notes[0].spaceEvent.event.botNotRead).toEqual({ botId: 'bot-1', botName: 'Nora', messageId: 'm-23-8' });
+    });
+
+    it('says nothing about people talking to each other, or about a file or a picture', async () => {
+        const t = inBubble();
+        await t.receive(joined(KHALID));
+        await t.receive(joined(SARA));
+        await t.receive(lineFrom(SARA, 'Khalid, lunch at one?'));
+        await t.receive(lineFrom(SARA, 'the menu, Nora', { url: 'https://files.example.test/menu.pdf', mediaType: 'file' }));
+        t.nothingKept();
+        expect(t.notes()).toEqual([]);
+    });
+
+    it('says nothing while it is alone with one person', async () => {
+        const t = inBubble();
+        await t.receive(joined(KHALID));
+        await t.receive(lineFrom(KHALID, 'what about a logo Nora?'));
+        expect(t.onChatMessage).toHaveBeenCalledTimes(1);
+        expect(t.notes()).toEqual([]);
+    });
+});
