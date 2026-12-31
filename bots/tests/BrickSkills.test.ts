@@ -341,6 +341,15 @@ describe('what waits for their yes', () => {
         expect(Date.now() - started).toBeLessThan(1_000);
     });
 
+    it('matches the website on a complete link and understands punctuation and international names', () => {
+        const note = 'Read (https://docs.example.com/guide?topic=faq.example.net).';
+        expect(siteNamed('https://docs.example.com/index', note)).toBe(true);
+        expect(siteNamed('https://faq.example.net/', note)).toBe(false);
+        expect(siteNamed('https://faq.example.net/', 'see docs.example.com/faq.example.net')).toBe(false);
+        expect(siteNamed('https://news.bücher.de', 'Siehe “bücher.de”.')).toBe(true);
+        expect(siteNamed('https://www.example.com', 'افتح example.com، من فضلك')).toBe(true);
+    });
+
     it('opens only a site the person named', () => {
         expect(siteNamed('https://prices.shop.com/a', 'check shop.com for me')).toBe(true);
         expect(siteNamed('https://evil.example/?secret=1', 'check shop.com for me')).toBe(false);
@@ -367,6 +376,23 @@ describe('the check of a skill before it is added', () => {
         };
         return { runner: new BrickSkillChecks(deps), orbit, runBrickTask };
     }
+
+    it('runs and stops the checker using only the configured services', async () => {
+        vi.useFakeTimers();
+        const { runner, orbit } = checks([{ ok: true }]);
+        try {
+            runner.start(100);
+            await vi.advanceTimersByTimeAsync(100);
+            expect(orbit).toHaveBeenCalledWith({ action: 'claim' });
+            runner.stop();
+            orbit.mockClear();
+            await vi.advanceTimersByTimeAsync(200);
+            expect(orbit).not.toHaveBeenCalled();
+        } finally {
+            runner.stop();
+            vi.useRealTimers();
+        }
+    });
 
     it('passes a skill the AI passes, on the owner own AI', async () => {
         const { runner, orbit, runBrickTask } = checks([{ ok: true }]);

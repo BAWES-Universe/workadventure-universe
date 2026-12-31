@@ -103,6 +103,20 @@ describe('which Apps a run may use', () => {
 });
 
 describe('what a run does with an App', () => {
+    it('reports a lookup that never got through as a passing fault, and never one that changes things', async () => {
+        const lost = async () => ({ error: 'MCP tool error: timed out' });
+        const looked = (await setUp({ search: RUN('looksUp') }, { call: lost }).apps.open(run()))!;
+        await looked.call('search', { q: 'visa' });
+        expect(looked.fault()).toBe('unsure');
+        const changed = (await setUp({ update: RUN('changesThings') }, { call: lost }).apps.open(run()))!;
+        await changed.call('update', { id: '1' });
+        expect(changed.fault()).toBeNull();
+        // The App's own answer is not a fault
+        const refused = (await setUp({ search: RUN('looksUp') }, { call: async () => ({ error: 'No such project' }) }).apps.open(run()))!;
+        await refused.call('search', { q: 'visa' });
+        expect(refused.fault()).toBeNull();
+    });
+
     it('runs a step that only looks up, or changes a thing set to right away, once, with an id that is the same when the run is tried again', async () => {
         const { apps, call, propose } = setUp({ search: RUN('looksUp'), update: RUN('changesThings') });
         const session = (await apps.open(run()))!;
@@ -519,6 +533,20 @@ describe('a ready-made App’s batch of actions in a run', () => {
         await session.call(LOOKUP, { queries: ['events'] });
         expect(call).toHaveBeenCalledTimes(1);
         expect(call.mock.calls[0][1]).toMatchObject({ serverId: 'cal1' });
+    });
+
+    it('honours the same approval rule as a single lookup when a check asks two Apps', async () => {
+        const name = 'COMPOSIO_SEARCH_TOOLS';
+        const { apps, propose, call } = setUp({ [name]: RUN('changesThings') }, {
+            discover: async () => ({ tools: [tool(name)], servers: new Map([[name, { ...gmail, otherApps: [calendar] }]]) }),
+        });
+        let followed = false;
+        const session = await apps.open(run(), () => followed);
+        followed = true;
+        await session!.call(name, { queries: ['meetings'] });
+        expect(propose).toHaveBeenCalledTimes(1);
+        expect(call).not.toHaveBeenCalled();
+        expect(session!.waiting()).toBe(true);
     });
 
     it('asks a search of every App that lets it be used and joins what they find, so Calendar’s actions are found beside Gmail’s', async () => {

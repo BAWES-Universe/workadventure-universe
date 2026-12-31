@@ -14,13 +14,16 @@ import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 import { installEmailRedaction } from "./redactEmails";
 
 import { randomUUID } from 'crypto';
+import { watchFileLimits } from './watchFileLimits';
 import { BotManager } from './BotManager';
 import { BotAPI } from './BotAPI';
+import { deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
 import { BrickSkillChecks } from './BrickSkillChecks';
+import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
@@ -64,6 +67,9 @@ import { FileReadingWatch } from '../services/filereading/FileReadingWatch';
 import { ParserPool } from '../services/filereading/ParserPool';
 import { VoiceLoadWatch, readWorkerLoad, voiceLoadSettings, workerStatsUrl } from '../voice/VoiceLoad';
 import { voiceWorkerSettings } from '../voice/settings';
+import type { DeviceTurns } from '../devices/DeviceTurns';
+import { buildDeviceTurns } from '../devices/DeviceTurnsWiring';
+import { createDeviceTurnRoutes } from '../devices/deviceRoutes';
 import { sharedNoteHearing, type NoteHearingService } from '../voice/NoteHearingWiring';
 import { captureServerEvent } from '../ai/PostHogClient';
 
@@ -254,12 +260,16 @@ let computerSweepInterval: NodeJS.Timeout | undefined;
 let computerRunner: ComputerRunner | undefined;
 /** Clears the chat rooms of Bricks Orbit purged for good (register R29). */
 let chatPurges: ChatPurgeSweeper | undefined;
+let deviceTurns: DeviceTurns | undefined;
 /** Ends the retries of listening for Brick changes from other bot servers, at shutdown. */
 let stopBrickListening: (() => void) | undefined;
 /** How often Orbit is asked for the goals and tasks that fell due (#2002). Nothing depends on exactly when: Orbit is the scheduler. */
 const BRICK_DUE_EVERY_MS = 60 * 1000;
 let brickRunner: BrickRunner | undefined;
 let brickSkillChecks: BrickSkillChecks | undefined;
+// A request one Brick passed to another has someone waiting on it (game #2277): picked up, checked for Stop and answered within seconds
+const BRICK_WORK_EVERY_MS = 10 * 1000;
+let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
@@ -309,6 +319,20 @@ function startComputers(): void {
     computerRunner.start(COMPUTER_RUNNER_EVERY_MS);
 }
 
+function startSkillChecks(): void {
+    // Every skill is read on the Brick's own AI before it is added
+    brickSkillChecks = new BrickSkillChecks({
+        orbit: (body) => adminApiService.skillCall(body),
+        ai: aiService,
+        brick: async (brickId) => {
+            const config = await adminApiService.getBotConfiguration(brickId, 5000, { bricks: true });
+            if (!config || !config.brick) return null;
+            return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
+        },
+    });
+    brickSkillChecks.start();
+}
+
 async function setupMatrix(): Promise<void> {
     const matrixConfig = readMatrixConfig();
     if (!matrixConfig) return;
@@ -340,10 +364,15 @@ async function setupMatrix(): Promise<void> {
         confirmReadyApps: (botId, userUuid, keys) => adminApiService.confirmReadyAppAsks(botId, userUuid, keys),
         releaseReadyApps: (botId, userUuid, keys) => adminApiService.releaseReadyAppAsks(botId, userUuid, keys),
         reply: (botId, person, text, attachments, hooks) => dmReplyService.reply(botId, person, text, attachments, hooks),
+        friendDraft: (botId, question) => dmReplyService.friendDraft(botId, question),
         keepPosted: (botId, person, words, at, eventId, posted) => dmReplyService.keepPosted(botId, person, words, at, eventId, posted),
         forgetMark: (botId) => dmReplyService.forgetMark(botId),
         rooms: botRegistry,
         uploadAttachment,
+        stopReview: async (botId, userUuid, reviewId, roomId) => {
+            const ended = await adminApiService.endFileReview(botId, userUuid, reviewId, 'you_stopped', roomId);
+            return ended.ok ? ended.review : null;
+        },
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
         noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
@@ -360,8 +389,27 @@ async function setupMatrix(): Promise<void> {
     // instead of being lost behind a marker (GPT's sixth answer, finding 9)
     matrixRouter = createMatrixAppServiceRouter(matrixConfig, matrixBridge, { inbox: createEventInbox(() => botRegistry.evidenceClient(), { expected: () => botRegistry.sharedStoreExpected() }) });
     preRouters.push(matrixRouter);
+    // What is said on a linked device (the device gateway hands it over with a one-time ticket): heard and answered like a
+    // direct message. Where notes can't be heard there is nothing to hand it to, and the device is told it failed
+    if (noteHearing) {
+        preRouters.push(
+            createDeviceTurnRoutes(
+                (deviceTurns = buildDeviceTurns({ admin: adminApiService, ai: aiService, notes: noteHearing.spoken, replies: dmReplyService, chat: matrixBridge }))
+            )
+        );
+    }
+    const saidReportNotices = saidNotices(() => botRegistry.evidenceClient());
     // Every half minute: the events whose server went away are taken up here, oldest first
-    matrixRecoverInterval = setInterval(() => void matrixRouter?.recover(), RECOVER_EVERY_MS);
+    matrixRecoverInterval = setInterval(() => {
+        void matrixRouter?.recover();
+        void deliverReports(
+            (body) => adminApiService.reportWork(body),
+            async (botId, address, text, key) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key)),
+            undefined,
+            undefined,
+            saidReportNotices
+        );
+    }, RECOVER_EVERY_MS);
     matrixRecoverInterval.unref?.();
     // The game shows a bot's state in its chat header and the People list. Same cached lookup the replies use.
     const bridge = matrixBridge;
@@ -451,17 +499,11 @@ async function setupMatrix(): Promise<void> {
         })
     );
     brickRunner.start(BRICK_DUE_EVERY_MS);
-    // Every skill is read on the Brick's own AI before it is added
-    brickSkillChecks = new BrickSkillChecks({
-        orbit: (body) => adminApiService.skillCall(body),
-        ai: aiService,
-        brick: async (brickId) => {
-            const config = await dmReplyService.getBotConfig(brickId, true);
-            if (!config || !config.brick) return null;
-            return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
-        },
-    });
-    brickSkillChecks.start();
+    // One Brick asking another of its owner's (game #2277): the tools are offered in a chat only once the worker that runs them is up
+    const work = createBrickWorkService(ADMIN_API_URL, aiService, dmReplyService, bridge, approvals);
+    brickWork = work.runner;
+    brickWork.start(BRICK_WORK_EVERY_MS);
+    aiService.setWorkClient(work.client);
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.
     computerReports = new ComputerReports(
         { reports: () => adminApiService.computerReports(), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
@@ -501,6 +543,8 @@ if (isDevelopment) {
     console.log('[BotServer] AutoPilot disabled (production mode)');
 }
 
+let stopFileLimits: (() => void) | undefined;
+
 // Graceful shutdown handler
 async function shutdown(signal: string) {
     console.log(`[BotServer] Received ${signal}, shutting down gracefully...`);
@@ -512,16 +556,18 @@ async function shutdown(signal: string) {
         stopBrickListening?.();
         brickRunner?.stop();
         brickSkillChecks?.stop();
+        brickWork?.stop();
         computerReports?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();
 
+        stopFileLimits?.();
         voiceLoadWatch?.stop();
         fileReadingWatch?.stop();
         
         // Then what takes time: direct messages, the API server, the Bricks and their memory
-        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, api: botAPI, bots: botManager });
+        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, devices: deviceTurns, api: botAPI, bots: botManager });
         
         process.exit(0);
     } catch (error) {
@@ -543,6 +589,8 @@ async function start() {
         startFileReadingWatch(loadMeter);
 
         // Before any bot connects: a bot shows Message only when Synapse accepted the registration
+        stopFileLimits = await watchFileLimits(ADMIN_API_URL);
+        startSkillChecks();
         await setupMatrix();
         botAPI = new BotAPI(botManager, adminApiService, botRegistry, preRouters, { dmStatus, dmRoom, directChat, brickChanged, carryGuestChat, carryBrick, noteHearing: noteHearing ?? undefined });
 

@@ -79,6 +79,7 @@ beforeEach(() => {
 
 afterEach(() => {
     page?.$destroy();
+    setLocale("en-US");
     target.remove();
     vi.clearAllMocks();
 });
@@ -126,7 +127,7 @@ describe("a Brick's Skills", () => {
     });
 
     /** A checked draft on screen, and an Add whose answer the test gives when it likes */
-    async function pressAdd(replaces?: string) {
+    async function pressAdd(replaces?: string, cancelImmediately = false) {
         await settle();
         game.changeBrickSkills.mockResolvedValueOnce({ id: "d1" });
         game.brickSkill.mockResolvedValue({
@@ -147,6 +148,7 @@ describe("a Brick's Skills", () => {
             })
         );
         byId("skillAddTo")?.click();
+        if (cancelImmediately) byId("skillCancel")?.click();
         await settle();
         return { answer, refuse };
     }
@@ -159,21 +161,56 @@ describe("a Brick's Skills", () => {
 
     it.each([
         ["a new skill", undefined, "en-US" as const, "Adding…"],
+        ["one that replaces a skill", "Check supplier invoices", "en-US" as const, "Adding…"],
+        ["a new skill", undefined, "ar-SA" as const, "جارٍ الإضافة…"],
         ["one that replaces a skill", "Check supplier invoices", "ar-SA" as const, "جارٍ الإضافة…"],
-    ])("waits for the Add of %s: Cancel and Back throw nothing away", async (_what, replaces, language, label) => {
-        loadLocale(language);
-        setLocale(language);
-        const { answer } = await pressAdd(replaces);
-        expect(byId("skillAddTo")?.textContent).toBe(label);
-        expect(byId<HTMLButtonElement>("skillAddTo")?.disabled).toBe(true);
-        expect(byId<HTMLButtonElement>("skillCancel")?.disabled).toBe(true);
-        await tapCancelAndBack();
+    ])(
+        "waits for the Add of %s (%s, %s): Cancel and Back throw nothing away",
+        async (_what, replaces, language, label) => {
+            loadLocale(language);
+            setLocale(language);
+            const { answer } = await pressAdd(replaces);
+            expect(byId("skillAddTo")?.textContent).toBe(label);
+            if (replaces) expect(byId("skillChecked")?.textContent).toContain(replaces);
+            expect(byId<HTMLButtonElement>("skillAddTo")?.disabled).toBe(true);
+            expect(byId<HTMLButtonElement>("skillCancel")?.disabled).toBe(true);
+            await tapCancelAndBack();
+            expect(sent()).toEqual(["look", "add"]);
+            expect(byId("skillChecked")).not.toBeNull();
+            answer(list);
+            await settle();
+            expect(byId("skillRow")).not.toBeNull();
+        }
+    );
+
+    it("ignores a Cancel already dispatched before the disabled button is painted", async () => {
+        const { answer } = await pressAdd(undefined, true);
         expect(sent()).toEqual(["look", "add"]);
         expect(byId("skillChecked")).not.toBeNull();
         answer(list);
         await settle();
         expect(byId("skillRow")).not.toBeNull();
-        setLocale("en-US");
+    });
+
+    it.each([
+        ["en-US" as const, "It already has 100 skills. Remove one first.", "Add to Scout"],
+        ["ar-SA" as const, "لديه 100 مهارة بالفعل. أزل واحدة أولاً.", "أضف إلى Scout"],
+    ])("keeps the checked skill and explains a refused Add in %s before retry", async (language, reason, addTo) => {
+        loadLocale(language);
+        setLocale(language);
+        const { refuse } = await pressAdd();
+        await tapCancelAndBack();
+        refuse({ code: "full" });
+        await settle();
+        expect(warn).toHaveBeenCalledWith(reason);
+        expect(byId("skillChecked")).not.toBeNull();
+        expect(byId("skillAddTo")?.textContent).toBe(addTo);
+        expect(byId<HTMLButtonElement>("skillCancel")?.disabled).toBe(false);
+        game.changeBrickSkills.mockResolvedValueOnce(list);
+        byId("skillAddTo")?.click();
+        await settle();
+        expect(sent()).toEqual(["look", "add", "add"]);
+        expect(byId("skillRow")).not.toBeNull();
     });
 
     it("stays on the review when the Add is refused, says why, and takes Add again", async () => {

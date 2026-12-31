@@ -5,7 +5,6 @@
  * Skills are their owner's: nobody else in a chat is told of them or reads them.
  */
 import { createHash } from 'node:crypto';
-import { domainToUnicode } from 'node:url';
 import { plainWords } from './ComputerTryAgain';
 import { stableJson } from './InstantTools';
 import type { GateDecision } from '../mcp/ToolGate';
@@ -242,23 +241,25 @@ export const OFFER_HELD_LINE = 'Not shown: this reply read something from outsid
 
 /** Whether an address is on a site the person's words name ("example.com", or a link to it): the site itself or a part of it. */
 export function siteNamed(address: string, words: string): boolean {
-    let host: string;
-    try {
-        host = new URL(address).hostname.toLowerCase().replace(/^www\./, '');
-    } catch {
-        return false;
+    function website(value: string): string | undefined {
+        try {
+            const parsed = new URL(value);
+            if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return undefined;
+            return parsed.hostname.replace(/^www\./, '').replace(/\.$/, '');
+        } catch {
+            return undefined;
+        }
     }
-    // Read a word at a time, and no word longer than an address: a long run of letters and dots would take seconds to search
-    const named = words
-        .toLowerCase()
-        .split(/\s+/)
-        .filter((word) => word.length <= 300)
-        // An email address names a person, not a site
-        .flatMap((word) => word.replace(/[\p{L}\p{M}\p{N}._%+-]+@[\p{L}\p{M}\p{N}.-]+/gu, ' ').match(/(?:[\p{L}\p{M}\p{N}-]+\.)+(?:xn--[a-z0-9-]+|[\p{L}\p{M}]{2,})/gu) ?? []);
-    const hosts = [host, domainToUnicode(host)];
-    return named.some((site) => {
-        const bare = site.replace(/^www\./, '');
-        return hosts.some((one) => one === bare || one.endsWith(`.${bare}`));
+
+    const host = website(address);
+    if (!host) return false;
+    return words.split(/\s+/).some((word) => {
+        if (word.length > 300) return false;
+        const token = word.replace(/^[("'“‘«<\[]+/, '').replace(/[)"'”’»>\].,!?;،؛؟]+$/, '');
+        // Match the hostname of a whole link, including a bare domain, with the same URL normalization on both sides.
+        if (!/^(?:https?:\/\/)?[\p{L}\p{M}\p{N}.-]+(?::\d+)?(?:[/?#]|$)/iu.test(token)) return false;
+        const site = website(/^https?:\/\//i.test(token) ? token : 'https://' + token);
+        return !!site && site.includes('.') && (site === host || host.endsWith(`.${site}`));
     });
 }
 

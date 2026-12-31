@@ -5,6 +5,8 @@
 import { readArchive } from './ArchiveReader';
 import { readPdf } from './PdfReader';
 import { readPresentation } from './PresentationReader';
+import { runSheetCheck } from './SpreadsheetChecks';
+import { runSheetOp } from './SpreadsheetOps';
 import { readSpreadsheet } from './SpreadsheetReader';
 import { readWord } from './WordReader';
 import { ReadRefusal, type ReadJob, type ReadOutput } from './types';
@@ -14,7 +16,8 @@ export async function readDocument(job: ReadJob, bytes: Uint8Array): Promise<Rea
         case 'word':
             return readWord(bytes, job);
         case 'spreadsheet':
-            return readSpreadsheet(bytes, job);
+            if (job.check) return runSheetCheck(bytes, job);
+            return job.op ? runSheetOp(bytes, job) : readSpreadsheet(bytes, job);
         case 'presentation':
             return readPresentation(bytes, job);
         case 'archive':

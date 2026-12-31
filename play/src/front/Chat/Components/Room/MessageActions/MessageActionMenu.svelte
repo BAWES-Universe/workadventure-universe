@@ -17,8 +17,10 @@
         saveMessageFiles,
     } from "./availableActions";
     import { prepareFiles } from "./saveFiles";
+    import { openPageCode } from "./openPageCode";
     import {
         IconArrowBackUp,
+        IconCode,
         IconCopy,
         IconDownload,
         IconArrowForwardUp,
@@ -132,8 +134,13 @@
             reactionTop = bubbleBottom + GAP;
             menuTop = reactionTop + reactionsSpace;
         } else {
-            // A message taller than the chat: reactions at the top, actions over its lower part.
-            reactionTop = Math.max(bubbleTop - reactionsSpace, box.top + GAP - rootBox.top);
+            // A message taller than the chat: reactions at the top, actions over its lower part. A short chat with a
+            // long menu: the reactions move up, so the last action is not cut off at the bottom.
+            const highestMenu = box.bottom - GAP - menuHeight - rootBox.top;
+            reactionTop = Math.max(
+                Math.min(bubbleTop - reactionsSpace, highestMenu - reactionsSpace),
+                box.top + GAP - rootBox.top
+            );
             menuTop = Math.max(box.bottom - GAP - menuHeight - rootBox.top, reactionTop + reactionsSpace);
         }
         side = alignRight ? rootBox.right - bubble.right : bubble.left - rootBox.left;
@@ -244,6 +251,16 @@
             {@const text = $actions.copyText}
             <button role="menuitem" on:click={() => run(() => copyText(text))} data-testid="menuCopyTextButton">
                 <span>{$LL.chat.messageActions.copyText()}</span><IconCopy font-size={18} />
+            </button>
+        {/if}
+        {#if $actions.code}
+            {@const page = $actions.code}
+            <button
+                role="menuitem"
+                on:click={() => run(() => openPageCode(page, message.sender?.username))}
+                data-testid="menuCodeButton"
+            >
+                <span>{$LL.chat.artifacts.code()}</span><IconCode font-size={18} />
             </button>
         {/if}
         {#if files.length > 0}

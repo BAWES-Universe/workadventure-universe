@@ -13,6 +13,7 @@
     import BrickPage from "./BrickPage.svelte";
     import { openBrickChat } from "./BrickChat";
     import BrickPicture from "./BrickPicture.svelte";
+    import FriendsSection from "./Friends/FriendsSection.svelte";
     import BricksNow from "./BricksNow.svelte";
     import DeletedBrickFiles from "./DeletedBrickFiles.svelte";
     import {
@@ -354,6 +355,7 @@
                         </div>
                     {/each}
                 {/if}
+                <FriendsSection />
                 <DeletedBrickFiles />
             </div>
             <div class="bk-use">

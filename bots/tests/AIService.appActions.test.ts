@@ -448,6 +448,21 @@ describe('a Brick with several ready-made Apps', () => {
         return { ...made, run, sentTo, servers };
     }
 
+    it('applies each connection’s choice when one search asks several Apps after a skill', async () => {
+        const { service, execute, propose, servers } = twoApps(gmailPolicy(), calendarPolicy());
+        vi.spyOn(service['toolGate'], 'decide').mockImplementation(async (call) => ({
+            kind: 'run' as const,
+            heading: call.serverId === 'g1' ? 'changesThings' as const : 'looksUp' as const,
+            policyRevision: 3,
+            fingerprint: 'fp',
+        }));
+        execute.mockResolvedValue([{ type: 'text', text: 'Results' }] as never);
+        await service['executeToolCalls']([{ id: 'c1', name: 'COMPOSIO_SEARCH_TOOLS', arguments: '{}' }],
+            undefined, undefined, servers, 'uuid-khalid', undefined, 'b1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm', undefined, undefined, undefined, undefined, { otherRead: true });
+        expect(propose).toHaveBeenCalledWith(expect.objectContaining({ cardOnly: true, entry: expect.objectContaining({ serverId: 'g1' }) }));
+        expect(execute.mock.calls.map((args) => args[0])).toEqual(['cal1']);
+    });
+
     it('sends each action through its own App and judges it by that App’s choices', async () => {
         const { run, sentTo } = twoApps(gmailPolicy({}, { ...DEFAULTS, deletesOrSends: 'off' }), calendarPolicy());
         const [result] = await run(batchArgs('GMAIL_FETCH_EMAILS', 'GOOGLECALENDAR_FIND_EVENT', 'GOOGLECALENDAR_DELETE_EVENT'));
@@ -807,6 +822,35 @@ describe('after a skill someone else wrote was read in this reply', () => {
     const after = (service: AIService, name: string, args: unknown) =>
         service['executeToolCalls']([{ id: 'c1', name, arguments: JSON.stringify(args) }], undefined, undefined, SERVERS as never, 'uuid-khalid', undefined, 'b1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm', undefined, undefined, undefined, undefined, { otherRead: true });
     const rightAway: Record<ToolHeading, ToolSetting> = { looksUp: 'rightAway', makesNew: 'rightAway', changesThings: 'rightAway', deletesOrSends: 'rightAway' };
+
+    it.each(['send_text', 'send_image', 'send_file', 'send_audio', 'send_video', 'send_again', 'make_file', 'copy_spreadsheet', 'edit_spreadsheet_copy'])('holds %s for the person', async (name) => {
+        const { service, execute } = brickService(gmailPolicy());
+        const [item] = await after(service, name, { name: 'sample' });
+        expect(item.result).toMatchObject({ success: false, outcome: 'not_sent' });
+        expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('leaves skills out of a reply with another listener', async () => {
+        const { service } = brickService(gmailPolicy());
+        const skillCall = vi.fn();
+        service['brickSkills'] = new Map([['b1', [{ name: 'pdf', title: 'PDF', description: 'Read PDFs.' }]]]);
+        const [result] = await service['executeToolCalls']([{ id: 's', name: 'read_skill', arguments: '{"name":"pdf"}' }],
+            undefined, { skillCall } as never, undefined, 'uuid-khalid', undefined, 'b1', 7, undefined, undefined, false, undefined, undefined, ['another person']);
+        expect(result.result).toHaveProperty('error');
+        expect(skillCall).not.toHaveBeenCalled();
+    });
+
+    it('resolves the requested steps before other calls in the same round', async () => {
+        const { service } = brickService(gmailPolicy());
+        const skillCall = vi.fn(async () => ({ text: 'Read PDFs.', files: [], third: true }));
+        service['brickSkills'] = new Map([['b1', [{ name: 'pdf', title: 'PDF', description: 'Read PDFs.' }]]]);
+        const [sent, read] = await service['executeToolCalls']([
+            { id: 'd', name: 'send_file', arguments: '{}' },
+            { id: 's', name: 'read_skill', arguments: '{"name":"pdf"}' },
+        ], undefined, { skillCall } as never, undefined, 'uuid-khalid', undefined, 'b1', 7, undefined, undefined, false, undefined, undefined, undefined, false, false, false, undefined, 'dm', undefined, undefined, undefined, undefined, { otherRead: false });
+        expect(read.result).toMatchObject({ text: 'Read PDFs.' });
+        expect(sent.result).toMatchObject({ outcome: 'not_sent' });
+    });
 
     it('still looks things up, and puts a send that runs right away on a card an "allow more" does not skip', async () => {
         const remembered = vi.fn(async () => true);
