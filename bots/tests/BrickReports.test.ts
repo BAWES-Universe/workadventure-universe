@@ -136,6 +136,28 @@ describe('The send_to_universe_team tool', () => {
         expect(await drafted(`${'a'.repeat(200)} version 1.5 ${'b '.repeat(60)}`)).toMatch(/b…$/);
     });
 
+    it('fits the words as Orbit will rewrite them, so a character that becomes several never pushes one past the limit', async () => {
+        const drafted = async (words: string) => {
+            const ctx = context();
+            await runReportTool({ ...args, words }, ctx);
+            const out = sentOf(ctx).draftWords as string;
+            // What is shown is what Orbit keeps: rewriting it again changes nothing but "…", and it is inside the limit
+            expect(out.replace(/…$/, '').normalize('NFKC')).toBe(out.replace(/…$/, ''));
+            expect(Array.from(out.normalize('NFKC')).length).toBeLessThanOrEqual(280);
+            return out;
+        };
+        // 272 characters as typed, 285 once "ﬁ" is written as two letters
+        expect(await drafted('The \uFB01le was blocked. '.repeat(13))).toBe('The file was blocked. '.repeat(12).trim());
+        const arabic = await drafted('\uFEFB شيء '.repeat(47));
+        expect(arabic.replace(/…$/, '').split(' ').every((word) => word === 'لا' || word === 'شيء')).toBe(true);
+        expect(await drafted('作業が止まりました！'.repeat(40))).toBe('作業が止まりました!'.repeat(28));
+        const unspaced = await drafted('作業が止まりました'.repeat(40));
+        expect('作業が止まりました'.repeat(40).startsWith(unspaced.slice(0, -1))).toBe(true);
+        expect(unspaced).toMatch(/…$/);
+        // A letter and the mark on it are never parted
+        expect(await drafted('q\u0301'.repeat(200))).toBe(`${'q\u0301'.repeat(138)}…`);
+    });
+
     it('sends only fixed fields, filled from what the reply ran, and keeps the note for the line under the answer', async () => {
         const ctx = context();
         const result = await runReportTool({ ...args, title: 'Cannot open Blue Plover binder', tried: 'Alice asked about the Blue Plover binder' }, ctx);

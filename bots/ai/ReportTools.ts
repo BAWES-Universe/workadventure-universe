@@ -43,20 +43,33 @@ export type ReportFailure = (typeof REPORT_FAILURES)[number];
 /** The one closed reason a note can carry besides its kind and area (mock "tell once", frame 6): a check told the person what it had already told them. */
 const REASONS = ['repeated_alert'] as const;
 /**
- * The person's own words, as the Brick drafts them for the person to check. Orbit keeps 280 characters and cuts off the rest wherever it
- * falls, so they are fitted here first: up to the last whole sentence that leaves at least half, else the last whole word and "…".
+ * The person's own words, as the Brick drafts them for the person to check. Orbit rewrites their characters (NFKC can make one into several),
+ * keeps 280 and cuts off the rest wherever it falls, so they are rewritten the same way here and then fitted: up to the last whole sentence
+ * that leaves at least half, else the last whole word and "…".
  */
 const WORDS_MAX = 280;
 
-function fitWords(words: string): string {
+function fitWords(raw: string): string {
+    const words = raw.normalize('NFKC').replace(/\p{Cf}+/gu, '').replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim();
     const chars = Array.from(words);
     if (chars.length <= WORDS_MAX) return words;
     const head = chars.slice(0, WORDS_MAX).join('');
-    // One character more, to tell a sentence that ends at the limit from a dot inside a word or number
-    const sentence = /^[\s\S]*(?:[.!?؟](?=\s)|[。！？])/.exec(chars.slice(0, WORDS_MAX + 1).join(''))?.[0];
+    // One character more, to tell a sentence that ends at the limit from a dot inside a word or number. NFKC writes "！" and "？" as "!"
+    // and "?", which end a Japanese or Chinese sentence with no space after them
+    const sentence = /^[\s\S]*(?:[.!?؟](?=\s)|。|[!?](?=[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]))/u.exec(chars.slice(0, WORDS_MAX + 1).join(''))?.[0];
     if (sentence && sentence.length <= head.length && Array.from(sentence).length >= WORDS_MAX / 2) return sentence;
     // Three short of the limit: Orbit writes "…" as three dots
-    return `${chars.slice(0, WORDS_MAX - 3).join('').replace(/\s+\S*$/, '').trimEnd()}…`;
+    const room = chars.slice(0, WORDS_MAX - 3).join('').length;
+    const lastBreak = (granularity: 'word' | 'grapheme') => {
+        let end = 0;
+        for (const { index, segment } of new Intl.Segmenter(undefined, { granularity }).segment(words)) {
+            if (index + segment.length > room) break;
+            end = index + segment.length;
+        }
+        return end;
+    };
+    // Words are found in scripts written without spaces too; one endless word is cut between whole characters
+    return `${words.slice(0, lastBreak('word') || lastBreak('grapheme')).trimEnd()}…`;
 }
 /** Notes one reply sends: one per problem, and a reply is about one or two. */
 const NOTES_PER_REPLY = 2;
