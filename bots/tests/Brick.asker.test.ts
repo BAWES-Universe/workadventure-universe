@@ -140,6 +140,79 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         expect(promptSent()).not.toContain("NOT TO THIS PERSON");
     });
 
+    it("what a teammate is served sets nothing other people's replies read: their own key's limits stay theirs", async () => {
+        const limits = { replyTokens: 16000, steps: 2, continuations: 1, messages: 200, readChars: 90000, waitSeconds: 120, artifactBytes: 1048576, artifactVersions: 0, artifactSaveSeconds: 60, guard: true };
+        const { admin, memory } = build(OTHER, () => served({ forOthers: true, member: { part: "uses" }, limits }));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        service.noteBrick("brick-1", ownersBrick);
+        const chat: any = { userUuid: OTHER, dmRoomId: "!dm:matrix.test" };
+        memory.getMemory.mockImplementation(() => chat);
+        await reply(service);
+        expect(memory.setHistoryWindow).not.toHaveBeenCalled();
+        // Their own replies read on what was served for them, before anyone else has set a thing; nobody else's do
+        expect(service.botLimitsFor("brick-1", 42)).toMatchObject({ messages: 200, readChars: 90000 });
+        expect(service.readCharsFor("brick-1")).not.toBe(90000);
+        const owner = build(OWNER, () => served({ limits }));
+        const theirs = openToolGate(new AIService(owner.memory, owner.admin, "http://admin.local"));
+        theirs.noteBrick("brick-1", ownersBrick);
+        await reply(theirs);
+        expect(owner.memory.setHistoryWindow).toHaveBeenCalledWith("brick-1", 200);
+    });
+
+    it("a teammate's first reply reads the history their own limits give, and a file before it is read on them too", async () => {
+        const limits = { replyTokens: 16000, steps: 2, continuations: 1, messages: 200, readChars: 90000, waitSeconds: 120, artifactBytes: 1048576, artifactVersions: 0, artifactSaveSeconds: 60, guard: true };
+        const { admin, memory } = build(OTHER, () => served({ forOthers: true, member: { part: "uses" }, limits }));
+        const chat: any = { userUuid: OTHER, dmRoomId: "!dm:matrix.test" };
+        memory.getMemory.mockImplementation(() => chat);
+        memory.windowFor = vi.fn(() => chat.replyLimits?.messages ?? 20);
+        memory.getConversationContext = vi.fn(() => (chat.replyLimits ? "HISTORY-OF-200" : "HISTORY-OF-20"));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        service.noteBrick("brick-1", ownersBrick);
+        await drain(service.generateBotResponseStream("brick-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "HISTORY-OF-20", undefined, undefined, undefined, undefined, "dm"));
+        const sent = JSON.stringify(mockGenerateStream.mock.calls[0]);
+        expect(sent).toContain("HISTORY-OF-200");
+        expect(sent).not.toContain("HISTORY-OF-20\"");
+
+        delete chat.replyLimits;
+        await service.readyReplyLimits("brick-1", 42, "universe-ai", "dm");
+        expect(service.readCharsFor("brick-1", 42)).toBe(90000);
+
+        // Words built on other limits, as a reply asked again is handed, are built on theirs
+        mockGenerateStream.mockClear();
+        await drain(service.generateBotResponseStream("brick-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "HISTORY-OF-20", undefined, undefined, undefined, undefined, "dm"));
+        expect(JSON.stringify(mockGenerateStream.mock.calls[0])).toContain("HISTORY-OF-200");
+
+        // The early question failing reads no more than the Brick's own, whatever was last served for them
+        const own = service.readCharsFor("brick-1");
+        chat.replyLimits = { readChars: own + 1000 };
+        admin.getBotAiCredentials.mockRejectedValueOnce(new Error("Orbit is away"));
+        await expect(service.readyReplyLimits("brick-1", 42, "universe-ai", "dm", OTHER)).resolves.toMatchObject({ readChars: own });
+
+        // With no chat remembered yet the limits are still asked for, about the person named, and given to the reader
+        memory.getMemory.mockImplementation(() => null);
+        admin.getBotAiCredentials.mockClear();
+        await expect(service.readyReplyLimits("brick-1", 42, "universe-ai", "dm", OTHER)).resolves.toMatchObject({ readChars: 90000 });
+        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER });
+    });
+
+    it("someone no longer a teammate reads on the Brick's limits from that reply", async () => {
+        const { admin, memory } = build(OTHER, () => served({ forOthers: true }));
+        const chat: any = { userUuid: OTHER, dmRoomId: "!dm:matrix.test", replyLimits: { messages: 200 } };
+        memory.getMemory.mockImplementation(() => chat);
+        memory.getConversationContext = vi.fn(() => (chat.replyLimits ? "HISTORY-OF-200" : "HISTORY-OF-20"));
+        const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
+        service.noteBrick("brick-1", ownersBrick);
+        await drain(service.generateBotResponseStream("brick-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "HISTORY-OF-200", undefined, undefined, undefined, undefined, "dm"));
+        expect(JSON.stringify(mockGenerateStream.mock.calls[0])).not.toContain("HISTORY-OF-200");
+        expect(chat.replyLimits).toBeUndefined();
+
+        // The same reply asked again is handed the words the first try was built from
+        chat.hadReplyLimits = true;
+        mockGenerateStream.mockClear();
+        await drain(service.generateBotResponseStream("brick-1", 42, "hello", "You are a bot.", "universe-ai", "!dm:matrix.test", "HISTORY-OF-200", undefined, undefined, undefined, undefined, "dm", undefined, undefined, undefined, true));
+        expect(JSON.stringify(mockGenerateStream.mock.calls[0])).not.toContain("HISTORY-OF-200");
+    });
+
     it("a person this server cannot name is asked about as 'unknown', and is never taken for the owner", async () => {
         const { admin, memory } = build(undefined, () => served({ forOthers: true }));
         const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
@@ -164,7 +237,7 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         const service = openToolGate(new AIService(memory, admin, "http://admin.local"));
         service.noteRoomBrick("brick-1", { ownerUuid: OWNER, ownerName: "Khalid", roomUrl: "https://play.test/_/a/b/c.tmj" });
         await reply(service, "world");
-        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OWNER, roomUrl: "https://play.test/_/a/b/c.tmj" });
+        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OWNER, roomUrl: "https://play.test/_/a/b/c.tmj", nearby: true });
         expect(toolNamesSent()).not.toContain("generate_music");
     });
 
@@ -179,20 +252,20 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         it("(1) someone who is not its owner is asked as themselves, with the room, and gets none of the owner's things", async () => {
             const { admin, memory } = build(OTHER, () => served({ forOthers: true }));
             await reply(homedService(admin, memory), "world");
-            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER, roomUrl: HOME_ROOM });
+            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER, roomUrl: HOME_ROOM, nearby: true });
             expect(toolNamesSent()).not.toContain("generate_music");
         });
 
         it("(2) its owner is asked as the owner", async () => {
             const { admin, memory } = build(OWNER, () => served());
             await reply(homedService(admin, memory), "world");
-            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OWNER, roomUrl: HOME_ROOM });
+            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OWNER, roomUrl: HOME_ROOM, nearby: true });
         });
 
         it("(3) a person who cannot be named is asked about as 'unknown', never as the owner", async () => {
             const { admin, memory } = build(undefined, () => served({ forOthers: true }));
             await reply(homedService(admin, memory), "world");
-            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: "unknown", roomUrl: HOME_ROOM });
+            expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: "unknown", roomUrl: HOME_ROOM, nearby: true });
         });
 
         it("(4) its own business, with nobody named, is asked as its owner", async () => {
@@ -213,7 +286,9 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
             await service.quickClassify("universe-ai", "task", "message", "brick-1", OTHER);
             // (the second call may be served from what Orbit just said for that same person)
             expect(admin.getBotAiCredentials).toHaveBeenCalled();
-            for (const call of admin.getBotAiCredentials.mock.calls) expect(call).toEqual(["brick-1", { asker: OTHER }]);
+            // The sorting of a mid-reply message is about words said nearby; with no room known, Orbit counts no lend
+            expect(admin.getBotAiCredentials.mock.calls.length).toBeLessThanOrEqual(2);
+            for (const [botId, who] of admin.getBotAiCredentials.mock.calls) expect([botId, (who as { asker?: string }).asker]).toEqual(["brick-1", OTHER]);
             expect(admin.getAIProviderCredentials).not.toHaveBeenCalled();
         });
     });
@@ -258,7 +333,13 @@ describe("a Brick's reply is asked about by who it is for, wherever this server 
         const classifier = new AIService(memory, admin, "http://admin.local");
         classifier.noteBrick("brick-1", ownersBrick);
         await classifier.quickClassify("universe-ai", "task", "message", "brick-1", OTHER);
-        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER });
+        // Said nearby, so Orbit judges a lent key by where the Brick stands
+        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER, nearby: true });
+        const homed = new AIService(memory, admin, "http://admin.local");
+        homed.noteRoomBrick("brick-1", { ownerUuid: OWNER, ownerName: "Khalid", roomUrl: "https://play.test/_/a/b/c.tmj" });
+        admin.getBotAiCredentials.mockClear();
+        await homed.quickGenerate("universe-ai", "sys", "prompt", "brick-1", undefined, OTHER, true);
+        expect(admin.getBotAiCredentials).toHaveBeenCalledWith("brick-1", { asker: OTHER, roomUrl: "https://play.test/_/a/b/c.tmj", nearby: true });
         // And when Orbit has nobody to serve, they come back empty rather than reaching another provider
         admin.getBotAiCredentials.mockResolvedValue(null);
         const fresh = new AIService(memory, admin, "http://admin.local");

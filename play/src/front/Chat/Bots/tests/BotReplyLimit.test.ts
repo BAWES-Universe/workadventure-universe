@@ -45,6 +45,15 @@ describe("replyLimitCardKind", () => {
         expect(replyLimitCardKind({ limit: "guests", who: "guest" })).toBe("guest");
     });
 
+    it("never sends someone in a shared Brick to its holder for a key they are not served on", () => {
+        const team = parseBotReplyLimit({ ...LIMIT, who: "member", team: true }, BOT_ID, "Nora")!;
+        expect(replyLimitCardKind(team)).toBe("team");
+        expect(replyLimitCardKind({ limit: "bot", who: "member", team: true })).toBe("bot");
+        // Own-key Bricks are only mentioned to someone who has one
+        expect(team.ownKey).toBeUndefined();
+        expect(parseBotReplyLimit({ ...LIMIT, team: true, ownKey: true }, BOT_ID, "Nora")!.ownKey).toBe(true);
+    });
+
     it("offers nothing but the time at the bot's own limit, whoever reached it", () => {
         expect(replyLimitCardKind({ limit: "bot", who: "maker" })).toBe("bot");
         expect(replyLimitCardKind({ limit: "bot", who: "guest" })).toBe("bot");

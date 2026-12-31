@@ -184,6 +184,16 @@ export class InstantOffers {
         return listing;
     }
 
+    /** What the team chat of a shared Brick may be offered for this person: Orbit answers for them, and offers nothing to anyone else. */
+    async teamListingFor(admin: Pick<AdminApiService, 'instantTools'>, botId: string, userId: string): Promise<InstantListing | null> {
+        try {
+            const found = await admin.instantTools(botId, userId);
+            return found?.ready && (found.tools.length > 0 || found.research) ? found : null;
+        } catch {
+            return null;
+        }
+    }
+
     /** Offered no longer: the next ask reads Orbit again (a run just refused or paused). */
     forget(botId: string, userId: string): void {
         this.kept.delete(`${botId}|${userId}`);
@@ -554,11 +564,19 @@ export const instantReceiptTitle = (tool: InstantToolInfo): string => {
 };
 
 /** Opens the task's receipt before its first run, once. Never throws, and a receipt Orbit cannot open is never in the way of a run. */
-export function openInstantReceipt(admin: Pick<AdminApiService, 'openTaskReceipt'>, botId: string, userId: string, task: InstantTask, title: string): Promise<TaskReceiptOpened | null> {
+export function openInstantReceipt(
+    admin: Pick<AdminApiService, 'openTaskReceipt'>,
+    botId: string,
+    userId: string,
+    task: InstantTask,
+    title: string,
+    /** Asked in a shared Brick's team chat: whoever asked pays, not the Brick's owner. */
+    team = false
+): Promise<TaskReceiptOpened | null> {
     if (!task.receipt) {
         task.title = title;
         const opening: Promise<TaskReceiptOpened | null> = Promise.resolve()
-            .then(() => admin.openTaskReceipt(botId, userId, { taskKey: task.key, title, category: 'apps' }))
+            .then(() => admin.openTaskReceipt(botId, userId, { taskKey: task.key, title, category: 'apps', ...(team ? { team } : {}) }))
             .catch(() => null);
         task.receipt = opening;
         // No answer is not kept as the answer: the next run, or the end of the task, asks again
