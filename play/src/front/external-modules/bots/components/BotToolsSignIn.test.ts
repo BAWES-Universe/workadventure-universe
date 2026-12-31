@@ -19,13 +19,21 @@ const mocks = vi.hoisted(() => ({
 const reconnect = vi.hoisted(() => ({ reconnectBotServer: vi.fn() }));
 
 vi.mock("../services/BotApiService", () => ({ botApiService: mocks }));
+vi.mock("../../../Stores/MenuStore", async () => {
+    const store = await import("svelte/store");
+    return { userIsConnected: store.writable(true) };
+});
+vi.mock("../../../Stores/MobileLayoutStore", async () => {
+    const store = await import("svelte/store");
+    return { mobileLayoutStore: store.writable(true) };
+});
 vi.mock("../services/reconnectServer", () => reconnect);
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import type { BotData } from "../types";
 import { botToolsStore } from "../stores/BotToolsStore";
-import BotToolsServerScreen from "./BotToolsServerScreen.svelte";
+import BotMcpServersEditor from "./BotMcpServersEditor.svelte";
 
 const bot = { id: "b1", name: "Tavily Researcher" } as unknown as BotData;
 // Today, so the times read as a clock time and not as a weekday and a time (that is for an earlier day)
@@ -95,9 +103,9 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
     const head = () => (byTestId("bot-tools-server-head")?.textContent ?? "").replace(/\s+/g, " ").trim();
 
     async function mountServer() {
-        const component = new BotToolsServerScreen({
+        const component = new BotMcpServersEditor({
             target,
-            props: { bot, serverId: "s1", onOpenHeading: vi.fn(), onGone: vi.fn() },
+            props: { botId: "b1", botName: bot.name, onlyServerId: "s1" },
         });
         destroy = () => component.$destroy();
         await settle();

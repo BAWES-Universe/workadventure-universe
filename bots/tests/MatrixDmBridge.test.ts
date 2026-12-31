@@ -5201,6 +5201,33 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'Done: WEB-12 is filed.');
     });
 
+    it('finds who asked from their chat when an App owner said yes, and only when Orbit says that chat ID is theirs', async () => {
+        await bridge.onEvent(message('hello'));
+        deps.checkAccess.mockImplementation(async () => ({ allowed: true, reason: null, user: { uuid: 'uuid-alice', name: 'Alice', isGuest: false } }));
+        deps.reply.mockResolvedValue({ text: 'It was sent.', media: [] });
+        client.sendText.mockClear();
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', byOwner: true, person: { uuid: 'uuid-bob' } });
+        expect(client.sendText).not.toHaveBeenCalled();
+        await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', byOwner: true, person: { uuid: 'uuid-alice' } });
+        expect(deps.reply.mock.calls.at(-1)[2]).toContain("The App's owner said yes");
+        expect(client.sendText).toHaveBeenCalledWith(BOT_USER, ROOM, 'It was sent.');
+    });
+
+    it('says nothing of what an App owner approved when someone joined while the reply was being written', async () => {
+        await bridge.onEvent(message('hello'));
+        deps.checkAccess.mockImplementation(async () => ({ allowed: true, reason: null, user: { uuid: 'uuid-alice', name: 'Alice', isGuest: false } }));
+        const keep = vi.fn();
+        deps.reply.mockImplementationOnce(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, state_key: BOB, content: { membership: 'join' } } as any);
+            return { text: 'The supplier wrote back: Monday is fine.', media: [], keep };
+        });
+        client.sendText.mockClear();
+        const said = await bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'Send email', state: 'done', byOwner: true, person: { uuid: 'uuid-alice', matrixUserId: ALICE } });
+        expect(said).toBe(false);
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(keep).not.toHaveBeenCalled();
+    });
+
     it('GPT/CodeRabbit: the reply of an approved action that names a computer job is kept with the id Matrix gave its event (the job is confirmed by that event)', async () => {
         const keep = vi.fn();
         client.sendText.mockResolvedValueOnce('$howitended');
@@ -5265,7 +5292,7 @@ describe('MatrixDmBridge cards for tools that ask first (#1657)', () => {
         expect(deps.reply.mock.calls.length).toBe(calls);
         deps.reply.mockRejectedValue(new Error('provider down'));
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-        await expect(bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'x', state: 'done', person: { uuid: 'u', matrixUserId: ALICE } })).resolves.toBeUndefined();
+        await expect(bridge.sayHowItEnded({ botId: BOT, roomId: ROOM, title: 'x', state: 'done', person: { uuid: 'u', matrixUserId: ALICE } })).resolves.toBe(false);
     });
 
     it('ignores taps when no cards are set up', async () => {

@@ -1,4 +1,5 @@
 import { savedNearbyPage, type SavedNearbyItem } from "../../../Chat/Components/Room/Details/NearbySaved";
+import type { ShareChange } from "../../../Chat/Bricks/Apps/MapShare";
 import type { BotAiOptions, BotData, BrickChange } from "../types";
 import {
     readPermissions,
@@ -21,6 +22,7 @@ import {
     type AllowedMore,
     type BotToolSettings,
     type Heading,
+    type PayDelete,
     type ServerTools,
     type Setting,
 } from "../toolsModel";
@@ -1980,6 +1982,21 @@ export class BotApiService {
         });
     }
 
+    /** A map Brick's shared Apps, who may use each, and the person's own connected Apps it does not have yet. */
+    async getSharedApps(botId: string): Promise<unknown> {
+        return await this.appsCall(`/api/bots/${encodeURIComponent(botId)}/shared-apps`);
+    }
+
+    /** Let a map Brick use one of the person's connected Apps, or change who may use it. Answers the grant's id. */
+    async setSharedApp(botId: string, connectionId: string, change: ShareChange): Promise<string> {
+        const answer = (await this.appsCall(
+            `/api/bots/${encodeURIComponent(botId)}/shared-apps/${encodeURIComponent(connectionId)}`,
+            { method: "PUT", body: JSON.stringify(change) }
+        )) as { serverId?: unknown } | undefined;
+        if (typeof answer?.serverId !== "string") throw new Error("The App was not shared");
+        return answer.serverId;
+    }
+
     /** "Remove": the Brick stops using the app at once, also in a chat that is already open. */
     async removeBrickFromApp(appId: string, botId: string): Promise<unknown> {
         return await this.appsCall(`/api/me/apps/${encodeURIComponent(appId)}/bricks/${encodeURIComponent(botId)}`, {
@@ -3523,11 +3540,11 @@ export class BotApiService {
      * Create an MCP server for a bot
      */
     async createBotMcpServer(botId: string, data: CreateMcpServerDto): Promise<McpServer> {
-        const response = await this.fetch(`/api/bots/${botId}/mcp-servers`, {
+        // A deadline, as for every call about Apps: a lost answer is looked into by the sheet that made it
+        return (await this.appsCall(`/api/bots/${botId}/mcp-servers`, {
             method: "POST",
             body: JSON.stringify(data),
-        });
-        return response.json();
+        })) as McpServer;
     }
 
     /**
@@ -3545,7 +3562,7 @@ export class BotApiService {
      * Delete an MCP server for a bot
      */
     async deleteBotMcpServer(botId: string, id: string): Promise<void> {
-        await this.fetch(`/api/bots/${botId}/mcp-servers/${id}`, {
+        await this.appsCall(`/api/bots/${botId}/mcp-servers/${id}`, {
             method: "DELETE",
         });
     }
@@ -3615,10 +3632,33 @@ export class BotApiService {
     }
 
     /** Confirm all of a server's tools, as the list looked when the person saw it (Orbit refuses if it moved since) */
-    async confirmMcpTools(botId: string, serverId: string, policyRevision: number): Promise<ServerTools> {
+    /** "People who manage {brick}": the App's actions wait again, so people there no longer use it */
+    async closeMcpTools(botId: string, serverId: string, policyRevision: number): Promise<ServerTools> {
         const response = await this.fetch(
             `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/tools/confirm`,
-            { method: "POST", body: JSON.stringify({ policyRevision }) }
+            { method: "POST", body: JSON.stringify({ policyRevision, managersOnly: true }) }
+        );
+        return readServerTools(await response.json());
+    }
+
+    async confirmMcpTools(
+        botId: string,
+        serverId: string,
+        policyRevision: number,
+        asBefore?: boolean,
+        toolIds?: string[]
+    ): Promise<ServerTools> {
+        // asBefore: a first choice on a list nobody checked keeps what it did, in the same write
+        const response = await this.fetch(
+            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/tools/confirm`,
+            {
+                method: "POST",
+                body: JSON.stringify({
+                    policyRevision,
+                    ...(asBefore ? { asBefore: true } : {}),
+                    ...(toolIds ? { toolIds } : {}),
+                }),
+            }
         );
         return readServerTools(await response.json());
     }
@@ -3627,10 +3667,11 @@ export class BotApiService {
     async saveMcpServerSettings(
         botId: string,
         serverId: string,
-        change: Partial<Record<Heading, Setting>>
+        change: Partial<Record<Heading, Setting>> & { payDelete?: PayDelete }
     ): Promise<ServerTools> {
+        // "rows": each row of the App page moves only its own tools. An older Orbit ignores it.
         const response = await this.fetch(
-            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/policy`,
+            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/policy?rows=1`,
             { method: "PUT", body: JSON.stringify(change) }
         );
         return readServerTools(await response.json());
@@ -3670,6 +3711,9 @@ export class BotApiService {
 // ─── MCP Server Types ─────────────────────────────────────────────────────────────
 
 export interface McpServer {
+    connectionId?: string | null;
+    /** This App belongs to this one map bot. A team or lent App stays managed in Apps. */
+    mapApp?: boolean;
     id: string;
     name: string;
     serverUrl: string;
@@ -3681,6 +3725,15 @@ export interface McpServer {
     /** An old server whose tools nobody has checked yet: it works in text as it did (Orbit #738) */
     notCheckedYet?: boolean;
     lastTestedAt?: string | null;
+    /** An App with a key: its key is checked when it is typed, so there is nothing to check here */
+    keyApp?: boolean;
+    /** The account name Universe knows for this sign-in (GitHub's), only for the person whose App it is */
+    account?: string | null;
+    /** A sign-in on a Brick's own App: only that person can use it (the reader, or the one named) */
+    onlyFor?: { you?: boolean; name?: string | null };
+    /** Whose tap pays or deletes, when not the reader's: anyone who may say OK, or the App's own person */
+    tapBy?: "anyone" | "owner";
+    tapName?: string | null;
     /** When the bot server saw this server refuse the bot's sign-in, or not answer (Orbit #821, game #1819); null when not */
     signInLostAt?: string | null;
     noAnswerAt?: string | null;
@@ -3696,6 +3749,7 @@ export interface McpServer {
 }
 
 export interface CreateMcpServerDto {
+    requestKey?: string;
     name: string;
     serverUrl: string;
     authType: "none" | "bearer" | "api-key" | "oauth";

@@ -68,6 +68,9 @@ const refused = (line: string): string => JSON.stringify({ error: `${line} This 
 /** The step's own id for this run: the same step in a run that is tried again is the same call, so it is never made twice. */
 const stepId = (runId: string, toolName: string, args: Record<string, unknown>): string => `${runId}:${createHash('sha256').update(JSON.stringify([toolName, args])).digest('hex').slice(0, 24)}`;
 
+/** A card for paying or deleting says it is one: only a tap runs it, never a spoken or typed yes. */
+const tapOf = (verdict: GateDecision) => (verdict.kind === 'ask' && verdict.tap ? { tap: true as const } : {});
+
 /** What a step's verdict says about a GitHub workflow, kept when the card is made: the card asks about it, or says the check did not finish. */
 function workflowNotes(verdict: GateDecision): { coversWorkflows?: true; workflowUnchecked?: true } {
     if (verdict.kind !== 'ask') return {};
@@ -168,8 +171,8 @@ export class TaskApps {
     private refusal(verdict: GateDecision, name: string): string | null {
         if (verdict.kind === 'refuse') return verdict.line;
         // An App nobody reviewed has no heading to judge it by: a run does not use it
-        if (verdict.kind === 'ask' && verdict.notReviewed) return `${name} has not been reviewed yet, so a check cannot use it.`;
-        if (verdict.kind === 'run' && (!verdict.heading || verdict.policyRevision === undefined || !verdict.fingerprint)) return `${name} has not been reviewed yet, so a check cannot use it.`;
+        if (verdict.kind === 'ask' && verdict.notReviewed) return `${name} has not been allowed on the App’s page yet, so a check cannot use it.`;
+        if (verdict.kind === 'run' && (!verdict.heading || verdict.policyRevision === undefined || !verdict.fingerprint)) return `${name} has not been allowed on the App’s page yet, so a check cannot use it.`;
         return null;
     }
 
@@ -208,7 +211,7 @@ export class TaskApps {
                 name,
                 entry,
                 args,
-                { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...workflowNotes(verdict) },
+                { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...tapOf(verdict), ...workflowNotes(verdict) },
                 state
             );
         } catch (error) {
@@ -254,7 +257,7 @@ export class TaskApps {
                 asking.add(app.serverId);
                 if (card === undefined) {
                     // eslint-disable-next-line no-await-in-loop
-                    card = await this.askFor(run, name, app, own, { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...workflowNotes(verdict) }, state);
+                    card = await this.askFor(run, name, app, own, { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...tapOf(verdict), ...workflowNotes(verdict) }, state);
                 }
             }
         }
