@@ -18,7 +18,7 @@ vi.mock("../../../i18n/i18n-svelte", async () => {
     return { locale: writable("en-US"), default: readable(text) };
 });
 vi.mock("../../Connection/LocalUserStore", () => ({
-    localUserStore: { isLogged: () => true, getLocalUser: () => ({ uuid: "sara" }) },
+    localUserStore: { getAuthToken: () => "session", isLogged: () => true, getLocalUser: () => ({ uuid: "sara" }) },
 }));
 vi.mock("../../Components/EmbedScreens/OpenHereRow.svelte", async () => await import("../testStub.svelte"));
 vi.mock("../artifactBadge", () => ({ artifactBadge: () => ({ label: "DOC", color: "#000" }) }));
@@ -294,6 +294,38 @@ describe("the Library tab, coming back to the window", () => {
         await settle();
         expect(text()).toContain("Only in Bravo");
         expect(text()).not.toContain("Only in Alpha");
+    });
+
+    it("takes a collection's small pictures away once it was emptied by someone else", async () => {
+        const picture = { card: "https://files.example/old.webp", clip: null };
+        const shelf = { id: "a", kind: "collection" as const, name: "Alpha", itemCount: 1 };
+        vi.stubGlobal(
+            "IntersectionObserver",
+            class {
+                constructor(private report: (entries: { isIntersecting: boolean }[]) => void) {}
+                observe() {
+                    this.report([{ isIntersecting: true }]);
+                }
+                disconnect() {}
+            }
+        );
+        vi.mocked(fetchTeams).mockResolvedValue({ teams: [falcon], left: [] });
+        vi.mocked(listShelves).mockResolvedValue({ shelves: [shelf], you: rights });
+        const old = { ...item, id: "old", shelfIds: ["a"], pictures: picture };
+        vi.mocked(listItems).mockImplementation((_id, options) =>
+            Promise.resolve({ items: options?.shelfId ? [old] : [item], next: null, you: rights })
+        );
+        shown = new LibraryTab({ target: document.body, props: { visible: true, teamId: "falcon" } });
+        await settle();
+        await vi.waitFor(() => expect(document.querySelector(`.mosaic img[src="${picture.card}"]`)).not.toBeNull());
+        vi.mocked(listShelves).mockResolvedValue({ shelves: [{ ...shelf, itemCount: 0 }], you: rights });
+        vi.mocked(listItems).mockImplementation((_id, options) =>
+            Promise.resolve({ items: options?.shelfId ? [] : [item], next: null, you: rights })
+        );
+        await comeBack();
+        await vi.waitFor(() => expect(document.querySelector(".mosaic")).not.toBeNull());
+        expect(document.querySelector(".mosaic img")).toBeNull();
+        vi.unstubAllGlobals();
     });
 
     it("reads its teams again, so a team they were removed from leaves with its titles", async () => {

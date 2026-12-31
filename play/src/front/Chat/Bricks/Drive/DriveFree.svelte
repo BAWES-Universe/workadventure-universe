@@ -5,6 +5,7 @@
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
     import { fileSize } from "../fileSize";
+    import ChatLoader from "../../Components/ChatLoader.svelte";
     import { driveView, parseDriveClearable, type DriveClearable } from "./Drive";
     import { IconCheck, IconCopy, IconPackage, IconTrash } from "@wa-icons";
     import "./Drive.css";
@@ -21,18 +22,24 @@
     // What the last tap only moved to Deleted files, where it still takes space
     let movedOnly = false;
     let waiting: string[] = [];
+    // A computer's saved copy was still not read after the last ask: said, with a way to ask again
+    let gaveUp = false;
     let again: ReturnType<typeof setTimeout> | undefined;
     let alive = true;
 
     function load(times = 1) {
+        clearTimeout(again);
         failed = false;
+        gaveUp = false;
         botApiService
             .getDriveClearable()
             .then((answer) => {
                 if (!alive) return;
                 found = parseDriveClearable(answer);
                 // A computer's saved copy is still being read
-                if (found.leftovers.looking && times < 20) again = setTimeout(() => load(times + 1), 3000);
+                if (!found.leftovers.looking) return;
+                if (times < 20) again = setTimeout(() => load(times + 1), 3000);
+                else gaveUp = true;
             })
             .catch((error) => {
                 console.warn("Could not read what can be cleared", error);
@@ -165,8 +172,15 @@
         {:else if !found.leftovers.looking}
             <p class="drv-note" data-testid="driveNothing">{$LL.chat.drive.nothing()}</p>
         {/if}
-        {#if found.leftovers.looking}
-            <p class="drv-note" data-testid="driveLooking">{$LL.chat.drive.looking()}</p>
+        {#if gaveUp}
+            <p class="drv-note" data-testid="driveGaveUp">{$LL.chat.drive.lookingGaveUp()}</p>
+            <button type="button" class="drv-btn" data-testid="driveLookAgain" on:click={() => load()}
+                >{$LL.chat.brick.memory.retry()}</button
+            >
+        {:else if found.leftovers.looking}
+            <div data-testid="driveLooking" role="status">
+                <ChatLoader label={$LL.chat.drive.looking()} />
+            </div>
         {/if}
         <button type="button" class="drv-link drv-see" on:click={() => driveView.set({ screen: "deleted" })}
             >{$LL.chat.drive.seeDeleted()}</button
@@ -187,7 +201,7 @@
             >
         {/if}
     {:else}
-        <p class="drv-note">{$LL.chat.brick.loading()}</p>
+        <div role="status"><ChatLoader label={$LL.chat.drive.looking()} /></div>
     {/if}
 </div>
 
