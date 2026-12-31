@@ -472,10 +472,10 @@ describe("the Voice button", () => {
             t.say("on", 30, { listening: "on", listeningReason: "not_addressed" });
             await settle();
             expect(bar()).toBeNull();
-            expect(label()).toContain("Say the name first");
+            expect(label()).toMatch(/No reply\? Say “[^”{}]+” first/);
             button().click();
             await settle();
-            expect(target.textContent).toContain("Say the name first");
+            expect(target.textContent).toMatch(/No reply\? Say “[^”{}]+” first/);
             microphone.set(false);
             await settle();
             expect(mark()).toBe("off");
