@@ -1458,7 +1458,7 @@ const mapEditor: BaseTranslation = {
                     briefOpenRules: "Public · own rules for {names:string}",
                     briefPrivateRules: "Private · own rules for {names:string}",
                     briefOpen: "Public",
-                    // A Brick not on a map: nobody but its owner can reach it (a visiting Brick has no rules of its own, Orbit #927)
+                    // A shared Brick may also talk to its team away from a map.
                     brickBrief: "You and your people",
                     brickTitle: "You and the people you add",
                     brickLine:

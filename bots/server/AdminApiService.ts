@@ -4,6 +4,8 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import { teamRosterOf, type TeamRoster } from '../matrix/TeamRooms';
+import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
 import { reasonOf } from './redactAxiosErrors';
@@ -179,6 +181,7 @@ export interface ArtifactMediaUpload {
  * person asked to tell the team something: Orbit answers them cleaned (`wordsPreview`) and keeps none of them.
  */
 export interface BrickReportSend {
+    code?: string;
     botId: string;
     /** Who was in the chat (person:<id>, guest:<id>): Orbit keeps only a one-way hash, to count different people. */
     personKey?: string;
@@ -484,7 +487,9 @@ export interface InstantListing {
 }
 
 /** Who an Instant call is for: a person's own chat message, or the Brick working for its owner on its own. */
-export type InstantWho = { requesterKey: string; forOwner?: undefined } | { forOwner: true; requesterKey?: undefined };
+export type InstantWho =
+    /** `team`: asked in a shared Brick's team chat, where whoever asked pays. */
+    { requesterKey: string; forOwner?: undefined; team?: boolean } | { forOwner: true; requesterKey?: undefined; team?: undefined };
 
 /**
  * What Orbit said to one Instant run (`POST /api/instant/run`, always HTTP 200 or 202). `refused` and `failed` carry a fixed reason and
@@ -1618,6 +1623,32 @@ export class AdminApiService {
         return answer;
     }
 
+    /** A shared Brick's team chat and who may be in it now; null for no such Brick. Throws when Orbit cannot say. */
+    async teamRoom(botId: string): Promise<TeamRoster | null> {
+        try {
+            const data = (await this.brickCall<unknown>('get', `api/bots/${encodeURIComponent(botId)}/team-chat`)).data;
+            const roster = teamRosterOf(data);
+            if (!roster) throw new Error('Orbit answered without the team');
+            return roster;
+        } catch (error) {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+            throw error;
+        }
+    }
+
+    /** Keeps the room made for a team chat. Answers the room that is the team chat now, which may be one made before. */
+    async keepTeamRoom(botId: string, roomId: string, replaces?: string | null): Promise<string | null> {
+        const data = (await this.brickCall<{ roomId?: unknown }>('put', `api/bots/${encodeURIComponent(botId)}/team-chat`, { roomId, ...(replaces ? { replaces } : {}) })).data;
+        return typeof data?.roomId === 'string' ? data.roomId : null;
+    }
+
+    /** Every team chat, or the one this room is. */
+    async teamRooms(roomId?: string): Promise<{ botId: string; roomId: string }[]> {
+        const data = (await this.brickCall<{ chats?: unknown }>('get', 'api/team-chats', undefined, roomId ? { roomId } : undefined)).data;
+        if (!Array.isArray(data?.chats)) throw new Error('Orbit answered without the team chats');
+        return (data.chats as { botId?: unknown; roomId?: unknown }[]).flatMap((chat) => (typeof chat.botId === 'string' && typeof chat.roomId === 'string' ? [{ botId: chat.botId, roomId: chat.roomId }] : []));
+    }
+
     /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */
     onBrickSaved?: (botId: string) => void | Promise<void>;
 
@@ -1700,6 +1731,21 @@ export class AdminApiService {
     async confirmBrickReports(botId: string, ids: string[]): Promise<number> {
         const response = await this.brickCall<{ confirmed?: unknown }>('post', 'api/bricks/reports/delivered', { botId, ids: ids.slice(0, 4) });
         return typeof response.data?.confirmed === 'number' ? response.data.confirmed : 0;
+    }
+
+    async lookupReportCase(tool: string, code: string, effect: string): Promise<Record<string, unknown> | null> {
+        const response = await this.brickCall<{ found: Record<string, unknown> | null }>('post', 'api/bricks/reports/work', { action: 'case', tool, code, effect });
+        return response.data.found;
+    }
+
+    async reportWork(body: object): Promise<import('./ReportDelivery').ReportWork> {
+        const response = await this.brickCall<import('./ReportDelivery').ReportWork>('post', 'api/bricks/reports/work', body);
+        const { action } = body as { action?: unknown };
+        // An acknowledgement counts only when Orbit says so: a 200 from something in between (a page, say) must not clear the records
+        if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
+            throw new Error('Orbit did not acknowledge');
+        }
+        return response.data;
     }
 
     /** May the suggestion for this topic be shown now? Orbit says yes once per person and topic, on every device (#1996). */
@@ -2247,8 +2293,8 @@ export class AdminApiService {
     }
 
     /** The Instant tools this Brick may be offered now (Orbit decides: Apps its owner switched on for it, only while Instant can really run). Null when Orbit cannot say. */
-    async instantTools(botId: string): Promise<InstantListing | null> {
-        const answer = await this.instantCall('get', 'api/instant/tools', undefined, { botId }, INSTANT_LIST_TIMEOUT_MS);
+    async instantTools(botId: string, team?: string): Promise<InstantListing | null> {
+        const answer = await this.instantCall('get', 'api/instant/tools', undefined, { botId, ...(team ? { team } : {}) }, INSTANT_LIST_TIMEOUT_MS);
         if (answer.status !== 200) return null;
         const list = Array.isArray(answer.data.tools) ? answer.data.tools : [];
         const tools: InstantToolInfo[] = [];
@@ -2297,6 +2343,7 @@ export class AdminApiService {
                 // The task this run is part of: Orbit's rules about one task count all of its runs
                 ...(ask.taskKey ? { taskKey: ask.taskKey } : {}),
                 ...(ask.forOwner ? { forOwner: true } : { requesterKey: ask.requesterKey }),
+                ...(ask.team ? { team: true } : {}),
             },
             undefined,
             INSTANT_RUN_TIMEOUT_MS
@@ -2334,8 +2381,14 @@ export class AdminApiService {
      * Opens the receipt of a task for the person who asked, for Activity on the Usage page (Orbit `POST /api/bots/:id/task-receipts`). Once for each
      * Brick and task: opening it again finds it. Null when Orbit cannot say or says no: a receipt is never in the way of a reply.
      */
-    async openTaskReceipt(botId: string, userId: string, task: { taskKey: string; title: string; category: 'apps' | 'computer' }): Promise<TaskReceiptOpened | null> {
-        const answer = await this.instantCall('post', `api/bots/${encodeURIComponent(botId)}/task-receipts`, { userId, action: 'open', taskKey: task.taskKey, title: task.title, category: task.category }, undefined, INSTANT_LIST_TIMEOUT_MS);
+    async openTaskReceipt(botId: string, userId: string, task: { taskKey: string; title: string; category: 'apps' | 'computer'; team?: boolean }): Promise<TaskReceiptOpened | null> {
+        const answer = await this.instantCall(
+            'post',
+            `api/bots/${encodeURIComponent(botId)}/task-receipts`,
+            { userId, action: 'open', taskKey: task.taskKey, title: task.title, category: task.category, ...(task.team ? { team: true } : {}) },
+            undefined,
+            INSTANT_LIST_TIMEOUT_MS
+        );
         if (answer.status !== 200 && answer.status !== 201) return null;
         const paid = answer.data.paidBy as { label?: unknown } | undefined;
         const generation = wholeGeneration(answer.data.generation);
@@ -2872,7 +2925,99 @@ export class AdminApiService {
     private voiceHeaders(): { Authorization: string } {
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!this.isConfigured() || !botServiceToken) throw new Error('Orbit is not set up for voice');
+        // Plain http only on a network that is private (the names and ranges listed at canSendSessionTo), in production too
+        if (!canSendSessionTo(new URL(this.adminApiUrl.toString()), 'development')) throw new Error('Orbit is not set up for voice: use https for a public address');
         return { Authorization: `Bearer ${botServiceToken}` };
+    }
+
+    /**
+     * Uses the one-time ticket of a turn spoken on a linked device (POST /api/devices/turns/redeem): whose turn it is, for which
+     * Brick. Null when the ticket is no good; throws when Orbit can't be asked.
+     */
+    async redeemDeviceTurn(ticket: string, timeoutMs: number): Promise<RedeemedTurn | null> {
+        try {
+            const response: AxiosResponse<RedeemedTurn> = await axios.post(
+                resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/redeem'),
+                { ticket },
+                { headers: this.voiceHeaders(), timeout: timeoutMs }
+            );
+            return response.data;
+        } catch (error) {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+            // The ticket is in the request: only the status is passed on
+            throw new Error(`Orbit could not take a device turn (${(axios.isAxiosError(error) && error.response?.status) || 'no answer'})`);
+        }
+    }
+
+    /** Whether a device turn may still be worked on (POST /api/devices/turns/live). Null when Orbit can't be asked. */
+    async deviceTurnLive(turnId: string, timeoutMs: number): Promise<boolean | null> {
+        try {
+            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/live'), { turnId }, { headers: this.voiceHeaders(), timeout: timeoutMs });
+            // Anything but Orbit's own yes or no (a proxy's page, say) is no answer, and it is asked again
+            const live = (response.data as { live?: unknown } | null)?.live;
+            return typeof live === 'boolean' ? live : null;
+        } catch {
+            return null;
+        }
+    }
+
+    /**
+     * The one time a device turn's answer may be made into sound: the claim's name, or null when it may not be made. An answer
+     * that never came, or says neither yes nor no, is asked once more under the same name; still none, the claim is taken back, so that Orbit counts nothing
+     * for sound that is not made. The take-back is not waited for: the caption is waiting on this.
+     */
+    async claimDeviceSpeech(turnId: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<string | null> {
+        const claim = randomUUID();
+        let unanswered = false;
+        for (let attempt = 1; attempt <= 2; attempt++) {
+            try {
+                const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/speak'), { turnId, claim, seconds, payer }, { headers: this.voiceHeaders(), timeout: timeoutMs });
+                const speak = (response.data as { speak?: unknown } | null)?.speak;
+                if (speak === true) return claim;
+                if (speak === false) break;
+                // Neither yes nor no (a proxy's page, an empty object): Orbit may hold the claim, as when nothing came back
+                unanswered = true;
+            } catch {
+                unanswered = true;
+            }
+        }
+        if (unanswered) void this.recordDeviceSpeech(turnId, claim, 0, payer, timeoutMs).catch(() => console.warn('[AdminApiService] could not take a speech claim back yet'));
+        return null;
+    }
+
+    /** When a count Orbit did not take is sent again, all before Orbit counts an open claim itself. */
+    deviceSpeechLaterMs: number[] = [30_000, 2 * 60_000, 5 * 60_000];
+
+    /**
+     * What a device turn's sound took, into Orbit's books. Safe to send again: Orbit counts a turn once. Only Orbit's own yes
+     * ends the tries: three now, then a few later. A claim it is never told about it counts itself, as the longest the sound
+     * may have been.
+     */
+    async recordDeviceSpeech(turnId: string, claim: string, seconds: number, payer: 'universe-ai' | 'owner', timeoutMs: number): Promise<void> {
+        const body = { turnId, claim, seconds, payer };
+        for (let attempt = 1; ; attempt++) {
+            try {
+                await this.sendDeviceSpeech(body, timeoutMs);
+                return;
+            } catch (error) {
+                if (attempt < 3) continue;
+                this.sendDeviceSpeechLater(body, timeoutMs, 0);
+                throw new Error(`Orbit did not take a spoken answer's count (${(axios.isAxiosError(error) && error.response?.status) || 'no answer'})`);
+            }
+        }
+    }
+
+    private async sendDeviceSpeech(body: Record<string, unknown>, timeoutMs: number): Promise<void> {
+        const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/devices/turns/spoken'), body, { headers: this.voiceHeaders(), timeout: timeoutMs });
+        if ((response.data as { recorded?: unknown } | null)?.recorded !== true) throw new Error('not recorded');
+    }
+
+    private sendDeviceSpeechLater(body: Record<string, unknown>, timeoutMs: number, step: number): void {
+        const wait = this.deviceSpeechLaterMs[step];
+        if (wait === undefined) return;
+        setTimeout(() => {
+            this.sendDeviceSpeech(body, timeoutMs).catch(() => this.sendDeviceSpeechLater(body, timeoutMs, step + 1));
+        }, wait).unref?.();
     }
 
     /** What a voice bot speaks with now. Null when Orbit does not know the bot. */
@@ -3665,6 +3810,11 @@ export class AdminApiService {
         return this.botFileCall('api/bot-files/text', { ...plainCall(call), ref, ...piece }, timeoutMs);
     }
 
+    /** The SHA-256 of a kept file's content: how the Drive tells a second copy from another file. */
+    keepBotFileFingerprint(call: ArtifactCall, ref: string, sha256: string, sizeBytes: number, timeoutMs = BOT_FILE_TIMEOUT_MS): Promise<unknown> {
+        return this.botFileCall('api/bot-files/fingerprint', { ...plainCall(call), ref, sha256, sizeBytes }, timeoutMs);
+    }
+
     /** One file by its short id, if this person may use it here (and, for a reply other people read, all of them were there for it). */
     getBotFile(call: FileReachCall, ref: string, timeoutMs = BOT_FILE_TIMEOUT_MS): Promise<{ file: BotFileView; hidden: boolean }> {
         return this.botFileCall('api/bot-files/get', { ...call, ref }, timeoutMs);
@@ -3739,18 +3889,18 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
-    }): Promise<void> {
+    }): Promise<boolean> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.warn('[AdminApiService] Admin API not configured, skipping AI usage tracking');
             }
-            return;
+            return true;
         }
 
         const botServiceToken = process.env.BOT_SERVICE_TOKEN;
         if (!botServiceToken) {
             console.warn('[AdminApiService] BOT_SERVICE_TOKEN not set, skipping AI usage tracking');
-            return;
+            return true;
         }
 
         try {
@@ -3800,6 +3950,12 @@ export class AdminApiService {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[AdminApiService] Usage tracking response:`, response.status, JSON.stringify(response.data, null, 2));
             }
+            // Only Orbit's own word counts: a gateway or a sign-in page can answer 200 for it
+            if (response?.data?.status !== 'tracked') {
+                console.warn('[AdminApiService] Orbit did not confirm the usage report');
+                return false;
+            }
+            return true;
         } catch (error: any) {
             // Fire-and-forget: don't throw, just log
             console.error('[AdminApiService] Error tracking AI usage:', error);
@@ -3809,6 +3965,8 @@ export class AdminApiService {
             } else if (error.message) {
                 console.error('[AdminApiService] Error message:', error.message);
             }
+            // Said to the caller: work one Brick does for another goes no further on a call Orbit has not counted
+            return false;
         }
     }
 
