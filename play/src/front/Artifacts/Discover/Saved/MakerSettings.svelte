@@ -11,29 +11,26 @@
         bio = "";
     let busy = false;
     let error: "failed" | "notSaved" | "handleUnavailable" | undefined;
-    $: edited = !profile || handle !== profile.handle || name !== profile.name || bio !== profile.bio;
-    // Words Orbit has not shown yet are saved as they stand to show them
-    $: changed = edited || profile?.enabled === false;
+    $: changed = !profile || handle !== profile.handle || name !== profile.name || bio !== profile.bio;
     $: valid = !!name.trim() && !!handle.trim();
 
     function showProfile(result: Profile | null) {
         profile = result;
         if (result) ({ name, bio, handle } = result);
     }
-    async function update(action: "me" | "save") {
+    async function update(action: "me" | "disable" | "save" | "enable") {
         if (busy) return;
         busy = true;
         error = undefined;
         try {
             const result = await makerSettings(
-                action === "save"
+                action === "save" || action === "enable"
                     ? {
-                          action,
+                          action: "save",
                           handle: handle.trim(),
                           name: name.trim(),
                           bio: bio.trim(),
-                          // Every page is on. An Orbit from before that still asks.
-                          enabled: true,
+                          enabled: action === "enable" || profile?.enabled === true,
                       }
                     : { action }
             );
@@ -56,9 +53,10 @@
 <div class="stack">
     <h2>{w.yourPage}</h2>
     {#if profile !== undefined}
+        <p>{w.optInNote} {w.optInVisitNote}</p>
         <form class="stack box" on:submit|preventDefault={() => update("save")}>
             <label
-                >{w.address}
+                >{w.handle}
                 <input
                     disabled={busy}
                     required
@@ -76,9 +74,14 @@
             <label>{w.bio}<input disabled={busy} dir="auto" maxlength="280" bind:value={bio} /></label>
             <div class="buttons">
                 <button type="submit" class="primary" disabled={busy || !valid || !changed}>{w.save}</button>
-                <button type="button" disabled={busy || !profile || edited} on:click={preview}>{w.preview}</button>
+                <button type="button" disabled={busy || !profile || changed} on:click={preview}>{w.preview}</button>
             </div>
         </form>
+        {#if profile?.enabled}
+            <button type="button" on:click={() => update("disable")} class="danger" disabled={busy}>{w.optOut}</button>
+        {:else}
+            <button type="button" on:click={() => update("enable")} disabled={busy || !valid}>{w.optIn}</button>
+        {/if}
     {:else if !error}
         <progress aria-label={w.yourPage} />
     {/if}

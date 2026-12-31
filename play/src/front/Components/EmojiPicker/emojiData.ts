@@ -19,6 +19,8 @@ export interface Emoji {
     /** What search matches besides the names. */
     words: string;
     skins?: string[];
+    /** A universe's own emoji: its picture. `char` is then ":name:". */
+    url?: string;
 }
 
 /** What a picker gives back. */

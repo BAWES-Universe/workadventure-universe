@@ -14,6 +14,10 @@
         restoreReply: (messageId: string) => Promise<void>;
     }[] = [];
 
+    // Words a chat has not sent yet because an emoji's picture is still uploading, for whichever box shows that chat
+    type WordsOnTheWay = { words: string; sent: Promise<void> };
+    const wordsOnTheWay = new Map<string, WordsOnTheWay>();
+
     // Per chat, two counts that say whether a reply waited for (a lookup, an upload) is still wanted: `touches` goes up
     // when a message is picked to reply to and when the chat's box opens (not for the second one of a slide), `sends` when
     // anything is sent.
@@ -87,9 +91,14 @@
     import { isVoiceNoteFileName, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
     import { askForNotifications, replyMoment } from "../../../Notification/Push/NotificationAsk";
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
+    import { universeEmojisByName } from "../../../Components/EmojiPicker/customEmoji";
+    import { loadedEmojis } from "../../../Components/EmojiPicker/emojiData";
+    import { skinTone } from "../../../Components/EmojiPicker/emojiUsage";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
     import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
+    import { namesAsEmoji } from "./EmojiNameTyping";
+    import { composerWords, drawComposerEmojis } from "./ComposerEmojis";
     import { withoutBlankEdges } from "./BlankEdges";
     import { withWordsAdded } from "./ComposerWords";
     import { canHover } from "./FocusAfterSend";
@@ -102,7 +111,7 @@
     import TypingUsers from "./TypingUsers.svelte";
     import VoiceNoteComposer from "./VoiceNote/VoiceNoteComposer.svelte";
     import type { DirectPartner } from "./DirectChat/DirectPartnerStore";
-    import { IconGif, IconMoodSmile, IconPaperclip, IconSend, IconX } from "@wa-icons";
+    import { IconGif, IconLoader, IconMoodSmile, IconPaperclip, IconSend, IconX } from "@wa-icons";
 
     // Frontend pre-check constants (server enforces the real limits)
     const UPLOAD_MAX_FILESIZE = 10485760; // 10 MB — matches UPLOAD_MAX_FILESIZE env var
@@ -168,6 +177,8 @@
     let fileAttachementEnabled = false;
     let voiceUploadEnabled = false;
     let isUploading = false;
+    // Words waiting on their emojis' pictures: Send turns while they do
+    let wordsWaiting = false;
     let uploadError: string | null = null;
     // The files an upload failed for, each with why, so the line can be rebuilt when one of them is removed.
     let failedFiles: Map<string, UploadFailure> = new Map();
@@ -416,8 +427,13 @@
         if (keyHeld) return;
         // Every send path (Enter, the Send button, files) ends the typing status.
         stopTypingNow();
-        let messageToSend = withoutBlankEdges(
-            closedLinkPreviews.length > 0 ? withoutPreview(typedMessage, closedLinkPreviews) : typedMessage
+        let messageToSend = namesAsEmoji(
+            withoutBlankEdges(
+                closedLinkPreviews.length > 0 ? withoutPreview(typedMessage, closedLinkPreviews) : typedMessage
+            ),
+            loadedEmojis() ?? [],
+            get(skinTone),
+            $universeEmojisByName
         );
 
         // Where this message is meant to go, captured now: an upload may finish after the bubble has changed.
@@ -707,8 +723,55 @@
                 const moment = partner ? replyMoment(partner, get(destination.room.name)) : undefined;
                 if (moment) askForNotifications(moment);
             }
+            // The first use of a universe's emoji uploads its picture first: the words stay in the box until they are in
+            // the chat, so that they are still there if the page is closed meanwhile
+            const waiting = destination.room instanceof MatrixChatRoom ? destination.room.wordsOnTheWay() : undefined;
+            if (waiting) {
+                // Saved as this chat's draft too, so that they come back after a reload
+                if (keepsDraft && !hasSpaceDrafts) {
+                    draftMessageService.saveDraft({
+                        id: draftId,
+                        roomId: destination.room.id,
+                        userId: localUserStore.getChatId(),
+                        message: submittedDraft,
+                        replyingToMessageId: null,
+                    });
+                }
+                const onTheWay = { words: submittedDraft, sent: waiting };
+                wordsOnTheWay.set(draftRoomId, onTheWay);
+                waiting
+                    .finally(() => {
+                        if (wordsOnTheWay.get(draftRoomId) === onTheWay) wordsOnTheWay.delete(draftRoomId);
+                    })
+                    .catch((error) => console.error(error));
+                await holdUntilSent(onTheWay);
+                return;
+            }
             clearComposerIfUnchanged(submittedDraft);
         }
+    }
+
+    /**
+     * The box keeps words that are on their way, and sends nothing else, until they are in the chat; then they leave it,
+     * and the chat's saved draft. Anything typed after them stays.
+     */
+    async function holdUntilSent({ words, sent }: WordsOnTheWay) {
+        isUploading = true;
+        wordsWaiting = true;
+        await sent.finally(() => {
+            isUploading = false;
+            wordsWaiting = false;
+        });
+        const rest = (held: string) => (held.startsWith(words) ? held.slice(words.length) : held);
+        message = rest(message);
+        composerDraftStore.clearIfUnchanged(draftRoomId, words);
+        if (!keepsDraft || hasSpaceDrafts) return;
+        const where = { id: draftId, roomId: room.id, userId: localUserStore.getChatId() };
+        await draftMessageService.updateDraft(draftId, (saved) => ({
+            ...saved,
+            ...where,
+            message: rest(saved?.message ?? ""),
+        }));
     }
 
     /**
@@ -808,7 +871,7 @@
 
     function onInputHandler() {
         // The field itself: the bound message can still hold what was there before this key.
-        if (isEmptyMessage(messageInput?.innerHTML ?? message)) typingSignal.stop();
+        if (isEmptyMessage(messageInput ? composerWords(messageInput) : message)) typingSignal.stop();
         else typingSignal.keyTyped();
     }
 
@@ -878,6 +941,9 @@
         checkedTextOnly = textOnly;
         // Taken before anything is waited for: the field takes typing from the start
         const typedBeforeRead = message;
+        // Words this chat is still sending are in its draft: they come back held, and leave once they are in the chat
+        const onTheWay = wordsOnTheWay.get(draftRoomId);
+        if (onTheWay) isUploading = true;
         await checkUploads(textOnly);
         // The reply a draft names is over if something was sent since it was written: before this read, or during it
         const sentBeforeRead = sentSinceSaved.has(draftRoomId);
@@ -910,6 +976,7 @@
                 await restoreReply(draft.replyingToMessageId);
             }
         }
+        if (onTheWay) holdUntilSent(onTheWay).catch((error) => console.error(error));
         // The screen of a Brick's chat being made, shown again: what was typed and not sent when it was left comes back
         // Not into a box already gone: what was kept stays for the screen shown next
         if (room instanceof PendingBrickChatRoom && !destroyed) {
@@ -1149,7 +1216,9 @@
 
     function putEmoji(emoji: string) {
         if (messageInput && insertAtCaret(messageInput, caret, emoji)) {
-            message = messageInput.innerHTML;
+            // At once, so that the kept cursor stays after it
+            drawComposerEmojis(messageInput, (name) => $universeEmojisByName.get(name)?.url, caret ? [caret] : []);
+            message = composerWords(messageInput);
         } else {
             message = appendEmoji(message, emoji);
         }
@@ -1684,9 +1753,11 @@
             data-testid="sendMessageButton"
             class="send-button disabled:opacity-30 disabled:!cursor-none text-white py-0 px-3 m-0 h-full rounded-none"
             disabled={isUploading}
+            aria-busy={wordsWaiting}
+            class:!opacity-100={wordsWaiting}
             on:click={() => sendMessage(message).catch((error) => console.error(error))}
         >
-            <IconSend />
+            {#if wordsWaiting}<IconLoader class="animate-spin" />{:else}<IconSend />{/if}
         </button>
     {/if}
 </div>

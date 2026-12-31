@@ -1376,13 +1376,6 @@
                         />
                     </PageField>
 
-                    {#if voice.checkCompany}
-                        <!-- A check of who a spoken line was for is in use (Orbit names its company; no company is named here). -->
-                        <p class="bp-note" data-testid="bot-voice-check">
-                            <IconInfoCircle font-size="14" /><span>{v.groupCheck()}</span>
-                        </p>
-                    {/if}
-
                     {#if !moreOpen}
                         <p class="bp-note" data-testid="bot-voice-payer">
                             {#if payerKindNow === "universe-ai"}<IconSparkles

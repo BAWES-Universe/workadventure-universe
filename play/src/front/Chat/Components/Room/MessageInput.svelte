@@ -1,5 +1,8 @@
 <script lang="ts">
     import { createEventDispatcher } from "svelte";
+    import { universeEmojisByName } from "../../../Components/EmojiPicker/customEmoji";
+    import { composerWords, drawComposerEmojis } from "./ComposerEmojis";
+    import EmojiNames from "./EmojiNames.svelte";
 
     export let message: string;
     export let inputClass = "";
@@ -36,12 +39,60 @@
         }
     }
 
+    // Words being composed by a keyboard are left alone until they are finished
+    let composing = false;
+
+    // The box follows `message`, and draws the universe's own emojis in it, also once their list arrives
+    $: if (messageInput) show(message, $universeEmojisByName);
+
+    function show(value: string, emojis: typeof $universeEmojisByName) {
+        // The box is edited by hand: Svelte has no children of its own in it
+        // eslint-disable-next-line svelte/no-dom-manipulating
+        if (composerWords(messageInput) !== (value ?? "")) messageInput.innerHTML = value ?? "";
+        if (!composing) drawComposerEmojis(messageInput, (name) => emojis.get(name)?.url);
+    }
+
+    function onCompositionEnd() {
+        composing = false;
+        show(composerWords(messageInput), $universeEmojisByName);
+    }
+
+    /** Copied or cut words take each emoji along as ":name:". */
+    function onCopy(event: ClipboardEvent) {
+        const selection = window.getSelection();
+        if (!event.clipboardData || !selection?.rangeCount) return;
+        const part = selection.getRangeAt(0).cloneContents();
+        const pictures = part.querySelectorAll("img[data-composer-emoji]");
+        if (pictures.length === 0) return;
+        for (const picture of pictures) picture.replaceWith(picture.getAttribute("alt") ?? "");
+        for (const line of part.querySelectorAll("br")) line.replaceWith("\n");
+        event.clipboardData.setData("text/plain", part.textContent ?? "");
+        event.preventDefault();
+        if (event.type !== "cut" || disabled) return;
+        selection.deleteFromDocument();
+        message = composerWords(messageInput);
+        onInput();
+    }
+
+    // ":sm" lists emoji names and ":smile:" becomes the emoji, in every box words are written in
+    let emojiNames: EmojiNames | undefined;
+
+    function takeEmojiName() {
+        message = composerWords(messageInput);
+        onInput();
+    }
+
     const handleInput = (event: Event) => {
+        composing = event instanceof InputEvent && event.isComposing;
+        message = composerWords(messageInput);
         emptyIfBlank(event);
         onInput();
+        emojiNames?.readTyping(event instanceof InputEvent && event.isComposing);
     };
 
     const handleKeyDown = (event: KeyboardEvent) => {
+        // While the emoji names are listed they take the arrows, Enter, Tab and Esc
+        if (emojiNames?.handleKey(event)) return;
         if (onKeyDown) {
             onKeyDown(event);
         }
@@ -56,7 +107,7 @@
         const text = event.clipboardData.getData("text");
 
         insertTextAtCursor(text);
-        message = messageInput.innerHTML;
+        message = composerWords(messageInput);
         event.preventDefault();
         // The paste is put in by hand, so no input event follows: it still counts as typing.
         onInput();
@@ -107,11 +158,17 @@
 {#if !disabled}
     <div
         data-testid={dataTestid}
-        bind:innerHTML={message}
         contenteditable="true"
         bind:this={messageInput}
         on:keydown={handleKeyDown}
         on:input={handleInput}
+        on:compositionstart={() => (composing = true)}
+        on:compositionend={() => {
+            onCompositionEnd();
+            emojiNames?.readTyping();
+        }}
+        on:copy={onCopy}
+        on:cut={onCopy}
         on:paste={onPasteHandler}
         on:focusin={focusin}
         on:focusout={focusout}
@@ -122,10 +179,10 @@
         dir="auto"
         lang=""
     />
+    <EmojiNames bind:this={emojiNames} box={messageInput} onReplace={takeEmojiName} />
 {:else}
     <div
         data-testid={dataTestid}
-        bind:innerHTML={message}
         contenteditable="false"
         bind:this={messageInput}
         class={`${inputClass} opacity-70/50 cursor-not-allowed`}

@@ -10,6 +10,7 @@
     import type { Action } from "svelte/action";
     import {
         emoteDataStore,
+        shownEmoteStore,
         emoteMenuSubCurrentEmojiSelectedStore,
         displayEmote,
         isEmoteIndex,
@@ -21,6 +22,8 @@
     import { showFloatingUi } from "../../../Utils/svelte-floatingui-show";
     import LazyEmote, { warmEmojiPicker } from "../../EmoteMenu/LazyEmote.svelte";
     import type { PickedEmoji } from "../../EmojiPicker/emojiData";
+    import EmojiGlyph from "../../EmojiPicker/EmojiGlyph.svelte";
+    import { refreshStaleUniverseEmojis } from "../../EmojiPicker/customEmoji";
     import { availabilityStatusStore, requestedStatusStore } from "../../../Stores/MediaStore";
     import { inputFormFocusStore } from "../../../Stores/UserInputStore";
     import { popupJustClosed } from "../../../Phaser/Game/Say/SayManager";
@@ -42,7 +45,7 @@
     $: effectiveType = forcedType ?? chosenType;
     $: remaining = SAY_MAX_LENGTH - text.length;
     $: canSend = text.trim().length > 0;
-    $: emotes = [...$emoteDataStore.entries()].sort(([a], [b]) => a - b);
+    $: emotes = [...$shownEmoteStore.entries()].sort(([a], [b]) => a - b);
     $: phrases = $quickPhrasesStore.map((phrase) =>
         "key" in phrase ? $LL.say.quickPhrases[phrase.key]() : phrase.text
     );
@@ -70,6 +73,8 @@
     const finePointer = typeof window !== "undefined" && window.matchMedia?.("(pointer: fine)").matches;
 
     onMount(() => {
+        // So that a favourite removed or replaced by someone else is dimmed before it is pressed
+        refreshStaleUniverseEmojis();
         const options = get(expressTrayOpenOptions);
         if (options.think) {
             chosenType = "think";
@@ -237,7 +242,7 @@
     }
 
     function playEmote(index: number, emoji: string) {
-        if (!isEmoteIndex(index)) return;
+        if (!isEmoteIndex(index) || !$emoteDataStore.get(index)) return;
         displayEmote(index, "express_tray");
         vibrate();
         close({ kind: "emote", emoji });
@@ -551,7 +556,7 @@
                 data-testid="express-emote-{index}"
                 on:click={(event) => onEmoteClick(event, index, emote.emoji)}
             >
-                <span class="emote-glyph text-[1.75rem] leading-none">{emote.emoji}</span>
+                <span class="emote-glyph text-[1.75rem] leading-none"><EmojiGlyph value={emote.emoji} /></span>
                 {#if editing}
                     <span
                         class="edit-badge absolute -top-0.5 end-0 flex h-4 w-4 items-center justify-center rounded-full"
