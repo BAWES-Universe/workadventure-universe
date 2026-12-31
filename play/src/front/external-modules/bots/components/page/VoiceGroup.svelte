@@ -1377,12 +1377,9 @@
                     </PageField>
 
                     {#if voice.checkCompany}
-                        <!-- Every Brick checks who a spoken line was for. The words go to this company, so its maker is told.
-                             The name is isolated, so a Latin name keeps its place in a right-to-left line. -->
-                        <p class="bp-note" data-testid="bot-voice-check-company">
-                            <IconInfoCircle font-size="14" /><span
-                                >{v.groupCheck({ company: `\u2068${voice.checkCompany}\u2069` })}</span
-                            >
+                        <!-- A check of who a spoken line was for is in use (Orbit names its company; no company is named here). -->
+                        <p class="bp-note" data-testid="bot-voice-check">
+                            <IconInfoCircle font-size="14" /><span>{v.groupCheck()}</span>
                         </p>
                     {/if}
 
