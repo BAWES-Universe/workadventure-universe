@@ -1,3 +1,4 @@
+import { brickSpeaker } from '../server/BrickSpeaker';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 /**
@@ -683,9 +684,10 @@ describe('the bot server asks Orbit only for what it can run', () => {
 });
 
 describe('the server’s speaker for reminders and checks', () => {
-    it('hands the chat what a message carries, the check it came from among it (the server cannot be started in a test, so its source is read)', () => {
-        const source = readFileSync(join(__dirname, '..', 'server', 'index.ts'), 'utf8');
-        expect(source).toContain('say: async (brickId, matrixUserId, text, transactionId, extra) => {');
-        expect(source).toContain('bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra)');
+    it('hands the chat what a message carries, the check it came from among it (the server cannot be started in a test, so its wiring is read)', async () => {
+        const speak = vi.fn(async () => ({ ok: true as const, eventId: '$e' }));
+        await brickSpeaker({ speakInDirectChat: speak } as never).say('brick-1', '@p:example.test', 'Hi', 'txn-1', { again: true });
+        expect(speak).toHaveBeenCalledWith('brick-1', '@p:example.test', 'Hi', 'txn-1', { again: true });
+        expect(readFileSync(join(__dirname, '..', 'server', 'index.ts'), 'utf8')).toContain('brickSpeaker(bridge),');
     });
 });

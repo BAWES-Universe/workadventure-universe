@@ -33,6 +33,7 @@ import { addPictures, CARD_PICTURES_BUDGET_MS, FINAL_CHECK_RESERVE_MS, pictureRe
 import { artifactIdOfCard } from '../ai/ArtifactReferences';
 import { audioFileNameFor } from '../utils/audioFileName';
 import { STEPS_KEY, type StepsField } from '../ai/ToolSteps';
+import { withCheckReply } from '../ai/BrickCheckChat';
 import { tidyTranscript } from '../voice/NoteHearing';
 import { askAgainLine } from '../voice/NoteWords';
 import type { NoteHearingService } from '../voice/NoteHearingWiring';
@@ -1486,9 +1487,13 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const words = typeof inChat?.content?.body === 'string' ? inChat.content.body : null;
             const told = extra?.check?.told;
             // The same words can still be about other things, which what they were told about shows
-            const sameThings = !!told && inChat?.content?.[CHECK_KEY]?.told === told;
+            const order: unknown = inChat?.content?.[CHECK_KEY]?.told;
+            const inAnyOrder = (digests: string) => digests.split('.').sort().join('.');
+            const sameThings = !!told && typeof order === 'string' && inAnyOrder(order) === inAnyOrder(told);
             const earlier: EarlierWords | undefined =
-                extra?.again && (words !== hideSecretsInContent(content).body || (!!told && !sameThings)) ? { words, sameThings } : undefined;
+                extra?.again && (words !== hideSecretsInContent(content).body || (!!told && order !== told))
+                    ? { words, sameThings, ...(typeof order === 'string' ? { order } : {}) }
+                    : undefined;
             // The person may answer it, so it goes in the conversation: what is really in the chat, when an earlier try's words are there
             // A try handed out again whose message cannot be read: these words may never have been in the chat, so they are not kept as said
             if (!extra?.again || words !== null) this.keepPost(botId, matrixUserId, room.person, eventId, words ?? text, postedAt, forgets);
@@ -3088,7 +3093,24 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 throw error;
             }
             paidBegun = true;
-            const reply = await this.deps.reply(botId, person, text, attachments, {
+            // Only a tool in this turn can ask for the original check event. Keep its words out of the conversation history.
+            const reply = await withCheckReply({
+                botId, botUserId, userId: person.uuid, roomId: event.room_id, words: text,
+                replyTo: content['m.relates_to']?.['m.in_reply_to']?.event_id,
+                stillTheirs: () => !person.isGuest && !connectedApp && !forwardedOf(content) && this.stillTheirs(event.room_id, botUserId, person.matrixUserId),
+                read: (id) => this.client.getEvent(botUserId, event.room_id, id),
+                // What these words answer when they pick no message: all the Brick said in a row before them (notices and edits are not things said to answer)
+                justSaid: async () => {
+                    const recent = await this.client.getRecentMessages(botUserId, event.room_id, 20, { types: ['m.room.message'] });
+                    const said = recent.filter((one) => one.content?.msgtype && one.content.msgtype !== 'm.notice' && one.content['m.relates_to']?.rel_type !== 'm.replace');
+                    let end = said.findIndex((one) => one.event_id === event.event_id);
+                    if (end < 0) return undefined;
+                    while (end > 0 && said[end - 1].sender !== botUserId) end--;
+                    let start = end;
+                    while (start > 0 && said[start - 1].sender === botUserId) start--;
+                    return said.slice(start, end);
+                },
+            }, (ownWords) => this.deps.reply(botId, person, ownWords, attachments, {
                 roomId: event.room_id,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
@@ -3141,7 +3163,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     if (typing) startTyping();
                     return stepsSent;
                 },
-            });
+            }));
             // The Reconnect card for a manager (#1819): a notice after the reply. Its text is made first, and the room is checked
             // right before it goes: a third person who joined meanwhile must not read App names meant for the manager. How the
             // send went is told back, so a card that did not get out is shown again at the next reply.

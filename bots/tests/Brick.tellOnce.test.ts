@@ -202,7 +202,8 @@ describe('a check that was told it already said it stays quiet', () => {
     it('says it when one thing is new, or when a thing changed', async () => {
         const fresh = await modelEnds(tell([failed('inv_00042'), failed('inv_00050')]), checkpoint);
         expect(fresh).toMatchObject({ kind: 'result', result: { kind: 'tell', records: { held: [failed('inv_00042')], raised: [failed('inv_00050')] } } });
-        const changed = await modelEnds(tell([failed('inv_00042', 'paid')]), checkpoint);
+        const paidPage = JSON.stringify({ invoices: [{ id: 'inv_00042', status: 'paid' }, { id: 'inv_00044', status: 'failed' }] });
+        const changed = await modelEnds(tell([failed('inv_00042', 'paid')]), checkpoint, 'watch', paidPage);
         expect(changed).toMatchObject({ kind: 'result', result: { kind: 'tell', records: { raised: [failed('inv_00042', 'paid')] } } });
     });
 
