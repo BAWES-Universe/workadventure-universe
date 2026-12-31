@@ -42,6 +42,7 @@ import { workSentText } from './BrickWorkMessages';
 import type { AnswersNote } from '../ai/AnswerTools';
 import { SYSTEM_NOTE_TURN } from '../ai/brickRules';
 import type { BotManager } from './BotManager';
+import { wentOutLines } from './SharedTurn';
 import { withoutForwardedMaterial } from '../matrix/Forwarded';
 
 /** Label stored with direct messages in memory and analytics, where bubble messages store their space name. */
@@ -1034,9 +1035,12 @@ export class DmReplyService extends BaseBehavior {
         let stopped = false;
         // The words the person was shown as they were written stay, as the stopped reply
         let cutWords = '';
+        // App actions that had already left: Stop takes none of them back, and the reply says so
+        let goneLines = '';
         const endAsStopped = async () => {
             stopped = true;
             cutWords = live?.words ?? '';
+            goneLines = wentOutLines(progress.steps?.wentOut(), text);
             await stopSteps(true);
             toolSignInDelivery?.(false);
             toolSignIn = undefined;
@@ -1162,7 +1166,7 @@ export class DmReplyService extends BaseBehavior {
             replyText = '';
             askedForRoom = false;
         }
-        if (stopped && cutWords) replyText = cutWords;
+        if (stopped) replyText = [cutWords || replyText, goneLines].filter(Boolean).join('\n\n');
         // Kept only once it was sent: if sending fails the person's message stays the last thing said, so a retry
         // answers it afresh instead of seeing a reply they never got.
         let kept = false;

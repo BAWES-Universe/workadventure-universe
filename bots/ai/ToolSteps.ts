@@ -397,6 +397,17 @@ export class ReplySteps {
         this.endedAt = now;
     }
 
+    /**
+     * The App actions that change something and had already left when the reply was stopped: the ones that worked, and the ones that may
+     * have (still running, or no answer came back). Read before `stop`, which gives up on the running ones.
+     */
+    wentOut(): { done: string[]; maybe: string[] } {
+        const named = (states: StepState[]) => [
+            ...new Set(this.steps.filter((step) => step.group?.startsWith('tool:') && step.kind === 'write' && states.includes(step.state)).map((step) => hideSecrets(step.done.replace(/^Used /, '')))),
+        ];
+        return { done: named(['done']), maybe: named(['running', 'unknown']) };
+    }
+
     /** The reply failed part-way, or the person stopped it: what didn't finish stays unfinished. */
     stop(now = Date.now(), byPerson = false): void {
         this.proceed(now);

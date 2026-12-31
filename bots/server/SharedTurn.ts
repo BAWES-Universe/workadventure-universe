@@ -13,6 +13,25 @@ export const ALREADY_FINISHED_LINE = 'That one had already finished.';
 const ALREADY_FINISHED_LINE_AR = 'كان ذلك الرد قد اكتمل.';
 /** In the language of the message it answers. */
 export const alreadyFinishedLine = (asked: string): string => (/\p{Script=Arabic}/u.test(asked) ? ALREADY_FINISHED_LINE_AR : ALREADY_FINISHED_LINE);
+/**
+ * What a stopped reply says about App actions that had already left (the person must not think Stop took them back), in the language
+ * of the message it was answering. Empty when nothing had.
+ */
+export function wentOutLines(out: { done: string[]; maybe: string[] } | undefined, asked: string): string {
+    if (!out) return '';
+    const arabic = /\p{Script=Arabic}/u.test(asked);
+    const list = (names: string[]) => names.join(arabic ? '، ' : ', ');
+    return [
+        out.done.length ? (arabic ? `قبل الإيقاف كان هذا قد تم بالفعل: ${list(out.done)}.` : `This had already been done before you stopped: ${list(out.done)}.`) : '',
+        out.maybe.length
+            ? arabic
+                ? `ربما تم هذا بالفعل: ${list(out.maybe)}. سأتحقق قبل أن أعيده.`
+                : `This may already have gone out: ${list(out.maybe)}. I'll check before doing it again.`
+            : '',
+    ]
+        .filter(Boolean)
+        .join('\n');
+}
 /** Messages past this many that wait are still kept and answered; they get no acknowledgement of their own, as on the map (#315). */
 export const ACKED_WAITING = 3;
 /** A message taken in that never had its turn here is let go of after this long (the inbox gives up on it after a day). */
