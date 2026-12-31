@@ -77,6 +77,26 @@ describe("Private calls across tabs", () => {
         expect(last(a).phase).toBe("active");
     });
 
+    it("ends ringing on both other devices without recording a missed call after one answers", async () => {
+        const { a, b, second, tabs, calls, history, ring } = setup();
+        const third = tab("B");
+        tabs.push(third);
+        const devices = [b, second, third];
+        const id = await ring();
+        expect(devices.map((device) => last(device).phase)).toEqual(["incoming", "incoming", "incoming"]);
+
+        expect(await calls.answer(second, id, "winner")).toBe("ok");
+        expect(devices.map((device) => last(device).phase)).toEqual(["elsewhere", "active", "elsewhere"]);
+        expect(last(second).spaceName).toBe(last(a).spaceName);
+        for (const other of [b, third]) {
+            expect(last(other).spaceName).toBe("");
+            expect(ownsPrivateSpace(other.data, last(a).spaceName)).toBe(false);
+        }
+        vi.advanceTimersByTime(DEFAULT_RING_MS);
+        expect(devices.map((device) => last(device).phase)).toEqual(["elsewhere", "active", "elsewhere"]);
+        expect(history).toHaveLength(0);
+    });
+
     it("Not now clears every card and writes once, even across the old expiry", async () => {
         const { b, second, history, calls, ring } = setup();
         const id = await ring();

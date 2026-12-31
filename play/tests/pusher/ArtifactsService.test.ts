@@ -22,7 +22,7 @@ const opened = {
         id: ID,
         title: "Quests board",
         kind: "app",
-        makerName: "Scout",
+        makerName: "Brick",
         owner: { name: "Alice" },
         version: 2,
         openScope: "chat",
@@ -401,6 +401,38 @@ describe("ArtifactsService", () => {
         );
     });
 
+    it("can read an older Orbit picture in Arabic without retrying a denial", async () => {
+        const answer = { createdAt: "today", picture: null };
+        const post = vi.fn().mockRejectedValueOnce(orbitError(400, {})).mockResolvedValueOnce({ data: answer });
+        const service = new ArtifactsService("https://orbit.test", "secret", { post, put: vi.fn() });
+        expect(await service.readPicture(ID, 2, viewer, "ar")).toEqual(answer);
+        expect(post.mock.calls.map((args) => args[1])).toEqual([{ viewer, locale: "ar" }, { viewer }]);
+        post.mockRejectedValueOnce(orbitError(403, {}));
+        await expect(service.readPicture(ID, 2, viewer, "ar")).rejects.toMatchObject({ status: 403 });
+        expect(post).toHaveBeenCalledTimes(3);
+    });
+
+    it("saves the owner's choice on the exact version and keeps the private summary out of Share", async () => {
+        const answer = {
+            picture: null,
+            createdAt: "today",
+            pictures: { card: null, clip: null, link: null, choice: "moment1", moments: ["frame"] },
+            credit: "من Brick",
+            title: "لعبة",
+            line: null,
+        };
+        const http = { put: vi.fn().mockResolvedValue({ data: { ...answer, summary: "notes" } }), post: vi.fn() };
+        const service = new ArtifactsService("https://orbit.test", "secret", http);
+        expect(await service.editPicture(ID, 2, viewer, { choice: "moment1", line: null, locale: "ar" })).toEqual(
+            answer
+        );
+        expect(http.put).toHaveBeenCalledWith(
+            `https://orbit.test/api/artifacts/${ID}/versions/2/picture`,
+            { viewer, choice: "moment1", line: null, locale: "ar" },
+            expect.anything()
+        );
+    });
+
     it("lists the versions and reads the code of one", async () => {
         const http = {
             put: vi.fn(),
@@ -455,35 +487,6 @@ describe("ArtifactsService", () => {
         );
         expect(http.post).not.toHaveBeenCalled();
         expect(answer.artifact.openScope).toBe("link");
-    });
-
-    it("passes on the name the link would show, to the window that quotes it", async () => {
-        const http = {
-            put: vi.fn(() => Promise.resolve({ data: { artifact: { ...opened.artifact, linkName: "Melon Studio" } } })),
-        };
-        const service = new ArtifactsService("https://orbit.test", "token", http as never);
-        expect((await service.share(ID, { openScope: "link" }, viewer)).artifact.linkName).toBe("Melon Studio");
-    });
-
-    it("passes on whether the link names the owner, both ways, and copes with an Orbit that does not say", async () => {
-        const http = {
-            put: vi.fn(() => Promise.resolve({ data: { artifact: { ...opened.artifact, nameOnLink: false } } })),
-        };
-        const service = new ArtifactsService("https://orbit.test", "token", http as never);
-        const answer = await service.share(ID, { nameOnLink: false }, viewer);
-        expect(http.put).toHaveBeenCalledWith(
-            `https://orbit.test/api/artifacts/${ID}/share`,
-            { viewer, nameOnLink: false },
-            expect.anything()
-        );
-        expect(answer.artifact.nameOnLink).toBe(false);
-
-        // Not offered to its owner yet
-        http.put.mockResolvedValue({ data: { artifact: { ...opened.artifact, nameOnLink: null } } } as never);
-        expect((await service.share(ID, { openScope: "link" }, viewer)).artifact.nameOnLink).toBeNull();
-
-        http.put.mockResolvedValue({ data: { artifact: opened.artifact } } as never);
-        expect((await service.share(ID, { openScope: "link" }, viewer)).artifact.nameOnLink).toBeUndefined();
     });
 
     it("shares as Public, and publishes a version as the viewer with a POST, keeping what was published (game #2115)", async () => {
@@ -678,7 +681,7 @@ describe("ArtifactsService", () => {
             { headers: { Authorization: "secret" } }
         );
         expect(answer).toMatchObject({ total: 51, next: 50 });
-        expect(answer.artifacts[0]).toMatchObject({ id: ID, makerName: "Scout", updatedAt: row.updatedAt });
+        expect(answer.artifacts[0]).toMatchObject({ id: ID, makerName: "Brick", updatedAt: row.updatedAt });
         expect(answer.artifacts[0]).not.toHaveProperty("makerBotId");
     });
 
