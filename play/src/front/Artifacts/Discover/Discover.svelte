@@ -5,7 +5,10 @@
     import { wordsFor } from "../../../i18n/dailyPublishing";
     import { SEARCH_MAX } from "../../../common/Discover";
     import { localUserStore } from "../../Connection/LocalUserStore";
-    import { getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
+    import { getCatalog, getPage, type DiscoverCard, type Shelf, type Format, type Tag } from "./api";
+    import { chipsOf, hasCategories, tagsOf, usedCategories } from "./categories";
+    import CategoryGrid from "./CategoryGrid.svelte";
+    import Sheet from "./Saved/Sheet.svelte";
     import { append, emptyPage, fresh, home, readPage, type Query } from "./model";
     import { openCard } from "./target";
     import Card from "./Card.svelte";
@@ -14,7 +17,7 @@
     import ShowcaseRow from "./Showcase/ShowcaseRow.svelte";
     import { loadRoomShowcase } from "./Showcase/state";
     import type { Destination, ShowcaseDestination } from "./open";
-    import { IconSearch, IconX } from "@wa-icons";
+    import { IconLayoutGrid, IconSearch, IconX } from "@wa-icons";
 
     export let visible: boolean;
     export let focus: Destination | undefined = undefined;
@@ -26,6 +29,12 @@
     let input = "";
     let query = fresh();
     let shelves: Shelf[] = [];
+    let tags: Tag[] = [];
+    // The list of categories, over the page
+    let listing = false;
+    let listButton: HTMLButtonElement | undefined;
+    let chips: HTMLDivElement | undefined;
+    let tagRow: HTMLDivElement | undefined;
     let page = emptyPage();
     let picks: DiscoverCard[] = [];
     let since = 0;
@@ -49,14 +58,25 @@
     let lang: "ar" | "en";
     $: lang = $locale.startsWith("ar") ? "ar" : "en";
     $: shelf = shelves.find((item) => item.id === query.shelf);
+    $: categorised = hasCategories(shelves);
+    // One tag at a time, under the category's title: those in use there, with the chosen one first
+    $: tagChoices =
+        !categorised || query.search || query.format || query.artifactId
+            ? []
+            : tagsOf(
+                  [...new Set([...(query.tag ? [query.tag] : []), ...((query.shelf !== "new" && shelf?.tags) || [])])],
+                  tags
+              );
     $: heading = query.search
         ? words.results.replace("{query}", () => query.search)
         : query.shelf === "picks"
         ? words.picks
-        : shelf?.slug === "games"
-        ? query.format === "brick_template"
-            ? words.gameTemplates
-            : undefined
+        : shelf?.slug === "games" && query.format === "brick_template"
+        ? words.gameTemplates
+        : shelf?.slug === "games" && !categorised
+        ? undefined
+        : query.tag && query.shelf === "new"
+        ? words.all
         : shelf?.label[lang];
     $: newer = since && home(query) ? page.items.filter((card) => Date.parse(card.listedAt) > since) : [];
     // Little to show: the front page with only a few things on it, or a shelf with nothing. Say why it is quiet and offer
@@ -145,7 +165,12 @@
         if (destination !== lastFocus) {
             lastFocus = destination;
             input = "";
-            query = { ...fresh(), artifactId: destination?.artifactId };
+            query = {
+                ...fresh(),
+                artifactId: destination?.artifactId,
+                shelf: destination?.shelf ?? "new",
+                tag: destination?.tag,
+            };
             showcase = destination?.showcase;
             pages = 1;
             scroll = 0;
@@ -169,8 +194,8 @@
             picks = [];
         }
         try {
-            const [rows, first, chosen] = await Promise.all([
-                more ? shelves : getShelves(),
+            const [catalog, first, chosen] = await Promise.all([
+                more ? { shelves, tags } : getCatalog(),
                 readPage(selected, start),
                 !more && home(selected) ? getPage("picks", "").catch(() => undefined) : undefined,
             ]);
@@ -184,7 +209,9 @@
                 if (request !== turn) return;
             }
             // eslint-disable-next-line require-atomic-updates -- The request generation is checked after each await.
-            shelves = rows;
+            shelves = catalog.shelves;
+            // eslint-disable-next-line require-atomic-updates -- As above.
+            tags = catalog.tags ?? [];
             if (!more) picks = chosen?.items ?? [];
             if (home(selected) && !focus?.maker) visit();
             if (more) pages++;
@@ -217,6 +244,30 @@
     }
     function filter(format?: Format) {
         select({ ...query, format });
+    }
+    // The chosen chip and the chosen tag move to the front, so the keyboard is put back on them
+    async function front(row: HTMLElement | undefined, chosen: string) {
+        await tick();
+        if (!row) return;
+        row.scrollLeft = 0;
+        row.querySelector<HTMLElement>(chosen)?.focus({ preventScroll: true });
+    }
+    function choose(id: string) {
+        select({ ...fresh(), shelf: id });
+        void front(chips, '[aria-pressed="true"]');
+    }
+    function filterTag(slug: string) {
+        select({ ...query, tag: query.tag === slug ? undefined : slug });
+        void front(tagRow, `[data-tag="${slug}"]`);
+    }
+    function closeList() {
+        listing = false;
+        void tick().then(() => listButton?.focus({ preventScroll: true }));
+    }
+    function pickCategory({ id }: Shelf) {
+        closeList();
+        select({ ...fresh(), shelf: id });
+        if (chips) chips.scrollLeft = 0;
     }
     async function open(card: DiscoverCard) {
         if (opening) return;
@@ -260,7 +311,7 @@
                     ><IconX font-size="16" /></button
                 >{/if}
         </form>
-        <div class="chips" role="group" aria-label={words.shelves}>
+        <div class="chips" role="group" aria-label={words.shelves} bind:this={chips}>
             {#if query.search}
                 <button type="button" aria-pressed={!query.format} on:click={() => filter()}>{words.all}</button>
                 {#each formats as choice (choice[0])}
@@ -269,17 +320,32 @@
                     >
                 {/each}
             {:else}
-                {#each shelves as item (item.id)}
+                {#if categorised && usedCategories(shelves).length}
+                    <button
+                        type="button"
+                        class="categories-button"
+                        data-testid="discoverCategories"
+                        aria-haspopup="dialog"
+                        bind:this={listButton}
+                        on:click={() => (listing = true)}><IconLayoutGrid font-size="16" />{words.categories}</button
+                    >
+                {/if}
+                {#each chipsOf(shelves, query.shelf) as item (item.id)}
                     <button
                         type="button"
                         data-testid="discoverShelf"
                         aria-pressed={query.shelf === item.id && !query.artifactId && !query.allNew}
-                        on:click={() => select({ ...fresh(), shelf: item.id })}
-                        >{item.id === "new" ? words.all : item.label[lang]}</button
+                        on:click={() => choose(item.id)}>{item.id === "new" ? words.all : item.label[lang]}</button
                     >
                 {/each}
             {/if}
         </div>
+    {/if}
+    {#if listing && visible}
+        <Sheet label={words.categories} close={closeList}>
+            <h3>{words.categories}</h3>
+            <CategoryGrid categories={usedCategories(shelves)} language={lang} onPick={pickCategory} />
+        </Sheet>
     {/if}
     {#if error}
         <div class="notice" role="alert">
@@ -313,6 +379,21 @@
                     {/each}
                 </div>
             {/if}
+            {#if !home(query) && heading && (page.items.length || tagChoices.length)}<h3>{heading}</h3>{/if}
+            {#if tagChoices.length}
+                <div class="tags" role="group" aria-label={words.tags} bind:this={tagRow}>
+                    {#each tagChoices as tag (tag.slug)}
+                        <button
+                            type="button"
+                            data-testid="discoverTag"
+                            data-tag={tag.slug}
+                            aria-pressed={query.tag === tag.slug}
+                            on:click={() => filterTag(tag.slug)}
+                            >{tag.label[lang]}{#if query.tag === tag.slug}<IconX font-size="14" />{/if}</button
+                        >
+                    {/each}
+                </div>
+            {/if}
             {#if page.items.length}
                 {#if home(query)}
                     <div class="title">
@@ -323,7 +404,7 @@
                             on:click={() => select({ ...fresh(), allNew: true })}>{words.seeAll}</button
                         >
                     </div>
-                {:else if heading}<h3>{heading}</h3>{/if}
+                {/if}
                 <div class="grid" class:preview={home(query)}>
                     {#each home(query) ? (newer.length ? newer : page.items).slice(0, 6) : page.items as card (card.listingId)}
                         <Card {card} onOpen={open} />
@@ -438,6 +519,39 @@
     }
     input::placeholder {
         color: #b7b2c4;
+    }
+    .chips .categories-button {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        color: #dccfff;
+        border-color: #a984ff80;
+        font-weight: 600;
+    }
+    .tags {
+        display: flex;
+        gap: 7px;
+        overflow-x: auto;
+        scrollbar-width: none;
+        padding: 3px 2px;
+    }
+    .tags button {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        flex: none;
+        min-height: 34px;
+        padding: 0 12px;
+        border-radius: 10px;
+        font-size: 13px;
+        white-space: nowrap;
+        background: #ffffff12;
+        color: #ddd7ea;
+    }
+    .tags button[aria-pressed="true"] {
+        background: #4b2a86;
+        color: #fff;
+        font-weight: 600;
     }
     .chips,
     .rail {

@@ -69,5 +69,17 @@ const discover: typeof en = {
     readInstructions: "지침 읽기",
     createBrick: "Brick 만들기",
     back: "뒤로",
+    categories: "카테고리",
+    similar: "비슷한 항목 찾기",
+    mainCategory: "기본 카테고리",
+    secondCategory: "두 번째 카테고리",
+    noSecond: "두 번째 카테고리 없음",
+    none: "없음",
+    tags: "태그",
+    add: "추가",
+    removeTag: "{tag} 삭제",
+    tagCount: "{count}/{max}",
+    done: "완료",
+    pickedForYou: "자동으로 골랐어요. 언제든 바꿀 수 있어요.",
 };
 export default discover;

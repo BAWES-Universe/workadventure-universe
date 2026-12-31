@@ -69,5 +69,17 @@ const discover: typeof en = {
     readInstructions: "指示を読む",
     createBrick: "Brickを作成",
     back: "戻る",
+    categories: "カテゴリ",
+    similar: "似たものを探す",
+    mainCategory: "メインカテゴリ",
+    secondCategory: "サブカテゴリ",
+    noSecond: "サブカテゴリなし",
+    none: "なし",
+    tags: "タグ",
+    add: "追加",
+    removeTag: "{tag}を削除",
+    tagCount: "{count}/{max}",
+    done: "完了",
+    pickedForYou: "自動で選びました。いつでも変更できます。",
 };
 export default discover;

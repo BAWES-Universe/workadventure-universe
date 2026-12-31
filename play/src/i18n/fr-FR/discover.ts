@@ -69,5 +69,17 @@ const discover: typeof en = {
     readInstructions: "Lire les instructions",
     createBrick: "Créer le Brick",
     back: "Retour",
+    categories: "Catégories",
+    similar: "Trouver d’autres du même genre",
+    mainCategory: "Catégorie principale",
+    secondCategory: "Deuxième catégorie",
+    noSecond: "Pas de deuxième catégorie",
+    none: "Aucune",
+    tags: "Étiquettes",
+    add: "Ajouter",
+    removeTag: "Retirer {tag}",
+    tagCount: "{count} sur {max}",
+    done: "Terminé",
+    pickedForYou: "Choisies pour vous. Modifiez-les quand vous voulez.",
 };
 export default discover;

@@ -4,17 +4,19 @@ export interface Query {
     shelf: string;
     search: string;
     format?: Format;
+    /** One tag at a time, within the chosen category. */
+    tag?: string;
     artifactId?: string;
     allNew?: boolean;
 }
 export const emptyPage = (): DiscoverPage => ({ items: [], next: null });
 export const fresh = (): Query => ({ shelf: "new", search: "" });
 export const home = (query: Query) =>
-    query.shelf === "new" && !query.allNew && !query.search && !query.format && !query.artifactId;
+    query.shelf === "new" && !query.allNew && !query.search && !query.format && !query.tag && !query.artifactId;
 
 export async function readPage(query: Query, after?: Cursor | null): Promise<DiscoverPage> {
     if (query.artifactId) return { items: [(await getListedArtifact(query.artifactId)).item], next: null };
-    return getPage(query.shelf, query.search, after, query.format);
+    return getPage(query.shelf, query.search, after, query.format, query.tag);
 }
 
 export function sameItem(a: DiscoverCard, b: DiscoverCard) {

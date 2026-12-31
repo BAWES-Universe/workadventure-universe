@@ -2,7 +2,14 @@ import { writable } from "svelte/store";
 
 /** A universe's Showcase or one of its collections; `offer` also opens "Offer your work" on it. */
 export type ShowcaseDestination = { universeId: string; collectionId?: string; offer?: boolean };
-export type Destination = { artifactId?: string; maker?: string; showcase?: ShowcaseDestination };
+export type Destination = {
+    artifactId?: string;
+    maker?: string;
+    showcase?: ShowcaseDestination;
+    /** A category, or "new" with only a tag. */
+    shelf?: string;
+    tag?: string;
+};
 
 // A one-shot destination. The window can be new, or already mounted behind an open page.
 export const destination = writable<Destination | undefined>(undefined);
@@ -20,6 +27,10 @@ function show(to: Destination) {
 
 export function openDiscover(artifactId?: string, maker?: string) {
     show(maker ? { maker } : { artifactId });
+}
+
+export function openCategory(shelf: string, tag?: string) {
+    show({ shelf, tag });
 }
 
 export function openShowcase(showcase: ShowcaseDestination) {

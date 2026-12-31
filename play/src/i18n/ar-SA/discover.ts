@@ -68,5 +68,17 @@ const discover = {
     readInstructions: "اقرأ التعليمات",
     createBrick: "أنشئ «بريك»",
     back: "رجوع",
+    categories: "الفئات",
+    similar: "شاهد أشياء مثلها",
+    mainCategory: "الفئة الرئيسية",
+    secondCategory: "الفئة الثانية",
+    noSecond: "بدون فئة ثانية",
+    none: "لا شيء",
+    tags: "الوسوم",
+    add: "إضافة",
+    removeTag: "إزالة {tag}",
+    tagCount: "{count} من {max}",
+    done: "تم",
+    pickedForYou: "اخترناها لك. غيّرها متى شئت.",
 };
 export default discover;

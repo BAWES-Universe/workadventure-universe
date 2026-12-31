@@ -1,26 +1,31 @@
 import type {
+    Catalog,
     Cursor,
     Detail,
     DiscoverCard,
+    DiscoverChange,
     DiscoverPage,
     DiscoverResult,
     Format,
     Reason,
     PrivateCopy,
-    Shelf,
 } from "../../../common/Discover";
 import { localUserStore } from "../../Connection/LocalUserStore";
 
 export type {
+    Catalog,
     Cursor,
     Detail,
     DiscoverCard,
+    DiscoverChange,
     DiscoverPage,
     DiscoverStatus,
     DiscoverResult,
     Format,
     Reason,
     Shelf,
+    Tag,
+    TagGroup,
 } from "../../../common/Discover";
 
 async function request<T>(path: string, body: Record<string, unknown> = {}): Promise<T> {
@@ -35,12 +40,13 @@ async function request<T>(path: string, body: Record<string, unknown> = {}): Pro
 export const copyListed = (id: string, version: number) =>
     request<PrivateCopy>(`${encodeURIComponent(id)}/copy`, { version });
 export const getDiscoverStatus = (id: string) => request<DiscoverResult>(`${encodeURIComponent(id)}/discover/status`);
-export const setDiscover = (id: string, change: { on?: boolean; shelf?: string }) =>
+export const setDiscover = (id: string, change: DiscoverChange) =>
     request<DiscoverResult>(`${encodeURIComponent(id)}/discover`, change);
 export const requestReview = (itemId: string) => request<{ requested: true }>("discover/review", { itemId });
-export const getShelves = async () => (await request<{ shelves: Shelf[] }>("discover/shelves")).shelves;
-export const getPage = (shelf: string, search: string, after?: Cursor | null, format?: Format) =>
-    request<DiscoverPage>("discover/page", { shelf, search: search || undefined, after, format });
+export const getCatalog = () => request<Catalog>("discover/shelves");
+export const getShelves = async () => (await getCatalog()).shelves;
+export const getPage = (shelf: string, search: string, after?: Cursor | null, format?: Format, tag?: string) =>
+    request<DiscoverPage>("discover/page", { shelf, search: search || undefined, after, format, tag });
 export const getStarred = (after?: Cursor | null) => request<DiscoverPage>("discover/starred", { after });
 export const getDetail = (listingId: string) => request<Detail>("discover/detail", { listingId });
 export const getListedArtifact = (subjectId: string) =>
