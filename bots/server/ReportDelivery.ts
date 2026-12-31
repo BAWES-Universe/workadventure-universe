@@ -209,7 +209,8 @@ export async function deliverBudgetWarnings(
 ): Promise<void> {
     const batch = await work({ action: 'claim' }).catch(() => undefined);
     for (const message of Array.isArray(batch?.messages) ? batch.messages : []) {
-        if (!BUDGET_KEY.test(message?.key) || !message.botId || !message.address || !message.text) continue;
+        if (typeof message?.key !== 'string' || !BUDGET_KEY.test(message.key)) continue;
+        if (![message.botId, message.address, message.text].every((part) => typeof part === 'string' && part.trim())) continue;
         let done = await said.has(message.key).catch(() => false);
         if (!done && (await say(message.botId, message.address, message.text, message.key).catch(() => false))) {
             await said.add(message.key);

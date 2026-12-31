@@ -21,6 +21,8 @@ import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
+import { BrickTellings } from './BrickTellings';
+import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
 import { DmReplyService, instructionsFor, type DmRoomLink } from './DmReplyService';
@@ -64,6 +66,9 @@ import { FileReadingWatch } from '../services/filereading/FileReadingWatch';
 import { ParserPool } from '../services/filereading/ParserPool';
 import { VoiceLoadWatch, readWorkerLoad, voiceLoadSettings, workerStatsUrl } from '../voice/VoiceLoad';
 import { voiceWorkerSettings } from '../voice/settings';
+import type { DeviceTurns } from '../devices/DeviceTurns';
+import { buildDeviceTurns } from '../devices/DeviceTurnsWiring';
+import { createDeviceTurnRoutes } from '../devices/deviceRoutes';
 import { sharedNoteHearing, type NoteHearingService } from '../voice/NoteHearingWiring';
 import { captureServerEvent } from '../ai/PostHogClient';
 
@@ -254,13 +259,18 @@ let computerSweepInterval: NodeJS.Timeout | undefined;
 let computerRunner: ComputerRunner | undefined;
 /** Clears the chat rooms of Bricks Orbit purged for good (register R29). */
 let chatPurges: ChatPurgeSweeper | undefined;
+let deviceTurns: DeviceTurns | undefined;
 /** Ends the retries of listening for Brick changes from other bot servers, at shutdown. */
 let stopBrickListening: (() => void) | undefined;
 /** How often Orbit is asked for the goals and tasks that fell due (#2002). Nothing depends on exactly when: Orbit is the scheduler. */
 const BRICK_DUE_EVERY_MS = 60 * 1000;
 let brickRunner: BrickRunner | undefined;
+// A request one Brick passed to another has someone waiting on it (game #2277): picked up, checked for Stop and answered within seconds
+const BRICK_WORK_EVERY_MS = 10 * 1000;
+let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
+let brickTellings: BrickTellings | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
@@ -359,6 +369,15 @@ async function setupMatrix(): Promise<void> {
     // instead of being lost behind a marker (GPT's sixth answer, finding 9)
     matrixRouter = createMatrixAppServiceRouter(matrixConfig, matrixBridge, { inbox: createEventInbox(() => botRegistry.evidenceClient(), { expected: () => botRegistry.sharedStoreExpected() }) });
     preRouters.push(matrixRouter);
+    // What is said on a linked device (the device gateway hands it over with a one-time ticket): heard and answered like a
+    // direct message. Where notes can't be heard there is nothing to hand it to, and the device is told it failed
+    if (noteHearing) {
+        preRouters.push(
+            createDeviceTurnRoutes(
+                (deviceTurns = buildDeviceTurns({ admin: adminApiService, ai: aiService, notes: noteHearing.spoken, replies: dmReplyService, chat: matrixBridge }))
+            )
+        );
+    }
     const saidReportNotices = saidNotices(() => botRegistry.evidenceClient());
     // Every half minute: the events whose server went away are taken up here, oldest first
     // What Orbit has waiting is said in the Brick's direct chat with that one person, and nowhere else
@@ -389,7 +408,13 @@ async function setupMatrix(): Promise<void> {
     directChat = (botId, chatId) => bridge.directChatFor(botId, chatId);
     // A Brick that was just deleted, or taken back with Undo, is read again before its next message (#1996)
     // On every bot server, not only this one
-    brickChanged = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
+    const forgetEverywhere = brickChangedEverywhere(botRegistry, (botId, ownerId) => dmReplyService.forgetBrickOf(botId, ownerId));
+    brickChanged = (botId, ownerId) => {
+        const held = forgetEverywhere(botId, ownerId);
+        // Only here, where the change arrived, so one server writes the new chat name and picture
+        void bridge.refreshProfile(botId, ownerId);
+        return held;
+    };
     // ...and one whose settings were saved from its chat, which only this server knows of
     adminApiService.onBrickSaved = (botId) => dmReplyService.brickSaved(botId, brickChanged);
     // A guest's chat is brought into the Brick they now have (#1997), and only into the one Brick everyone gets
@@ -430,7 +455,7 @@ async function setupMatrix(): Promise<void> {
                 if (!config || !config.brick) return null;
                 return { name: config.name || 'Brick', instructions: instructionsFor(config), providerId: config.aiProviderRef ?? null, deleted: config.brick.deleted === true };
             },
-            readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId)),
+            readPage: (brickId, url) => readWebPageForTool(url, aiService.readCharsFor(brickId), brickId),
             // The owner's Apps, used as their own chat would, a step that makes, sends or deletes asking on a card first
             apps: new TaskApps({
                 discover: (brickId) => aiService.appToolsOf(brickId),
@@ -445,6 +470,11 @@ async function setupMatrix(): Promise<void> {
         })
     );
     brickRunner.start(BRICK_DUE_EVERY_MS);
+    // One Brick asking another of its owner's (game #2277): the tools are offered in a chat only once the worker that runs them is up
+    const work = createBrickWorkService(ADMIN_API_URL, aiService, dmReplyService, bridge, approvals);
+    brickWork = work.runner;
+    brickWork.start(BRICK_WORK_EVERY_MS);
+    aiService.setWorkClient(work.client);
     // A computer job that ended or waits for its person: Brick says so in the same chat, as it says a goal's news. Nothing to switch on.
     computerReports = new ComputerReports(
         { reports: () => adminApiService.computerReports(), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
@@ -452,6 +482,9 @@ async function setupMatrix(): Promise<void> {
         console
     );
     computerReports.start(COMPUTER_REPORTS_EVERY_MS);
+    // What Orbit wants a person's own Brick to tell them (something stopped, or works again): said in their chat
+    brickTellings = new BrickTellings(adminApiService, { say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra) }, console);
+    brickTellings.start(COMPUTER_REPORTS_EVERY_MS);
     console.log(`[BotServer] Matrix direct messages on for ${matrixConfig.domain}`);
 }
 // Made in start(), once direct messages are settled: their routes are part of the API.
@@ -494,7 +527,9 @@ async function shutdown(signal: string) {
         // No more tries at hearing Brick changes, even when the game loop never started
         stopBrickListening?.();
         brickRunner?.stop();
+        brickWork?.stop();
         computerReports?.stop();
+        brickTellings?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();
@@ -503,7 +538,7 @@ async function shutdown(signal: string) {
         fileReadingWatch?.stop();
         
         // Then what takes time: direct messages, the API server, the Bricks and their memory
-        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, api: botAPI, bots: botManager });
+        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, devices: deviceTurns, api: botAPI, bots: botManager });
         
         process.exit(0);
     } catch (error) {

@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import { AdminApiService } from '../server/AdminApiService';
 import { deliverBudgetWarnings, saidNotices } from '../server/ReportDelivery';
 
 const message = {
@@ -45,10 +46,40 @@ it('says nothing when Orbit cannot be asked, or answers with something else', as
             messages: [
                 { ...message, key: 'b'.repeat(64) },
                 { ...message, address: '' },
+                { ...message, text: ' ' },
+                { ...message, address: [message.address] },
+                { ...message, botId: 1 },
+                { ...message, key: [message.key] },
             ],
         }),
         say,
         saidNotices()
     );
     expect(say).not.toHaveBeenCalled();
+});
+
+it('relays Orbit’s bilingual text unchanged and retries a lost acknowledgement on another bot server', async () => {
+    const orbit = new AdminApiService('http://orbit.test', 'admin-token');
+    const text = '**Speaking: about 2 days left.**\n\n**التحدث: بقي يومان تقريبًا.**';
+    const claim = { data: { messages: [{ ...message, text }] } };
+    const post = vi.fn().mockResolvedValueOnce(claim).mockRejectedValueOnce(new Error('lost'))
+        .mockResolvedValueOnce(claim).mockResolvedValueOnce({ data: { ok: true } });
+    Object.assign(orbit, { brickCall: post });
+    const say = vi.fn().mockResolvedValue(true);
+    const store = new Map<string, string>();
+    const redis = {
+        hGetAll: vi.fn(async (key: string) => store.has(key) ? { at: store.get(key) as string } : {}),
+        hSet: vi.fn(async (key: string, field: string, value: string) => { store.set(key, value); return 1; }),
+        expire: vi.fn().mockResolvedValue(true),
+    };
+    for (let i = 0; i < 2; i++) {
+        await deliverBudgetWarnings((body) => orbit.budgetWarnings(body), say, saidNotices(() => redis));
+    }
+    expect(say).toHaveBeenCalledTimes(1);
+    expect(say).toHaveBeenCalledWith(message.botId, message.address, text, message.key);
+    const oneAttempt = [
+        ['post', 'api/bricks/budget-warnings', { action: 'claim' }],
+        ['post', 'api/bricks/budget-warnings', { action: 'sent', key: message.key }],
+    ];
+    expect(post.mock.calls).toEqual([...oneAttempt, ...oneAttempt]);
 });
