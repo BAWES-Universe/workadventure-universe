@@ -2,7 +2,7 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
-import { ALREADY_FINISHED_LINE, alreadyFinishedLine, isBareStop } from '../server/SharedTurn';
+import { ALREADY_FINISHED_LINE, alreadyFinishedLine, isBareStop, wentOutLines } from '../server/SharedTurn';
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -1745,12 +1745,19 @@ export abstract class BaseBehavior {
     ): AsyncGenerator<AIStreamChunk> {
         // None for a greeting, or for the retry of a direct message, which has its own record
         const current = this.activeConversations?.get(playerId);
+        const asked = current?.currentTask ?? '';
         const steps = withNearbySteps(stream, {
             shouldShow: () => this.shouldShowToolCalls(botId),
             send: (responseId, text, isFinal, field) =>
                 this.bot?.sendStreamMessage(spaceName, responseId, '', isFinal, text, false, undefined, false, JSON.stringify(field)),
             newResponseId: () => `bot-${botId}-player-${playerId}-steps-${crypto.randomUUID()}`,
             aborted: () => abortSignal?.aborted === true,
+            // Said to whoever the reply was for (the player in the id), and remembered so it is not done twice
+            gone: (out) => {
+                const words = wentOutLines(out, asked);
+                this.bot?.sendStreamMessage(spaceName, `bot-${botId}-player-${playerId}-gone-${crypto.randomUUID()}`, '', true, words);
+                this.conversationMemory?.addMessage(botId, playerId, words, 'bot', spaceName);
+            },
             askedBy: playerId,
             replyId: current?.isGenerating ? current.replyId : undefined,
         });

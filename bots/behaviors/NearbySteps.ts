@@ -5,7 +5,7 @@
  * line still reads it.
  */
 import type { AIStreamChunk } from '../ai/types';
-import type { StepsField } from '../ai/ToolSteps';
+import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import { ReplyProgress } from '../ai/ReplyProgress';
 
 export interface NearbyStepsLine {
@@ -21,6 +21,8 @@ export interface NearbyStepsLine {
     askedBy?: number;
     /** The reply being made, which Stop names. */
     replyId?: string;
+    /** The reply was cut off with App actions already gone: the ones done, and the ones that may have. */
+    gone?: (out: { done: string[]; maybe: string[] }) => void;
 }
 
 export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, line: NearbyStepsLine): AsyncGenerator<AIStreamChunk> {
@@ -37,6 +39,8 @@ export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, lin
     };
     // What the line says while no call runs: thinking, or how far a file written in parts has got (#2346)
     const progress = new ReplyProgress(show);
+    // What ran, kept whether or not the line is shown
+    const ran = new ReplySteps();
     try {
         for await (const chunk of stream) {
             if (chunk.thinking) {
@@ -48,6 +52,7 @@ export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, lin
                 continue;
             }
             if (chunk.toolSteps?.length) {
+                ran.start(chunk.toolSteps);
                 shown ??= await line.shouldShow();
                 const waited = progress.moved();
                 // A reply cut off while the switch was read shows nothing
@@ -57,6 +62,7 @@ export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, lin
                 if (!chunk.reset) continue;
             }
             if (chunk.toolStepResults) {
+                ran.finish(chunk.toolStepResults);
                 if (progress.steps?.finish(chunk.toolStepResults)) show();
                 // Only the line needs it: the reply goes on without it
                 continue;
@@ -70,6 +76,10 @@ export async function* withNearbySteps(stream: AsyncIterable<AIStreamChunk>, lin
     } finally {
         // Also runs when the reply's loop stops early: after its last chunk, when it was cut off, or when it failed
         progress.close();
+        if (line.aborted?.()) {
+            const out = ran.wentOut();
+            if (out.done.length || out.maybe.length) line.gone?.(out);
+        }
         if (progress.steps) {
             if (line.aborted?.()) progress.steps.stop(Date.now(), true);
             else if (!answered) progress.steps.stop();

@@ -528,6 +528,18 @@ describe('the reply a Stop names (#2346)', () => {
         expect(reply).toMatchObject({ text: line, stopped: true });
     });
 
+    it('says it too when the Brick does not show its app use', async () => {
+        const stopper = new AbortController();
+        const dm = await service(async function* () {
+            yield { content: '', done: false, toolSteps: [{ id: 'c2', doing: 'Using Create issue', done: 'Used Create issue', group: 'tool:create', kind: 'write' as const }] };
+            stopper.abort();
+            yield answer;
+        });
+        (dm as any).shouldShowToolCalls = async () => false;
+        const reply = await (dm as any).replyNow(BOT, person, 'hello', [], { roomId: '!room', signal: stopper.signal });
+        expect(reply.text).toContain('Create issue');
+    });
+
     it('says an action that was still out may have gone, and says nothing of one that only reads', async () => {
         const stopper = new AbortController();
         const dm = await service(async function* () {

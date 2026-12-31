@@ -20,7 +20,7 @@ import { rememberAskedNewJob, rememberComputerOffer } from '../ai/ComputerReques
 import { ROOM_CARD_MARK } from '../ai/AIService';
 import { KEPT_WORK_MAX, type ConversationMessage, type PendingMedia } from '../memory/ConversationMemory';
 import type { ArtifactCard } from '../ai/ArtifactTools';
-import type { StepsField } from '../ai/ToolSteps';
+import { ReplySteps, type StepsField } from '../ai/ToolSteps';
 import { ReplyProgress } from '../ai/ReplyProgress';
 import { claimsArtifactSaved } from '../ai/ArtifactTools';
 import type { LiveAnswer } from './LiveWords';
@@ -924,6 +924,7 @@ export class DmReplyService extends BaseBehavior {
         // The system-note marker goes to every model call of this turn, a retry for repetition included
         const live = hooks.live;
         const turnInstructions = hooks.note ? `${chatInstructions}${SYSTEM_NOTE_TURN}` : chatInstructions;
+        const ran = new ReplySteps();
         const stopSteps = async (byPerson = false) => {
             progress.close();
             if (!progress.steps) return;
@@ -960,6 +961,9 @@ export class DmReplyService extends BaseBehavior {
                 }
                 // Before anything new is done: a Stop that reached another bot server ends the reply here (#2346)
                 if (chunk.toolSteps?.length) await hooks.lookForStop?.();
+                // What ran is kept whether or not the line is shown: a stopped reply says what had already left
+                if (chunk.toolSteps?.length) ran.start(chunk.toolSteps);
+                if (chunk.toolStepResults) ran.finish(chunk.toolStepResults);
                 if (chunk.reset || chunk.toolSteps?.length) {
                     live?.reset();
                     // The model said something before calling tools: in a bubble that stays as its own bubble. Calls that
@@ -1040,7 +1044,7 @@ export class DmReplyService extends BaseBehavior {
         const endAsStopped = async () => {
             stopped = true;
             cutWords = live?.words ?? '';
-            goneLines = wentOutLines(progress.steps?.wentOut(), text);
+            goneLines = wentOutLines(ran.wentOut(), text);
             await stopSteps(true);
             toolSignInDelivery?.(false);
             toolSignIn = undefined;
