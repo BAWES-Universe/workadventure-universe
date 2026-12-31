@@ -94,14 +94,13 @@ describe('the jobs card at actual tool dispatch', () => {
         expect(input.bricks).toEqual([]);
     });
 
-    it('covers jobs from notes, side-by-side facts and the real priority control', () => {
+    it('covers jobs from notes and describes working side by side without moving jobs', () => {
         const rules = computerToolsNote();
         expect(rules).toContain('Call show_jobs whenever you mention jobs from notes');
         expect(rules).toContain('working side by side, call show_jobs');
         expect(rules).toContain('chat, use Apps, read pages and files, and keep scheduled reminders, briefings and goal checks');
         expect(rules).toContain('Only one writing job runs at a time');
-        expect(rules).toContain("Say if it's more urgent and I'll move it up.");
-        expect(rules).toContain('use computer_job_first and confirm only a successful move');
+        expect(rules).toContain('Do not claim a job changed based on this card');
     });
 });
 

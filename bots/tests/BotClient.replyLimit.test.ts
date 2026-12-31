@@ -3,6 +3,7 @@
  * bot's space, with the bot's own id and name so the game can draw the card.
  */
 import { describe, expect, it, vi } from 'vitest';
+import { BotReplyLimitMessage } from '@workadventure/messages';
 import { BotClient } from '../client/BotClient';
 
 const SPACE = 'room-space';
@@ -39,6 +40,15 @@ describe('BotClient reply limit card', () => {
                 },
             },
         });
+    });
+
+    it.each([undefined, true] as const)('preserves optional noTime=%s through the private chat protocol', (noTime) => {
+        const { bot, send, spaces } = setup();
+        spaces.set(SPACE, 'room-1_12');
+        bot.sendReplyLimitCard(SPACE, 7, { ...CARD, noTime });
+        const card = send.mock.calls[0][0].message.privateEvent.spaceEvent.event.botReplyLimit;
+        const bytes = BotReplyLimitMessage.encode(card).finish();
+        expect(BotReplyLimitMessage.decode(bytes)).toEqual({ ...CARD, botId: 'bot-test', botName: 'Nora', noTime });
     });
 
     it('sends nothing for a space the bot is not in', () => {

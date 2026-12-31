@@ -2,30 +2,18 @@
     import { onMount } from "svelte";
     import LL, { locale } from "../../../i18n/i18n-svelte";
     import { brickUsageWords, usageRowWords } from "../../../i18n/brickUsage";
-    import { warningMessageStore } from "../../Stores/ErrorStore";
     import { openUsagePage } from "./OpenUsage";
-    import { askCategory, cardRows } from "./UsageRows";
-    import { askMyUsageForMore, loadMyUsage, myUsageFailed, myUsageSettled, myUsageStore } from "./UsageStore";
+    import { cardRows } from "./UsageRows";
+    import { loadMyUsage, myUsageFailed, myUsageSettled, myUsageStore } from "./UsageStore";
 
     $: copy = brickUsageWords($locale);
     $: text = usageRowWords($locale, $LL.chat.brick.usage);
     $: usage = $myUsageStore;
     $: rows = usage ? cardRows(usage, text, $locale) : [];
-    $: category = !$myUsageFailed && askCategory(usage);
-    let busy = false;
 
     onMount(() => {
         void loadMyUsage();
     });
-
-    async function ask() {
-        if (!category || busy) return;
-        busy = true;
-        const sent = await askMyUsageForMore(category);
-        // eslint-disable-next-line require-atomic-updates
-        busy = false;
-        if (!sent) warningMessageStore.addWarningMessage(text.askFailed());
-    }
 </script>
 
 <section class="usage-card" data-testid="brickUsageCard" dir={$locale === "ar-SA" ? "rtl" : "ltr"}>
@@ -49,9 +37,6 @@
     {/if}
     <div class="actions">
         <button type="button" class="primary" on:click={() => openUsagePage()}>{copy.open}</button>
-        {#if category}
-            <button type="button" disabled={busy} on:click={ask}>{text.askForMore()}</button>
-        {/if}
     </div>
 </section>
 
@@ -149,9 +134,5 @@
     button:focus-visible {
         outline: 2px solid #c7baff;
         outline-offset: 2px;
-    }
-    button:disabled {
-        opacity: 0.6;
-        cursor: wait;
     }
 </style>

@@ -98,6 +98,7 @@ vi.mock("../../Bots/SpokenReplyControl.svelte", async () => ({
 }));
 
 import type { ChatMessage } from "../../../Connection/ChatConnection";
+import { botApiService } from "../../../../external-modules/bots/services/BotApiService";
 import Message from "../Message.svelte";
 
 const built = buildReplyBlocks([{ text: "Three warm lamps." }, { card: lampShortlist }, { text: "Compare them?" }]);
@@ -297,5 +298,46 @@ describe("a Brick's reply with cards, in a message", () => {
         await tick();
         expect(card()).toBeNull();
         expect(toggle()).toBeNull();
+    });
+});
+
+describe("a room link as the whole message", () => {
+    const room = `${window.location.origin}/@/u/w/diwaniya`;
+    let target: HTMLElement;
+    let shown: { $destroy: () => void } | undefined;
+
+    beforeEach(() => {
+        setEnv();
+        vi.spyOn(botApiService, "adminOrigin", "get").mockReturnValue("https://orbit.example");
+        target = document.createElement("div");
+        document.body.appendChild(target);
+    });
+    afterEach(() => {
+        shown?.$destroy();
+        target.remove();
+        vi.restoreAllMocks();
+        (window as unknown as { env?: unknown }).env = undefined;
+    });
+
+    const bubble = (body: string, more: object = {}, mine = true) => {
+        const { message } = messageWith({ body, cards: false });
+        Object.assign(message, { isMyMessage: mine, brickDirect: false, ...more });
+        shown = new Message({ target, props: { message } });
+        return target.querySelector(mine ? ".message.u-bubble-mine" : ".message.bg-contrast");
+    };
+
+    it("is its card with no bubble behind it, whoever sent it", () => {
+        expect(bubble(room)).toBeNull();
+        expect(target.querySelector('[data-testid="linkPreviewProbe"]')).not.toBeNull();
+        shown?.$destroy();
+        expect(bubble(room, {}, false)).toBeNull();
+    });
+
+    it("keeps the bubble with words around it, under a quote, and for any other link", () => {
+        expect(bubble(`Come here ${room}`)).not.toBeNull();
+        shown?.$destroy();
+        expect(bubble(room, { quotedMessage: { id: "$q" } })).not.toBeNull();
+        shown?.$destroy();
+        expect(bubble("https://elsewhere.example/@/u/w/diwaniya")).not.toBeNull();
     });
 });

@@ -17,7 +17,7 @@ export function jobsToolDefinitions(ownerUuid?: string, asking?: BotAccessPerson
         type: 'function' as const,
         function: {
             name: SHOW_JOBS_TOOL,
-            description: 'Show the live jobs card. Call whenever you talk about your computer jobs from your notes, including when asked about working side by side. No need to list its rows. To change a job use its actual control instead.',
+            description: 'Show the live jobs card. Call whenever you talk about your computer jobs from your notes, including when asked about working side by side. No need to list its rows. This card only displays jobs.',
             parameters: { type: 'object', properties: {}, additionalProperties: false },
         },
     }];
@@ -46,6 +46,7 @@ type Reply = {
     bricks: BrickNote[];
     confirmations?: ConfirmationQueue;
     words: string;
+    question?: string;
     lines: string[];
 };
 
@@ -82,13 +83,14 @@ export async function finishJobsReply(reply: Reply): Promise<string> {
     }
     if (lines.length) attach(bricks);
     if (!bricks.some((note) => note.kind === 'jobs')) return words;
-    const answer = words.trim() || lines.length ? words : "Here's where things stand.";
+    const arabic = /\p{Script=Arabic}/u.test(reply.question ?? "");
+    const answer = words.trim() || lines.length ? words : arabic ? "هذه حالة مهامك الآن." : "Here's where things stand.";
     if (!admin || !confirmations?.notes?.().some((note) => note.state === 'started') || reading.has(botId) || unconfirmed.has(botId)) return answer;
     reading.add(botId);
     try {
         if (await admin.jobsIntroduction(botId, person.uuid, 'read') === 'new') {
             confirmations.afterDelivery(() => mark(admin, botId, person.uuid));
-            lines.push(SIDE_BY_SIDE);
+            lines.push(arabic ? 'يمكنني مواصلة الدردشة واستخدام تطبيقاتك أثناء العمل. تنتظر مهمة الكمبيوتر التالية دورها.' : SIDE_BY_SIDE);
         }
     } catch {
         // Orbit may not have this route yet. An unknown mark is never a reason to repeat the introduction.
