@@ -80,7 +80,9 @@ describe("Private call media", () => {
         expect(tracks(call)?.getVideoTracks()).toEqual([]);
         expect(get(gatedMicrophoneState("garden#circle", deps.microphone))).toBe(false);
         session.sync({ ...active, muted: true }, "room");
-        expect(tracks(call)).toBeUndefined();
+        // Muted: the call keeps a stream with nothing in it, so unmuting can send the microphone again
+        expect(tracks(call)?.getAudioTracks()).toEqual([]);
+        expect(tracks(call)?.getVideoTracks()).toEqual([]);
         session.sync(undefined, "room");
         await Promise.resolve();
         expect(tracks(call)).toBeUndefined();
