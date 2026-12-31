@@ -290,7 +290,10 @@
     {#if showcase}
         <!-- Kept while a maker's page covers it, so that its way back leads here -->
         <div class="showcase" hidden={expanded}>
-            <ShowcasePage at={showcase} {visible} onOpen={open} show={showShowcase} close={leaveShowcase} />
+            <!-- Another universe's Showcase is another page: nothing of the last one may stay -->
+            {#key showcase.universeId}
+                <ShowcasePage at={showcase} {visible} onOpen={open} show={showShowcase} close={leaveShowcase} />
+            {/key}
         </div>
     {:else if home(query) && !error && !expanded}
         <ShowcaseRow onOpen={open} show={showShowcase} />

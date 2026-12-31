@@ -451,10 +451,11 @@
         />
     {/if}
     {#if creating}
+        <!-- Here "too many" is the most collections there can be, which trying later does not change -->
         <NewCollection
             {create}
             {busy}
-            error={failed && (failed === "full" || failed === "tooMany" ? w[failed] : sw.notSaved)}
+            error={failed && (failed === "full" || failed === "tooMany" ? w.full : sw.notSaved)}
             close={() => (creating = false)}
         />
     {/if}
