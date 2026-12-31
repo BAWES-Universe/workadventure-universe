@@ -1,7 +1,7 @@
 <script lang="ts">
     // One tile's picture of a file, a Page or a folder (approved item 28: real previews)
     import { onMount } from "svelte";
-    import { canReadPreview, loadPreview, previewKind, type Drawn } from "./drivePreview";
+    import { canReadPreview, loadPreview, previewKind, type Drawn, type PreviewKind } from "./drivePreview";
     import { IconCode, IconFile, IconPhoto, IconPlayerPlayFilled, IconFolder } from "@wa-icons";
 
     export let name: string;
@@ -9,14 +9,16 @@
     export let href: string | undefined = undefined;
     export let sizeBytes: number | null = null;
 
+    let kind: PreviewKind;
     $: kind = type === "file" ? previewKind(name) : type === "page" ? "document" : "code";
     let drawn: Drawn | undefined;
     let broken = false;
     let box: HTMLElement | undefined;
 
     function read() {
-        if (type !== "file" || !href || !canReadPreview(previewKind(name), sizeBytes)) return;
-        loadPreview(previewKind(name), name, href)
+        // Pictures are already read directly by the lazy image below.
+        if (type !== "file" || !href || kind === "picture" || !canReadPreview(kind, sizeBytes)) return;
+        loadPreview(kind, name, href)
             .then((found) => (drawn = found))
             .catch((error) => console.error(error));
     }
@@ -38,7 +40,7 @@
 </script>
 
 <span class="dp {kind}" bind:this={box} data-testid="drivePreview" data-kind={kind} aria-hidden="true">
-    {#if kind === "picture" && href && !broken}
+    {#if kind === "picture" && href && !broken && canReadPreview(kind, sizeBytes)}
         <img src={href} alt="" loading="lazy" draggable="false" on:error={() => (broken = true)} />
     {:else if kind === "video" && href && !broken}
         <video src="{href}#t=0.5" preload="metadata" muted playsinline on:error={() => (broken = true)} />

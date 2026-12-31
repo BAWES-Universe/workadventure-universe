@@ -67,7 +67,7 @@ import { get } from "svelte/store";
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
 import { previewLink } from "../BrickFiles";
-import { driveView } from "../Drive/Drive";
+import { clearableBytes, driveView } from "../Drive/Drive";
 import DriveBrick from "../Drive/DriveBrick.svelte";
 import DriveDeleted from "../Drive/DriveDeleted.svelte";
 import DriveFree from "../Drive/DriveFree.svelte";
@@ -311,6 +311,26 @@ describe("The Drive (approved items 28 and 36)", () => {
             expect(get(driveView)).toEqual({ screen: "computer", botId: BOT, path: "" });
         });
 
+        it("retries a failed computer folder without reloading the chat files", async () => {
+            game.getBrickFiles.mockResolvedValue(
+                answer({ computer: { state: "on", files: 1, bytes: 1024, savedAt: null } })
+            );
+            game.getBrickComputerFiles.mockRejectedValueOnce(new Error("offline")).mockResolvedValue({
+                state: "ready",
+                folders: [{ name: "plans", path: "plans", files: 1 }],
+                files: [],
+            });
+            await openGroup();
+            expect(text()).toContain("Couldn't read its files.");
+            expect(byId("driveComputerRetry")?.textContent).toContain("Try again");
+            byId("driveComputerRetry")?.click();
+            await settle();
+            expect(byId("driveComputerRetry")).toBeNull();
+            expect(byId("driveComputerFolder")?.textContent).toContain("plans");
+            expect(game.getBrickComputerFiles).toHaveBeenCalledTimes(2);
+            expect(game.getBrickFiles).toHaveBeenCalledTimes(1);
+        });
+
         it("offers to browse when the first page holds only folders and there is more", async () => {
             game.getBrickFiles.mockResolvedValue(
                 answer({ computer: { state: "on", files: 9, bytes: 1024, savedAt: null } })
@@ -355,6 +375,29 @@ describe("The Drive (approved items 28 and 36)", () => {
                 });
                 await settle();
             };
+
+            it("offers a download only after both lists answer for the current search", async () => {
+                game.getBrickFiles.mockResolvedValue(longAnswer());
+                let finish!: () => void;
+                const wait = new Promise<void>((resolve) => {
+                    finish = resolve;
+                });
+                game.getBrickFilesPage.mockImplementation(async (_id, asked) => {
+                    if (asked.section === "sent") await wait;
+                    return { section: asked.section, files: [sentFile(1)], total: 1, nextCursor: null };
+                });
+                await openGroup();
+                const pending = typeInSearch("sent-1");
+                await tick();
+                expect(byId("filesDownloadAll")).toBeNull();
+                await pending;
+                expect(byId("filesSearching")).not.toBeNull();
+                expect(byId("filesDownloadAll")).toBeNull();
+                finish();
+                await settle();
+                expect(byId("filesDownloadAll")).not.toBeNull();
+                expect(byId("filesSearching")).toBeNull();
+            });
 
             it("offers the rest of a long list on a button, with how many more there are, and adds the next page below", async () => {
                 game.getBrickFiles.mockResolvedValue(longAnswer());
@@ -678,6 +721,11 @@ describe("The Drive (approved items 28 and 36)", () => {
             copies: { bytes: 240 * 1024 * 1024, count: 18 },
             leftovers: { bytes: 620 * 1024 * 1024, looking: false, bricks: [{ id: BOT, name: "Scout" }] },
         };
+
+        it("counts copies only if Deleted files can be emptied in the same step", () => {
+            expect(clearableBytes(found)).toBe(found.trash.bytes + found.copies.bytes + found.leftovers.bytes);
+            expect(clearableBytes({ ...found, trash: { count: 0, bytes: 0 } })).toBe(found.leftovers.bytes);
+        });
 
         it("clears only what is ticked, and says when the leftovers go", async () => {
             game.getDriveClearable.mockResolvedValue(found);

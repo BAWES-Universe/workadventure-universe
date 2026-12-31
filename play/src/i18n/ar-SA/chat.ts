@@ -1284,6 +1284,16 @@ const chat: DeepPartial<Translation["chat"]> = {
             instructionsNone: "لا شيء",
         },
         files: {
+            title: "الملفات",
+            showMore: "عرض الملفات الأقدم",
+            showMoreLine: "{count} {{ملفات إضافية|ملف إضافي|ملفان إضافيان|ملفات إضافية|ملفًا إضافيًا|ملف إضافي}}",
+            moreFailed: "تعذّرت قراءة المزيد من الملفات. حاول مرة أخرى.",
+            search: "ابحث عن الملفات بالاسم",
+            searching: "جارٍ البحث عن «{words}»…",
+            found: "الملفات التي تتضمن أسماؤها «{words}» ({count})",
+            nothingFound: "لا يوجد ملف يتضمن اسمه «{words}».",
+            searchFailed: "تعذّر البحث. حاول مرة أخرى.",
+            everythingFound: "تنزيل الملفات المطابقة ({count})",
             artifactsMade: "الأعمال التي أنشأها: {count}",
             opensArtifacts: "يفتح أعمالك",
             // The files on its computer (the rest of Files is in English for now)

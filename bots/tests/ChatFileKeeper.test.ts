@@ -86,6 +86,28 @@ describe('keeping the files people send (#1508)', () => {
         expect(bare.onFull).not.toHaveBeenCalled();
     });
 
+    it('queues size checks with background downloads and keeps the measured fingerprint without downloading twice', async () => {
+        let release!: () => void;
+        const wait = new Promise<void>((resolve) => { release = resolve; });
+        const fingerprint = vi.fn(async (_url: string, size: number | null) => {
+            if (size === 1200) await wait;
+            return { sha256: 'c'.repeat(64), sizeBytes: size ?? 9 };
+        });
+        keeper = new ChatFileKeeper(parse as never, 1, [], fingerprint);
+        await keeper.keepAll(admin as never, [job()]);
+        const bare = job();
+        delete bare.upload.sizeBytes;
+        admin.addBotFile.mockRejectedValueOnce(new ArtifactCallError('drive_full', 409, 'Your Drive is full.'));
+        const second = keeper.keepAll(admin as never, [bare]);
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        expect(fingerprint).toHaveBeenCalledTimes(1);
+        expect(admin.addBotFile).toHaveBeenCalledTimes(2);
+        release();
+        expect(await second).toEqual(['f2']);
+        await vi.waitFor(() => expect(admin.keepBotFileFingerprint).toHaveBeenCalledWith(call, 'f2', 'c'.repeat(64), 9));
+        expect(fingerprint).toHaveBeenCalledTimes(2);
+    });
+
     it('asks nothing more when the person is forgotten while the file is being measured', async () => {
         keeper = new ChatFileKeeper(parse as never, 1, [], async () => {
             keeper.forget('bot1', { everyone: false, userUuids: ['uuid-alice'] });
