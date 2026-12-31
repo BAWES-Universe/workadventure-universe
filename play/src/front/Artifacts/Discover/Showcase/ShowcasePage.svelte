@@ -3,12 +3,15 @@
     import { tick } from "svelte";
     import { locale } from "../../../../i18n/i18n-svelte";
     import { savedWords } from "../../../../i18n/savedGallery";
+    import { discoverWords } from "../../../../i18n/discover";
     import { showcaseWords } from "../../../../i18n/showcase";
     import type { DiscoverCard } from "../api";
     import Card from "../Card.svelte";
     import Cover from "../Cover.svelte";
     import { creditLine } from "../credit";
     import type { ShowcaseDestination } from "../open";
+    import { localUserStore } from "../../../Connection/LocalUserStore";
+    import { signIn } from "../target";
     import Mosaic from "../Saved/Mosaic.svelte";
     import Sheet from "../Saved/Sheet.svelte";
     import ShareSheet from "../Saved/ShareSheet.svelte";
@@ -18,19 +21,22 @@
         collectionEntries,
         getShowcase,
         refusal,
+        seenBy,
         showcaseAddress,
         showcaseCard,
         workCount,
         type Change,
         type Refusal,
+        type ShowcaseAudience,
         type ShowcaseEntry,
         type ShowcaseOffered,
         type ShowcaseView,
     } from "./api";
     import NewCollection from "./NewCollection.svelte";
     import OfferSheet from "./OfferSheet.svelte";
+    import { openShowcaseWork } from "./openWork";
     import ShowcaseEdit from "./ShowcaseEdit.svelte";
-    import { keepShowcase, roomShowcase } from "./state";
+    import { keepShowcase, rememberOffer, roomShowcase } from "./state";
     import {
         IconChevronLeft,
         IconChevronRight,
@@ -57,6 +63,7 @@
     let loadFailed = false;
     let busy = false;
     let failed: Refusal | undefined;
+    let openFailed = false;
     let menu = false;
     let editing = false;
     let offering = false;
@@ -75,6 +82,7 @@
         shownAt = at;
         menu = editing = offering = sharing = creating = deleting = false;
         failed = undefined;
+        openFailed = false;
     }
     // Read again each time it comes back into sight: what was offered or added may have changed
     $: if (visible) void load();
@@ -93,6 +101,7 @@
     $: earlier = collection ? collection.earlier : view?.introEarlier;
     // Words that never passed, or were taken down: visitors do not get this collection, so there is no link to give
     $: hidden = !!collection?.state && !collection.earlier;
+    $: audience = view ? seenBy(view, collection) : "anyone";
     $: mine = (view?.mine ?? []).filter((row) => !collection || row.collectionId === collection.id);
     $: offered = (view?.offered ?? []).filter((row) => !collection || row.collectionId === collection.id);
     $: if (at.offer && at !== offeredFor && view?.open && !gone) {
@@ -114,6 +123,22 @@
             .join(" · ");
     }
 
+    // A members-only entry is opened through the Showcase; anything else as Discover opens it
+    function open(entry: ShowcaseEntry) {
+        openFailed = false;
+        if (!entry.membersOnly) return onOpen(showcaseCard(entry));
+        const credit = creditLine(entry, $locale);
+        void openShowcaseWork(
+            at.universeId,
+            universe,
+            entry,
+            credit ? sw.byName.replace("{name}", () => credit) : ""
+        ).catch(() => (openFailed = true));
+    }
+    function signInToSee() {
+        rememberOffer(at.universeId, at.collectionId, false);
+        signIn();
+    }
     function accept(next: ShowcaseView | null) {
         turn++;
         view = next;
@@ -147,8 +172,13 @@
             busy = false;
         }
     }
-    async function create(newTitle: string, newIntro: string) {
-        const answer = await change({ action: "createCollection", title: newTitle, intro: newIntro });
+    async function create(newTitle: string, newIntro: string, forWhom: ShowcaseAudience) {
+        const answer = await change({
+            action: "createCollection",
+            title: newTitle,
+            intro: newIntro,
+            audience: forWhom,
+        });
         if (!answer?.createdId) return;
         creating = false;
         show({ universeId: at.universeId, collectionId: answer.createdId });
@@ -272,12 +302,27 @@
                 <progress aria-label={w.offer} />
             {:else if gone || !view}
                 <p role="status">{w.unavailable}</p>
+                <!-- A link to a members-only page reaches a member who has not signed in yet -->
+                {#if !localUserStore.isLogged()}
+                    <button type="button" class="pill primary" data-testid="showcaseSignInToSee" on:click={signInToSee}
+                        >{discoverWords($locale).signIn}</button
+                    >
+                {/if}
             {:else if !view.open}
                 <!-- Only an organiser gets a closed Showcase -->
                 <button type="button" class="pill primary" disabled={busy} on:click={() => change({ action: "open" })}
                     >{w.startTitle.replace("{universe}", () => universe)}</button
                 >
                 <p><small>{w.startNote}</small></p>
+                <!-- What opening it puts in front of anyone again, said before it is done -->
+                {#if view.collections.some((one) => one.audience === "anyone")}
+                    <div class="box" data-testid="showcaseReopenAnyone">
+                        <p>{w.reopenAnyone}</p>
+                        {#each view.collections.filter((one) => one.audience === "anyone") as group (group.id)}
+                            <p class="by"><IconWorld font-size="16" /><bdi>{group.title}</bdi></p>
+                        {/each}
+                    </div>
+                {/if}
             {:else}
                 <div class="hero">
                     <Mosaic {entries} />
@@ -287,7 +332,11 @@
                             {#if collection}<bdi>{universe}</bdi> ·{/if}
                             {workCount(entries.length, $locale)}
                         </p>
-                        {#if hidden}
+                        {#if audience === "members"}
+                            <p class="by" data-testid="showcaseAudience">
+                                <IconLock font-size="16" />{w.membersCanSee}
+                            </p>
+                        {:else if hidden}
                             <p class="by"><IconLock font-size="16" />{w.onlyAdmins}</p>
                         {:else}
                             <p class="by"><IconWorld font-size="16" />{w.anyone}</p>
@@ -316,6 +365,7 @@
                         >
                     {/if}
                 </div>
+                {#if openFailed}<p role="alert">{discoverWords($locale).offline}</p>{/if}
                 {#if failed && !offering && !creating && !deleting}
                     <p role="alert">{failed === "notSaved" || failed === "notListed" ? sw.notSaved : w[failed]}</p>
                 {/if}
@@ -367,7 +417,7 @@
                                     type="button"
                                     class="look"
                                     disabled={row.item.unavailable}
-                                    on:click={() => onOpen(showcaseCard(row.item))}
+                                    on:click={() => open(row.item)}
                                 >
                                     {#if !row.item.unavailable}
                                         <span class="thumb"
@@ -428,10 +478,19 @@
                             <span class="mini"><Mosaic entries={inside} /></span>
                             <span class="words">
                                 <strong><bdi>{group.title}</bdi></strong>
-                                <small
-                                    >{workCount(inside.length, $locale)}{#if group.state}
-                                        · {sw[group.state]}{/if}</small
-                                >
+                                <small class="group-line">
+                                    {#if group.audience === "members"}
+                                        <IconLock font-size="15" />
+                                    {:else if view.membersOnly}
+                                        <IconWorld font-size="15" />
+                                    {/if}
+                                    <span
+                                        >{workCount(inside.length, $locale)}{#if group.audience === "members"}
+                                            &nbsp;· {w.onlyMembers}{:else if view.membersOnly}
+                                            &nbsp;· {w.anyoneCanOpen}{/if}{#if group.state}
+                                            &nbsp;· {sw[group.state]}{/if}</span
+                                    >
+                                </small>
                             </span>
                             <IconChevronRight class="flip" font-size="20" />
                         </button>
@@ -444,7 +503,12 @@
                         {#each cards as { entry, card } (entry.entryId)}
                             <Card
                                 {card}
-                                {onOpen}
+                                onOpen={() => open(entry)}
+                                plain={entry.membersOnly}
+                                note={entry.membersOnly && !view.membersOnly ? w.onlyMembers : undefined}
+                                update={entry.mine && entry.newerVersion
+                                    ? () => void change({ action: "update", entryId: entry.entryId })
+                                    : undefined}
                                 takeOut={entry.mine
                                     ? () => void change({ action: "takeOut", entryId: entry.entryId })
                                     : undefined}
@@ -472,17 +536,20 @@
         <ShareSheet
             collection={asCollection(view, title, intro, entries, at.collectionId ?? at.universeId)}
             owner={false}
-            byline={universe}
+            byline={view.membersOnly && audience === "anyone" ? sw.collection : universe}
+            members={audience === "members" ? w.membersLink : undefined}
             address={() => showcaseAddress(at.universeId, at.collectionId)}
             anchor={actions}
             publish={() => undefined}
             close={() => (sharing = false)}
         />
     {/if}
-    {#if creating}
+    {#if creating && view}
         <!-- Here "too many" is the most collections there can be, which trying later does not change -->
         <NewCollection
             {create}
+            universe={view.universeName}
+            privateUniverse={!!view.membersOnly}
             {busy}
             error={failed && (failed === "full" || failed === "tooMany" ? w.full : sw.notSaved)}
             close={() => (creating = false)}
@@ -530,6 +597,14 @@
     }
     .round-space {
         width: 44px;
+    }
+    .group-line {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .group-line :global(svg) {
+        flex: none;
     }
     .nav :global(.flip):dir(rtl),
     .group :global(.flip):dir(rtl) {

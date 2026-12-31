@@ -17,6 +17,8 @@
     // For a page that is not a person's collection (a universe's Showcase): its own address and who it is by
     export let address: (() => Promise<string>) | undefined = undefined;
     export let byline: string | undefined = undefined;
+    // For a link that asks who the reader is: what to say in place of "anyone with the link"
+    export let members: string | undefined = undefined;
 
     $: w = savedWords($locale);
     $: shown = w.shareTitle.replace("{title}", () => collection.title);
@@ -76,7 +78,9 @@
         </span>
     </div>
     {#if collection.state === "public"}
-        <p class="who"><IconWorld font-size="18" />{w.anyone}</p>
+        <p class="who">
+            {#if members}<IconLock font-size="18" />{members}{:else}<IconWorld font-size="18" />{w.anyone}{/if}
+        </p>
         {#if failed}
             <p role="alert">{w.failed}</p>
             <button type="button" on:click={() => find(collection)}>{w.retry}</button>

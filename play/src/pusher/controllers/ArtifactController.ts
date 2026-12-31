@@ -624,7 +624,7 @@ export class ArtifactController extends BaseHttpController {
                             viewer(request.chat),
                             request.output,
                             undefined,
-                            ["not_listed", "changed", "full", "too_many"]
+                            ["not_listed", "changed", "full", "too_many", "removed"]
                         );
                     },
                     true,

@@ -47,8 +47,14 @@
         removed.length > 0 ||
         !same(rows, startRows) ||
         !same(groups, startGroups);
+    // An "Anyone" collection takes nothing that only members may see
     $: addable = collectionId
-        ? view.entries.filter((entry) => !entry.unavailable && !rows.some((row) => row.entryId === entry.entryId))
+        ? view.entries.filter(
+              (entry) =>
+                  !entry.unavailable &&
+                  (collection?.audience === "members" || !entry.membersOnly) &&
+                  !rows.some((row) => row.entryId === entry.entryId)
+          )
         : [];
 
     function moved<T>(list: T[], from: number, to: number): T[] {

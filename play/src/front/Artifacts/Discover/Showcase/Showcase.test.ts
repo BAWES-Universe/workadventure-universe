@@ -3,12 +3,14 @@ import { tick } from "svelte";
 import { get, writable } from "svelte/store";
 import { galleryRequest, type ShowcaseEntry, type ShowcaseView } from "../../../../common/SavedGallery";
 import Discover from "../Discover.svelte";
+import LeftBehind from "./LeftBehind.svelte";
 import { roomShowcase } from "./state";
 
 const fixture = vi.hoisted(() => ({
     post: vi.fn(),
     open: vi.fn(),
     signIn: vi.fn(),
+    openWork: vi.fn(() => Promise.resolve()),
     signedIn: true,
     roomUrl: "https://play.example/@/oasis/world/lobby",
 }));
@@ -22,6 +24,7 @@ vi.mock("../../../Phaser/Game/GameManager", () => ({
 vi.mock("../../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example/" }));
 vi.mock("../../../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "https://game.example/" }));
 vi.mock("../target", () => ({ openCard: fixture.open, signIn: fixture.signIn }));
+vi.mock("./openWork", () => ({ openShowcaseWork: fixture.openWork }));
 vi.mock("../../DailyPublishing/calendar", () => ({ openProject: vi.fn() }));
 vi.mock("../../DailyPublishing/api", () => ({ loadProfile: vi.fn() }));
 
@@ -193,6 +196,8 @@ describe("a universe's Showcase in Discover", () => {
                     kind: "artifact",
                     subjectId: "kitchen",
                     collectionId: "weekend",
+                    audience: "anyone",
+                    version: 1,
                 },
             ])
         );
@@ -309,5 +314,204 @@ describe("a universe's Showcase in Discover", () => {
         gallery?.$set({ focus: { showcase: { universeId: "oasis", offer: true } } });
         await shown("To Oasis Showcase");
         expect(called("candidates")).toHaveLength(1);
+    });
+});
+
+const member = (entryId: string, title: string, mine = false): ShowcaseEntry => ({
+    ...entry(entryId, title, mine),
+    listingId: null,
+    epoch: null,
+    makerHandle: null,
+    membersOnly: true,
+});
+const team: ShowcaseView = {
+    ...showing,
+    universeName: "Falcon Team",
+    membersOnly: true,
+    entries: [member("maze", "Moon Maze"), { ...member("catch", "Color Catch", true), newerVersion: 2 }],
+    collections: [
+        { id: "night", audience: "members", title: "Demo Night", intro: "", entryIds: ["maze"] },
+        { id: "games", audience: "anyone", title: "Our open games", intro: "", entryIds: [] },
+    ],
+};
+
+describe("a Showcase for members", () => {
+    beforeEach(() => {
+        showcase = team;
+    });
+
+    it("says only members see it, and opens a member's work through the Showcase", async () => {
+        mount();
+        await shown("Only members can see this");
+        expect(document.body.textContent).not.toContain("Picked by");
+        // Nothing to do from the home row with what only members open
+        const menus = () => document.querySelectorAll<HTMLButtonElement>('[data-testid="discoverMenu"]');
+        expect(menus()).toHaveLength(0);
+        document.querySelector<HTMLButtonElement>('[data-testid="discoverOpen"]')?.click();
+        await vi.waitFor(() => expect(fixture.openWork).toHaveBeenCalled());
+        expect(fixture.openWork.mock.calls[0].slice(0, 3)).toEqual(["oasis", "Falcon Team", team.entries[0]]);
+        expect(fixture.open).not.toHaveBeenCalled();
+        await click("showcaseAll");
+        await shown("1 item\u00a0· Only members");
+        await shown("0 items\u00a0· Anyone");
+        // Another member's work has no menu; your own has one
+        expect(menus()).toHaveLength(1);
+        menus()[0].click();
+        await tick();
+        expect(lookup("discoverStar")).toBeUndefined();
+        expect(lookup("discoverReport")).toBeUndefined();
+        await click("showcaseUpdate");
+        await vi.waitFor(() =>
+            expect(called("update")).toEqual([{ action: "update", universeId: "oasis", entryId: "catch" }])
+        );
+    });
+
+    it("says what each choice is, and offers it as the sheet showed it", async () => {
+        const listed = { ...member("kitchen", "Pixel Kitchen", true), onDiscover: true };
+        const private_ = { ...member("star", "Star Catcher", true), onDiscover: false, justYou: true };
+        const answer = fixture.post.getMockImplementation();
+        fixture.post.mockImplementation((path: string, body) =>
+            body?.action === "candidates" ? { items: [listed, private_], total: 2 } : answer?.(path, body)
+        );
+        mount();
+        await click("showcaseAll");
+        await click("showcaseOffer");
+        await shown("Just you");
+        expect(document.body.textContent).toContain("On Discover");
+        expect(document.body.textContent).toContain("only Falcon Team’s members can see it");
+        const choices = document.querySelectorAll<HTMLButtonElement>('[data-testid="showcaseChoice"]');
+        choices[1].click();
+        await tick();
+        await click("showcaseSend");
+        await vi.waitFor(() =>
+            expect(called("offer")).toEqual([
+                {
+                    action: "offer",
+                    universeId: "oasis",
+                    kind: "artifact",
+                    subjectId: "star",
+                    audience: "members",
+                    version: 1,
+                },
+            ])
+        );
+    });
+
+    it("reads who would see it again when an offer is refused because that changed", async () => {
+        const answer = fixture.post.getMockImplementation();
+        let refused = false;
+        fixture.post.mockImplementation((path: string, body) => {
+            const result = answer?.(path, body);
+            if (body?.action !== "offer" || refused) return result;
+            refused = true;
+            // The universe turned public while the sheet was open
+            showcase = showing;
+            return result;
+        });
+        const send = globalThis.fetch;
+        let fail = true;
+        vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+            const result = await send(url, init);
+            if (!fail || typeof init.body !== "string" || !init.body.includes('"offer"')) return result;
+            fail = false;
+            return { ok: false, status: 409, json: () => Promise.resolve({ error: "changed" }) };
+        });
+        mount();
+        await click("showcaseAll");
+        await click("showcaseOffer");
+        await shown("only Falcon Team’s members can see it");
+        await click("showcaseSend");
+        await vi.waitFor(() => expect(called("get").length).toBeGreaterThan(1));
+        await vi.waitFor(() => expect(lookup("showcaseSend")?.disabled).toBe(false));
+        await click("showcaseSend");
+        await vi.waitFor(() => expect(called("offer")[1]).toMatchObject({ audience: "anyone" }));
+    });
+
+    it("says a work could not be opened, not that something was not saved", async () => {
+        fixture.openWork.mockRejectedValueOnce(new Error("offline"));
+        mount();
+        await shown("Only members can see this");
+        const open = () => document.querySelector<HTMLButtonElement>('[data-testid="discoverOpen"]')?.click();
+        open();
+        await shown("Couldn’t reach Discover.");
+        fixture.openWork.mockResolvedValueOnce(undefined);
+        open();
+        await vi.waitFor(() => expect(document.body.textContent).not.toContain("Couldn’t reach Discover."));
+    });
+
+    it("asks who a new collection is for, members unless said otherwise", async () => {
+        showcase = { ...team, organiser: true };
+        mount();
+        await click("showcaseAll");
+        await click("showcaseMore");
+        await click("showcaseNewCollection");
+        await shown("Who can see it?");
+        expect(document.body.textContent).toContain("Has its own link. Falcon Team’s name isn’t shown");
+        const radios = document.querySelectorAll<HTMLInputElement>('input[name="audience"]');
+        expect(radios[0].checked).toBe(true);
+        radios[1].click();
+        const name = document.querySelector<HTMLInputElement>("form input[required]");
+        if (!name) throw new Error("No name field");
+        name.value = "Open games";
+        name.dispatchEvent(new Event("input"));
+        await tick();
+        await click("showcaseCreate");
+        await vi.waitFor(() =>
+            expect(called("createCollection")[0]).toMatchObject({ title: "Open games", audience: "anyone" })
+        );
+    });
+
+    it("shares a members page as a link into the game, never a public address", async () => {
+        const copied = vi.fn(() => Promise.resolve());
+        vi.stubGlobal("navigator", { clipboard: { writeText: copied }, userAgent: "" });
+        mount();
+        await click("showcaseAll");
+        await click("showcaseShare");
+        await shown("Only members can open this link");
+        await vi.waitFor(() =>
+            expect(document.querySelector('[data-testid="savedAddress"]')?.textContent).toContain(
+                "#discover=1&showcase=oasis&view=1"
+            )
+        );
+        expect(document.body.textContent).not.toContain("orbit.example");
+    });
+
+    it("tells a guest with a members link to sign in, and brings them back to the page", async () => {
+        fixture.signedIn = false;
+        showcase = null;
+        mount();
+        gallery?.$set({ focus: { showcase: { universeId: "oasis", offer: false } } });
+        await click("showcaseSignInToSee");
+        expect(fixture.signIn).toHaveBeenCalled();
+        expect(sessionStorage.getItem("showcase:offerAfterSignIn")).toContain('"offer":false');
+    });
+
+    it("lists the work a person left behind, and takes it out", async () => {
+        const answer = fixture.post.getMockImplementation();
+        fixture.post.mockImplementation((path: string, body) =>
+            body?.action === "left"
+                ? {
+                      left: [
+                          {
+                              universeId: "falcon",
+                              universeName: "Falcon Team",
+                              entryId: "e1",
+                              kind: "artifact",
+                              title: "Star Catcher",
+                              artifactKind: "app",
+                          },
+                      ],
+                  }
+                : answer?.(path, body)
+        );
+        const left = new LeftBehind({ target: document.body, props: { visible: true } });
+        await shown("Your work in Showcases you left");
+        expect(document.body.textContent).toContain("Falcon Team Showcase");
+        await click("showcaseLeftTakeOut");
+        await vi.waitFor(() =>
+            expect(called("takeOut")).toEqual([{ action: "takeOut", universeId: "falcon", entryId: "e1" }])
+        );
+        await vi.waitFor(() => expect(document.body.textContent).not.toContain("Star Catcher"));
+        left.$destroy();
     });
 });
