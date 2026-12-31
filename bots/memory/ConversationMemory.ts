@@ -230,6 +230,8 @@ export interface BotPlayerMemory {
     friendAsk?: import('../server/FriendAskTool').FriendTurn;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
+    /** A visit ended or asked for by talking (game #2406): carried with this direct-message reply. */
+    pendingVisit?: import('../server/BrickVisitNote').BrickVisitNote;
     /** A skill this turn's reply offers to keep: a card with Save skill goes out with it. Runtime only. */
     pendingSkillOffer?: import('../ai/BrickSkills').SkillOffer;
     /** Tools held for their yes after a skill someone else wrote (BrickSkills.ts). */

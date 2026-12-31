@@ -117,6 +117,8 @@
     import { visitorInbox } from "../../Bricks/Teaching/visitor";
     import VisitorThanks from "../../Bricks/Teaching/VisitorThanks.svelte";
     import BrickMadeLinks from "../../Bricks/BrickMadeLinks.svelte";
+    import BrickVisitNote from "../../Bricks/BrickVisitNote.svelte";
+    import GuideOfferCard from "../../../Components/Guide/GuideOfferCard.svelte";
     import BrickPeople from "../../Bricks/BrickPeople.svelte";
     import FriendHello from "../../Bricks/FriendHello.svelte";
     import MeetRequests from "../../Bricks/MeetRequests.svelte";
@@ -2003,14 +2005,27 @@
                         {:else}
                             <!-- A first file shown alone becomes a gallery when the rest of its send comes late: the bubble is drawn again for it,
                                  as it reads what it shows once, when it is made. -->
-                            {#key entry.message.type}
-                                <Message
-                                    on:updateMessageBody={onUpdateMessageBody}
-                                    message={entry.message}
-                                    runStart={place?.runStart ?? true}
-                                    plain={entry.message.local === true}
+                            <!-- An offer comes on its own, with no words: only its card is drawn. -->
+                            {#if !entry.message.guideOffer || get(entry.message.content).body !== ""}
+                                {#key entry.message.type}
+                                    <Message
+                                        on:updateMessageBody={onUpdateMessageBody}
+                                        message={entry.message}
+                                        runStart={place?.runStart ?? true}
+                                        plain={entry.message.local === true}
+                                    />
+                                {/key}
+                            {/if}
+                            {#if entry.message.guideOffer}
+                                <GuideOfferCard offer={entry.message.guideOffer} />
+                            {/if}
+                            {#if entry.message.brickVisit}
+                                <BrickVisitNote
+                                    messageId={entry.message.id}
+                                    visit={entry.message.brickVisit}
+                                    name={entry.message.sender?.username ?? $roomName}
                                 />
-                            {/key}
+                            {/if}
                             {@const receipt = $thanksInbox.get(entry.message.id)}
                             {#if receipt}
                                 <VisitorThanks offer={receipt} language={$locale} deleted={entry.message.isDeleted} />

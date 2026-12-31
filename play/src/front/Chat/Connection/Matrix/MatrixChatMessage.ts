@@ -38,6 +38,7 @@ import {
     type GuestChatLine,
     type MadeBrick,
 } from "../../Bricks/Brick";
+import { readBrickVisit, type BrickVisitDid } from "../../Bricks/BrickVisitField";
 import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
 import { readSkillOffer, type SkillOffer } from "../../Bricks/Skills/BrickSkill";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
@@ -271,6 +272,7 @@ export class MatrixChatMessage implements ChatMessage {
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
     brickMade: MadeBrick[];
+    brickVisit: BrickVisitDid | undefined;
     /** The profiles a Brick's answer carries ("Who is Lina?"). */
     people: PersonProfile[];
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
@@ -345,6 +347,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.answeredNearby = cards.answeredNearby;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
+        this.brickVisit = cards.brickVisit;
         this.people = cards.people;
         this.brickReports = cards.brickReports;
         this.brickSkillOffer = cards.brickSkillOffer;
@@ -699,6 +702,7 @@ export class MatrixChatMessage implements ChatMessage {
             answeredNearby: readAnsweredNearby(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
+            brickVisit: readBrickVisit(sender, content),
             people: readPeople(sender, content),
             brickReports: readBrickReports(sender, content),
             brickSkillOffer: readSkillOffer(sender, content),
@@ -753,6 +757,7 @@ export class MatrixChatMessage implements ChatMessage {
             answeredNearby: this.answeredNearby,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
+            brickVisit: this.brickVisit,
             people: this.people,
             brickReports: this.brickReports,
             brickSkillOffer: this.brickSkillOffer,

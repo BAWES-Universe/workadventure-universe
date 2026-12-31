@@ -68,6 +68,16 @@ describe("only a bot may say that an event is for one person alone (what the sen
         });
     });
 
+    it("lets only a bot offer a guide, also on a message for everyone", () => {
+        const offer = spaceMessage();
+        offer.spaceMessage.guideOffer = { offerId: "o-1", guideUserId: 7, guideName: "Nora" };
+        expect(onlyForOfBotsOnly(offer, bot)).toBe(offer);
+        const cleared = onlyForOfBotsOnly(offer, person);
+        expect(cleared.spaceMessage.guideOffer).toBeUndefined();
+        expect(cleared.spaceMessage.message).toBe(offer.spaceMessage.message);
+        expect(offer.spaceMessage.guideOffer).toBeDefined();
+    });
+
     it("leaves an event that is for everyone as it is, whoever sent it", () => {
         const message = spaceMessage();
         expect(onlyForOfBotsOnly(message, person)).toBe(message);

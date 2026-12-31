@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto';
  * It reuses BaseBehavior's helpers (attachment parsing, vision images, regenerate-on-repetition) by extending it with
  * no BotClient attached, so the bubble path itself is untouched. One instance serves every bot in the process.
  */
+import type { BrickVisitNote } from './BrickVisitNote';
 import { ReplyReviews, asReviewRequest, reviewAsked, reviewMoment, reviewSourceOf, reviewStopped, reviewStoppedBetween, type ReviewCardUpdate, type ReviewDone } from '../ai/ReviewCards';
 import { hideSecrets } from './hideSecretsInChat';
 import type { GitHubAccessCard } from '../mcp/GitHubAccessCard';
@@ -254,6 +255,8 @@ export interface DmReply {
     work?: string;
     /** The text is a Brick's fixed "what I can do" (#1995): the game shows its ideas to tap with it. */
     ideas?: boolean;
+    /** The visit ended, or asked to begin, by talking (game #2406). */
+    brickVisit?: BrickVisitNote;
     /** What this turn did about Bricks (#1996): Bricks it made go with the text, a suggestion goes out as a card after it. */
     bricks?: BrickNote[];
     /** A skill the Brick offers to keep, for its owner to save, change or turn down. */
@@ -1003,6 +1006,7 @@ export class DmReplyService extends BaseBehavior {
             turnMemory.pointedArtifacts = hooks.pointedArtifactIds ?? [];
             turnMemory.pendingArtifacts = [];
             turnMemory.pendingBricks = [];
+            delete turnMemory.pendingVisit;
             delete turnMemory.pendingSkillOffer;
             turnMemory.answersSaved = hooks.answersSaved;
             // An offer of a failed turn (a stream that set it and threw) is not shown under a later reply
@@ -1200,7 +1204,7 @@ export class DmReplyService extends BaseBehavior {
             if (offered) {
                 const held = memory.getMemory(botId, playerId);
                 const made = !!(held?.pendingMedia?.length || (held && waitingSheetParts(held)) || held?.pendingArtifacts?.length ||
-                    held?.pendingCards || held?.pendingBricks?.length || held?.pendingNewJob || held?.pendingSkillOffer || held?.pendingWork);
+                    held?.pendingCards || held?.pendingBricks?.length || held?.pendingNewJob || held?.pendingSkillOffer || held?.pendingVisit || held?.pendingWork);
                 // What the history keeps, so the next message isn't read as if the question went unanswered
                 const kept = offered.text || 'I put your question for a friend on a card. Nothing is sent until you tap Ask.';
                 if (!ranTools && !made && !githubAccess && !toolSignIn) {
@@ -1374,6 +1378,8 @@ export class DmReplyService extends BaseBehavior {
         const offered = playerMemory?.pendingSkillOffer;
         if (playerMemory) delete playerMemory.pendingSkillOffer;
         let bricks = playerMemory?.pendingBricks?.splice(0) ?? [];
+        const brickVisit = playerMemory?.pendingVisit;
+        if (playerMemory) delete playerMemory.pendingVisit;
         const work = playerMemory?.pendingWork;
         if (playerMemory) delete playerMemory.pendingWork;
         // Orbit refused to carry a job on: the button that starts it afresh (finding 6). Taken whatever the words are, and sent only with words of some kind (below)
@@ -1479,6 +1485,7 @@ export class DmReplyService extends BaseBehavior {
             ...(artifacts.length ? { artifacts } : {}),
             ...(bricks.length ? { bricks, ...this.peopleShownOf(bricks, playerMemory) } : {}),
             ...(offered && replyText.trim() ? { skillOffer: { botId: config.botId, ...offered } } : {}),
+            ...(brickVisit ? { brickVisit } : {}),
             ...(newJob && replyText.trim() ? { newJob } : {}),
             ...(claimOffer ? { claimOffer } : {}),
             ...(claimApp ? { claimApp } : {}),

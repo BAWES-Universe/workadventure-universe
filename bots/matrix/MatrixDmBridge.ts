@@ -98,6 +98,8 @@ export const ANSWERED_NEARBY_KEY = 'universe.answered_nearby';
 export const STARTER_KEY = 'universe.starter';
 /** On a Brick's reply: these are its fixed "what I can do" words, and the game shows its ideas to tap with them (game #1995). */
 export const BRICK_IDEAS_KEY = 'universe.brick_ideas';
+/** On a reply of a visiting Brick that left (`did: 'left'`) or is being brought along (`did: 'come'`), game #2406. */
+export const BRICK_VISIT_KEY = 'universe.brick_visit';
 /**
  * On a Brick's reply: the Bricks it made in that reply (game #1996), `[{ id, name, line, look, made }]`. The game shows a
  * line for each, one tap from its chat.
@@ -3741,7 +3743,9 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // A skill it offers to keep: the steps are the owner's, so only into a chat still theirs and the Brick's alone
             const skillField = reply.skillOffer && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? { [BRICK_SKILL_OFFER_KEY]: reply.skillOffer } : {};
             const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed');
-            const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}), ...skillField };
+            // Gone or on the way here by talking: the line under the words, and what the owner's game does about it (#2406)
+            const visitField = reply.brickVisit ? { [BRICK_VISIT_KEY]: reply.brickVisit } : {};
+            const reportField = { ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}), ...skillField, ...visitField };
             // The request this reply made to another Brick: on the words from the start, since the game never reads it from a later edit
             const workField = reply.work ? { [BRICK_WORK_KEY]: { v: 1, id: reply.work, at: 'start' } } : {};
             // The profiles the reply speaks of, only while the chat is still theirs alone: they are what each person shows THIS asker, not anyone else in the room

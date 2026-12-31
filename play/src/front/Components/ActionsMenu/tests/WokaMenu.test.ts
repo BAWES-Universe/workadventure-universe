@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readable, writable } from "svelte/store";
+import { get, readable, writable } from "svelte/store";
 
+// The front reads its configuration from window.env at import time
+vi.hoisted(() => {
+    (window as unknown as { env: Record<string, unknown> }).env = {};
+});
 // The tests run Svelte's server build, where onMount does nothing; the card needs the browser one
 // eslint-disable-next-line svelte/no-svelte-internal
 vi.mock("svelte", async () => await import("svelte/internal"));
@@ -26,6 +30,23 @@ vi.mock("../../../Chat/Bots/BotStatusStore", () => ({ botStatusCache: { store: (
 const botInfo = writable<{ loading: boolean; description?: string; emotions?: null }>({ loading: true });
 vi.mock("../../../external-modules/bots/botCardInfo", () => ({ botCardInfo: () => botInfo }));
 
+// What a visiting Brick's card reads and does
+const bricks = vi.hoisted(() => ({
+    openBrickChat: vi.fn(() => Promise.resolve({ id: "!brick" })),
+    endBrickVisit: vi.fn(),
+}));
+const myBricks = writable<{ id: string }[] | undefined>([]);
+vi.mock("../../../Chat/Bricks/BrickChat", () => ({ openBrickChat: bricks.openBrickChat }));
+vi.mock("../../../Chat/Bricks/BrickVisitStore", () => ({ endBrickVisit: bricks.endBrickVisit }));
+vi.mock("../../../Chat/Bricks/MyBricksStore", () => ({
+    myBricksStore: { subscribe: (run: (value: unknown) => void) => myBricks.subscribe(run) },
+    loadMyBricks: () => Promise.resolve(),
+}));
+vi.mock("../../../Stores/MenuStore", () => ({ userIsConnected: readable(true) }));
+vi.mock("../../../Chat/ChatSheetStore", () => ({ chatSheetLayoutStore: readable(false) }));
+vi.mock("../../Guide/BrickFace.svelte", async () => await import("./Empty.svelte"));
+
+import { composerStarterStore } from "../../../Chat/Stores/ComposerStarterStore";
 import { wokaMenuStore } from "../../../Stores/WokaMenuStore";
 import WokaMenu from "../WokaMenu.svelte";
 import { settle } from "../../Woka/tests/i18nStub";
@@ -199,7 +220,29 @@ describe("WokaMenu: a Brick that walks beside someone (#2005)", () => {
         botInfo.set({ loading: false, description: "Your everyday helper", emotions: null });
     }
 
+    const row = (id: string) => target.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`);
+    const rows = () =>
+        [...target.querySelectorAll("[data-testid^=brickCard]")].map((r) => r.getAttribute("data-testid"));
+    const chatAction = vi.fn();
+    const walk = vi.fn();
+
+    async function open(tags: string[], { mine = false } = {}) {
+        myBricks.set(mine ? [{ id: "brick" }] : []);
+        openBrick(tags);
+        wokaMenuStore.addAction({ actionName: "Walk to", testId: "walk", priority: 2, callback: walk });
+        wokaMenuStore.addAction({
+            actionName: "Message",
+            testId: "wokamenu-message-button",
+            priority: 1,
+            callback: chatAction,
+        });
+        await settle();
+        await settle();
+    }
+
     beforeEach(() => {
+        vi.clearAllMocks();
+        composerStarterStore.set(undefined);
         target = document.createElement("div");
         document.body.appendChild(target);
         component = new WokaMenu({ target });
@@ -212,22 +255,58 @@ describe("WokaMenu: a Brick that walks beside someone (#2005)", () => {
         target.remove();
     });
 
-    it("says whose it is and who it is with, and what it never does for someone else", async () => {
-        openBrick(["bot", "visiting:Khalid"]);
-        await settle();
-        expect(target.textContent).toContain(
-            'chat.brick.madeBy {"name":"Khalid"} · chat.brick.visitingWith {"name":"Khalid"}'
-        );
-        expect(target.querySelector('[data-testid="visitingBrickLine"]')?.textContent?.trim()).toBe(
-            'chat.brick.visitingCardLine {"name":"Khalid"}'
-        );
+    it("shows its owner rows instead of tiles, then the card's other actions", async () => {
+        await open(["bot", "visiting:Khalid"], { mine: true });
+        expect(target.textContent).toContain("chat.brick.yourVisiting");
+        expect(rows()).toEqual(["brickCardChat", "brickCardTakeMe", "brickCardEndVisit"]);
+        expect(target.textContent).not.toContain("chat.brick.chatWithLine");
+        expect(target.querySelector(".tile")).toBeNull();
+        expect(target.textContent).toContain('chat.brick.tellIt {"name":"Brick"}');
+        row("walk")?.click();
+        expect(walk).toHaveBeenCalledTimes(1);
     });
 
-    it("says nothing of the kind about a bot that is not visiting", async () => {
-        openBrick(["bot"]);
+    it("opens its owner's own chat with the Brick", async () => {
+        await open(["bot", "visiting:Khalid"], { mine: true });
+        row("brickCardChat")?.click();
+        expect(bricks.openBrickChat).toHaveBeenCalledWith("brick");
+        expect(chatAction).not.toHaveBeenCalled();
+    });
+
+    it("starts the words in that chat for Take me somewhere", async () => {
+        await open(["bot", "visiting:Khalid"], { mine: true });
+        row("brickCardTakeMe")?.click();
         await settle();
-        expect(target.textContent).not.toContain("chat.brick.visitingWith");
-        expect(target.querySelector('[data-testid="visitingBrickLine"]')).toBeNull();
+        expect(get(composerStarterStore)).toEqual({ roomId: "!brick", words: "chat.brick.takeMeStart" });
+    });
+
+    it("says when the visit could not be ended, and closes once it was", async () => {
+        await open(["bot", "visiting:Khalid"], { mine: true });
+        bricks.endBrickVisit.mockResolvedValueOnce(false);
+        row("brickCardEndVisit")?.click();
+        await settle();
+        expect(target.textContent).toContain("chat.brick.endVisitFailed");
+
+        bricks.endBrickVisit.mockResolvedValueOnce(true);
+        row("brickCardEndVisit")?.click();
+        await settle();
+        expect(bricks.endBrickVisit).toHaveBeenCalledWith("brick");
+        expect(target.querySelector('[data-testid="person-card"]')).toBeNull();
+    });
+
+    it("offers someone else only the chat", async () => {
+        await open(["bot", "visiting:Noor"]);
+        expect(target.textContent).toContain('chat.brick.ownersVisiting {"name":"Noor"}');
+        expect(rows()).toEqual(["brickCardChat"]);
+        expect(row("brickCardChat")?.textContent).toContain("chat.brick.chatWithLine");
+        row("brickCardChat")?.click();
+        expect(chatAction).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps today's card for a bot that is not visiting", async () => {
+        await open(["bot"]);
+        expect(rows()).toEqual([]);
+        expect(target.querySelector(".tile")).not.toBeNull();
         expect(target.textContent).toContain("chat.botStatus.online");
     });
 });

@@ -8,9 +8,18 @@ import type { TopRowPerson, TopRowSpaceKind, TopRowState } from "../../TopRow/To
 export function nearbyTitleLines<P extends TopRowPerson>(
     state: TopRowState<P>,
     names: string,
-    LL: TranslationFunctions
+    LL: TranslationFunctions,
+    ownBrickIds: readonly string[] = []
 ): { title: string; subtitle: string; isLive: boolean } {
     const isLive = state.kind === "withPeople";
+    // Alone with a Brick that walks beside someone: the chat is named after it, and says whose it is
+    const only =
+        state.kind === "withPeople" && !state.areaName && state.people.length === 1 ? state.people[0] : undefined;
+    if (only?.visiting) {
+        const mine = ownBrickIds.some((id) => only.uuid === `bot-${id}`);
+        const subtitle = mine ? LL.chat.brick.yourVisiting() : LL.chat.brick.ownersVisiting({ name: only.visiting });
+        return { title: only.name, subtitle, isLive };
+    }
     const title = ("areaName" in state && state.areaName) || LL.chat.nearby.title();
     const subtitle = isLive
         ? LL.chat.nearby.talkingNow() + LL.chat.topRow.separator() + LL.chat.thread.withPeople({ names })

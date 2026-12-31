@@ -86,6 +86,8 @@ export interface BotLimits {
     roomChars: number;
     /** Characters of a file's text Orbit keeps ("Text kept from a file"). */
     fileTextChars: number;
+    /** Seconds a Brick waits for someone it is guiding. */
+    guideWaitSeconds: number;
     /** The most a ZIP may unpack to, all of it and one file inside, as set on Orbit's Limits page; absent from an older Orbit. */
     zipTotalBytes?: number;
     zipFileBytes?: number;
@@ -111,6 +113,7 @@ export const BOT_LIMIT_DEFAULTS: BotLimits = {
     partChars: 8000,
     roomChars: 80000,
     fileTextChars: 2_000_000,
+    guideWaitSeconds: 30,
 };
 
 /** Limits where 0 means something: keep every version, never carry on by itself, no newest files in the prompt, no media
