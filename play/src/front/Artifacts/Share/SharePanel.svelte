@@ -547,6 +547,16 @@
                         <span class="tx"><b>{words.libraries}</b><small>{words.unknown}</small></span>
                         <button type="button" class="pill" on:click={teams.load}>{words.retry}</button>
                     </div>
+                    <!-- What is already known to have failed stays said while the rest is unknown -->
+                    {#each Object.entries($teams.refused) as [id, code] (id)}
+                        <small class="bad" role="alert" data-testid="shareLibraryRefused"
+                            >{fill(words.theLibrary, { team: $teams.names[id] })}: {reason(
+                                code,
+                                $teams.names[id],
+                                true
+                            )}</small
+                        >
+                    {/each}
                 </div>
             {/if}
         {/if}

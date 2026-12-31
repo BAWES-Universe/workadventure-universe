@@ -14,6 +14,8 @@ export type TeamsModel = {
     pending?: string;
     /** Why a team's last write did not happen, by team: one that worked says nothing about another that did not. */
     refused: Record<string, string>;
+    /** What each team read so far is called, so a refusal can still be named when the next read fails. */
+    names: Record<string, string>;
 };
 
 type Client = {
@@ -65,7 +67,7 @@ const codeOf = (error: unknown) =>
     error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "failed";
 
 export function panelTeams(artifactId: string, api: () => Promise<Client> = client) {
-    let current: TeamsModel = { state: "loading", teams: [], modern: false, refused: {} };
+    let current: TeamsModel = { state: "loading", teams: [], modern: false, refused: {}, names: {} };
     const { subscribe, set } = writable<TeamsModel>(current);
     let turn = 0;
     function patch(changes: Partial<TeamsModel>) {
@@ -87,7 +89,10 @@ export function panelTeams(artifactId: string, api: () => Promise<Client> = clie
                 answer = await it.teams(artifactId);
                 modern = false;
             }
-            if (mine === turn) patch({ state: "ready", teams: answer.teams, modern });
+            const names = Object.fromEntries(answer.teams.map((team) => [team.id, team.name]));
+            if (mine === turn) {
+                patch({ state: "ready", teams: answer.teams, modern, names: { ...current.names, ...names } });
+            }
         } catch (error) {
             console.warn("Could not read the team Libraries for Share", error);
             if (mine === turn) patch({ state: "failed", teams: [] });
