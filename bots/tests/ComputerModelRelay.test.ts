@@ -463,10 +463,21 @@ describe('the call', () => {
         expect((await ask({ messages })).status).toBe(200);
     });
 
-    it('refuses an AI it cannot talk to directly, before taking any room', async () => {
-        route = { config: config({ type: 'anthropic', endpoint: upstreamBase }), source: 'universe-ai', keyOwnerId: null };
-        expect((await ask({ messages })).status).toBe(501);
+    it('refuses an AI it cannot talk to, before taking any room', async () => {
+        for (const unreachable of [config({ type: 'gpt-voice', endpoint: upstreamBase }), config({ type: 'lmstudio', endpoint: '' })]) {
+            route = { config: unreachable, source: 'universe-ai', keyOwnerId: null };
+            expect((await ask({ messages })).status).toBe(501);
+        }
         expect(orbit.authorize).not.toHaveBeenCalled();
+    });
+
+    it('asks a person’s own server where its chat replies ask it', async () => {
+        route = { config: config({ type: 'lmstudio', endpoint: upstreamBase.replace(/\/v1$/, '/'), apiKeyEncrypted: null as never }), source: 'own-key', keyOwnerId: 'person-1' };
+        const { answer } = await askAndSettle({ messages });
+        expect(answer.status).toBe(200);
+        expect(upstreamRequests.map((request) => request.url)).toEqual(['/v1/chat/completions']);
+        expect(upstreamRequests[0].auth).toBeUndefined();
+        expect(settled()[0]).toMatchObject({ sent: true, costMicros: 0, payerPersonId: 'person-1' });
     });
 
     it('says the Brick’s AI is not answering when its key is resting, before taking any room', async () => {
