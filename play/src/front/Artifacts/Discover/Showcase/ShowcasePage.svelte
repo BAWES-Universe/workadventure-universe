@@ -373,8 +373,7 @@
                 {#each mine as row (row.entryId)}
                     <div class="box waiting" data-testid="showcaseMine">
                         {#if !row.item.unavailable}
-                            <span class="thumb"><Cover compact title={row.item.title} format={format(row.item)} /></span
-                            >
+                            <span class="thumb"><Cover compact item={row.item} format={format(row.item)} /></span>
                         {/if}
                         <span class="words">
                             <strong><bdi>{row.item.unavailable ? sw.unavailable : row.item.title}</bdi></strong>
@@ -422,7 +421,7 @@
                                 >
                                     {#if !row.item.unavailable}
                                         <span class="thumb"
-                                            ><Cover compact title={row.item.title} format={format(row.item)} /></span
+                                            ><Cover compact item={row.item} format={format(row.item)} /></span
                                         >
                                     {/if}
                                     <span class="words">

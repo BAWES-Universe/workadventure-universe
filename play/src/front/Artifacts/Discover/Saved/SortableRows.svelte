@@ -2,11 +2,13 @@
     import { tick } from "svelte";
     import { locale } from "../../../../i18n/i18n-svelte";
     import { savedWords } from "../../../../i18n/savedGallery";
+    import type { PreviewItem } from "../../cardPreview";
     import Cover from "../Cover.svelte";
     import type { Format } from "../api";
 
     /* A list put in order by dragging a row's handle (or the arrow keys on it), with a button to take a row out. */
-    type Row = { key: string; title: string; sub?: string; format?: Format };
+    // A row with no item (a collection, or work that is no longer there) has no picture
+    type Row = { key: string; title: string; sub?: string; format?: Format; item?: PreviewItem };
     export let rows: Row[];
     export let disabled = false;
     export let move: (from: number, to: number) => void;
@@ -70,9 +72,9 @@
                     on:click={() => remove?.(index)}><span aria-hidden="true" /></button
                 >
             {/if}
-            {#if row.format}
+            {#if row.item && row.format}
                 <span class="thumb">
-                    <Cover compact title={row.title} format={row.format} />
+                    <Cover passive compact item={row.item} format={row.format} />
                 </span>
             {/if}
             <span class="words">

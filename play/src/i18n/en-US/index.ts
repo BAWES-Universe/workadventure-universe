@@ -32,9 +32,11 @@ import discover from "./discover";
 import showcase from "./showcase";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
+import slides from "./slides";
 
 const en_US: BaseTranslation = {
     savedGallery,
+    slides,
     discoverShare,
     discover,
     showcase,

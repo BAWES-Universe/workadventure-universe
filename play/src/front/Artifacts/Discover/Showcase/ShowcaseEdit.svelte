@@ -157,7 +157,8 @@
         key: row.entryId,
         title: row.unavailable ? sw.unavailable : row.title,
         sub: row.unavailable ? undefined : creditLine(row, $locale),
-        format: row.unavailable ? undefined : format(row),
+        format: format(row),
+        item: row.unavailable ? undefined : row,
     }))}
     disabled={saving}
     move={(from, to) => (rows = moved(rows, from, to))}
@@ -169,7 +170,7 @@
         <div class="stack">
             {#each addable as entry (entry.entryId)}
                 <button type="button" class="row" data-testid="showcaseAddChoice" on:click={() => putIn(entry)}>
-                    <span class="thumb"><Cover compact title={entry.title} format={format(entry)} /></span>
+                    <span class="thumb"><Cover passive compact item={entry} format={format(entry)} /></span>
                     <bdi>{entry.title}</bdi>
                 </button>
             {:else}

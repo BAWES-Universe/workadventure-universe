@@ -126,7 +126,7 @@
                         <span class="thumb">
                             <Cover
                                 compact
-                                title={item.title}
+                                {item}
                                 format={item.kind === "brick_template" ? item.kind : item.artifactKind ?? "page"}
                             />
                         </span>
