@@ -1,8 +1,6 @@
 <script lang="ts">
     import { createEventDispatcher } from "svelte";
-    import { LL, locale } from "../../../i18n/i18n-svelte";
-    import { wokaMenuStore } from "../../Stores/WokaMenuStore";
-    import { cardAccess, cardTiles, callFromCard } from "../../Chat/Calls/CardCall";
+    import { LL } from "../../../i18n/i18n-svelte";
     import { gridColumns, type CardAction, type CardRelation, type CardRole, type CardStatus } from "./personCardModel";
     import { IconBan, IconDots, IconUserCheck, IconClock } from "@wa-icons";
 
@@ -22,8 +20,7 @@
     export let relation: CardRelation | undefined = undefined;
     export let blocked = false;
     /** The card's own answers aren't in yet: the body and the buttons wait in place. */
-    let otherAnswersPending = false;
-    export { otherAnswersPending as loading };
+    export let loading = false;
     /** Searching for someone far away: a line instead of the buttons. */
     export let progress: string | undefined = undefined;
     export let actions: CardAction[] = [];
@@ -33,11 +30,8 @@
 
     const dispatch = createEventDispatcher<{ select: string; close: void; more: void }>();
 
-    $: call = cardAccess($wokaMenuStore?.userUuid, blocked, actions);
-    $: loading = otherAnswersPending || $call.loading;
-    $: main = cardTiles(actions, $call.check, $locale);
     $: tiles = (
-        more.length > 0 ? [...main, { id: "more", label: $LL.chat.personCard.more(), icon: IconDots }] : main
+        more.length > 0 ? [...actions, { id: "more", label: $LL.chat.personCard.more(), icon: IconDots }] : actions
     ) as CardAction[];
     // Four to a row; five or six split evenly (3 + 2, 3 + 3) so the last row never holds one button.
     $: columns = gridColumns(tiles.length);
@@ -50,7 +44,6 @@
     }
 
     function press(tile: CardAction) {
-        if (callFromCard(tile, $call.check, blocked)) return;
         if (tile.id === "more") dispatch("more");
         else dispatch("select", tile.id);
     }

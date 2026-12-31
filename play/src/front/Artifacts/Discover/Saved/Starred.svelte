@@ -49,6 +49,7 @@
 
 <section aria-label={w.starred}>
     {#if all}
+        <h2>{w.starred}</h2>
         <small>{w.privateStars}</small>
     {:else if page.items.length}
         <div class="between">

@@ -113,23 +113,6 @@ export const fullScreenCowebsite = writable(false);
 /** The item picked in the window of files and links, kept here so closing everything can bring it back picked. */
 export const activeCoWebsiteStore = writable<CoWebsite | undefined>(undefined);
 
-const fromChat = writable(new WeakSet<CoWebsite>());
-
-/**
- * Marks an item the person tapped in a chat (a creation, a link or a file): a phone's floating chat button shows only
- * over one, as the way back to the conversation. An item that is already open gets the mark too, and keeps it until it
- * is closed. Takes what the opener returned.
- */
-export function openedFromChat(coWebsite: CoWebsite | undefined): void {
-    if (coWebsite) fromChat.update((marked) => marked.add(coWebsite));
-}
-
-/** Whether the item on show was opened from a chat. */
-export const activeFromChatStore = derived(
-    [activeCoWebsiteStore, fromChat],
-    ([$active, $fromChat]) => $active !== undefined && $fromChat.has($active)
-);
-
 const browserWindowSize = readable({ width: window.innerWidth, height: window.innerHeight }, (set) => {
     const handleResize = () => {
         set({ width: window.innerWidth, height: window.innerHeight });

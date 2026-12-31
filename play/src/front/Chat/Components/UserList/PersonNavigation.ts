@@ -6,9 +6,7 @@ import { scriptUtils } from "../../../Api/ScriptUtils";
 import { WOKA_SPEED } from "../../../Enum/EnvironmentVariable";
 import { wokaMenuStore } from "../../../Stores/WokaMenuStore";
 import { rememberLocateRequest } from "../../../Phaser/Game/LocateRequest";
-import { canOpenOrbit, openOrbitPage } from "../../../external-modules/admin-api/index";
-import { localUserStore } from "../../../Connection/LocalUserStore";
-import { openYourPage } from "../../../Artifacts/Discover/Saved/navigation";
+import { canOpenOrbit, openOrbitPage, openOrbitProfile } from "../../../external-modules/admin-api/index";
 import type { PersonLocation } from "./PersonTarget";
 import { avatarIdOf, resolvePersonTarget } from "./PersonTarget";
 import type { Session } from "./PersonSessions";
@@ -105,7 +103,7 @@ export const EDIT_VISIT_CARD_PAGE = "/admin/profile";
 
 /**
  * Your own row: there is no one to look for. The camera comes back to you and your own card opens, with your visit
- * card, the way to your page and, when you can use Orbit, a button to edit it there.
+ * card and, when you can use Orbit, a button to edit it there.
  */
 export function showMyself(userUuid: string | undefined): void {
     const scene = gameManager.tryGetCurrentGameScene();
@@ -123,21 +121,19 @@ export function showMyself(userUuid: string | undefined): void {
         gameManager.myVisitCardUrl ?? undefined,
         true
     );
-    // Side by side: your page (the Yours tab), then the editor in Orbit.
-    if (localUserStore.isLogged()) {
-        wokaMenuStore.addAction({
-            actionName: get(LL).chat.userList.viewProfile(),
-            style: "bg-white/10 hover:bg-white/30",
-            priority: 11,
-            testId: "view-my-profile",
-            actionIcon: IconUserCircle,
-            callback: () => {
-                wokaMenuStore.clear();
-                openYourPage();
-            },
-        });
-    }
     if (!canOpenOrbit()) return;
+    // Side by side: your profile as others see it (You, in Orbit), then the editor.
+    wokaMenuStore.addAction({
+        actionName: get(LL).chat.userList.viewProfile(),
+        style: "bg-white/10 hover:bg-white/30",
+        priority: 11,
+        testId: "view-my-profile",
+        actionIcon: IconUserCircle,
+        callback: () => {
+            wokaMenuStore.clear();
+            openOrbitProfile(userUuid);
+        },
+    });
     wokaMenuStore.addAction({
         actionName: get(LL).chat.userList.editMyVisitCard(),
         style: "is-primary",

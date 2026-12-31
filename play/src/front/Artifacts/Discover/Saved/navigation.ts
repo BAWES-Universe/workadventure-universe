@@ -7,12 +7,3 @@ export const requestedMaker = writable<string | undefined>();
 export function openMaker(handle: string) {
     openDiscover(undefined, handle);
 }
-
-// "Your page": the Yours tab, from its start
-export const yoursRequest = writable(false);
-export function openYourPage() {
-    void import("../../openYourArtifacts").then(({ openYourArtifacts }) => {
-        openYourArtifacts();
-        yoursRequest.set(true);
-    });
-}

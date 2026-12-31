@@ -10,8 +10,6 @@
     import { isAreaPropertyActive } from "@workadventure/map-editor";
     import { myBricksStore } from "../../../Chat/Bricks/MyBricksStore";
     import { openDrive } from "../../../Chat/Bricks/Drive/openDrive";
-    import { openYourPage } from "../../../Artifacts/Discover/Saved/navigation";
-    import { savedWords } from "../../../../i18n/savedGallery";
     import { availabilityStatusStore, enableCameraSceneVisibilityStore } from "../../../Stores/MediaStore";
 
     import { gameManager } from "../../../Phaser/Game/GameManager";
@@ -25,7 +23,7 @@
         showSettingsPage,
         rightActionBarMenuItems,
     } from "../../../Stores/MenuStore";
-    import { LL, locale } from "../../../../i18n/i18n-svelte";
+    import { LL } from "../../../../i18n/i18n-svelte";
     import { ENABLE_OPENID, SENTRY_DSN_FRONT } from "../../../Enum/EnvironmentVariable";
     import Woka from "../../Woka/WokaFromUserId.svelte";
     import Companion from "../../Companion/Companion.svelte";
@@ -61,7 +59,7 @@
     import ContextualMenuItems from "./ContextualMenuItems.svelte";
     import HeaderMenuItem from "./HeaderMenuItem.svelte";
     import AdditionalMenuItems from "./AdditionalMenuItems.svelte";
-    import { IconBell, IconBug, IconDownload, IconLogout, IconCloud, IconId } from "@wa-icons";
+    import { IconBell, IconBug, IconDownload, IconLogout, IconCloud } from "@wa-icons";
 
     // The ActionBarButton component is displayed differently in the profile menu.
     // We use the context to decide how to render it.
@@ -412,19 +410,6 @@
                 <ExternalComponents zone="menuTop" />
                 <AvailabilityStatusList statusInformation={getStatusInformation(statusToShow)} />
                 <HeaderMenuItem label={$LL.menu.sub.profile()} />
-                {#if $userIsConnected}
-                    <ActionBarButton
-                        label={savedWords($locale).yourPage}
-                        chevron
-                        dataTestId="yourPageMenu"
-                        on:click={() => {
-                            openedMenuStore.close("profileMenu");
-                            openYourPage();
-                        }}
-                    >
-                        <IconId font-size="22" />
-                    </ActionBarButton>
-                {/if}
                 {#if showWokaNameMenuItem()}
                     <ActionBarButton
                         label={$LL.actionbar.profil()}

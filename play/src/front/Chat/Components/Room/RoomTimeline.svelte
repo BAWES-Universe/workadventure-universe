@@ -31,8 +31,6 @@
     import { formatPeopleNames } from "../TopRow/TopRowSummary";
     import { availabilityFromNote, botChatClosed, botHeaderState, botIdFromChatId } from "../../Bots/BotChatStatus";
     import { botCallAccessCache, botHearsCache, botStatusCache } from "../../Bots/BotStatusStore";
-    import AllowCalls from "../../Calls/AllowCalls.svelte";
-    import CallDoor from "../../Calls/CallDoor.svelte";
     import CallButton from "../../Bricks/Call/CallButton.svelte";
     import CallBarHost from "../../Bricks/Call/CallBarHost.svelte";
     import { botCallStore, callBarInChatStore } from "../../Bricks/Call/CallStore";
@@ -107,6 +105,7 @@
         brickIdeasCard,
         brickOfferCard,
         brickStartersCard,
+        cardMessage,
     } from "../../Bricks/BrickHello";
     import { connectFromCard } from "../../Bricks/Apps/ChatConnect";
     import { connectApp } from "../../Bricks/Apps/ConnectApp";
@@ -557,15 +556,6 @@
     $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
     $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
-    $: callChatId =
-        matrixRoom &&
-        !partnerBotId &&
-        $directPartner &&
-        !$directPartner.isBot &&
-        !$directPartner.isBlocked &&
-        !$directPartner.isGameBlocked
-            ? $directPartner.chatId
-            : undefined;
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -737,6 +727,11 @@
     // A deleted message drives no card: its ideas or suggestion went with it
     $: newestDeletedStore = newestMessage?.isDeleted ?? noneDeleted;
     $: newestLive = newestMessage && !$newestDeletedStore ? newestMessage : undefined;
+    // The message whose card shows: the newest one with a card, until the person writes on. The Brick's own picture, file or
+    // other message after it leaves it shown (a reply's pictures come after its card); a deleted one shows none.
+    $: cardSource = cardMessage($messages);
+    $: cardDeletedStore = cardSource?.isDeleted ?? noneDeleted;
+    $: cardLive = cardSource && !$cardDeletedStore ? cardSource : undefined;
     $: brickCardKey =
         !ownBrick || (pendingRoom && $messages.length > 0)
             ? undefined
@@ -747,22 +742,22 @@
             ? newestLive?.guestKeep
                 ? keepCardKey(newestLive.id)
                 : undefined
-            : newestLive?.brickIdeas
-            ? ideasCardKey(newestLive.id)
-            : newestLive?.brickOffer
-            ? offerCardKey(newestLive.id)
-            : newestLive?.appOffer
-            ? appCardKey(newestLive.id)
-            : newestLive?.newJobOffer
-            ? newJobCardKey(newestLive.id)
+            : cardLive?.brickIdeas
+            ? ideasCardKey(cardLive.id)
+            : cardLive?.brickOffer
+            ? offerCardKey(cardLive.id)
+            : cardLive?.appOffer
+            ? appCardKey(cardLive.id)
+            : cardLive?.newJobOffer
+            ? newJobCardKey(cardLive.id)
             : undefined;
-    // A Brick's suggestion (#1996) is a card only while it is the newest message: once the person wrote on, tapped
-    // or closed it, its question stays in the chat as the Brick's words.
-    $: shownOffer = newestLive?.brickOffer && brickCardKey === offerCardKey(newestLive.id) ? newestLive : undefined;
-    // A Brick's offer to connect an App (#2001) is a card the same way: only while it is the newest message
-    $: shownApp = newestLive?.appOffer && brickCardKey === appCardKey(newestLive.id) ? newestLive : undefined;
+    // A Brick's suggestion (#1996) is a card until the person wrote on, tapped or closed it; then its question stays in
+    // the chat as the Brick's words.
+    $: shownOffer = cardLive?.brickOffer && brickCardKey === offerCardKey(cardLive.id) ? cardLive : undefined;
+    // A Brick's offer to connect an App (#2001) is a card the same way: a picture the Brick sends after it does not close it
+    $: shownApp = cardLive?.appOffer && brickCardKey === appCardKey(cardLive.id) ? cardLive : undefined;
     // "Start a new job", after an answer that says Orbit would not carry a job on (finding 6): the same way again
-    $: shownNewJob = newestLive?.newJobOffer && brickCardKey === newJobCardKey(newestLive.id) ? newestLive : undefined;
+    $: shownNewJob = cardLive?.newJobOffer && brickCardKey === newJobCardKey(cardLive.id) ? cardLive : undefined;
     $: brickCard =
         brickCardKey === undefined || !brickAnswers || shownAsk || $closedBrickCards.has(brickCardKey)
             ? undefined
@@ -1658,9 +1653,6 @@
                         </svelte:element>
                     {/if}
                 </div>
-                {#if callChatId}
-                    <CallDoor target={callChatId} name={$roomName} />
-                {/if}
                 {#if partnerBotId !== undefined && $canCall && !$botCallStore}
                     <div class="flex h-12 w-12 shrink-0 items-center justify-center">
                         <CallButton onCall={() => void startCallWith(partnerBotId, $roomName)} />
@@ -2048,16 +2040,6 @@
                         onSend={(turnId) => proximityRoom?.sendVoiceDraft(turnId)}
                         onDiscard={(turnId) => proximityRoom?.discardVoiceDraft(turnId)}
                     />
-                {/if}
-                {#if callChatId && matrixRoom}
-                    {#key roomInstance}
-                        <AllowCalls
-                            room={matrixRoom}
-                            chatId={callChatId}
-                            uuid={$directPartner?.uuid}
-                            name={$roomName}
-                        />
-                    {/key}
                 {/if}
                 {#key room.id}
                     <MessageInputBar

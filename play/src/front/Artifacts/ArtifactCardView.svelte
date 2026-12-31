@@ -3,7 +3,7 @@
     import { merge } from "rxjs";
     import LL from "../../i18n/i18n-svelte";
     import { IconApps, IconFileText, IconPhoto, IconWorld } from "../Components/Icons";
-    import { coWebsites, openedFromChat } from "../Stores/CoWebsiteStore";
+    import { coWebsites } from "../Stores/CoWebsiteStore";
     import { blackListManager } from "../WebRtc/BlackListManager";
     import { ArtifactCoWebsite } from "../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat } from "./ArtifactApi";
@@ -91,10 +91,10 @@
             const { id } = card;
             const latest = await refreshLinkedArtifactCard(id, chat);
             if (latest) tapped = latest;
-            openedFromChat(openArtifactFromCard(latest ?? card, chat, makerName));
+            openArtifactFromCard(latest ?? card, chat, makerName);
             return;
         }
-        openedFromChat(openArtifactFromCard(card, chat, makerName));
+        openArtifactFromCard(card, chat, makerName);
     }
 </script>
 

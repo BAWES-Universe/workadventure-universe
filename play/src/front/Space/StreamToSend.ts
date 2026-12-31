@@ -24,10 +24,15 @@ export function streamToSend(
     // The same tracks keep the same stream, so that what we send is not replaced each time the gate changes.
     let lastTracks: MediaStreamTrack[] = [];
     let lastGated: MediaStream | undefined;
-    const gated = (stream: MediaStream, microphone: boolean, camera: boolean): LocalStreamStoreValue | undefined => {
+    const gated = (
+        stream: MediaStream,
+        microphone: boolean,
+        camera: boolean,
+        keepEmpty: boolean
+    ): LocalStreamStoreValue | undefined => {
         if (microphone && camera) return { type: "success", stream };
         const tracks = [...(camera ? stream.getVideoTracks() : []), ...(microphone ? stream.getAudioTracks() : [])];
-        if (tracks.length === 0) return undefined;
+        if (tracks.length === 0 && !keepEmpty) return undefined;
         if (!lastGated || tracks.length !== lastTracks.length || tracks.some((track, i) => track !== lastTracks[i])) {
             lastTracks = tracks;
             lastGated = new MediaStream(tracks);
@@ -38,6 +43,18 @@ export function streamToSend(
         [localStreamStore, space.isStreamingStore, space.showsCameraToStreamersStore, callGate],
         ([$localStream, $isStreaming, $showsCamera, $callGate]): LocalStreamStoreValue | undefined => {
             const name = space.getName?.();
+            // Muting in the private call we are on is a toggle, so we keep a stream with nothing in it: a peer connection
+            // that drops the stream altogether cannot add the same microphone again on unmute.
+            const onPrivateCall = $callGate?.owner === "private" && $callGate.spaceName === name && $isStreaming;
+            // Includes a Stage's audience camera, which can transmit while isStreaming is false.
+            if (
+                name !== undefined &&
+                !onPrivateCall &&
+                !cameraAllowedIn(name, $callGate) &&
+                (!$isStreaming || !microphoneAllowedIn(name, $callGate))
+            ) {
+                return undefined;
+            }
             if ($isStreaming) {
                 // While a call is live, what each space may carry follows the call (never the microphone in two places)
                 if (name === undefined || !$callGate || $localStream.type !== "success" || !$localStream.stream) {
@@ -46,7 +63,8 @@ export function streamToSend(
                 return gated(
                     $localStream.stream,
                     microphoneAllowedIn(name, $callGate),
-                    cameraAllowedIn(name, $callGate)
+                    cameraAllowedIn(name, $callGate),
+                    onPrivateCall
                 );
             }
             if (!$showsCamera || $localStream.type !== "success" || !$localStream.stream) {

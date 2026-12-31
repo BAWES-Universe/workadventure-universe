@@ -295,7 +295,6 @@ try {
                     if (view === "share") {
                         await page.getByTestId("artifactShare").click();
                         await page.locator(".share-picture img").waitFor();
-                        await page.getByTestId("shareLibrary").waitFor();
                     }
                     await page.evaluate(() => document.fonts.ready);
                     await page.waitForTimeout(210);
@@ -312,19 +311,13 @@ try {
                     );
                     if (view === "share") {
                         await page.locator(".share-picture .change").first().click();
-                        await page.waitForTimeout(180);
-                        // The picker is what shows: its pictures are on screen, and every other row of the panel is put away
-                        const seen = await page.evaluate(() => ({
-                            tiles: [...document.querySelectorAll(".share-picture .tile")].filter(
-                                (e) => e.offsetHeight > 0
-                            ).length,
-                            others: [...document.querySelectorAll(".share-panel > *")]
-                                .filter((e) => e.offsetHeight > 0 && !e.matches(".share-picture"))
-                                .map((e) => e.dataset.testid || e.className),
-                        }));
-                        if (!seen.tiles) throw Error("the picture picker is not visible");
-                        if (seen.others.length) throw Error("unrelated controls visible " + seen.others.join(", "));
                         await page.locator(".tile").nth(2).click();
+                        await page.waitForTimeout(180);
+                        const shown = await page
+                            .locator(".menu.picking > *")
+                            .evaluateAll((els) => els.filter((e) => e.offsetHeight > 0).map((e) => e.className));
+                        if (shown.length !== 1 || !shown[0].includes("share-picture"))
+                            throw Error("unrelated controls visible " + shown.join(", "));
                         await page.screenshot({ path: dest("picker") });
                         await page.getByTestId("savePicture").click();
                         const saved = await page.evaluate(() => window.edit);

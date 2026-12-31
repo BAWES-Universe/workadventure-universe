@@ -28,7 +28,6 @@
         quietHoursValue,
     } from "../../../Notification/Push/PushSettings";
     import { raceTimeout } from "../../../Utils/PromiseUtils";
-    import CallSettings from "../../../Chat/Calls/CallSettings.svelte";
     import SettingSection from "./SettingSection.svelte";
     import SettingSwitch from "./SettingSwitch.svelte";
     import SettingChoice from "./SettingChoice.svelte";
@@ -344,7 +343,6 @@
 </div>
 
 <div class="u-set-col">
-    {#if signedIn}<CallSettings />{/if}
     <SettingSection title={words.whoAndHow()}>
         {#if settings}
             <SettingChoice

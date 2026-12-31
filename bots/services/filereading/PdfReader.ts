@@ -61,6 +61,7 @@ export async function readPdf(bytes: Uint8Array, job: ReadJob): Promise<ReadOutp
         }
     } catch (error: any) {
         if (error instanceof ReadRefusal) throw error;
+        if (error?.name === 'PasswordException') throw new ReadRefusal('unsupported', 'This PDF is locked with a password. Say so, and ask for a copy without one');
         return {
             type: 'document',
             text: `[Failed to extract PDF content: ${error.message || 'Unknown error'}]`,

@@ -19,7 +19,7 @@
     } from "../../Artifacts/ArtifactApi";
     import { observeArtifactRender } from "../../Artifacts/artifactRender";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
-    import { artifactCredit, personNameToShow } from "../../Artifacts/artifactCredit";
+    import { artifactCredit, brickCalled, personNameToShow } from "../../Artifacts/artifactCredit";
     import {
         ARTIFACT_LEFT,
         ARTIFACT_RELOADED,
@@ -137,6 +137,7 @@
     let shareOpen = false;
     /** "why": opened from "See why", which goes to the reason page and never to the panel first. */
     let shareStart: "main" | "why" = "main";
+    let pickingPicture = false;
     let stoppedSharing = false;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     function explainOldLinks() {
@@ -1151,6 +1152,7 @@
 
     function toggleShare() {
         shareOpen = !shareOpen;
+        pickingPicture = false;
         if (!shareOpen) return;
         shareStart = "main";
         prepareShare();
@@ -1160,6 +1162,7 @@
     function showWhy() {
         shareStart = "why";
         shareOpen = true;
+        pickingPicture = false;
         prepareShare();
     }
 
@@ -1483,14 +1486,7 @@
         unpublishFailed = false;
         discovery.forget();
         // Turned off too, so that publishing again later does not list it without being asked
-        if (ownerStatus?.on) {
-            await discovery.save({ on: false });
-            // Not confirmed off: nothing else is taken back, and it is said that it did not stop
-            if (get(discovery).status?.on !== false) {
-                unpublishFailed = true;
-                return false;
-            }
-        }
+        if (ownerStatus?.on) await discovery.save({ on: false });
         let done = true;
         if (publishState.kind === "published" || publishState.kind === "live") done = await unpublish();
         if (done) {
@@ -2192,6 +2188,7 @@
     {#if menuOpen || shareOpen || sheetOpen}
         <div
             class="menu"
+            class:picking={shareOpen && pickingPicture}
             class:share={shareOpen && !sheetOpen}
             class:share-sheet={compact && shareOpen}
             style:bottom={compact && shareOpen ? `${coveredHeight}px` : undefined}
@@ -2219,10 +2216,10 @@
                                     >{change.summary ?? $LL.chat.artifacts.changeNoSummary()}<small
                                         >{change.askedByName
                                             ? $LL.chat.artifacts.changeMadeAsked({
-                                                  maker: makerName,
+                                                  maker: brickCalled(makerName),
                                                   name: change.askedByName,
                                               })
-                                            : $LL.chat.artifacts.changeMade({ maker: makerName })}</small
+                                            : $LL.chat.artifacts.changeMade({ maker: brickCalled(makerName) })}</small
                                     ></span
                                 >
                             </div>
@@ -2281,7 +2278,13 @@
                     on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                 >
             {:else if shareOpen && opened?.you.owner && shown}
-                <SharePanel model={shareModel} actions={shareActions} {discovery} start={shareStart} />
+                <SharePanel
+                    model={shareModel}
+                    actions={shareActions}
+                    {discovery}
+                    start={shareStart}
+                    bind:pickingPicture
+                />
             {:else}
                 {#if opened}
                     {#await import("../../Artifacts/Discover/OpenActions.svelte") then actions}
@@ -2701,6 +2704,9 @@
         width: 100%;
         padding: 10px 16px 30px;
         border-radius: 24px 24px 0 0;
+    }
+    .menu.picking > :global(:not(.share-picture)) {
+        display: none;
     }
     .old-links {
         position: absolute;

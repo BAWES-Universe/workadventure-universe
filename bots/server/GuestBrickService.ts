@@ -19,6 +19,7 @@ import { availableParallelism } from 'node:os';
 import { AIProviderRegistry } from '../ai/AIProviderRegistry';
 import { readBotLimits, type AIProviderConfig, type BotLimits } from '../ai/types';
 import { setZipSizeLimits, zipSizeAsk } from '../services/filereading/limits';
+import { isPagePicture, PAGES_UNSEEN } from '../services/filereading/pageStore';
 import { priceMetadata } from '../ai/pricing/ledger';
 import type { AdminApiService, GuestBrickAllowance, GuestBrickSetup } from './AdminApiService';
 import type { CarriedMedia, CarriedPart, GuestChatNote } from '../matrix/MatrixDmBridge';
@@ -425,9 +426,15 @@ export class GuestBrickService {
             const provider = this.providers.getOrCreateProvider(config);
             if (!provider.isReady()) throw new Error(AI_FAILED);
             const system = `${setup.brick.chatInstructions}\n\n${markRule(ask.saidNeedsAccount)}`;
-            const response = images.length
-                ? await provider.generate(system, guestTurn(history, message), config, undefined, undefined, images)
-                : await provider.generate(system, guestTurn(history, message), config);
+            const askModel = (words: string, pictures: string[]) =>
+                pictures.length
+                    ? provider.generate(system, guestTurn(history, words), config, undefined, undefined, pictures)
+                    : provider.generate(system, guestTurn(history, words), config);
+            // A PDF's pages are extra: a model that takes no pictures, or refuses them, answers from the words (and any photos)
+            const photos = images.filter((image) => !isPagePicture(image));
+            const pages = images.length - photos.length;
+            let response = pages > 0 && !provider.supportsVision(config) ? await askModel(`${message}${PAGES_UNSEEN}`, photos) : await askModel(message, images);
+            if (response.error && pages > 0 && provider.supportsVision(config)) response = await askModel(`${message}${PAGES_UNSEEN}`, photos);
             if (response.error || !response.content?.trim()) throw new Error(AI_FAILED);
             const priced = priceMetadata(
                 config,
