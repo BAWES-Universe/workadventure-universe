@@ -99,6 +99,20 @@ describe("what a chat shared, kept up to date", () => {
         unsubscribe();
     });
 
+    it("lists links from the forwarded words and the sender's note even when the body is empty", () => {
+        const text = countedMessage("$copy", "");
+        const room = { messages: writable([text.message]) } as unknown as ChatRoom;
+        text.content.update((content) => ({
+            ...content,
+            forwarded: { words: "See https://example.com/one", note: "And https://example.com/two" },
+        }));
+        expect(
+            get(sharedItemsStore(room))
+                .links.map((link) => link.url)
+                .sort()
+        ).toEqual(["https://example.com/one", "https://example.com/two"]);
+    });
+
     it("follows a text's edits", () => {
         const text = countedMessage("$text", "nothing yet");
         const room = { messages: writable([text.message]) } as unknown as ChatRoom;

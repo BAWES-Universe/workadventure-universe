@@ -61,7 +61,10 @@ function answer(status: number, body: unknown): Response {
 }
 
 const mayOpen = () =>
-    answer(200, { artifact: { id: ID, title: "Computer report", kind: "page", makerName: "Melon", version: 1 } });
+    answer(200, {
+        artifact: { id: ID, title: "Computer report", kind: "page", makerName: "Brick", version: 1 },
+        you: { owner: false },
+    });
 
 describe("links in a forwarded message", () => {
     let shown: MessageForwarded | undefined;

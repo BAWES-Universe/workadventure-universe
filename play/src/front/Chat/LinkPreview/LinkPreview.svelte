@@ -26,6 +26,8 @@
     export let mine = false;
     /** The card is the whole message: the link it shows was the message's only text. */
     export let alone = false;
+    /** A room's card with no bubble around it (see Message). */
+    export let bare = false;
     /** A Brick's message in a direct chat: the card asks no outside site for a picture or a title on its own (reply cards, F9). */
     export let brick = false;
     /** Who sent the message, for an artifact link's card: it shows no picture for someone who is blocked. */
@@ -176,7 +178,7 @@
 
 {#if room}
     {#if !cardedAlready(cardedRoomUrl, room.url)}
-        <RoomLinkCard link={room} {mine} {alone} {linkHidden} />
+        <RoomLinkCard link={room} {alone} {bare} {linkHidden} />
     {/if}
 {:else if artifact}
     <div class="link-artifact" class:link-preview-alone={alone} data-testid="artifactLinkPreview">
