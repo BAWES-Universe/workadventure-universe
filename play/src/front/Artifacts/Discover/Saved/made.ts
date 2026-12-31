@@ -18,7 +18,10 @@ export function stateOf(item: Creation, locale: string): { tone: Tone; text: str
     }
     if (discover?.state === "checking") return { tone: "checking", text: words.checking };
     if (discover?.state === "not_listed") return { tone: "attention", text: words.notListed };
-    if (item.openScope === "link" || item.openScope === "public") return { tone: "plain", text: words.anyone };
+    if (item.openScope === "link" || item.openScope === "public") {
+        // A link that is on but has nothing published opens for nobody: the panel's words for that
+        return { tone: "plain", text: item.published ? words.anyone : words.notPublished };
+    }
     if (item.teams.length === 1) return { tone: "plain", text: fill(words.onlyYouAnd, { team: item.teams[0] }) };
     if (item.teams.length > 1)
         return {
@@ -29,3 +32,10 @@ export function stateOf(item: Creation, locale: string): { tone: Tone; text: str
 }
 
 export const formatOf = (kind: string) => (kind === "app" || kind === "markdown" || kind === "svg" ? kind : "page");
+
+/**
+ * The Share panel's "You have newer changes": what the card's picture shows is a draft that nobody else sees yet. Said
+ * beside the state line, so "On Discover" is never read as being about that draft.
+ */
+export const newerNote = (item: Creation, locale: string) =>
+    item.newer ? sharePanelWords(locale).newerTitle : undefined;

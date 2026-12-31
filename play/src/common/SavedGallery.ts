@@ -79,6 +79,8 @@ const creation = z.object({
     botName: z.string(),
     openScope: z.string(),
     published: z.boolean(),
+    // Something is published and the latest version is newer than it
+    newer: z.boolean().optional(),
     discover: z
         .object({
             state: z.enum(["on_discover", "checking", "not_listed"]),
