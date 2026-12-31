@@ -90,7 +90,10 @@
     $: name = w.name.replace("{universe}", () => universe);
     $: collection = at.collectionId ? view?.collections.find((one) => one.id === at.collectionId) : undefined;
     $: gone = view === null || (!!view && !!at.collectionId && !collection);
-    $: entries = !view ? [] : collection ? collectionEntries(view, collection) : at.collectionId ? [] : view.entries;
+    $: held = !view ? [] : collection ? collectionEntries(view, collection) : at.collectionId ? [] : view.entries;
+    $: entries = held.filter((entry) => !entry.unavailable);
+    // Works that left Discover still hold their place: only their maker and the organisers are sent them, to take them out
+    $: left = held.filter((entry) => entry.unavailable);
     $: cards = entries.map((entry) => ({ entry, card: showcaseCard(entry) }));
     $: title = collection ? collection.title : name;
     $: intro = collection ? collection.intro : view?.intro ?? "";
@@ -369,9 +372,12 @@
 
                 {#each mine as row (row.entryId)}
                     <div class="box waiting" data-testid="showcaseMine">
-                        <span class="thumb"><Cover compact title={row.item.title} format={format(row.item)} /></span>
+                        {#if !row.item.unavailable}
+                            <span class="thumb"><Cover compact title={row.item.title} format={format(row.item)} /></span
+                            >
+                        {/if}
                         <span class="words">
-                            <strong><bdi>{row.item.title}</bdi></strong>
+                            <strong><bdi>{row.item.unavailable ? sw.unavailable : row.item.title}</bdi></strong>
                             <small
                                 >{(row.state === "waiting" ? w.waiting : w.declined).replace(
                                     "{universe}",
@@ -390,17 +396,39 @@
                     </div>
                 {/each}
 
+                {#each left as entry (entry.entryId)}
+                    <div class="box waiting" data-testid="showcaseLeft">
+                        <span class="words"><strong>{sw.unavailable}</strong></span>
+                        <button
+                            type="button"
+                            class="text-action"
+                            data-testid="showcaseLeftOut"
+                            disabled={busy}
+                            on:click={() => change({ action: "takeOut", entryId: entry.entryId })}>{w.takeOut}</button
+                        >
+                    </div>
+                {/each}
+
                 {#if offered.length}
                     <div class="box stack" data-testid="showcaseOffered">
                         <h3>{w.offeredToYou.replace("{n}", offered.length.toLocaleString($locale))}</h3>
                         {#each offered as row (row.entryId)}
                             <div class="offer">
-                                <button type="button" class="look" on:click={() => open(row.item)}>
-                                    <span class="thumb"
-                                        ><Cover compact title={row.item.title} format={format(row.item)} /></span
-                                    >
+                                <button
+                                    type="button"
+                                    class="look"
+                                    disabled={row.item.unavailable}
+                                    on:click={() => open(row.item)}
+                                >
+                                    {#if !row.item.unavailable}
+                                        <span class="thumb"
+                                            ><Cover compact title={row.item.title} format={format(row.item)} /></span
+                                        >
+                                    {/if}
                                     <span class="words">
-                                        <strong><bdi>{row.item.title}</bdi></strong>
+                                        <strong
+                                            ><bdi>{row.item.unavailable ? sw.unavailable : row.item.title}</bdi></strong
+                                        >
                                         <small><bdi>{by(row, $locale)}</bdi></small>
                                     </span>
                                 </button>
@@ -417,19 +445,21 @@
                                                 add: false,
                                             })}>{w.noThanks}</button
                                     >
-                                    <button
-                                        type="button"
-                                        class="primary"
-                                        data-testid="showcaseAdd"
-                                        disabled={busy}
-                                        on:click={() =>
-                                            change({
-                                                action: "answer",
-                                                entryId: row.entryId,
-                                                collectionId: row.collectionId,
-                                                add: true,
-                                            })}>{w.add}</button
-                                    >
+                                    {#if !row.item.unavailable}
+                                        <button
+                                            type="button"
+                                            class="primary"
+                                            data-testid="showcaseAdd"
+                                            disabled={busy}
+                                            on:click={() =>
+                                                change({
+                                                    action: "answer",
+                                                    entryId: row.entryId,
+                                                    collectionId: row.collectionId,
+                                                    add: true,
+                                                })}>{w.add}</button
+                                        >
+                                    {/if}
                                 </span>
                             </div>
                         {/each}
@@ -439,7 +469,7 @@
                 {#if !collection && view.collections.length}
                     <h3>{sw.collections}</h3>
                     {#each view.collections as group (group.id)}
-                        {@const inside = collectionEntries(view, group)}
+                        {@const inside = collectionEntries(view, group).filter((entry) => !entry.unavailable)}
                         <button
                             type="button"
                             class="row group"

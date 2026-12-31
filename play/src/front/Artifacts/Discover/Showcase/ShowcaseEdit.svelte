@@ -51,6 +51,7 @@
     $: addable = collectionId
         ? view.entries.filter(
               (entry) =>
+                  !entry.unavailable &&
                   (collection?.audience === "members" || !entry.membersOnly) &&
                   !rows.some((row) => row.entryId === entry.entryId)
           )
@@ -154,9 +155,9 @@
 <SortableRows
     rows={rows.map((row) => ({
         key: row.entryId,
-        title: row.title,
-        sub: creditLine(row, $locale),
-        format: format(row),
+        title: row.unavailable ? sw.unavailable : row.title,
+        sub: row.unavailable ? undefined : creditLine(row, $locale),
+        format: row.unavailable ? undefined : format(row),
     }))}
     disabled={saving}
     move={(from, to) => (rows = moved(rows, from, to))}

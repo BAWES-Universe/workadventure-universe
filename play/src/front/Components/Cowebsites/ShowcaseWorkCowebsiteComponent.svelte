@@ -93,7 +93,8 @@
             .then((view) => {
                 if (request !== turn) return;
                 const rows = view ? [...view.entries, ...[...view.mine, ...view.offered].map((row) => row.item)] : [];
-                const entry = rows.find((one) => one.entryId === entryId && one.membersOnly);
+                // A work that can no longer be shown keeps a nameless place for its maker and the organisers
+                const entry = rows.find((one) => one.entryId === entryId && one.membersOnly && !one.unavailable);
                 if (!entry) refuse();
                 // Through the store, so it is asked for once
                 else if (entry.version !== shown) {

@@ -124,9 +124,15 @@ describe("the window of a members-only work", () => {
         expect(get(site.version)).toBe(2);
     });
 
-    it("comes down on coming back when it is no longer there for this person", async () => {
+    it.each([
+        ["the person has no Showcase any more", null],
+        [
+            "only its nameless place is left",
+            { entries: [{ entryId: "e1", membersOnly: true, unavailable: true, version: 1 }], mine: [], offered: [] },
+        ],
+    ])("comes down on coming back when %s", async (_, view) => {
         fixture.openEntry.mockResolvedValue(opened(1));
-        fixture.getShowcase.mockResolvedValue(null);
+        fixture.getShowcase.mockResolvedValue(view);
         const site = mount();
         await settle();
         window.dispatchEvent(new Event("focus"));

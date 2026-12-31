@@ -19,7 +19,12 @@
     $: w = showcaseWords($locale);
     $: view = $roomShowcase;
     $: universe = view?.universeName ?? "";
-    $: cards = view?.open ? view.entries.slice(0, 8).map((entry) => ({ entry, card: showcaseCard(entry) })) : [];
+    $: cards = view?.open
+        ? view.entries
+              .filter((entry) => !entry.unavailable)
+              .slice(0, 8)
+              .map((entry) => ({ entry, card: showcaseCard(entry) }))
+        : [];
 
     function open(entry: ShowcaseEntry, card: DiscoverCard) {
         openFailed = false;
