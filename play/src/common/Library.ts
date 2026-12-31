@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { cardPreview } from "./ArtifactPictures";
 
 /**
  * The team Library as it crosses the game boundary: what the browser may ask for, the Orbit route each question goes to and
@@ -15,6 +16,7 @@ const rights = z.object({ add: z.boolean(), organize: z.boolean(), manage: z.boo
 export type LibraryRights = z.infer<typeof rights>;
 
 const item = z.object({
+    ...cardPreview,
     id: ref,
     universeId: ref,
     title: z.string(),
@@ -151,6 +153,12 @@ export const libraryRoutes: Record<string, LibraryRoute> = {
         (b) => items(b.itemId, "open"),
         (b) => (b.version ? { version: b.version } : {}),
         opened
+    ),
+    picture: route(
+        onItem.extend({ version }).strict(),
+        (b) => items(b.itemId, "picture"),
+        (b) => ({ version: b.version }),
+        z.object(cardPreview)
     ),
     versions: route(onItem, (b) => items(b.itemId, "versions"), nothing, z.object({ versions: z.array(itemVersion) })),
     check: route(

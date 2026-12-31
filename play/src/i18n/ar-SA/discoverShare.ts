@@ -43,7 +43,7 @@ export default {
     shelf: "الرف",
     suggested: "مقترح",
     picture: "صورة البطاقة",
-    cover: "غلاف بسيط",
+    cover: "من النسخة المنشورة",
     automatic: "تلقائي",
     newOnly: "بلا رف · في الجديد فقط",
     locked: "اختاره Universe",
