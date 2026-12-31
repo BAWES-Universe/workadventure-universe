@@ -389,7 +389,8 @@
         </div>
     {/if}
     {#if listing && visible}
-        <Sheet label={words.categories} close={closeList}>
+        <!-- On a computer it opens inside the panel, under the chips; a phone keeps the bottom sheet -->
+        <Sheet label={words.categories} close={closeList} anchor={chips}>
             <h3>{words.categories}</h3>
             <CategoryGrid categories={usedCategories(shelves)} language={lang} onPick={pickCategory} />
         </Sheet>

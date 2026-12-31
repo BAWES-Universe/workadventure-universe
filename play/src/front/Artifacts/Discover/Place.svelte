@@ -46,10 +46,16 @@
         await tick();
         root?.querySelector<HTMLElement>(selector)?.focus();
     }
+    /* A choice opens from its top: the sheet may have been scrolled to reach its row */
+    async function start() {
+        await tick();
+        for (let box = root?.parentElement; box; box = box.parentElement) if (box.scrollTop) box.scrollTop = 0;
+        root?.querySelector<HTMLElement>("[data-back]")?.focus({ preventScroll: true });
+    }
     function open(next: "main" | "second" | "tags") {
         if (next === "tags") draft = [...(place?.tags ?? [])];
         step = next;
-        void focus("[data-back]");
+        void start();
     }
     function close() {
         const from = step;
@@ -116,7 +122,7 @@
                             font-size="20"
                         />{:else}<IconPlus font-size="20" />{/if}
                 </span>
-                <span class="text">
+                <span class="names">
                     <small>{row.title}</small>
                     <strong>{row.category?.label[language] ?? words.none}</strong>
                 </span>
@@ -189,7 +195,9 @@
                     </div>
                 </div>
             {/each}
-            <button type="button" class="done" data-testid="place-done" on:click={close}>{words.done}</button>
+            <div class="foot">
+                <button type="button" class="done" data-testid="place-done" on:click={close}>{words.done}</button>
+            </div>
         {:else if step === "main"}
             <CategoryGrid {categories} {language} {disabled} picked={place?.main} onPick={pickMain} />
         {:else}
@@ -272,7 +280,7 @@
         background: #ffffff14;
         color: #c9b6ff;
     }
-    .discover-place .text {
+    .discover-place .names {
         flex: 1;
         min-width: 0;
     }
@@ -355,16 +363,29 @@
         font-weight: 600;
         color: #cfc8e0;
     }
+    /* Stays at the sheet's lower edge, over its padding, so nothing shows beside or below Done */
+    .discover-place .foot {
+        --side: 12px;
+        --end: 12px;
+        display: grid;
+        position: sticky;
+        bottom: calc(-1 * var(--end));
+        margin: 0 calc(-1 * var(--side)) calc(-1 * var(--end));
+        padding: 10px var(--side) var(--end);
+        background: rgb(20 18 30);
+    }
+    /* The Share panel's phone sheet has a deeper lower edge */
+    :global(.share-sheet) .discover-place .foot {
+        --side: 16px;
+        --end: 30px;
+    }
     .discover-place button.done {
         text-align: center;
-        position: sticky;
-        bottom: 0;
         min-height: 48px;
         border: 0;
         border-radius: 24px;
         font-weight: 700;
         background: linear-gradient(105deg, #8428ff, #4654fa);
-        box-shadow: 0 -14px 18px 6px #1a1726;
     }
     .discover-place button.none {
         text-align: center;
