@@ -264,7 +264,9 @@ class VoiceSpaceWatcher {
             return;
         }
         // A bar is about the change it came with: any other change in listening ends it
-        if ((before?.listening ?? "") !== status.listening) this.bars.delete(botSpaceUserId);
+        if ((before?.listening ?? "") !== status.listening || before?.listeningReason !== status.listeningReason) {
+            this.bars.delete(botSpaceUserId);
+        }
     }
 
     private sendChoiceToBots(): void {

@@ -168,6 +168,13 @@ describe("the bar beside the Voice button (round 8)", () => {
         expect(voiceBarFor(at("on"), at("on"), false)).toBeUndefined();
     });
 
+    it("says it listens for its name when a group forms, with no ask from the person, and not again", () => {
+        expect(voiceBarFor(at(""), at("on"), false)).toBe("listening");
+        expect(voiceBarFor(at("on"), at("on"), false)).toBeUndefined();
+        // Over its limit it says that instead of claiming to listen
+        expect(voiceBarFor(at(""), at("on", "limit"), false)).toBeUndefined();
+    });
+
     it("tells someone new to a group once a visit, and nothing for a mode without the microphone", () => {
         expect(voiceBarFor(undefined, at("off"), false)).toBe("not_listening");
         expect(voiceBarFor(at(""), at("off"), true)).toBeUndefined();

@@ -34,6 +34,13 @@ const { cues } = vi.hoisted(() => ({ cues: [] as string[] }));
 vi.mock("../../../Chat/Bots/VoiceCues", () => ({ playVoiceCue: (cue: string) => cues.push(cue) }));
 vi.mock("../../../WebRtc/AudioContextManager", () => ({ audioContextManager: { resumeAll: () => resumeAll() } }));
 vi.mock("../../../Stores/MediaStore", () => ({
+    localStreamStore: {
+        subscribe(run: (value: unknown) => void) {
+            const track = Object.assign(new EventTarget(), { enabled: true, muted: false, readyState: "live" });
+            run({ type: "success", stream: { getAudioTracks: () => [track] } });
+            return () => undefined;
+        },
+    },
     requestedMicrophoneState: { subscribe: (run: (value: boolean) => void) => microphone.subscribe(run) },
 }));
 // The real English wording: {name} and {name:type} are filled in from what the call gives.
@@ -454,6 +461,25 @@ describe("the Voice button", () => {
             } finally {
                 vi.useRealTimers();
             }
+        });
+
+        it("retracts the ready bar and announcement even when a missed name leaves the grant on", async () => {
+            t.say("on", 30, { listening: "pending" });
+            await settle();
+            t.say("on", 30, { listening: "on" });
+            await settle();
+            expect(barText()).toContain("Listening to you");
+            t.say("on", 30, { listening: "on", listeningReason: "not_addressed" });
+            await settle();
+            expect(bar()).toBeNull();
+            expect(label()).toContain("Say the name first");
+            button().click();
+            await settle();
+            expect(target.textContent).toContain("Say the name first");
+            microphone.set(false);
+            await settle();
+            expect(mark()).toBe("off");
+            expect(target.textContent).not.toContain("Listening to you");
         });
 
         it("opens the options on a tap, with the warning and Keep talking first, which asks only that bot", async () => {

@@ -81,6 +81,9 @@ describe('BotClient voice', () => {
         await internals.handleSubMessage(join(4));
         expect(hears('space-1', 'room_3', 'what time is it')).toBe(false);
         expect(hears('space-1', 'room_3', 'Echo, what time is it')).toBe(true);
+        expect(hears('space-1', 'room_3', 'So Echo, what time is it')).toBe(true);
+        const voice = (bot as unknown as { voice: { groupGate: boolean } }).voice;
+        expect(voice.groupGate).toBe(true);
     });
 
     it('does not open a socket to the worker, or answer audio events, for a text-only bot', async () => {

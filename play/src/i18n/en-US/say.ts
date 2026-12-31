@@ -118,6 +118,9 @@ const say: BaseTranslation = {
         },
         /** The top of the voice options in a group: what the bot can hear of you now, and what you can do. */
         listen: {
+            resumeHint: "Paused. Open voice options and tap Keep talking.",
+            micHint: "Your mic is off. Turn it on to speak.",
+            nameHint: "No reply. Say the name first and try again.",
             pausedOthers: "Listening paused · others joined",
             notListening: "Not listening",
             failed: "Couldn't start · check your connection",
