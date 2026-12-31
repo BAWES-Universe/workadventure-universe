@@ -61,7 +61,7 @@ const totals = () => Array.from(document.querySelectorAll("dl:first-of-type dd")
 const send = vi.fn();
 const back = vi.fn();
 const unavailable = vi.fn();
-let view: Opens | OwnedRow | undefined;
+let view: { $destroy(): void } | undefined;
 
 async function open(answer = sample) {
     send.mockResolvedValueOnce({ ok: true, status: 200, json: () => answer });
@@ -93,11 +93,12 @@ describe("a maker’s opens", () => {
             expect(summary({ ...artifact, ...variant })).toBeUndefined();
         }
         const inspect = vi.fn();
-        view = new OwnedRow({ target: document.body, props: { artifact, inspect } });
+        const row = new OwnedRow({ target: document.body, props: { artifact, inspect } });
+        view = row;
         expect(find("artifactOpens")?.textContent).toContain("At least 118");
         (find("artifactOpens") as HTMLButtonElement).click();
         expect(inspect).toHaveBeenCalledWith(expect.objectContaining({ artifact }));
-        view.$set({ artifact: { ...artifact, openScope: "me" } });
+        row.$set({ artifact: { ...artifact, openScope: "me" } });
         await tick();
         expect(find("artifactOpens")).toBeNull();
     });
