@@ -3,7 +3,6 @@
     import { savedWords } from "../../../../i18n/savedGallery";
     import { showcaseWords } from "../../../../i18n/showcase";
     import { localUserStore } from "../../../Connection/LocalUserStore";
-    import Cover from "../Cover.svelte";
     import { changeShowcase, getLeftBehind, type ShowcaseLeft } from "./api";
 
     /* In Yours: the person's work still shown in universes they are no longer a member of. Only they can see this. */
@@ -52,14 +51,6 @@
         <h3>{w.leftTitle}</h3>
         {#each left as row (row.entryId)}
             <div class="row">
-                <span class="thumb">
-                    <!-- The list names no version, so the plain cover is drawn and no picture is asked for -->
-                    <Cover
-                        compact
-                        item={{ subjectId: "", version: 0 }}
-                        format={row.kind === "brick_template" ? row.kind : row.artifactKind ?? "page"}
-                    />
-                </span>
                 <span class="words">
                     <strong><bdi>{row.title}</bdi></strong>
                     <small><bdi>{w.name.replace("{universe}", () => row.universeName)}</bdi></small>
@@ -96,10 +87,6 @@
         display: flex;
         align-items: center;
         gap: 10px;
-    }
-    .thumb {
-        flex: none;
-        width: 52px;
     }
     .words {
         flex: 1;
