@@ -13,8 +13,8 @@ export const libraryChanged = () => libraryChanges.update((n) => n + 1);
 export const seenChanges = writable(0);
 
 export function showLibrary(teamId?: string): void {
-    void import("../openYourArtifacts").then(({ openYourArtifacts }) => {
-        openYourArtifacts();
+    void import("../openYourArtifacts").then(({ openArtifactsWindow }) => {
+        openArtifactsWindow();
         libraryDestination.set({ teamId });
     });
 }

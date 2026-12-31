@@ -430,8 +430,6 @@ export type UndeliverableWhy = 'no_chat' | 'not_allowed' | 'origin_gone' | 'refu
 export interface EarlierWords {
     words: string | null;
     sameThings: boolean;
-    /** A check's message: its `told`, whose order is the order of the things under it. */
-    order?: string;
 }
 
 export type ComputerSpoke = { ok: true; eventId: string; earlier?: EarlierWords; files?: FilesAnswer } | { ok: false; reason: UndeliverableWhy | 'unsure' };

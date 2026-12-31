@@ -4,6 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import { addressDecision, type AddressDecision, type AddressInput } from '../voice/AddressedSpeech';
 import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
@@ -322,32 +323,6 @@ export interface ItemRefused {
     limit?: number;
 }
 export type ItemAnswer<T extends object> = ({ ok: true } & T) | ItemRefused;
-
-/** References returned only to this check's owner. Names stay in the delivered chat event. */
-export interface DeliveredCheckRecord {
-    lastActionId: string | null;
-    id: string;
-    version: number;
-    index: number;
-    toldRunId: string;
-    toldEventId: string;
-    settlement: 'open' | 'got_it' | 'done' | 'remind';
-    remindAt: string | null;
-    canUndo: boolean;
-}
-
-export interface DeliveredCheck {
-    raisedCount: number;
-    runId: string;
-    itemId: string;
-    words: string;
-    deliveredEventId: string;
-    deliveredAt: string;
-    current: boolean;
-    pendingApproval: boolean;
-    result: string | null;
-    records: DeliveredCheckRecord[];
-}
 
 /** A reminder, schedule, watch or goal as Orbit shows it (the fields a Brick reads). */
 export interface BrickItemView {
@@ -1794,7 +1769,7 @@ export class AdminApiService {
      * One call to Orbit's goals and tasks routes for the owner of a Brick (game #2002). Orbit's own refusals (not the owner, too many,
      * a time that passed, no time zone kept) come back as an answer the Brick can say plainly; anything else (Orbit down, an error) throws.
      */
-    private async itemCall<T extends object>(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown, params?: Record<string, string>): Promise<ItemAnswer<T>> {
+    private async itemCall<T extends object>(method: 'get' | 'post' | 'put' | 'patch', path: string, body?: unknown, params?: Record<string, string>): Promise<ItemAnswer<T>> {
         try {
             const response = await this.brickCall<T>(method, path, body, params);
             return { ok: true, ...(response.data as T) };
@@ -1833,19 +1808,6 @@ export class AdminApiService {
 
     changeBrickItem(brickId: string, itemId: string, body: Record<string, unknown>): Promise<ItemAnswer<{ item: BrickItemView; run?: { runId: string; state: string; replay: boolean } }>> {
         return this.itemCall('patch', `api/bots/${encodeURIComponent(brickId)}/brick-items/${encodeURIComponent(itemId)}`, body);
-    }
-
-    /** Without a selector Orbit returns recent delivery metadata, without message bodies. */
-    deliveredChecks(brickId: string, userId: string, which?: { eventId: string } | { runId: string }): Promise<ItemAnswer<{ messages: DeliveredCheck[] }>> {
-        return this.itemCall('get', `api/bots/${encodeURIComponent(brickId)}/brick-items/delivered`, undefined, { userId, ...which });
-    }
-
-    changeCheckRecord(brickId: string, itemId: string, body: Record<string, unknown>): Promise<ItemAnswer<{ record: DeliveredCheckRecord }>> {
-        return this.itemCall('patch', `api/bots/${encodeURIComponent(brickId)}/brick-items/${encodeURIComponent(itemId)}/records`, body);
-    }
-
-    forgetCheckRecords(brickId: string, itemId: string, body: Record<string, unknown>): Promise<ItemAnswer<{ forgotten: boolean }>> {
-        return this.itemCall('delete', `api/bots/${encodeURIComponent(brickId)}/brick-items/${encodeURIComponent(itemId)}/records`, body);
     }
 
     /**
@@ -1939,18 +1901,11 @@ export class AdminApiService {
     /**
      * Keeps the chat event a run's message got, and with it how the run is to be reported (a goal that reached its outcome, its progress).
      * True when Orbit kept it (or already had this one). An Orbit from before the report is kept refuses (4xx) the call that carries one: the
-     * event id is then kept alone, because where the message went matters more than how the run is reported. A report that names the things
-     * the message carried never falls back: without them the event is not what a later reply to it can be matched to, so that answer is false.
+     * event id is then kept alone, because where the message went matters more than how the run is reported.
      */
-    async keepItemDelivered(runId: string, eventId: string, report?: { outcome?: string; result?: string; progress?: unknown; reached?: boolean; raised?: unknown[]; held?: unknown[]; complete?: boolean }): Promise<boolean> {
+    async keepItemDelivered(runId: string, eventId: string, report?: { outcome?: string; result?: string; progress?: unknown; reached?: boolean }): Promise<boolean> {
         const path = `api/bricks/items/runs/${encodeURIComponent(runId)}/delivered`;
-        // A report that names the things the message carried is the whole point of the call: an Orbit that refuses it is not told "kept" by the event alone
-        const tracked = (report?.raised?.length ?? 0) > 0;
-        // An Orbit from before held and complete refuses a report that carries them (its schema is strict): the same report without them is tried once
-        const { held: _held, complete: _complete, ...older } = report ?? {};
-        const withoutNew = report && (report.held !== undefined || report.complete !== undefined) ? { eventId, report: this.withoutEmpty(older) } : null;
-        const bodies = report ? (tracked ? [{ eventId, report: this.withoutEmpty(report) }, ...(withoutNew ? [withoutNew] : [])] : [{ eventId, report: this.withoutEmpty(report) }, { eventId }]) : [{ eventId }];
-        for (const body of bodies) {
+        for (const body of report ? [{ eventId, report: this.withoutEmpty(report) }, { eventId }] : [{ eventId }]) {
             // A call that fails for a reason that is not a refusal is tried again a short while later (twice), so a blip does not lose the report
             for (let attempt = 0; attempt <= KEEP_DELIVERED_RETRY_MS.length; attempt++) {
                 try {
@@ -2904,6 +2859,21 @@ export class AdminApiService {
         return { Authorization: `Bearer ${botServiceToken}` };
     }
 
+    /** Orbit owns the measured decision deadline. The existing voice transport ceiling only bounds a hung request. */
+    async checkAddressed({ line, brickName, people, askedQuestion, secondsSinceReply }: AddressInput, signal: AbortSignal, timeoutMs: number): Promise<AddressDecision> {
+        try {
+            const response = await axios.post(resolveAdminApiEndpoint(this.adminApiUrl, 'api/voice/addressed'),
+                { line, brickName, people, askedQuestion, secondsSinceReply },
+                { headers: { ...this.voiceHeaders(), 'Cache-Control': 'no-store' }, timeout: timeoutMs, signal, maxRedirects: 0 }
+            );
+            return addressDecision(response.data);
+        } catch (error) {
+            // Axios errors include the request body and authorization. Do not log, throw or attach them to telemetry.
+            const timeout = axios.isAxiosError(error) && (error.code === 'ETIMEDOUT' || error.code === 'ECONNABORTED');
+            return { outcome: 'review', reason: timeout ? 'timeout' : 'unavailable' };
+        }
+    }
+
     /**
      * Uses the one-time ticket of a turn spoken on a linked device (POST /api/devices/turns/redeem): whose turn it is, for which
      * Brick. Null when the ticket is no good; throws when Orbit can't be asked.
@@ -2995,11 +2965,12 @@ export class AdminApiService {
     }
 
     /** What a voice bot speaks with now. Null when Orbit does not know the bot. */
-    async getVoiceActive(botId: string, timeoutMs: number): Promise<VoiceActiveAnswer | null> {
+    async getVoiceActive(botId: string, timeoutMs: number, options: { recheck?: boolean } = {}): Promise<VoiceActiveAnswer | null> {
         try {
             const response: AxiosResponse<VoiceActiveAnswer> = await axios.get(resolveAdminApiEndpoint(this.adminApiUrl, `api/bots/${encodeURIComponent(botId)}/voice/active`), {
                 headers: { ...this.voiceHeaders(), 'Cache-Control': 'no-store' },
                 timeout: timeoutMs,
+                ...(options.recheck === false ? { params: { recheck: 0 } } : {}),
             });
             return response.data;
         } catch (error) {
@@ -3863,8 +3834,6 @@ export class AdminApiService {
         greeting?: boolean;
         /** A look Universe AI's vision took at an image (G7): the person's Universe AI use, never counted as a reply. */
         imageRead?: boolean;
-        /** The check of a message sent mid-reply: its cost, never a reply. Always sent with `greeting`, which no reply limit counts. */
-        midReplyCheck?: boolean;
     }): Promise<boolean> {
         if (!this.isConfigured()) {
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
@@ -3904,7 +3873,6 @@ export class AdminApiService {
                 // A look at an image is also marked a greeting, so an Orbit from before image looks still keeps it out of every reply
                 // count; an Orbit that knows `imageRead` stores it as a look at an image and not as a greeting
                 ...(usage.imageRead ? { imageRead: true, greeting: true } : {}),
-                ...(usage.midReplyCheck ? { midReplyCheck: true } : {}),
             };
 
             if (process.env.ENABLE_BOT_DEBUG === 'true') {
