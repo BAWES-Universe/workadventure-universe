@@ -738,6 +738,18 @@ describe("Maker visibility", () => {
         expect(lookup(w.sharePage)).toBeUndefined();
         expect(document.querySelector("a")).toBeNull();
     });
+    it("can save words that are not shown yet without editing them", async () => {
+        const stored = { handle: "sara", name: "Sara", bio: maker.bio, enabled: false };
+        settings = stored;
+        mountYours();
+        await click("myMakerPage");
+        await shown(w.address);
+        // Nothing was edited: the preview of what visitors see now stays open, and Save shows the words
+        await vi.waitFor(() => expect(required(w.save).disabled).toBe(false));
+        expect(required(w.preview).disabled).toBe(false);
+        await click(w.save);
+        await vi.waitFor(() => expect(called("save")).toEqual([{ action: "save", ...stored, enabled: true }]));
+    });
     it("lets the browser check a handle by the rule that is shown", async () => {
         mountYours();
         await click("myMakerPage");

@@ -11,7 +11,9 @@
         bio = "";
     let busy = false;
     let error: "failed" | "notSaved" | "handleUnavailable" | undefined;
-    $: changed = !profile || handle !== profile.handle || name !== profile.name || bio !== profile.bio;
+    $: edited = !profile || handle !== profile.handle || name !== profile.name || bio !== profile.bio;
+    // Words Orbit has not shown yet are saved as they stand to show them
+    $: changed = edited || profile?.enabled === false;
     $: valid = !!name.trim() && !!handle.trim();
 
     function showProfile(result: Profile | null) {
@@ -74,7 +76,7 @@
             <label>{w.bio}<input disabled={busy} dir="auto" maxlength="280" bind:value={bio} /></label>
             <div class="buttons">
                 <button type="submit" class="primary" disabled={busy || !valid || !changed}>{w.save}</button>
-                <button type="button" disabled={busy || !profile || changed} on:click={preview}>{w.preview}</button>
+                <button type="button" disabled={busy || !profile || edited} on:click={preview}>{w.preview}</button>
             </div>
         </form>
     {:else if !error}
