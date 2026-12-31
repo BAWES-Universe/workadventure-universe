@@ -15,7 +15,7 @@ export interface GoodNews {
     title: string;
     /** The milestone reached: 5, 25 or 100. */
     count?: number;
-    /** For people: how many of them made their own copy (five or more). */
+    /** For people: how many of them made their own copy, from five up to the milestone. */
     copies?: number;
     /** For people, on work from before counting began: when it began. */
     since?: string;
@@ -53,7 +53,7 @@ export function goodNewsOf(raw: unknown): GoodNews | null {
         news: one.news,
         title: one.title,
         ...(milestone ? { count: one.count as number } : {}),
-        ...(people && fromFive(one.copies) ? { copies: one.copies } : {}),
+        ...(people && fromFive(one.copies) && one.copies <= (one.count as number) ? { copies: one.copies } : {}),
         ...(people && text(one.since) && !Number.isNaN(Date.parse(one.since)) ? { since: one.since } : {}),
         ...(text(one.timeZone) ? { timeZone: one.timeZone } : {}),
     };

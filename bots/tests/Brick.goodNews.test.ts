@@ -31,6 +31,9 @@ describe('good news from Orbit', () => {
         expect(goodNewsOf(news({ news: 'people', count: 25, ...more }))).toEqual(news({ news: 'people', count: 25, ...more }));
         expect(goodNewsOf(news({ news: 'people', count: 25, copies: 4, since: 'soon' }))).toEqual(news({ news: 'people', count: 25 }));
         expect(goodNewsOf(news({ news: 'made', count: 25, copies: 6, since: more.since }))).toEqual(news({ news: 'made', count: 25 }));
+        // More copies than the milestone would not be "of them"
+        expect(goodNewsOf(news({ news: 'people', count: 25, copies: 40 }))).toEqual(news({ news: 'people', count: 25 }));
+        expect(goodNewsOf(news({ news: 'people', count: 25, copies: 25 }))).toEqual(news({ news: 'people', count: 25, copies: 25 }));
     });
 
     it('is said in the approved words, with no name and no time, in the language of the title', () => {
