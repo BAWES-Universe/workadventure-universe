@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { artifactCredit, personNameToShow, type ArtifactCreditWords } from "./artifactCredit";
+import { artifactCredit, brickCalled, personNameToShow, type ArtifactCreditWords } from "./artifactCredit";
 
 const words: ArtifactCreditWords = {
     by: ({ maker }) => `By ${maker}`,
@@ -28,5 +28,24 @@ describe("who a page is by", () => {
         expect(personNameToShow("AH(Melon)")).toBe("AH(Melon)");
         expect(personNameToShow("melon@example.com")).toBeUndefined();
         expect(personNameToShow(null)).toBeUndefined();
+    });
+});
+
+describe("the credit says the Brick is a Brick", () => {
+    it('puts "Brick" after the Brick\'s name, with or without a person', () => {
+        expect(artifactCredit({ maker: "Midas", owner: "Khalid" }, words)).toBe("By Khalid with Midas Brick");
+        expect(artifactCredit({ maker: "Midas", owner: "Khalid", yours: true }, words)).toBe("By you with Midas Brick");
+        expect(artifactCredit({ maker: "Midas" }, words)).toBe("By Midas Brick");
+    });
+
+    it("never says it twice for a name that already does", () => {
+        for (const name of ["Brick", "Big Boss Brick", "BigBossBrick", "Brick Master", "Lego Bricks", "بريك"]) {
+            expect(brickCalled(name)).toBe(name);
+        }
+    });
+
+    it('adds it where "brick" is only part of another word, and nothing to an empty name', () => {
+        expect(brickCalled("Brickell")).toBe("Brickell Brick");
+        expect(brickCalled("  ")).toBe("");
     });
 });
