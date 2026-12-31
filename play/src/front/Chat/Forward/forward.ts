@@ -40,6 +40,8 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
         const id = /\s/.test(link) ? undefined : artifactIdOfLink(link);
         if (id) return { kind: "document", words: link, files: [], document: { id, version: 0, title: link, link } };
     }
+    // One of its files waits for a tap to load: nothing is forwarded until all of them are here, so none is left out unsaid
+    if (content.deferredFiles?.length) return undefined;
     const files = getSaveableFiles(message.type, content);
     if (files.length > MAX_FORWARD_FILES) return undefined;
     if (message.type === "text" || message.type === "proximity") {

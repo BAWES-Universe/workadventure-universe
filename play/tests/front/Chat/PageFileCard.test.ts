@@ -36,7 +36,7 @@ vi.mock("../../../src/i18n/i18n-svelte", () => {
                 return deep();
             },
         });
-    return { default: readable(deep()) };
+    return { default: readable(deep()), locale: readable("en-US") };
 });
 
 import { openFileViewerKeys as viewerKeys } from "../../../src/front/FileViewer/openFileViewer";
