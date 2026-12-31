@@ -207,6 +207,51 @@ describe("the Share panel as drawn", () => {
         expect(orbit.updateCopy).toHaveBeenLastCalledWith("c2", 3, 1);
     });
 
+    it("keeps why each team was not updated, whatever the one after it did", async () => {
+        const kite = { id: "kite", name: "Kite Lab", slug: "kite", members: 2 };
+        const behindBoth = [holds({ behind: true }), holds({ behind: true, itemId: "c2" }, kite)];
+        const data = { openScope: "me", publication: { kind: "none" } as const, linkOpens: false, latest: 3 };
+        const lines = () =>
+            [...document.querySelectorAll('[data-testid="shareStripRefused"]')].map((one) => one.textContent);
+        // The first fails and the second works
+        orbit.updateCopy.mockRejectedValueOnce({ status: 403, code: "no_authority" }).mockResolvedValueOnce({});
+        await show(data, { teams: behindBoth });
+        orbit.post.mockResolvedValue({ teams: [behindBoth[0], holds({}, kite)] });
+        await press("shareStripUpdate");
+        await vi.waitFor(() => expect(orbit.updateCopy).toHaveBeenCalledTimes(2));
+        await flush();
+        expect(lines()).toHaveLength(1);
+        expect(lines()[0]).toContain(libraryWords("en-US").refusedTitle);
+        // Asking again clears its line when it works, and asks nobody else
+        orbit.updateCopy.mockResolvedValueOnce({});
+        orbit.post.mockResolvedValue({ teams: [holds(), holds({}, kite)] });
+        await press("shareStripUpdate");
+        await vi.waitFor(() => expect(orbit.updateCopy).toHaveBeenCalledTimes(3));
+        await flush();
+        expect(orbit.updateCopy).toHaveBeenLastCalledWith("c1", 3, 1);
+        expect(lines()).toHaveLength(0);
+    });
+
+    it("names each team when several fail, and asks every one even if a read in between fails", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const kite = { id: "kite", name: "Kite Lab", slug: "kite", members: 2 };
+        const behindBoth = [holds({ behind: true }), holds({ behind: true, itemId: "c2" }, kite)];
+        orbit.updateCopy.mockRejectedValue({ status: 500, code: "failed" });
+        await show(
+            { openScope: "me", publication: { kind: "none" }, linkOpens: false, latest: 3 },
+            { teams: behindBoth }
+        );
+        orbit.post.mockRejectedValueOnce({ status: 500, code: "failed" }).mockResolvedValue({ teams: behindBoth });
+        await press("shareStripUpdate");
+        await vi.waitFor(() => expect(orbit.updateCopy).toHaveBeenCalledTimes(2));
+        await flush();
+        const lines = [...document.querySelectorAll('[data-testid="shareStripRefused"]')].map((one) => one.textContent);
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toContain("Sunny Studio");
+        expect(lines[1]).toContain("Kite Lab");
+        warn.mockRestore();
+    });
+
     it("never says Just you when a Library has it: names one, counts several", async () => {
         const kite = { id: "kite", name: "Kite Lab", slug: "kite", members: 2 };
         const data = { openScope: "me", publication: { kind: "none" } as const, linkOpens: false };

@@ -212,7 +212,7 @@
         const version = model.publication.kind === "published" ? model.publication.version : model.latest;
         // One at a time: one place that fails is named and asked again on its own
         void holding.reduce<Promise<unknown>>(
-            (before, one) => before.then(() => teams.update(one.id, version)),
+            (before, one) => before.then(() => teams.update(one.id, version, one.copy)),
             Promise.resolve()
         );
     }
@@ -324,16 +324,18 @@
                 {:else if strip.kind === "live"}
                     <small>{$LL.chat.artifacts.liveBody()} {$LL.chat.artifacts.switchHelp()}</small>
                 {/if}
-                {#if $teams.refused}
-                    {@const refused = $teams.refused}
-                    <small class="bad" role="alert"
-                        >{reason(
-                            refused.code,
-                            known?.find((one) => one.id === refused.teamId)?.name ?? "",
-                            true
-                        )}</small
-                    >
-                {/if}
+                {#each strip.kind === "live" ? [] : strip.teams as one (one.id)}
+                    {#if $teams.refused[one.id]}
+                        <!-- Named where there is more than one, so each line is known for its team -->
+                        <small class="bad" role="alert" data-testid="shareStripRefused"
+                            >{strip.teams.length > 1 ? fill(words.theLibrary, { team: one.name }) + ": " : ""}{reason(
+                                $teams.refused[one.id],
+                                one.name,
+                                true
+                            )}</small
+                        >
+                    {/if}
+                {/each}
             </div>
         {/if}
 
@@ -833,8 +835,8 @@
                     <div><IconDoorExit font-size="19" /><span>{fill(words.keepsLast, { team: team.name })}</span></div>
                 </div>
                 {@const target = team}
-                {#if $teams.refused?.teamId === team.id}
-                    <p class="note bad" role="alert">{reason($teams.refused.code, team.name, true)}</p>
+                {#if $teams.refused[team.id]}
+                    <p class="note bad" role="alert">{reason($teams.refused[team.id], team.name, true)}</p>
                 {/if}
                 {#if checkFailed}
                     <p class="note bad" role="alert">{reason(checkFailed, team.name)}</p>
@@ -889,8 +891,8 @@
                         <small>{!byLink ? words.bringsLatest : older ? words.bringsPublished : words.bringsNext}</small>
                     </div>
                 {/if}
-                {#if $teams.refused?.teamId === team.id}
-                    <p class="note bad" role="alert">{reason($teams.refused.code, team.name, true)}</p>
+                {#if $teams.refused[team.id]}
+                    <p class="note bad" role="alert">{reason($teams.refused[team.id], team.name, true)}</p>
                 {/if}
                 {#if $teams.modern && copy.mine}
                     <button

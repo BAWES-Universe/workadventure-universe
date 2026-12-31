@@ -12,8 +12,8 @@ export type TeamsModel = {
     /** This Orbit keeps a Library up to date with Publish. One from before the panel does not: it is not asked to. */
     modern: boolean;
     pending?: string;
-    /** Why the last write for a team did not happen. */
-    refused?: { teamId: string; code: string };
+    /** Why a team's last write did not happen, by team: one that worked says nothing about another that did not. */
+    refused: Record<string, string>;
 };
 
 type Client = {
@@ -65,7 +65,7 @@ const codeOf = (error: unknown) =>
     error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : "failed";
 
 export function panelTeams(artifactId: string, api: () => Promise<Client> = client) {
-    let current: TeamsModel = { state: "loading", teams: [], modern: false };
+    let current: TeamsModel = { state: "loading", teams: [], modern: false, refused: {} };
     const { subscribe, set } = writable<TeamsModel>(current);
     let turn = 0;
     function patch(changes: Partial<TeamsModel>) {
@@ -97,7 +97,8 @@ export function panelTeams(artifactId: string, api: () => Promise<Client> = clie
     /** One write at a time; a second tap while it is on its way does nothing. */
     async function write(teamId: string, ask: (it: Client) => Promise<unknown>): Promise<boolean> {
         if (current.pending) return false;
-        patch({ pending: teamId, refused: undefined });
+        const others = Object.fromEntries(Object.entries(current.refused).filter(([id]) => id !== teamId));
+        patch({ pending: teamId, refused: others });
         let done = false;
         let changed: (() => void) | undefined;
         try {
@@ -106,7 +107,7 @@ export function panelTeams(artifactId: string, api: () => Promise<Client> = clie
             await ask(it);
             done = true;
         } catch (error) {
-            patch({ refused: { teamId, code: codeOf(error) } });
+            patch({ refused: { ...current.refused, [teamId]: codeOf(error) } });
         }
         await load();
         patch({ pending: undefined });
@@ -125,8 +126,9 @@ export function panelTeams(artifactId: string, api: () => Promise<Client> = clie
             const copy = copyOf(teamId);
             return copy ? write(teamId, (it) => it.follow(copy.itemId)) : Promise.resolve(false);
         },
-        update: (teamId: string, version: number) => {
-            const copy = copyOf(teamId);
+        /** `held`: the copy as it was when several were asked at once, so a read that fails in between skips none. */
+        update: (teamId: string, version: number, held?: LibraryTeam["copy"]) => {
+            const copy = copyOf(teamId) ?? held;
             return copy
                 ? write(teamId, (it) => it.update(copy.itemId, version, copy.latestVersion))
                 : Promise.resolve(false);
