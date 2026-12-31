@@ -317,6 +317,13 @@ describe('a reply that says it saved an artifact (Orbit #666)', () => {
         expect(claimsArtifactSaved('')).toBe(false);
     });
 
+    it('does not read the name of a made file as a claim (31 Dec, a file answered twice)', () => {
+        expect(claimsArtifactSaved("I made `multiplayer-artifacts-midas-31-dec.md`, a Markdown file (.md) with my vote. I haven't proofread it.")).toBe(false);
+        expect(claimsArtifactSaved('I made sales-dashboard.csv for you.')).toBe(false);
+        expect(claimsArtifactSaved("Here's **Team calculator.xlsx**, I've added the totals.")).toBe(false);
+        expect(claimsArtifactSaved("I've rebuilt the dashboard, and the notes are in notes.md.")).toBe(true);
+    });
+
     it('hears "is in this chat, open the card" and is not switched off by a "won\'t" in another sentence (8 Dec, the Autonode page that was never saved)', () => {
         const real =
             'The Autonode page is in this chat — open the card and it runs full-screen. What\'s in it: a real three.js landscape, day and night that moves the sun. ' +
