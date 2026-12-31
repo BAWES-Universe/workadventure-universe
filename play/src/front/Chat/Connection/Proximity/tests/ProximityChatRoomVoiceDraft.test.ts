@@ -356,6 +356,15 @@ describe("ProximityChatRoom: what a voice bot hears this person say (#1664)", ()
             ).toEqual([]);
         });
 
+        it("has no sign for one line that a yes can no longer send, and keeps its card for a tap", () => {
+            emit(waiting(true));
+            emit(waiting(false));
+            expect(get(voiceForMeStore)).toBeUndefined();
+            expect(drafts().map((draft) => draft.state)).toEqual(["review"]);
+            emit(waiting(true));
+            expect(get(voiceForMeStore)).toMatchObject({ byVoice: true });
+        });
+
         it("posts the words their card shows when they said yes out loud, once", () => {
             emit(waiting(true));
             const confirmed = hears("confirmed", "");

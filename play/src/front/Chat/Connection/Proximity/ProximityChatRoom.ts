@@ -1380,7 +1380,9 @@ export class ProximityChatRoom implements ChatRoom {
                 ? this.voiceWaiting.get(JSON.stringify([card.botSpaceUserId, card.botId, card.turnId]))?.since
                 : undefined;
         const left = since === undefined ? 0 : since + VOICE_SIGN_MS - Date.now();
-        if (!card?.botSpaceUserId || inView || left <= 0) {
+        // One line that a yes can't send (the bot has asked something of its own since) has no sign: its card waits for a tap
+        const nothingToSay = !!card && !card.byVoice && waitingCount(drafts, card) === 1;
+        if (!card?.botSpaceUserId || inView || left <= 0 || nothingToSay) {
             voiceForMeStore.set(undefined);
             return;
         }
