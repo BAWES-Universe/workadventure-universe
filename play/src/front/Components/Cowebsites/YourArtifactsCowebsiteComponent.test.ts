@@ -36,6 +36,8 @@ vi.mock("../../Artifacts/chatArtifactsList", async () => {
     return { ...real, yourArtifactsList: () => list };
 });
 
+import { destination } from "../../Artifacts/Discover/open";
+import { libraryDestination } from "../../Artifacts/Library/state";
 import { yourArtifactsList } from "../../Artifacts/chatArtifactsList";
 import type { ChatArtifact, ChatArtifactPage } from "../../Artifacts/ArtifactApi";
 import YourArtifactsCowebsiteComponent from "./YourArtifactsCowebsiteComponent.svelte";
@@ -108,5 +110,50 @@ describe("Your artifacts in the window", () => {
         let ids: string[] = [];
         list.subscribe((state) => (ids = state.artifacts.map((artifact) => artifact.id)))();
         expect(ids).toEqual(["b"]);
+    });
+
+    it("returns from the maker’s counts to the same row or a newly requested gallery tab", async () => {
+        const shared = { ...row("shared"), openScope: "link", opens7d: { opened: 23, capped: false } };
+        read.fetchPage.mockResolvedValueOnce({ artifacts: [shared, row("private")], total: 2, next: null });
+        await yourArtifactsList().refresh();
+        const request = vi.fn(() => new Promise<Response>(() => {}));
+        vi.stubGlobal("fetch", request);
+        try {
+            component = new YourArtifactsCowebsiteComponent({ target, props: { visible: true } });
+            const eyes = target.querySelectorAll<HTMLButtonElement>('[data-testid="artifactOpens"]');
+            expect(eyes).toHaveLength(1);
+            const eye = eyes[0];
+            const list = target.querySelector('[data-testid="yourArtifacts"]');
+            const inspect = async () => {
+                eye.click();
+                await tick();
+                expect(list?.classList.contains("hidden")).toBe(true);
+                expect(target.querySelector('[data-testid="opensDetail"]')).not.toBeNull();
+            };
+            await inspect();
+            target.querySelector<HTMLButtonElement>('button[aria-label="Back to Your artifacts"]')?.click();
+            await tick();
+            expect(list?.classList.contains("hidden")).toBe(false);
+            expect(document.activeElement).toBe(eye);
+
+            await inspect();
+            destination.set({ artifactId: "shared" });
+            await tick();
+            expect(list?.classList.contains("hidden")).toBe(false);
+            expect(target.querySelector('[data-testid="opensDetail"]')).toBeNull();
+            destination.set(undefined);
+            await tick();
+
+            await inspect();
+            libraryDestination.set({ teamId: "falcon" });
+            await tick();
+            expect(list?.classList.contains("hidden")).toBe(false);
+            expect(target.querySelector('[data-testid="opensDetail"]')).toBeNull();
+            expect(request).toHaveBeenCalledTimes(3);
+        } finally {
+            vi.unstubAllGlobals();
+            destination.set(undefined);
+            libraryDestination.set(undefined);
+        }
     });
 });
