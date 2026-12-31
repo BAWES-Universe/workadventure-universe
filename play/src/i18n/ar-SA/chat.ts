@@ -709,6 +709,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             usedUpTasks: "انتهت ردودك المخصصة للأهداف والمهام",
             usedUpAll: "انتهت ردودك",
             usedUpBack: "تعود الساعة {time}.",
+            usedUpChecking: "جارٍ التحقق من عودتها…",
             usedUpChat: "لا يزال بإمكانك الدردشة معي.",
             usedUpAgain: "عندما يتوفر المزيد، اطلب مني مجددًا.",
             askMore: "اطلب المزيد",

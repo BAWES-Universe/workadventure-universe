@@ -29,27 +29,28 @@
     $: open = !!job && isOpenBrickJob(job);
     $: helper = job ? ($myBricksStore ?? []).find((brick) => brick.id === job?.toId) : undefined;
     $: name = job ? helper?.name ?? job.toName : "";
-    // A time that has passed says nothing any more: they are back. The card waits for that time itself, then reads the
-    // job again, in case they have run out once more
-    let back = false;
-    let backTimer: ReturnType<typeof setTimeout> | undefined;
-    function waitUntilBack(resumesAt: string | null | undefined) {
-        clearTimeout(backTimer);
+    // What is used up stays on screen until Orbit says otherwise: a time passing here is not its answer. From then on
+    // the card says it is checking, and reads the job again
+    let passed = false;
+    let passTimer: ReturnType<typeof setTimeout> | undefined;
+    function waitFor(resumesAt: string | null | undefined) {
+        clearTimeout(passTimer);
         const left = resumesAt ? Date.parse(resumesAt) - Date.now() : undefined;
-        back = left !== undefined && left <= 0;
+        passed = left !== undefined && left <= 0;
         if (left !== undefined && left > 0) {
-            backTimer = setTimeout(() => {
-                back = true;
+            passTimer = setTimeout(() => {
+                passed = true;
                 refreshBrickJob(workId);
             }, left);
         }
     }
-    $: waitUntilBack(job?.usedUp?.resumesAt);
-    onDestroy(() => clearTimeout(backTimer));
-    $: usedUp = back ? undefined : job?.usedUp;
+    $: waitFor(job?.usedUp?.resumesAt);
+    onDestroy(() => clearTimeout(passTimer));
+    $: usedUp = job?.usedUp;
     $: usedUpText = usedUp
         ? [
-              usedUp.resumesAt
+              passed ? $LL.chat.brick.work.usedUpChecking() : "",
+              usedUp.resumesAt && !passed
                   ? $LL.chat.brick.work.usedUpBack({ time: replyLimitTime(usedUp.resumesAt, $locale) })
                   : "",
               usedUp.limit === "tasks" ? $LL.chat.brick.work.usedUpChat() : "",

@@ -171,7 +171,12 @@ async function readRecord(id: string, latest: () => boolean): Promise<number | u
             return undefined;
         }
         store.set(job);
-        return isOpenBrickJob(job) ? BRICK_WORK_POLL_MS : undefined;
+        if (isOpenBrickJob(job)) return BRICK_WORK_POLL_MS;
+        // The return time has passed here and Orbit still holds it (the clocks differ, say): read until they agree
+        const resumesAt = job.usedUp?.resumesAt;
+        if (!resumesAt || Date.parse(resumesAt) > Date.now()) return undefined;
+        unread.add(id);
+        return BRICK_WORK_IDLE_POLL_MS;
     } catch (error) {
         if (!latest()) return undefined;
         if ((error as { status?: number })?.status === 404) {

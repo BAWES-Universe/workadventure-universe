@@ -1185,6 +1185,7 @@ const chat: BaseTranslation = {
             usedUpTasks: "Your replies for goals and tasks are used up",
             usedUpAll: "Your replies are used up",
             usedUpBack: "They're back at {time}.",
+            usedUpChecking: "Checking if they're back…",
             usedUpChat: "You can still chat with me.",
             usedUpAgain: "When there's more, ask me again.",
             askMore: "Ask for more",
