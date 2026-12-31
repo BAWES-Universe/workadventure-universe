@@ -252,6 +252,30 @@ describe("the Share panel as drawn", () => {
         warn.mockRestore();
     });
 
+    it("keeps what failed said when the Libraries cannot be read after, and Try again reads before anything", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const kite = { id: "kite", name: "Kite Lab", slug: "kite", members: 2 };
+        const behindBoth = [holds({ behind: true }), holds({ behind: true, itemId: "c2" }, kite)];
+        orbit.updateCopy.mockRejectedValue({ status: 500, code: "failed" });
+        await show(
+            { openScope: "me", publication: { kind: "none" }, linkOpens: false, latest: 3 },
+            { teams: behindBoth }
+        );
+        orbit.post.mockRejectedValue({ status: 500, code: "failed" });
+        await press("shareStripUpdate");
+        await vi.waitFor(() => expect(orbit.updateCopy).toHaveBeenCalledTimes(2));
+        await flush();
+        const row = byTestId("shareLibraryUnknown")?.textContent ?? "";
+        expect(row).toContain("Sunny Studio");
+        expect(row).toContain("Kite Lab");
+        orbit.post.mockResolvedValue({ teams: behindBoth });
+        (byTestId("shareLibraryUnknown")?.querySelector("button") as HTMLButtonElement).click();
+        await vi.waitFor(() => expect(byTestId("shareStrip")).not.toBeNull());
+        expect(document.querySelectorAll('[data-testid="shareStripRefused"]')).toHaveLength(2);
+        expect(orbit.updateCopy).toHaveBeenCalledTimes(2);
+        warn.mockRestore();
+    });
+
     it("never says Just you when a Library has it: names one, counts several", async () => {
         const kite = { id: "kite", name: "Kite Lab", slug: "kite", members: 2 };
         const data = { openScope: "me", publication: { kind: "none" } as const, linkOpens: false };
