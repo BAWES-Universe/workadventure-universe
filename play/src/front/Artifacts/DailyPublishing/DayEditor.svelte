@@ -1,6 +1,7 @@
 <script lang="ts">
     import { onDestroy, tick } from "svelte";
     import type { Words } from "../../../i18n/dailyPublishing";
+    import { brickCalled } from "../artifactCredit";
     import { type Day, type Draft, type Item, type Pin, saveNote, savePin } from "./api";
     import { NOTE_MAX, WHY_MAX } from "./limits";
     import ProfilePins from "./ProfilePins.svelte";
@@ -121,7 +122,7 @@
         <div class="item">
             <button class="project" type="button" on:click={() => onOpen(item)}>
                 <bdi>{item.title}</bdi>
-                <small><bdi>{item.makerName}</bdi> · {words.version} {item.version}</small>
+                <small><bdi>{brickCalled(item.makerName)}</bdi> · {words.version} {item.version}</small>
             </button>
             {#if mayPin(item) && !pins.some((pin) => sameVersion(pin, item))}
                 <button type="button" disabled={pinState === "saving"} on:click={() => editPin(item)}
