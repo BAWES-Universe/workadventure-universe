@@ -4,6 +4,7 @@
  */
 import { decodeText, parseCsv } from "../../../FileViewer/textFiles";
 import { extensionOf, fileKindOf } from "../../../FileViewer/fileKinds";
+import { fetchStoredFile } from "../../../FileViewer/storedFile";
 
 export type PreviewKind = "picture" | "video" | "pdf" | "sheet" | "text" | "document" | "sound" | "code" | "other";
 
@@ -94,7 +95,7 @@ export function loadPreview(
     kind: PreviewKind,
     name: string,
     href: string,
-    fetcher: typeof fetch = (...args) => fetch(...args)
+    fetcher: typeof fetch = fetchStoredFile
 ): Promise<Drawn | undefined> {
     let held = drawn.get(href);
     if (!held) {

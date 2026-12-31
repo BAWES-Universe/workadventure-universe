@@ -741,10 +741,14 @@ describe("The Drive (approved items 28 and 36)", () => {
         });
     });
 
-    it("lets a tile read only what the chat's file server keeps, never an outside link on its own", () => {
+    it("lets a tile read only through the chat's file server, never an outside link on its own", () => {
         expect(previewLink({ bucket: "chat", fileId: "a.png" })).toContain("http://uploader.test/chat-file/chat/a.png");
         expect(previewLink({ url: "http://uploader.test/public/a.png" })).toBe("http://uploader.test/public/a.png");
-        expect(previewLink({ url: "https://elsewhere.example/track.png" })).toBeUndefined();
+        // A file kept as a link elsewhere is asked for at our file server, which serves only the files it keeps
+        expect(previewLink({ url: "https://bots.example/a.png" })).toBe(
+            "http://uploader.test/stored-file?link=https%3A%2F%2Fbots.example%2Fa.png"
+        );
+        expect(previewLink({ url: "https://elsewhere.example/track.png?who=me" })).toBeUndefined();
     });
 
     describe("Deleted files", () => {
