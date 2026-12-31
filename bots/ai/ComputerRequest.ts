@@ -1,5 +1,5 @@
 import { asksToTryAgain, finalCommand, mentionsResume, mentionsRetry, plainWords, reportsSomeoneElse, restartsFromScratch, retryCommand, retryDescription, saysGoOn, talksOfCarryingOn, heldCondition, STOPPING, CONDITION_START } from './ComputerTryAgain';
-import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, PAUSE_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
+import { CANCEL_JOB_TOOL, COMPUTER_JOBS_TOOL, JOB_FIRST_TOOL, PAUSE_JOB_TOOL, RESUME_JOB_TOOL, STOP_COMPUTER_TOOL, TELL_JOB_TOOL } from './ComputerControlTools';
 import { COMPUTER_TOOL, isComputerTool } from './ComputerTools';
 import { NEW_JOB_ASK_NOTE, NEW_JOB_CARD_NOTE, newJobAskSaid, stillRunningLine } from './ComputerTryAgainWords';
 import { quotedTitle } from './JobStatusLine';
@@ -135,6 +135,12 @@ const shortStatus = /^(?:(?:give|show|tell|send) me (?:an? |the )?)?(?:(?:curren
 const negated = / (?:don t|dont|do not|never|without|didn t ask you to|stop trying to|لا|بدون|ما ابي) (?:please |just )?(?:try|retry|re try|run|start|continue|resume|restart|cancel|pause|stop|do|تعيد|تكمل|تحاول|تبدا|تشغل|المحاولة) /;
 const assent = /^(?:yes|yeah|yep|sure|ok|okay|نعم|اي|ايه|ايوه|تمام)(?: please| لو سمحت)?$/;
 
+/** What the model is told when a turn said out loud (game #2004) asks for computer work that only a tap or a typed line may start or carry on. */
+export const SPOKEN_CONSENT_NOTE =
+    'Nothing was started or carried on: what is said out loud in a call does not start or carry on computer work. Say that they can type it in the chat, or tap the card when there is one.';
+/** The controls that start or carry on paid work, or pass the person's words to it: never run on words said out loud. */
+const TYPED_ONLY_CONTROLS: readonly string[] = [TELL_JOB_TOOL, RESUME_JOB_TOOL, JOB_FIRST_TOOL];
+
 const interruptTools: readonly string[] = [STOP_COMPUTER_TOOL, CANCEL_JOB_TOOL, PAUSE_JOB_TOOL];
 
 // “Pause it if the upload is complete” is a condition on the job's future, not an order to pause now (`heldCondition`). A condition on how the job is NOW, or a reason for the order, is an order to act now.
@@ -202,7 +208,8 @@ export function rememberAskedNewJob(line: ConversationMessage | undefined, room:
     deliveredOffers.set(line, { room, task: task.trim(), at });
 }
 
-function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined {
+/** The offer the person's newest message could accept, if any. Reading it uses nothing up. */
+function pendingOffer(memory: BotPlayerMemory | undefined): { task: string; answeredBy?: string } | undefined {
     const previous = memory?.conversationHistory?.at(-2);
     if (!previous || memory?.conversationHistory.at(-1)?.sender !== 'person' || memory.computerControls?.asks.size) return;
     const offer = deliveredOffers.get(previous);
@@ -212,7 +219,13 @@ function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined 
     if (typeof memory.dmEventTs !== 'number' || !Number.isFinite(memory.dmEventTs) || memory.dmEventTs <= offer.at) return;
     // Identical consecutive replies can share one history line. Only a replay of the same DM may reuse its offer.
     if (offer.answeredBy && offer.answeredBy !== memory.dmEventId) return;
-    offer.answeredBy = memory.dmEventId;
+    return offer;
+}
+
+function acceptedOffer(memory: BotPlayerMemory | undefined): string | undefined {
+    const offer = pendingOffer(memory);
+    if (!offer) return;
+    offer.answeredBy = memory!.dmEventId;
     return offer.task;
 }
 
@@ -321,7 +334,10 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
     const fresh = !!memory?.newJobAsked;
     const rejected = / (?:stop making|why are you making|don t make|dont make|do not make|no more|instead of) (?:an? |any )?artifacts? /.test(' ' + words + ' ');
     const requestedArtifact = /^(?:please )?(?:make|create|build|edit|change|update) (?:an? |the |my )?artifact\b/.test(words);
-    const yes = !fresh && assent.test(words);
+    // Words said out loud (game #2004) never start or carry on paid work, whatever they are: speech is misheard and overheard. No word list decides
+    // that: a start goes to the "Start a new job?" card and the other controls wait for a typed line, so no spoken word is read as a yes here
+    const spoken = memory?.dmSpoken === true;
+    const yes = !fresh && !spoken && assent.test(words);
     const command = finalCommand(message);
     // Repeating an artifact request may still use the artifact tools. It cannot authorize a paid computer start.
     const readOnly = !fresh && (rejected || statusOnly(message, command));
@@ -355,6 +371,7 @@ export function computerRequest(memory: BotPlayerMemory | undefined, fallback = 
         destination: computerOn && !requestedArtifact && browserDestination(' ' + words + ' '),
         retry: !fresh && !readOnly && retryCommand(command),
         assent: yes,
+        spoken,
         selection: words.match(/^(?:number |option |رقم )?([0-9٠-٩]+)$/)?.[1]?.replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - '٠'.charCodeAt(0))),
     };
 }
@@ -406,7 +423,10 @@ export function settleCarryOn(
  * words to use. `undefined` when this call is no such start (a retry, a message to a job, an accepted offer, a clear order, nothing on record).
  */
 export function askBeforeNewJob(request: ComputerRequest, name: string, args: Record<string, unknown>): { title: string | undefined; running: string | undefined; line: string | undefined } | undefined {
-    if (!request.askFirst || name !== COMPUTER_TOOL || args.try_again === true || request.offer) return undefined;
+    if (name !== COMPUTER_TOOL || args.try_again === true || request.offer) return undefined;
+    // Said out loud, every start goes to the card, also with no job on record. What refuses a start outright still does (`blockedComputerCall`)
+    const card = request.spoken ? !request.readOnly && !request.carriesOn && !request.decline && !request.control && !request.conditionalControl : request.askFirst;
+    if (!card) return undefined;
     const title = typeof args.job === 'string' ? args.job.replace(/\s+/g, ' ').trim().slice(0, 120) : '';
     const running = request.runningTitle;
     // A job is running: the fixed line the mock shows. With only an ended job on record there is no line of its own (the card asks alone, and the model says in a sentence that nothing started);
@@ -450,11 +470,14 @@ export function blockedComputerCall(
     if (request.offer && name !== COMPUTER_TOOL) return 'They accepted only the offered task.';
     if (request.control && name !== request.control) return 'Only the requested control is allowed.';
     if (request.decline && name !== TELL_JOB_TOOL) return 'They declined. Nothing was started or changed.';
+    if (request.spoken && TYPED_ONLY_CONTROLS.includes(name)) return SPOKEN_CONSENT_NOTE;
     if (name !== COMPUTER_TOOL) return;
     if (request.offer) {
         if (args.try_again === true || memory?.computerRetry || acceptedOffer(memory) !== request.offer) return 'This answer cannot authorize that job.';
         return;
     }
+    // A start said out loud is asked on the card (`askBeforeNewJob`); one that got no card (a retry, a call with no title) is not made at all
+    if (request.spoken) return SPOKEN_CONSENT_NOTE;
     if (args.try_again === true) {
         if (request.retry) return;
         if (request.assent && memory?.computerRetry && args.pick == null) return;

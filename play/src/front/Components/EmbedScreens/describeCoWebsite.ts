@@ -7,7 +7,6 @@ import { FileViewerCoWebsite } from "../../WebRtc/CoWebsite/FileViewerCoWebsite"
 import { ArtifactCoWebsite } from "../../WebRtc/CoWebsite/ArtifactCoWebsite";
 import { YourArtifactsCoWebsite } from "../../WebRtc/CoWebsite/YourArtifactsCoWebsite";
 import { TeamCopyCoWebsite } from "../../WebRtc/CoWebsite/TeamCopyCoWebsite";
-import { ShowcaseWorkCoWebsite } from "../../WebRtc/CoWebsite/ShowcaseWorkCoWebsite";
 import { artifactKindOf } from "../../Artifacts/artifactCard";
 import { fill, libraryWords } from "../../../i18n/library";
 import { DriveCoWebsite } from "../../WebRtc/CoWebsite/DriveCoWebsite";
@@ -60,10 +59,6 @@ export function describeCoWebsite(coWebsite: CoWebsite, texts: TranslationFuncti
             line: team ? fill(words.teamBar, { team }) : "",
             badge: artifactBadge(artifactKindOf(kind), texts),
         };
-    }
-    if (coWebsite instanceof ShowcaseWorkCoWebsite) {
-        const { title, kind, maker } = get(coWebsite.summary);
-        return { name: title, line: maker, badge: artifactBadge(artifactKindOf(kind), texts) };
     }
     if (coWebsite instanceof YourArtifactsCoWebsite) {
         return {

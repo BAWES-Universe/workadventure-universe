@@ -2,32 +2,33 @@
     import { onDestroy, tick } from "svelte";
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
-    import { wordsFor } from "../../../i18n/dailyPublishing";
+    import { sharePanelWords } from "../../../i18n/sharePanel";
     import { SEARCH_MAX } from "../../../common/Discover";
     import { localUserStore } from "../../Connection/LocalUserStore";
-    import { getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
-    import { append, emptyPage, fresh, home, readPage, type Query } from "./model";
+    import { openSharePanel } from "../Share/open";
+    import { getListedArtifact, getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
+    import { append, emptyPage, fresh, home, readPage, sameItem, type Query } from "./model";
     import { openCard } from "./target";
     import Card from "./Card.svelte";
     import SavedTabs from "./Saved/SavedTabs.svelte";
-    import ShowcasePage from "./Showcase/ShowcasePage.svelte";
-    import ShowcaseRow from "./Showcase/ShowcaseRow.svelte";
-    import { loadRoomShowcase } from "./Showcase/state";
-    import type { Destination, ShowcaseDestination } from "./open";
-    import { IconSearch, IconX } from "@wa-icons";
+    import { IconChevronLeft, IconSearch, IconX } from "@wa-icons";
 
     export let visible: boolean;
-    export let focus: Destination | undefined = undefined;
+    export let focus: { artifactId?: string; maker?: string; yours?: boolean } | undefined = undefined;
 
     let expanded = false;
-    // A universe's Showcase page, over the home feed
-    let showcase: ShowcaseDestination | undefined;
     let view: HTMLElement;
     let input = "";
     let query = fresh();
     let shelves: Shelf[] = [];
     let page = emptyPage();
     let picks: DiscoverCard[] = [];
+    // The maker's own card, when they came from Share to see it: first on the home view, and marked for them alone
+    let mine: DiscoverCard | undefined;
+    $: ownId = focus?.yours ? focus.artifactId : undefined;
+    $: panelWords = sharePanelWords($locale);
+    $: first = mine && home(query) ? mine : undefined;
+    $: fresher = first ? page.items.filter((card) => !sameItem(card, first)) : [];
     let since = 0;
     let recorded = false;
     let loading = false;
@@ -59,14 +60,6 @@
             : undefined
         : shelf?.label[lang];
     $: newer = since && home(query) ? page.items.filter((card) => Date.parse(card.listedAt) > since) : [];
-    // Little to show: the front page with only a few things on it, or a shelf with nothing. Say why it is quiet and offer
-    // to make something. A search that found nothing says "No results" instead.
-    $: quiet =
-        !loading &&
-        !error &&
-        !query.search &&
-        !page.next &&
-        (home(query) ? page.items.length < 6 : page.items.length === 0);
     $: show(visible, focus);
 
     // Keep only the previous successful visit time in this tab. Do not label older items as new.
@@ -92,47 +85,11 @@
         );
     }
 
-    let making = false;
-    let makeFailed = false;
-    async function makeWithBrick() {
-        if (making) return;
-        making = true;
-        makeFailed = false;
-        try {
-            const { openBrickChat } = await import("../../Chat/Bricks/BrickChat");
-            const { ownBrickId } = await import("../../Chat/Bricks/OwnBrick");
-            const signedIn = localUserStore.isLogged();
-            const opened = await openBrickChat(await ownBrickId(signedIn));
-            // The guests' Brick has no chat room to hand back: it opens its own screen.
-            if (signedIn && !opened) makeFailed = true;
-        } catch {
-            makeFailed = true;
-        } finally {
-            // eslint-disable-next-line require-atomic-updates -- further taps return while this one is in flight.
-            making = false;
-        }
-    }
-
     function container() {
         return view?.closest<HTMLElement>(".list") ?? view?.parentElement;
     }
     function remember() {
         scroll = container()?.scrollTop ?? 0;
-    }
-    function toTop(top: number) {
-        void tick().then(() => {
-            const list = container();
-            if (list) list.scrollTop = top;
-        });
-    }
-    function showShowcase(to: ShowcaseDestination) {
-        if (!showcase) remember();
-        showcase = to;
-        toTop(0);
-    }
-    function leaveShowcase() {
-        showcase = undefined;
-        toTop(scroll);
     }
     function show(active: boolean, destination: typeof focus) {
         if (!active) {
@@ -145,13 +102,13 @@
         if (destination !== lastFocus) {
             lastFocus = destination;
             input = "";
-            query = { ...fresh(), artifactId: destination?.artifactId };
-            showcase = destination?.showcase;
+            // To see their own card the maker lands on the home view; any other link to one creation shows it alone
+            query = { ...fresh(), artifactId: destination?.yours ? undefined : destination?.artifactId };
+            mine = undefined;
             pages = 1;
             scroll = 0;
         } else if (wasVisible) return;
         wasVisible = true;
-        void loadRoomShowcase();
         void read(false);
     }
 
@@ -169,10 +126,17 @@
             picks = [];
         }
         try {
-            const [rows, first, chosen] = await Promise.all([
+            const own = !more && home(selected) && focus?.yours ? focus.artifactId : undefined;
+            const [rows, first, chosen, listed] = await Promise.all([
                 more ? shelves : getShelves(),
                 readPage(selected, start),
                 !more && home(selected) ? getPage("picks", "").catch(() => undefined) : undefined,
+                // No longer listed: Discover reads as it always does
+                own
+                    ? getListedArtifact(own)
+                          .then((found) => found.item)
+                          .catch(() => undefined)
+                    : undefined,
             ]);
             if (request !== turn) return;
             let current = first;
@@ -186,6 +150,7 @@
             // eslint-disable-next-line require-atomic-updates -- The request generation is checked after each await.
             shelves = rows;
             if (!more) picks = chosen?.items ?? [];
+            if (!more && home(selected)) mine = listed;
             if (home(selected) && !focus?.maker) visit();
             if (more) pages++;
             // eslint-disable-next-line require-atomic-updates -- A newer request invalidates this entire turn.
@@ -245,7 +210,17 @@
 </script>
 
 <section class="gallery ph-no-capture" bind:this={view} dir={lang === "ar" ? "rtl" : "ltr"} aria-label={words.title}>
-    {#if !expanded && !showcase}
+    {#if ownId}
+        <button
+            type="button"
+            class="back"
+            data-testid="discoverBackToShare"
+            on:click={() => openSharePanel(ownId ?? "")}
+        >
+            <span class="turn" aria-hidden="true"><IconChevronLeft font-size="18" /></span>{panelWords.backToShare}
+        </button>
+    {/if}
+    {#if !expanded}
         <form role="search" on:submit|preventDefault={search}>
             <button type="submit" aria-label={words.search}><IconSearch font-size="17" /></button>
             <input
@@ -287,107 +262,69 @@
             <button type="button" on:click={retry}>{words.retry}</button>
         </div>
     {/if}
-    {#if showcase}
-        <!-- Kept while a maker's page covers it, so that its way back leads here -->
-        <div class="showcase" hidden={expanded}>
-            <!-- Another universe's Showcase is another page: nothing of the last one may stay -->
-            {#key showcase.universeId}
-                <ShowcasePage at={showcase} {visible} onOpen={open} show={showShowcase} close={leaveShowcase} />
-            {/key}
-        </div>
-    {:else if home(query) && !error && !expanded}
-        <ShowcaseRow onOpen={open} show={showShowcase} />
-    {/if}
-    <div class="browse" hidden={!!showcase && !expanded}>
-        <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded>
-            {#if home(query) && picks.length}
-                <div class="title">
-                    <h3>{words.picks}</h3>
-                    <small>{words.pickedBy}</small>
-                    <button type="button" on:click={() => select({ ...fresh(), shelf: "picks" })}>{words.seeAll}</button
-                    >
-                </div>
-                <div class="rail">
-                    {#each picks as card (card.listingId)}
-                        <Card {card} onOpen={open} />
-                    {/each}
-                </div>
-            {/if}
-            {#if page.items.length}
-                {#if home(query)}
-                    <div class="title">
-                        <h3>{newer.length ? words.since.replace("{date}", visitDate(since, $locale)) : heading}</h3>
-                        <button
-                            type="button"
-                            data-testid="discoverAllNew"
-                            on:click={() => select({ ...fresh(), allNew: true })}>{words.seeAll}</button
-                        >
-                    </div>
-                {:else if heading}<h3>{heading}</h3>{/if}
-                <div class="grid" class:preview={home(query)}>
-                    {#each home(query) ? (newer.length ? newer : page.items).slice(0, 6) : page.items as card (card.listingId)}
-                        <Card {card} onOpen={open} />
-                    {/each}
-                </div>
-            {:else if !loading && !error && query.search}
-                <p role="status">{words.noResults}</p>
-            {/if}
-            {#if quiet}
-                <div class="new-here" data-testid="discoverQuiet">
-                    <p role="status">{words.newHere}</p>
-                    <button type="button" data-testid="discoverMake" disabled={making} on:click={makeWithBrick}
-                        >{words.makeWithBrick}</button
-                    >
-                    {#if makeFailed}<p role="alert">{wordsFor($locale).brickUnavailable}</p>{/if}
-                </div>
-            {/if}
-            {#if loading}
-                <div class="loading" role="status" aria-busy="true" />
-            {:else if page.next && !error && !home(query)}
-                <button type="button" class="more" on:click={() => read(true)}>{words.more}</button>
-            {/if}
-            {#if shelf?.slug === "games" && !query.search && !query.format}
-                <!-- The shelf itself, narrowed to templates. Tapping the shelf's chip shows everything on it again. -->
-                <button
-                    type="button"
-                    class="games"
-                    on:click={() => select({ ...fresh(), shelf: query.shelf, format: "brick_template" })}
-                    ><span aria-hidden="true">＋</span> {words.gameTemplates} · <strong>{words.seeAll}</strong></button
+    <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded>
+        {#if first}
+            <div class="title">
+                <h3>{heading ?? ""}</h3>
+                <button type="button" data-testid="discoverAllNew" on:click={() => select({ ...fresh(), allNew: true })}
+                    >{words.seeAll}</button
                 >
-            {/if}
-        </SavedTabs>
-    </div>
+            </div>
+            <div class="grid">
+                <Card card={first} yours onOpen={open} />
+                {#each fresher.slice(0, 5) as card (card.listingId)}
+                    <Card {card} onOpen={open} />
+                {/each}
+            </div>
+        {:else if home(query) && picks.length}
+            <div class="title">
+                <h3>{words.picks}</h3>
+                <small>{words.pickedBy}</small>
+                <button type="button" on:click={() => select({ ...fresh(), shelf: "picks" })}>{words.seeAll}</button>
+            </div>
+            <div class="rail">
+                {#each picks as card (card.listingId)}
+                    <Card {card} onOpen={open} />
+                {/each}
+            </div>
+        {/if}
+        {#if page.items.length && !first}
+            {#if home(query)}
+                <div class="title">
+                    <h3>{newer.length ? words.since.replace("{date}", visitDate(since, $locale)) : heading}</h3>
+                    <button
+                        type="button"
+                        data-testid="discoverAllNew"
+                        on:click={() => select({ ...fresh(), allNew: true })}>{words.seeAll}</button
+                    >
+                </div>
+            {:else if heading}<h3>{heading}</h3>{/if}
+            <div class="grid" class:preview={home(query)}>
+                {#each home(query) ? (newer.length ? newer : page.items).slice(0, 6) : page.items as card (card.listingId)}
+                    <Card {card} onOpen={open} />
+                {/each}
+            </div>
+        {:else if !loading && !error && !first}
+            <p role="status">{query.search ? words.noResults : words.empty}</p>
+        {/if}
+        {#if loading}
+            <div class="loading" role="status" aria-busy="true" />
+        {:else if page.next && !error && !home(query)}
+            <button type="button" class="more" on:click={() => read(true)}>{words.more}</button>
+        {/if}
+        {#if shelf?.slug === "games" && !query.search && !query.format}
+            <!-- The shelf itself, narrowed to templates. Tapping the shelf's chip shows everything on it again. -->
+            <button
+                type="button"
+                class="games"
+                on:click={() => select({ ...fresh(), shelf: query.shelf, format: "brick_template" })}
+                ><span aria-hidden="true">＋</span> {words.gameTemplates} · <strong>{words.seeAll}</strong></button
+            >
+        {/if}
+    </SavedTabs>
 </section>
 
 <style>
-    .browse:not([hidden]),
-    .showcase:not([hidden]) {
-        display: contents;
-    }
-    .new-here {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        /* Room to scroll it clear of the chat button that floats over a phone's sheet. */
-        margin-bottom: 84px;
-        padding: 16px;
-        border-radius: 16px;
-        background: #ffffff0d;
-        border: 1px solid #ffffff14;
-    }
-    .new-here p {
-        margin: 0;
-        font-size: 14px;
-        color: #d9d4e6;
-    }
-    .new-here button {
-        min-height: 44px;
-        padding: 0 18px;
-        border-radius: 24px;
-        font-weight: 700;
-        font-size: 15px;
-        background: linear-gradient(110deg, #8428ff, #4654fa);
-    }
     .gallery {
         display: flex;
         flex-direction: column;
@@ -501,6 +438,22 @@
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 16px 10px;
+    }
+    .back {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        align-self: flex-start;
+        min-height: 32px;
+        font-size: 14px;
+        font-weight: 600;
+        color: #d7c7ff;
+    }
+    .gallery[dir="rtl"] .turn {
+        transform: scaleX(-1);
+    }
+    .turn {
+        display: inline-flex;
     }
     .games {
         text-align: start;

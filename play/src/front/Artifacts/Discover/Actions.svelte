@@ -11,8 +11,6 @@
 
     export let card: DiscoverCard;
     export let compact = false;
-    // For work that only a Showcase's members can open: it cannot be starred or reported
-    export let plain = false;
     let busy = false;
     let menu = false;
     let trigger: HTMLButtonElement;
@@ -138,21 +136,19 @@
     {#if !compact || menu}
         <div class="tools" use:watch>
             <slot name="before" />
-            {#if !plain}
-                <button
-                    type="button"
-                    class="star"
-                    class:active={card.starred}
-                    aria-label={card.starred ? words.unstar : words.star}
-                    aria-pressed={card.starred}
-                    disabled={busy}
-                    data-testid="discoverStar"
-                    on:click={() => save(!card.starred)}
-                >
-                    {#if card.starred}<IconStarFilled font-size="18" />{:else}<IconStar font-size="18" />{/if}
-                    {card.starred ? words.unstar : words.star}
-                </button>
-            {/if}
+            <button
+                type="button"
+                class="star"
+                class:active={card.starred}
+                aria-label={card.starred ? words.unstar : words.star}
+                aria-pressed={card.starred}
+                disabled={busy}
+                data-testid="discoverStar"
+                on:click={() => save(!card.starred)}
+            >
+                {#if card.starred}<IconStarFilled font-size="18" />{:else}<IconStar font-size="18" />{/if}
+                {card.starred ? words.unstar : words.star}
+            </button>
             <slot name="extra" />
             {#if card.listingId}
                 <button

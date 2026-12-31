@@ -58,7 +58,7 @@
         type BotAskTap,
     } from "../../Bots/BotAsk";
     import { chatSheetLayoutStore, chatSheetSnapStore } from "../../ChatSheetStore";
-    import { cardToShow, waitingCount } from "../../Bots/BotVoiceDraft";
+    import { cardToShow } from "../../Bots/BotVoiceDraft";
     import {
         PERSON_COLOUR_CONTEXT,
         NAME_BY_CHAT_ID_CONTEXT,
@@ -331,8 +331,8 @@
     }
     onDestroy(() => voiceWordsSubscription?.unsubscribe());
     onDestroy(() => callBarInChatStore.set(false));
-    function editVoiceDraft(turnId: string, botId: string) {
-        const words = proximityRoom?.editVoiceDraft(turnId, botId);
+    function editVoiceDraft(turnId: string) {
+        const words = proximityRoom?.editVoiceDraft(turnId);
         if (words !== undefined) messageInputBarRef?.putText(words);
     }
     $: matrixRoom = room instanceof MatrixChatRoom ? room : undefined;
@@ -1649,7 +1649,7 @@
                 </div>
                 {#if partnerBotId !== undefined && $canCall && !$botCallStore}
                     <div class="flex h-12 w-12 shrink-0 items-center justify-center">
-                        <CallButton onCall={() => void startCallWith(partnerBotId, $roomName)} />
+                        <CallButton onCall={() => void startCallWith(partnerBotId, $roomName, room)} />
                     </div>
                 {/if}
                 {#if matrixRoom}
@@ -2030,10 +2030,9 @@
                     <!-- One card at most: with two voice bots in a bubble, the one addressed last -->
                     <VoiceDraftCard
                         draft={voiceDraftCard}
-                        waiting={waitingCount($voiceDrafts, voiceDraftCard)}
                         onEdit={editVoiceDraft}
-                        onSend={(turnId, botId) => proximityRoom?.sendVoiceDraft(turnId, botId)}
-                        onDiscard={(turnId, botId) => proximityRoom?.discardVoiceDraft(turnId, botId)}
+                        onSend={(turnId) => proximityRoom?.sendVoiceDraft(turnId)}
+                        onDiscard={(turnId) => proximityRoom?.discardVoiceDraft(turnId)}
                     />
                 {/if}
                 {#key room.id}

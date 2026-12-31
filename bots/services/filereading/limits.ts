@@ -43,6 +43,23 @@ export const READ_LIMITS = {
         /** The most tabs listed by name. */
         maxTabsListed: 5000,
     },
+    /**
+     * A PDF's pages as pictures. The size is the one a model sees without shrinking it (Claude's standard tier: 1568 px on the long
+     * edge and 1568 patches of 28 px), and past 20 pictures the Claude API holds a request to stricter limits:
+     * https://platform.claude.com/docs/en/build-with-claude/vision
+     */
+    pages: {
+        /** The most page pictures one reply is given, across all its files. */
+        perReply: 20,
+        longEdge: 1568,
+        maxPatches: 1568,
+        patch: 28,
+        jpegQuality: 85,
+        /** A small page is drawn no larger than this many times its own size. */
+        maxScale: 3,
+        /** A picture inside a page with more pixels than this is left out rather than unpacked. */
+        maxImagePixels: 40_000_000,
+    },
     /** The most bytes a reader may write back to the bot server. */
     maxOutputBytes: 64 * MiB,
 };

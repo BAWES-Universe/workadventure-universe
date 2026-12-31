@@ -2,6 +2,7 @@
     import { createEventDispatcher, onMount } from "svelte";
     import { locale } from "../../i18n/i18n-svelte";
     import { extensionOf } from "./fileKinds";
+    import { fetchStoredFile, storedFileLink } from "./storedFile";
     import {
         allowedFile,
         byteLimit,
@@ -120,16 +121,21 @@
                     const uploader = url.startsWith("blob:")
                         ? undefined
                         : (await import("../Enum/EnvironmentVariable")).UPLOADER_URL;
-                    if (!allowedFile(url, uploader, window.location.href)) return { reason: "unknown" };
+                    // A file at its storage's own address is shown but cannot be read there: the file server reads it for us.
+                    const address = allowedFile(url, uploader, window.location.href)
+                        ? url
+                        : storedFileLink(url, uploader);
+                    if (!address) return { reason: "unknown" };
                     // Only the uploader's canonical chat-file path redirects to a managed storage bucket.
                     const bucket = /^\/chat-file\/[^/]+\/[a-f\d-]+\.[a-z\d]+$/i.test(
-                        new URL(url, window.location.href).pathname
+                        new URL(address, window.location.href).pathname
                     );
-                    const response = await fetch(url, {
+                    const response = await fetchStoredFile(address, {
                         signal: controller.signal,
                         redirect: bucket ? "follow" : "error",
                     });
-                    if (!response.ok) return { reason: "damaged" };
+                    // The file server answers only for its own files, so anything else it refuses is just a link.
+                    if (!response.ok) return { reason: address.includes("/stored-file?link=") ? "unknown" : "damaged" };
                     blob = await cappedBlob(response, limit);
                 }
                 if (!blob || blob.size > limit) return { reason: "large" };

@@ -15,6 +15,7 @@ import {
     wordsOutsideCards,
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
+import { CALL_SPOKEN_KEY, callSpokenOf } from "@workadventure/shared-utils/src/Space/callSpaceName";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
@@ -296,6 +297,7 @@ export class MatrixChatMessage implements ChatMessage {
     private groupMembers: Writable<MatrixChatMessage[]> | undefined;
     /** This message as the single file it is, inside its gallery: its own type and its own content (the gallery's are the whole send's). */
     private firstFile: MatrixChatMessage | undefined;
+    readonly spoken: boolean | undefined;
     readonly canReact = writable(true);
     readonly canReply = writable(true);
     private isShown = false;
@@ -339,6 +341,8 @@ export class MatrixChatMessage implements ChatMessage {
         this.transcriptNotice = this.transcriptOf !== undefined;
         this.ask = writable(readBotAsk(event.getSender(), this.stepsContent(), this.latestContentReceivedAt()));
         this.date = event.getDate();
+        // A line of a call with this chat's bot (game #2004): the mic mark beside its time
+        this.spoken = callSpokenOf(event.getOriginalContent()?.[CALL_SPOKEN_KEY]) ? true : undefined;
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
         this.content = this.initMessageContent();

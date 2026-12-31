@@ -29,7 +29,7 @@ export type CallEnd = "you" | "bot" | "quiet" | "unavailable";
 export interface WalkUp {
     id: string;
     name: string;
-    /** Their account id, which finds their Woka on the map (the picture the other request cards show). */
+    /** Their account id. */
     uuid?: string;
 }
 
