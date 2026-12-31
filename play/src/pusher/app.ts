@@ -36,6 +36,7 @@ import { BanController } from "./controllers/BanController";
 import { LinkPreviewController } from "./controllers/LinkPreviewController";
 import { ArtifactController } from "./controllers/ArtifactController";
 import { EmojiController } from "./controllers/EmojiController";
+import { DailyPublishingController } from "./controllers/DailyPublishingController";
 
 class App {
     private readonly app: Application;
@@ -118,6 +119,7 @@ class App {
         new LinkPreviewController(this.app);
         new ArtifactController(this.app);
         new EmojiController(this.app);
+        new DailyPublishingController(this.app);
 
         const staticOptions = {
             extensions: [
