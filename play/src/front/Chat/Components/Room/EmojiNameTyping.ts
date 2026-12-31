@@ -26,6 +26,9 @@ const BEFORE = String.raw`(?<=^|[\s\u200B"'(\[{<>*~“‘«،]|\p{Extended_Picto
 const OPEN = new RegExp(`${BEFORE}:([a-z0-9_+\\-]{2,64})$`, "iu");
 const FINISHED = new RegExp(`${BEFORE}:([a-z0-9_+\\-]{1,64}):$`, "iu");
 
+// Code, as Markdown has it: from a run of backticks to the next run of the same length, or to the end while open
+const CODE = /(?<!`)(`+)(?!`)(?:[\s\S]*?(?<!`)\1(?!`)|[\s\S]*$)/g;
+
 /** The words typed on the cursor's line, up to the cursor. A box can hold one line as several pieces of text. */
 function lineBefore(node: Text, offset: number): string {
     let line = node.data.slice(0, offset);
@@ -57,7 +60,9 @@ function inCodeOrAddress(box: HTMLElement, node: Text, offset: number, line: str
     const all = document.createRange();
     all.setStart(box, 0);
     all.setEnd(node, offset);
-    return (all.toString().split("`").length - 1) % 2 === 1;
+    // Code that is still open takes in a letter put after the words; closed code ends before it
+    const probe = `${all.toString()}x`;
+    return [...probe.matchAll(CODE)].some((code) => code.index + code[0].length === probe.length);
 }
 
 export function typedName(box: HTMLElement): TypedName | undefined {
@@ -158,22 +163,24 @@ export function namesAsEmoji(
         `(?:^|&nbsp;|[\\s\\u200B"'(\\[{*~“‘«،]|\\p{Extended_Pictographic}|\\p{Emoji_Modifier}|\\uFE0F)$`,
         "u"
     );
-    // Every other piece between backticks is code
-    return words
-        .split("`")
-        .map((piece, index) => {
-            if (index % 2 === 1) return piece;
-            let replacedTo = -1;
-            return piece.replace(/:([a-z0-9_+-]{1,64}):/gi, (whole: string, name: string, at: number) => {
-                const before = piece.slice(0, at);
-                if (at !== replacedTo && !afterBoundary.test(before)) return whole;
-                const word = before.slice(before.search(/(?:(?!&nbsp;)\S)*$/));
-                if (word.includes("://") || /^www\./i.test(word)) return whole;
-                const emoji = own.has(name.toLowerCase()) ? undefined : emojiCalled(emojis, name.toLowerCase());
-                if (!emoji) return whole;
-                replacedTo = at + whole.length;
-                return withTone(emoji, tone);
-            });
-        })
-        .join("`");
+    const convert = (piece: string): string => {
+        let replacedTo = -1;
+        return piece.replace(/:([a-z0-9_+-]{1,64}):/gi, (whole: string, name: string, at: number) => {
+            const before = piece.slice(0, at);
+            if (at !== replacedTo && !afterBoundary.test(before)) return whole;
+            const word = before.slice(before.search(/(?:(?!&nbsp;)\S)*$/));
+            if (word.includes("://") || /^www\./i.test(word)) return whole;
+            const emoji = own.has(name.toLowerCase()) ? undefined : emojiCalled(emojis, name.toLowerCase());
+            if (!emoji) return whole;
+            replacedTo = at + whole.length;
+            return withTone(emoji, tone);
+        });
+    };
+    let converted = "";
+    let from = 0;
+    for (const code of words.matchAll(CODE)) {
+        converted += convert(words.slice(from, code.index)) + code[0];
+        from = code.index + code[0].length;
+    }
+    return converted + convert(words.slice(from));
 }

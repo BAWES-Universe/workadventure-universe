@@ -75,6 +75,10 @@ describe("names left in words that are being sent", () => {
         "https://example.com/(:smile:",
         "`:smile:`",
         "```\n:smile:\n```",
+        "``:smile:``",
+        "`` a ` :smile: ``",
+        "````\n```\n:smile:\n````",
+        "``:smile:` still open",
         ":happy:",
         ":nothing_here:",
     ])("leaves %s alone", (words) => {
@@ -84,6 +88,10 @@ describe("names left in words that are being sent", () => {
 
 it("leaves a name the universe's own emoji has, which travels as its name", () => {
     expect(namesAsEmoji(":smile: :joy:", all, 0, new Set(["smile"]))).toBe(":smile: 😂");
+});
+
+it("turns names that follow a closed code span, however many backticks fence it", () => {
+    expect(namesAsEmoji("``a ` b`` :smile: `c` :joy:", all)).toBe("``a ` b`` 😄 `c` 😂");
 });
 
 describe("typing a name in the message box", () => {
@@ -196,7 +204,7 @@ describe("typing a name in the message box", () => {
         expect(options()).toEqual([]);
     });
 
-    it.each([":happy:", "10:30", "see https://a.b/:smile:", "`:smile:", "note:smile:"])(
+    it.each([":happy:", "10:30", "see https://a.b/:smile:", "`:smile:", "``a ` :smile:", "note:smile:"])(
         "leaves %s as typed",
         async (words) => {
             await type(words);
