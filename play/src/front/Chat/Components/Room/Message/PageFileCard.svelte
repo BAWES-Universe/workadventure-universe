@@ -366,7 +366,10 @@
     /** The words of an artifact's card. The size shows only where it helps before the tap. */
     function brickLine(maker: string | undefined, bytes: number | undefined): string {
         if (maker === undefined) return kindWords;
-        const by = $LL.chat.artifacts.cardBy({ kind: artifactKindName("page", $LL), maker });
+        const by = $LL.chat.artifacts.cardBy({
+            kind: artifactKindName("page", $LL),
+            by: $LL.chat.artifacts.by({ maker }),
+        });
         if (bytes === undefined || (url !== undefined && bytes <= PAGE_AUTO_BYTES)) return by;
         return `${by} · \u2066${formatFileSize(bytes).replace(" ", "\u00a0")}\u2069`;
     }

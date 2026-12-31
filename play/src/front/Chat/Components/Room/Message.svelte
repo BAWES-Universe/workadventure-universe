@@ -23,7 +23,8 @@
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
-    import { bodyShownWithCard } from "../../LinkPreview/ChatLinkKind";
+    import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
+    import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
     import { pageCardStandsAlone, showsPageAsCard } from "./MessageActions/messageActions";
     import MessageOptions from "./MessageOptions.svelte";
     import MessageImage from "./Message/MessageImage.svelte";
@@ -276,6 +277,26 @@
     );
     $: shownBody = typeof $shownContent?.body === "string" ? $shownContent.body.trim() : "";
 
+    // A room link that is the whole message is its card, with no bubble behind it, as an artifact is. Under a quote or a
+    // "forwarded" line, and while its words are edited or did not go out, it stays in the bubble those need.
+    $: bareRoomCard =
+        hasLinkCard &&
+        shownBody === "" &&
+        !artifactCard &&
+        !cardsDrawn &&
+        roomLinkOfChat(previewedLinkOf(previewBody ?? "") ?? "") !== undefined &&
+        !message.roomLink &&
+        !message.voiceReply &&
+        !message.brickWork &&
+        !quotedMessage &&
+        !$content?.forwarded &&
+        !$isDeleted &&
+        !deleting &&
+        !deleteFailed &&
+        !notSent &&
+        !showNotSentLine &&
+        $selectedChatMessageToEdit?.id !== id;
+
     const reactionsWithUsers = derived(
         [reactions, ...Array.from(reactions.values()).map((reaction) => reaction.users)],
         ([$reactions, ...$users]) => {
@@ -371,6 +392,7 @@
             !isAnswers &&
             !artifactCard &&
             !pageAlone &&
+            !bareRoomCard &&
             replyDepth === 0
                 ? 'bg-contrast'
                 : ''}
@@ -379,6 +401,7 @@
             !$isDeleted &&
             !artifactCard &&
             !pageAlone &&
+            !bareRoomCard &&
             replyDepth === 0 &&
             !notSent
                 ? 'u-bubble-mine'
@@ -479,6 +502,7 @@
                             body={previewBody}
                             mine={isMyMessage}
                             alone={shownBody === ""}
+                            bare={bareRoomCard}
                             brick={message.brickDirect === true}
                             senderUuid={sender?.uuid}
                             cardedRoomUrl={message.roomLink?.url}
