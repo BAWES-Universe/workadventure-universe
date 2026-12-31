@@ -1,6 +1,6 @@
 import type { TranslationFunctions } from "../../../i18n/i18n-types";
 import type { BotAsk } from "../Bots/BotAsk";
-import { STARTER_IDEAS, type AppOffer, type BrickOffer } from "./Brick";
+import { STARTER_IDEAS, type AppOffer, type BrickOffer, type ComputerTimeOut } from "./Brick";
 
 /**
  * The fixed words of a person's own Brick (game #1995): its hello, the ways to start under it, and the ideas under its
@@ -144,6 +144,59 @@ export function newJobTap(
     if (!job) return undefined;
     if (choice === NEW_JOB_START) return "start";
     return job.ask && choice === NEW_JOB_NOT_NOW ? "close" : undefined;
+}
+
+export const BRICK_COMPUTER_TIME_CARD = "brick.computer_time";
+export const COMPUTER_TIME_ASK = "ask";
+export const COMPUTER_TIME_WAIT = "wait";
+
+/**
+ * The morning the reminder is set for, as people say it ("1 Dec"): the first 9:00 on their clock at or after the renewal, which
+ * is the day after when it renews later than that where they are. The bot server sets it the same way.
+ */
+export function reminderDay(renewsAt: string, locale?: string, timeZone?: string): string {
+    const renews = new Date(renewsAt);
+    const clock = new Intl.DateTimeFormat("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+        timeZone,
+    }).format(renews);
+    const day = clock > "09:00" ? new Date(renews.getTime() + 24 * 60 * 60 * 1000) : renews;
+    return day.toLocaleDateString(locale?.toLowerCase().startsWith("en") ? "en-GB" : locale, {
+        day: "numeric",
+        month: "short",
+        timeZone,
+    });
+}
+
+/** Calls `passed` once the computer time has renewed, however far off that is. Returns what stops the wait. */
+export function whenRenewed(renewsAt: string, passed: () => void): () => void {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const wait = () => {
+        const left = Date.parse(renewsAt) - Date.now();
+        // A browser takes no longer wait than about 24 days at once
+        if (left > 0) timer = setTimeout(wait, Math.min(left, 2 ** 31 - 1));
+        else passed();
+    };
+    wait();
+    return () => clearTimeout(timer);
+}
+
+/**
+ * This month's computer time is used up: ask the Universe team for more, or wait until it renews and be reminded that
+ * morning. Each line says whether the job starts again by itself.
+ */
+export function computerTimeCard(offer: ComputerTimeOut, ll: TranslationFunctions, locale?: string): BotAsk {
+    const text = ll.chat.brick.computerTime;
+    return ownCard(BRICK_COMPUTER_TIME_CARD, text.title(), [
+        { id: COMPUTER_TIME_ASK, label: text.ask(), line: offer.resumes ? text.askResumes() : text.askLine() },
+        {
+            id: COMPUTER_TIME_WAIT,
+            label: text.wait({ date: reminderDay(offer.renewsAt, locale) }),
+            line: offer.resumes ? text.waitResumes() : text.waitLine(),
+        },
+    ]);
 }
 
 export const BRICK_IDEAS = ["brief", "watch", "goal", "write", "web", "file", "think"] as const;
