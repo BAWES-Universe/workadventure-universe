@@ -14,6 +14,8 @@
     export let onDiscard: (turnId: string) => void;
 
     $: lost = draft.state === "lost";
+    // Nothing came through at all (hold to talk can end like this): there is nothing to edit or send
+    $: empty = lost && draft.text.trim() === "";
     $: live = draft.state === "live";
     $: words = live ? splitTentativeWord(draft.text) : { settled: draft.text, tentative: "" };
 </script>
@@ -29,17 +31,24 @@
             <span data-testid="voiceDraftNote">{$LL.chat.voiceDraft.onlyYou()}</span>
         {/if}
     </div>
-    <div class="words" dir="auto" data-testid="voiceDraftWords">
-        {words.settled}<span class="tail">{words.tentative}</span>{#if live}<span class="caret" />{/if}
-    </div>
+    {#if !empty}
+        <div class="words" dir="auto" data-testid="voiceDraftWords">
+            {words.settled}<span class="tail">{words.tentative}</span>{#if live}<span class="caret" />{/if}
+        </div>
+    {/if}
     {#if !live}
         <div class="acts">
-            <button type="button" class="b" data-testid="voiceDraftEdit" on:click={() => onEdit(draft.turnId)}>
-                {$LL.chat.voiceDraft.edit()}
-            </button>
-            <button type="button" class="b go" data-testid="voiceDraftSend" on:click={() => onSend(draft.turnId)}>
-                {$LL.chat.voiceDraft.send()}
-            </button>
+            {#if !empty}
+                <!-- Not for words said to the bot alone: a line typed in the box goes to everyone -->
+                {#if !draft.onlyYou}
+                    <button type="button" class="b" data-testid="voiceDraftEdit" on:click={() => onEdit(draft.turnId)}>
+                        {$LL.chat.voiceDraft.edit()}
+                    </button>
+                {/if}
+                <button type="button" class="b go" data-testid="voiceDraftSend" on:click={() => onSend(draft.turnId)}>
+                    {$LL.chat.voiceDraft.send()}
+                </button>
+            {/if}
             <button type="button" class="b" data-testid="voiceDraftDiscard" on:click={() => onDiscard(draft.turnId)}>
                 {$LL.chat.voiceDraft.discard()}
             </button>

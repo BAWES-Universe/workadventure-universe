@@ -6,7 +6,6 @@
     import PageNote from "../../../external-modules/bots/components/page/PageNote.svelte";
     import { botApiService } from "../../../external-modules/bots/services/BotApiService";
     import { warningMessageStore } from "../../../Stores/ErrorStore";
-    import type { Row } from "../../../external-modules/bots/toolsModel";
     import { loadMyBricks, myBricksStore } from "../MyBricksStore";
     import BrickPicture from "../BrickPicture.svelte";
     import {
@@ -80,7 +79,7 @@
         | undefined;
     let signingIn = false;
     // A Brick of the person's whose way of using this app is open (right away, asks first or off), over the page
-    let brickScreen: { botId: string; botName: string; serverId: string; actions?: { row?: Row } } | undefined;
+    let brickScreen: { botId: string; botName: string; serverId: string } | undefined;
 
     $: app = page?.app;
     // The Brick whose Ask, Do or Ignore is shown under the list: the one the person tapped, else the first that uses the App
@@ -335,8 +334,6 @@
         botName={brickScreen.botName}
         serverId={brickScreen.serverId}
         appName={app.name}
-        logo={app.logo ?? logo}
-        start={brickScreen.actions}
         onBack={() => {
             brickScreen = undefined;
             // What the Brick may do changed on the other screen: the lines under the Bricks are read again
@@ -512,13 +509,12 @@
                         botName={shownBrick.botName}
                         serverId={shownBrick.serverId}
                         appName={app.name}
-                        onOneByOne={(row) => {
+                        onOneByOne={() => {
                             if (shownBrick)
                                 brickScreen = {
                                     botId: shownBrick.botId,
                                     botName: shownBrick.botName,
                                     serverId: shownBrick.serverId,
-                                    actions: { row },
                                 };
                         }}
                     />

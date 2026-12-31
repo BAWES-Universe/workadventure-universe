@@ -130,9 +130,9 @@ export class HelloCache {
 
 /**
  * What makes one hello different from another: who speaks it (the provider the voice comes from), the model, voice and style, the
- * language it is said in and the words. Hashed. The key is not in it: a voice company's key changing does not change what is heard.
+ * language it is said in, the words and the longest it may play. Hashed. The key is not in it: a voice company's key changing does not change what is heard.
  */
-export function helloCacheKey(input: { speechProviderId: string; speech: HelloPreviewRequest['speech']; expression: string; text: string }): string {
+export function helloCacheKey(input: { speechProviderId: string; speech: HelloPreviewRequest['speech']; expression: string; text: string; maxSeconds: number }): string {
     const { speech } = input;
     return createHash('sha256')
         .update(
@@ -146,6 +146,7 @@ export function helloCacheKey(input: { speechProviderId: string; speech: HelloPr
                 speech.language ?? '',
                 input.expression,
                 input.text,
+                input.maxSeconds,
             ])
         )
         .digest('hex');
@@ -159,6 +160,8 @@ export interface HelloPreviewRequest {
     lang?: string;
     expression: string;
     maxSeconds: number;
+    /** A whole reply (the Listen button), not a hello: the worker lets it be as long as a spoken reply. */
+    reply?: boolean;
 }
 
 /** How the worker answered. `busy`: it is making its limit of these already. `down`: it could not be reached. */
@@ -272,7 +275,7 @@ export class VoiceHello {
 
             // The language the voice is set to speak, else the one the game is read in
             const { text, lang } = helloIn(language, input.locale);
-            const cacheKey = this.ports.cache ? helloCacheKey({ speechProviderId, speech, expression, text }) : null;
+            const cacheKey = this.ports.cache ? helloCacheKey({ speechProviderId, speech, expression, text, maxSeconds: HELLO_MAX_SECONDS }) : null;
             const heard = cacheKey ? this.ports.cache?.get(cacheKey) : undefined;
             // Heard already, with this very voice: played again, free, and no allowance is touched
             if (heard) return { ok: true, text: heard.text, wav: heard.wav, ms: heard.ms, cached: true };

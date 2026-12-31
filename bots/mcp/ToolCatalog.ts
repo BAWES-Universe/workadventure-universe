@@ -11,8 +11,6 @@
  *  - The fingerprint covers everything that decides what a call does: the tool's name, title, description, inputs and
  *    outputs, the server's labels, the server's address and the account it uses. If any of it changes, Orbit puts only
  *    that tool back to "not confirmed yet".
- *  - A second fingerprint (`does`) covers what the tool does without its wording. Orbit keeps a tool confirmed when only the
- *    wording changed, and names in `reopen` the ones visitors lost, so their opener is asked to open them again.
  *
  * Nothing in a tool's name, description or labels is trusted as an instruction. The words go to the small model as data.
  */
@@ -58,9 +56,6 @@ export interface CatalogTool {
     fingerprint: string;
     suggestedHeading?: ToolHeading | null;
     suggestionSource?: SuggestionSource | null;
-    /** What it does, apart from its wording (`doesOf`), and its inputs. Sent only to an Orbit that takes them. */
-    does?: string;
-    inputs?: { name: string; label: string }[];
 }
 
 /**
@@ -104,20 +99,16 @@ export function stableJson(value: unknown): string {
     return `{${keys.map((key) => `${JSON.stringify(key)}:${stableJson(object[key])}`).join(',')}}`;
 }
 
-// TOOL_FINGERPRINT_KEY, when set, is a key of its own that is never rotated with the service token: changing the key
-// puts every confirmed tool back to "not confirmed yet". Without it the service token is the key, as before.
-const fingerprintSecret = () => process.env.TOOL_FINGERPRINT_KEY || process.env.BOT_SERVICE_TOKEN || 'universe-tool-fingerprint';
-
-/** The key or token itself, where that is what says whose account it is. */
-const accountOf = (server: ToolServerIdentity) => (server.authType === 'bearer' || server.authType === 'api-key' ? (server.authConfig ?? null) : null);
-
 /**
  * What one tool is, as a fingerprint. Keyed, so the account part (a key or token) can't be guessed back from it. An OAuth
  * connection's token renews on its own, so it is not part of it: the server's address and the way it signs in are.
  */
 export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): string {
-    const account = accountOf(server);
-    return createHmac('sha256', fingerprintSecret())
+    // TOOL_FINGERPRINT_KEY, when set, is a key of its own that is never rotated with the service token: changing the key
+    // puts every confirmed tool back to "not confirmed yet". Without it the service token is the key, as before.
+    const secret = process.env.TOOL_FINGERPRINT_KEY || process.env.BOT_SERVICE_TOKEN || 'universe-tool-fingerprint';
+    const account = server.authType === 'bearer' || server.authType === 'api-key' ? (server.authConfig ?? null) : null;
+    return createHmac('sha256', secret)
         .update(
             stableJson({
                 v: 1,
@@ -133,62 +124,6 @@ export function fingerprintTool(tool: RawTool, server: ToolServerIdentity): stri
             })
         )
         .digest('hex');
-}
-
-/** The keys of a schema that only explain it. */
-const WORDING_KEYS = new Set(['description', 'title', 'examples', '$comment', 'markdownDescription']);
-/** Keys whose value is a map from a name (an input's, a definition's) to a schema: the names stay, whatever they are called. */
-const NAMED_SCHEMAS = new Set(['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas']);
-/** Keys whose value is data, not a schema. */
-const VALUES = new Set(['enum', 'const', 'default', 'required']);
-
-/** A schema without its wording: names, types, choices and which are required stay. */
-function unworded(schema: unknown): unknown {
-    if (Array.isArray(schema)) return schema.map(unworded);
-    if (!schema || typeof schema !== 'object') return schema;
-    return Object.fromEntries(
-        Object.entries(schema as Record<string, unknown>)
-            .filter(([key]) => !WORDING_KEYS.has(key))
-            .map(([key, value]) => {
-                if (VALUES.has(key)) return [key, value];
-                if (NAMED_SCHEMAS.has(key) && value && typeof value === 'object')
-                    return [key, Object.fromEntries(Object.entries(value).map(([name, inner]) => [name, unworded(inner)]))];
-                return [key, unworded(value)];
-            })
-    );
-}
-
-/**
- * What a tool does, apart from its wording, as "<sign-in>.<action>": the way of signing in, the key and the headers, then the
- * tool's name, inputs and labels and the server's address. Orbit reads the first part to say that the key is another one. Keyed like
- * the fingerprint, and like it without an OAuth token, which renews on its own.
- */
-export function doesOf(tool: RawTool, server: ToolServerIdentity): string {
-    const { title: _title, ...labels } = tool.annotations ?? {};
-    const keyed = (value: unknown) => createHmac('sha256', fingerprintSecret()).update(stableJson(value)).digest('hex');
-    const signIn = keyed({ v: 1, authType: server.authType, account: accountOf(server), headers: server.headers ?? null }).slice(0, 32);
-    return `${signIn}.${keyed({ v: 1, name: tool.name, inputs: unworded(tool.inputSchema ?? null), labels, url: server.serverUrl })}`;
-}
-
-const INPUT_WORDS_MAX = 120;
-
-/** The tool's inputs, each by its name and as a person would read it. */
-function inputsOf(tool: RawTool): { name: string; label: string }[] {
-    const properties = (tool.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties;
-    if (!properties || typeof properties !== 'object') return [];
-    return Object.entries(properties)
-        .filter(([name]) => name && name.length <= INPUT_WORDS_MAX)
-        .slice(0, 100)
-        .map(([name, schema]) => {
-            const title = (schema as { title?: unknown } | null)?.title;
-            const words = name
-                .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-                .replace(/[_-]+/g, ' ')
-                .trim()
-                .toLowerCase();
-            const label = (typeof title === 'string' && title.trim() ? title.trim() : words.charAt(0).toUpperCase() + words.slice(1)) || name;
-            return { name, label: label.slice(0, INPUT_WORDS_MAX) };
-        });
 }
 
 /* ------------------------------- suggestions ---------------------------------- */
@@ -281,8 +216,6 @@ export interface KnownTool {
     fingerprint: string;
     suggestedHeading?: ToolHeading | null;
     suggestionSource?: SuggestionSource | null;
-    /** This Orbit takes `does` and has none for the tool yet. */
-    lacksDoes?: boolean;
 }
 
 /** A server's list that was not shown whole: how many tools it has when all its pages were read, else null (more were left). */
@@ -326,8 +259,6 @@ export async function buildCatalog(
             fingerprint,
             suggestedHeading: null,
             suggestionSource: null,
-            does: doesOf(tool, server),
-            inputs: inputsOf(tool),
         };
         const fromLabels = suggestFromLabels(tool.annotations);
         if (fromLabels) {
@@ -369,8 +300,7 @@ export function sameCatalog(catalog: readonly CatalogTool[], known: readonly Kno
             !!other &&
             other.fingerprint === tool.fingerprint &&
             (other.suggestedHeading ?? null) === (tool.suggestedHeading ?? null) &&
-            (other.suggestionSource ?? null) === (tool.suggestionSource ?? null) &&
-            !(other.lacksDoes && tool.does)
+            (other.suggestionSource ?? null) === (tool.suggestionSource ?? null)
         );
     });
 }
@@ -388,26 +318,6 @@ export interface SavedCatalog {
     added: string[];
     changed: string[];
     removed: string[];
-    /** Actions visitors used that closed: their opener is asked to open them again (ToolApprovals.askToReopen). */
-    reopen?: Reopen;
-}
-
-/** One closed action as the card shows it: opening confirms exactly this version. */
-export interface ReopenAction {
-    id: string;
-    fingerprint: string;
-    heading: ToolHeading;
-    title: string;
-    line: string;
-}
-
-export interface Reopen {
-    /** Who is asked: whoever opened it, as long as they manage the Brick. */
-    personKey: string;
-    matrixUserId: string;
-    appName: string;
-    place: string;
-    actions: ReopenAction[];
 }
 
 const toolsUrl = (orbit: OrbitConnection, botId: string, serverId: string) =>
@@ -418,12 +328,8 @@ export interface SavedList {
     tools: KnownTool[];
     /** Whether this Orbit knows about cut lists. An older one doesn't, and must not be sent the fields (it refuses unknown ones). */
     knowsCut: boolean;
-    /** Whether this Orbit takes `does` and `inputs`. An older one must not be sent them. */
-    takesDoes?: boolean;
     truncated: boolean;
     totalSeen: number | null;
-    /** Orbit still owes someone the card about closed actions: the list is saved again so it can be made. */
-    reopenOwed?: boolean;
     /** A ready-made App's grant whose rows are the App's own actions (Orbit #1042): Orbit keeps those, and a read list is never saved over them. */
     appActions?: boolean;
 }
@@ -436,7 +342,6 @@ export async function readSavedCatalog(orbit: OrbitConnection, botId: string, se
     });
     const tools = Array.isArray(response.data?.tools) ? response.data.tools : [];
     const knowsCut = typeof response.data?.truncated === 'boolean';
-    const takesDoes = response.data?.takesDoes === true;
     return {
         tools: tools.flatMap((tool: Record<string, unknown>): KnownTool[] =>
             typeof tool?.name === 'string' && typeof tool.fingerprint === 'string'
@@ -446,14 +351,11 @@ export async function readSavedCatalog(orbit: OrbitConnection, botId: string, se
                           fingerprint: tool.fingerprint,
                           suggestedHeading: (tool.suggestedHeading as ToolHeading | null) ?? null,
                           suggestionSource: (tool.suggestionSource as SuggestionSource | null) ?? null,
-                          ...(takesDoes && tool.does !== true ? { lacksDoes: true } : {}),
                       },
                   ]
                 : []
         ),
         knowsCut,
-        ...(takesDoes ? { takesDoes } : {}),
-        ...(response.data?.reopenOwed === true ? { reopenOwed: true } : {}),
         truncated: knowsCut && response.data.truncated === true,
         totalSeen: knowsCut && Number.isInteger(response.data?.totalSeen) ? response.data.totalSeen : null,
         ...(response.data?.kind === 'appActions' ? { appActions: true } : {}),
@@ -475,23 +377,22 @@ export async function saveCatalog(
     botId: string,
     serverId: string,
     catalog: readonly CatalogTool[],
-    cut: { cut: ToolListCut | null; knowsCut: boolean; takesDoes?: boolean } = { cut: null, knowsCut: false }
+    cut: { cut: ToolListCut | null; knowsCut: boolean } = { cut: null, knowsCut: false }
 ): Promise<SavedCatalog> {
     const response = await axios.put(
         toolsUrl(orbit, botId, serverId),
         {
-            tools: catalog.map(({ does, inputs, ...tool }) => ({ ...tool, ...(cut.takesDoes ? { does, inputs } : {}), title: tool.title ?? undefined, description: tool.description ?? undefined, suggestedHeading: tool.suggestedHeading ?? undefined, suggestionSource: tool.suggestionSource ?? undefined })),
+            tools: catalog.map((tool) => ({ ...tool, title: tool.title ?? undefined, description: tool.description ?? undefined, suggestedHeading: tool.suggestedHeading ?? undefined, suggestionSource: tool.suggestionSource ?? undefined })),
             ...(cut.knowsCut ? { truncated: cut.cut !== null, ...(cut.cut?.total != null ? { totalSeen: cut.cut.total } : {}) } : {}),
         },
         { headers: { Authorization: `Bearer ${orbit.adminApiToken}`, 'Content-Type': 'application/json' }, timeout: ORBIT_TIMEOUT_MS }
     );
     const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((name): name is string => typeof name === 'string') : []);
-    const reopen = response.data?.reopen as Reopen | undefined;
-    return { added: list(response.data?.added), changed: list(response.data?.changed), removed: list(response.data?.removed), ...(reopen?.actions?.length ? { reopen } : {}) };
+    return { added: list(response.data?.added), changed: list(response.data?.changed), removed: list(response.data?.removed) };
 }
 
 /** Saves of the same server at once share one run. */
-const inFlight = new Map<string, { list: string; run: Promise<SyncResult>; asked: boolean }>();
+const inFlight = new Map<string, { list: string; run: Promise<SyncResult> }>();
 
 /** `ownedByOrbit` on a skip: nothing failed, Orbit keeps these rows itself (a ready-made App's actions), so the list read stays as read. */
 export type SyncResult = { result: 'saved'; saved: SavedCatalog; tools: number } | { result: 'unchanged'; tools: number } | { result: 'skipped'; reason: string; ownedByOrbit?: true };
@@ -515,8 +416,7 @@ export function syncCatalog(args: {
     const list = JSON.stringify([args.raw, cut]);
     const running = inFlight.get(key);
     // The same list already being saved is that save; a different one waits for it, then saves its own
-    // A save that asks for headings is not served by one already running without them
-    if (running && running.list === list && (running.asked || !args.ask)) return running.run;
+    if (running && running.list === list) return running.run;
     const before = running ? running.run.then(() => undefined) : Promise.resolve();
     const run = (async (): Promise<SyncResult> => {
         await before;
@@ -531,18 +431,14 @@ export function syncCatalog(args: {
         try {
             const catalog = await buildCatalog(args.raw, args.server, { known: known.tools, ask: args.ask });
             // The same tools are not enough: Orbit also has to say what this read says about the list being cut
-            if (!known.reopenOwed && sameCatalog(catalog, known.tools) && (!known.knowsCut || sameCut(known, cut))) return { result: 'unchanged', tools: catalog.length };
-            return {
-                result: 'saved',
-                saved: await saveCatalog(args.orbit, args.botId, args.serverId, catalog, { cut, knowsCut: known.knowsCut, takesDoes: known.takesDoes }),
-                tools: catalog.length,
-            };
+            if (sameCatalog(catalog, known.tools) && (!known.knowsCut || sameCut(known, cut))) return { result: 'unchanged', tools: catalog.length };
+            return { result: 'saved', saved: await saveCatalog(args.orbit, args.botId, args.serverId, catalog, { cut, knowsCut: known.knowsCut }), tools: catalog.length };
         } catch (error) {
             return { result: 'skipped', reason: `could not save the list: ${(error as Error)?.message ?? error}` };
         }
     })().finally(() => {
         if (inFlight.get(key)?.run === run) inFlight.delete(key);
     });
-    inFlight.set(key, { list, run, asked: !!args.ask });
+    inFlight.set(key, { list, run });
     return run;
 }

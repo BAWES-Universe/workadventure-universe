@@ -67,7 +67,7 @@
 {:else}
     <button
         type="button"
-        class="u-cta-secondary m-0 flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-white disabled:opacity-60"
+        class="u-cta-secondary m-0 flex h-8 [@media(pointer:coarse)]:h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-white disabled:opacity-60"
         aria-label={ariaLabel}
         {disabled}
         data-testid={testId}

@@ -1,5 +1,4 @@
 import { savedNearbyPage, type SavedNearbyItem } from "../../../Chat/Components/Room/Details/NearbySaved";
-import type { ShareChange } from "../../../Chat/Bricks/Apps/MapShare";
 import type { BotAiOptions, BotData, BrickChange } from "../types";
 import {
     readPermissions,
@@ -22,7 +21,6 @@ import {
     type AllowedMore,
     type BotToolSettings,
     type Heading,
-    type PayDelete,
     type ServerTools,
     type Setting,
 } from "../toolsModel";
@@ -1598,145 +1596,6 @@ export class BotApiService {
         return response.json();
     }
 
-    /** Who is in a shared Brick (`{ brick, you, people, teams, needsSuccessor }`), for someone in it or asked to join. */
-    async getBrickPeople(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {});
-    }
-
-    /** Who someone who runs the Brick could add: friends and people in their universes (`{ people, universes }`). */
-    async getBrickCandidates(brickId: string, query = ""): Promise<unknown> {
-        const search = query ? `&q=${encodeURIComponent(query)}` : "";
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people?add=1${search}`, {});
-    }
-
-    /** Adds people to a Brick, or everyone in a universe. Answers with who is in it now. */
-    async addBrickPeople(
-        brickId: string,
-        add: { people: { uuid: string; part: "runs" | "uses" }[]; universeId?: string }
-    ): Promise<unknown> {
-        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/people`, {
-            method: "POST",
-            body: JSON.stringify(add),
-        });
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    async changeBrickPart(brickId: string, personUuid: string, part: "runs" | "uses"): Promise<unknown> {
-        return await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
-            { method: "PATCH", body: JSON.stringify({ part }) }
-        );
-    }
-
-    /** The AI key of the person's own that their chats with a shared Brick use; null goes back to as usual. */
-    async setMyBrickKey(brickId: string, keyId: string | null): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/my-key`, {
-            method: "POST",
-            body: JSON.stringify({ keyId }),
-        });
-    }
-
-    async removeBrickPerson(brickId: string, personUuid: string): Promise<unknown> {
-        const answer = await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/people/${encodeURIComponent(personUuid)}`,
-            { method: "DELETE" }
-        );
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    async removeBrickUniverse(brickId: string, universeId: string): Promise<unknown> {
-        const answer = await this.brickWrite(
-            `/api/bricks/${encodeURIComponent(brickId)}/team/${encodeURIComponent(universeId)}`,
-            { method: "DELETE" }
-        );
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    /**
-     * The team chat of a shared Brick (step 2): the bot server makes it the first time and puts the person in it, and
-     * answers with its room (`{ roomId }`). Throws with a `code` when it can't.
-     */
-    async openTeamChat(brickId: string): Promise<unknown> {
-        return await this.withDeadline(
-            "The bot server did not answer in time",
-            BRICK_WRITE_TIMEOUT_MS,
-            async (signal) => {
-                const response = await this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/team-chat`, {
-                    method: "POST",
-                    body: "{}",
-                    signal,
-                });
-                return (await response.json()) as unknown;
-            }
-        );
-    }
-
-    /**
-     * The people of a Brick changed: its team chat is matched to them now. Not waited for, and nothing is said when it
-     * fails: the bot server matches every team chat again each minute.
-     */
-    private matchTeamChat(brickId: string): void {
-        if (!this.botServerUrl) return;
-        this.fetchBotServer(`/api/bots/${encodeURIComponent(brickId)}/team-chat/sync`, {
-            method: "POST",
-            body: "{}",
-        }).catch((error) => console.warn("The team chat will be matched again shortly", error));
-    }
-
-    /**
-     * Join or Not now, for a Brick the person is asked to join. `part` is the one the invitation showed, so a Join is
-     * refused when it has changed since; `handOver` answers its holder asking them to take it over.
-     */
-    async answerBrickInvite(
-        brickId: string,
-        join: boolean,
-        shown: { part: "runs" | "uses"; handOver: boolean }
-    ): Promise<unknown> {
-        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/invite`, {
-            method: "POST",
-            body: JSON.stringify(shown.handOver ? { join, handOver: true } : { join, part: shown.part }),
-        });
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    /**
-     * Leaves a shared Brick. Its holder's leaving hands it on; `handTo` says to whom, and someone who only uses it is
-     * asked first (`{ asked }`). `holder` is what the person was told they are, so a leave that would now mean something
-     * else is refused.
-     */
-    async leaveBrick(brickId: string, leave: { holder: boolean; handTo?: string; ask?: boolean }): Promise<unknown> {
-        const answer = await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, {
-            method: "POST",
-            body: JSON.stringify(leave),
-        });
-        this.matchTeamChat(brickId);
-        return answer;
-    }
-
-    /** The holder stays after asking someone to take the Brick over. */
-    async keepBrick(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}/leave`, { method: "DELETE" });
-    }
-
-    /** What someone who runs a shared Brick can change about it (`{ brick }`). */
-    async getSharedBrick(brickId: string): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {});
-    }
-
-    async changeSharedBrick(
-        brickId: string,
-        change: { name?: string; description?: string; chatInstructions?: string; characterTextureId?: string }
-    ): Promise<unknown> {
-        return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {
-            method: "PATCH",
-            body: JSON.stringify(change),
-        });
-    }
-
     /** Turns one of the person's own Bricks on or off. Answers with the Brick as it is now. */
     async setBrickEnabled(brickId: string, enabled: boolean): Promise<unknown> {
         return await this.brickWrite(`/api/bricks/${encodeURIComponent(brickId)}`, {
@@ -2119,21 +1978,6 @@ export class BotApiService {
             method: "POST",
             body: JSON.stringify({ botId }),
         });
-    }
-
-    /** A map Brick's shared Apps, who may use each, and the person's own connected Apps it does not have yet. */
-    async getSharedApps(botId: string): Promise<unknown> {
-        return await this.appsCall(`/api/bots/${encodeURIComponent(botId)}/shared-apps`);
-    }
-
-    /** Let a map Brick use one of the person's connected Apps, or change who may use it. Answers the grant's id. */
-    async setSharedApp(botId: string, connectionId: string, change: ShareChange): Promise<string> {
-        const answer = (await this.appsCall(
-            `/api/bots/${encodeURIComponent(botId)}/shared-apps/${encodeURIComponent(connectionId)}`,
-            { method: "PUT", body: JSON.stringify(change) }
-        )) as { serverId?: unknown } | undefined;
-        if (typeof answer?.serverId !== "string") throw new Error("The App was not shared");
-        return answer.serverId;
     }
 
     /** "Remove": the Brick stops using the app at once, also in a chat that is already open. */
@@ -3679,11 +3523,11 @@ export class BotApiService {
      * Create an MCP server for a bot
      */
     async createBotMcpServer(botId: string, data: CreateMcpServerDto): Promise<McpServer> {
-        // A deadline, as for every call about Apps: a lost answer is looked into by the sheet that made it
-        return (await this.appsCall(`/api/bots/${botId}/mcp-servers`, {
+        const response = await this.fetch(`/api/bots/${botId}/mcp-servers`, {
             method: "POST",
             body: JSON.stringify(data),
-        })) as McpServer;
+        });
+        return response.json();
     }
 
     /**
@@ -3701,7 +3545,7 @@ export class BotApiService {
      * Delete an MCP server for a bot
      */
     async deleteBotMcpServer(botId: string, id: string): Promise<void> {
-        await this.appsCall(`/api/bots/${botId}/mcp-servers/${id}`, {
+        await this.fetch(`/api/bots/${botId}/mcp-servers/${id}`, {
             method: "DELETE",
         });
     }
@@ -3771,33 +3615,10 @@ export class BotApiService {
     }
 
     /** Confirm all of a server's tools, as the list looked when the person saw it (Orbit refuses if it moved since) */
-    /** "People who manage {brick}": the App's actions wait again, so people there no longer use it */
-    async closeMcpTools(botId: string, serverId: string, policyRevision: number): Promise<ServerTools> {
+    async confirmMcpTools(botId: string, serverId: string, policyRevision: number): Promise<ServerTools> {
         const response = await this.fetch(
             `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/tools/confirm`,
-            { method: "POST", body: JSON.stringify({ policyRevision, managersOnly: true }) }
-        );
-        return readServerTools(await response.json());
-    }
-
-    async confirmMcpTools(
-        botId: string,
-        serverId: string,
-        policyRevision: number,
-        asBefore?: boolean,
-        toolIds?: string[]
-    ): Promise<ServerTools> {
-        // asBefore: a first choice on a list nobody checked keeps what it did, in the same write
-        const response = await this.fetch(
-            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/tools/confirm`,
-            {
-                method: "POST",
-                body: JSON.stringify({
-                    policyRevision,
-                    ...(asBefore ? { asBefore: true } : {}),
-                    ...(toolIds ? { toolIds } : {}),
-                }),
-            }
+            { method: "POST", body: JSON.stringify({ policyRevision }) }
         );
         return readServerTools(await response.json());
     }
@@ -3806,11 +3627,10 @@ export class BotApiService {
     async saveMcpServerSettings(
         botId: string,
         serverId: string,
-        change: Partial<Record<Heading, Setting>> & { payDelete?: PayDelete }
+        change: Partial<Record<Heading, Setting>>
     ): Promise<ServerTools> {
-        // "rows": each row of the App page moves only its own tools. An older Orbit ignores it.
         const response = await this.fetch(
-            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/policy?rows=1`,
+            `/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/policy`,
             { method: "PUT", body: JSON.stringify(change) }
         );
         return readServerTools(await response.json());
@@ -3850,9 +3670,6 @@ export class BotApiService {
 // ─── MCP Server Types ─────────────────────────────────────────────────────────────
 
 export interface McpServer {
-    connectionId?: string | null;
-    /** This App belongs to this one map bot. A team or lent App stays managed in Apps. */
-    mapApp?: boolean;
     id: string;
     name: string;
     serverUrl: string;
@@ -3864,15 +3681,6 @@ export interface McpServer {
     /** An old server whose tools nobody has checked yet: it works in text as it did (Orbit #738) */
     notCheckedYet?: boolean;
     lastTestedAt?: string | null;
-    /** An App with a key: its key is checked when it is typed, so there is nothing to check here */
-    keyApp?: boolean;
-    /** The account name Universe knows for this sign-in (GitHub's), only for the person whose App it is */
-    account?: string | null;
-    /** A sign-in on a Brick's own App: only that person can use it (the reader, or the one named) */
-    onlyFor?: { you?: boolean; name?: string | null };
-    /** Whose tap pays or deletes, when not the reader's: anyone who may say OK, or the App's own person */
-    tapBy?: "anyone" | "owner";
-    tapName?: string | null;
     /** When the bot server saw this server refuse the bot's sign-in, or not answer (Orbit #821, game #1819); null when not */
     signInLostAt?: string | null;
     noAnswerAt?: string | null;
@@ -3888,7 +3696,6 @@ export interface McpServer {
 }
 
 export interface CreateMcpServerDto {
-    requestKey?: string;
     name: string;
     serverUrl: string;
     authType: "none" | "bearer" | "api-key" | "oauth";

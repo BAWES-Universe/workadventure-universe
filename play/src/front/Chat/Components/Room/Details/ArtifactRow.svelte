@@ -4,10 +4,10 @@
     import { ArtifactCoWebsite } from "../../../../WebRtc/CoWebsite/ArtifactCoWebsite";
     import type { ArtifactChat, ChatArtifact } from "../../../../Artifacts/ArtifactApi";
     import { artifactBadge, artifactKindName } from "../../../../Artifacts/artifactBadge";
-    import { artifactKindOf } from "../../../../Artifacts/artifactCard";
-    import { artifactCredit } from "../../../../Artifacts/artifactCredit";
+    import { artifactKindOf, songKey } from "../../../../Artifacts/artifactCard";
     import { publishLineOf } from "../../../../Artifacts/publishState";
     import { openArtifactFromCard } from "../../../../Artifacts/openArtifact";
+    import { FileViewerCoWebsite } from "../../../../WebRtc/CoWebsite/FileViewerCoWebsite";
     import { sentLabel } from "./SharedItems";
 
     /**
@@ -42,13 +42,7 @@
             ? $LL.chat.artifacts.tagPublished()
             : $LL.chat.artifacts.openChat();
     $: details = showMaker
-        ? [
-              artifactCredit(
-                  { maker: artifact.makerName, owner: artifact.owner?.name, yours: artifact.yours },
-                  $LL.chat.artifacts
-              ),
-              publishText,
-          ].join(" · ")
+        ? [$LL.chat.artifacts.by({ maker: artifact.makerName }), publishText].join(" · ")
         : [
               artifactKindName(kind, $LL),
               $LL.chat.artifacts.versionRow({ version: artifact.version }),
@@ -57,22 +51,19 @@
           ]
               .filter(Boolean)
               .join(" · ");
+    // A song is open in the music player, every other kind in its own window
     $: isOpen = $coWebsites.some(
-        (coWebsite) => coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === artifact.id
+        (coWebsite) =>
+            (coWebsite instanceof ArtifactCoWebsite && coWebsite.artifactId === artifact.id) ||
+            (coWebsite instanceof FileViewerCoWebsite && coWebsite.source.key === songKey(artifact.id))
     );
 
     function open() {
         openArtifactFromCard(
-            {
-                id: artifact.id,
-                version: artifact.version,
-                title: artifact.title,
-                kind,
-                maker: artifact.makerName,
-                owner: artifact.owner?.name ?? undefined,
-                yours: artifact.yours,
-            },
-            chat
+            { id: artifact.id, version: artifact.version, title: artifact.title, kind, maker: artifact.makerName },
+            chat,
+            undefined,
+            showMaker
         );
     }
 </script>
@@ -93,7 +84,7 @@
     </span>
     <span class="flex min-w-0 flex-1 flex-col">
         <span class="truncate text-sm text-white/90">{artifact.title}</span>
-        <span class="text-[11px] text-white/45 [overflow-wrap:anywhere]" data-testid="chatArtifactLine"
+        <span class="truncate text-[11px] text-white/45" data-testid="chatArtifactLine"
             >{details}{#if publishKind === "publishedChanges"}&nbsp;·&nbsp;<span
                     class="dot"
                     aria-hidden="true"

@@ -33,8 +33,6 @@ export interface KeyApp {
     working: boolean;
     /** The App can take a payment for a page. */
     payments: boolean;
-    /** A person's App on a map Brick with an audience: an Ask on it goes to the App's owner. */
-    sharedByOwner?: boolean;
     operations: KeyAppOperation[];
 }
 
@@ -103,7 +101,6 @@ export function parseKeyApps(data: unknown): KeyApp[] {
             enabled: raw.enabled !== false,
             working: raw.working !== false,
             payments: raw.payments === true,
-            ...(raw.sharedByOwner === true ? { sharedByOwner: true } : {}),
             operations,
         });
     }
@@ -140,7 +137,6 @@ export function keyAppTools(apps: readonly KeyApp[]): { tools: McpToolDefinition
                 inputSchema: operation.inputSchema,
                 connectionId: app.connectionId,
                 keyApp: { definitionHash: app.definitionHash, operation: operation.id },
-                ...(app.sharedByOwner ? { sharedByOwner: true } : {}),
             });
         }
     }

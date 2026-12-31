@@ -303,6 +303,8 @@ export interface AIEmotionData {
     context: 'sarcastic' | 'joking' | 'sincere' | 'frustrated' | 'angry' | 'neutral' | string;
     /** Several people are in the bubble and this person told the bot they are done talking with it (#1670). Only ever true. */
     doneTalking?: boolean;
+    /** A voice bot that says its answers short: this person asked to have it all read. Only ever true. */
+    readItAll?: boolean;
 }
 
 /**

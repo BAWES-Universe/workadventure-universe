@@ -79,11 +79,10 @@ function start(attempt: () => Promise<"over" | "again">, what: string): Promise<
 }
 
 /** Takes away an App by its id. Never throws. */
-export function removeApp(appId: string, mapBotId?: string): Promise<void> {
+export function removeApp(appId: string): Promise<void> {
     return start(async () => {
         try {
-            if (mapBotId) await botApiService.deleteBotMcpServer(mapBotId, appId);
-            else await botApiService.disconnectMyApp(appId);
+            await botApiService.disconnectMyApp(appId);
         } catch (error) {
             // Not there any more: that is what was wanted
             if (statusOf(error) === 404) return "over";
@@ -97,15 +96,13 @@ export function removeApp(appId: string, mapBotId?: string): Promise<void> {
  * Finds the App an unanswered try may have made, with the try's own key, and takes it away. Never throws.
  * A key Orbit says was used for another App (409) or a refusal made nothing: there is nothing to take away.
  */
-export function findAndRemove(body: NewApp, mapBotId?: string): Promise<void> {
+export function findAndRemove(body: NewApp): Promise<void> {
     // Found once, then only its removal is asked again
     const made: { id?: string } = {};
     return start(async () => {
         if (!made.id) {
             try {
-                const answer = mapBotId
-                    ? await botApiService.createBotMcpServer(mapBotId, body)
-                    : await botApiService.addMyApp(body);
+                const answer = await botApiService.addMyApp(body);
                 // eslint-disable-next-line require-atomic-updates
                 made.id = parseNewAppId(answer);
             } catch (error) {
@@ -116,8 +113,7 @@ export function findAndRemove(body: NewApp, mapBotId?: string): Promise<void> {
             if (!made.id) return "again";
         }
         try {
-            if (mapBotId) await botApiService.deleteBotMcpServer(mapBotId, made.id);
-            else await botApiService.disconnectMyApp(made.id);
+            await botApiService.disconnectMyApp(made.id);
         } catch (error) {
             if (statusOf(error) === 404) return "over";
             throw error;

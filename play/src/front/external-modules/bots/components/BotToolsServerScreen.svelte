@@ -1,172 +1,146 @@
 <script lang="ts">
-    // One App's page (mock approved 28 Dec 2026), the same for a person's own Brick and a Brick in a room: the App and whether it
-    // is connected, what the Brick may do in five rows, the actions one by one, who can use it in the room, and its own page to
-    // check, edit or disconnect. The parent puts the title and the back circle up.
+    // One MCP server's page (game #1655, mock approved 3 Nov): its address and actions, its tools sorted under four
+    // headings, one choice per heading (Right away, Asks first or Off) and one search for all of its tools. A heading's
+    // row opens the page with that heading's tools. BotEditor puts the title and the back circle up.
     import LL from "../../../../i18n/i18n-svelte";
-    import AppLogo from "../../../Chat/Bricks/Apps/AppLogo.svelte";
-    import { parseMapShares, whoLine, type MapShares } from "../../../Chat/Bricks/Apps/MapShare";
-    import MapShareSheet from "../../../Chat/Bricks/Apps/MapShareSheet.svelte";
-    import { botApiService } from "../services/BotApiService";
     import type { BotData } from "../types";
-    import { beginBot, botToolsStore, loadServerTools, setServers } from "../stores/BotToolsStore";
-    import { keyAppServer, type Row, type ServerTools } from "../toolsModel";
-    import AppRows from "./AppRows.svelte";
+    import { botToolsStore, chooseSetting, confirmAllTools, loadServerTools } from "../stores/BotToolsStore";
+    import {
+        APP_SETTINGS,
+        HEADINGS,
+        SETTINGS,
+        briefNames,
+        headingOf,
+        searchTools,
+        toCheck,
+        toolLabel,
+        toolsUnder,
+        usedHeadings,
+        type Heading,
+        type ServerTool,
+        type Setting,
+    } from "../toolsModel";
     import BotMcpServersEditor from "./BotMcpServersEditor.svelte";
-    import BrickAppWhoSheet from "./BrickAppWhoSheet.svelte";
+    import PageSegment from "./page/PageSegment.svelte";
     import PageButton from "./page/PageButton.svelte";
     import PageNote from "./page/PageNote.svelte";
-    import { IconChevronDown } from "@wa-icons";
+    import { IconChevronDown, IconSearch } from "@wa-icons";
 
     export let bot: BotData;
     export let serverId: string;
-    /** The App's picture, when the page it was opened from knows it */
-    export let logo: string | null = null;
-    /** Its name, when the page it was opened from knows it: an App with a key is not in the Brick's list of servers */
-    export let appName: string | undefined = undefined;
-    export let onOpenActions: (readOnly: boolean, row?: Row) => void;
-    export let onOpenManage: () => void;
+    export let onOpenHeading: (heading: Heading | "unsorted") => void;
     /** The server was removed from here: back to the bot page */
     export let onGone: () => void;
+    /**
+     * Opened from Apps for one of the person's Bricks (Ask, Do, Ignore): a ready-made App's actions, sorted by Universe, show
+     * with the App's own words and no server buttons. A bot's own server, or an App whose list was not read yet, shows as before.
+     */
+    export let appMode = false;
 
     $: text = $LL.mapEditor.edit.bots.page.tools;
     $: words = $LL.chat.brick.apps.control;
-    $: mapWords = $LL.chat.brick.apps.mapBot;
     $: botName = bot.name || "Brick";
     $: held = $botToolsStore && $botToolsStore.botId === bot.id ? $botToolsStore : undefined;
+    $: server = held?.servers?.find((one) => one.id === serverId);
     $: data = held?.tools[serverId];
-    $: listed = held?.servers?.find((one) => one.id === serverId);
-    $: server = listed ?? (held?.servers && data && appName ? keyAppServer(bot.id, serverId, appName) : undefined);
     $: tools = data?.tools ?? [];
     $: serverName = server?.name ?? "";
+    $: waiting = toCheck(tools);
+    // A server from before tools were checked says so; until then it keeps working in text as it did
+    $: unchecked = data?.state === "notCheckedYet";
+    $: needsConfirm = tools.length > 0 && (unchecked || waiting > 0);
+    // What the banner is about: every tool of an old server, else the ones still waiting. With only one, it is named.
+    $: checking = unchecked ? tools : tools.filter((tool) => tool.state !== "confirmed");
+    $: onlyTool = checking.length === 1 ? toolLabel(checking[0]) : undefined;
+    // An App shows all four headings, so a person sees where nothing goes; a bot's own server shows only the ones in use
+    $: headings = app ? appHeadings(tools) : usedHeadings(tools);
+    $: app = appMode && data?.kind === "appActions";
+    // From Apps, the server buttons wait for the list: they never flash up over a ready-made App's actions
+    $: showEditor = !appMode || loadFailed || (data !== undefined && data.kind !== "appActions");
 
-    // Read when the page opens: another person may have moved or changed a tool since the list was last loaded
+    // Read when the page opens: another person may have moved or confirmed a tool since the list was last loaded
     let loadFailed = false;
     let loadedFor: string | undefined;
     $: if (`${bot.id}/${serverId}` !== loadedFor) {
         loadedFor = `${bot.id}/${serverId}`;
         retry();
-        void loadShares(bot.id, serverId);
     }
     function retry() {
         loadFailed = false;
-        void load(bot.id, serverId);
-    }
-    async function load(botId: string, id: string) {
-        // Claim the store for this Brick before asking, so another page's slow answer never takes it back
-        beginBot(botId);
-        try {
-            // The App's name and state come from the Brick's list, read first: reading it drops the actions of any server not in it
-            setServers(botId, await botApiService.getBotMcpServers(botId));
-            await loadServerTools(botId, id);
-        } catch (error) {
-            console.error("[BotToolsServerScreen] Failed to load the App:", error);
+        loadServerTools(bot.id, serverId).catch((error) => {
+            console.error("[BotToolsServerScreen] Failed to load the tools:", error);
             loadFailed = true;
-        }
+        });
     }
 
-    /** Only a Brick in a room has this list; a person's own Brick has no one else to share with */
-    let sharesRead: { key: string; read: MapShares | undefined } | undefined;
-    $: shares = sharesRead?.key === `${bot.id}/${serverId}` ? sharesRead.read : undefined;
-    $: share = shares?.shares.find((one) => one.serverId === serverId);
-    $: theirs = !!share && !share.mine;
-    async function loadShares(botId: string, id: string) {
-        let read: MapShares | undefined;
+    let query = "";
+    $: found = searchTools(tools, query);
+
+    let confirming = false;
+    let problem: string | null = null;
+    async function confirmAll() {
+        confirming = true;
+        problem = null;
         try {
-            read = parseMapShares(await botApiService.getSharedApps(botId));
+            await confirmAllTools(bot.id, serverId);
         } catch (error) {
-            // Not a Brick in a room, or the list could not be read: the page is shown without who can use it
-            console.warn("[BotToolsServerScreen] Could not read the shared Apps:", error);
+            problem = error instanceof Error && error.message ? error.message : text.confirmFailed();
+        } finally {
+            confirming = false;
         }
-        sharesRead = { key: `${botId}/${id}`, read };
     }
 
-    /** The sheet "who can use it", opened from the row */
-    let changing = false;
-    /** The same for an App of the Brick itself: opened to everyone there, or kept to the people who manage it */
-    let opening = false;
-    // A sign-in that is one person's works for them alone, confirmed or not: nothing to open here
-    $: only = server?.onlyFor;
-    $: canOpen =
-        !!shares &&
-        !share &&
-        !only &&
-        !!data &&
-        data.kind !== "appActions" &&
-        data.state !== "notCheckedYet" &&
-        data.tools.length > 0;
-
-    /** Words for who can use an App of the Brick itself, which was never given an audience */
-    function whoIs(list: ServerTools): { title: string; hint: string } {
-        const waiting = list.state === "notCheckedYet" ? [] : list.tools.filter((tool) => tool.state !== "confirmed");
-        if (waiting.length > 0 && waiting.length === list.tools.length) {
-            return { title: words.managersOnly({ brick: botName }), hint: "" };
+    async function choose(heading: Heading, value: Setting) {
+        problem = null;
+        try {
+            await chooseSetting(bot.id, serverId, heading, value);
+        } catch (error) {
+            problem = error instanceof Error && error.message ? error.message : text.saveFailed();
         }
-        return {
-            title: words.everyoneThere(),
-            hint: waiting.length > 0 ? words.someManagers({ brick: botName }) : words.asBefore(),
-        };
     }
-    $: who =
-        share && shares
-            ? {
-                  title: share.audience === "everyone" ? words.everyoneThere() : whoLine(share, shares.roles, mapWords),
-                  hint: share.audience === "onlyMe" && share.mine ? words.newStart() : "",
-              }
-            : shares && only
-            ? {
-                  title: only.you
-                      ? mapWords.onlyYou()
-                      : only.name
-                      ? mapWords.onlyName({ name: only.name })
-                      : mapWords.onlyOwner(),
-                  hint: "",
-              }
-            : shares && data
-            ? whoIs(data)
-            : undefined;
-    $: place = shares?.place;
 
-    $: connection = !server
-        ? undefined
-        : server.signInLostAt
-        ? $LL.chat.brick.apps.signInEnded()
-        : server.noAnswerAt
-        ? words.noAnswer()
-        : server.authType === "oauth" && !server.oauthConnected
-        ? mapWords.needs({ name: server.name })
-        : undefined;
+    function headingTitle(heading: Heading | "unsorted"): string {
+        return text.headings[heading].title();
+    }
+    function choiceLabel(setting: Setting): string {
+        // An App says Ask, Do or Ignore; a bot's own server keeps its words
+        return app ? words.choices[setting]() : text.choices[setting]();
+    }
+    /** The first names, which may be cut short, and "+N more", which never is. An App shows two, never cut. */
+    function namesOf(under: ServerTool[]): { names: string; more: string } {
+        const { names, more } = briefNames(under, app ? 2 : 3);
+        return { names: names.join(", "), more: more > 0 ? text.moreNames({ count: more }) : "" };
+    }
+    function hintOf(heading: Heading | "unsorted"): string {
+        return app && heading !== "looksUp" && heading !== "unsorted"
+            ? words.hints[heading]()
+            : text.headings[heading].hint();
+    }
+    function appHeadings(all: readonly ServerTool[]): Array<Heading | "unsorted"> {
+        return toolsUnder(all, "unsorted").length > 0 ? [...HEADINGS, "unsorted"] : [...HEADINGS];
+    }
+    function effectOf(setting: Setting): string {
+        return app ? words.effects[setting]() : text.effects[setting]();
+    }
+    function countOf(count: number): string {
+        return app ? words.count({ count }) : text.count({ count });
+    }
+    function whereLine(tool: ServerTool): string {
+        const heading = headingOf(tool);
+        if (!heading || !data) return text.notSorted();
+        // An App action's own choice wins over its heading's, as on its own controls
+        const choice = (app ? tool.setting : undefined) ?? data.settings[heading];
+        return text.searchWhere({ heading: headingTitle(heading), choice: choiceLabel(choice) });
+    }
 </script>
 
 <div class="ts-screen" data-testid="bot-tools-server">
-    {#if server}
-        <div class="ts-app" data-testid="app-head">
-            <AppLogo name={serverName} {logo} size={52} />
-            <span class="ts-apptx">
-                <b>{serverName}</b>
-                {#if connection}
-                    <span class="ts-bad" data-testid="app-state">{connection}</span>
-                {:else}
-                    <span data-testid="app-state"
-                        ><em>{words.connected()}</em>{server.account
-                            ? ` ${words.asAccount({ name: server.account })}`
-                            : ""}</span
-                    >
-                {/if}
-            </span>
-        </div>
-        {#if server.signInLostAt && !theirs}
-            <PageButton go tall testId="app-sign-in-again" on:click={onOpenManage}>{words.signInAgain()}</PageButton>
-        {/if}
+    {#if showEditor}
+        <BotMcpServersEditor botId={bot.id} {botName} onlyServerId={serverId} onRemoved={onGone} />
     {/if}
 
     {#if !server}
-        <!-- The server list is still loading, could not be read, or the server is gone -->
-        {#if loadFailed}
-            <p class="ts-fail" role="alert">
-                {text.loadFailed()}
-                <button type="button" class="ts-retry" on:click={retry}>{text.retry()}</button>
-            </p>
-        {/if}
+        <!-- The server list is still loading, or the server is gone -->
     {:else if !data}
         {#if loadFailed}
             <p class="ts-fail" role="alert">
@@ -174,106 +148,147 @@
                 <button type="button" class="ts-retry" on:click={retry}>{text.retry()}</button>
             </p>
         {/if}
+    {:else if tools.length === 0}
+        <PageNote>{app ? words.noneYet({ app: serverName }) : text.notSortedYet({ server: serverName })}</PageNote>
     {:else}
-        {#if share && theirs}
-            <p class="ts-line" data-testid="bot-tools-owner-only">
-                {mapWords.ownerOnly({ name: share.ownerName ?? "?" })}
-            </p>
+        {#if needsConfirm && !app}
+            <section class="ts-check" data-testid="bot-tools-confirm">
+                <b
+                    >{onlyTool
+                        ? text.checkTitleOne({ tool: onlyTool })
+                        : text.checkTitle({ server: serverName, count: checking.length })}</b
+                >
+                <p>
+                    {unchecked ? text.checkOldLine({ server: serverName }) : text.checkLine({ server: serverName })}
+                </p>
+                <PageButton go tall testId="bot-tools-confirm-all" disabled={confirming} on:click={confirmAll}
+                    >{confirming
+                        ? text.confirming()
+                        : onlyTool
+                        ? text.confirmOne({ tool: onlyTool })
+                        : text.confirmAll()}</PageButton
+                >
+            </section>
         {/if}
-        {#if tools.length === 0}
-            <PageNote>{words.noneYet({ app: serverName })}</PageNote>
-        {:else}
-            {#if data.truncated}
-                <!-- Never a silent cut: Orbit keeps the first tools only, and says how many the App has when it knows -->
-                <p class="ts-cut" data-testid="bot-tools-cut">
+        {#if problem}<p class="ts-fail" role="alert">{problem}</p>{/if}
+        <p class="ts-line" data-testid="bot-tools-top">
+            {app
+                ? words.top({ brick: botName, app: serverName })
+                : text.sorted({ server: serverName, tools: text.count({ count: tools.length }), bot: botName })}
+        </p>
+        {#if data.truncated}
+            <!-- Never a silent cut: Orbit keeps the first tools only, and says how many the server has when it knows -->
+            <p class="ts-cut" data-testid="bot-tools-cut">
+                {#if app}
                     <b
                         >{data.totalSeen
                             ? words.cutOf({ shown: tools.length, total: data.totalSeen, app: serverName })
                             : words.cutFirst({ shown: tools.length, app: serverName })}</b
                     >
                     <span>{words.cutWhy()}</span>
-                </p>
-            {/if}
-            <AppRows
-                botId={bot.id}
-                {botName}
-                {serverId}
-                appName={serverName}
-                {data}
-                {theirs}
-                ownerName={share?.ownerName ?? null}
-                tapBy={server.tapBy ?? null}
-                tapName={server.tapName ?? null}
-                onOpenRow={(row) => onOpenActions(theirs, row)}
-            />
-            <button
-                type="button"
-                class="ts-link strong"
-                data-testid="app-one-by-one"
-                on:click={() => onOpenActions(theirs)}
-            >
-                <span>{words.chooseOneByOne({ count: tools.length })}</span>
-                <span class="ts-chev"><IconChevronDown font-size="18" /></span>
-            </button>
-        {/if}
-        {#if who}
-            <span class="ts-head">{place ? words.whoIn({ place }) : words.who()}</span>
-            <div class="ts-who" data-testid="app-who">
-                <span class="ts-apptx">
-                    <b>{who.title}</b>
-                    {#if who.hint}<span>{who.hint}</span>{/if}
-                </span>
-                {#if share?.mine || canOpen}
-                    <button
-                        type="button"
-                        class="ts-change"
-                        data-testid="bot-tools-share-change"
-                        on:click={() => (share ? (changing = true) : (opening = true))}>{mapWords.changeWho()}</button
+                {:else}
+                    <b
+                        >{data.totalSeen
+                            ? text.cutOf({ shown: tools.length, total: data.totalSeen })
+                            : text.cutFirst({ shown: tools.length })}</b
                     >
+                    <span>{text.cutWhy({ shown: tools.length, bot: botName })}</span>
                 {/if}
-            </div>
+            </p>
         {/if}
-        {#if tools.length === 0}
-            <!-- Nothing to choose yet: its own page, where checking it reads what it can do, is here -->
-            <BotMcpServersEditor botId={bot.id} {botName} {appName} onlyServerId={serverId} onRemoved={onGone} />
+        <label class="ts-search">
+            <IconSearch font-size="18" />
+            <input
+                type="search"
+                data-testid="bot-tools-search"
+                placeholder={app
+                    ? words.search({ count: data.totalSeen ?? tools.length, app: serverName })
+                    : text.search({ count: tools.length, server: serverName })}
+                aria-label={app
+                    ? words.search({ count: data.totalSeen ?? tools.length, app: serverName })
+                    : text.search({ count: tools.length, server: serverName })}
+                bind:value={query}
+            />
+        </label>
+        {#if query.trim()}
+            <p class="ts-line" data-testid="bot-tools-search-count">
+                {found.length === 0
+                    ? app
+                        ? words.searchNone()
+                        : text.searchNone()
+                    : app
+                    ? words.searchMatches({ found: found.length, count: tools.length })
+                    : text.searchMatches({ found: found.length, count: tools.length })}
+            </p>
+            {#if found.length > 0}
+                <ul class="ts-found">
+                    {#each found as tool (tool.id)}
+                        <li>
+                            <button
+                                type="button"
+                                class="ts-result"
+                                on:click={() => onOpenHeading(headingOf(tool) ?? "unsorted")}
+                            >
+                                <b>{toolLabel(tool)}</b>
+                                {#if tool.description}<span class="ts-desc">{tool.description}</span>{/if}
+                                <span class="ts-where">{whereLine(tool)}</span>
+                            </button>
+                        </li>
+                    {/each}
+                </ul>
+            {/if}
         {:else}
-            <button type="button" class="ts-link" data-testid="app-manage" on:click={onOpenManage}>
-                <span>{words.manage()}</span>
-                <span class="ts-chev"><IconChevronDown font-size="18" /></span>
-            </button>
+            {#each headings as heading (heading)}
+                {@const under = toolsUnder(tools, heading)}
+                {@const checking = toCheck(under)}
+                <section class="ts-card" data-testid="bot-tools-heading-{heading}">
+                    <b class="ts-title">{headingTitle(heading)}</b>
+                    <span class="ts-hint">{hintOf(heading)}</span>
+                    {#if app && under.length === 0}
+                        <!-- An App heading with nothing in it: no choice, no arrow -->
+                        <span class="ts-none" data-testid="bot-tools-empty-{heading}"
+                            >{words.nothingHere({ app: serverName })}</span
+                        >
+                    {:else}
+                        {#if heading !== "unsorted"}
+                            <PageSegment
+                                label={headingTitle(heading)}
+                                value={data.settings[heading]}
+                                options={(app ? APP_SETTINGS : SETTINGS).map((setting) => ({
+                                    value: setting,
+                                    label: choiceLabel(setting),
+                                    testId: `bot-tools-choice-${heading}-${setting}`,
+                                }))}
+                                onPick={(value) => choose(heading, value)}
+                            />
+                            <span class="ts-effect">{effectOf(data.settings[heading])}</span>
+                        {/if}
+                        <button
+                            type="button"
+                            class="ts-row"
+                            data-testid="bot-tools-open-{heading}"
+                            on:click={() => onOpenHeading(heading)}
+                        >
+                            <span class="ts-rowtx">
+                                <span class="ts-count"
+                                    >{countOf(under.length)}{#if checking > 0}<span class="ts-warn">
+                                            {text.toCheck({ count: checking })}</span
+                                        >{/if}</span
+                                >
+                                <span class="ts-namesrow"
+                                    ><span class="ts-names" class:whole={app}>{namesOf(under).names}</span
+                                    >{#if namesOf(under).more}<span class="ts-more">{namesOf(under).more}</span
+                                        >{/if}</span
+                                >
+                            </span>
+                            <span class="ts-chev"><IconChevronDown font-size="18" /></span>
+                        </button>
+                    {/if}
+                </section>
+            {/each}
         {/if}
     {/if}
 </div>
-
-{#if opening && data && shares}
-    <BrickAppWhoSheet
-        botId={bot.id}
-        botName={shares.botName}
-        {serverId}
-        appName={serverName}
-        place={shares.place}
-        {data}
-        onClose={() => (opening = false)}
-        onOpened={() => (opening = false)}
-    />
-{/if}
-
-{#if changing && share && shares}
-    <MapShareSheet
-        botId={bot.id}
-        botName={shares.botName}
-        connectionId={share.connectionId}
-        appName={serverName}
-        {share}
-        roles={shares.roles}
-        onClose={() => (changing = false)}
-        onSaved={() => {
-            changing = false;
-            void loadShares(bot.id, serverId);
-            retry();
-        }}
-    />
-{/if}
 
 <style>
     .ts-screen {
@@ -281,35 +296,6 @@
         flex-direction: column;
         gap: 12px;
         color: #fff;
-    }
-    .ts-app {
-        display: flex;
-        align-items: center;
-        gap: 14px;
-    }
-    .ts-apptx {
-        display: flex;
-        flex-direction: column;
-        flex: 1;
-        min-width: 0;
-    }
-    .ts-apptx b {
-        font-size: 16px;
-        font-weight: 700;
-        overflow-wrap: anywhere;
-    }
-    .ts-apptx span {
-        font-size: 13px;
-        line-height: 1.4;
-        color: rgba(244, 242, 250, 0.64);
-        overflow-wrap: anywhere;
-    }
-    .ts-apptx em {
-        font-style: normal;
-        color: #7ee2a8;
-    }
-    .ts-apptx .ts-bad {
-        color: #fbbf24;
     }
     .ts-line {
         margin: 0;
@@ -331,63 +317,144 @@
         font-weight: 600;
         color: #fff;
     }
-    .ts-head {
-        padding: 0 6px;
-        margin-bottom: -4px;
-        font-size: 13px;
+    .ts-check {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 8px;
+        padding: 12px 14px;
+        border-radius: 14px;
+        background: rgba(251, 191, 36, 0.08);
+        box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.35);
+    }
+    .ts-check b {
+        font-size: 14px;
         font-weight: 600;
+    }
+    .ts-check p {
+        margin: 0;
+        font-size: 12.5px;
+        line-height: 1.4;
+        color: rgba(244, 242, 250, 0.72);
+    }
+    .ts-search {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 0 14px;
+        border-radius: 12px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        background: rgba(255, 255, 255, 0.04);
+        color: rgba(244, 242, 250, 0.66);
+    }
+    .ts-search:focus-within {
+        box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.6);
+    }
+    .ts-search input {
+        flex: 1;
+        min-width: 0;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        font-size: 13.5px;
+        color: #fff;
+        outline: none;
+        box-shadow: none;
+    }
+    /* A heading: its name and what it covers, the choice, what the choice does, then one row for its tools */
+    .ts-card {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        padding: 12px 12px 4px;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.05);
+    }
+    .ts-title {
+        font-size: 14px;
+        font-weight: 650;
+    }
+    .ts-hint {
+        font-size: 12.5px;
+        line-height: 1.35;
         color: rgba(244, 242, 250, 0.64);
     }
-    .ts-who {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        padding: 12px 14px;
-        border-radius: 16px;
-        background: rgba(255, 255, 255, 0.05);
-        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    .ts-none {
+        padding: 2px 0 12px;
+        font-size: 13px;
+        line-height: 1.4;
+        color: rgba(244, 242, 250, 0.72);
     }
-    .ts-who b {
-        font-size: 14px;
-    }
-    .ts-change {
-        flex: none;
-        min-height: 44px;
-        margin: 0;
-        padding: 0 4px;
-        border: 0;
-        background: transparent;
-        font: inherit;
-        font-size: 14px;
-        font-weight: 700;
-        color: #c9b8ff;
-        cursor: pointer;
-    }
-    .ts-link {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 10px;
-        width: 100%;
-        min-height: 44px;
-        margin: 0;
+    .ts-effect {
         padding: 0 6px;
+        font-size: 12.5px;
+        line-height: 1.35;
+        color: rgba(244, 242, 250, 0.72);
+    }
+    /* The whole row is one tap: the count, the first names and the arrow. Nothing in it looks like a button. */
+    .ts-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: calc(100% + 12px);
+        min-height: 52px;
+        margin: 0 -6px;
+        padding: 6px 6px;
         border: 0;
+        border-radius: 12px;
         background: transparent;
         font: inherit;
-        font-size: 14px;
-        color: rgba(244, 242, 250, 0.82);
+        color: #fff;
         text-align: start;
         cursor: pointer;
     }
-    .ts-link.strong {
-        font-weight: 700;
-        color: #c9b8ff;
+    @media (hover: hover) {
+        .ts-row:hover {
+            background: rgba(255, 255, 255, 0.05);
+        }
     }
-    .ts-link:focus-visible,
-    .ts-change:focus-visible {
+    .ts-row:focus-visible,
+    .ts-result:focus-visible {
         outline: 2px solid #a78bfa;
         outline-offset: -2px;
+    }
+    .ts-rowtx {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+        min-width: 0;
+    }
+    .ts-count {
+        font-size: 14px;
+        font-weight: 600;
+    }
+    .ts-warn {
+        margin-inline-start: 8px;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #fbbf24;
+    }
+    .ts-namesrow {
+        display: flex;
+        gap: 4px;
+        min-width: 0;
+        font-size: 12.5px;
+        color: rgba(244, 242, 250, 0.64);
+        white-space: nowrap;
+    }
+    .ts-names {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    /* An App's two names are never cut: the row wraps instead */
+    .ts-names.whole {
+        overflow: visible;
+        white-space: normal;
+    }
+    .ts-more {
+        flex: none;
     }
     .ts-chev {
         display: grid;
@@ -398,6 +465,52 @@
     }
     :global([dir="rtl"]) .ts-chev {
         transform: rotate(90deg);
+    }
+    .ts-found {
+        display: flex;
+        flex-direction: column;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+        border-radius: 14px;
+        background: rgba(255, 255, 255, 0.05);
+        overflow: hidden;
+    }
+    .ts-found li + li {
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+    }
+    .ts-result {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        width: 100%;
+        min-height: 52px;
+        margin: 0;
+        padding: 9px 12px;
+        border: 0;
+        background: transparent;
+        font: inherit;
+        color: #fff;
+        text-align: start;
+        cursor: pointer;
+    }
+    @media (hover: hover) {
+        .ts-result:hover {
+            background: rgba(255, 255, 255, 0.05);
+        }
+    }
+    .ts-result b {
+        font-size: 14px;
+        font-weight: 600;
+    }
+    .ts-desc,
+    .ts-where {
+        font-size: 12.5px;
+        line-height: 1.35;
+        color: rgba(244, 242, 250, 0.72);
+    }
+    .ts-where {
+        color: rgba(244, 242, 250, 0.52);
     }
     .ts-fail {
         display: flex;

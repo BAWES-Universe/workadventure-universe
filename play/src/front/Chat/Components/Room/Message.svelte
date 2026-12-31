@@ -22,6 +22,7 @@
     import BrickWorkedWith from "../../Bricks/BrickWorkedWith.svelte";
     import ArtifactCardView from "../../../Artifacts/ArtifactCardView.svelte";
     import SpokenReplyControl from "../Bots/SpokenReplyControl.svelte";
+    import ListenReply from "../Bots/ListenReply.svelte";
     import { readArtifactLine } from "../../../Artifacts/artifactCard";
     import { bodyShownWithCard, previewedLinkOf } from "../../LinkPreview/ChatLinkKind";
     import { roomLinkOfChat } from "../../LinkPreview/roomLinkOfChat";
@@ -512,6 +513,9 @@
                     {/if}
                     {#if message.voiceReply && !$isDeleted}
                         <SpokenReplyControl reply={message.voiceReply} />
+                    {/if}
+                    {#if message.listenable && !isMyMessage && !$isDeleted && !isQuotedMessage}
+                        <ListenReply reply={message.listenable} />
                     {/if}
                     {#if message.brickWork && !$isDeleted && !isQuotedMessage && replyDepth === 0}
                         {#if message.brickWork.at === "start"}
