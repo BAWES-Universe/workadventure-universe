@@ -10,7 +10,7 @@
     import Cover from "../Cover.svelte";
     import { openDiscover } from "../open";
     import type { Creation, Yours } from "./api";
-    import { formatOf, newerNote, stateOf } from "./made";
+    import { formatOf, stateOf } from "./made";
     import Sheet from "./Sheet.svelte";
     import {
         IconChevronRight,
@@ -91,7 +91,6 @@
 <div class="made">
     {#each items as item (item.id)}
         {@const state = stateOf(item, $locale)}
-        {@const newer = newerNote(item, $locale)}
         <article data-testid="madeCard">
             <div class="pic">
                 <button type="button" class="open" aria-label={item.title} on:click={() => open(item)}>
@@ -120,7 +119,6 @@
                 <i aria-hidden="true" /><span>{state.text}</span>
                 <span class="chev" aria-hidden="true"><IconChevronRight font-size="13" /></span>
             </button>
-            {#if newer}<small class="newer" data-testid="madeNewer">{newer}</small>{/if}
         </article>
     {/each}
 </div>
@@ -137,7 +135,6 @@
             <span class="words">
                 <b><bdi>{item.title}</bdi></b>
                 <small class="state {state.tone}"><i aria-hidden="true" /><span>{state.text}</span></small>
-                {#if item.newer}<small class="newer">{newerNote(item, $locale)}</small>{/if}
             </span>
         </div>
         <div class="rows">
@@ -288,10 +285,6 @@
     }
     :global([dir="rtl"]) .chev {
         transform: rotate(180deg);
-    }
-    .newer {
-        font-size: 12.5px;
-        color: #b8b5c3;
     }
     .top {
         display: flex;

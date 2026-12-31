@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Creation } from "./api";
-import { newerNote, stateOf } from "./made";
+import { stateOf } from "./made";
 
 const creation = (over: Partial<Creation>): Creation => ({
     id: "a",
@@ -38,12 +38,5 @@ describe("The line under a creation on your page", () => {
         const listed = creation({ discover: { state: "on_discover", shelf: { en: "Games", ar: "ألعاب" } } });
         expect(stateOf(listed, "en-US").text).toBe("On Discover · Games");
         expect(stateOf(listed, "ar-SA").text).toContain("ألعاب");
-    });
-
-    it("says when the card shows a draft newer than what is published", () => {
-        const listed = creation({ discover: { state: "on_discover" }, published: true, newer: true });
-        expect(newerNote(listed, "en-US")).toBe("You have newer changes");
-        expect(stateOf(listed, "en-US").text).toBe("On Discover");
-        expect(newerNote(creation({ published: true }), "en-US")).toBeUndefined();
     });
 });

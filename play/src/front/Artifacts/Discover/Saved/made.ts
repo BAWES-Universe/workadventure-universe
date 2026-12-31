@@ -32,10 +32,3 @@ export function stateOf(item: Creation, locale: string): { tone: Tone; text: str
 }
 
 export const formatOf = (kind: string) => (kind === "app" || kind === "markdown" || kind === "svg" ? kind : "page");
-
-/**
- * The Share panel's "You have newer changes": what the card's picture shows is a draft that nobody else sees yet. Said
- * beside the state line, so "On Discover" is never read as being about that draft.
- */
-export const newerNote = (item: Creation, locale: string) =>
-    item.newer ? sharePanelWords(locale).newerTitle : undefined;
