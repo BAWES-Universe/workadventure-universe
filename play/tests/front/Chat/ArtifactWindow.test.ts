@@ -92,13 +92,20 @@ function byTestId(id: string): HTMLElement | null {
     return document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 }
 
+// Orbit as the window asks it, path by path: no team Library, no shelves, and nothing listed on Discover
+function orbit(path: string) {
+    if (path === "discover/shelves") return Promise.resolve({ shelves: [] });
+    if (path.endsWith("/panel")) return Promise.resolve({ teams: [] });
+    return Promise.reject(new api.ArtifactRequestError(404, "not_found"));
+}
+
 describe("the artifact window", () => {
     let target: HTMLElement;
     let component: { $destroy(): void } | undefined;
 
     beforeEach(() => {
         vi.clearAllMocks();
-        api.post.mockResolvedValue({ teams: [] });
+        api.post.mockImplementation(orbit);
         nearby.nearbyPeopleNames.mockReturnValue(readable(["Laura", "Sam", "Omar"]));
         target = document.createElement("div");
         document.body.appendChild(target);
