@@ -1501,7 +1501,9 @@ message BotVoiceDraftMessage {
   string turnId = 3;    // one stretch of speech; the words of a later one never replace an earlier one
   string state = 4;     // "live" | "checking" | "retracted" | "final" | "lost" | "review" | "confirmed" (after private Send) | "cleared"
   string text = 5;
-  string reason = 6;    // "lost": "cap" | "gap" | "path" | "stopped" | "provider". "review": "uncertain" | "unavailable"
+  string reason = 6;    // "lost": "cap" | "gap" | "path" | "stopped" | "provider". "review": "uncertain" | "unavailable". "confirmed": "voice" (they said yes out loud)
+  // "review": saying the bot's name and yes sends this one. Sent again when that moves to or from it.
+  optional bool byVoice = 7;
 }
 
 /**
@@ -1545,6 +1547,10 @@ message VoiceModeChoiceMessage {
   // Private review actions refer only to the sender's own turn. Neither action changes voice mode.
   optional string confirmVoiceTurn = 6;
   optional string discardVoiceTurn = 7;
+  // Whether this person can see the card of the sender's own waiting turn right now. Sent alone, when the card arrives and
+  // each time that changes. It changes no mode.
+  optional string cardSeenTurn = 8;
+  optional bool cardInView = 9;
 }
 
 message SwitchMessage {

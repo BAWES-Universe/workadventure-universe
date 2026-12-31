@@ -22,6 +22,7 @@
  * working, the reply stays in text, that person's button shows paused and one fixed line says so (once, until voice speaks for them
  * again). Nothing else changes: the chat, the bubble and everyone else's voice carry on.
  */
+import { randomUUID } from 'node:crypto';
 import type { PrivateEventPusherToFront, SpaceUser } from '@workadventure/messages';
 import { SAY_ONLY_FOR } from './protocol';
 import { VoiceLanguages } from './VoiceLanguages';
@@ -33,6 +34,7 @@ import type { VoiceLink } from './VoiceLink';
 import { hearingTerms } from './VoiceTerms';
 import type { ListeningBudget } from './VoiceListening';
 import { VOICE_BOT_TAG } from './VoiceBotTag';
+import { askLine, isAskLine, namedAnswer, namesBot, opensWithName, plainAnswer } from './UnsureAnswer';
 import type { ActiveVoice, PartProvider, VoiceSettings } from './VoiceSettings';
 
 /** What the relay needs from the bot's connection to the game. */
@@ -63,6 +65,8 @@ interface Call {
 interface SpeechCheck extends Call {
     turnId: string;
     speakerUuid: string;
+    /** The finished words, so they can be offered back if the worker is lost while they are being judged. */
+    text: string;
     /** When the finished line arrived: whether it is for the bot is judged as of then, however long it then waits. */
     heardAt: number;
     abort: AbortController;
@@ -72,10 +76,43 @@ interface SpeechCheck extends Call {
 }
 
 interface SpeechReview extends SpeechCheck {
-    text: string;
     confirming: boolean;
     /** Takes the words out of memory when nobody answers (REVIEW_TTL_MS). */
     timer: ReturnType<typeof setTimeout>;
+    /** Why it waits. Only real doubt is ever asked about out loud, never a late, down or invalid check. */
+    reason: ReviewReason;
+    namesBot: boolean;
+    opensWithName: boolean;
+    secondsSinceReply: number | null;
+    /** Saying the name and yes sends this one: what the person's game was last told. */
+    byVoice?: boolean;
+    /** Whether the person's game says they can see its card. Unset: it has not said. */
+    cardInView?: boolean;
+    asked?: boolean;
+    askTimer?: ReturnType<typeof setTimeout>;
+    /** The bot asked them a question of its own after this line began to wait: a yes is that question's, this line needs a tap. */
+    botAsks?: boolean;
+}
+
+type ReviewReason = Extract<AddressDecision, { outcome: 'review' }>['reason'];
+
+/** "Was that for me?", from when it is sent to be said until its answer is over. */
+interface Asked {
+    reviewId: string;
+    segmentId: string;
+    spaceName: string;
+    personId: string;
+    askedAt: number;
+    /** When it finished playing: a plain answer counts if it began within ANSWER_MS of this. */
+    finishedAt?: number;
+    timer?: ReturnType<typeof setTimeout>;
+}
+
+/** What came after "name, yes" in the same breath: the line that waited goes first, then this as a line of its own. */
+interface SaidAfterYes {
+    after: Promise<unknown>;
+    /** The whole line as it was heard, which is what the check reads. */
+    said: string;
 }
 
 type FinishedSpeech = Extract<FromWorker, { type: 'user.turn' }>;
@@ -121,7 +158,25 @@ const MAX_PEOPLE = 500;
 /** Spoken lines remembered, so each is taken once and only if the bot heard it. Oldest first out. */
 const MAX_SPOKEN = 200;
 /** How long an unanswered private review keeps the person's words in memory: then it is cleared, as if they had left. */
-export const REVIEW_TTL_MS = 10 * 60_000;
+export const REVIEW_TTL_MS = 2 * 60_000;
+// When the check is not sure (approved 31 December 2026). Starting values, to be set by a test in a real room.
+/** How long "name, yes" sends the waiting line while the person can't see its card: as long as the sign on the Voice button shows. */
+export const VOICE_SIGN_MS = 20_000;
+/** "Was that for me?" is only asked once nothing has been heard for this long, ... */
+const ASK_QUIET_MS = 2_000;
+/** ... and only while the line it is about ended no longer ago than this. */
+const ASK_WITHIN_MS = 8_000;
+/** At most once in this long in a bubble. */
+const ASK_AGAIN_MS = 60_000;
+/** A line without the bot's name is asked about only this soon after the bot's last answer to that person, in seconds. */
+const ASK_AFTER_REPLY_S = 10;
+const ASK_MAX_MS = 5_000;
+/** How long after the question has finished a plain yes or no answers it. */
+export const ANSWER_MS = 6_000;
+/** A plain yes may be a friend's when something else was heard this recently: then it needs the name. */
+const OTHER_TALK_MS = 30_000;
+/** "name, yes" said again this soon after it was taken is not a new line. */
+const SAME_ANSWER_MS = 5_000;
 /** How long a line of a bot that answers everything waits to hear whether that changed. */
 const SIDE_TALK_WAIT_MS = 1_000;
 /** Said by Orbit when no check is in use after all: the line goes on as if the bot did not check. A check that is down or late is not one of these. */
@@ -211,6 +266,24 @@ export class VoiceCalls {
     /** Worker turns use epoch-sequence ids (Recognition.begin). A recognizer may finish after a later one. */
     private readonly latest = new Map<string, { epoch: number; sequence: number; finished: number }>();
     private readonly reviews = new Map<string, SpeechReview>();
+    /** The question each person is being asked out loud, or may still answer with a plain yes or no. */
+    private readonly asked = new Map<string, Asked>();
+    /** Questions sent to be said whose audio has not been reported over, by segment: one nobody heard is given back. */
+    private readonly askSegments = new Map<string, { spaceName: string; turn: SpeechTurn }>();
+    private readonly lastAsked = new Map<string, number>();
+    /** When anything was last heard being said in each space. */
+    private readonly voiceAt = new Map<string, number>();
+    private readonly turnStarts = new Map<string, number>();
+    /** Lines heard lately that were not for the bot, or may not have been. */
+    private readonly otherTalk = new Map<string, { at: number; id: string }[]>();
+    private readonly answeredByVoice = new Map<string, number>();
+    /**
+     * Whether a card that asks this person to approve something is waiting for their spoken answer. While it is, no yes is taken
+     * for a waiting line and nothing is asked: a yes for one is never taken for the other. The card's own code sets it.
+     */
+    actionAskStands: (spaceName: string, personId: string) => boolean = () => false;
+    /** Whether a reply is being said to this person now. */
+    speakingTo: (spaceName: string, personId: string) => boolean = () => false;
     canPostSpeech: (spaceName: string, personId: string) => boolean | Promise<boolean> = () => false;
     checkAddressed: (input: AddressInput, signal: AbortSignal) => AddressDecision | Promise<AddressDecision> =
         () => ({ outcome: 'review', reason: 'unavailable' });
@@ -218,7 +291,7 @@ export class VoiceCalls {
     /** Whether this bot checks who a spoken line is for, alone or in a group: what Orbit says is in use. Without Orbit it does not. */
     sideTalkCheck: () => boolean | Promise<boolean> = () => (this.settings ? this.readSideTalkCheck() : false);
     private lastSideTalkCheck?: boolean;
-    onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'not_checked' | 'access_denied' | 'cancelled') => void;
+    onAddressDecision?: (reason: AddressDecision['reason'] | 'standalone_stop' | 'not_checked' | 'access_denied' | 'cancelled' | 'asked_aloud' | 'answered_yes' | 'answered_no') => void;
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
@@ -381,8 +454,10 @@ export class VoiceCalls {
                 break;
             case 'voiceModeChoice':
                 if (this.fromAPerson(event, sender)) {
-                    const { mode, listen, stopSpeaking, confirmVoiceTurn, discardVoiceTurn } = inner.voiceModeChoice;
-                    if (confirmVoiceTurn || discardVoiceTurn) {
+                    const { mode, listen, stopSpeaking, confirmVoiceTurn, discardVoiceTurn, cardSeenTurn, cardInView } = inner.voiceModeChoice;
+                    if (cardSeenTurn) {
+                        this.cardSeen(event.spaceName, sender!, cardSeenTurn, cardInView === true);
+                    } else if (confirmVoiceTurn || discardVoiceTurn) {
                         this.answerReview(event.spaceName, sender!, discardVoiceTurn || confirmVoiceTurn!, !discardVoiceTurn);
                     } else this.personChoseMode(event.spaceName, sender!, mode, listen, stopSpeaking, inner.voiceModeChoice.languages);
                 }
@@ -946,6 +1021,9 @@ export class VoiceCalls {
         for (const id of this.latest.keys()) if (id.startsWith(`${spaceName}\n`)) this.latest.delete(id);
         for (const id of this.finished) if (id.startsWith(`${spaceName}\n`)) this.finished.delete(id);
         this.roster.delete(spaceName);
+        this.lastAsked.delete(spaceName);
+        this.voiceAt.delete(spaceName);
+        this.otherTalk.delete(spaceName);
         this.otherVoiceBots.delete(spaceName);
         for (const key of this.voiceBotNames.keys()) if (key.startsWith(`${spaceName}\n`)) this.voiceBotNames.delete(key);
         for (const [key, lost] of this.lost) if (lost.spaceName === spaceName) this.lost.delete(key);
@@ -1120,6 +1198,7 @@ export class VoiceCalls {
     private replaceSpeaker(spaceName: string, personId: string): void {
         const key = callKey(spaceName, personId);
         this.refreshing.delete(key);
+        this.answeredByVoice.delete(key);
         this.retiredThrough.set(key, this.epoch);
         const room = this.rooms.get(spaceName);
         const uuid = this.roster.get(spaceName)?.get(personId)?.uuid;
@@ -1395,6 +1474,7 @@ export class VoiceCalls {
     private handlePlayback(message: Extract<FromWorker, { type: 'playback.progress' }>): void {
         const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
         if (!bubble) return;
+        if (this.askSegments.has(message.segmentId)) return this.askPlayback(message);
         if (message.playedMs > 0) this.onHeard?.(bubble.spaceName, message.segmentId);
         if (!message.finished) return;
         this.onPlayed?.(bubble.spaceName, message.segmentId);
@@ -1475,7 +1555,13 @@ export class VoiceCalls {
             this.latest.set(key, newest);
         }
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
+        if (current && (message.type === 'user.speech_started' || message.type === 'user.turn')) this.voiceAt.set(spaceName, Date.now());
         if (current && message.type === 'user.speech_started') {
+            this.turnStarts.set(id, Date.now());
+            for (const oldest of this.turnStarts.keys()) {
+                if (this.turnStarts.size <= MAX_SPOKEN) break;
+                this.turnStarts.delete(oldest);
+            }
             this.lastSpeechAt.set(spaceName, performance.now());
             this.talkingIn(spaceName).add(to);
             if (group) this.onSpoke?.(spaceName, to);
@@ -1503,16 +1589,12 @@ export class VoiceCalls {
             // Sound in a group with no words the bot can use is not for it either: it counts against the daily listening (#1859)
             if (current && this.inGroup(spaceName)) this.listening?.add(message.audioMs);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
+        } else if (message.outcome === 'final' && current && !overtaken && this.takeAnswer(spaceName, message, preview)) {
+            // A yes or no to a line that waits: read before the check of who a line is for, which would take "yes, Sam" as a new request
         } else if (this.hears && !this.hears(spaceName, to, message.text)) {
             this.notAddressed(spaceName, message, current && this.inGroup(spaceName));
         } else if (message.outcome === 'final' && current && !overtaken) {
-            let finish!: () => void;
-            const done = new Promise<void>((resolve) => { finish = resolve; });
-            const check: SpeechCheck = {
-                spaceName, participantId: to, sessionId: message.sessionId, epoch: message.epoch, turnId: message.turnId,
-                speakerUuid: this.roster.get(spaceName)!.get(to)!.uuid, heardAt: Date.now(), abort: new AbortController(), done, finish,
-            };
-            this.checking.set(id, check);
+            const check = this.startCheck(spaceName, message, message.text);
             void this.decide(check, message, message.text, preview);
         } else {
             // Lost, finished on a path that has since been replaced, or overtaken by a later turn: offered back, never sent
@@ -1520,6 +1602,18 @@ export class VoiceCalls {
             this.remember(spaceName, to, message.turnId, message.text);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'lost', text: message.text, reason: message.outcome === 'final' ? 'path' : message.reason });
         }
+    }
+
+    private startCheck(spaceName: string, message: FinishedSpeech, text: string): SpeechCheck {
+        const to = message.participantId;
+        let finish!: () => void;
+        const done = new Promise<void>((resolve) => { finish = resolve; });
+        const check: SpeechCheck = {
+            spaceName, participantId: to, sessionId: message.sessionId, epoch: message.epoch, turnId: message.turnId,
+            speakerUuid: this.roster.get(spaceName)!.get(to)!.uuid, text, heardAt: Date.now(), abort: new AbortController(), done, finish,
+        };
+        this.checking.set(spokenKey(spaceName, to, message.turnId), check);
+        return check;
     }
 
     private withdrawMic(spaceName: string, personId: string): void {
@@ -1541,6 +1635,7 @@ export class VoiceCalls {
     private notAddressed(spaceName: string, message: FinishedSpeech, charge: boolean): void {
         this.stats.unaddressed++;
         const personId = message.participantId;
+        if (message.text) this.noteOtherTalk(spaceName, spokenKey(spaceName, personId, message.turnId));
         if (charge) {
             if (this.groupGate) {
                 this.onGroupDrop?.('not_addressed');
@@ -1587,12 +1682,19 @@ export class VoiceCalls {
         return earlier;
     }
 
-    /** Takes a review out of memory (its timer with it). Nothing is told to the person here. */
-    private dropReview(id: string): SpeechReview | undefined {
+    /**
+     * Takes a review out of memory, its timers and any question about it with it. Nothing is told about it to the person here.
+     * `mark`: tell their game which of the others a spoken yes now sends (not when they are all going).
+     */
+    private dropReview(id: string, mark = true): SpeechReview | undefined {
         const review = this.reviews.get(id);
         if (!review) return undefined;
         clearTimeout(review.timer);
+        clearTimeout(review.askTimer);
         this.reviews.delete(id);
+        const key = callKey(review.spaceName, review.participantId);
+        if (this.asked.get(key)?.reviewId === id) this.endAsk(key);
+        if (mark) this.markVoiceTarget(review.spaceName, review.participantId);
         return review;
     }
 
@@ -1602,10 +1704,276 @@ export class VoiceCalls {
         for (const check of this.checking.values()) if (matches(check)) this.cancelCheck(check);
         for (const [id, review] of [...this.reviews]) {
             if (!matches(review)) continue;
-            this.dropReview(id);
+            this.dropReview(id, false);
             review.abort.abort();
             this.draft(review.spaceName, review.participantId, { turnId: review.turnId, state: 'cleared', text: '' });
         }
+    }
+
+    // ---- a line that waits because the check was not sure it was for the bot ----
+
+    /** Their game says whether they can see the card of their own waiting line. */
+    private cardSeen(spaceName: string, person: SpaceUser, turnId: string, inView: boolean): void {
+        if (turnId.length > MAX_ID_CHARS) return;
+        const review = this.reviews.get(spokenKey(spaceName, person.spaceUserId, turnId));
+        if (review && review.speakerUuid === person.uuid) review.cardInView = inView;
+    }
+
+    /** Their microphone stopped: a line that waits for their yes is gone with it. */
+    micStopped(spaceName: string, personId: string): void {
+        for (const [id, review] of [...this.reviews]) {
+            if (review.spaceName !== spaceName || review.participantId !== personId) continue;
+            this.dropReview(id, false);
+            review.abort.abort();
+            this.draft(spaceName, personId, { turnId: review.turnId, state: 'cleared', text: '' });
+        }
+        this.endAsk(callKey(spaceName, personId));
+    }
+
+    private waitingFor(spaceName: string, personId: string): SpeechReview[] {
+        const uuid = this.roster.get(spaceName)?.get(personId)?.uuid;
+        return [...this.reviews.values()].filter(
+            (review) => review.spaceName === spaceName && review.participantId === personId && review.speakerUuid === uuid && !review.confirming
+        );
+    }
+
+    /**
+     * The one line a spoken "name, yes" sends. Nothing is guessed between two, except that while the check is down a newer
+     * line that starts with the name is the one meant, so a yes always works without hands.
+     */
+    private voiceTarget(waiting: readonly SpeechReview[]): SpeechReview | undefined {
+        const byVoice = waiting.filter((review) => !review.botAsks);
+        const namedWhileDown = byVoice.filter((review) => review.reason !== 'uncertain' && review.opensWithName);
+        return namedWhileDown.at(-1) ?? (byVoice.length === 1 ? byVoice[0] : undefined);
+    }
+
+    /**
+     * The bot has just replied to them (`player`: the number the game knows them by). If it asked something, the lines that
+     * already wait can't be sent by a yes any more: the yes is the answer to the bot, and their card says so no longer.
+     */
+    botReplied(spaceName: string, player: number, askedQuestion: boolean): void {
+        const people = new Set<string>();
+        for (const review of this.reviews.values()) {
+            if (review.spaceName !== spaceName || this.playerIdOf?.(review.participantId) !== player) continue;
+            review.botAsks = askedQuestion;
+            people.add(review.participantId);
+        }
+        for (const personId of people) {
+            if (askedQuestion) this.endAsk(callKey(spaceName, personId));
+            this.markVoiceTarget(spaceName, personId);
+        }
+    }
+
+    /** Draws the waiting lines that are new, or that a spoken yes now does or no longer sends. */
+    private markVoiceTarget(spaceName: string, personId: string): void {
+        const waiting = this.waitingFor(spaceName, personId);
+        const target = this.voiceTarget(waiting);
+        for (const review of waiting) {
+            const byVoice = review === target;
+            if (review.byVoice === byVoice) continue;
+            review.byVoice = byVoice;
+            this.draft(spaceName, personId, {
+                turnId: review.turnId, state: 'review', text: review.text, byVoice,
+                reason: review.reason === 'uncertain' ? 'uncertain' : 'unavailable',
+            });
+        }
+    }
+
+    /**
+     * A yes or no to a line that waits. True: the line said was that answer (or a sound while one is awaited), and goes
+     * nowhere else. A yes only says the waiting line was for the bot: it approves nothing.
+     */
+    private takeAnswer(spaceName: string, message: FinishedSpeech, preview: boolean): boolean {
+        const to = message.participantId;
+        const key = callKey(spaceName, to);
+        const text = message.text!;
+        const all = this.waitingFor(spaceName, to);
+        // A yes after the bot's own question is for that question, not for a line that waited before it
+        const waiting = all.filter((review) => !review.botAsks);
+        const asked = this.asked.get(key);
+        if (!waiting.length && !asked && !this.answeredByVoice.has(key)) return false;
+        if (this.actionAskStands(spaceName, to)) {
+            this.endAsk(key);
+            return false;
+        }
+        const startedAt = this.turnStarts.get(spokenKey(spaceName, to, message.turnId)) ?? Date.now();
+        const consume = () => {
+            this.draft(spaceName, to, { turnId: message.turnId, state: 'cleared', text: '' });
+            return true;
+        };
+        const named = namedAnswer(this.botName, text);
+        if (named) {
+            if (!waiting.length && all.length) return false;
+            if (!waiting.length) {
+                return !named.rest && Date.now() - (this.answeredByVoice.get(key) ?? -Infinity) < SAME_ANSWER_MS && consume();
+            }
+            // While its card can be seen; otherwise as long as the sign for it shows
+            const open = (review: SpeechReview) => review.cardInView === true || startedAt - review.heardAt <= VOICE_SIGN_MS;
+            const target = this.voiceTarget(waiting);
+            // Two wait and nothing says which: the name alone picks neither, and more words go on as any line
+            if (!target) return !named.rest && waiting.some(open) && consume();
+            if (!open(target)) return false;
+            const id = spokenKey(spaceName, to, target.turnId);
+            if (named.answer === 'no') {
+                this.onAddressDecision?.('answered_no');
+                this.discardReview(id, target);
+                return consume();
+            }
+            this.onAddressDecision?.('answered_yes');
+            this.answeredByVoice.set(key, Date.now());
+            const sent = this.sendReview(target, 'voice');
+            if (!named.rest) return consume();
+            const rest = { ...message, text: named.rest };
+            void this.decide(this.startCheck(spaceName, rest, named.rest), rest, named.rest, preview, { after: sent, said: text });
+            return true;
+        }
+        if (!asked) return false;
+        // Only what began after the question did, and no later than six seconds after it ended
+        if (startedAt < asked.askedAt || (asked.finishedAt !== undefined && startedAt - asked.finishedAt > ANSWER_MS)) return false;
+        // The question itself, heard back
+        if (isAskLine(text)) return consume();
+        const answer = plainAnswer(text);
+        if (answer === 'filler') return consume();
+        this.endAsk(key);
+        const review = this.reviews.get(asked.reviewId);
+        if (!answer || !review || review.confirming) return false;
+        if (answer === 'no') {
+            this.onAddressDecision?.('answered_no');
+            this.discardReview(asked.reviewId, review);
+            return consume();
+        }
+        // After other talk a plain yes may be a friend's: the line stays, for the name or a tap
+        if (!this.otherTalkSince(spaceName, asked.reviewId, Date.now() - OTHER_TALK_MS)) {
+            this.onAddressDecision?.('answered_yes');
+            this.answeredByVoice.set(key, Date.now());
+            void this.sendReview(review, 'voice');
+        }
+        return consume();
+    }
+
+    private discardReview(id: string, review: SpeechReview): void {
+        this.dropReview(id);
+        review.abort.abort();
+        this.draft(review.spaceName, review.participantId, { turnId: review.turnId, state: 'cleared', text: '' });
+    }
+
+    private noteOtherTalk(spaceName: string, id: string): void {
+        const recent = (this.otherTalk.get(spaceName) ?? []).filter((talk) => Date.now() - talk.at < OTHER_TALK_MS);
+        recent.push({ at: Date.now(), id });
+        this.otherTalk.set(spaceName, recent);
+    }
+
+    private otherTalkSince(spaceName: string, except: string, since: number): boolean {
+        return (this.otherTalk.get(spaceName) ?? []).some((talk) => talk.at >= since && talk.id !== except);
+    }
+
+    /** Waits for a quiet moment to ask about a line the person can't see, when they seem to be waiting for the bot. */
+    private scheduleAsk(review: SpeechReview): void {
+        const { spaceName, participantId, turnId } = review;
+        const id = spokenKey(spaceName, participantId, turnId);
+        const waitingForBot = review.namesBot || (review.secondsSinceReply !== null && review.secondsSinceReply <= ASK_AFTER_REPLY_S);
+        if (review.reason !== 'uncertain' || !waitingForBot || this.reviews.get(id) !== review) return;
+        const quietIn = (this.voiceAt.get(spaceName) ?? 0) + ASK_QUIET_MS - Date.now();
+        const wait = Math.max(quietIn, this.someoneSpeaking(spaceName) ? 500 : 0, 0);
+        if (Date.now() + wait - review.heardAt > ASK_WITHIN_MS) return;
+        review.askTimer = setTimeout(() => {
+            if (this.reviews.get(id) !== review) return;
+            if (this.someoneSpeaking(spaceName) || Date.now() - (this.voiceAt.get(spaceName) ?? 0) < ASK_QUIET_MS) return this.scheduleAsk(review);
+            void this.ask(review);
+        }, wait);
+        review.askTimer.unref?.();
+    }
+
+    private mayAsk(review: SpeechReview): boolean {
+        const { spaceName, participantId: to } = review;
+        return this.reviews.get(spokenKey(spaceName, to, review.turnId)) === review
+            && !review.confirming
+            // No word from their game about the card: nothing is asked
+            && review.cardInView === false
+            // With other players here everyone would hear it
+            && this.roster.get(spaceName)?.size === 1
+            && this.waitingFor(spaceName, to).length === 1
+            && !review.botAsks
+            // Friends were just talking: the sign only
+            && !this.otherTalkSince(spaceName, spokenKey(spaceName, to, review.turnId), Date.now() - OTHER_TALK_MS)
+            && this.currentSpeech(review)
+            && this.modeOf(spaceName, to) === 'talk'
+            && !this.crowded(spaceName)
+            && !this.speakingTo(spaceName, to)
+            && !this.actionAskStands(spaceName, to)
+            && !this.someoneSpeaking(spaceName)
+            && Date.now() - (this.voiceAt.get(spaceName) ?? 0) >= ASK_QUIET_MS
+            && Date.now() - review.heardAt <= ASK_WITHIN_MS;
+    }
+
+    /** "Was that for me?", to them alone and never with the words heard. It counts as one spoken reply, like the bot's hello. */
+    private async ask(review: SpeechReview): Promise<void> {
+        const { spaceName, participantId: to } = review;
+        if (review.asked || Date.now() - (this.lastAsked.get(spaceName) ?? -Infinity) < ASK_AGAIN_MS || !this.mayAsk(review)) return;
+        review.asked = true;
+        const player = this.playerIdOf?.(to) ?? 0;
+        const segmentId = `voice-ask-${randomUUID()}${player ? `-player-${player}` : ''}`;
+        const turn: SpeechTurn = { turnId: segmentId, ...(player ? { playerId: player } : {}) };
+        if (this.beforeSpeaking) {
+            let decision: TurnDecision;
+            try {
+                decision = await this.beforeSpeaking(spaceName, turn);
+            } catch {
+                return;
+            }
+            // The answer took a moment: everything is looked at again
+            if (decision.action !== 'speak' || !this.mayAsk(review)) return this.unspoken(spaceName, turn);
+        }
+        const key = callKey(spaceName, to);
+        this.askSegments.set(segmentId, { spaceName, turn });
+        if (!this.say(spaceName, segmentId, askLine(review.text), ASK_MAX_MS, to)) {
+            this.askSegments.delete(segmentId);
+            return this.unspoken(spaceName, turn);
+        }
+        this.lastAsked.set(spaceName, Date.now());
+        const asked: Asked = { reviewId: spokenKey(spaceName, to, review.turnId), segmentId, spaceName, personId: to, askedAt: Date.now() };
+        // A worker that never says it ended must not leave the question open
+        asked.timer = setTimeout(() => this.endAsk(key), ASK_MAX_MS + ANSWER_MS);
+        asked.timer.unref?.();
+        this.asked.set(key, asked);
+        this.onAddressDecision?.('asked_aloud');
+    }
+
+    private askPlayback(message: Extract<FromWorker, { type: 'playback.progress' }>): void {
+        const sent = this.askSegments.get(message.segmentId)!;
+        if (!message.finished) return;
+        this.askSegments.delete(message.segmentId);
+        const found = [...this.asked].find(([, asked]) => asked.segmentId === message.segmentId);
+        if (message.playedMs <= 0) {
+            this.unspoken(sent.spaceName, sent.turn);
+            if (found) this.endAsk(found[0]);
+            return;
+        }
+        if (!found) return;
+        const [key, asked] = found;
+        asked.finishedAt = Date.now();
+        clearTimeout(asked.timer);
+        asked.timer = setTimeout(() => this.askExpired(key, asked), ANSWER_MS);
+        asked.timer.unref?.();
+    }
+
+    /** No answer: the line is dropped, and not asked about again. */
+    private askExpired(key: string, asked: Asked): void {
+        if (this.asked.get(key) !== asked) return;
+        // Something begun in time is still being said: its words decide
+        if (this.talking.get(asked.spaceName)?.has(asked.personId) && Date.now() - asked.finishedAt! < 30_000) {
+            asked.timer = setTimeout(() => this.askExpired(key, asked), 500);
+            asked.timer.unref?.();
+            return;
+        }
+        this.asked.delete(key);
+        const review = this.reviews.get(asked.reviewId);
+        if (review && !review.confirming) this.discardReview(asked.reviewId, review);
+    }
+
+    private endAsk(key: string): void {
+        clearTimeout(this.asked.get(key)?.timer);
+        this.asked.delete(key);
     }
 
     private async readSideTalkCheck(): Promise<boolean> {
@@ -1624,14 +1992,15 @@ export class VoiceCalls {
     }
 
     /** Access and attention are checked again after each wait. An old result never completes a new turn. */
-    private async decide(check: SpeechCheck, message: FinishedSpeech, text: string, preview: boolean): Promise<void> {
+    private async decide(check: SpeechCheck, message: FinishedSpeech, text: string, preview: boolean, yes?: SaidAfterYes): Promise<void> {
         const { spaceName, participantId: to, turnId } = check;
         const key = callKey(spaceName, to);
         const id = spokenKey(spaceName, to, turnId);
         const group = this.inGroup(spaceName);
         const eligible = () => {
             if (this.checking.get(id) !== check) return false;
-            if (this.currentSpeech(check) && (!this.hears || this.hears(spaceName, to, text, check.heardAt))) return true;
+            // What followed "name, yes" was said to the bot
+            if (this.currentSpeech(check) && (yes || !this.hears || this.hears(spaceName, to, text, check.heardAt))) return true;
             this.cancelCheck(check);
             return false;
         };
@@ -1652,6 +2021,12 @@ export class VoiceCalls {
                 held = true;
                 this.draft(spaceName, to, { turnId, state: 'retracted', text: '' });
             };
+            if (yes) {
+                // The line that waited is posted first
+                hold();
+                await yes.after;
+                if (!eligible()) return;
+            }
             let access = this.canPostSpeech(spaceName, to);
             if (access instanceof Promise) {
                 // Even a final with no live preview must yield to a typed send during the wait.
@@ -1670,13 +2045,18 @@ export class VoiceCalls {
                     hold();
                     asks = await chosen;
                     if (!eligible()) return;
+                    // Asked again after the wait, whether or not this bot checks: chat access may have been taken away meanwhile
+                    const accessNow = this.canPostSpeech(spaceName, to);
+                    if (!(accessNow instanceof Promise ? await accessNow : accessNow)) return denied();
+                    if (!eligible()) return;
                 } else asks = chosen;
             }
+            const facts = this.replyFacts?.(spaceName, to);
+            const said = yes?.said ?? text;
             if (!asks) decision = { outcome: 'send', reason: 'addressed' };
             else {
-                const facts = this.replyFacts?.(spaceName, to);
                 const input: AddressInput = {
-                    line: text, brickName: this.botName, people: this.roster.get(spaceName)!.size,
+                    line: said, brickName: this.botName, people: this.roster.get(spaceName)!.size,
                     askedQuestion: facts?.askedQuestion ?? false, secondsSinceReply: facts?.secondsSinceReply ?? null,
                 };
                 let waited = false;
@@ -1720,24 +2100,30 @@ export class VoiceCalls {
                     this.draft(old.spaceName, old.participantId, { turnId: old.turnId, state: 'cleared', text: '' });
                 }, REVIEW_TTL_MS);
                 timer.unref?.();
-                this.reviews.set(id, { ...check, text, confirming: false, timer });
+                const review: SpeechReview = {
+                    ...check, text, confirming: false, timer, reason: decision.reason,
+                    namesBot: namesBot(this.botName, said), opensWithName: opensWithName(this.botName, said),
+                    secondsSinceReply: facts?.secondsSinceReply ?? null,
+                };
+                this.reviews.set(id, review);
+                this.noteOtherTalk(spaceName, id);
                 if (this.reviews.size > MAX_SPOKEN) {
-                    const oldest = this.reviews.entries().next().value;
-                    if (oldest) {
-                        const [oldId, old] = oldest;
-                        this.dropReview(oldId);
+                    const oldest = this.reviews.keys().next().value;
+                    const old = oldest === undefined ? undefined : this.dropReview(oldest);
+                    if (old) {
                         old.abort.abort();
                         this.draft(old.spaceName, old.participantId, { turnId: old.turnId, state: 'cleared', text: '' });
                     }
                 }
-                this.draft(spaceName, to, { turnId, state: 'review', text, reason: decision.reason === 'uncertain' ? 'uncertain' : 'unavailable' });
+                this.markVoiceTarget(spaceName, to);
+                this.scheduleAsk(review);
                 return;
             }
             if (this.listenReasons.get(key) === 'not_addressed') {
                 this.listenReasons.delete(key);
                 this.retell(spaceName, to);
             }
-            this.remember(spaceName, to, turnId, text, false, check.heardAt);
+            this.remember(spaceName, to, turnId, text, !!yes, check.heardAt);
             this.draft(spaceName, to, { turnId, state: 'final', text });
         } catch {
             denied();
@@ -1759,8 +2145,17 @@ export class VoiceCalls {
             review.abort.abort();
             return;
         }
-        if (review.confirming) return;
+        if (!review.confirming) await this.sendReview(review);
+    }
+
+    /** Posts a line that waited, after access is checked again. `by`: they said yes out loud, so their game has not been tapped. */
+    private async sendReview(review: SpeechReview, by?: 'voice'): Promise<void> {
+        const { spaceName, participantId: to, turnId } = review;
+        const id = spokenKey(spaceName, to, turnId);
         review.confirming = true;
+        clearTimeout(review.askTimer);
+        const key = callKey(spaceName, to);
+        if (this.asked.get(key)?.reviewId === id) this.endAsk(key);
         let allowed = false;
         try {
             allowed = this.currentSpeech(review) && await this.canPostSpeech(spaceName, to);
@@ -1774,7 +2169,7 @@ export class VoiceCalls {
             return;
         }
         this.remember(spaceName, to, turnId, review.text, true);
-        this.draft(spaceName, to, { turnId, state: 'confirmed', text: '' });
+        this.draft(spaceName, to, { turnId, state: 'confirmed', text: '', ...(by ? { reason: by } : {}) });
     }
 
     private draft(spaceName: string, personId: string, draft: VoiceDraft): void {
@@ -1878,6 +2273,15 @@ export class VoiceCalls {
 
     /** The worker went away: it holds none of this any more. People are told, so nobody waits on a silent call. */
     linkDown(): void {
+        // A finished line that is still being judged is offered back too: never sent by itself, and not gone with the worker
+        for (const [id, check] of [...this.checking]) {
+            const { spaceName, participantId, turnId, text } = check;
+            this.endCheck(id, check);
+            check.abort.abort();
+            this.onAddressDecision?.('cancelled');
+            this.remember(spaceName, participantId, turnId, text);
+            this.draft(spaceName, participantId, { turnId, state: 'lost', text, reason: 'path' });
+        }
         this.cancelChecks();
         // Whoever was mid-sentence gets their words back to decide on: nothing is sent for them
         for (const { spaceName, personId, turnId, text } of [...this.live.values()]) {

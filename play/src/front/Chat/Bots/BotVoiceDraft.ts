@@ -29,6 +29,8 @@ export interface BotVoiceDraft {
     reason?: ReviewReason;
     /** The bot as it is connected now. A restarted bot has a new one, and numbers its turns from the start again. */
     botSpaceUserId?: string;
+    /** A review: saying the bot's name and yes sends this one. */
+    byVoice?: boolean;
     text: string;
 }
 
@@ -41,8 +43,10 @@ export interface SpokenLine {
 
 export type VoiceDraftEvent = { botId: string; botName: string; turnId: string; botSpaceUserId?: string } & (
     | { kind: "live" | "final" | "lost"; text: string }
-    | { kind: "review"; text: string; reason: ReviewReason }
-    | { kind: "checking" | "retracted" | "confirmed" | "cleared" }
+    | { kind: "review"; text: string; reason: ReviewReason; byVoice?: boolean }
+    /** `voice`: they said yes out loud, so nothing was tapped here. */
+    | { kind: "confirmed"; voice?: boolean }
+    | { kind: "checking" | "retracted" | "cleared" }
 );
 
 /** Drafts shown at once: a person is never more than a stretch or two behind, so more is a bot gone wrong. */
@@ -58,15 +62,15 @@ export function parseBotVoiceDraft(
     botSpaceUserId?: string
 ): VoiceDraftEvent | undefined {
     if (!value || typeof value !== "object") return undefined;
-    const { botId, turnId, state, text, reason } = value as Record<string, unknown>;
+    const { botId, turnId, state, text, reason, byVoice } = value as Record<string, unknown>;
     if (typeof botId !== "string" || botId === "" || botId.length > ID_MAX) return undefined;
     if (typeof turnId !== "string" || turnId === "" || turnId.length > ID_MAX) return undefined;
     const from = { botId, botName: botName.trim().slice(0, NAME_MAX), turnId, botSpaceUserId };
-    if (state === "confirmed" || state === "cleared" || state === "retracted" || state === "checking")
-        return { kind: state, ...from };
+    if (state === "confirmed") return { kind: state, ...from, ...(reason === "voice" ? { voice: true } : {}) };
+    if (state === "cleared" || state === "retracted" || state === "checking") return { kind: state, ...from };
     if (typeof text !== "string" || text.length > TEXT_MAX) return undefined;
     if (state === "review" && (reason === "uncertain" || reason === "unavailable") && text.trim()) {
-        return { kind: state, ...from, text, reason };
+        return { kind: state, ...from, text, reason, ...(byVoice === true ? { byVoice: true } : {}) };
     }
     if (state !== "live" && state !== "final" && state !== "lost") return undefined;
     return { kind: state, ...from, text };
@@ -84,7 +88,7 @@ export interface DraftChange {
 
 type Turn = { botId: string; turnId: string; botSpaceUserId?: string };
 
-const same = (draft: Turn, event: Turn): boolean =>
+export const sameTurn = (draft: Turn, event: Turn): boolean =>
     draft.botId === event.botId && draft.turnId === event.turnId && draft.botSpaceUserId === event.botSpaceUserId;
 
 const keyOf = (turn: Turn): string => JSON.stringify([turn.botSpaceUserId, turn.botId, turn.turnId]);
@@ -115,7 +119,12 @@ export class VoiceDraftHistory {
 
     apply(drafts: BotVoiceDraft[], event: VoiceDraftEvent): DraftChange {
         const key = keyOf(event);
-        if (this.resolved.has(key) && event.kind !== "confirmed" && event.kind !== "cleared") return { drafts };
+        // A line that waits is drawn again when a spoken yes starts or stops sending it
+        const redrawn =
+            event.kind === "review" &&
+            drafts.some((d) => sameTurn(d, event) && (d.state === "review" || d.state === "sending"));
+        if (this.resolved.has(key) && event.kind !== "confirmed" && event.kind !== "cleared" && !redrawn)
+            return { drafts };
         if (
             event.kind !== "live" &&
             event.kind !== "checking" &&
@@ -126,7 +135,7 @@ export class VoiceDraftHistory {
         const change = applyDraftEvent(drafts, event);
         // A late final must not send a held draft whose card fell out of the bounded list: whatever left the list is over.
         for (const draft of drafts) {
-            if (!change.drafts.some((d) => same(d, draft))) this.resolved.add(keyOf(draft));
+            if (!change.drafts.some((d) => sameTurn(d, draft))) this.resolved.add(keyOf(draft));
         }
         return change;
     }
@@ -134,20 +143,29 @@ export class VoiceDraftHistory {
 
 /** What an event from a bot does to the drafts shown, and whether it finishes a line to send. */
 export function applyDraftEvent(drafts: BotVoiceDraft[], event: VoiceDraftEvent): DraftChange {
-    const known = drafts.find((draft) => same(draft, event));
+    const known = drafts.find((draft) => sameTurn(draft, event));
     if (event.kind === "confirmed") {
-        if (known?.state !== "sending" || known.botSpaceUserId !== event.botSpaceUserId || !known.text.trim())
+        // A tap on Send, or a yes said out loud to the line that waits
+        const waiting = known?.state === "sending" || (event.voice === true && known?.state === "review");
+        if (!known || !waiting || known.botSpaceUserId !== event.botSpaceUserId || !known.text.trim())
             return { drafts };
         return {
             drafts: drafts.filter((draft) => draft !== known),
             send: { botId: known.botId, turnId: known.turnId, text: known.text },
         };
     }
-    if (event.kind !== "cleared" && (known?.state === "review" || known?.state === "sending")) return { drafts };
+    if (event.kind !== "cleared" && (known?.state === "review" || known?.state === "sending")) {
+        if (event.kind !== "review" || !!known.byVoice === !!event.byVoice) return { drafts };
+        return { drafts: drafts.map((draft) => (draft === known ? { ...draft, byVoice: !!event.byVoice } : draft)) };
+    }
     switch (event.kind) {
         case "review": {
             if (known?.state === "held") return held(drafts, known, event.text);
-            const review = { ...draftOf(event, "review"), reason: event.reason };
+            const review = {
+                ...draftOf(event, "review"),
+                reason: event.reason,
+                ...(event.byVoice ? { byVoice: true } : {}),
+            };
             return { drafts: capped([...drafts.filter((draft) => draft !== known), review]) };
         }
         case "retracted": {
@@ -213,12 +231,25 @@ export function afterTypedSend(drafts: BotVoiceDraft[]): BotVoiceDraft[] {
     return drafts.map((draft) => (open(draft) ? { ...draft, state: "held" } : draft));
 }
 
-/** The one card to show: the newest draft, for the bot that was addressed last. Held words have no card. */
+const waits = (draft: BotVoiceDraft): boolean => draft.state === "review" || draft.state === "sending";
+
+/**
+ * The one card to show: the newest draft, for the bot that was addressed last. Held words have no card. Of the lines that
+ * wait, the one a spoken yes sends comes first.
+ */
 export function cardToShow(drafts: BotVoiceDraft[]): BotVoiceDraft | undefined {
     for (let i = drafts.length - 1; i >= 0; i--) {
-        if (drafts[i].state !== "held" && drafts[i].state !== "retracted") return drafts[i];
+        const newest = drafts[i];
+        if (newest.state === "held" || newest.state === "retracted") continue;
+        if (!waits(newest)) return newest;
+        return [...drafts].reverse().find((d) => d.byVoice && waits(d) && d.botId === newest.botId) ?? newest;
     }
     return undefined;
+}
+
+/** How many lines wait for this bot's card. */
+export function waitingCount(drafts: BotVoiceDraft[], card: BotVoiceDraft): number {
+    return drafts.filter((d) => waits(d) && d.botId === card.botId).length;
 }
 
 /** Only the card visible to the person is actionable if two bots use the same turn id. */

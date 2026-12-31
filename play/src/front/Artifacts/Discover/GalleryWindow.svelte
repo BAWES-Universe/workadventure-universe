@@ -8,7 +8,7 @@
     import LeftNote from "../Library/LeftNote.svelte";
     import { openTeamCopy } from "../Library/open";
     import { libraryDestination } from "../Library/state";
-    import { destination, inDiscover, yoursAsked } from "./open";
+    import { destination, inDiscover } from "./open";
     import type { DiscoverCard } from "./api";
     import { openCard } from "./target";
     import SavedTabs from "./Saved/SavedTabs.svelte";
@@ -38,11 +38,6 @@
     let libraryTeam: string | undefined;
     export function shared(result: ShareResult, creditedDate?: string) {
         return shell.shared(result, creditedDate);
-    }
-    // Before the two below: when the window is asked for one of those in the same turn, that one wins.
-    $: if (visible && $yoursAsked) {
-        tab = "yours";
-        yoursAsked.set(false);
     }
     $: if (visible && $destination) {
         focus = $destination;

@@ -83,6 +83,8 @@ type Hearing = Pick<RecognitionOptions, 'factory'> & Partial<Omit<RecognitionOpt
 export interface Pipeline {
     hearing?: (request: { hints: readonly string[]; strict: boolean; checked: boolean }, trace: Trace) => Hearing;
     decide?: Decide;
+    /** The route asks for a decision: a clip that reaches that step without a recorded one stops the run. */
+    needsDecision?: boolean;
 }
 
 export function requestFor(label: Label, variant: Variant) {
@@ -146,6 +148,8 @@ export async function replay(clip: Clip, variant: Variant, trace: Trace, pipelin
         }
         if (!attention.hears('space', 1, text, true)) continue;
         let outcome: Outcome = event.outcome === 'lost' ? 'review' : 'send';
+        // Outside the try: a missing measurement stops the run, it is never counted as a review
+        if (outcome === 'send' && pipeline.needsDecision && !pipeline.decide) throw new Error('missing_measurement');
         if (outcome === 'send' && pipeline.decide) {
             try {
                 outcome = await pipeline.decide(inputFor(label, text));

@@ -74,7 +74,7 @@
     }
 
     // Desktop bar: back to "wide" (centred) once everything fits centred again, also when no button had to go into the
-    // menu on the way. The 4px keep rounding from flipping it back.
+    // menu on the way (Explore shortening its name can avoid that, #1734). The 4px keep rounding from flipping it back.
     $: if (
         mode === "shrunk" &&
         !$mobileLayoutStore &&

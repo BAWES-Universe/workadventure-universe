@@ -4,6 +4,7 @@
  */
 import { decodeText, parseCsv } from "../../../FileViewer/textFiles";
 import { extensionOf, fileKindOf } from "../../../FileViewer/fileKinds";
+import { fetchStoredFile } from "../../../FileViewer/storedFile";
 
 export type PreviewKind = "picture" | "video" | "pdf" | "sheet" | "text" | "document" | "sound" | "code" | "other";
 
@@ -88,25 +89,47 @@ async function draw(kind: PreviewKind, name: string, bytes: ArrayBuffer): Promis
 
 const drawn = new Map<string, Promise<Drawn | undefined>>();
 let turn: Promise<unknown> = Promise.resolve();
+const DOWNLOAD_TIMEOUT_MS = 10_000;
 
-/** Reads and draws one tile's preview, one file at a time, once per file. Undefined when it cannot be shown. */
+/** Start the clock only when this tile reaches the front, and cover the body as well as the headers. */
+async function download(href: string, fetcher: typeof fetch): Promise<ArrayBuffer | undefined> {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => {
+            resolve(undefined);
+            controller.abort();
+        }, DOWNLOAD_TIMEOUT_MS);
+    });
+    try {
+        const bytes = fetcher(href, { signal: controller.signal }).then((response) =>
+            response.ok ? response.arrayBuffer() : undefined
+        );
+        return await Promise.race([bytes, timeout]);
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** Share pending and successful previews. Leave failures available to try again on the next visit. */
 export function loadPreview(
     kind: PreviewKind,
     name: string,
     href: string,
-    fetcher: typeof fetch = (...args) => fetch(...args)
+    fetcher: typeof fetch = fetchStoredFile
 ): Promise<Drawn | undefined> {
     let held = drawn.get(href);
     if (!held) {
         held = turn.then(async () => {
+            let result: Drawn | undefined;
             try {
-                const response = await fetcher(href);
-                if (!response.ok) return undefined;
-                return await draw(kind, name, await response.arrayBuffer());
+                const bytes = await download(href, fetcher);
+                if (bytes) result = await draw(kind, name, bytes);
             } catch (error) {
                 console.warn("Could not draw a file's preview", error);
-                return undefined;
             }
+            if (!result) drawn.delete(href);
+            return result;
         });
         drawn.set(href, held);
         turn = held;

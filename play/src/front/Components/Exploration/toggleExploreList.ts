@@ -5,7 +5,7 @@ import { broadcastPanelOpenStore } from "../../Stores/BroadcastStore";
 import { chatVisibilityStore } from "../../Stores/ChatStore";
 import { analyticsClient } from "../../Administration/AnalyticsClient";
 
-/** Opens or closes "Rooms", the list of every room in this universe (the bar's pill, the phone's tile). */
+/** Opens or closes "Explore {Universe}", the list of every room in this universe (the bar's pill, the phone's tile). */
 export function toggleExploreList(): void {
     if (get(roomListVisibilityStore)) {
         roomListVisibilityStore.set(false);

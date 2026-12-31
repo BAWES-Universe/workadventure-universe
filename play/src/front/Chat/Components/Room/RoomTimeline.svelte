@@ -58,7 +58,7 @@
         type BotAskTap,
     } from "../../Bots/BotAsk";
     import { chatSheetLayoutStore, chatSheetSnapStore } from "../../ChatSheetStore";
-    import { cardToShow } from "../../Bots/BotVoiceDraft";
+    import { cardToShow, waitingCount } from "../../Bots/BotVoiceDraft";
     import {
         PERSON_COLOUR_CONTEXT,
         NAME_BY_CHAT_ID_CONTEXT,
@@ -2030,6 +2030,7 @@
                     <!-- One card at most: with two voice bots in a bubble, the one addressed last -->
                     <VoiceDraftCard
                         draft={voiceDraftCard}
+                        waiting={waitingCount($voiceDrafts, voiceDraftCard)}
                         onEdit={editVoiceDraft}
                         onSend={(turnId, botId) => proximityRoom?.sendVoiceDraft(turnId, botId)}
                         onDiscard={(turnId, botId) => proximityRoom?.discardVoiceDraft(turnId, botId)}

@@ -804,14 +804,6 @@ class AnalyticsClient {
             .catch((e) => console.error(e));
     }
 
-    openedDiscover(): void {
-        this.posthogPromise
-            ?.then((posthog) => {
-                posthog.capture("wa-opened-discover");
-            })
-            .catch((e) => console.error(e));
-    }
-
     openedRoomList(): void {
         this.posthogPromise
             ?.then((posthog) => {

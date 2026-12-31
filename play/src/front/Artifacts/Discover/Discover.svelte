@@ -2,7 +2,6 @@
     import { onDestroy, tick } from "svelte";
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
-    import { wordsFor } from "../../../i18n/dailyPublishing";
     import { SEARCH_MAX } from "../../../common/Discover";
     import { localUserStore } from "../../Connection/LocalUserStore";
     import { getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
@@ -53,14 +52,6 @@
             : undefined
         : shelf?.label[lang];
     $: newer = since && home(query) ? page.items.filter((card) => Date.parse(card.listedAt) > since) : [];
-    // Little to show: the front page with only a few things on it, or a shelf with nothing. Say why it is quiet and offer
-    // to make something. A search that found nothing says "No results" instead.
-    $: quiet =
-        !loading &&
-        !error &&
-        !query.search &&
-        !page.next &&
-        (home(query) ? page.items.length < 6 : page.items.length === 0);
     $: show(visible, focus);
 
     // Keep only the previous successful visit time in this tab. Do not label older items as new.
@@ -84,27 +75,6 @@
             language,
             Date.now() - date < 7 * 86400000 ? { weekday: "long" } : { month: "short", day: "numeric" }
         );
-    }
-
-    let making = false;
-    let makeFailed = false;
-    async function makeWithBrick() {
-        if (making) return;
-        making = true;
-        makeFailed = false;
-        try {
-            const { openBrickChat } = await import("../../Chat/Bricks/BrickChat");
-            const { ownBrickId } = await import("../../Chat/Bricks/OwnBrick");
-            const signedIn = localUserStore.isLogged();
-            const opened = await openBrickChat(await ownBrickId(signedIn));
-            // The guests' Brick has no chat room to hand back: it opens its own screen.
-            if (signedIn && !opened) makeFailed = true;
-        } catch {
-            makeFailed = true;
-        } finally {
-            // eslint-disable-next-line require-atomic-updates -- further taps return while this one is in flight.
-            making = false;
-        }
     }
 
     function container() {
@@ -293,17 +263,8 @@
                     <Card {card} onOpen={open} />
                 {/each}
             </div>
-        {:else if !loading && !error && query.search}
-            <p role="status">{words.noResults}</p>
-        {/if}
-        {#if quiet}
-            <div class="new-here" data-testid="discoverQuiet">
-                <p role="status">{words.newHere}</p>
-                <button type="button" data-testid="discoverMake" disabled={making} on:click={makeWithBrick}
-                    >{words.makeWithBrick}</button
-                >
-                {#if makeFailed}<p role="alert">{wordsFor($locale).brickUnavailable}</p>{/if}
-            </div>
+        {:else if !loading && !error}
+            <p role="status">{query.search ? words.noResults : words.empty}</p>
         {/if}
         {#if loading}
             <div class="loading" role="status" aria-busy="true" />
@@ -323,30 +284,6 @@
 </section>
 
 <style>
-    .new-here {
-        display: flex;
-        flex-direction: column;
-        gap: 12px;
-        /* Room to scroll it clear of the chat button that floats over a phone's sheet. */
-        margin-bottom: 84px;
-        padding: 16px;
-        border-radius: 16px;
-        background: #ffffff0d;
-        border: 1px solid #ffffff14;
-    }
-    .new-here p {
-        margin: 0;
-        font-size: 14px;
-        color: #d9d4e6;
-    }
-    .new-here button {
-        min-height: 44px;
-        padding: 0 18px;
-        border-radius: 24px;
-        font-weight: 700;
-        font-size: 15px;
-        background: linear-gradient(110deg, #8428ff, #4654fa);
-    }
     .gallery {
         display: flex;
         flex-direction: column;

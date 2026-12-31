@@ -175,10 +175,20 @@ export class ChatFileKeeper {
     private async keep(admin: AdminApiService, job: FileJob): Promise<string | null> {
         const epoch = this.epochOf(job.call.botId, job.personRef);
         const wanted = () => this.epochOf(job.call.botId, job.personRef) === epoch;
-        const added = await this.add(admin, job, wanted);
+        // A size check already read the whole file. Reuse its fingerprint when Orbit accepts the measured file.
+        let print: Promise<Fingerprint | null> | undefined;
+        const measure = () => (print ??= this.queueFingerprint(job, wanted));
+        const added = await this.add(admin, job, wanted, measure);
         if (!added || !wanted()) return added?.ref ?? null;
         job.onRef?.(added.ref);
-        this.keepFingerprint(admin, job, added.ref, wanted);
+        void measure().then(async (found) => {
+            if (!found || !wanted()) return;
+            try {
+                await admin.keepBotFileFingerprint(job.call, added.ref, found.sha256, found.sizeBytes);
+            } catch {
+                // Only a second copy of it would go unnoticed
+            }
+        });
         // A file with text to keep (null: it could not be read, which Orbit is told)
         if (job.text !== undefined) {
             await this.keepText(admin, job, added.ref, job.text, wanted);
@@ -247,22 +257,18 @@ export class ChatFileKeeper {
         return added.ref;
     }
 
-    /** One at a time, after the file is on the list, so no note's id and no reply waits for a download. */
-    private keepFingerprint(admin: AdminApiService, job: FileJob, ref: string, wanted: () => boolean): void {
-        this.prints = this.prints.then(async () => {
-            if (!wanted()) return;
-            const found = await this.fingerprint(job.upload.url, job.upload.sizeBytes ?? null);
-            if (!found || !wanted()) return;
-            try {
-                // Its size goes too: a file that came with none is then counted in the Drive
-                await admin.keepBotFileFingerprint(job.call, ref, found.sha256, found.sizeBytes);
-            } catch {
-                // Only a second copy of it would go unnoticed
-            }
-        });
+    /** Size checks and background fingerprints share one download slot. A failed read must release it too. */
+    private queueFingerprint(job: FileJob, wanted: () => boolean): Promise<Fingerprint | null> {
+        const result = this.prints
+            .then(() => wanted() ? this.fingerprint(job.upload.url, job.upload.sizeBytes ?? null) : null)
+            .catch(() => null);
+        this.prints = result.then(() => undefined);
+        return result;
     }
 
-    private async add(admin: AdminApiService, job: FileJob, wanted: () => boolean): Promise<BotFileSummary | null> {
+    private async add(
+        admin: AdminApiService, job: FileJob, wanted: () => boolean, measure: () => Promise<Fingerprint | null>
+    ): Promise<BotFileSummary | null> {
         const { upload } = job;
         // Whether the stored file is known to be theirs, so Orbit may remove it with the row: one the person sent nearby with the
         // uploader's receipt, or one this server uploaded for what the Brick sent. (A direct chat file they sent needs no saying)
@@ -296,9 +302,9 @@ export class ChatFileKeeper {
             } catch (error) {
                 const code = (error as { code?: string })?.code;
                 // Sent without its size, a file needs room for the largest that can be measured: measured, a small one may still fit
-                if (code === 'drive_full' && !file.sizeBytes) {
-                    const measured = await this.fingerprint(upload.url, null);
-                    if (measured) {
+                if (code === 'drive_full' && !file.sizeBytes && wanted()) {
+                    const measured = await measure();
+                    if (measured && measured.sizeBytes > 0) {
                         file.sizeBytes = measured.sizeBytes;
                         // Asked again with its size, which is not one of the tries for an Orbit that could not be reached
                         attempt--;

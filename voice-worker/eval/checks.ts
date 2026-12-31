@@ -120,6 +120,13 @@ describe('voice evaluation', () => {
         assert.equal(decide.mock.callCount(), 0);
     });
 
+    it('stops for a missing recorded decision only when a clip reaches that step', async () => {
+        const needs = { needsDecision: true };
+        await assert.rejects(replay(solo, 'current', trace, needs), /missing_measurement/);
+        const silent = { ...solo, pcm: new Int16Array(320) };
+        assert.equal((await replay(silent, 'current', trace, needs)).published, false);
+    });
+
     it('runs attention first, passes only permitted context, and fails privately', async () => {
         const decide = mock.fn(fakeDecision('timeout'));
         await replay({ ...solo, sample: { ...solo.sample, people: 2 } }, 'current', trace, { decide });
