@@ -264,6 +264,8 @@ export interface MatrixDmBridgeDeps {
     undoAnswers?(botId: string, userUuid: string, from: AnswerSetting, to: AnswerSetting, change?: string): Promise<'undone' | 'changed'>;
     /** `fresh` skips any cache, for checking whether a resting bot is back. */
     getBotConfig(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
+    /** A Brick on a map may still be running under a name it had before its owner renamed it. */
+    getChatProfile?(botId: string, fresh?: boolean): Promise<BotConfiguration | null>;
     checkAccess(botId: string, chatId: string): Promise<DmAccessResult>;
     /**
      * Whether this person really has this App connected for this Brick (game #2001), asked before the Brick carries on as if they had.
@@ -2126,13 +2128,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
         for (const [room, bot] of [...this.unkeptRoomBots]) if (bot === botId) this.unkeptRoomBots.delete(room);
     }
 
+    private chatProfile(botId: string, fresh = false): Promise<BotConfiguration | null> {
+        return this.deps.getChatProfile?.(botId, fresh) ?? this.deps.getBotConfig(botId, fresh);
+    }
+
     /**
      * The owner changed their Brick: its chat name and picture follow now, not at the next message. Chat apps show the name the
      * account has (the list's search, "is typing", notifications), so a renamed Brick kept its old name there. Never throws.
      */
     async refreshProfile(botId: string, ownerId: string): Promise<void> {
         try {
-            const config = await this.deps.getBotConfig(botId, true);
+            const config = await this.chatProfile(botId, true);
             // Only the owner's own Brick, so a request about anyone else's writes nothing
             if (!config || config.brick?.deleted || config.brick?.ownerId !== ownerId) return;
             await this.ensureBotAccount(botId);
@@ -2161,7 +2167,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await this.client.ensureRegistered(`${BOT_LOCALPART_PREFIX}${botId}`);
             // One write at a time, with the Brick read at that moment: a message that read it before a rename cannot put the old name back.
             await this.inProfileOrder(botId, async () => {
-                const latest = await this.deps.getBotConfig(botId).catch(() => null);
+                const latest = await this.chatProfile(botId).catch(() => null);
                 // No read, no write: an older copy could be from before a rename, and the next message tries again.
                 if (!latest || this.purgedBots.has(botId)) return;
                 // In the background: the picture never holds up an answer, and a failure is tried again next time.
