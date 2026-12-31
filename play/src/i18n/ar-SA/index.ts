@@ -28,6 +28,7 @@ import say from "./say";
 import locate from "./locate";
 import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
+import showcase from "./showcase";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
 
@@ -35,6 +36,7 @@ const ar_SA = merge(en_US, {
     savedGallery,
     discoverShare,
     discover,
+    showcase,
     dailyPublishing,
     area,
     audio,

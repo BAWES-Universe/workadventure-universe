@@ -29,6 +29,7 @@ import broadcast from "./broadcast";
 import install from "./install";
 import dailyPublishing from "./dailyPublishing";
 import discover from "./discover";
+import showcase from "./showcase";
 import discoverShare from "./discoverShare";
 import savedGallery from "./savedGallery";
 
@@ -36,6 +37,7 @@ const en_US: BaseTranslation = {
     savedGallery,
     discoverShare,
     discover,
+    showcase,
     dailyPublishing,
     area,
     audio,
