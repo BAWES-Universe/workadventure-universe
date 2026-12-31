@@ -40,6 +40,8 @@ export type ReplyLimitKind = (typeof REPLY_LIMIT_KINDS)[number];
 /** Who reached it, so the card shows the one button that fits them: Sign in, Ask the maker, or Use my AI key. */
 export const REPLY_ASKERS = ['guest', 'member', 'maker'] as const;
 export type ReplyAsker = (typeof REPLY_ASKERS)[number];
+/** What Orbit answers when asked for budget warnings. */
+type BudgetWarnings = { messages?: import('./ReportDelivery').BudgetWarningMessage[] };
 export type ReplyAllowance = { allowed: true } | { allowed: false; limit: ReplyLimitKind; resetsAt: string; who: ReplyAsker };
 
 export function resolveAdminApiEndpoint(adminApiUrl: string | URL, endpoint: string): string {
@@ -1681,6 +1683,12 @@ export class AdminApiService {
         if ((action === 'event' || action === 'notice') && (response.data as { ok?: unknown } | undefined)?.ok !== true) {
             throw new Error('Orbit did not acknowledge');
         }
+        return response.data;
+    }
+
+    /** The budget warnings waiting to be said to super admins in chat ({ action: 'claim' }), and telling Orbit one was ({ action: 'sent', key }). */
+    async budgetWarnings(body: object): Promise<BudgetWarnings> {
+        const response = await this.brickCall<BudgetWarnings>('post', 'api/bricks/budget-warnings', body);
         return response.data;
     }
 
