@@ -26,12 +26,13 @@ export async function readGuestUpload(
     uploaderUrl: string,
     fetchBytes: (url: string, maxBytes: number) => Promise<ArrayBuffer | Uint8Array> = (url, maxBytes) => FileParser.fetchBytes(url, maxBytes),
     now: number = Date.now(),
-    expiredOk = false
+    expiredOk = false,
+    maxBytes = GUEST_FILE_BYTES_MAX
 ): Promise<GuestUpload> {
     // Only an upload made for the Brick for guests: the game marks every file and note it sends it, and a file sent up for a chat is not one
     const check = checkReceipt(receipt, secret, guestId, ['guest-brick'], expiredOk ? -Infinity : now);
     if ('reason' in check) return { ok: false, why: check.reason === 'expired' ? 'expired' : 'refused' };
-    const file = await readReceiptFile(check.claims, uploaderUrl, GUEST_FILE_BYTES_MAX, fetchBytes);
+    const file = await readReceiptFile(check.claims, uploaderUrl, Math.min(maxBytes, GUEST_FILE_BYTES_MAX), fetchBytes);
     if ('reason' in file) return { ok: false, why: file.reason === 'too-big' ? 'too-big' : file.reason === 'not-now' ? 'not-now' : 'refused' };
     const { claims } = check;
     return { ok: true, bytes: file.bytes, url: claims.loc, type: claims.type, name: claims.name, sha256: claims.sha256 };
@@ -46,7 +47,7 @@ export function buildGuestBrickMedia(botManager: BotManager, admin: AdminApiServ
     return {
         secret,
         notes: sharedNoteHearing(admin, env)?.guest ?? null,
-        readUpload: (guestId, receipt) => readGuestUpload(guestId, receipt, secret, uploaderUrl),
+        readUpload: (guestId, receipt, maxBytes) => readGuestUpload(guestId, receipt, secret, uploaderUrl, undefined, Date.now(), false, maxBytes),
         readFiles: (text, files, readChars) => (reader ??= new DmReplyService(botManager)).readCheckedFiles(text, files, readChars),
     };
 }

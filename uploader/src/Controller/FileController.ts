@@ -5,6 +5,7 @@ import { AxiosError } from "axios";
 import { Express, NextFunction, Request, Response } from "express";
 import multer from "multer";
 import * as Sentry from "@sentry/node";
+import { chatFileLimits, serviceFileLimits, type UploadLimits } from "../Service/ChatFileLimits";
 import { uploaderService, CdnNotConfiguredError } from "../Service/UploaderService";
 import { getCdnProvider, isCdnConfigured } from "../Service/StorageProviderService";
 import { ByteLenghtBufferException } from "../Exception/ByteLenghtBufferException";
@@ -22,7 +23,6 @@ import {
 } from "../Enum/EnvironmentVariable";
 import {
   AUDIO_MESSAGE_ID_REGEX,
-  AUDIO_MESSAGE_MAX_FILE_SIZE,
   getAudioContentType,
   getAudioExtension,
   validateAudioMessage,
@@ -43,31 +43,14 @@ import {
 } from "../Service/UploadReceipt";
 import { HttpResponseDevice } from "./HttpResponseDevice";
 
-// Files a person may drop in chat at once, and the size of each (the front applies the same limits). multer stops
-// reading a body that is over them, so a refused upload is never held in memory or stored.
-const MAX_FILES_PER_UPLOAD = 10;
-const maxFileSize = parseInt(UPLOAD_MAX_FILESIZE);
 // What the uploader names a stored file: a UUID, with the file's extension (up to 16 characters, as MimeType.ts keeps) kept.
 const CHAT_FILE_ID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(\.[a-z0-9]{1,16})?$/i;
-
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    files: MAX_FILES_PER_UPLOAD,
-    fileSize: maxFileSize,
-  },
-}).any();
 
 /** True when the request carries the bot server's service token (our own services). */
 function isFromBotService(request: Request): boolean {
   const botServiceToken = request.headers["x-bot-service-token"];
   return !!BOT_SERVICE_TOKEN && botServiceToken === BOT_SERVICE_TOKEN;
 }
-
-const uploadAudio = multer({
-  storage: multer.memoryStorage(),
-  limits: { fileSize: AUDIO_MESSAGE_MAX_FILE_SIZE, files: 1 },
-}).single("file");
 
 /** Where a stored chat file can be read: the bucket's public link, a signed one, or the uploader's own path. */
 async function locationOf(bucket: string | undefined, fileUuid: string): Promise<string> {
@@ -123,66 +106,82 @@ export class FileController {
 
   uploadAudioMessage() {
     this.App.post("/upload-audio-message", (request, response) => {
-      // Checked before multer so that unauthenticated bodies are never buffered. Without a key there is nothing to
-      // check a session against, so nobody gets in.
-      if (!SECRET_KEY) {
-        response.status(503).json({ message: "uploads-not-configured" });
-        return;
-      }
-      if (!isValidPlayAuthToken(request.header("authorization"), SECRET_KEY)) {
-        response.status(401).json({ message: "not-logged" });
-        return;
-      }
+      // The handler is async; nothing that goes wrong in it may be left unhandled
+      this.receiveAudioMessage(request, response).catch((e) => {
+        console.error(e);
+        Sentry.captureException(e);
+        if (!response.headersSent) {
+          response.status(500).send("Internal server error");
+        }
+      });
+    });
+  }
 
-      uploadAudio(request, response, (err: unknown) => {
-        (async () => {
-          if (err instanceof multer.MulterError) {
-            if (err.code === "LIMIT_FILE_SIZE") {
-              return response.status(413).json({
-                message: "file-too-big",
-                maxFileSize: AUDIO_MESSAGE_MAX_FILE_SIZE,
-              });
-            }
-            return response.status(400).send("Invalid upload.");
-          }
-          if (err) {
-            throw err;
-          }
-          if (!request.file) {
-            return response.status(400).send("No files were uploaded.");
-          }
+  private async receiveAudioMessage(request: Request, response: Response): Promise<void> {
+    // Checked before multer so that unauthenticated bodies are never buffered. Without a key there is nothing to
+    // check a session against, so nobody gets in.
+    if (!SECRET_KEY) {
+      response.status(503).json({ message: "uploads-not-configured" });
+      return;
+    }
+    if (!isValidPlayAuthToken(request.header("authorization"), SECRET_KEY)) {
+      response.status(401).json({ message: "not-logged" });
+      return;
+    }
 
-          const extension = validateAudioMessage(
-            request.file.originalname,
-            request.file.mimetype,
-            request.file.buffer
-          );
-          if (extension === undefined) {
-            return response
-              .status(415)
-              .json({ message: "unsupported-audio-file" });
+    const { audio } = await chatFileLimits();
+    const uploadAudio = multer({
+      storage: multer.memoryStorage(),
+      limits: { fileSize: audio + 1, files: 1 },
+    }).single("file");
+    uploadAudio(request, response, (err: unknown) => {
+      (async () => {
+        if (err instanceof multer.MulterError) {
+          if (err.code === "LIMIT_FILE_SIZE") {
+            return response.status(413).json({
+              message: "file-too-big",
+              maxFileSize: audio,
+            });
           }
+          return response.status(400).send("Invalid upload.");
+        }
+        if (err) {
+          throw err;
+        }
+        if (!request.file) {
+          return response.status(400).send("No files were uploaded.");
+        }
 
-          // The extension is part of the id so that the download serves an audio Content-Type.
-          const audioMessageId = `${v4()}.${extension}`;
+        const extension = validateAudioMessage(
+          request.file.originalname,
+          request.file.mimetype,
+          request.file.buffer
+        );
+        if (extension === undefined) {
+          return response
+            .status(415)
+            .json({ message: "unsupported-audio-file" });
+        }
 
-          await uploaderService.uploadTempFile(
-            audioMessageId,
-            request.file.buffer,
-            60
-          );
+        // The extension is part of the id so that the download serves an audio Content-Type.
+        const audioMessageId = `${v4()}.${extension}`;
 
-          return response.status(200).json({
-            id: audioMessageId,
-            path: `/download-audio-message/${audioMessageId}`,
-          });
-        })().catch((e) => {
-          console.error(e);
-          Sentry.captureException(e);
-          if (!response.headersSent) {
-            response.status(500).send("Internal server error");
-          }
+        await uploaderService.uploadTempFile(
+          audioMessageId,
+          request.file.buffer,
+          60
+        );
+
+        return response.status(200).json({
+          id: audioMessageId,
+          path: `/download-audio-message/${audioMessageId}`,
         });
+      })().catch((e) => {
+        console.error(e);
+        Sentry.captureException(e);
+        if (!response.headersSent) {
+          response.status(500).send("Internal server error");
+        }
       });
     });
   }
@@ -301,17 +300,27 @@ export class FileController {
       response.status(401).json({ message: "not-logged" });
     };
 
-    const readFiles = (
+    const readFiles = async (
       request: Request,
       response: Response,
       next: NextFunction
     ) => {
+      const service = isFromBotService(request);
+      const limits = service ? serviceFileLimits() : await chatFileLimits();
+      response.locals.uploadLimits = limits;
+      // The multipart purpose may come after its file. Check the whole batch against its
+      // destination before writing any object. Busboy signals LIMIT_FILE_SIZE at equality.
+      const upper = Math.max(limits.person, limits.brick);
+      const upload = multer({
+        storage: multer.memoryStorage(),
+        limits: { files: limits.files, fileSize: service ? upper : upper + 1 },
+      }).any();
       upload(request, response, (err: unknown) => {
         if (err instanceof multer.MulterError) {
           if (err.code === "LIMIT_FILE_SIZE") {
             response
               .status(413)
-              .json({ message: "file-too-big", maxFileSize: UPLOAD_MAX_FILESIZE });
+              .json({ message: "file-too-big", maxFileSize: service ? UPLOAD_MAX_FILESIZE : upper });
             return;
           }
           if (err.code === "LIMIT_FILE_COUNT") {
@@ -343,8 +352,9 @@ export class FileController {
         ? (S3_CDN_BOT_GENS_BUCKET || undefined)
         : (S3_CDN_USER_REFS_BUCKET || S3_CDN_BOT_GENS_BUCKET || undefined);
 
-      // Check file count cap
-      if (!request.files || (request.files as Express.Multer.File[]).length > 10) {
+      const limits: UploadLimits = response.locals.uploadLimits;
+      const maxFileSize = purposeOf(request.body.purpose) === "guest-brick" ? limits.brick : limits.person;
+      if (!request.files || (request.files as Express.Multer.File[]).length > limits.files) {
         return response.status(400).json({ message: "too-many-files" });
       }
       const files = request.files as Express.Multer.File[];
@@ -366,6 +376,9 @@ export class FileController {
           throw new NotLoggedUser();
         }
 
+        if (files.some((file) => file.buffer.byteLength > maxFileSize)) {
+          throw new ByteLenghtBufferException("file-too-big");
+        }
         for (const file of files) {
           // This is needed because of a bug in busboy. Remove this when https://github.com/expressjs/multer/pull/1158 is merged
           const filename = Buffer.from(file.originalname, "latin1").toString(
@@ -386,9 +399,6 @@ export class FileController {
           // Always check file size locally, regardless of ADMIN_API_URL
           if (!ENABLE_CHAT_UPLOAD) {
             throw new DisabledChat("Upload is disabled");
-          }
-          if (file.buffer.byteLength > maxFileSize) {
-            throw new ByteLenghtBufferException(`file-too-big`);
           }
           const fileUuid = await uploaderService.uploadFile(
             filename,
@@ -449,7 +459,7 @@ export class FileController {
           response.status(413);
           return response.json({
             message: err.message,
-            maxFileSize: UPLOAD_MAX_FILESIZE,
+            maxFileSize: isBotUpload ? UPLOAD_MAX_FILESIZE : maxFileSize,
           });
         } else if (err instanceof AxiosError) {
           const status = err.response?.status;
