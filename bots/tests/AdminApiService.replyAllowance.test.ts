@@ -12,8 +12,7 @@ let service: AdminApiService;
 let answer: { status: number; body: string };
 let asked: { url?: string; auth?: string; body?: Record<string, unknown> };
 
-const ASK = { userId: 'wa-sara', isGuest: false, source: 'universe-ai' as const };import { replyLimitContent } from '../matrix/BotStatusNotes';
-
+const ASK = { userId: 'wa-sara', isGuest: false, source: 'universe-ai' as const };
 const NO = { allowed: false, limit: 'universe-ai', resetsAt: '2026-10-27T20:20:00.000Z', who: 'member' };
 
 beforeAll(async () => {
@@ -53,14 +52,15 @@ describe('asking Orbit for a reply allowance', () => {
         expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual(NO);
     });
 
-    it('passes on that there is no time to name, and then names none in the direct message', async () => {
-        answer = { status: 200, body: JSON.stringify({ ...NO, noTime: true }) };
-        const no = await service.checkReplyAllowance('bot-1', ASK);
-        expect(no).toEqual({ ...NO, noTime: true });
-        if ('limit' in no) {
-            const content = replyLimitContent(no, 'Scout');
-            expect(content.body).toBe("You've used your Universe AI replies for now.");
-            expect(content['universe.reply_limit']).toMatchObject({ noTime: true });
+    it('only hides the time on an explicit signed-in Universe AI notice, without changing the refusal', async () => {
+        for (const who of ['member', 'maker']) {
+            const notice = { ...NO, who, noTime: true };
+            answer = { status: 200, body: JSON.stringify(notice) };
+            expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual(notice);
+        }
+        for (const card of [{ ...NO, noTime: 'true' }, { ...NO, noTime: false }, { ...NO, limit: 'bot', noTime: true }, { ...NO, who: 'guest', noTime: true }]) {
+            answer = { status: 200, body: JSON.stringify(card) };
+            expect(await service.checkReplyAllowance('bot-1', ASK)).toEqual({ ...NO, limit: card.limit, who: card.who });
         }
     });
 

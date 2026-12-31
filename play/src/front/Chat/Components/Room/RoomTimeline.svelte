@@ -38,6 +38,7 @@
     import { nextReplyLimitExpiry, shownReplyLimitIds } from "../../Bots/BotReplyLimit";
     import BotStatusNoteCard from "../Bots/BotStatusNoteCard.svelte";
     import BotReplyLimitCard from "../Bots/BotReplyLimitCard.svelte";
+    import BotHeldCard from "../Bots/BotHeldCard.svelte";
     import BotKeyRefusedCard from "../Bots/BotKeyRefusedCard.svelte";
     import VoiceDraftCard from "../Bots/VoiceDraftCard.svelte";
     import VoiceListeningRow from "../Bots/VoiceListeningRow.svelte";
@@ -149,6 +150,7 @@
         loadMyBricksAfterPending,
         myBricksByChatId,
         myBricksStore,
+        withMyBrickNames,
         withMyBricks,
     } from "../../Bricks/MyBricksStore";
     import { openDirectChatRoom } from "../../Utils";
@@ -202,9 +204,11 @@
     if (!hasContext(NAME_BY_CHAT_ID_CONTEXT)) {
         setContext(
             NAME_BY_CHAT_ID_CONTEXT,
-            createNameByChatIdStore(
-                gameManager.getCurrentGameScene().userProviderMerger,
-                withMyBricks(currentChatPeople()?.store)
+            withMyBrickNames(
+                createNameByChatIdStore(
+                    gameManager.getCurrentGameScene().userProviderMerger,
+                    withMyBricks(currentChatPeople()?.store)
+                )
             )
         );
     }
@@ -1838,6 +1842,8 @@
                             />
                         {:else if entry.message.type === "outcoming" || entry.message.type === "incoming"}
                             <MessageSystem message={entry.message} />
+                        {:else if entry.message.held}
+                            <BotHeldCard held={entry.message.held} deleted={entry.message.isDeleted} />
                         {:else if entry.message.replyLimit}
                             {#if shownReplyLimits.has(entry.message.id)}
                                 <BotReplyLimitCard replyLimit={entry.message.replyLimit} />

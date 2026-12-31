@@ -13,13 +13,12 @@ export type ReplyLimitAsker = "guest" | "member" | "maker";
 
 export interface BotReplyLimit {
     limit: ReplyLimitKind;
-    /** When the bot answers them again (ISO time) */
+    /** The card expires at this ISO time, even when a reply time cannot be promised. */
     resetsAt: string;
+    noTime?: true;
     who: ReplyLimitAsker;
     botId: string;
     botName: string;
-    /** They have no Universe AI replies at all, so no time is named. */
-    noTime?: true;
 }
 
 /** Which card a reached limit shows. */
@@ -38,10 +37,10 @@ export function parseBotReplyLimit(value: unknown, botId: string, botName: strin
     return {
         limit: limit as ReplyLimitKind,
         resetsAt,
+        ...(noTime === true && limit === "universe-ai" && who !== "guest" ? { noTime: true as const } : {}),
         who: who as ReplyLimitAsker,
         botId,
         botName: botName.trim().slice(0, NAME_MAX),
-        ...(noTime === true ? { noTime: true as const } : {}),
     };
 }
 

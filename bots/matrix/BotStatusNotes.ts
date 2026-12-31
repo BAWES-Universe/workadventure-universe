@@ -223,6 +223,7 @@ export const REPLY_LIMIT_KEY = 'universe.reply_limit';
  * to draw the card (which limit, when it ends, which button fits the person).
  */
 export function replyLimitContent(limit: ReplyLimitReached, botName: string): Record<string, unknown> {
+    const noTime = limit.noTime === true && limit.limit === 'universe-ai' && limit.who !== 'guest';
     const at = new Date(limit.resetsAt);
     const time = `${String(at.getUTCHours()).padStart(2, '0')}:${String(at.getUTCMinutes()).padStart(2, '0')} UTC`;
     // The same titles as the game's card (approved mock, 26 Oct 2026); the game draws the card from the field below
@@ -234,8 +235,8 @@ export function replyLimitContent(limit: ReplyLimitReached, botName: string): Re
               : "You've used your Universe AI replies for now.";
     return {
         msgtype: 'm.notice',
-        body: limit.noTime ? title : `${title} ${botName} answers you again at ${time}.`,
-        [REPLY_LIMIT_KEY]: { limit: limit.limit, resetsAt: limit.resetsAt, who: limit.who, ...(limit.noTime ? { noTime: true } : {}) },
+        body: noTime ? 'No Universe AI replies are available for your account.' : `${title} ${botName} answers you again at ${time}.`,
+        [REPLY_LIMIT_KEY]: { limit: limit.limit, resetsAt: limit.resetsAt, who: limit.who, ...(noTime ? { noTime: true } : {}) },
     };
 }
 
