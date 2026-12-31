@@ -15,7 +15,6 @@ import {
     wordsOutsideCards,
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
-import { CALL_SPOKEN_KEY, callSpokenOf } from "@workadventure/shared-utils/src/Space/callSpaceName";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
@@ -26,7 +25,6 @@ import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubA
 import { CARD_PICK_KEY } from "../../Bots/ReplyCards/replyCardsContext";
 import { readBotAsk, type BotAsk } from "../../Bots/BotAsk";
 import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
-import { readListenable, type ListenableReply } from "../../Bots/ListenReply";
 import {
     readAppOffer,
     readBrickIdeas,
@@ -247,7 +245,6 @@ export class MatrixChatMessage implements ChatMessage {
     /** Set for a message that carries the cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards: string | undefined;
     answeredNearby: boolean;
-    listenable: ListenableReply | undefined;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
@@ -262,7 +259,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** A Brick's offer to connect an App (#2001): "Connect your calendar?". */
     appOffer: AppOffer | undefined;
     /** The job Orbit would not carry on (finding 6): the card under the answer offers starting it afresh. */
-    newJobOffer: { title: string; ask?: true; running?: string; sayYes?: true; receivedAt?: number } | undefined;
+    newJobOffer: { title: string; ask?: true; running?: string } | undefined;
     /** The chat someone had with the Brick for guests, brought along when they signed in (#1997). */
     guestChat: GuestChatLine[];
     /** A card a bot's notice asks one answer with (#1657): the bot server edits the same notice as the card ends. */
@@ -283,7 +280,6 @@ export class MatrixChatMessage implements ChatMessage {
     private groupMembers: Writable<MatrixChatMessage[]> | undefined;
     /** This message as the single file it is, inside its gallery: its own type and its own content (the gallery's are the whole send's). */
     private firstFile: MatrixChatMessage | undefined;
-    readonly spoken: boolean | undefined;
     readonly canReact = writable(true);
     readonly canReply = writable(true);
     private isShown = false;
@@ -311,7 +307,6 @@ export class MatrixChatMessage implements ChatMessage {
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
-        this.listenable = cards.listenable;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
@@ -327,8 +322,6 @@ export class MatrixChatMessage implements ChatMessage {
         this.transcriptNotice = this.transcriptOf !== undefined;
         this.ask = writable(readBotAsk(event.getSender(), this.stepsContent(), this.latestContentReceivedAt()));
         this.date = event.getDate();
-        // A line of a call with this chat's bot (game #2004): the mic mark beside its time
-        this.spoken = callSpokenOf(event.getOriginalContent()?.[CALL_SPOKEN_KEY]) ? true : undefined;
         this.sender = this.getSender();
         this.isMyMessage = this.room.client.getUserId() === event.getSender();
         this.content = this.initMessageContent();
@@ -664,13 +657,6 @@ export class MatrixChatMessage implements ChatMessage {
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
-            listenable: this.isDirect
-                ? readListenable(sender, content, {
-                      chatId: this.room.client.getUserId(),
-                      roomId: this.room.roomId,
-                      eventId: this.event.getId(),
-                  })
-                : undefined,
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
@@ -678,27 +664,9 @@ export class MatrixChatMessage implements ChatMessage {
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
             appOffer: readAppOffer(sender, content),
-            newJobOffer: this.readNewJob(sender, content),
+            newJobOffer: readNewJobOffer(sender, content),
             guestChat: readGuestChat(sender, content),
         };
-    }
-
-    /** The "Start a new job" card as last edited: the bot server takes "say yes" off it with an edit. */
-    private readNewJob(sender: string | undefined, content: Record<string, unknown>): MatrixChatMessage["newJobOffer"] {
-        const sent = readNewJobOffer(sender, content);
-        if (!sent) return undefined;
-        const edit = this.newestEdit().content;
-        const job = (edit && readNewJobOffer(sender, edit)) || sent;
-        return job.sayYes ? { ...job, receivedAt: this.event.localTimestamp } : job;
-    }
-
-    /** An edit of a "Start a new job" card: only its own sender can change it. */
-    public modifyNewJob(sender: string | undefined, newContent: Record<string, unknown> | undefined) {
-        if (!this.newJobOffer || !sender || sender !== this.event.getSender() || !newContent) return;
-        const job = readNewJobOffer(sender, newContent);
-        if (!job) return;
-        this.newJobOffer = job.sayYes ? { ...job, receivedAt: this.event.localTimestamp } : job;
-        this.onCardsChanged?.();
     }
 
     /**
@@ -741,7 +709,6 @@ export class MatrixChatMessage implements ChatMessage {
             githubAccess: this.githubAccess,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,
-            listenable: this.listenable,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,
@@ -1007,8 +974,7 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private getIsModified() {
-        // The bot server's own edit of a "Start a new job" card changes no word: the message is not marked as edited
-        return !this.newJobOffer && this.event.replacingEventId() !== undefined;
+        return this.event.replacingEventId() !== undefined;
     }
 
     public getFormattedBody(): string {

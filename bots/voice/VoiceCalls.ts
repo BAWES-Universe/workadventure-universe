@@ -22,21 +22,16 @@
  * working, the reply stays in text, that person's button shows paused and one fixed line says so (once, until voice speaks for them
  * again). Nothing else changes: the chat, the bubble and everyone else's voice carry on.
  */
-import { randomUUID } from 'node:crypto';
-import { HELD_BYTES_PER_MS, type HeldAnswer, type HeldRequest } from './HeldTalk';
-import { SpokenSpeech } from './SpokenSpeech';
-import type { HeardLine } from '../client/AloudTurn';
 import type { PrivateEventPusherToFront, SpaceUser } from '@workadventure/messages';
-import { SAY_ONLY_FOR, SESSION_ENDED } from './protocol';
+import { SAY_ONLY_FOR } from './protocol';
 import type { FromWorker, LeaveReason, ListenInfo, ListenReason, ProviderPart, ToWorker, VoiceDraft, VoiceMode, VoiceSignal, VoiceStatus } from './protocol';
 import type { SpeechTurn, TurnDecision } from './BotSpeech';
 import type { RepliesLeft, TurnGate } from './VoiceAllowance';
-import type { VoiceMeter, VoiceWho } from './VoiceMeter';
 import type { VoiceLink } from './VoiceLink';
 import { hearingTerms } from './VoiceTerms';
 import type { ListeningBudget } from './VoiceListening';
 import { VOICE_BOT_TAG } from './VoiceBotTag';
-import { voiceSpeaks, type ActiveVoice, type PartProvider, type VoiceSettings } from './VoiceSettings';
+import type { ActiveVoice, PartProvider, VoiceSettings } from './VoiceSettings';
 
 /** What the relay needs from the bot's connection to the game. */
 export interface GameSide {
@@ -103,8 +98,6 @@ const MAX_URL_CHARS = 2048;
 const MAX_PEOPLE = 500;
 /** Spoken lines remembered, so each is taken once and only if the bot heard it. Oldest first out. */
 const MAX_SPOKEN = 200;
-/** How long a bot being switched off waits for the worker's last report of a reply that was still playing. Only a wait for a message, never a limit on use. */
-const LAST_REPORT_WAIT_MS = 3000;
 /** What is held for a session that is still waiting for Orbit's answer: the setup data of a few connections, no more. */
 const MAX_HELD = 100;
 /** Sessions whose providers are remembered, so a late report from the worker is still told to Orbit for the right provider. */
@@ -114,8 +107,6 @@ const PERSON_MODES: readonly VoiceMode[] = ['talk', 'speak_and_read', 'type_and_
 const DEFAULT_PERSON_MODE: VoiceMode = 'talk';
 /** How long the worker has to confirm that a person's microphone is taken, or no longer taken, before the person is told it is not. */
 export const LISTEN_CONFIRM_MS = 5000;
-/** How far the audio of a person's held clips may run ahead of the clock (clips that arrive together after a slow network). */
-const HELD_CLOCK_SLACK_MS = 5000;
 /** How many times a stop that is not confirmed is sent again (one wait apart) before the relay only waits. */
 const STOP_RESENDS = 6;
 const NO_LISTEN: ListenInfo = { state: '', reason: '' };
@@ -180,31 +171,7 @@ export class VoiceCalls {
     /** The words each person is in the middle of saying, so they can be offered back if the worker goes away mid-sentence. */
     private readonly live = new Map<string, { spaceName: string; personId: string; turnId: string; text: string }>();
     /** What the bot heard each person say that they may send as their line, by space, person and turn. */
-    private readonly spoken = new Map<string, { text: string; used: boolean; held?: boolean }>();
-    /** For a held turn: the latest its clip can have begun, or that the game did not say when it did (no spoken yes from it). */
-    private readonly heldStarts = new Map<string, { latestAt: number } | { untimed: true }>();
-    /** By space, person and clip: the earliest start told by the small message that goes ahead of a held clip. */
-    private readonly heldAhead = new Map<string, number>();
-    /** When each stretch of speech began, kept as `spoken` is. */
-    private readonly speechStarts = new Map<string, number>();
-    /** Whether a voice was heard in each spoken line, by person and turn: read it for a line `acceptSpoken` takes. */
-    readonly speech = new SpokenSpeech();
-    /** Each person's held clips, heard one after another, by space and person. */
-    private readonly holding = new Map<string, Promise<void>>();
-    /** How far each person's held audio has got on the clock: nobody can have said more than the time that has passed. */
-    private readonly heldClock = new Map<string, number>();
-    /** Turns a clip someone recorded by holding the bot's button into words (see HeldTalk). Not set: holding does nothing. */
-    hearClip?: (request: HeldRequest) => Promise<HeldAnswer>;
-    /** Whether this person may talk with the bot here: asked before their held clip is heard. Not set: anyone may. */
-    mayHold?: (spaceName: string, personId: string) => Promise<boolean>;
-    /** Whether this person's replies are used up, asked before hearing is paid for them. It shows them the limit card itself. */
-    atReplyLimit?: (spaceName: string, personId: string) => Promise<boolean>;
-    /** A meeting room's space: there the bot only takes part in the audio, so nothing held is heard. */
-    isMeeting?: (spaceName: string) => boolean;
-    /** The words of a held turn, for the bot to answer to that person alone. */
-    onHeldTurn?: (spaceName: string, personId: string, text: string, heard: HeardLine) => void;
-    /** Words of theirs that came through only in part (a live partial, a turn that was lost): never a line, but a no in them counts. */
-    onHalfHeard?: (spaceName: string, personId: string, text: string) => void;
+    private readonly spoken = new Map<string, { text: string; used: boolean }>();
     /** Calls whose audio is connected both ways, and the rooms the bot is in: whether anyone can hear it now. */
     private readonly joined = new Map<string, number>();
     /** Who is speaking to the bot right now in each bubble, and when someone last started. */
@@ -250,34 +217,14 @@ export class VoiceCalls {
      * a reply to one person: it then speaks such a reply only while nobody else is there. Not set: never alone.
      */
     aloneWith?: (spaceName: string, personId: string) => boolean;
-    /**
-     * What a live call uses is booked in Orbit (see VoiceMeter): the audio the hearing took for each stretch of speech and the seconds of a reply
-     * that were played. Only for a session whose hearing or voice Orbit chose (a bubble on the worker's built-in test engine costs nothing). Not set:
-     * nothing is booked.
-     */
-    meter?: VoiceMeter;
-    /** Who a player is, as Orbit counts people: for hearing, the person who spoke. Not set, or null: Orbit names the Brick's maker. */
-    talkerOf?: (playerId: number) => VoiceWho | null;
-    /** The player a reply that was said as this segment was written for, for the seconds of it that were played. */
-    playerOfSegment?: (segmentId: string) => number | undefined;
     /** Called when a reply's segment ended without any of it being heard (see `handlePlayback`). */
     onUnplayed?: (spaceName: string, segmentId: string) => void;
     /** Called when some of a reply's segment has been heard (the worker reports what it played). */
     onHeard?: (spaceName: string, segmentId: string) => void;
     /** Called when a bubble's audio session ends (left, closed, opened again, the worker went away): what it had not yet played will not play. */
     onSessionEnded?: (spaceName: string) => void;
-    /**
-     * Called when a reply's audio is over, however it ended. `stopped`: it was stopped before its end by something other
-     * than the longest a reply may take (someone spoke, the voice was stopped, a failure). `whole`: all of it was played,
-     * with nothing cutting it off.
-     */
-    onPlayed?: (spaceName: string, segmentId: string, stopped: boolean, whole: boolean) => void;
-    /** A person left this space, by their player id: a reading they asked for ends. */
-    onPersonLeft?: (spaceName: string, player: number) => void;
-    /** Someone in the space was heard speaking, or some of a reply was played: something is going on there. */
-    onActivity?: (spaceName: string) => void;
-    /** A person's Voice choice arrived (or their hold ended): see `takesMicFrom`. */
-    onModeChanged?: (spaceName: string, personId: string) => void;
+    /** Called when a reply's audio is over, however it ended. */
+    onPlayed?: (spaceName: string, segmentId: string) => void;
     /** Orbit's follow-up window for this bot, each time Orbit says the bot speaks and names one (#1857). */
     onFollowUpSeconds?: (seconds: number) => void;
     /** Called when a second voice bot arrives in a space: whatever this bot was saying out loud stops there. */
@@ -291,26 +238,10 @@ export class VoiceCalls {
     private readonly opening = new Map<string, ToWorker[]>();
     /** The provider each part of a session runs on, to report how its calls went. */
     private readonly sessions = new Map<string, Record<ProviderPart, PartProvider>>();
-    /** Replies sent to the worker whose last report has not come yet (segment -> session). Oldest first out. */
-    private readonly unreported = new Map<string, string>();
-    /** Sessions whose worker named `session.ended`: it answers their `session.end` last, after the speech and the replies it still had to report. */
-    private readonly answersEnd = new Set<string>();
-    /** Sessions a shutdown has ended and whose answer has not come yet. */
-    private readonly ending = new Set<string>();
-    /** Set while a shutdown waits for the last reports: told whenever one comes. */
-    private reportArrived?: () => void;
-    private shuttingDown = false;
-    /** Who each player is for the books, kept from when they were here: a report of what they said or heard can arrive after they left. Oldest first out. */
-    private readonly talkers = new Map<number, VoiceWho>();
     /** Only for a bot whose voice Orbit decides (see VoiceSettings): asked just before a reply is said. */
     readonly beforeSpeaking?: (spaceName: string, turn: SpeechTurn) => Promise<TurnDecision>;
     /** Voice has just been paused for someone in this bubble (the allowance, or a key or provider that isn't working): say so, once. */
     onPaused?: (spaceName: string) => void;
-    /**
-     * A reply that was to be said stays in text: the voice is off now, or Orbit could not settle whether the allowance has it
-     * (a paused voice says so with `onPaused`). A call, which is only voice, ends on it (game #2004).
-     */
-    onStaysText?: (spaceName: string) => void;
     /** Who is paused by the allowance or a key, by bubble and person: the line is said once, and the button is put back when voice speaks for them again. */
     private readonly pausedFor = new Set<string>();
     /**
@@ -393,12 +324,6 @@ export class VoiceCalls {
             case 'voiceModeChoice':
                 if (this.fromAPerson(event, sender)) this.personChoseMode(event.spaceName, sender!, inner.voiceModeChoice.mode, inner.voiceModeChoice.listen, inner.voiceModeChoice.stopSpeaking);
                 break;
-            case 'voiceHeld':
-                if (!this.fromAPerson(event, sender)) break;
-                if (inner.voiceHeld.turnId) void this.personSentHeld(event.spaceName, sender!.spaceUserId, inner.voiceHeld.turnId);
-                else if (!inner.voiceHeld.audio.length && inner.voiceHeld.clipId) this.holdEnded(event.spaceName, sender!.spaceUserId, inner.voiceHeld.clipId, inner.voiceHeld.startAgeMs);
-                else this.personHeld(event.spaceName, sender!, inner.voiceHeld.audio, inner.voiceHeld.startAgeMs, inner.voiceHeld.clipId);
-                break;
             case 'livekitInvitationMessage':
                 if (this.fromMyself(event)) this.joinRoom(event.spaceName, inner.livekitInvitationMessage.serverUrl, inner.livekitInvitationMessage.token);
                 break;
@@ -436,161 +361,6 @@ export class VoiceCalls {
             sender.spaceUserId !== event.receiverUserId;
         if (!ok) this.stats.rejectedFromGame++;
         return ok;
-    }
-
-    /**
-     * What a person said while holding the bot's button: theirs to this bot alone, with their call microphone off. The hold is
-     * their asking it to listen, so the group's keep-listening ask and the name are not needed. Everything else that keeps the
-     * bot from taking their microphone still does, and then they are told nothing was sent.
-     */
-    private personHeld(spaceName: string, person: SpaceUser, audio: Uint8Array, startAgeMs = 0, clipId = ''): void {
-        const personId = person.spaceUserId;
-        if (!audio.length || !this.roster.get(spaceName)?.has(personId)) {
-            this.stats.rejectedFromGame++;
-            return;
-        }
-        const turnId = `held-${randomUUID()}`;
-        const ms = audio.length / HELD_BYTES_PER_MS;
-        const now = Date.now();
-        const clock = Math.max((this.heldClock.get(person.uuid) ?? 0) + ms, now);
-        const refused =
-            clock > now + HELD_CLOCK_SLACK_MS ||
-            this.isMeeting?.(spaceName) === true ||
-            this.crowded(spaceName) ||
-            !modeTakesMic(this.chosenModeOf(spaceName, personId)) ||
-            this.isHeldBack(spaceName, personId) ||
-            (this.listening?.isSpent() === true && this.inGroup(spaceName));
-        if (refused || !this.hearClip || !this.settings) {
-            this.notHeard(spaceName, personId, turnId);
-            return;
-        }
-        // The clip began at least as long ago as its audio lasts, counted from now. A slow upload makes that too late, and a
-        // yes said during a question would pass for one said after it: what the game says of its age can only move it earlier
-        const latestAt = now - ms;
-        const ahead = heldAheadKey(spaceName, personId, clipId);
-        if (startAgeMs > 0) this.noteStart(spaceName, personId, turnId, Math.min(latestAt, now - startAgeMs, this.heldAhead.get(ahead) ?? latestAt));
-        this.heldAhead.delete(ahead);
-        this.heldStarts.set(spokenKey(spaceName, personId, turnId), startAgeMs > 0 ? { latestAt } : { untimed: true });
-        for (const oldest of this.heldStarts.keys()) {
-            if (this.heldStarts.size <= MAX_SPOKEN) break;
-            this.heldStarts.delete(oldest);
-        }
-        this.heldClock.delete(person.uuid);
-        this.heldClock.set(person.uuid, clock);
-        for (const oldest of this.heldClock.keys()) {
-            if (this.heldClock.size <= MAX_SPOKEN) break;
-            this.heldClock.delete(oldest);
-        }
-        const key = callKey(spaceName, personId);
-        const next = (this.holding.get(key) ?? Promise.resolve())
-            .then(() => this.hearHeld(spaceName, personId, turnId, audio))
-            .catch(() => this.notHeard(spaceName, personId, turnId))
-            .finally(() => {
-                if (this.holding.get(key) === next) this.holding.delete(key);
-            });
-        this.holding.set(key, next);
-    }
-
-    /** The message that goes ahead of a held clip: when the hold began, told before the audio has crossed the network. */
-    private holdEnded(spaceName: string, personId: string, clipId: string, startAgeMs: number): void {
-        if (clipId.length > MAX_ID_CHARS || startAgeMs <= 0 || !this.roster.get(spaceName)?.has(personId)) return;
-        this.heldAhead.set(heldAheadKey(spaceName, personId, clipId), Date.now() - startAgeMs);
-        for (const oldest of this.heldAhead.keys()) {
-            if (this.heldAhead.size <= MAX_SPOKEN) break;
-            this.heldAhead.delete(oldest);
-        }
-    }
-
-    private notHeard(spaceName: string, personId: string, turnId: string): void {
-        this.draft(spaceName, personId, { turnId, state: 'lost', text: '', reason: 'provider', onlyYou: true });
-    }
-
-    /**
-     * Hands the bot the words of a held turn, once: the person is shown their line, which nobody else is sent, and the
-     * bot answers them alone.
-     */
-    private takeHeld(spaceName: string, personId: string, turnId: string): void {
-        const heard = this.spoken.get(spokenKey(spaceName, personId, turnId));
-        if (!heard?.held || heard.used) return;
-        heard.used = true;
-        this.draft(spaceName, personId, { turnId, state: 'final', text: heard.text, onlyYou: true });
-        this.onHeldTurn?.(spaceName, personId, heard.text, { startedAt: this.startedAt(spaceName, personId, turnId), ...this.heldStarts.get(spokenKey(spaceName, personId, turnId)), ...this.speech.heard(personId, turnId) });
-    }
-
-    /** "Send" on words a held turn offered back: they are taken as they were heard, if this person may still ask. */
-    private async personSentHeld(spaceName: string, personId: string, turnId: string): Promise<void> {
-        if (turnId.length > MAX_ID_CHARS || !this.roster.get(spaceName)?.has(personId)) {
-            this.stats.rejectedFromGame++;
-            return;
-        }
-        try {
-            if (!this.spoken.get(spokenKey(spaceName, personId, turnId))?.held || (this.mayHold && !(await this.mayHold(spaceName, personId)))) {
-                this.notHeard(spaceName, personId, turnId);
-                return;
-            }
-            this.takeHeld(spaceName, personId, turnId);
-        } catch {
-            this.notHeard(spaceName, personId, turnId);
-        }
-    }
-
-    private async hearHeld(spaceName: string, personId: string, turnId: string, audio: Uint8Array): Promise<void> {
-        const settings = this.settings!;
-        // Before anything is heard: hearing costs money, and it is only for people who may talk with the bot
-        if (this.mayHold && !(await this.mayHold(spaceName, personId))) {
-            this.notHeard(spaceName, personId, turnId);
-            return;
-        }
-        const active = await settings.active();
-        const setup = 'reason' in active ? null : await settings.sessionSettings(active);
-        if ('reason' in active || !setup) {
-            this.notHeard(spaceName, personId, turnId);
-            return;
-        }
-        // Hearing that is not on the owner's own key is paid for them: at their reply limit nothing is heard, as for a voice note
-        if (!active.providers.recognition.owner && (await this.atReplyLimit?.(spaceName, personId))) return;
-        // Past the longest one stretch of speech may be, the words are offered back, never sent, as in a call
-        const most = active.turnSeconds === undefined ? audio.length : active.turnSeconds * 1000 * HELD_BYTES_PER_MS;
-        const capped = audio.length > most;
-        const clip = capped ? audio.subarray(0, most) : audio;
-        const names = this.hearingNames(spaceName);
-        const answer = await this.hearClip!({ recognition: names.length ? { ...setup.recognition, terms: names } : setup.recognition, audio: clip });
-        // Read after the keys were served: it says which key this clip was heard with, named back with its report
-        const { providerId, owner, keyVersion } = active.providers.recognition;
-        const version = keyVersion ? [keyVersion] : [];
-        // The hearing took this audio whatever came of the words: it is booked as a stretch of speech is. A worker that failed
-        // on it (500) may have handed it over, as for a voice note (OwnServerNotes)
-        if (answer.ok || answer.provider || answer.sent || answer.http === 500) {
-            const player = this.playerIdOf?.(personId) ?? 0;
-            if (player) this.noteWho(player);
-            this.meter?.add({ part: 'hearing', key: turnId, ms: clip.length / HELD_BYTES_PER_MS, who: player ? this.talkerFor(player) : null, owner });
-        }
-        if (owner && answer.ok) settings.report(providerId, 'recognition', { ok: true }, ...version);
-        if (!answer.ok && answer.provider) {
-            const bubble = this.bubbles.get(spaceName);
-            if (answer.rejected && bubble) bubble.stale = true;
-            if (owner) settings.report(providerId, 'recognition', { ok: false, ...(answer.status !== undefined ? { status: answer.status } : {}), ...(answer.rejected ? { rejected: true } : {}) }, ...version);
-        }
-        // They left while it was being heard: their words are nobody's to see
-        if (!this.roster.get(spaceName)?.has(personId)) return;
-        const text = (answer.text ?? '').trim();
-        if (answer.ok && !text) {
-            if (this.inGroup(spaceName)) this.listening?.add(clip.length / HELD_BYTES_PER_MS);
-            this.draft(spaceName, personId, { turnId, state: 'cleared', text: '', onlyYou: true });
-            return;
-        }
-        if (!text) {
-            this.notHeard(spaceName, personId, turnId);
-            return;
-        }
-        this.onActivity?.(spaceName);
-        this.speech.note(personId, turnId, answer.speech, answer.ok);
-        this.remember(spaceName, personId, turnId, text, true);
-        if (answer.ok && !capped) this.takeHeld(spaceName, personId, turnId);
-        else {
-            this.onHalfHeard?.(spaceName, personId, text);
-            this.draft(spaceName, personId, { turnId, state: 'lost', text, reason: capped ? 'cap' : 'provider', onlyYou: true });
-        }
     }
 
     private start(spaceName: string, person: SpaceUser): void {
@@ -655,12 +425,6 @@ export class VoiceCalls {
         const room = this.rooms.get(spaceName);
         if (room) this.sendPeople(room);
         this.retell(spaceName, person.spaceUserId);
-        this.onModeChanged?.(spaceName, person.spaceUserId);
-    }
-
-    /** Whether this person's Voice choice lets the bot take their microphone: not while a call with them is on hold. */
-    takesMicFrom(spaceName: string, personId: string): boolean {
-        return modeTakesMic(this.chosenModeOf(spaceName, personId));
     }
 
     // ---- listening in a group (round 8) ----
@@ -1162,10 +926,8 @@ export class VoiceCalls {
                 this.voiceBotNames.set(callKey(spaceName, user.spaceUserId), user.name);
             }
         }
-        const before = this.peopleIn(spaceName);
         this.roster.set(spaceName, people);
         this.otherVoiceBots.set(spaceName, voiceBots);
-        this.tellWhoLeft(spaceName, before);
         this.rosterChanged(spaceName);
         this.crowdChanged(spaceName, wasCrowded);
         this.namesChanged(spaceName);
@@ -1215,15 +977,7 @@ export class VoiceCalls {
         // Leaving ends the visit: an ask to keep listening does not carry over to the next one
         this.endListening(callKey(spaceName, spaceUserId));
         this.actual.delete(callKey(spaceName, spaceUserId));
-        const before = this.peopleIn(spaceName);
-        if (this.roster.get(spaceName)?.delete(spaceUserId)) {
-            this.tellWhoLeft(spaceName, before);
-            this.rosterChanged(spaceName);
-        }
-    }
-
-    private tellWhoLeft(spaceName: string, before: readonly number[]): void {
-        for (const player of before) if (this.personIn(spaceName, player) === undefined) this.onPersonLeft?.(spaceName, player);
+        if (this.roster.get(spaceName)?.delete(spaceUserId)) this.rosterChanged(spaceName);
     }
 
     private isPerson(spaceName: string, user: SpaceUser): boolean {
@@ -1295,52 +1049,29 @@ export class VoiceCalls {
             this.evictBubble(bubble.sessionId, 'worker not available');
             return;
         }
-        for (const message of held) if (this.link.send(message)) this.noteSent(message);
+        for (const message of held) this.link.send(message);
     }
 
     private rememberSession(sessionId: string, providers: Record<ProviderPart, PartProvider>): void {
         this.sessions.set(sessionId, providers);
-        // Only sessions no bubble uses any more are forgotten: a long call that outlived fifty newer sessions still books what it uses
-        const live = new Set([...this.bubbles.values()].map((bubble) => bubble.sessionId));
         for (const oldest of this.sessions.keys()) {
             if (this.sessions.size <= MAX_SESSIONS) break;
-            if (!live.has(oldest) && oldest !== sessionId) this.sessions.delete(oldest);
+            this.sessions.delete(oldest);
         }
     }
 
     /** Sends to the worker, or holds the message when the session it is for is still waiting for Orbit. */
     private post(message: ToWorker): boolean {
         const held = this.opening.get(message.sessionId);
-        if (!held) {
-            const sent = this.link.send(message);
-            if (sent) this.noteSent(message);
-            return sent;
-        }
+        if (!held) return this.link.send(message);
         if (held.length >= MAX_HELD) return false;
         held.push(message);
         return true;
     }
 
-    /** A reply on its way to the worker will be reported on when it ends: until then a shutdown has to leave the link open for it. */
-    private noteSent(message: ToWorker): void {
-        if (message.type === 'bot.say') {
-            this.unreported.set(message.segmentId, message.sessionId);
-            for (const oldest of this.unreported.keys()) {
-                if (this.unreported.size <= MAX_SPOKEN) break;
-                this.unreported.delete(oldest);
-            }
-        }
-    }
-
     private endSession(sessionId: string): void {
-        // A call that ends while the bot keeps running: the worker's last report of its replies is booked whenever it comes, and nobody waits
-        // for it. Only a shutdown, which closes the link, has to hold on for it
-        if (!this.shuttingDown) for (const [segmentId, owner] of [...this.unreported]) if (owner === sessionId) this.unreported.delete(segmentId);
         // A session that was never opened has nothing to end on the worker
-        if (this.opening.delete(sessionId)) return;
-        // A worker that answers (`session.ended`) says its last word on the session after the stretches of speech it had open and the replies
-        // it was playing: a shutdown waits for that
-        if (this.link.send({ type: 'session.end', sessionId }) && this.shuttingDown && this.answersEnd.has(sessionId)) this.ending.add(sessionId);
+        if (!this.opening.delete(sessionId)) this.link.send({ type: 'session.end', sessionId });
     }
 
     private refuse(spaceName: string, personId: string): void {
@@ -1422,7 +1153,6 @@ export class VoiceCalls {
             } else if (message.type === 'participant.join') {
                 this.stats.connected++;
                 this.joined.set(callKey(call.spaceName, call.participantId), call.epoch);
-                this.noteTalker(call.participantId);
                 this.tell(call.spaceName, call.participantId, 'on');
                 this.onAudience?.(call.spaceName);
             } else if (message.type === 'participant.leave') {
@@ -1453,16 +1183,6 @@ export class VoiceCalls {
             // What this session's worker can do: from here on a reply for one person alone can be said, to them only
             const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
             if (bubble) bubble.keepsToOne = message.features?.includes(SAY_ONLY_FOR) === true;
-            if (message.features?.includes(SESSION_ENDED) === true) this.answersEnd.add(message.sessionId);
-            for (const oldest of this.answersEnd) {
-                if (this.answersEnd.size <= MAX_SESSIONS) break;
-                this.answersEnd.delete(oldest);
-            }
-        } else if (message.type === 'session.ended') {
-            // The worker has said everything it had for that session: the last of its hearing and its playback is in
-            this.ending.delete(message.sessionId);
-            this.answersEnd.delete(message.sessionId);
-            this.reportArrived?.();
         } else if (message.type === 'user.speech_started' || message.type === 'user.partial' || message.type === 'user.turn') {
             this.handleSpeech(message);
         } else if (message.type === 'playback.progress') {
@@ -1501,26 +1221,11 @@ export class VoiceCalls {
      * over it. A reply cut before any of it was sent, and every other ending, shows nothing.
      */
     private handlePlayback(message: Extract<FromWorker, { type: 'playback.progress' }>): void {
-        if (message.finished) {
-            this.unreported.delete(message.segmentId);
-            this.reportArrived?.();
-        }
         const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
-        // The last report of a reply cut by the end of its session (left, closed, opened again) arrives after the bubble was forgotten: what was
-        // played was still paid for, so it is booked all the same
-        if (!bubble) {
-            if (message.finished) this.bookSpoken(message);
-            return;
-        }
-        if (message.playedMs > 0) {
-            this.onActivity?.(bubble.spaceName);
-            this.onHeard?.(bubble.spaceName, message.segmentId);
-        }
+        if (!bubble) return;
+        if (message.playedMs > 0) this.onHeard?.(bubble.spaceName, message.segmentId);
         if (!message.finished) return;
-        this.bookSpoken(message);
-        const stopped = message.interrupted && message.reason !== 'limit';
-        const whole = !message.interrupted && message.playedMs > 0 && (message.reason === undefined || message.reason === 'completed');
-        this.onPlayed?.(bubble.spaceName, message.segmentId, stopped, whole);
+        this.onPlayed?.(bubble.spaceName, message.segmentId);
         // It was for one person alone and the worker could not keep it to them: that person is told why they did not hear it
         if (message.reason === 'private') {
             this.stats.keptQuiet++;
@@ -1544,10 +1249,6 @@ export class VoiceCalls {
      */
     private handleSpeech(message: Extract<FromWorker, { type: 'user.speech_started' | 'user.partial' | 'user.turn' }>): void {
         const bubble = [...this.bubbles.values()].find((b) => b.sessionId === message.sessionId);
-        if (message.type === 'user.turn') this.speech.note(message.participantId, message.turnId, message.speech);
-        // The hearing provider took this audio whatever came of the words, and whether or not the person or the bubble is still here: it is booked first
-        if (message.type === 'user.turn') this.bookHeard(message);
-        else this.noteTalker(message.participantId);
         // The person must still be in the bubble: the words of someone who left are nobody's to see
         if (!bubble || !this.roster.get(bubble.spaceName)?.has(message.participantId)) {
             this.stats.staleFromWorker++;
@@ -1558,22 +1259,14 @@ export class VoiceCalls {
         const room = this.rooms.get(spaceName);
         const current = call ? call.epoch === message.epoch : room?.sessionId === message.sessionId && room.epoch === message.epoch;
         const to = message.participantId;
-        // When they began, as the worker counted it: the news of it comes later than the voice did, so its arrival is never
-        // taken for the start. A worker from before this says nothing, and then no spoken yes counts from its lines
-        if (message.type !== 'user.partial' && typeof message.startedMsAgo === 'number' && message.startedMsAgo >= 0) {
-            this.noteStart(spaceName, to, message.turnId, Date.now() - message.startedMsAgo);
-        }
         // Someone is speaking to the bot: what it was about to say can wait, and what it is saying has been stopped by the worker
         if (current && message.type === 'user.speech_started') {
-            this.onActivity?.(spaceName);
             this.lastSpeechAt.set(spaceName, performance.now());
             this.talkingIn(spaceName).add(to);
         } else if (message.type === 'user.turn') {
             this.talking.get(spaceName)?.delete(to);
         }
         if (message.type === 'user.turn' && this.live.get(callKey(spaceName, to))?.turnId === message.turnId) this.live.delete(callKey(spaceName, to));
-        // Words coming through are someone speaking too: a long sentence has one start only
-        if (current && message.type !== 'user.speech_started' && message.text) this.onActivity?.(spaceName);
         if (message.type === 'user.speech_started') {
             if (!current) this.stats.staleFromWorker++;
         } else if (message.type === 'user.partial') {
@@ -1583,7 +1276,6 @@ export class VoiceCalls {
                 // Others are here and these words so far are not for the bot: they are not put on the person's screen as if they were
             } else {
                 this.live.set(callKey(spaceName, to), { spaceName, personId: to, turnId: message.turnId, text: message.text });
-                if (message.text) this.onHalfHeard?.(spaceName, to, message.text);
                 this.draft(spaceName, to, { turnId: message.turnId, state: 'live', text: message.text });
             }
         } else if (message.outcome === 'cleared' || !message.text) {
@@ -1603,67 +1295,9 @@ export class VoiceCalls {
         } else {
             // Lost, or finished on a path that has since been replaced: offered back, never sent
             this.stats.staleFromWorker += message.outcome === 'final' ? 1 : 0;
-            this.onHalfHeard?.(spaceName, to, message.text);
             this.remember(spaceName, to, message.turnId, message.text);
             this.draft(spaceName, to, { turnId: message.turnId, state: 'lost', text: message.text, reason: message.outcome === 'final' ? 'path' : message.reason });
         }
-    }
-
-    private noteTalker(participantId: string): void {
-        const player = this.playerIdOf?.(participantId) ?? 0;
-        if (player) this.noteWho(player);
-    }
-
-    /**
-     * A reply was said for this player: who they are is kept now, so the seconds of it that play are still booked for them when
-     * they have gone by the time the worker's last report comes (someone who only listened never spoke, so was never noted before).
-     */
-    noteRecipient(player: number): void {
-        this.noteWho(player);
-    }
-
-    private noteWho(player: number): void {
-        const who = this.talkerOf?.(player) ?? null;
-        if (!who) return;
-        this.talkers.delete(player);
-        this.talkers.set(player, who);
-        for (const oldest of this.talkers.keys()) {
-            if (this.talkers.size <= MAX_SPOKEN) break;
-            this.talkers.delete(oldest);
-        }
-    }
-
-    /** Who a player is for the books: as they are now, or as they were when they were last here. */
-    private talkerFor(player: number): VoiceWho | null {
-        return this.talkerOf?.(player) ?? this.talkers.get(player) ?? null;
-    }
-
-    /** The audio the hearing took for one stretch of speech, booked for the person who spoke and whoever paid for the hearing. */
-    private bookHeard(message: Extract<FromWorker, { type: 'user.turn' }>): void {
-        const owner = this.sessions.get(message.sessionId)?.recognition.owner;
-        if (!this.meter || owner === undefined) return;
-        const player = this.playerIdOf?.(message.participantId) ?? 0;
-        this.meter.add({
-            part: 'hearing',
-            key: `${message.sessionId}:${message.participantId}:${message.epoch}:${message.turnId}`,
-            ms: message.audioMs,
-            who: player ? this.talkerFor(player) : null,
-            owner,
-        });
-    }
-
-    /** The seconds of a reply that were played, booked for the person it was written for and whoever paid for the voice. */
-    private bookSpoken(message: Extract<FromWorker, { type: 'playback.progress' }>): void {
-        const owner = this.sessions.get(message.sessionId)?.speech.owner;
-        if (!this.meter || owner === undefined || !(message.playedMs > 0)) return;
-        const player = this.playerOfSegment?.(message.segmentId);
-        this.meter.add({
-            part: 'speaking',
-            key: `${message.sessionId}:${message.segmentId}`,
-            ms: message.playedMs,
-            who: player ? this.talkerFor(player) : null,
-            owner,
-        });
     }
 
     private draft(spaceName: string, personId: string, draft: VoiceDraft): void {
@@ -1671,20 +1305,8 @@ export class VoiceCalls {
         this.game.sendDraft(spaceName, personId, draft);
     }
 
-    private noteStart(spaceName: string, personId: string, turnId: string, at: number): void {
-        this.speechStarts.set(spokenKey(spaceName, personId, turnId), at);
-        for (const oldest of this.speechStarts.keys()) {
-            if (this.speechStarts.size <= MAX_SPOKEN) break;
-            this.speechStarts.delete(oldest);
-        }
-    }
-
-    startedAt(spaceName: string, personId: string, turnId: string): number | undefined {
-        return this.speechStarts.get(spokenKey(spaceName, personId, turnId));
-    }
-
-    private remember(spaceName: string, personId: string, turnId: string, text: string, held = false): void {
-        this.spoken.set(spokenKey(spaceName, personId, turnId), { text, used: false, ...(held ? { held } : {}) });
+    private remember(spaceName: string, personId: string, turnId: string, text: string): void {
+        this.spoken.set(spokenKey(spaceName, personId, turnId), { text, used: false });
         for (const oldest of this.spoken.keys()) {
             if (this.spoken.size <= MAX_SPOKEN) break;
             this.spoken.delete(oldest);
@@ -1773,11 +1395,6 @@ export class VoiceCalls {
 
     /** The worker went away: it holds none of this any more. People are told, so nobody waits on a silent call. */
     linkDown(): void {
-        // Everything the worker held is gone: no last report will come for any reply, and no session will be answered
-        this.unreported.clear();
-        this.ending.clear();
-        this.answersEnd.clear();
-        this.reportArrived?.();
         // Whoever was mid-sentence gets their words back to decide on: nothing is sent for them
         for (const { spaceName, personId, turnId, text } of [...this.live.values()]) {
             this.remember(spaceName, personId, turnId, text);
@@ -1864,15 +1481,6 @@ export class VoiceCalls {
         return this.bubbles.get(spaceName)?.keepsToOne === false && this.aloneWith?.(spaceName, onlyFor) === true;
     }
 
-    /** The player numbers of the people in this space with the bot (other bots are not among them). */
-    peopleIn(spaceName: string): number[] {
-        return [...(this.roster.get(spaceName)?.keys() ?? [])].map((personId) => this.playerIdOf?.(personId) ?? 0).filter((player) => player > 0);
-    }
-
-    personIn(spaceName: string, player: number): string | undefined {
-        return [...(this.roster.get(spaceName)?.keys() ?? [])].find((personId) => this.playerIdOf?.(personId) === player);
-    }
-
     /**
      * Whether a reply for this person alone would be heard by others if it were said now (#1993): the bubble's worker
      * speaks to everyone in it, and someone else is there. Such a reply is not said.
@@ -1927,7 +1535,6 @@ export class VoiceCalls {
         try {
             active = await this.settings.active();
         } catch {
-            this.onStaysText?.(spaceName);
             return { action: 'text' };
         }
         if (this.bubbles.get(spaceName) !== bubble) return { action: 'text' };
@@ -1935,17 +1542,12 @@ export class VoiceCalls {
             this.log(`voice: ${spaceName} answers in text this time (${active.reason})`);
             // The maker's key or a provider that isn't working is voice paused for the person; a bot that doesn't speak at all (off) is not
             if (PAUSING_REASONS.has(active.reason)) this.pause(spaceName, turn);
-            else this.onStaysText?.(spaceName);
             return { action: 'text' };
         }
         if (active.followUpSeconds !== undefined) this.onFollowUpSeconds?.(active.followUpSeconds);
         // Universe AI pays for hearing or speaking: the reply comes out of the person's allowance, which also keeps some for text.
         // Asked before a session is opened again, so a reply that stays in text does not reconnect anyone
-        // A further part of a reply read in parts is not counted while the maker's key speaks: Universe AI pays nothing for it
-        const counted = !(turn.extra && active.providers.speech.owner);
-        if (counted && this.gate && (!active.providers.recognition.owner || !active.providers.speech.owner)) {
-            // A further part that would be counted is never said for someone who cannot be named or has gone
-            if (turn.extra && (this.gate.personOf(turn) === undefined || (this.playerIdOf && this.personIn(spaceName, turn.playerId!) === undefined))) return { action: 'text' };
+        if (this.gate && (!active.providers.recognition.owner || !active.providers.speech.owner)) {
             let verdict: Awaited<ReturnType<TurnGate['mayUniverseAiSpeak']>> = 'unknown';
             try {
                 verdict = await this.gate.mayUniverseAiSpeak(turn);
@@ -1962,7 +1564,7 @@ export class VoiceCalls {
                 if (verdict === 'no') {
                     this.pause(spaceName, turn);
                     if (who) this.holdBack(spaceName, who, left?.resetsAt);
-                } else this.onStaysText?.(spaceName);
+                }
                 return { action: 'text' };
             }
         }
@@ -1970,19 +1572,8 @@ export class VoiceCalls {
             this.reopen(bubble);
             return { action: 'wait' };
         }
-        // A part that was not counted says nothing about the allowance: whoever is held back by it stays so
-        if (counted) this.resume(spaceName, turn);
-        return { action: 'speak', limits: active.replyLimits, ...(active.whole ? { whole: true } : {}) };
-    }
-
-    /**
-     * Whether a reply could be read to this person here now: the bot speaks here, their audio is connected, they did not
-     * choose Text only, their spoken replies are not used up, and no other voice bot is here.
-     */
-    readsTo(spaceName: string, player: number): boolean {
-        if (!this.bubbles.has(spaceName) || !voiceSpeaks(this.botId) || this.crowded(spaceName)) return false;
-        const personId = this.personIn(spaceName, player);
-        return personId !== undefined && this.chosenModeOf(spaceName, personId) !== 'off' && !this.isHeldBack(spaceName, personId) && this.hasAudience(spaceName, personId);
+        this.resume(spaceName, turn);
+        return { action: 'speak', limits: active.replyLimits };
     }
 
     /** Whether the person this turn is for chose "Text only" (no bot voice for them). A turn for nobody the bot can name is not one. */
@@ -2077,12 +1668,8 @@ export class VoiceCalls {
         return !!bubble && this.post({ type: 'mode.set', sessionId: bubble.sessionId, mode, participantId: personId });
     }
 
-    /**
-     * The bot leaves or is switched off: every connection ends. Answers when what the call used has been sent to Orbit (or Orbit would not
-     * take it), so whoever switches the server off can wait for it.
-     */
-    shutdown(): Promise<void> {
-        this.shuttingDown = true;
+    /** The bot leaves or is switched off: every connection ends. */
+    shutdown(): void {
         for (const call of [...this.calls.values()]) this.game.sendDisconnect(call.spaceName, call.participantId);
         for (const bubble of this.bubbles.values()) {
             this.endSession(bubble.sessionId);
@@ -2121,34 +1708,7 @@ export class VoiceCalls {
         this.grouped.clear();
         this.otherVoiceBots.clear();
         this.voiceBotNames.clear();
-        // A reply still playing is stopped by the end of its session and the worker reports what was played a moment later: that report is
-        // booked before the link goes, and what was booked is sent to Orbit after it
-        const finish = (): Promise<void> => {
-            this.link.close();
-            return this.meter?.shutdown() ?? Promise.resolve();
-        };
-        // Nothing playing (or no link to hear it on): the link closes at once, as it always did
-        if (!this.waitsForReports()) return finish();
-        return this.lastReports().then(finish);
-    }
-
-    private waitsForReports(): boolean {
-        return this.link.isUp() && (this.unreported.size > 0 || this.ending.size > 0);
-    }
-
-    /** Answers when the worker has reported on every reply it was playing, or when it cannot (link down) or does not within a short wait. */
-    private lastReports(): Promise<void> {
-        return new Promise<void>((resolve) => {
-            const finish = (): void => {
-                clearTimeout(timer);
-                this.reportArrived = undefined;
-                resolve();
-            };
-            const timer = setTimeout(finish, LAST_REPORT_WAIT_MS);
-            this.reportArrived = () => {
-                if ((this.unreported.size === 0 && this.ending.size === 0) || !this.link.isUp()) finish();
-            };
-        });
+        this.link.close();
     }
 
     hasCall(spaceName: string, personId: string): boolean {
@@ -2160,9 +1720,6 @@ export class VoiceCalls {
 const PAUSING_REASONS: ReadonlySet<string> = new Set(['key-down', 'provider']);
 
 const callKey = (spaceName: string, personId: string): string => `${spaceName}\n${personId}`;
-/** A held clip before it has a turn: by the sender's own number for it. */
-const heldAheadKey = (spaceName: string, personId: string, clipId: string): string => JSON.stringify([spaceName, personId, clipId]);
-
 const spokenKey = (spaceName: string, personId: string, turnId: string): string => `${spaceName}\n${personId}\n${turnId}`;
 
 /** Bots are known by the tag or by the uuid prefix their token gives them (the same test the game server uses). */

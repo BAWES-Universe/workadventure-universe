@@ -1,5 +1,4 @@
 // Settings come from the environment. Everything has a default that works on one machine; none of it switches voice on or off.
-import { DEFAULT_HELD_PACE, DEFAULT_MAX_HELD } from './held.ts';
 import { DEFAULT_CARTESIA_VERSION } from './cartesia.ts';
 import type { IceConfig } from './lane.ts';
 import { DEFAULT_BARGE_IN_MS } from './recognition.ts';
@@ -55,8 +54,6 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): WorkerOpti
         ownSpeechSampleRate: int(env.VOICE_OPENAI_COMPATIBLE_SAMPLE_RATE, 24_000),
         maxPreviewSeconds: int(env.VOICE_MAX_PREVIEW_SECONDS, DEFAULT_MAX_PREVIEW_SECONDS),
         maxPreviews: int(env.VOICE_MAX_PREVIEWS, DEFAULT_MAX_PREVIEWS),
-        heldPace: int(env.VOICE_HELD_PACE, DEFAULT_HELD_PACE),
-        maxHeld: int(env.VOICE_MAX_HELD, DEFAULT_MAX_HELD),
         recognitionFinalTimeoutSeconds: int(env.VOICE_RECOGNITION_FINAL_TIMEOUT_SECONDS, DEFAULT_SONIOX_FINAL_TIMEOUT_MS / 1000),
         // The speech detector (speechObserver.ts) and with it the pause, on wherever the model is (the image sets it). The one
         // way off, for engineers only: VOICE_SPEECH_OBSERVER=0, then restart; every bot is back to today's rule (the voice
@@ -68,7 +65,6 @@ export function optionsFromEnv(env: NodeJS.ProcessEnv = process.env): WorkerOpti
                   speechObserver: {
                       load: sileroLoader({ modelPath: env.VOICE_SPEECH_OBSERVER_MODEL, runtime: env.VOICE_SPEECH_OBSERVER_RUNTIME, env }),
                       maxStreams: int(env.VOICE_SPEECH_OBSERVER_MAX_STREAMS, DEFAULT_SPEECH_OBSERVER_MAX_STREAMS),
-                      stretchTimeoutMs: int(env.VOICE_SPEECH_EVIDENCE_TIMEOUT_MS, 300),
                   },
                   ...yieldFromEnv(env),
               }

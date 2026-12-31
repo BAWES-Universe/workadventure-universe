@@ -168,8 +168,6 @@ export class Session {
                   // likely soon, so the speaking provider gets ready for it. For a bot in the owner rollout the voice
                   // pauses first and stops only once it is speech (yieldControl.ts); everyone else, as today
                   ...(this.yielding ? { interruptions: this.yielding } : {}),
-                  // Written down beside the words; the worker decides nothing on it (the bot does, for a spoken yes)
-                  ...(observer ? { speechEvidence: (...stretch: Parameters<SessionObserver['stretch']>) => observer.stretch(...stretch) } : {}),
                   onSpeaking: (participantId, stopVoice) => {
                       const stopped = stopVoice ? this.speaker.bargeIn() : false;
                       this.speaker.prepare();

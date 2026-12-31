@@ -11,8 +11,6 @@ import type { RememberScope, SavedAction } from './OrbitActions';
 import type { ToolHeading } from './ToolCatalog';
 import { fitAppAnswer, RUN_ANSWER_MAX } from '../server/BrickAppAnswer';
 import { fileCardWords, isBuiltInFileAction } from './ComputerFileCard';
-import { isOwnAction, ownCardWords } from './OwnActionCard';
-import { priceOf, saysThePrice } from './SaidBack';
 import { batchCalls, batchExtras, describeBatch, plainLabel, plainList, plainWords, readsAsWords, withoutProvider } from './AppBatch';
 
 export const ASK_KEY = 'universe.ask';
@@ -35,11 +33,7 @@ export interface AskAnswer {
     typed?: boolean;
     closed?: boolean;
     expired?: boolean;
-    /** Beside `closed`: the App was signed in again since the card was asked, so it could be another account. */
-    signedInAgain?: boolean;
 }
-
-export const SIGNED_IN_AGAIN_LINE = 'The App was signed in again, so nothing was done.';
 
 export interface AskField {
     v: 1;
@@ -54,26 +48,13 @@ export interface AskField {
     notReviewed?: boolean;
     /** Drawn open, not folded to its first lines. */
     unfolded?: boolean;
-    /** Its question is being asked out loud: a spoken yes answers it as a tap would, and the card says so. */
-    sayYes?: boolean;
-    /** Asked about out loud, and only a tap does it: paying and deleting are never done by a spoken yes (TapOnly.ts). */
-    needsTap?: boolean;
-    /** Beside `sayYes` or `needsTap`, for a payment: who is paid and how much, for the one line of a phone's slim bar. `request`: it asks them for it. */
-    pay?: { who?: string; amount: string; request?: true };
     checkAt?: { label: string; url: string };
-    /** Its lines are for this card alone: they are copied nowhere else (a memory being forgotten). */
-    private?: boolean;
     /**
      * A ready-made App's action on the person's own Brick (game "Ask, Do, Ignore" for Bricks): the card links to what the Brick may do
      * with that App. `botId` is the Brick, `serverId` its grant of the App, `name` the App's name. The game shows the link only on
      * the viewer's own Brick.
      */
     app?: { botId: string; serverId: string; name: string };
-    /**
-     * The Brick's grant of the connected App that would act. The game finds that one App among the VIEWER's own and names its account
-     * from there ("From sara@noor.co on Gmail"): the account's address never travels in a card.
-     */
-    grant?: string;
     /** When the card closes and the time it was written, both on this server's clock: the game counts from when it got it. */
     expiresAt: number;
     now: number;
@@ -84,7 +65,7 @@ export interface AskField {
 /** The game shows at most this many lines, labels and texts of these lengths; more is cut there too. */
 const LINES_MAX = 20;
 const TEXT_MAX = 2000;
-const LABEL_MAX = 80;
+export const LABEL_MAX = 80;
 const TITLE_MAX = 200;
 const RESULT_MAX = 300;
 
@@ -167,9 +148,6 @@ export function cardWords(toolName: string, toolTitle: string | undefined, args:
     // The cards of a chat file going to the Brick's computer have their own words (file reading, steps 6 and 7): only when the action is ours (an App's tool of the same name is read as that App's)
     const file = isBuiltInFileAction(toolName, serverId) ? fileCardWords(toolName, args) : null;
     if (file) return file;
-    // What a spoken ask waits on for one of the Brick's own actions that has no card of its own
-    const spoken = isOwnAction(toolName, serverId) ? ownCardWords(args) : null;
-    if (spoken) return spoken;
     const batch = describeBatch(args, appName);
     if (!batch) return { title: cardTitle(toolName, toolTitle), lines: argumentLines(args, inputSchema) };
     const title = clip(batch.title, TITLE_MAX);
@@ -265,38 +243,8 @@ export interface CardFacts {
     buttons?: ButtonWords;
     /** A ready-made App's action: the card links to what the Brick may do with the App. */
     app?: { botId: string; serverId: string; name: string };
-    /** See AskField.grant. */
-    grant?: string;
     /** Drawn open, not folded to its first lines. */
     unfolded?: boolean;
-    /** See AskField.sayYes. */
-    sayYes?: boolean;
-    /** See AskField.needsTap. */
-    needsTap?: boolean;
-    /** See AskField.pay. */
-    pay?: AskField['pay'];
-    /** What the card holds in words kept nowhere (a memory being forgotten): once it no longer waits, these lines are drawn instead. */
-    endedLines?: AskLine[];
-}
-
-/** A payment's amount and currency as one line ("45 KWD"), where the call holds one price that reads true. Else as they are. */
-function withOnePrice(facts: CardFacts): AskLine[] {
-    const calls = batchCalls(facts.action.arguments);
-    if (calls && calls.length !== 1) return facts.lines;
-    const name = calls ? calls[0].slug : facts.action.toolName;
-    const args: Record<string, unknown> = (calls ? calls[0].args : facts.action.arguments) ?? {};
-    const price = priceOf(name, args, facts.actsAs);
-    if (!price) return facts.lines;
-    const lineOf = (currency: boolean) => {
-        const found = Object.entries(args)
-            .filter(([key, value]) => /currency/i.test(key) === currency && saysThePrice(key, value, price))
-            .flatMap(([key, value]) => argumentLines({ [key]: value }));
-        return found.length === 1 ? facts.lines.find((line) => line.label === found[0].label && line.text === found[0].text) : undefined;
-    };
-    const amount = lineOf(false);
-    const currency = lineOf(true);
-    if (!amount || !currency) return facts.lines;
-    return facts.lines.filter((line) => line !== currency).map((line) => (line === amount ? { ...line, text: price } : line));
 }
 
 /** The `universe.ask` field for an action as it stands. `answer` is set once the card has ended. */
@@ -309,18 +257,13 @@ export function buildAsk(facts: CardFacts, now: number, answer?: AskAnswer): Ask
         revision: facts.action.revision,
         title: facts.title,
         ...(facts.actsAs ? { actsAs: clip(facts.actsAs, 120) } : {}),
-        lines: facts.endedLines ? (answer || facts.action.status !== 'waiting' ? facts.endedLines : facts.lines) : withOnePrice(facts),
+        lines: facts.lines,
         options: cardOptions(facts.title, everyTime ? null : facts.offer, facts.buttons),
-        ...(facts.endedLines ? { private: true } : {}),
         ...(everyTime ? { everyTime: true } : {}),
         ...(facts.notReviewed ? { notReviewed: true } : {}),
         ...(facts.unfolded ? { unfolded: true } : {}),
-        ...(facts.sayYes && !answer ? { sayYes: true } : {}),
-        ...(facts.needsTap && !answer ? { needsTap: true } : {}),
-        ...((facts.sayYes || facts.needsTap) && !answer && facts.pay ? { pay: facts.pay } : {}),
         ...(facts.checkAt ? { checkAt: facts.checkAt } : {}),
         ...(facts.app ? { app: { botId: facts.app.botId, serverId: facts.app.serverId, name: clip(facts.app.name, 120) } } : {}),
-        ...(facts.grant ? { grant: facts.grant } : {}),
         // A number the game can count from, whatever Orbit sent: a card without a usable end would be dropped there
         expiresAt: Number.isFinite(Date.parse(facts.action.reviewExpiresAt)) ? Date.parse(facts.action.reviewExpiresAt) : now,
         now,
@@ -339,7 +282,6 @@ export function askBody(ask: AskField): string {
 
 function endingLine(answer: AskAnswer, options: AskField['options']): string {
     if (answer.typed) return 'You typed something else, so nothing was done.';
-    if (answer.signedInAgain) return SIGNED_IN_AGAIN_LINE;
     if (answer.closed) return 'You closed this card, so nothing was done.';
     if (answer.expired) return 'No answer in time, so nothing was done.';
     const picked = options.find((option) => option.id === answer.option)?.label;

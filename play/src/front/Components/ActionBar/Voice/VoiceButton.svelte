@@ -9,10 +9,7 @@
         voiceChoiceStore,
         type VoiceBotView,
     } from "../../../Chat/Bots/VoiceBots";
-    import { choiceSpeaksToBot, voiceBarMs, voiceButtonState, type VoiceBar } from "../../../Chat/Bots/VoiceMode";
-    import { canHoldToTalk, encodeHeld, HoldToTalk, recordHeld, type HoldPhase } from "../../../Chat/Bots/HoldToTalk";
-    import { browserRecordingFormat } from "../../../Chat/VoiceNote/VoiceNote";
-    import { requestedMicrophoneState } from "../../../Stores/MediaStore";
+    import { voiceBarMs, voiceButtonState, type VoiceBar } from "../../../Chat/Bots/VoiceMode";
     import VoiceMenu from "./VoiceMenu.svelte";
     import {
         IconAlignLeft,
@@ -33,9 +30,6 @@
      * else is a tap target, and no tap does anything hidden. In a group, a short bar grows out of the button to say
      * what just changed (listening paused, turning on, listening, checking), then folds back into the button, whose
      * ring and mic mark keep saying it. The bar and the button are one target.
-     *
-     * Hold to talk: while your mic is off, holding the button talks only to the bot (see HoldToTalk); let go to send,
-     * slide away to cancel. A quick tap still opens the options, and with your mic on nothing changes.
      */
 
     /**
@@ -53,9 +47,7 @@
     $: bot = shownBot;
 
     $: blocked = bot ? $soundBlockedStore.has(bot.spaceUserId) : false;
-    // A call's bot is here only while its sound is held back (#2004), whatever the saved choice is
-    $: inCall = view?.call === true;
-    $: state = !bot ? "talk" : inCall ? "tap_to_hear" : voiceButtonState($voiceChoiceStore, bot.state, blocked);
+    $: state = bot ? voiceButtonState($voiceChoiceStore, bot.state, blocked) : "talk";
     $: botName = bot?.name ?? "";
     $: label =
         state === "talk"
@@ -76,7 +68,7 @@
     // ---- listening in a group (round 8) ----
 
     /** What the bot hears of you in the group, when there is anything to say and its voice is on: "" otherwise, as today. */
-    $: listening = bot && !inCall && bot.state === "on" ? bot.listening : "";
+    $: listening = bot && bot.state === "on" ? bot.listening : "";
     $: listenLimited = bot?.listeningReason === "limit";
     /** The folded look: the ring while it listens, a waiting ring while a change is not confirmed, mic or mic-off on top. */
     $: ring =
@@ -99,12 +91,8 @@
             : "";
     $: name = groupLabel || label;
 
-    /** The bars of holding to talk, beside the ones the bot's status brings. */
-    type HoldBar = "hold_hint" | "holding" | "hold_away" | "hold_failed";
-    const isHoldBar = (bar: VoiceBar | HoldBar): bar is HoldBar => bar.startsWith("hold");
-
     // The bar: shown for a change, then folded after its time (not while a finger or the focus is on it)
-    let barShown: VoiceBar | HoldBar | undefined;
+    let barShown: VoiceBar | undefined;
     let seenSeq = 0;
     let foldTimer: ReturnType<typeof setTimeout> | undefined;
     let held = false;
@@ -117,12 +105,12 @@
             seenSeq = seq;
             // A bar about listening is only for a bot whose voice is on
             showBar(now ? bar : undefined);
-        } else if (barShown && !isHoldBar(barShown) && (bar !== barShown || !now)) {
+        } else if (barShown && (bar !== barShown || !now)) {
             showBar(undefined);
         }
     }
 
-    function showBar(bar: VoiceBar | HoldBar | undefined) {
+    function showBar(bar: VoiceBar | undefined) {
         clearTimeout(foldTimer);
         foldTimer = undefined;
         barShown = bar;
@@ -135,11 +123,7 @@
 
     function armFold() {
         clearTimeout(foldTimer);
-        // A bar said while the finger is down stays until it lifts
-        const ms =
-            !barShown || barShown === "holding" || barShown === "hold_away"
-                ? undefined
-                : voiceBarMs(isHoldBar(barShown) ? "paused" : barShown);
+        const ms = barShown ? voiceBarMs(barShown) : undefined;
         if (ms === undefined) return;
         foldTimer = setTimeout(fold, ms);
     }
@@ -170,7 +154,7 @@
 
     onDestroy(() => clearTimeout(foldTimer));
 
-    function barText(bar: VoiceBar | HoldBar): [string, string] {
+    function barText(bar: VoiceBar): [string, string] {
         const voice = $LL.say.voice.bar;
         switch (bar) {
             case "paused":
@@ -185,109 +169,8 @@
                 return [voice.listening(), voice.hearsAll()];
             case "checking":
                 return [voice.checking(), voice.mayStillHear({ bot: botName })];
-            case "hold_hint":
-                return [$LL.say.voice.hold.hint({ bot: botName }), $LL.say.voice.hold.hintPrivate()];
-            case "holding":
-                return [voice.listening(), $LL.say.voice.hold.letGo()];
-            case "hold_away":
-                return [$LL.say.voice.hold.releaseToCancel(), ""];
-            case "hold_failed":
-                return [holdError(), ""];
         }
     }
-    // ---- hold to talk ----
-
-    const recordingFormat = canHoldToTalk() ? browserRecordingFormat() : undefined;
-    let holdPhase: HoldPhase = "idle";
-    let holdError: () => string = () => "";
-    /** The click that follows a hold is not a tap. */
-    let wasHeld = false;
-
-    const holdToTalk = recordingFormat
-        ? new HoldToTalk({
-              record: recordHeld(recordingFormat),
-              encode: encodeHeld,
-              onPhase: (phase) => {
-                  holdPhase = phase;
-                  if (phase === "listening") showBar("holding");
-                  else if (phase === "away") showBar("hold_away");
-                  else if (barShown === "holding" || barShown === "hold_away") showBar(undefined);
-              },
-              onFailed: (error) => {
-                  const kind = (error as { name?: string } | undefined)?.name;
-                  holdError =
-                      kind === "NotAllowedError"
-                          ? () => $LL.say.voice.hold.micBlocked()
-                          : kind === "NotFoundError"
-                          ? () => $LL.say.voice.hold.micMissing()
-                          : () => $LL.say.voice.hold.failed();
-                  showBar("hold_failed");
-              },
-          })
-        : undefined;
-
-    /** Holding talks to the bot only while your mic is off; with it on, nothing changes. */
-    $: canHold =
-        !!holdToTalk &&
-        !!bot &&
-        shown &&
-        !!view?.sendHeld &&
-        !view.meeting &&
-        !inCall &&
-        bot.state === "on" &&
-        bot.listeningReason !== "limit" &&
-        choiceSpeaksToBot($voiceChoiceStore) &&
-        !$requestedMicrophoneState;
-
-    // The hint is said once each time holding starts to work with a bot, when no other bar is saying something
-    let hintedFor: string | undefined;
-    $: syncHold(canHold ? bot?.spaceUserId : undefined);
-
-    function syncHold(botSpaceUserId: string | undefined) {
-        if (botSpaceUserId === hintedFor) return;
-        hintedFor = botSpaceUserId;
-        // Anything being held was for what was true before: it is thrown away
-        holdToTalk?.cancel();
-        if (botSpaceUserId) {
-            if (!barShown && !open) showBar("hold_hint");
-        } else if (barShown && isHoldBar(barShown)) {
-            showBar(undefined);
-        }
-    }
-
-    onDestroy(() => holdToTalk?.cancel());
-
-    function onPointerDown(event: PointerEvent) {
-        pressing = true;
-        wasHeld = false;
-        const sendHeld = view?.sendHeld;
-        if (!canHold || !bot || !sendHeld || event.button !== 0 || !event.isPrimary) return;
-        const botSpaceUserId = bot.spaceUserId;
-        // The finger may slide off the button: its moves and its lifting still come here
-        button?.setPointerCapture?.(event.pointerId);
-        holdToTalk?.down(event.clientX, event.clientY, (audio, clip) => sendHeld(botSpaceUserId, audio, clip));
-    }
-
-    function onPointerUp() {
-        wasHeld = holdToTalk?.up() ?? false;
-    }
-
-    function onPointerCancel() {
-        pressing = false;
-        holdToTalk?.cancel();
-    }
-
-    function onClick(event: MouseEvent) {
-        // detail is 0 for the keyboard, which never holds
-        if (wasHeld && event.detail !== 0) {
-            wasHeld = false;
-            pressing = false;
-            return;
-        }
-        wasHeld = false;
-        onTap();
-    }
-
     $: barLines = barShown ? barText(barShown) : undefined;
     /** Each change is said once, politely, by screen readers; folding says nothing. */
     let announced = "";
@@ -332,12 +215,6 @@
     function onTap() {
         pressing = false;
         if (!bot) return;
-        // A call has nothing to choose here: the tap plays its sound
-        if (inCall) {
-            open = false;
-            resumeBotSound(bot.spaceUserId);
-            return;
-        }
         if (OPENING_TAP_RESUMES_SOUND && state === "tap_to_hear" && !open) resumeBotSound(bot.spaceUserId);
         open = !open;
         if (open) {
@@ -365,8 +242,7 @@
     }
 </script>
 
-<svelte:window on:pointerdown={onWindowPointerDown} on:blur={() => holdToTalk?.cancel()} />
-<svelte:document on:visibilitychange={() => document.hidden && holdToTalk?.cancel()} />
+<svelte:window on:pointerdown={onWindowPointerDown} />
 
 <!-- The Voice button, above Raise hand, with Raise hand's own size, ink, blur and edge. It is only there while a bot with
      voice on is in the bubble or meeting: its space opens (pushing the zoom pill up) and the woka pops in; leaving, it
@@ -379,7 +255,7 @@
         bind:this={wrap}
         style:padding-top={barExtra ? `${barExtra}px` : undefined}
     >
-        {#if open && bot && view && !inCall}
+        {#if open && bot && view}
             <div class="menu-anchor" style:--voice-menu-max={menuMax ? `${menuMax}px` : undefined}>
                 <VoiceMenu
                     {bot}
@@ -394,12 +270,11 @@
             class="voice-btn"
             class:dim={dim || micMark === "off"}
             class:barred={!!barShown}
-            class:holdable={canHold}
-            class:ring-on={ring === "on" || holdPhase === "listening"}
+            class:ring-on={ring === "on"}
             class:ring-wait={ring === "wait"}
             aria-label={name}
-            aria-haspopup={inCall ? undefined : "menu"}
-            aria-expanded={inCall ? undefined : open}
+            aria-haspopup="menu"
+            aria-expanded={open}
             tabindex={shown ? 0 : -1}
             disabled={!shown}
             data-testid="voice-button"
@@ -407,37 +282,29 @@
             data-listening={listening}
             bind:this={button}
             bind:clientHeight={buttonHeight}
-            on:pointerdown={onPointerDown}
-            on:pointermove={(event) => holdToTalk?.move(event.clientX, event.clientY)}
-            on:pointerup={onPointerUp}
-            on:pointercancel={onPointerCancel}
-            on:contextmenu={(event) => canHold && event.preventDefault()}
+            on:pointerdown={() => (pressing = true)}
+            on:pointercancel={() => (pressing = false)}
             on:pointerenter={() => (held = true)}
             on:pointerleave={() => (held = false)}
             on:focus={() => (held = !pressing && !refocusing && focusShown())}
             on:blur={() => (held = false)}
-            on:click={onClick}
+            on:click={onTap}
         >
             {#if barShown && barLines}
                 <span
                     class="voice-bar"
-                    class:offer={barShown === "paused" ||
-                        barShown === "not_listening" ||
-                        barShown === "failed" ||
-                        barShown === "hold_hint" ||
-                        barShown === "hold_failed"}
-                    class:on={barShown === "listening" || barShown === "holding"}
+                    class:offer={barShown === "paused" || barShown === "not_listening" || barShown === "failed"}
+                    class:on={barShown === "listening"}
                     aria-hidden="true"
                     data-testid="voice-bar"
                     data-bar={barShown}
                     bind:clientHeight={barHeight}
                 >
                     <span class="bar-l1"
-                        >{#if barShown === "listening" || barShown === "holding"}<i class="bar-dot" />{/if}<span
-                            dir="auto">{barLines[0]}</span
+                        >{#if barShown === "listening"}<i class="bar-dot" />{/if}<span dir="auto">{barLines[0]}</span
                         ></span
                     >
-                    {#if barLines[1]}<span class="bar-l2" dir="auto">{barLines[1]}</span>{/if}
+                    <span class="bar-l2" dir="auto">{barLines[1]}</span>
                 </span>
             {/if}
             {#if $picture}
@@ -463,15 +330,7 @@
             {/if}
         </button>
         <span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="voice-announce"
-            >{!shown
-                ? ""
-                : barShown && isHoldBar(barShown)
-                ? announced
-                : listening
-                ? announced && announcedFor === listening
-                    ? announced
-                    : name
-                : label}</span
+            >{shown ? (listening ? (announced && announcedFor === listening ? announced : name) : label) : ""}</span
         >
     </div>
 </div>
@@ -550,13 +409,6 @@
             background: linear-gradient(rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0.06)), var(--u-surface-bg);
             box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 0 0 1px rgba(167, 139, 250, 0.3);
         }
-    }
-    /* Holding is the gesture here: no text selection, scrolling or long-press menu takes the finger away. */
-    .voice-btn.holdable {
-        touch-action: none;
-        user-select: none;
-        -webkit-user-select: none;
-        -webkit-touch-callout: none;
     }
     .voice-btn:focus-visible {
         outline: 2px solid #8629fc;

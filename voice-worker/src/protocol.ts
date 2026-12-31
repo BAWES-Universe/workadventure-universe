@@ -27,11 +27,9 @@ export type PlaybackReason = 'completed' | 'voice_stop' | 'retract' | 'mode' | '
  * What this worker can do beyond the first version of the bridge, named in `session.start`. A bot server relies on one
  * only after it has seen its name: an older worker ignores the fields it does not know.
  *   say.onlyFor: `bot.say` may name the one person a reply is for, and its audio reaches nobody else (game #1993).
- *   session.ended: `session.end` is answered with `session.ended` once everything the session still had to report has been sent.
  */
 export const SAY_ONLY_FOR = 'say.onlyFor';
-export const SESSION_ENDED = 'session.ended';
-export const FEATURES: readonly string[] = [SAY_ONLY_FOR, SESSION_ENDED];
+export const FEATURES: readonly string[] = [SAY_ONLY_FOR];
 
 /** How much feeling the voice puts in. Handed to the speech connector, which maps it to what its provider offers. */
 export type Expression = 'restrained' | 'natural' | 'expressive';
@@ -109,36 +107,19 @@ export interface EngineStatus extends Base {
  * their own connection (`lane`), the bubble's LiveKit room when they are named in it (`room`), or nothing yet (`none`, the mode applies
  * when a path opens: `lane.open` and `room.people` carry it).
  */
-/**
- * The answer to `session.end`, sent last: every stretch of speech still open has been reported (`user.turn`, with the audio it took) and
- * every reply still playing has been reported (`playback.progress`). Nothing more comes for that session. Only from a worker that named
- * `session.ended` in `session.start`.
- */
-export interface SessionEnded extends Base { type: 'session.ended' }
 export interface ModeAck extends Base { type: 'mode.ack'; participantId: string; requestId: string; mode: Mode; path: 'lane' | 'room' | 'none'; epoch?: number }
 export interface RoomState extends Base { type: 'room.state'; epoch: number; state: 'connected' | 'closed' | 'failed' }
-/**
- * A person started speaking to the bot. `startedMsAgo`: how long before this was sent their voice was first heard in this stretch
- * (the start is announced later, once it is loud for long enough or its words come through). A worker from before this leaves it out.
- */
-export interface UserSpeechStarted extends Base { type: 'user.speech_started'; participantId: string; epoch: number; turnId: string; startedMsAgo?: number }
+/** A person started speaking to the bot. */
+export interface UserSpeechStarted extends Base { type: 'user.speech_started'; participantId: string; epoch: number; turnId: string }
 /** All the words heard so far in the stretch of speech, replacing the last. For that person's eyes only. */
 export interface UserPartial extends Base { type: 'user.partial'; participantId: string; epoch: number; turnId: string; text: string }
 export type LostReason = 'cap' | 'gap' | 'path' | 'stopped' | 'provider';
-/**
- * Whether the speech detector heard a person's voice in the audio of one stretch or clip. `unknown`: it is off, failed, did
- * not answer in time, or did not get all of that audio. A worker from before this leaves the field out, which means `unknown`.
- */
-export type SpeechEvidence = 'heard' | 'none' | 'unknown';
 /**
  * How a stretch of speech ended. `final`: every word came through, so it becomes the person's own chat line.
  * `lost`: the words (so far) did not all come through, so they are only offered back, never sent. `cleared`: nothing to keep.
  */
 export interface UserTurn extends Base {
     type: 'user.turn'; participantId: string; epoch: number; turnId: string; outcome: 'final' | 'lost' | 'cleared'; text?: string; reason?: LostReason; audioMs: number;
-    speech?: SpeechEvidence;
-    /** As on `user.speech_started`. */
-    startedMsAgo?: number;
 }
 /** A provider call worked. For speech: one per spoken reply. For recognition: one per stretch of speech the provider answered. */
 export interface ProviderOk extends Base { type: 'provider.ok'; part: ProviderPart; adapter: string }
@@ -151,5 +132,5 @@ export interface ErrorMsg extends Base { type: 'error'; code: string; message: s
 
 export type BotToWorker = SessionOpen | LaneOpen | LaneSignalIn | LaneClose | ModeSet | BotSay | BotRetract | VoiceStop | SessionEnd | RoomJoin | RoomLeave | RoomPeople | RecognitionTerms;
 export type WorkerToBot =
-    | SessionStart | SessionEnded | ParticipantJoin | ParticipantLeave | LaneSignalOut | PlaybackProgress | EngineStatus | ModeAck | RoomState | UserSpeechStarted | UserPartial | UserTurn | ProviderOk | ProviderFailed | ErrorMsg;
+    | SessionStart | ParticipantJoin | ParticipantLeave | LaneSignalOut | PlaybackProgress | EngineStatus | ModeAck | RoomState | UserSpeechStarted | UserPartial | UserTurn | ProviderOk | ProviderFailed | ErrorMsg;
 

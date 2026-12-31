@@ -42,7 +42,7 @@ import { fileNameOfLink } from "../../../FileViewer/fileKinds";
 import { parseBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
 import { parseNearbyToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { parseNearbyGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
-import { botAskTapJson, readNearbyBotAsk, withoutSayYes, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
+import { botAskTapJson, readNearbyBotAsk, type BotAsk, type BotAskTap } from "../../Bots/BotAsk";
 import { continuePrivatelyTapJson } from "../../Bots/PrivateAnswer";
 import {
     afterTypedSend,
@@ -333,7 +333,6 @@ export class ProximityChatRoom implements ChatRoom {
     private _spacePromise: Promise<SpaceInterface | undefined> = Promise.resolve(undefined);
     private spaceMessageSubscription: Subscription | undefined;
     private spaceIsTypingSubscription: Subscription | undefined;
-    private spaceOwnTypingSubscription: Subscription | undefined;
     private spaceMessageReactionSubscription: Subscription | undefined;
     private spaceTranscriptSubscription: Subscription | undefined;
     /**
@@ -360,8 +359,6 @@ export class ProximityChatRoom implements ChatRoom {
      * words that did not come through.
      */
     readonly voiceDrafts: Writable<BotVoiceDraft[]> = writable([]);
-    /** Where each voice bot that spoke to this person is in the space, so "Send" on a held draft reaches it. */
-    private readonly voiceDraftBots = new Map<string, string>();
     /**
      * Words for the message box, as Edit puts them: what the person was still saying when they sent a typed line.
      * Never sent by themselves.
@@ -401,10 +398,6 @@ export class ProximityChatRoom implements ChatRoom {
     public readonly participants: Readable<ProximityChatParticipant[]> = { subscribe: this._participants.subscribe };
     private readonly _spaceKind: Writable<ProximitySpaceKind> = writable("none");
     public readonly spaceKind: Readable<ProximitySpaceKind> = { subscribe: this._spaceKind.subscribe };
-    private readonly _joiningSpace: Writable<boolean> = writable(false);
-    /** True from the moment a space is being joined until the chat knows what kind of place it is. */
-    public readonly joiningSpace: Readable<boolean> = { subscribe: this._joiningSpace.subscribe };
-    private joinAttempt = 0;
     private readonly _spaceJoinedAt: Writable<number | undefined> = writable(undefined);
     /**
      * When the current space was joined (ms since epoch), so that a message sent to an earlier group
@@ -757,8 +750,7 @@ export class ProximityChatRoom implements ChatRoom {
             });
         }
 
-        // Words said to a bot alone by holding its button are not handed to the room's scripts either
-        if (messageType === "proximity" && !spoken?.onlyYou) {
+        if (messageType === "proximity") {
             // Send local message to WorkAdventure scripting API
             try {
                 iframeListener.sendUserInputChat(message, undefined);
@@ -1234,11 +1226,10 @@ export class ProximityChatRoom implements ChatRoom {
 
     /** What the person said, as their own line in the chat: with the mic mark, and the bot and turn named on it. */
     private sendSpokenLine(line: SpokenLine): void {
-        // A held turn is between this person and the bot, which already has it: the line is shown here and sent to nobody
         this.sendMessage(
             line.text,
             "proximity",
-            !line.onlyYou,
+            true,
             undefined,
             undefined,
             undefined,
@@ -1253,19 +1244,7 @@ export class ProximityChatRoom implements ChatRoom {
     sendVoiceDraft(turnId: string): void {
         const change = sendDraft(get(this.voiceDrafts), turnId);
         this.voiceDrafts.set(change.drafts);
-        if (!change.send) return;
-        if (!change.send.onlyYou) {
-            this.sendSpokenLine(change.send);
-            return;
-        }
-        // Held words go to their bot alone: it takes what it heard, and answers with the line to show
-        const bot = this.voiceDraftBots.get(change.send.botId);
-        if (bot) {
-            this._space?.emitPrivateMessage(
-                { $case: "voiceHeld", voiceHeld: { audio: new Uint8Array(), turnId, startAgeMs: 0, clipId: "" } },
-                bot
-            );
-        }
+        if (change.send) this.sendSpokenLine(change.send);
     }
 
     /** Discard: the words are gone. */
@@ -1285,7 +1264,6 @@ export class ProximityChatRoom implements ChatRoom {
         this.spaceVoiceDraftSubscription?.unsubscribe();
         this.spaceVoiceDoneSubscription?.unsubscribe();
         this.voiceDrafts.set([]);
-        this.voiceDraftBots.clear();
     }
 
     /** The fixed reply limit card, in place of the bot's last one, opening the chat if it is closed. */
@@ -1352,20 +1330,6 @@ export class ProximityChatRoom implements ChatRoom {
         }
         const message = this.addBotCardMessage(senderSpaceUserId, { ask }, "", `${event.botId}-ask-${ask.id}`);
         if (message) this.askCards.set(ask.id, { messageId: message.id, botSpaceUserId: senderSpaceUserId });
-    }
-
-    /**
-     * A bot that left (it restarted, or walked away) is not listening for a yes any more: its cards stop saying one answers
-     * them. It says so again if it shows one again.
-     */
-    private stopOfferingVoice(botSpaceUserId: string): void {
-        for (const shown of this.askCards.values()) {
-            if (shown.botSpaceUserId !== botSpaceUserId) continue;
-            const message = this.messages.get(shown.messageId);
-            if (!(message instanceof ProximityChatMessage) || !message.ask) continue;
-            const ask = get(message.ask);
-            if (ask?.sayYes) message.ask.set(withoutSayYes(ask));
-        }
     }
 
     /**
@@ -1946,8 +1910,6 @@ export class ProximityChatRoom implements ChatRoom {
         if (this.joinSpaceAbortController) {
             throw new Error("A space is already being joined");
         }
-        const attempt = ++this.joinAttempt;
-        this._joiningSpace.set(true);
         if (this._space && !this._space.destroyed) {
             // Let's wait for the previous space to be left before joining a new one
             // This can happen for instance when we leave a bubble to jump right away into a meeting room.
@@ -1959,9 +1921,7 @@ export class ProximityChatRoom implements ChatRoom {
                 });
             });
         }
-        // Kept for this join: leaveSpace() drops the field, and a join it aborted must still read as aborted
-        const joinAbort = new AbortController();
-        this.joinSpaceAbortController = joinAbort;
+        this.joinSpaceAbortController = new AbortController();
         this._spaceGeneration++;
         // A stay that ended without leaveSpace() (left through the space registry) leaves no GitHub card behind for the new one
         this.dropGitHubAccessCards();
@@ -1986,9 +1946,6 @@ export class ProximityChatRoom implements ChatRoom {
             this._spaceKind.set(filterType === FilterType.LIVE_STREAMING_USERS ? "stream" : "meeting");
         } else {
             this._spaceKind.set("bubble");
-        }
-        if (attempt === this.joinAttempt) {
-            this._joiningSpace.set(false);
         }
         this._spaceJoinedAt.set(Date.now());
         this._currentSessionId = uuidv4();
@@ -2091,19 +2048,6 @@ export class ProximityChatRoom implements ChatRoom {
             }
         });
 
-        // A bot's dots for this person alone, while it answers something private to them: the same dots. The pusher
-        // passes them on only from a bot; checked here again.
-        this.spaceOwnTypingSubscription?.unsubscribe();
-        this.spaceOwnTypingSubscription = this._space.observePrivateEvent("spaceIsTyping").subscribe((event) => {
-            const { sender } = event;
-            if (!isBotUser(sender) || blackListManager.isBlackListed(sender.uuid)) return;
-            if (event.spaceIsTyping.isTyping) {
-                this.addTypingUser(sender.spaceUserId, event.spaceIsTyping.characterTextures, event.spaceIsTyping.name);
-            } else {
-                this.typingStoppedBy(sender.spaceUserId);
-            }
-        });
-
         this.spaceMessageReactionSubscription?.unsubscribe();
         this.spaceTranscriptSubscription?.unsubscribe();
         this.spaceMessageReactionSubscription = this._space
@@ -2171,9 +2115,7 @@ export class ProximityChatRoom implements ChatRoom {
             // A bot this person blocked shows nothing, as with its messages
             if (blackListManager.isBlackListed(event.sender.uuid)) return;
             const draft = parseBotVoiceDraft(event.botVoiceDraft, event.botVoiceDraft.botName || event.sender.name);
-            if (!draft) return;
-            this.voiceDraftBots.set(draft.botId, event.sender.spaceUserId);
-            this.onVoiceDraft(draft);
+            if (draft) this.onVoiceDraft(draft);
         });
 
         // A voice bot telling this person it stopped listening to them without its name, because they said they are
@@ -2390,16 +2332,11 @@ export class ProximityChatRoom implements ChatRoom {
                 this._spaceGeneration++;
                 this.usersUnsubscriber?.();
                 this._participants.set([]);
-                // Gave up on a bubble that is still there: who is in it is not known until it is left
-                if (attempt === this.joinAttempt && !joinAbort.signal.aborted) {
-                    this._joiningSpace.set(true);
-                }
                 this._spaceKind.set("none");
                 this._spaceJoinedAt.set(undefined);
                 this._currentSessionId = undefined;
                 this.spaceMessageSubscription?.unsubscribe();
                 this.spaceIsTypingSubscription?.unsubscribe();
-                this.spaceOwnTypingSubscription?.unsubscribe();
                 this.spaceMessageReactionSubscription?.unsubscribe();
                 this.spaceTranscriptSubscription?.unsubscribe();
                 this.spaceReplyLimitSubscription?.unsubscribe();
@@ -2471,7 +2408,6 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.spaceWatcherUserLeftObserver = this._space.observeUserLeft.subscribe((spaceUser) => {
             this.addOutcomingUser(spaceUser);
-            this.stopOfferingVoice(spaceUser.spaceUserId);
         });
 
         // Now that we have the complete user list we can listen to incoming and outgoing users
@@ -2551,7 +2487,6 @@ export class ProximityChatRoom implements ChatRoom {
         if (this.joinSpaceAbortController) {
             this.joinSpaceAbortController.abort(new AbortError("Leave space called while joining a space"));
             this.joinSpaceAbortController = undefined;
-            this._joiningSpace.set(false);
 
             if (!this._space) {
                 // We aborted the join before it completed, so we are done.
@@ -2644,7 +2579,6 @@ export class ProximityChatRoom implements ChatRoom {
 
         this.spaceMessageSubscription?.unsubscribe();
         this.spaceIsTypingSubscription?.unsubscribe();
-        this.spaceOwnTypingSubscription?.unsubscribe();
         this.spaceMessageReactionSubscription?.unsubscribe();
         this.spaceTranscriptSubscription?.unsubscribe();
         this.spaceReplyLimitSubscription?.unsubscribe();
@@ -2732,7 +2666,6 @@ export class ProximityChatRoom implements ChatRoom {
         this.stopListeningToStreamInBubbleStreamUnsubscriber.unsubscribe();
         this.spaceMessageSubscription?.unsubscribe();
         this.spaceIsTypingSubscription?.unsubscribe();
-        this.spaceOwnTypingSubscription?.unsubscribe();
         this.spaceMessageReactionSubscription?.unsubscribe();
         this.spaceTranscriptSubscription?.unsubscribe();
         this.spaceReplyLimitSubscription?.unsubscribe();

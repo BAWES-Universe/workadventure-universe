@@ -113,11 +113,16 @@ export interface PersonalInfo {
     drawnFrom?: Record<string, number>;
 }
 
+/** How many requests to another Brick a chat's memory remembers it has written down: far more than can be open at once. */
+export const KEPT_WORK_MAX = 100;
+
 export interface RelationshipContext {
     firstMet: number;           // Timestamp of first conversation
     lastMet: number;            // Timestamp of last conversation
     totalConversations: number; // Number of conversations
     totalMessages: number;      // Total messages exchanged
+    /** The latest requests to another Brick whose outcome is already in the history (game #2277): offered again, it is not added again, however far the history has moved on. */
+    keptWork?: string[];
     importantEvents: Array<{    // Significant events in relationship
         event: string;
         timestamp: number;
@@ -209,25 +214,14 @@ export interface BotPlayerMemory {
     dmRoomId?: string;
     /** The Matrix event of the message this turn answers (the start of a computer job is keyed by it). Runtime only. */
     dmEventId?: string;
+    /** What the owner just wrote in this chat and the files sent with it: all a request to another Brick may be made from (game #2277). This turn only. */
+    workRequest?: { instruction: string; files: import('../ai/BrickTasks').WorkTurn['files'] };
+    /** The request tools' view of this reply (who asks, from which message, on which route). This turn only. */
+    workTurn?: import('../ai/BrickTasks').WorkTurn;
+    /** The id of the request this reply made: the reply carries it, so the game draws the job card. */
+    pendingWork?: string;
     /** When that message was written (its `origin_server_ts`). Runtime only. */
     dmEventTs?: number;
-    /** That message was said in a call, not typed (game #2004): it never agrees to computer work. Runtime only. */
-    dmSpoken?: boolean;
-    /**
-     * This direct-message turn belongs to a live call, so its answer is said there: it can be read in full, and a card of the
-     * turn is asked about out loud (SpokenAsk). Runtime only.
-     */
-    dmInCall?: boolean;
-    /** The device this turn was said on (its link), when it was: a yes to what it asks counts only there (mcp/SpokenAsk). */
-    dmVia?: string;
-    /** This turn is their spoken yes to a question about the computer (SpokenAsk). Runtime only. */
-    dmSaidYes?: import('../mcp/SpokenAsk').ComputerYes;
-    /** The question this turn asks the person out loud: it is the whole reply. Runtime only. */
-    askedAloud?: string;
-    /** The written line that the question asked out loud stands in for, so both are not said. */
-    askedAloudInstead?: string;
-    /** Words of this turn's reply that are not kept in the chat's history: the question about a memory to be forgotten. */
-    askedPrivate?: string;
     /** What a direct-message turn did about Bricks (game #1996): one it made, a suggestion to show. Goes out with the reply. Runtime only. */
     pendingBricks?: import('../ai/BrickTools').BrickNote[];
     /** Writes the card of a saved change to how much it says down as owed, and gives the id it is sent under. Runtime only. */
@@ -236,7 +230,7 @@ export interface BotPlayerMemory {
      * Orbit refused to carry a job on in this turn and a new job is a sensible next step (GPT's sixth answer, finding 6): the reply carries a separate "Start a new job" button for
      * the job of this title. Nothing is started by it. Runtime only.
      */
-    pendingNewJob?: { title: string; running?: string; ask?: boolean; sayYes?: boolean };
+    pendingNewJob?: { title: string; running?: string; ask?: boolean };
     /** The line that asked “Start a new job?” in this turn (the start was not made): asked once however often the model calls. Runtime only. */
     newJobAskedLine?: string;
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */

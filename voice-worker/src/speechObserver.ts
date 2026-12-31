@@ -3,9 +3,6 @@
 //   - nothing here sends a message, stops the voice, opens a recognizer or touches an allowance; this file has no way to
 //   - a session may ask it (`confirm`, `heard`) for its view of one person; only the interruption control of a bot named
 //     for the owner rollout does (yieldControl.ts), and whenever it cannot tell, the answer is today's rule
-//   - recognition may ask whether it heard speech in one stretch (`stretch`), and hold to talk whether it does in one clip
-//     (`clip`). The answer is only written down beside the words; nothing here decides on it, and when it cannot tell, or not in
-//     time, the answer is `unknown`
 //   - a failure, an overload, a late answer or a dropped frame only moves a counter
 //   - it is given only audio the session was already allowed to hear, after the session has handled it, and it keeps its
 //     own copy, so it cannot change what the session heard
@@ -23,7 +20,6 @@
 // was already working on is thrown away too: never counted, never the state of whoever is heard next. Audio missing in
 // the middle, whether the network lost it or the observer itself had to skip it, starts the person afresh.
 import type { Counters } from './counters.ts';
-import type { SpeechEvidence } from './protocol.ts';
 import type { InputFrame } from './transport.ts';
 
 /** The detector takes 512 samples (32 ms at 16 kHz) at a time, with the 64 samples before them. */
@@ -51,14 +47,6 @@ const FALLBACK_CHECK_MS = 300;
 export const DECISION_FRESH_MS = 300;
 const FALLBACK_AUDIO_MS = 96;
 const EMPTY = new Float32Array(0);
-/**
- * Asked about a stretch of audio: how much of its start and of its end may be without an answer and still count as answered
- * all through (frames are stamped a moment apart, and the last samples do not fill a window).
- */
-const STRETCH_SLACK_MS = 100;
-/** Kept per person for that question: unbroken runs of answered audio, and times speech was heard. Oldest let go. */
-const RUNS_KEPT = 8;
-const SPEECH_KEPT = 64;
 
 /**
  * What the detector last made of one person. `ageMs`: how long ago the newest audio it answered for arrived. `quietMs`:
@@ -73,44 +61,6 @@ export interface Heard {
     speech: boolean;
     stream: number;
     droppedMs: number;
-}
-
-/** What is remembered of one person to answer about a stretch of their audio: times only (performance.now() clock), never audio. */
-interface Track {
-    epoch: number;
-    /** Audio answered for without a break, by when it arrived. */
-    runs: { serial: number; droppedMs: number; from: number; to: number }[];
-    /** Where speech was heard. */
-    speech: { from: number; to: number }[];
-    /** Speech up to here may have been let go, so not finding any before it says nothing. */
-    forgottenTo: number;
-}
-
-/** A question about one stretch that is waiting for the detector to get through it. */
-interface Question {
-    participantId: string;
-    epoch: number;
-    from: number;
-    to: number;
-    done: (speech: SpeechEvidence) => void;
-    timer?: NodeJS.Timeout;
-}
-
-/** A held clip being judged. */
-interface Clip {
-    pcm: Int16Array;
-    at: number;
-    state: Float32Array;
-    context: Float32Array;
-    evidence: number;
-    gap: number;
-    done: (speech: SpeechEvidence) => void;
-}
-
-/** A clip's answer: `speech` waits for it, but no longer than the time limit; `cancel` says it is not wanted. */
-export interface ClipVerdict {
-    speech(): Promise<SpeechEvidence>;
-    cancel(): void;
 }
 
 /** Which way the audio came: a person's own peer connection, or the bubble's LiveKit room. */
@@ -150,13 +100,6 @@ export interface SessionObserver {
      * no speech from them; `speech`: it hears speech now.
      */
     heard(participantId: string, epoch: number): Heard | undefined;
-    /**
-     * Whether it heard speech from this person in their audio that arrived from `from` to `to` (performance.now() clock).
-     * `heard`: it did. `none`: it answered for all of that audio and heard none. `unknown`: it cannot tell (off, failed,
-     * not watching them, audio missing) or not within the time limit. `done` is called exactly once: before this returns
-     * when the answer is already there. The returned function asks for the answer now, without waiting.
-     */
-    stretch(participantId: string, epoch: number, from: number, to: number, done: (speech: SpeechEvidence) => void): () => void;
     /** The session is over. For good: nothing given to this handle afterwards is taken. */
     close(): void;
 }
@@ -181,8 +124,6 @@ export interface SpeechObserverSettings {
     loadTimeoutMs?: number;
     /** The longest closing the worker waits for the detector. Default 2000 ms. */
     disposeTimeoutMs?: number;
-    /** The longest a question about a stretch or a clip waits for the detector before the answer is `unknown`. Default 300 ms. */
-    stretchTimeoutMs?: number;
     /** Each answer that is kept (tests and measuring): a probability and how long the audio waited, never the audio. */
     onVerdict?(verdict: { sessionId: string; participantId: string; epoch: number; probability: number; ageMs: number }): void;
 }
@@ -221,9 +162,6 @@ interface Owner {
     epochs: Map<string, number>;
     /** Per person: today's gate heard them, and the detector has not heard speech from them yet. */
     pending: Map<string, Pending>;
-    /** Per person, for questions about a stretch. At most `maxStreams` people. */
-    tracks: Map<string, Track>;
-    questions: Set<Question>;
 }
 
 /** A gate decision waiting on the detector. */
@@ -333,9 +271,6 @@ export class SpeechObserver {
     private sweepTimer?: NodeJS.Timeout;
     /** When the sweep timer fires (performance.now() clock), so a deadline that is earlier than it can move it up. */
     private sweepAt = Infinity;
-    /** Held clips waiting to be judged. They take turns with live audio in the pump. */
-    private readonly clips = new Set<Clip>();
-    private readonly stretchTimeout: number;
     private readonly maxAge: number;
     private readonly maxStream: number;
     private readonly maxTotal: number;
@@ -356,7 +291,6 @@ export class SpeechObserver {
         this.inferenceTimeout = options.inferenceTimeoutMs ?? 2000;
         this.loadTimeout = options.loadTimeoutMs ?? 15000;
         this.disposeTimeout = options.disposeTimeoutMs ?? 2000;
-        this.stretchTimeout = options.stretchTimeoutMs ?? 300;
         // Loaded when the worker starts, so the first person heard does not wait for it
         this.loading = this.load();
     }
@@ -445,10 +379,7 @@ export class SpeechObserver {
             owner.marks.clear();
             owner.epochs.clear();
             for (const participantId of [...owner.pending.keys()]) this.forgetPending(owner, participantId);
-            owner.tracks.clear();
-            for (const question of [...owner.questions]) this.answer(owner, question, 'unknown');
         }
-        for (const clip of [...this.clips]) clip.done('unknown');
         clearTimeout(this.sweepTimer);
         this.sweepTimer = undefined;
         this.sweepAt = Infinity;
@@ -459,7 +390,7 @@ export class SpeechObserver {
      * `botSpeaking` is only read, to count how much was observed while the bot was talking.
      */
     session(sessionId: string, about: { botSpeaking?: () => boolean } = {}): SessionObserver {
-        const owner: Owner = { id: ++this.sessions, sessionId, closed: false, botSpeaking: about.botSpeaking, spokeAt: -Infinity, marks: new Map(), epochs: new Map(), pending: new Map(), tracks: new Map(), questions: new Set() };
+        const owner: Owner = { id: ++this.sessions, sessionId, closed: false, botSpeaking: about.botSpeaking, spokeAt: -Infinity, marks: new Map(), epochs: new Map(), pending: new Map() };
         this.owners.add(owner);
         const c = this.options.counters;
         const mine = (): Stream[] => [...this.streams.values()].filter((stream) => stream.owner === owner);
@@ -483,8 +414,6 @@ export class SpeechObserver {
                     for (const [participantId, epoch] of [...owner.epochs]) if (match(participantId, epoch)) owner.epochs.delete(participantId);
                     // No longer heard: nothing of theirs is acted on
                     for (const [participantId, pending] of [...owner.pending]) if (match(participantId, pending.epoch)) this.forgetPending(owner, participantId);
-                    for (const [participantId, track] of [...owner.tracks]) if (match(participantId, track.epoch)) owner.tracks.delete(participantId);
-                    for (const question of [...owner.questions]) if (match(question.participantId, question.epoch)) this.answer(owner, question, 'unknown');
                 } catch {
                     c.inc('observer_errors');
                 }
@@ -527,23 +456,6 @@ export class SpeechObserver {
                 if (!stream || stream.ended || stream.epoch !== epoch || stream.answeredAt === -Infinity) return undefined;
                 return { ageMs: performance.now() - stream.answeredAt, quietMs: stream.quiet, speech: stream.evidence >= MIN_MS, stream: stream.serial, droppedMs: stream.droppedMs };
             },
-            stretch: (participantId, epoch, from, to, done) => {
-                const question: Question = { participantId, epoch, from, to, done };
-                owner.questions.add(question);
-                const now = (): void => this.answer(owner, question, this.look(owner, question) ?? 'unknown');
-                try {
-                    const speech = this.look(owner, question);
-                    if (speech !== undefined) this.answer(owner, question, speech);
-                    else {
-                        question.timer = setTimeout(now, this.stretchTimeout);
-                        question.timer.unref?.();
-                    }
-                } catch {
-                    c.inc('observer_errors');
-                    this.answer(owner, question, 'unknown');
-                }
-                return now;
-            },
             close: () => {
                 if (owner.closed) return;
                 // Closed first, so nothing that arrives while the rest of the session shuts down is taken
@@ -552,108 +464,8 @@ export class SpeechObserver {
                 for (const stream of mine()) this.end(stream, 'revoked');
                 owner.marks.clear();
                 owner.epochs.clear();
-                owner.tracks.clear();
-                for (const question of [...owner.questions]) this.answer(owner, question, 'unknown');
                 this.owners.delete(owner);
             },
-        };
-    }
-
-    /** What can be said about this stretch now, or undefined while audio of it is still with, or waiting for, the detector. */
-    private look(owner: Owner, question: Question): SpeechEvidence | undefined {
-        if (owner.closed || this.status !== 'on' || !this.model) return 'unknown';
-        const track = owner.tracks.get(question.participantId);
-        const mine = track?.epoch === question.epoch ? track : undefined;
-        if (mine?.speech.some((s) => s.to >= question.from && s.from <= question.to + WINDOW_MS)) return 'heard';
-        const stream = this.streams.get(`${owner.id}\n${question.participantId}`);
-        if (stream && stream.epoch === question.epoch && (stream.inCall || (stream.samples >= WINDOW && stream.waiting[0].at <= question.to + WINDOW_MS))) return undefined;
-        const all = mine !== undefined && mine.forgottenTo < question.from && mine.runs.some((r) => r.from <= question.from + STRETCH_SLACK_MS && r.to >= question.to - STRETCH_SLACK_MS);
-        return all ? 'none' : 'unknown';
-    }
-
-    private answer(owner: Owner, question: Question, speech: SpeechEvidence): void {
-        if (!owner.questions.delete(question)) return;
-        clearTimeout(question.timer);
-        this.options.counters.inc(`observer_stretch_${speech}`);
-        try {
-            question.done(speech);
-        } catch {
-            this.options.counters.inc('observer_errors');
-        }
-    }
-
-    /** Whatever can now be said to the questions about this person is said. */
-    private recheck(owner: Owner, participantId: string): void {
-        for (const question of [...owner.questions]) {
-            if (question.participantId !== participantId) continue;
-            const speech = this.look(owner, question);
-            if (speech !== undefined) this.answer(owner, question, speech);
-        }
-    }
-
-    /** One answered window, written down for questions about a stretch. */
-    private note(stream: Stream, from: number, to: number, speech: boolean): void {
-        const { owner, participantId, epoch } = stream;
-        let track = owner.tracks.get(participantId);
-        if (!track || track.epoch !== epoch) {
-            track = { epoch, runs: [], speech: [], forgottenTo: -Infinity };
-            owner.tracks.delete(participantId);
-            if (owner.tracks.size >= this.maxStreams) for (const oldest of owner.tracks.keys()) {
-                owner.tracks.delete(oldest);
-                break;
-            }
-            owner.tracks.set(participantId, track);
-        }
-        const run = track.runs[track.runs.length - 1];
-        if (run && run.serial === stream.serial && run.droppedMs === stream.droppedMs) run.to = to;
-        else {
-            track.runs.push({ serial: stream.serial, droppedMs: stream.droppedMs, from, to });
-            if (track.runs.length > RUNS_KEPT) track.runs.shift();
-        }
-        if (!speech) return;
-        const last = track.speech[track.speech.length - 1];
-        if (last && from - last.to <= GAP_MS) last.to = to;
-        else {
-            track.speech.push({ from, to });
-            if (track.speech.length > SPEECH_KEPT) track.forgottenTo = track.speech.shift()!.to;
-        }
-    }
-
-    /**
-     * Whether speech is in one held clip (16 kHz), by the same detector and the same rule. It takes turns with live audio,
-     * so there is still only one call to the detector at a time.
-     */
-    clip(pcm: Int16Array): ClipVerdict {
-        let settle!: (speech: SpeechEvidence) => void;
-        const verdict = new Promise<SpeechEvidence>((resolve) => (settle = resolve));
-        const clip: Clip = {
-            pcm,
-            at: 0,
-            state: new Float32Array(STATE),
-            context: new Float32Array(CONTEXT),
-            evidence: 0,
-            gap: 0,
-            done: (speech) => {
-                if (!this.clips.delete(clip)) return;
-                this.options.counters.inc(`observer_clip_${speech}`);
-                clip.pcm = new Int16Array(0);
-                settle(speech);
-            },
-        };
-        // Not able to tell: off, not loaded yet, or too short to judge
-        if (this.status !== 'on' || !this.model || pcm.length < WINDOW) settle('unknown');
-        else {
-            clip.pcm = pcm.slice();
-            this.clips.add(clip);
-            this.start();
-        }
-        return {
-            speech: () => {
-                const timer = setTimeout(() => clip.done('unknown'), this.stretchTimeout);
-                timer.unref?.();
-                return verdict.finally(() => clearTimeout(timer));
-            },
-            cancel: () => clip.done('unknown'),
         };
     }
 
@@ -758,12 +570,6 @@ export class SpeechObserver {
         }
         if (this.streams.get(stream.key) === stream) this.streams.delete(stream.key);
         c.inc('observer_streams_ended');
-        // Audio of theirs went unanswered: what was answered before cannot say there was no speech in a stretch
-        if (reason === 'expired' || reason === 'overflow' || reason === 'failed') {
-            const track = stream.owner.tracks.get(stream.participantId);
-            if (track) track.runs.length = 0;
-        }
-        this.recheck(stream.owner, stream.participantId);
         // Dropped because the detector could not keep up, or failed: a decision waiting on it is made as today. Their audio
         // stopped coming (idle) while a decision waits: nothing more is coming to decide on (a sender that sends nothing
         // while silent), so it is made as today too, at once, not after the pause's deadline. Not heard any more (revoked):
@@ -927,64 +733,7 @@ export class SpeechObserver {
     }
 
     private start(): void {
-        if (this.status === 'on' && this.model && !this.pumping && (this.line.length > 0 || this.clips.size > 0)) this.pumped = this.pump();
-    }
-
-    /** One call to the detector, waited for no longer than the time limit. Only the pump makes calls, so there is never a second one beside it. */
-    private async infer(model: DetectorModel, windows: { input: Float32Array; state: Float32Array }[]): Promise<Outcome<{ probability: number; state: Float32Array }[]>> {
-        const call = (async () => (windows.length > 1 && model.runMany ? model.runMany(windows) : [await model.run(windows[0].input, windows[0].state)]))();
-        const settled: Promise<void> = call
-            .then(
-                () => undefined,
-                () => undefined
-            )
-            .then(() => {
-                if (this.outstanding === settled) this.outstanding = undefined;
-            });
-        this.outstanding = settled;
-        this.inFlight += windows.length;
-        const outcome = await this.within(call, this.inferenceTimeout);
-        this.inFlight -= windows.length;
-        return outcome;
-    }
-
-    /** The next window of each held clip waiting, in one call. */
-    private async judgeClips(model: DetectorModel): Promise<void> {
-        const c = this.options.counters;
-        const batch = [...this.clips].slice(0, model.runMany ? this.maxBatch : 1).map((clip) => {
-            const input = new Float32Array(CONTEXT + WINDOW);
-            input.set(clip.context);
-            for (let i = 0; i < WINDOW; i++) input[CONTEXT + i] = clip.pcm[clip.at + i] / 32768;
-            clip.at += WINDOW;
-            return { clip, input, state: clip.state };
-        });
-        const outcome = await this.infer(model, batch.map(({ input, state }) => ({ input, state })));
-        if (outcome.kind === 'late') {
-            if (this.status === 'on') {
-                c.inc('observer_timed_out');
-                this.switchOff('observer_gave_up');
-            }
-            return;
-        }
-        if (outcome.kind === 'error' || outcome.value.length !== batch.length) {
-            c.inc('observer_errors');
-            for (const { clip } of batch) clip.done('unknown');
-            if (++this.failures >= this.maxFailures) this.switchOff('observer_gave_up');
-            return;
-        }
-        this.failures = 0;
-        batch.forEach(({ clip, input }, i) => {
-            const { probability, state } = outcome.value[i];
-            clip.state = Float32Array.from(state);
-            clip.context = input.slice(WINDOW);
-            if (probability >= ON) {
-                clip.evidence += WINDOW_MS;
-                clip.gap = 0;
-                if (clip.evidence >= MIN_MS) clip.done('heard');
-            } else if ((clip.gap += WINDOW_MS) > GAP_MS) clip.evidence = 0;
-            // Already answered (above, or not waited for any longer): `done` does nothing
-            if (clip.pcm.length - clip.at < WINDOW) clip.done('none');
-        });
+        if (this.status === 'on' && this.model && !this.pumping && this.line.length > 0) this.pumped = this.pump();
     }
 
     /**
@@ -997,9 +746,6 @@ export class SpeechObserver {
         const c = this.options.counters;
         try {
             while (this.status === 'on' && this.model) {
-                // Held clips take turns with live audio: a call for theirs, then one for what is live
-                if (this.clips.size > 0) await this.judgeClips(this.model);
-                if (this.status !== 'on' || !this.model) break;
                 const model = this.model;
                 const most = model.runMany ? this.maxBatch : 1;
                 const batch: { stream: Stream; input: Float32Array; oldestAt: number; newestAt: number; state: Float32Array }[] = [];
@@ -1019,12 +765,21 @@ export class SpeechObserver {
                     stream.inCall = true;
                     batch.push({ stream, input, oldestAt, newestAt, state: stream.state });
                 }
-                if (batch.length === 0) {
-                    if (this.clips.size > 0) continue;
-                    break;
-                }
+                if (batch.length === 0) break;
                 const n = batch.length;
-                const outcome = await this.infer(model, batch.map(({ input, state }) => ({ input, state })));
+                const call = (async () => (n > 1 && model.runMany ? model.runMany(batch.map(({ input, state }) => ({ input, state }))) : [await model.run(batch[0].input, batch[0].state)]))();
+                const settled: Promise<void> = call
+                    .then(
+                        () => undefined,
+                        () => undefined
+                    )
+                    .then(() => {
+                        if (this.outstanding === settled) this.outstanding = undefined;
+                    });
+                this.outstanding = settled;
+                this.inFlight += n;
+                const outcome = await this.within(call, this.inferenceTimeout);
+                this.inFlight -= n;
                 for (const { stream } of batch) stream.inCall = false;
                 // Streams that were not let go for being quiet while their window was out are watched again now
                 this.watch();
@@ -1091,8 +846,6 @@ export class SpeechObserver {
                     }
                     if (result.probability >= ON) c.inc('observer_speech_windows');
                     if (stream.judge(result.probability)) this.fired(stream, now);
-                    this.note(stream, oldestAt, newestAt, result.probability >= ON && stream.evidence >= MIN_MS);
-                    this.recheck(stream.owner, stream.participantId);
                     const pending = stream.owner.pending.get(stream.participantId);
                     if (pending && pending.epoch === stream.epoch) {
                         // Too slow for a decision, even once: today's rule for this question, at once

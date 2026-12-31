@@ -11,7 +11,8 @@
 
 import { keyAppTools, loadKeyApps, type KeyApp } from './KeyApps';
 import { GITHUB_ACCESS_META, GITHUB_FORK_TOOL, readGitHubAccess } from './GitHubAccessCard';
-import { allowedByHeader, withStructured } from './AppUse';
+import { withStructured } from './AppUse';
+import { isOwnerOnlyLinkTool } from './AppActions';
 import axios from 'axios';
 import * as Sentry from '@sentry/node';
 import { decryptApiKey } from '../ai/encryption';
@@ -29,6 +30,7 @@ import {
     type ToolIssueState,
 } from './ToolSignIn';
 import {
+    type Reopen,
     MAX_TOOLS_PER_SERVER,
     fingerprintTool,
     keptTools,
@@ -72,6 +74,8 @@ export interface McpServerConfig {
     noAnswerAt?: string | null;
     /** The jobs its owner lets other people ask this Brick for, with the inputs people may fill in and what may come back (#2006). Only an App on a person's connection has any. */
     shared?: { jobs: SharedJob[] };
+    /** A person's App on a map Brick with the people who may use it chosen: an Ask on it goes to the App's owner, not the person talking. */
+    sharedByOwner?: boolean;
 }
 
 /** A ready-made App whose person also has their own copy of it on this Brick (Orbit says which): only their own copy is offered. */
@@ -144,8 +148,6 @@ export interface ToolServerEntry {
     serverName?: string;
     /** What the tool is right now: its definition, the server's address and the account it uses (#1654). */
     fingerprint?: string;
-    /** The server flags it as destructive: asked for aloud it always takes a tap (TapOnly.ts). */
-    destructive?: true;
     /** The tool's inputs as the server described them, for showing the details of a call on a card in their order (#1657). */
     inputSchema?: unknown;
     /** Set when the App sits on a connection: every use asks Orbit first, with the call's id and the tool's heading (#2001). */
@@ -155,6 +157,8 @@ export interface ToolServerEntry {
     orbitUrl?: string;
     /** An App with a key (#2044): the operation and the version of its definition. Every call goes through Orbit, which holds the key; there is no address here. */
     keyApp?: { definitionHash: string; operation: string };
+    /** Its server's `sharedByOwner`: an Ask goes to the App's owner. */
+    sharedByOwner?: boolean;
     /** Set when its owner shared this tool as a job other people may ask for (#2006): the inputs people may fill in. Nobody but its owner is offered a tool without it. */
     sharedJob?: { inputs: string[] };
     /** Another App's job of the same name that its owner shared, when this entry (the one the owner is offered) is not shared: it is what someone else is offered instead (#2006). */
@@ -350,8 +354,6 @@ interface JsonRpcOutcome {
     listChanged?: boolean;
     /** The HTTP status of a refusal or failure, when the server gave one (#1819) */
     status?: number;
-    /** `data` is a refusal Orbit made itself instead of sending the call (`notSent` beside its link answer) */
-    orbitNotSent?: boolean;
 }
 
 /** Sent, or maybe sent, with no answer: the server may have run it */
@@ -431,8 +433,6 @@ export interface OrbitLink {
     forOwner?: boolean;
     /** This call's id; needed for tools/call, counted once for each id. */
     callId?: string;
-    /** The "allow more" approvals this call was let through by (AppUse's `allowedByHeader`). */
-    grantIds?: readonly string[];
 }
 
 /** Orbit's own wait is a little longer than the link's, so the answer comes back. */
@@ -457,19 +457,18 @@ async function sendViaOrbit(link: OrbitLink, serverUrl: string, method: string, 
     const remaining = () => (deadline !== undefined ? Math.max(0, deadline - Date.now()) : LINK_TIMEOUT_MS);
     const key = `orbit-link|${link.botId}|${link.serverId}|${link.requesterKey || (link.forOwner ? 'owner' : '')}`;
     const who = { ...(link.requesterKey ? { requesterKey: link.requesterKey } : {}), ...(link.forOwner ? { forOwner: true } : {}) };
-    const send = async (message: Record<string, unknown>, sessionId: string | undefined, callId?: string, grantIds?: readonly string[]) => {
+    const send = async (message: Record<string, unknown>, sessionId: string | undefined, callId?: string) => {
         const response = await axios.post(
             `${link.orbitUrl}/api/ready-made/link`,
             { botId: link.botId, serverId: link.serverId, ...who, message, ...(sessionId ? { sessionId } : {}), ...(callId ? { callId } : {}) },
             {
-                headers: { Authorization: `Bearer ${serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...allowedByHeader(grantIds) },
+                headers: { Authorization: `Bearer ${serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
                 signal,
                 timeout: Math.min(LINK_TIMEOUT_MS, Math.max(1, remaining())),
                 maxRedirects: 0,
             }
         );
-        // `notSent` is Orbit's own word beside what the link sent: nothing inside `body`, which the App writes, is read as it
-        return response.data as { status?: number; contentType?: string | null; sessionId?: string | null; body?: string; notSent?: boolean };
+        return response.data as { status?: number; contentType?: string | null; sessionId?: string | null; body?: string };
     };
     // Set once the call itself is on its way: a cancellation after that may have come too late, so it is not "never sent"
     let callSubmitted = false;
@@ -516,7 +515,7 @@ async function sendViaOrbit(link: OrbitLink, serverUrl: string, method: string, 
         // Opening or checking the session may have used up the time left: a call is never submitted once Patience has run out
         if (method === 'tools/call' && deadline !== undefined && remaining() <= 0) return NOT_SENT;
         if (method === 'tools/call') callSubmitted = true;
-        const answer = await send({ jsonrpc: '2.0', id: requestId, method, ...(params !== undefined ? { params } : {}) }, sessionId, method === 'tools/call' ? link.callId : undefined, method === 'tools/call' ? link.grantIds : undefined);
+        const answer = await send({ jsonrpc: '2.0', id: requestId, method, ...(params !== undefined ? { params } : {}) }, sessionId, method === 'tools/call' ? link.callId : undefined);
         if (typeof answer.status === 'number' && answer.status >= 400) {
             // The link refused or lost the session: it did not run, and the next call opens a fresh session
             forgetUsed();
@@ -538,7 +537,7 @@ async function sendViaOrbit(link: OrbitLink, serverUrl: string, method: string, 
             }
         }
         const parsed = parseMcpResponse({ headers: { 'content-type': answer.contentType || '' }, data, status: answer.status }, requestId);
-        return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}), ...(method === 'tools/call' && answer.notSent === true ? { orbitNotSent: true } : {}) };
+        return { data: parsed.data, neverRan: false, retryable: false, ...(parsed.listChanged ? { listChanged: true } : {}) };
     } catch (error: any) {
         forgetUsed();
         if (axios.isCancel(error)) return signal?.aborted && !callSubmitted ? NOT_SENT : NOT_ANSWERED;
@@ -1007,10 +1006,10 @@ export class MCPConnector {
                 headers: server.headers,
                 serverName: server.name,
                 ...(server.connectionId ? { connectionId: server.connectionId } : {}),
+                ...(server.sharedByOwner === true ? { sharedByOwner: true } : {}),
                 ...(server.readyMade === true && server.orbitUrl ? { readyMade: true, orbitUrl: server.orbitUrl } : {}),
                 ...(server.readyMade === true && ownCopyApps.length > 0 ? { ownCopyApps } : {}),
                 ...(raw ? { fingerprint: fingerprintTool(raw, server) } : {}),
-                ...(raw?.annotations?.destructiveHint === true ? { destructive: true as const } : {}),
                 ...(raw?.inputSchema !== undefined ? { inputSchema: raw.inputSchema } : {}),
                 ...(title ? { title } : {}),
                 ...(sharedJobOf(server, tool.function.name) ?? {}),
@@ -1019,6 +1018,7 @@ export class MCPConnector {
 
         // Helper to push a tool def only if its name is unique
         function addUniqueTool(tool: McpToolDefinition, server: McpServerConfig, title: string | undefined, raw: RawTool | undefined) {
+            if (server.sharedByOwner === true && isOwnerOnlyLinkTool(tool.function.name)) return;
             if (!seenToolNames.has(tool.function.name)) {
                 seenToolNames.add(tool.function.name);
                 allTools.push(tool);
@@ -1217,6 +1217,9 @@ export class MCPConnector {
         );
     }
 
+    /** Set by the server: asks the person who opened an App's actions to open them again. */
+    static onReopen: ((botId: string, serverId: string, reopen: Reopen) => void) | null = null;
+
     /** Saves one server's list to Orbit in the background. A failure is logged; Orbit keeps what it had. */
     private static saveListToOrbit(
         botId: string,
@@ -1227,6 +1230,7 @@ export class MCPConnector {
         cut?: ToolListCut | null
     ): Promise<SyncResult> {
         return syncCatalog({ orbit, botId, serverId: server.id, server, raw, cut, ask }).then((outcome) => {
+            if (outcome.result === 'saved' && outcome.saved.reopen) this.onReopen?.(botId, server.id, outcome.saved.reopen);
             if (outcome.result === 'skipped' && !outcome.ownedByOrbit) console.warn(`[MCPConnector] Tool list of ${server.name} (${server.id}) not saved: ${outcome.reason}`);
             else if (outcome.result === 'saved' && outcome.saved.changed.length > 0) {
                 console.log(`[MCPConnector] ${outcome.saved.changed.length} tool(s) of ${server.name} changed and wait to be confirmed again`);
@@ -1400,8 +1404,7 @@ export class MCPConnector {
             // Make my own copy runs on the person's sign-in only, so a key for one repository is no way in for it: the card says so, and the
             // game offers none. Decided here from the tool that was refused
             const forFork = access !== null && toolName === GITHUB_FORK_TOOL;
-            const outcome: ToolCallOutcome = attempt.orbitNotSent ? 'not_sent' : 'failed';
-            return { error: `Tool error: ${reason || `${toolName} failed`}`, outcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
+            return { error: `Tool error: ${reason || `${toolName} failed`}`, outcome: 'failed' satisfies ToolCallOutcome, ...(access ? { githubAccess: forFork ? { ...access, forFork: true } : access } : {}) };
         }
 
         if (response.result && Array.isArray(response.result.content)) {

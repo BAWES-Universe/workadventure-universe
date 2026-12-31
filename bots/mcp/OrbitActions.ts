@@ -10,7 +10,7 @@ import axios from 'axios';
 import type { ToolHeading } from './ToolCatalog';
 
 export type ActionStatus = 'waiting' | 'approved' | 'running' | 'done' | 'failed' | 'couldntConfirm' | 'closed';
-export type ClosedReason = 'declined' | 'superseded' | 'expired' | 'stale' | 'cancelled' | 'revoked' | 'signed_in_again';
+export type ClosedReason = 'declined' | 'superseded' | 'expired' | 'stale' | 'cancelled' | 'revoked';
 export type Decision = 'approve' | 'approveAndRemember' | 'decline';
 export type FinishOutcome = 'succeeded' | 'failed' | 'notSent' | 'uncertain';
 
@@ -21,6 +21,8 @@ export interface RememberScope {
 }
 
 export interface SavedAction {
+    /** Sent by Orbit only for a current, private work card. */
+    work?: { toId: string; roomId: string; matrixUserId: string };
     id: string;
     botId: string;
     status: ActionStatus;
@@ -41,9 +43,12 @@ export interface SavedAction {
     reviewExpiresAt: string;
     /** When the person's tap was saved, on Orbit's clock (kept with the action, so it is the same on every replay and after a restart). Older Orbits leave it out. */
     approvedAt?: string | null;
+    /** Set on a card that asks the owner of a shared App: who asked, in which chat, and how the card names them. */
+    asked?: { key: string; in: string; label: string; place: string };
 }
 
 export interface NewAction {
+    work?: { toId: string; roomId: string; claim: string };
     proposalKey: string;
     requesterKey: string;
     conversationKey: string;
@@ -56,6 +61,9 @@ export interface NewAction {
     rememberScope: RememberScope | null;
     /** The card shows the line about changing a GitHub Actions workflow: its tap is that OK too. Sent only when true. */
     coversWorkflows?: true;
+    /** An owner's card (a shared App on a map Brick): `requesterKey` is the owner who answers, and these say who asked and where. */
+    askedByKey?: string;
+    askedIn?: string;
     reviewMinutes?: number;
 }
 
@@ -93,6 +101,7 @@ export const DEFAULT_CARD_SETTINGS: CardSettings = {
 };
 
 const TIMEOUT_MS = 8_000;
+export { TIMEOUT_MS as ORBIT_ACTION_TIMEOUT_MS };
 const SETTINGS_FRESH_MS = 30_000;
 
 /** The two "allow more" times, each on its own: a missing or odd one keeps the last value (or stays missing). */
@@ -111,9 +120,13 @@ export interface OrbitSide {
 }
 
 export class OrbitActionsUnavailable extends Error {
+    /** The status Orbit answered with, when it answered at all. */
+    readonly status: number | undefined;
+
     constructor(what: string, cause?: unknown) {
         super(`Orbit could not be asked ${what}${cause instanceof Error ? `: ${cause.message}` : ''}`);
         this.name = 'OrbitActionsUnavailable';
+        this.status = (cause as { response?: { status?: number } } | undefined)?.response?.status;
     }
 }
 
@@ -201,6 +214,18 @@ export class OrbitActions {
     async finish(botId: string, id: string, input: { attemptId: string; outcome: FinishOutcome; outcomeClass?: string }): Promise<SavedAction | null> {
         const { status, data } = await this.post<{ action: SavedAction }>(botId, `actions/${encodeURIComponent(id)}/finish`, input, 'to record how the action ended');
         return status === 200 ? data.action : null;
+    }
+
+    /** "Open it again" was tapped: Orbit confirms what the claimed card showed. */
+    async reopen(botId: string, id: string): Promise<{ opened: number; stayed: number }> {
+        const { status, data } = await this.post<{ opened: number; stayed: number }>(botId, `actions/${encodeURIComponent(id)}/reopen`, {}, 'to open the actions again');
+        if (status !== 200 || typeof data?.opened !== 'number') throw new OrbitActionsUnavailable('to open the actions again');
+        return data;
+    }
+
+    /** The card about closed actions reached the chat: Orbit no longer owes it. */
+    async reopenShown(botId: string, id: string): Promise<void> {
+        await this.post(botId, `actions/${encodeURIComponent(id)}/shown`, {}, 'to record that the card was shown');
     }
 
     /** The asker sent a replacement instruction: their waiting cards in this conversation close. */

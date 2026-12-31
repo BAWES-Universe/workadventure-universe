@@ -28,7 +28,7 @@
     $: text = $LL.chat.brick.apps;
     $: mine = appsOfBrick($myAppsStore, botId);
     // The app whose screen is open over this one
-    let screen: { serverId: string; appName: string } | undefined;
+    let screen: { serverId: string; appName: string; logo: string | null } | undefined;
 
     onMount(() => {
         loadMyApps().catch((error) => console.error(error));
@@ -41,7 +41,7 @@
             openAppsPage();
             return;
         }
-        screen = { serverId: one.brick.serverId, appName: one.app.name };
+        screen = { serverId: one.brick.serverId, appName: one.app.name, logo: one.app.logo ?? null };
     }
 
     function back() {
@@ -52,7 +52,14 @@
 </script>
 
 {#if screen}
-    <AppBrickScreen {botId} {botName} serverId={screen.serverId} appName={screen.appName} onBack={back} />
+    <AppBrickScreen
+        {botId}
+        {botName}
+        serverId={screen.serverId}
+        appName={screen.appName}
+        logo={screen.logo}
+        onBack={back}
+    />
 {:else}
     <AppsShell title={text.onBrick.title()} backLabel={botName} {onBack} testId="brickAppsPage">
         {#if mine === undefined}

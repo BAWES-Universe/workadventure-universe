@@ -293,7 +293,6 @@ export function jobPrompt(job: { jobId: string; title: string; brief: string | n
         ...(job.writes ? [] : ['This job is only to look: do not fill in, send, buy or change anything anywhere.', '']),
         'Rules:',
         '- Paying, submitting a form for good, and the person\'s own details (names, numbers, documents, passwords, card numbers) are never yours alone. Stop and ask for them.',
-        '- Deleting anything for good (files, mail, records, an account) is theirs too: stop before the last click and end with the submit handover below.',
         '- When you need the person (their details, to sign in, to upload a file, to pay, to submit, or an answer), stop and end your reply with one line: [[handover KIND | what | where]]. KIND is one of details, signin, upload, pay, submit, answer. For details, say exactly what you are ready to put in and the site it goes on; for the rest `what` and `where` can be left out.',
         job.writes ? GIT_RULE : GIT_RULE_READ_ONLY,
         ...(job.writes

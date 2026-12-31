@@ -12,16 +12,11 @@ export interface ReplyLimits {
     maxChars: number;
     /** Seconds of speech. */
     maxSeconds: number;
-    /**
-     * How many letters are counted on being said in a second. A reply read in parts is cut so that each part fits in
-     * `maxSeconds` at this pace: lower it when a voice speaks slowly and parts end before their last words.
-     */
-    charsPerSecond: number;
     /** How long a greeting finished before anyone's audio connected waits for it, in seconds. Past it, it is not said. */
     greetingWaitSeconds: number;
 }
 
-export const DEFAULT_REPLY_LIMITS: ReplyLimits = { maxChars: 600, maxSeconds: 60, charsPerSecond: 10, greetingWaitSeconds: 15 };
+export const DEFAULT_REPLY_LIMITS: ReplyLimits = { maxChars: 600, maxSeconds: 60, greetingWaitSeconds: 15 };
 
 export function voiceReplyLimits(env: NodeJS.ProcessEnv = process.env): ReplyLimits {
     const positive = (value: string | undefined, fallback: number): number => {
@@ -31,15 +26,8 @@ export function voiceReplyLimits(env: NodeJS.ProcessEnv = process.env): ReplyLim
     return {
         maxChars: positive(env.VOICE_REPLY_MAX_CHARS, DEFAULT_REPLY_LIMITS.maxChars),
         maxSeconds: positive(env.VOICE_REPLY_MAX_SECONDS, DEFAULT_REPLY_LIMITS.maxSeconds),
-        charsPerSecond: positive(env.VOICE_REPLY_CHARS_PER_SECOND, DEFAULT_REPLY_LIMITS.charsPerSecond),
         greetingWaitSeconds: positive(env.VOICE_GREETING_WAIT_SECONDS, DEFAULT_REPLY_LIMITS.greetingWaitSeconds),
     };
-}
-
-/** How long after a Brick asks out loud whether to go ahead a spoken yes may begin, in seconds. An ordinary setting. */
-export function voiceYesWaitSeconds(env: NodeJS.ProcessEnv = process.env): number {
-    const parsed = Number.parseInt(env.VOICE_YES_WAIT_SECONDS ?? '', 10);
-    return Number.isFinite(parsed) && parsed > 0 ? parsed : 30;
 }
 
 /** How the bot server talks to Orbit about a bot's voice. Ordinary settings: they do not switch voice on or off. */
@@ -88,12 +76,4 @@ export function voiceHelloCacheSettings(env: NodeJS.ProcessEnv = process.env): V
         ttlMs: minutes === undefined ? DEFAULT_VOICE_HELLO_CACHE_SETTINGS.ttlMs : Math.round(minutes * 60 * 1000),
         maxBytes: megabytes === undefined || megabytes === 0 ? DEFAULT_VOICE_HELLO_CACHE_SETTINGS.maxBytes : Math.round(megabytes * 1024 * 1024),
     };
-}
-
-/**
- * How long a reply said for the Listen button is kept and how much audio, so tapping again plays it instead of paying again.
- * Ordinary settings, like the hello's (`VOICE_LISTEN_CACHE_MINUTES`, `VOICE_LISTEN_CACHE_MB`).
- */
-export function voiceListenCacheSettings(env: NodeJS.ProcessEnv = process.env): VoiceHelloCacheSettings {
-    return voiceHelloCacheSettings({ VOICE_HELLO_CACHE_MINUTES: env.VOICE_LISTEN_CACHE_MINUTES, VOICE_HELLO_CACHE_MB: env.VOICE_LISTEN_CACHE_MB });
 }

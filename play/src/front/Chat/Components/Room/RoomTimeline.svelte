@@ -35,7 +35,6 @@
     import CallBarHost from "../../Bricks/Call/CallBarHost.svelte";
     import { botCallStore, callBarInChatStore } from "../../Bricks/Call/CallStore";
     import { startCallWith } from "../../Bricks/Call/startCallWith";
-    import { isLive } from "../../Bricks/Call/CallSession";
     import { nextReplyLimitExpiry, shownReplyLimitIds } from "../../Bots/BotReplyLimit";
     import BotStatusNoteCard from "../Bots/BotStatusNoteCard.svelte";
     import BotReplyLimitCard from "../Bots/BotReplyLimitCard.svelte";
@@ -49,13 +48,11 @@
     import { closeGitHubAccess, isGitHubAccessClosed } from "../../Bots/BotGitHubAccess";
     import {
         askBarFits,
-        askPin,
         chatAsks,
         closesSoon,
         isWaiting,
         nextAskChange,
-        offeredByVoice,
-        writtenInCall,
+        shownAskPosition,
         type BotAsk,
         type BotAskApp,
         type BotAskTap,
@@ -642,14 +639,8 @@
     $: askStore = (partnerBotId || proximityRoom) && messages ? chatAsks(messages) : readable([]);
     let askNow = Date.now();
     let askTimer: ReturnType<typeof setTimeout> | undefined;
-    // "Say yes" is offered only where the bot is known to be listening for it (offeredByVoice)
-    $: callSince = callHere && $botCallStore && isLive($botCallStore.state) ? $botCallStore.state.startedAt : undefined;
-    $: offeredAsks = $askStore.map((entry) => {
-        const ask = offeredByVoice(entry.ask, callSince);
-        return ask === entry.ask ? entry : { ...entry, ask };
-    });
-    $: waitingAsks = offeredAsks.filter((entry) => isWaiting(entry.ask, askNow));
-    $: askById = new Map(offeredAsks.map((entry) => [entry.message.id, entry.ask]));
+    $: waitingAsks = $askStore.filter((entry) => isWaiting(entry.ask, askNow));
+    $: askById = new Map($askStore.map((entry) => [entry.message.id, entry.ask]));
     $: wakeAtAskChange(
         nextAskChange(
             $askStore.map((entry) => entry.ask),
@@ -665,14 +656,11 @@
         if (at === undefined) return;
         askTimer = setTimeout(tickAskClock, Math.min(at - Date.now() + 50, 2 ** 31 - 1));
     }
-    // Which waiting card is on show: the one last asked aloud, else the oldest, unless the person paged to another
+    // Which waiting card is on show: the oldest, unless the person paged to another
     let pagedToAskId: string | undefined;
-    const pinnedAsk = askPin(() => (pagedToAskId = undefined));
-    $: shownAskIndex = pinnedAsk(
+    $: shownAskIndex = shownAskPosition(
         waitingAsks.map((entry) => entry.message.id),
-        pagedToAskId,
-        waitingAsks.map((entry) => entry.ask.sayYes === true || entry.ask.needsTap === true),
-        waitingAsks.map((entry) => entry.ask.receivedAt)
+        pagedToAskId
     );
     $: shownAsk = waitingAsks[shownAskIndex];
     $: queuedSoonIndex = waitingAsks.findIndex((entry, i) => i !== shownAskIndex && closesSoon(entry.ask, askNow));
@@ -778,11 +766,8 @@
             : shownApp?.appOffer
             ? brickAppCard(shownApp.appOffer, $LL)
             : shownNewJob?.newJobOffer
-            ? brickNewJobCard(offeredJob(shownNewJob.newJobOffer, callSince), $LL)
+            ? brickNewJobCard(shownNewJob.newJobOffer, $LL)
             : brickIdeasCard($LL);
-    function offeredJob(job: NonNullable<ChatMessage["newJobOffer"]>, since: number | undefined) {
-        return writtenInCall(job.receivedAt, since) ? job : { ...job, sayYes: undefined };
-    }
     // The App being connected from the card: the card stays, and a second tap does nothing, until it ends
     let connectingApp = false;
     // A Brick the Brick just made (#1996) is in Chats at once: the list is read again when an answer names one this
@@ -1664,7 +1649,7 @@
                 </div>
                 {#if partnerBotId !== undefined && $canCall && !$botCallStore}
                     <div class="flex h-12 w-12 shrink-0 items-center justify-center">
-                        <CallButton onCall={() => void startCallWith(partnerBotId, $roomName, room)} />
+                        <CallButton onCall={() => void startCallWith(partnerBotId, $roomName)} />
                     </div>
                 {/if}
                 {#if matrixRoom}
@@ -1723,7 +1708,6 @@
         </div>
         <div
             bind:this={messageListRef}
-            data-chat-messages
             class="flex overflow-auto grow shrink basis-0 min-h-0 justify-center items-end relative"
             on:scroll={handleScroll}
         >
@@ -1973,7 +1957,6 @@
                         docked
                         ask={shownAsk.ask}
                         botName={shownAsk.message.sender?.username ?? $roomName}
-                        botId={botIdFromChatId(shownAsk.message.sender?.chatId)}
                         now={askNow}
                         onOpenApp={appLinkOf(shownAsk.ask, ownBrickIds)}
                         position={{ at: shownAskIndex + 1, total: waitingAsks.length }}

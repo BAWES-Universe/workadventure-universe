@@ -31,6 +31,14 @@ export type AppUseRefusal =
     | 'already_asked';
 
 /** `reason` is set whenever `allowed` is false. */
+/** An App shared on a map Brick, used by someone who is not its owner: who an Ask card goes to, and how it names the asker. */
+export interface AskOwner {
+    ownerUuid: string;
+    ownerMatrixUserId: string | null;
+    askerLabel: string;
+    place: string;
+}
+
 export interface AppUseAnswer {
     allowed: boolean;
     reason?: AppUseRefusal;
@@ -45,6 +53,7 @@ export interface AppUseAnswer {
     earlier?: string;
     /** For an allowed ask that took the day's last use: who to tell once, and what to tell (see `OwnerNote`). */
     ownerNote?: OwnerNote;
+    askOwner?: AskOwner;
 }
 
 /** Orbit says, once a day, that the day's uses for other people ran out: the owner is told in their own chat with the Brick. */
@@ -86,8 +95,10 @@ export interface AppUseRequest {
     /** The job asked for and the names of the inputs this ask carries (never their values): needed when someone else asks (#2006). */
     tool?: string;
     argumentNames?: string[];
-    /** The "allow more" approvals this call was let through by, when no card was shown (see `allowedByHeader`). */
-    grantIds?: readonly string[];
+    /** Only asks whether this person's tap may run something that pays or deletes for good here: nothing is used or counted. */
+    tapCheck?: true;
+    /** Someone who may not tap asks for what pays or deletes on a lent App: whose card it goes to. Nothing is used or counted. */
+    askLender?: true;
 }
 
 /** Asks Orbit. Never throws: when Orbit can't be asked the answer is `unavailable`. */
@@ -106,15 +117,9 @@ export function useBody(request: AppUseRequest): Record<string, unknown> {
         ...(heading ? { heading } : {}),
         ...(request.tool ? { tool: request.tool } : {}),
         ...(request.argumentNames ? { argumentNames: request.argumentNames } : {}),
+        ...(request.tapCheck ? { tapCheck: true } : {}),
+        ...(request.askLender ? { askLender: true } : {}),
     };
-}
-
-/**
- * The "allow more" approvals a call was let through by, told to Orbit with the step that sends it: Orbit refuses once one of them has ended
- * (a new sign-in saved after the lookup). A header, never a body field: Orbit's bodies are strict, so an older Orbit takes the call as before.
- */
-export function allowedByHeader(grantIds: readonly string[] | undefined): Record<string, string> {
-    return grantIds?.length ? { 'X-Allowed-By-Grant': grantIds.join(',') } : {};
 }
 
 const isNames = (value: unknown): value is string[] => Array.isArray(value) && value.every((entry) => typeof entry === 'string');
@@ -142,6 +147,13 @@ function ownerNoteOf(value: unknown): OwnerNote | undefined {
     return { matrixUserId: note.matrixUserId, appName: note.appName, botName: note.botName, limit: note.limit, connectionId: note.connectionId, ...(day ? { day } : {}) };
 }
 
+function askOwnerOf(value: unknown): AskOwner | undefined {
+    if (!value || typeof value !== 'object') return undefined;
+    const ask = value as Record<string, unknown>;
+    if (typeof ask.ownerUuid !== 'string' || !ask.ownerUuid || typeof ask.askerLabel !== 'string' || typeof ask.place !== 'string') return undefined;
+    return { ownerUuid: ask.ownerUuid, ownerMatrixUserId: typeof ask.ownerMatrixUserId === 'string' && ask.ownerMatrixUserId ? ask.ownerMatrixUserId : null, askerLabel: ask.askerLabel, place: ask.place };
+}
+
 /** The question to Orbit, with BOT_SERVICE_TOKEN. A 404 is an answer (this bot has no such App: refused), a failure is `unavailable`. */
 export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceToken: string } | null): AppUseCheck {
     return async (botId, serverId, request) => {
@@ -152,7 +164,7 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
                 `${where.adminApiUrl}/api/bots/${encodeURIComponent(botId)}/mcp-servers/${encodeURIComponent(serverId)}/use`,
                 useBody(request),
                 {
-                    headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...allowedByHeader(request.grantIds) },
+                    headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
                     timeout: TIMEOUT_MS,
                     validateStatus: (status) => (status >= 200 && status < 300) || status === 404,
                 }
@@ -161,7 +173,8 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
             if (response.data?.allowed === true) {
                 const shared = sharedOf(response.data?.shared);
                 const note = ownerNoteOf(response.data?.ownerNote);
-                return { allowed: true, ...(shared ? { shared } : {}), ...(note ? { ownerNote: note } : {}) };
+                const askOwner = askOwnerOf(response.data?.askOwner);
+                return { allowed: true, ...(shared ? { shared } : {}), ...(note ? { ownerNote: note } : {}), ...(askOwner ? { askOwner } : {}) };
             }
             const reason = response.data?.reason;
             const resetsAt = typeof response.data?.resetsAt === 'string' ? response.data.resetsAt : undefined;
@@ -348,7 +361,7 @@ export function withStructured<T extends unknown[]>(content: T, structured: unkn
     if (structured !== null && typeof structured === 'object') Object.defineProperty(content, STRUCTURED, { value: structured, enumerable: false });
     return content;
 }
-export function structuredOf(content: unknown[]): unknown {
+function structuredOf(content: unknown[]): unknown {
     return (content as unknown as Record<symbol, unknown>)[STRUCTURED];
 }
 

@@ -140,26 +140,6 @@ eventProcessor.registerPrivateEventProcessor("botVoiceStatus", (event, sender) =
     return event;
 });
 
-// A bot's typing dots shown to one person alone (it is answering something private to them): only a bot may send them,
-// and who is typing is what the server knows of the sender, never what the message says.
-eventProcessor.registerPrivateEventProcessor("spaceIsTyping", (event, sender) => {
-    if (event.$case !== "spaceIsTyping") {
-        throw new Error("Invalid event type");
-    }
-    const uuid = sender?.uuid ?? "";
-    if (!sender || !(sender.tags.includes("bot") || uuid.startsWith("bot-"))) {
-        throw new Error("Only a bot can show its typing to one person");
-    }
-    return {
-        $case: "spaceIsTyping",
-        spaceIsTyping: {
-            isTyping: event.spaceIsTyping.isTyping,
-            characterTextures: sender.characterTextures,
-            name: sender.name,
-        },
-    };
-});
-
 // A voice bot telling one person it stopped listening to them without its name (#1670): only a bot may send it, and
 // only about itself.
 eventProcessor.registerPrivateEventProcessor("botVoiceDone", (event, sender) => {
@@ -188,18 +168,6 @@ eventProcessor.registerPrivateEventProcessor("voiceModeChoice", (event, _sender,
     return event;
 });
 
-// What a person said while holding a bot's voice button goes to that bot and to nobody else: it is their voice.
-eventProcessor.registerPrivateEventProcessor("voiceHeld", (event, _sender, receiver) => {
-    if (event.$case !== "voiceHeld") {
-        throw new Error("Invalid event type");
-    }
-    const uuid = receiver?.uuid ?? "";
-    if (!receiver || !(receiver.tags.includes("bot") || uuid.startsWith("bot-"))) {
-        throw new Error("Held words can only be sent to a bot");
-    }
-    return event;
-});
-
 // The card a bot shows one person in nearby chat (#1658), or a reply only that person needs: only a bot may send it, and
 // only about itself.
 eventProcessor.registerPrivateEventProcessor("botAsk", (event, sender) => {
@@ -224,21 +192,6 @@ eventProcessor.registerPrivateEventProcessor("botAskAnswer", (event, _sender, re
     const uuid = receiver?.uuid ?? "";
     if (!receiver || !(receiver.tags.includes("bot") || uuid.startsWith("bot-"))) {
         throw new Error("A tap on a card can only be sent to a bot");
-    }
-    return event;
-});
-
-// Who is beside a person on a call, as their game sees it, goes from that person to their bot and to nobody else.
-eventProcessor.registerPrivateEventProcessor("callerBeside", (event, sender, receiver) => {
-    if (event.$case !== "callerBeside") {
-        throw new Error("Invalid event type");
-    }
-    if (!sender || sender.tags.includes("bot") || (sender.uuid ?? "").startsWith("bot-")) {
-        throw new Error("Only a person can say who is beside them");
-    }
-    const uuid = receiver?.uuid ?? "";
-    if (!receiver || !(receiver.tags.includes("bot") || uuid.startsWith("bot-"))) {
-        throw new Error("Who is beside a caller can only be sent to a bot");
     }
     return event;
 });

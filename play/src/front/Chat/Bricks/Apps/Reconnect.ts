@@ -31,6 +31,7 @@ export interface SignInOptions {
      * answers "stopped". A sign-in that already finished is not changed by it.
      */
     signal?: AbortSignal;
+    mapBotId?: string;
     /**
      * Asked once the app's id is known, with the window already open: true when the app needs no sign-in (it is connected as it is). The window is
      * then closed at once and the answer is "done", with no sign-in started. Orbit does not say how an app signs in before it is
@@ -91,12 +92,12 @@ export async function signInInPopup(
                     return "done";
                 }
             }
+            const redirect = window.location.href.split("?")[0].split("#")[0];
+            const callback = `${window.location.origin}/api/oauth/mcp-callback`;
             return {
-                url: await botApiService.startAppSignIn(
-                    id,
-                    window.location.href.split("?")[0].split("#")[0],
-                    `${window.location.origin}/api/oauth/mcp-callback`
-                ),
+                url: options.mapBotId
+                    ? await botApiService.startOAuth(options.mapBotId, id, redirect, callback)
+                    : await botApiService.startAppSignIn(id, redirect, callback),
             };
         } catch (error) {
             console.warn("Could not start the sign-in", error);
@@ -146,7 +147,12 @@ export async function signInInPopup(
             const data = event.data as { type?: unknown; state?: unknown; code?: unknown } | null;
             if (data?.type === "oauth-success") finish("done");
             else if (data?.type === "oauth-failure") finish(signedIn ? "done" : "stopped");
-            else if (data?.type === "oauth-github" && typeof data.state === "string" && typeof data.code === "string") {
+            else if (
+                !options.mapBotId &&
+                data?.type === "oauth-github" &&
+                typeof data.state === "string" &&
+                typeof data.code === "string"
+            ) {
                 if (finishing) return;
                 finishing = true;
                 void finishGitHub(popup, data.state, data.code).then((result) => {

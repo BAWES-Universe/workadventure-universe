@@ -439,13 +439,12 @@ const JOB_TITLE_MAX = 200;
 
 /**
  * The job a "Start a new job" card names; undefined for anyone else's message or one without a title. `ask` marks the card that asks BEFORE a paid start ("Start “…” as a new job?",
- * the Brick had a job on record and did not start the new one), and `running` is the job that is still going, as the card says when the new one would start. `sayYes`: the question
- * is being asked out loud in a call, and a spoken yes starts it.
+ * the Brick had a job on record and did not start the new one), and `running` is the job that is still going, as the card says when the new one would start.
  */
 export function readNewJobOffer(
     sender: string | null | undefined,
     content: Record<string, unknown>
-): { title: string; ask?: true; running?: string; sayYes?: true } | undefined {
+): { title: string; ask?: true; running?: string } | undefined {
     const offer = content[COMPUTER_NEW_JOB_OFFER_KEY];
     if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
     if (!offer || typeof offer !== "object") return undefined;
@@ -453,13 +452,7 @@ export function readNewJobOffer(
     const title = text(fields.title, JOB_TITLE_MAX);
     if (!title) return undefined;
     const running = fields.ask === true ? text(fields.running, JOB_TITLE_MAX) : undefined;
-    const sayYes = fields.ask === true && fields.sayYes === true;
-    return {
-        title,
-        ...(fields.ask === true ? { ask: true as const } : {}),
-        ...(running ? { running } : {}),
-        ...(sayYes ? { sayYes: true as const } : {}),
-    };
+    return { title, ...(fields.ask === true ? { ask: true as const } : {}), ...(running ? { running } : {}) };
 }
 
 /** A Brick's offer to connect an App (game #2001), on its own message after an answer: "Connect your calendar?". */
@@ -485,8 +478,6 @@ export interface AppOffer {
     asked: boolean;
     /** A second choice when the kind of App has others: "Another calendar". Opens the Apps page searching for it. */
     other: { label: string; line: string; search: string } | null;
-    /** Which card this is, said back once its App is connected. Older messages carry none. */
-    card?: string;
 }
 
 const APP_ASK_MAX = 200;
@@ -501,10 +492,7 @@ export function readAppOffer(
     const offer = content[APP_OFFER_KEY];
     if (botIdFromChatId(sender) === undefined || content.msgtype !== "m.text") return undefined;
     if (!offer || typeof offer !== "object") return undefined;
-    const { topic, app, name, connectKind, state, connectionId, ask, asked, other, card } = offer as Record<
-        string,
-        unknown
-    >;
+    const { topic, app, name, connectKind, state, connectionId, ask, asked, other } = offer as Record<string, unknown>;
     const read: AppOffer = {
         topic: text(topic, TOPIC_MAX),
         app: text(app, 80),
@@ -525,7 +513,6 @@ export function readAppOffer(
         };
         if (second.label && second.search) read.other = second;
     }
-    if (typeof card === "string" && card) read.card = text(card, 80);
     // A card that "lets it use" an App it does not name a connection for cannot do that: it signs in instead
     if (read.state === "connected" && !read.connectionId) read.state = "new";
     return read.topic && read.app && read.name ? read : undefined;

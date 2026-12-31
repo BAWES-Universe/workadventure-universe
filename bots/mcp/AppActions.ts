@@ -10,6 +10,7 @@
 import { actionName, batchCalls, withoutProvider, type BatchCall } from './AppBatch';
 import type { ToolServerEntry } from './MCPConnector';
 import { TOOL_HEADINGS, stricterHeading, type ToolHeading } from './ToolCatalog';
+import { paysOrDeletesByName } from './TapRule';
 import type { ServerPolicy, ToolSetting } from './ToolPolicy';
 
 /** The App link's tool that runs a batch of the App's actions: its `tools` list holds `{ tool_slug, arguments }`. Never shown to people. */
@@ -70,8 +71,8 @@ export interface ActionVerdict {
     title: string;
     heading: ToolHeading;
     setting: ToolSetting;
-    /** The action's own choice, when it has one: what `setting` is taken from instead of the heading's. */
-    own: ToolSetting | null;
+    /** It pays or deletes for good: a tap or never. */
+    tap?: true;
 }
 
 /**
@@ -86,9 +87,12 @@ export function judgeAction(policy: Pick<ServerPolicy, 'tools' | 'settings'>, sl
     let row = policy.tools.get(slug.trim());
     if (!row) for (const tool of policy.tools.values()) if (slugKey(tool.name) === key) row = tool;
     const byName = nameRule(key);
-    const heading: ToolHeading = row?.heading ? (byName ? stricterHeading(row.heading, byName) : row.heading) : (byName ?? 'deletesOrSends');
-    const setting = row?.setting ?? policy.settings[heading];
-    return { slug: slug.trim(), title: row?.title || actionName(slug.trim(), appName), heading, setting, own: row?.setting ?? null };
+    // Orbit says which of its rows are a tap; an action with no row is judged by its name
+    const tap = row ? row.tap === true : paysOrDeletesByName(key);
+    const heading: ToolHeading = tap ? 'deletesOrSends' : row?.heading ? (byName ? stricterHeading(row.heading, byName) : row.heading) : (byName ?? 'deletesOrSends');
+    const chosen = row?.setting ?? policy.settings[heading];
+    const setting: ToolSetting = tap && chosen === 'rightAway' ? 'asksFirst' : chosen;
+    return { slug: slug.trim(), title: row?.title || actionName(slug.trim(), appName), heading, setting, ...(tap ? { tap: true as const } : {}) };
 }
 
 /**
@@ -382,3 +386,13 @@ export function batchOutcomes(answer: unknown, slugs: readonly string[], whole: 
     });
     return outcomes;
 }
+
+/** Link tools that change the owner's sign-in or run code over their account. An App shared on a map Brick never offers them; Orbit refuses them too. */
+const OWNER_ONLY_LINK_TOOLS = new Set([
+    "COMPOSIO_MANAGE_CONNECTIONS",
+    "COMPOSIO_WAIT_FOR_CONNECTIONS",
+    "UNIVERSE_CODE_JOB_START",
+    "UNIVERSE_CODE_JOB_RESULT",
+    "UNIVERSE_CODE_JOB_CANCEL",
+]);
+export const isOwnerOnlyLinkTool = (name: string): boolean => OWNER_ONLY_LINK_TOOLS.has(name.trim().toUpperCase());

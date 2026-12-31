@@ -15,7 +15,6 @@ import type { BotToolSignIn } from "../Bots/BotToolSignIn";
 import type { BotGitHubAccess } from "../Bots/BotGitHubAccess";
 import type { BotSteps } from "../Bots/BotSteps";
 import type { NoteTranscript } from "../Bots/BotTranscript";
-import type { ListenableReply } from "../Bots/ListenReply";
 import type { ArtifactCard } from "../../Artifacts/artifactCard";
 import type { BotAsk, BotAskTap } from "../Bots/BotAsk";
 import type { RoomConnection } from "../../Connection/RoomConnection";
@@ -127,11 +126,6 @@ export interface ChatRoom {
      * Chats on the chat server have it; a bubble's refuses the words when no bubble is joined (nobody would hear them).
      */
     readonly sendMessageTracked?: (message: string, onNotSent?: () => void) => Promise<void>;
-    /**
-     * Words the person said in a call with the bot of this direct chat (game #2004), sent as their message. False, and
-     * nothing sent, when the chat is no longer the two of them alone.
-     */
-    readonly sendSpoken?: (words: string, turnId: string) => Promise<boolean>;
     /** Taps on a bot's card (#1657): sends only the card's id and revision and what was tapped. Direct messages with bots. */
     readonly answerBotAsk?: (ask: Pick<BotAsk, "id" | "revision">, tap: BotAskTap) => Promise<void>;
     readonly setTimelineAsRead: () => void;
@@ -271,8 +265,6 @@ export interface ChatMessage {
     wordsOutsideCards?: string;
     /** Set on a bot's direct message that is the one copy of an answer it gave this person alone in nearby chat (#1993): a quiet line under it says so. */
     answeredNearby?: boolean;
-    /** A Brick's reply to a voice note: it has a Listen button. */
-    listenable?: ListenableReply;
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */
@@ -309,8 +301,7 @@ export interface ChatMessage {
      * Set on a Brick's offer of a new computer job, after an answer that says Orbit would not carry one on (GPT's sixth answer, finding 6): while it is the newest message it is a
      * card above the message box with one button, "Start a new job". Nothing was started.
      */
-    /** `receivedAt`: with `sayYes`, when this device got the card. */
-    newJobOffer?: { title: string; ask?: true; running?: string; sayYes?: true; receivedAt?: number };
+    newJobOffer?: { title: string; ask?: true; running?: string };
     /** Set when a bot's direct message is a card that waits for one answer (#1657): pinned above the message box while
      * it waits, then drawn in the chat as it ended. The bot server edits the same notice. */
     ask?: Readable<BotAsk | undefined>;

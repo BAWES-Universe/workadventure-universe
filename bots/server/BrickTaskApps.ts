@@ -4,8 +4,7 @@
  * it stricter, because nobody is watching it:
  *
  *  - A step that makes something new, or sends or deletes, asks for this occurrence on a card, whatever the setting says ("Right away" in
- *    chat is not "right away" with nobody there). So does any step that pays, deletes or is flagged destructive, under whatever heading
- *    (TapOnly.ts). Off blocks it, asking first asks, and nothing is remembered from such a card.
+ *    chat is not "right away" with nobody there). Off blocks it, asking first asks, and nothing is remembered from such a card.
  *  - An App nobody reviewed is not used at all: in chat a manager may try one, on a card; a run has no manager to try it.
  *
  * The card is in the person's own chat with the Brick, in the goal's own conversation (`task:{itemId}`), so what they write in chat never
@@ -22,7 +21,6 @@ import type { ToolServerEntry } from '../mcp/MCPConnector';
 import type { GateCall, GateDecision, ToolGate } from '../mcp/ToolGate';
 import { TASK_ALWAYS_ASK, type ProposeInput, type Proposed } from '../mcp/ToolApprovals';
 import type { ToolHeading } from '../mcp/ToolCatalog';
-import { flaggedDestructive, unwatchedTap } from '../mcp/TapOnly';
 import type { DueRun } from './BrickRunner';
 import { FINISH_CHECK_TOOL, READ_PAGE_TOOL, type ToolDefinition } from './BrickTaskRun';
 import { fitAppAnswer, isMailTool, RUN_ANSWER_MAX } from './BrickAppAnswer';
@@ -32,6 +30,8 @@ import { fitAppAnswer, isMailTool, RUN_ANSWER_MAX } from './BrickAppAnswer';
  * made smaller (encoded bodies and raw HTML out), then shortened by whole items, and only then cut, and it always says so (BrickAppAnswer).
  */
 export const APP_RESULT_MAX = RUN_ANSWER_MAX;
+
+type AppRun = Pick<DueRun, 'runId' | 'itemId' | 'brickId' | 'userId' | 'matrixUserId'>;
 
 export interface TaskAppsDeps {
     /** The tools the Brick's Apps give, and where each one lives. Throws when they cannot be listed. */
@@ -53,6 +53,11 @@ export interface TaskAppsSession {
     call(name: string, args: Record<string, unknown>, onSource?: (id: string) => void): Promise<string>;
     /** Whether a card for this check is waiting for the person's OK: the card is the message, and nothing else is done in the check. */
     waiting(): boolean;
+    /**
+     * Why the last step that did not go through failed, when it was not the step itself: `unsure` is a passing fault (the chat, the card or
+     * the call did not answer), `no_chat` is that there is no chat to show a card in. Null when the step was judged and refused, or went through.
+     */
+    fault(): 'unsure' | 'no_chat' | null;
 }
 
 const asText = (value: unknown, mail: boolean): string => {
@@ -63,12 +68,19 @@ const asText = (value: unknown, mail: boolean): string => {
     }
 };
 
+type CallState = { waiting: boolean; fault: 'unsure' | 'no_chat' | null };
+/** A call that failed on its way comes back as a value, not a throw (AIService.buildToolExecutor). */
+const didNotArrive = (answer: unknown) => String((answer as { error?: unknown } | null)?.error ?? '').startsWith('MCP tool error:');
+
 const HELD_BY_CARD = JSON.stringify({ error: "A card is already waiting for the person's OK in this check, so nothing else is done now. End the check with finish_check (nothing_new) and say nothing about the card." });
 
 const refused = (line: string): string => JSON.stringify({ error: `${line} This was not done, and it cannot be done another way. Say so plainly if it matters.` });
 
 /** The step's own id for this run: the same step in a run that is tried again is the same call, so it is never made twice. */
 const stepId = (runId: string, toolName: string, args: Record<string, unknown>): string => `${runId}:${createHash('sha256').update(JSON.stringify([toolName, args])).digest('hex').slice(0, 24)}`;
+
+/** A card for paying or deleting says it is one: only a tap runs it, never a spoken or typed yes. */
+const tapOf = (verdict: GateDecision) => (verdict.kind === 'ask' && verdict.tap ? { tap: true as const } : {});
 
 /** What a step's verdict says about a GitHub workflow, kept when the card is made: the card asks about it, or says the check did not finish. */
 function workflowNotes(verdict: GateDecision): { coversWorkflows?: true; workflowUnchecked?: true } {
@@ -83,7 +95,7 @@ export class TaskApps {
     constructor(private readonly deps: TaskAppsDeps) {}
 
     /** The Apps this run may use: every tool the gate does not refuse for the owner, and none an unreviewed App gives. Null when there are none. */
-    async open(run: DueRun): Promise<TaskAppsSession | null> {
+    async open(run: AppRun): Promise<TaskAppsSession | null> {
         let found: Awaited<ReturnType<TaskAppsDeps['discover']>>;
         try {
             found = await this.deps.discover(run.brickId);
@@ -115,12 +127,17 @@ export class TaskApps {
         if (offered.length === 0) return null;
         offered.sort((a, b) => a.function.name.localeCompare(b.function.name));
         // One card ends the check: a model that asks for more steps in the same round does not get them
-        const state = { waiting: false };
+        const state: CallState = { waiting: false, fault: null };
         return {
             definitions: offered,
             has: (name) => servers.has(name),
-            call: (name, args, onSource) => (state.waiting ? Promise.resolve(HELD_BY_CARD) : this.call(run, name, args, servers.get(name), state, onSource)),
+            call: (name, args, onSource) => {
+                if (state.waiting) return Promise.resolve(HELD_BY_CARD);
+                state.fault = null;
+                return this.call(run, name, args, servers.get(name), state, onSource);
+            },
             waiting: () => state.waiting,
+            fault: () => state.fault,
         };
     }
 
@@ -138,7 +155,7 @@ export class TaskApps {
      * The gate's verdict on a tool, and the App the step goes through. A link tool that several ready-made Apps share (their search,
      * schemas, connections) goes through the first of them that lets it be used, as in chat; a batch goes through the App it was routed to.
      */
-    private async decideFor(run: DueRun, name: string, entry: ToolServerEntry, args?: Record<string, unknown>): Promise<{ app: ToolServerEntry; verdict: GateDecision }> {
+    private async decideFor(run: AppRun, name: string, entry: ToolServerEntry, args?: Record<string, unknown>): Promise<{ app: ToolServerEntry; verdict: GateDecision }> {
         // The person's own App comes first under its name (own Apps first); an Off there never takes the tool from the ready-made Apps beside it
         const apps = entry.otherApps?.length && !isBatchTool(name) ? [entry, ...entry.otherApps] : [entry];
         let first: { app: ToolServerEntry; verdict: GateDecision } | undefined;
@@ -151,14 +168,13 @@ export class TaskApps {
         return first!;
     }
 
-    private gateCall(run: DueRun, toolName: string, entry: ToolServerEntry, args?: Record<string, unknown>): GateCall {
+    private gateCall(run: AppRun, toolName: string, entry: ToolServerEntry, args?: Record<string, unknown>): GateCall {
         return {
             botId: run.brickId,
             toolName,
             // What the call asks for, where it changes the verdict: a batch's actions, reconnecting an App
             ...(args !== undefined ? { args } : {}),
             ...(entry.title ? { toolTitle: entry.title } : {}),
-            ...(entry.serverName ? { serverName: entry.serverName } : {}),
             serverId: entry.serverId,
             ...(entry.fingerprint ? { fingerprint: entry.fingerprint } : {}),
             // The owner, whose Brick it is: a run is theirs, never a visitor's
@@ -171,12 +187,12 @@ export class TaskApps {
     private refusal(verdict: GateDecision, name: string): string | null {
         if (verdict.kind === 'refuse') return verdict.line;
         // An App nobody reviewed has no heading to judge it by: a run does not use it
-        if (verdict.kind === 'ask' && verdict.notReviewed) return `${name} has not been reviewed yet, so a check cannot use it.`;
-        if (verdict.kind === 'run' && (!verdict.heading || verdict.policyRevision === undefined || !verdict.fingerprint)) return `${name} has not been reviewed yet, so a check cannot use it.`;
+        if (verdict.kind === 'ask' && verdict.notReviewed) return `${name} has not been allowed on the App’s page yet, so a check cannot use it.`;
+        if (verdict.kind === 'run' && (!verdict.heading || verdict.policyRevision === undefined || !verdict.fingerprint)) return `${name} has not been allowed on the App’s page yet, so a check cannot use it.`;
         return null;
     }
 
-    private async call(run: DueRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: { waiting: boolean }, onSource?: (id: string) => void): Promise<string> {
+    private async call(run: AppRun, name: string, args: Record<string, unknown>, entry: ToolServerEntry | undefined, state: CallState, onSource?: (id: string) => void): Promise<string> {
         if (!entry) return JSON.stringify({ error: 'That is not something a check can do.' });
         // Every App under this name, for what the link's lookups answer, whichever App the step goes through
         const listed = entry;
@@ -194,17 +210,18 @@ export class TaskApps {
             entry = decided.app;
             const verdict = decided.verdict;
             const why = this.refusal(verdict, name);
-            if (why !== null) return refused(why);
+            if (why !== null) {
+                // Still not run, but the step was not judged: it is not the same as one the settings or permissions turn down
+                if (verdict.kind === 'refuse' && verdict.why === 'cannot_check') state.fault = 'unsure';
+                return refused(why);
+            }
             if (verdict.kind === 'refuse') return refused(verdict.line);
             const heading = verdict.heading!;
-            // Nothing kept with a goal or task says whether it was typed or said out loud, so every run holds to the same line: a step
-            // that pays, deletes or is flagged destructive asks, also where its heading is set to run right away (TapOnly.ts)
-            const asks =
-                verdict.kind === 'ask' ||
-                TASK_ALWAYS_ASK.includes(heading) ||
-                unwatchedTap({ name, args, title: entry.title, heading, app: entry.serverName, destructive: flaggedDestructive(entry, name) });
+            const asks = verdict.kind === 'ask' || TASK_ALWAYS_ASK.includes(heading);
             if (!asks) {
                 const answer = await this.callWithSessionFallback(run.brickId, entry, name, args, run.userId, { heading, callId: stepId(run.runId, name, args) });
+                // A lookup that never got through is a passing fault, to be tried again. A step that changes things is never retried for this
+                if (heading === 'looksUp' && didNotArrive(answer)) state.fault = 'unsure';
                 // The actual connection after routing, never the model's guess. Tool discovery is not a source of items.
                 if (!isJoinedLookup(name)) onSource?.(entry.serverId);
                 if (entry.readyMade && isJoinedLookup(name)) this.sessionOwners.note(run.brickId, answer, entry.serverId);
@@ -216,11 +233,12 @@ export class TaskApps {
                 name,
                 entry,
                 args,
-                { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...workflowNotes(verdict) },
+                { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...tapOf(verdict), ...workflowNotes(verdict) },
                 state
             );
         } catch (error) {
             console.warn(`[TaskApps] A step of a goal or task failed (${name}):`, error instanceof Error ? error.message : error);
+            state.fault = 'unsure';
             return JSON.stringify({ error: 'That did not work just now.' });
         }
     }
@@ -242,7 +260,7 @@ export class TaskApps {
      * joined, oldest App first, with what is Off in any App taken out. An App that must ask first shows its card before anything is asked,
      * and the check ends with it.
      */
-    private async joinedLookup(run: DueRun, name: string, args: Record<string, unknown>, first: ToolServerEntry, state: { waiting: boolean }): Promise<string> {
+    private async joinedLookup(run: AppRun, name: string, args: Record<string, unknown>, first: ToolServerEntry, state: CallState): Promise<string> {
         const apps = [first, ...(first.otherApps ?? [])];
         const readPolicy = this.deps.gate.appPolicy?.bind(this.deps.gate);
         const policies = readPolicy ? await Promise.all(apps.map((app) => readPolicy(run.brickId, app.serverId))) : apps.map(() => null);
@@ -250,7 +268,10 @@ export class TaskApps {
         const decided = await Promise.all(requests.map(async ({ app, args: own }) => ({ app, args: own, verdict: await this.deps.gate.decide(this.gateCall(run, name, app, own)) })));
         const usable = decided.filter(({ verdict }) => this.refusal(verdict, name) === null);
         // No App lets it be used: the first App's refusal stands
-        if (usable.length === 0) return refused(this.refusal(decided[0].verdict, name) ?? `${name} cannot be used.`);
+        if (usable.length === 0) {
+            if (decided.some(({ verdict }) => verdict.kind === 'refuse' && verdict.why === 'cannot_check')) state.fault = 'unsure';
+            return refused(this.refusal(decided[0].verdict, name) ?? `${name} cannot be used.`);
+        }
         // The first App that asks shows its card and the check ends with it; the person's approval runs only that App's lookup, so the Apps that
         // need no OK are asked now and their joined answer travels with the card
         let card: string | undefined;
@@ -262,13 +283,14 @@ export class TaskApps {
                 asking.add(app.serverId);
                 if (card === undefined) {
                     // eslint-disable-next-line no-await-in-loop
-                    card = await this.askFor(run, name, app, own, { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...workflowNotes(verdict) }, state);
+                    card = await this.askFor(run, name, app, own, { kind: 'ask', heading, notReviewed: false, policyRevision: verdict.policyRevision!, fingerprint: verdict.fingerprint!, ...tapOf(verdict), ...workflowNotes(verdict) }, state);
                 }
             }
         }
         const going = card === undefined ? usable : usable.filter(({ app }) => !asking.has(app.serverId));
         if (card !== undefined && going.length === 0) return card;
         const step = stepId(run.runId, name, args);
+        let failed = 0;
         const answers = await Promise.all(
             going.map(async ({ app, args: own, verdict }) => {
                 let answer: unknown;
@@ -277,11 +299,15 @@ export class TaskApps {
                 } catch (error) {
                     console.warn(`[TaskApps] A lookup of a goal or task failed (${name}):`, error instanceof Error ? error.message : error);
                     answer = { error: 'That did not work just now.' };
+                    failed += 1;
                 }
+                if (didNotArrive(answer)) failed += 1;
                 this.sessionOwners.note(run.brickId, answer, app.serverId);
                 return { app: app.serverName ?? '', answer };
             })
         );
+        // Nothing answered at all: a passing fault, as with one App
+        if (card === undefined && failed === going.length) state.fault = 'unsure';
         // What is Off in any App is taken out of each App's answer before they are joined, so a label put in front of one can't hide it
         const scrubbed = await Promise.all(answers.map(async (one) => ({ ...one, answer: await this.withoutOffActions(run.brickId, name, first, one.answer) })));
         const joined = asText(joinLookupAnswers(scrubbed), isMailTool(name, first.serverName));
@@ -293,7 +319,7 @@ export class TaskApps {
      * clearly owns, or actions of several Apps in one step, are refused (the model asks again, one App per step). Inputs that are not a
      * batch go on as they are, for the gate to refuse.
      */
-    private async batchApp(run: DueRun, first: ToolServerEntry, args: Record<string, unknown>): Promise<{ app: ToolServerEntry; args: Record<string, unknown> } | { line: string }> {
+    private async batchApp(run: AppRun, first: ToolServerEntry, args: Record<string, unknown>): Promise<{ app: ToolServerEntry; args: Record<string, unknown> } | { line: string }> {
         const parts = batchParts(args);
         if (!parts) return { app: first, args };
         const apps = [first, ...(first.otherApps ?? [])];
@@ -327,10 +353,11 @@ export class TaskApps {
     }
 
     /** The card for this step, in the person's own chat: it waits there, and the run only ends. */
-    private async askFor(run: DueRun, name: string, entry: ToolServerEntry, args: Record<string, unknown>, decision: Extract<GateDecision, { kind: 'ask' }>, state: { waiting: boolean }): Promise<string> {
+    private async askFor(run: AppRun, name: string, entry: ToolServerEntry, args: Record<string, unknown>, decision: Extract<GateDecision, { kind: 'ask' }>, state: CallState): Promise<string> {
         if (!run.matrixUserId) return refused('This needs the person\'s OK on a card, and they have no chat with you to show it in.');
         const room = await this.deps.room(run.brickId, run.matrixUserId);
         if ('reason' in room) {
+            state.fault = room.reason === 'unsure' ? 'unsure' : 'no_chat';
             return refused(room.reason === 'unsure' ? 'The card asking for the person\'s OK could not be shown just now.' : 'This needs the person\'s OK on a card, and there is no chat with them to show it in.');
         }
         const proposed = await this.deps.approvals.propose({
@@ -343,9 +370,6 @@ export class TaskApps {
             args,
             decision,
             task: { itemId: run.itemId },
-            // A goal or task can be set by words said out loud (ai/SpokenTurn.ts), but nothing kept with it says which. No spoken
-            // yes answers its card: the card is never asked about aloud
-            spoken: false,
             // The owner's own goal, in their own chat
             ownersCard: true,
         });
@@ -353,6 +377,7 @@ export class TaskApps {
         if (proposed.kind === 'run') return refused('That could not be asked just now.');
         // A card waits (or already waited): this check ends with it
         if (proposed.kind === 'waiting') state.waiting = true;
+        else state.fault = 'unsure';
         return JSON.stringify(proposed.result);
     }
 }

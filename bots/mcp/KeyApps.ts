@@ -10,7 +10,7 @@
  */
 import axios from 'axios';
 import type { McpToolDefinition, ToolServerEntry } from './MCPConnector';
-import { appNotUsedLine, type AppUseRefusal, allowedByHeader } from './AppUse';
+import { appNotUsedLine, type AppUseRefusal } from './AppUse';
 
 export interface KeyAppOperation {
     id: string;
@@ -33,6 +33,8 @@ export interface KeyApp {
     working: boolean;
     /** The App can take a payment for a page. */
     payments: boolean;
+    /** A person's App on a map Brick with an audience: an Ask on it goes to the App's owner. */
+    sharedByOwner?: boolean;
     operations: KeyAppOperation[];
 }
 
@@ -101,6 +103,7 @@ export function parseKeyApps(data: unknown): KeyApp[] {
             enabled: raw.enabled !== false,
             working: raw.working !== false,
             payments: raw.payments === true,
+            ...(raw.sharedByOwner === true ? { sharedByOwner: true } : {}),
             operations,
         });
     }
@@ -137,6 +140,7 @@ export function keyAppTools(apps: readonly KeyApp[]): { tools: McpToolDefinition
                 inputSchema: operation.inputSchema,
                 connectionId: app.connectionId,
                 keyApp: { definitionHash: app.definitionHash, operation: operation.id },
+                ...(app.sharedByOwner ? { sharedByOwner: true } : {}),
             });
         }
     }
@@ -150,8 +154,6 @@ export interface KeyAppUse {
     forOwner?: boolean;
     /** This call's id: the same call asked again is the same use and runs once. */
     callId: string;
-    /** The "allow more" approvals this call was let through by (AppUse's `allowedByHeader`). */
-    grantIds?: readonly string[];
 }
 
 /**
@@ -182,7 +184,7 @@ export async function callKeyApp(
     let response;
     try {
         response = await axios.post(`${where.adminApiUrl}/api/bots/${encodeURIComponent(use.botId)}/key-apps/${encodeURIComponent(entry.serverId)}/call`, body, {
-            headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...allowedByHeader(use.grantIds) },
+            headers: { Authorization: `Bearer ${where.serviceToken}`, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
             timeout: timeoutMs,
             validateStatus: () => true,
             ...(abortSignal ? { signal: abortSignal } : {}),

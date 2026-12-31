@@ -228,13 +228,9 @@ async function askForKey(args: Record<string, unknown>, context: KeyToolContext)
     };
 }
 
-/** What a request to take payments on a page asks for, or why it can't be set up. Sends nothing. */
-export function checkPayment(
-    args: Record<string, unknown>,
-    apps: readonly KeyApp[]
-): { error: string } | { app: KeyApp; artifact: string; amount: string; currency: string; description: string } {
+async function takePayments(args: Record<string, unknown>, context: KeyToolContext): Promise<Record<string, unknown>> {
     const wanted = text(args.app, 60).toLowerCase();
-    const app = apps.find((one) => one.payments && one.enabled && (one.short.toLowerCase() === wanted || one.name.toLowerCase() === wanted));
+    const app = context.apps.find((one) => one.payments && one.enabled && (one.short.toLowerCase() === wanted || one.name.toLowerCase() === wanted));
     if (!app) return { error: 'They have no App that can take payments by that name. Lead them to add one with ask_for_key first.' };
     // A key that stopped working is said plainly, before a request that could only fail
     if (!app.working) return { error: `Their ${app.short} key may have stopped working. Nothing was set up. Tell them to open Apps and tap Replace key, then try again.` };
@@ -245,13 +241,6 @@ export function checkPayment(
     const currency = typeof args.currency === 'string' ? args.currency.trim() : '';
     if (!/^[A-Za-z]{3}$/.test(currency)) return { error: 'The currency must be a three-letter code, like USD. Nothing was set up. Ask which one they mean.' };
     const description = text(args.description, 200);
-    return { app, artifact, amount, currency, description };
-}
-
-async function takePayments(args: Record<string, unknown>, context: KeyToolContext): Promise<Record<string, unknown>> {
-    const checked = checkPayment(args, context.apps);
-    if ('error' in checked) return checked;
-    const { app, artifact, amount, currency, description } = checked;
     const asked = { artifact, connectionId: app.connectionId, amount, currency, ...(description ? { description } : {}) };
     const terms = `${amount} ${currency.toUpperCase()}`;
     const done = (job: SavedPageJob): Record<string, unknown> => ({
