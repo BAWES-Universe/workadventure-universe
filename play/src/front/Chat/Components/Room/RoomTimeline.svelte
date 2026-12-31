@@ -78,7 +78,7 @@
         openRoomDetailsIdStore,
         openSharedItemsStore,
     } from "../../Stores/ChatDetailsStore";
-    import { chatCarriesItsCloseStore } from "../../ChatSidebarWidthStore";
+    import { chatCarriesItsCloseStore, chatSidebarWidthStore } from "../../ChatSidebarWidthStore";
     import { installStrayFileDropGuard, isFileDrag } from "../../../Utils/strayFileDropGuard";
     import { mapEditorToolbarInUseStore } from "../../../Stores/MapEditorStore";
     import { isTouchScreen, SETTLE_CHECKS_MS } from "../../../Utils/ViewportGuard";
@@ -157,7 +157,6 @@
     } from "../../Bricks/MyBricksStore";
     import { someoneElseIn } from "../../Bricks/Team/Team";
     import { openDirectChatRoom } from "../../Utils";
-    import { chatSidebarWidthStore } from "../../ChatSidebarWidthStore";
     import BrickChatTabs from "../../Bricks/Team/BrickChatTabs.svelte";
     import TeamChatTitle from "../../Bricks/Team/TeamChatTitle.svelte";
     import { openingTeamChat, openTeamChat, teamChatBricks } from "../../Bricks/Team/TeamChatStore";

@@ -1,5 +1,4 @@
 <script lang="ts">
-    import ChatTabPair from "./ChatTabPair.svelte";
     import { derived } from "svelte/store";
     import type { Readable } from "svelte/store";
     import { navChat } from "../Stores/ChatStore";
@@ -9,6 +8,7 @@
     import { chatCarriesItsCloseStore } from "../ChatSidebarWidthStore";
     import { selectedRoomStore } from "../Stores/SelectRoomStore";
     import { INITIAL_SIDEBAR_WIDTH } from "../../Stores/ChatStore";
+    import ChatTabPair from "./ChatTabPair.svelte";
     import ChatActionMenu from "./ChatActionMenu.svelte";
 
     /**

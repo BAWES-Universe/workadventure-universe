@@ -189,7 +189,7 @@ describe("the two chats' tabs and the team chat's header", () => {
         const onTeam = vi.fn();
         const view = new BrickChatTabs({ target: document.body, props: { team: false, onOwn, onTeam } });
         const track = document.querySelector<HTMLElement>('[data-testid="brickChatTabs"]')!;
-        const before = document.documentElement.dir;
+        const before = document.documentElement.getAttribute("dir");
         document.documentElement.dir = dir;
         Object.defineProperty(track, "clientWidth", { value: 320 });
         const send = (name: string, x: number) =>
@@ -208,7 +208,8 @@ describe("the two chats' tabs and the team chat's header", () => {
             expect(onTeam).toHaveBeenCalledTimes(1);
             expect(onOwn).not.toHaveBeenCalled();
         } finally {
-            document.documentElement.dir = before;
+            if (before === null) document.documentElement.removeAttribute("dir");
+            else document.documentElement.setAttribute("dir", before);
             view.$destroy();
         }
     });
