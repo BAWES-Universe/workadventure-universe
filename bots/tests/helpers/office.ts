@@ -143,6 +143,27 @@ export function makePdf(text: string): Uint8Array {
     return new Uint8Array(Buffer.from(out, 'latin1'));
 }
 
+/** A PDF of one page per text, each 300 by 400 points, in a font the file names and does not carry. */
+export function makePagedPdf(texts: string[]): Uint8Array {
+    const font = 3 + texts.length * 2;
+    const objs = ['<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${texts.map((_, i) => `${3 + i * 2} 0 R`).join(' ')}] /Count ${texts.length} >>`];
+    texts.forEach((text, i) => {
+        const stream = `BT /F1 24 Tf 20 200 Td (${text}) Tj ET`;
+        objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Contents ${4 + i * 2} 0 R /Resources << /Font << /F1 ${font} 0 R >> >> >>`);
+        objs.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+    });
+    objs.push('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
+    let out = '%PDF-1.4\n';
+    const offsets: number[] = [];
+    objs.forEach((body, i) => {
+        offsets.push(out.length);
+        out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+    });
+    const xref = out.length;
+    out += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('')}trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF`;
+    return new Uint8Array(Buffer.from(out, 'latin1'));
+}
+
 /** A workbook that is password-protected: an OLE container that holds an encrypted package, as Excel writes one (agile encryption, 4.4). */
 export function lockedWorkbook(): Uint8Array {
     // eslint-disable-next-line @typescript-eslint/no-var-requires

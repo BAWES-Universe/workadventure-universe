@@ -23,6 +23,7 @@ import { FileParser } from '../services/FileParser';
 import { DmReplyService } from '../server/DmReplyService';
 import type { GuestBrickAllowance, GuestBrickSetup } from '../server/AdminApiService';
 import { setZipSizeLimits, zipSizeLimits } from '../services/filereading/limits';
+import { forgetPagePictures, keepPagePictures } from '../services/filereading/pageStore';
 
 const SECRET = 'test-secret';
 const GUEST = '5d0a1c3e-1111-4222-8333-944455556666';
@@ -231,6 +232,27 @@ describe('The Brick for guests reads what a guest sends', () => {
         expect(generate.mock.calls[0][5]).toEqual(['https://cdn.test/r1.png', 'https://cdn.test/r2.png']);
         expect(String(generate.mock.calls[0][1])).toContain('[User also sent an image: https://cdn.test/r1.png]');
         expect(admin.finishGuestBrickReply).toHaveBeenCalledWith('turn-1', expect.objectContaining({ tokensUsed: 120 }));
+    });
+
+    it('leaves a PDF’s page pictures out for a model that refuses them or takes none, and answers from the words', async () => {
+        const page = 'data:image/jpeg;base64,UEFHRQ==';
+        keepPagePictures('https://cdn.test/plan.pdf', [page]);
+        for (const sees of [true, false]) {
+            const { generate, media, service } = makeService();
+            media.readFiles.mockResolvedValueOnce({ text: 'words', images: ['https://cdn.test/photo.png', page] });
+            const supportsVision = vi.fn(() => sees);
+            Object.assign(service, { providers: { getOrCreateProvider: () => ({ isReady: () => true, generate, supportsVision }) } });
+            if (sees) generate.mockResolvedValueOnce({ content: '', error: true } as never);
+
+            const answer = await service.reply(ask({ message: 'look', files: ['r1'] }));
+
+            expect(answer).toMatchObject({ kind: 'reply' });
+            const last = generate.mock.calls.at(-1)!;
+            expect(last[5]).toEqual(['https://cdn.test/photo.png']);
+            expect(String(last[1])).toContain('could not be looked at');
+            expect(generate).toHaveBeenCalledTimes(sees ? 2 : 1);
+        }
+        forgetPagePictures();
     });
 
     it('has Orbit’s ZIP sizes before the guest’s files are read', async () => {
