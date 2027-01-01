@@ -257,7 +257,17 @@ interface OwedAnswersCard {
     roomId: string;
     matrixUserId: string;
     card: AnswersCard;
+    editOf?: string;
     at: number;
+}
+
+/** The room a card written down in the shared store is owed to. */
+function owedRoomOf(value: string): unknown {
+    try {
+        return (JSON.parse(value) as { roomId?: unknown }).roomId;
+    } catch {
+        return undefined;
+    }
 }
 
 function answersCardOf(note: AnswersNote): AnswersCard {
@@ -785,6 +795,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private owedAnswers = new Map<string, OwedAnswersCard>();
     /** Owed cards the shared store did not take: written again with each look, while they are still owed. */
     private unwrittenOwed = new Set<string>();
+    private readonly undoInFlight = new Set<string>();
     /** Whether the last read of the rooms owed a forget failed, so an outage is logged once. */
     private owedStoreDown = false;
     /** Messages a drain has taken but not started on yet, per bot: on shutdown they go back in line. */
@@ -1069,30 +1080,39 @@ export class MatrixDmBridge implements MatrixEventHandler {
             const access = await this.access(botId, event.sender);
             if (!mayChat(access)) return;
             const botUserId = this.botUserId(botId);
+            const editId = `answers-edit-${tap.cardEventId}`;
+            if (this.undoInFlight.has(editId)) return;
+            this.undoInFlight.add(editId);
+            const epoch = this.clearEpochs.get(event.room_id) ?? 0;
+            const current = () => !this.roomPurges.has(event.room_id) && (this.clearEpochs.get(event.room_id) ?? 0) === epoch;
             try {
                 // Who is in the room is read first when it is not known (after a restart), so the card can be edited afterwards
                 if (!this.roomMembers.has(event.room_id)) this.roomMembers.set(event.room_id, await this.readMembers(botUserId, event.room_id));
                 if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
+                const waiting = (await this.owedAnswersCards()).get(editId);
+                if (!current()) return;
+                if (waiting) {
+                    if (waiting.botId === botId && waiting.matrixUserId === event.sender && waiting.roomId === event.room_id && waiting.editOf === tap.cardEventId) {
+                        await this.sendAnswersEdit(editId, waiting, epoch);
+                    }
+                    return;
+                }
                 const sent = await this.client.getEvent(botUserId, event.room_id, tap.cardEventId);
                 if (!sent || sent.sender !== botUserId) return;
                 const card = parseAnswersCard(sent.content?.[ANSWERS_FIELD]);
                 if (!card || card.state !== 'set') return;
+                if (!current() || !this.stillTheirs(event.room_id, botUserId, event.sender)) return;
                 const state = await undo(botId, access.user!.uuid, card.after, card.before, card.change);
-                const content = answersNotice({ ...card, state });
-                // The edit carries what the Brick was asked about, like the card: only into a chat that is still theirs and the Brick's alone, asked right before it goes.
-                // What was taken back stays taken back
-                if (!this.stillTheirs(event.room_id, botUserId, event.sender)) return;
-                await this.say(botId, () =>
-                    this.client.sendMessage(botUserId, event.room_id, {
-                        msgtype: 'm.notice',
-                        body: `* ${content.body}`,
-                        'm.new_content': content,
-                        'm.relates_to': { rel_type: 'm.replace', event_id: tap.cardEventId },
-                    })
-                );
+                if (!current()) return;
+                const owed: OwedAnswersCard = { botId, roomId: event.room_id, matrixUserId: event.sender, card: { ...card, state }, editOf: tap.cardEventId, at: Date.now() };
+                await this.oweAnswersCard(owed, editId);
+                if (!current()) return this.answersCardSettled(editId);
+                await this.sendAnswersEdit(editId, owed, epoch);
             } catch (error: any) {
                 // The card stays as it was, with its button: tapping again is the retry
                 console.warn(`[MatrixDmBridge] Could not undo how much bot ${botId} says:`, error?.message ?? error);
+            } finally {
+                this.undoInFlight.delete(editId);
             }
         });
     }
@@ -2251,6 +2271,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             if (stillJoined) throw error;
             await this.forgetRoom(roomId);
             // Strict, as for a room the Brick leaves: a link that cannot be dropped is tried again
+            await this.dropOwedAnswersIn(roomId);
             await this.deps.rooms?.forgetDmRoom(roomId);
             await this.client.forgetRoom(userId, roomId).catch(() => undefined);
             this.purgeCursors.delete(roomId);
@@ -2287,6 +2308,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await this.client.redactEvent(userId, roomId, event.event_id, `purge-${event.event_id}`, 'Brick deleted');
         }
         // Strict: a link that stays would outlive the Brick, so the purge is not done and the room stays joined for the next try
+        await this.dropOwedAnswersIn(roomId);
         await this.deps.rooms?.forgetDmRoom(roomId);
         this.roomBots.delete(roomId);
         this.unkeptRoomBots.delete(roomId);
@@ -4556,11 +4578,28 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Written down as soon as the change is saved, so the card with its Undo still comes if this reply never sends it. */
-    private async oweAnswersCard(owed: OwedAnswersCard): Promise<string> {
-        const txnId = randomUUID();
+    private async oweAnswersCard(owed: OwedAnswersCard, txnId: string = randomUUID()): Promise<string> {
         this.owedAnswers.set(txnId, owed);
         await this.writeOwedAnswersCard(txnId, owed);
         return txnId;
+    }
+
+    /** A successful Undo only needs its original card updated, even after a restart. */
+    private async sendAnswersEdit(txnId: string, { botId, roomId, matrixUserId, card, editOf }: OwedAnswersCard, epoch: number): Promise<void> {
+        if (!editOf || txnId !== `answers-edit-${editOf}` || card.state === 'set') return;
+        const botUserId = this.botUserId(botId);
+        const content = answersNotice(card);
+        const sent = await this.say(botId, async () => {
+            if (!this.stillTheirs(roomId, botUserId, matrixUserId) || this.roomPurges.has(roomId) || (this.clearEpochs.get(roomId) ?? 0) !== epoch) return;
+            return this.client.sendMessage(botUserId, roomId, {
+                msgtype: 'm.notice',
+                body: `* ${content.body}`,
+                'universe.task': /\p{Script=Arabic}/u.test(content.body) ? 'ar' : 'en',
+                'm.new_content': content,
+                'm.relates_to': { rel_type: 'm.replace', event_id: editOf },
+            }, txnId);
+        });
+        if (sent) await this.answersCardSettled(txnId);
     }
 
     private async writeOwedAnswersCard(txnId: string, owed: OwedAnswersCard): Promise<void> {
@@ -4598,7 +4637,14 @@ export class MatrixDmBridge implements MatrixEventHandler {
 
     /** A chat that is being cleared gets no card from before it. */
     private async dropOwedAnswersIn(roomId: string): Promise<void> {
-        for (const [txnId, owed] of await this.owedAnswersCards()) if (owed.roomId === roomId) await this.answersCardSettled(txnId);
+        for (const [txnId, owed] of this.owedAnswers) {
+            if (owed.roomId !== roomId) continue;
+            this.owedAnswers.delete(txnId);
+            this.unwrittenOwed.delete(txnId);
+        }
+        const kept = async () => ((await this.deps.rooms?.owedAnswerCards?.()) ?? []).filter(({ value }) => owedRoomOf(value) === roomId);
+        for (const { txnId } of await kept()) await this.deps.rooms?.clearOwedAnswerCard?.(txnId);
+        if ((await kept()).length) throw new Error('A card owed to this chat is still there');
     }
 
     /** Cards whose reply never got them into the chat (the server stopped, or Matrix refused both tries) are sent on their own. */
@@ -4611,7 +4657,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         }
         // As the chats were when the cards were read: one whose clearing began since gets none of them
         const cleared = new Map(this.clearEpochs);
-        for (const [txnId, { botId, roomId, matrixUserId, card, at }] of await this.owedAnswersCards()) {
+        for (const [txnId, owed] of await this.owedAnswersCards()) {
+            const { botId, roomId, matrixUserId, card, at } = owed;
             const age = Date.now() - at;
             if (age < OWED_ANSWERS_AFTER_MS) continue;
             if (age >= OWED_ANSWERS_FOR_MS || this.purgedBots.has(botId)) {
@@ -4626,6 +4673,10 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 if (!this.roomMembers.has(roomId)) this.roomMembers.set(roomId, await this.readMembers(botUserId, roomId));
                 if (!this.stillTheirs(roomId, botUserId, matrixUserId)) {
                     await this.answersCardSettled(txnId);
+                    continue;
+                }
+                if (owed.editOf) {
+                    await this.sendAnswersEdit(txnId, owed, cleared.get(roomId) ?? 0);
                     continue;
                 }
                 const there = await this.noticeInRoom(botUserId, roomId, txnId);
