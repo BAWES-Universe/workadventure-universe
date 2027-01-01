@@ -2496,7 +2496,7 @@ export abstract class BaseBehavior {
             // A Stop meant for a reply that has finished since: they are told so, and the one being written now is left alone.
             // One only changed meanwhile is still the one they meant
             if (currentState.request !== interruptedRequest) {
-                this.sendStatusAck(currentState.spaceName, senderId, ALREADY_FINISHED_LINE);
+                this.sendStatusAck(currentState.spaceName, senderId, alreadyFinishedLine(originalMessage));
                 return 'cancelled';
             }
         }
