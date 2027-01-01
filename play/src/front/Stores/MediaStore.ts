@@ -1418,6 +1418,11 @@ function askAgainForFailedMicrophone(): void {
     if (!microphoneFailure || (microphoneFailure instanceof Error && microphoneFailure.name === "NotAllowedError")) {
         return;
     }
+    // A microphone from before the failure may still be there and working: leave it be
+    const devices = get(localStreamStore);
+    if (devices.type === "success" && devices.stream?.getAudioTracks().some((track) => track.readyState === "live")) {
+        return;
+    }
     if (get(requestedMicrophoneState) && !callHasMicrophone()) {
         requestedMicrophoneState.askForMicrophoneAgain();
     }

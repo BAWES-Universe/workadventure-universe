@@ -166,24 +166,68 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         unsubscribe();
     });
 
-    it("is asked for again after the call though the camera was turned on since it failed", async () => {
-        const { media, gate, wait, breakMicrophone, unsubscribe } = await onACall();
+    const microphoneTracks = (media: typeof MediaStoreModule) => {
+        const value = get(media.localStreamStore);
+        return value.type === "success" ? value.stream?.getAudioTracks() ?? [] : [];
+    };
+
+    it("is asked for after the call when it failed during it and the camera was turned on since", async () => {
+        const { media, gate, wait, unsubscribe } = await onACall();
         const { myCameraStore } = await import("./MyMediaStore");
-        // A microphone that is there and cannot be opened: one not listed is given up for the default by itself
-        devices.listed = ["other-microphone"];
-        await breakMicrophone();
+        media.requestedMicrophoneState.disableMicrophone();
+        await wait();
+        devices.broken = true;
+        media.requestedMicrophoneState.enableMicrophone();
+        await wait();
         devices.broken = false;
         myCameraStore.set(true);
         media.requestedCameraState.enableWebcam();
         await wait();
+        expect(get(media.localStreamStore).type).toBe("success");
+        expect(microphoneTracks(media)).toHaveLength(0);
         devices.asked = 0;
 
         gate.setCallMicGate(undefined);
         await wait();
 
         expect(devices.asked).toBe(1);
-        const value = get(media.localStreamStore);
-        expect(value.type === "success" && value.stream?.getAudioTracks().length).toBe(1);
+        expect(microphoneTracks(media)).toHaveLength(1);
+        unsubscribe();
+    });
+
+    it.each([
+        { camera: "on", turnOn: true },
+        { camera: "off", turnOn: false },
+    ])("keeps the working microphone when another one fails and the camera is turned $camera", async ({ turnOn }) => {
+        const { media, gate, unsubscribe } = await onACall();
+        // Short waits: alone for ten seconds, the camera and the mic are put to rest
+        const wait = () => vi.advanceTimersByTimeAsync(500);
+        const { myCameraStore } = await import("./MyMediaStore");
+        // A microphone that is there and cannot be opened: one not listed is given up for the default by itself
+        devices.listed = ["other-microphone"];
+        // The camera starts the other way round from how it ends up
+        if (turnOn) media.requestedCameraState.disableWebcam();
+        else media.requestedCameraState.enableWebcam();
+        myCameraStore.set(true);
+        await wait();
+        devices.broken = true;
+        media.requestedMicrophoneDeviceIdStore.set("other-microphone");
+        await wait();
+        expect(get(media.localStreamStore).type).toBe("error");
+        devices.broken = false;
+        if (turnOn) media.requestedCameraState.enableWebcam();
+        else media.requestedCameraState.disableWebcam();
+        await wait();
+        const [working] = microphoneTracks(media);
+        expect(working?.readyState).toBe("live");
+        devices.asked = 0;
+
+        gate.setCallMicGate(undefined);
+        await wait();
+
+        expect(devices.asked).toBe(0);
+        expect(microphoneTracks(media)).toEqual([working]);
+        expect(working?.readyState).toBe("live");
         unsubscribe();
     });
 
