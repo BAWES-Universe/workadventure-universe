@@ -57,7 +57,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         hide: "إخفاء الخطوات",
         thinking: "جارٍ التفكير…",
         thought: "التفكير",
-        takesMinutes: "قد يستغرق هذا بضع دقائق",
         working: "جارٍ العمل…",
         making: "جارٍ إنشاء عمل",
         changing: "جارٍ تعديل عمل",

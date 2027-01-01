@@ -986,7 +986,6 @@ const chat: BaseTranslation = {
         hide: "Hide steps",
         thinking: "Thinking…",
         thought: "Thought",
-        takesMinutes: "This can take a few minutes",
         working: "Working…",
         making: "Making an artifact",
         changing: "Changing an artifact",
