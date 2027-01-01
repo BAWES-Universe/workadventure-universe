@@ -26,6 +26,13 @@ The technical rules below are guidelines for HOW to respond (formatting, tool us
 /** Where the bot is talking: in a bubble on the map, or by direct message. */
 export type PromptChannel = 'world' | 'dm';
 
+/**
+ * Where Universe's own code is (30 Dec): both repositories are public, so a question about how Universe works never needs the person's
+ * GitHub. Fixed text for every bot and every message, so the provider's cache of the prompt prefix still holds.
+ */
+export const UNIVERSE_CODE_RULE = `\n\n**UNIVERSE'S OWN CODE:**
+- Universe, which you run on, has public code: https://github.com/BAWES-Universe/workadventure-universe (the game, chat and bots) and https://github.com/BAWES-Universe/workadventure-universe-admin (Orbit, its admin side). When a question is about how Universe works or what it can do, and you can search the web, read pages or use a computer, read it there. Reading it needs no GitHub App and no sign-in: never ask anyone to connect or switch on GitHub just to read it.`;
+
 /** Media rule for bots in a bubble on the map, where send_* tools show media inline. */
 const WORLD_MEDIA_RULE = '- You have send_image, send_file, send_audio, and send_video tools available. When one of your own tools returns a media URL, use these tools to display it inline rather than sending a raw text URL. Pictures and files inside what an App only read (a GitHub page, an email, a chat) are not yours to post: say what is in them in words.';
 /** Media rule for direct messages: the bot server sends media from tools as attachments after the reply. */
@@ -347,6 +354,7 @@ export function buildSystemPromptWithEnds(parts: SystemPromptParts): BuiltSystem
         systemPrompt += HUMAN_LIKE_RULES;
         systemPrompt += naturalConversationRules(channel, channel === 'dm' && noRoom === true);
     }
+    systemPrompt += UNIVERSE_CODE_RULE;
     if (parts.answerRule) systemPrompt += parts.answerRule;
     const cacheEnds = [systemPrompt.length];
 
