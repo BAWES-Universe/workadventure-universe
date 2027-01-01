@@ -8,7 +8,7 @@ import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
 import { reasonOf } from './redactAxiosErrors';
-import { reviewAnswerOf, type ReviewAnswer } from '../ai/FileReviewTypes';
+import { NOTE_MAX, reviewAnswerOf, type ReviewAnswer } from '../ai/FileReviewTypes';
 import * as Sentry from '@sentry/node';
 import { parseForgetNotice, parseItemForgets, type ForgetsHeard, type ItemForgetHandler, type MemoryForgetHandler } from '../memory/ForgetNotice';
 import { SOMEONE_UNKNOWN } from '../memory/Heard';
@@ -2096,9 +2096,15 @@ export class AdminApiService {
         const route = `api/bots/${encodeURIComponent(viaBotId)}/file-reviews/${encodeURIComponent(reviewId)}`;
         const body = { userId, origin: { kind: 'dm', ref: chatRef }, action: 'item', ...item };
         const answer = await this.reviewCall('post', route, body);
-        // An Orbit from before problems had places refuses the field: the note and the count are still kept
-        if (answer.ok === false && answer.reason === 'bad_input' && item.problems) return this.reviewCall('post', route, { ...body, problems: undefined });
-        return answer;
+        if (answer.ok !== false || answer.reason !== 'bad_input' || !item.problems) return answer;
+        // Older Orbit only stores a note and a count. Never retry with just the count or silently cut a finding.
+        const lines = item.problems.map(({ text, page, tab }) => {
+            const where = page ? `p. ${page}: ` : tab ? `tab ${tab}: ` : '';
+            return where + text;
+        });
+        const note = [item.note, ...lines].filter(Boolean).join('\n');
+        if (note.length > NOTE_MAX) return answer;
+        return this.reviewCall('post', route, { ...body, problems: undefined, note: note || undefined });
     }
 
     /** The review ends: Orbit says finished only when every file it can read is reviewed, otherwise stopped, with the reason. */
