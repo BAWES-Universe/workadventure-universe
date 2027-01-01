@@ -22,6 +22,7 @@ import {
 import { validateQuery } from "../services/QueryValidator";
 import { BaseHttpController } from "./BaseHttpController";
 import { gitHubHandOverPage } from "./GitHubHandOverPage";
+import { signInHandOverPage } from "./SignInHandOverPage";
 
 const debug = Debug("pusher:requests");
 
@@ -247,6 +248,24 @@ export class FrontController extends BaseHttpController {
                         typeof req.query.code === "string" ? req.query.code : ""
                     )
                 );
+                return;
+            }
+            // An app's sign-in is finished the same way: what came back is handed to an open page of ours, never used on
+            // arrival. A ready-made app's comes back as a session_uri alone (the provider waits to hear who is signed in)
+            const sessionUri = typeof req.query.session_uri === "string" ? req.query.session_uri : "";
+            if (sessionUri || req.query.oauth === "finish") {
+                res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" })
+                    .type("html")
+                    .send(
+                        signInHandOverPage(
+                            sessionUri
+                                ? { sessionUri }
+                                : {
+                                      state: typeof req.query.state === "string" ? req.query.state : "",
+                                      code: typeof req.query.code === "string" ? req.query.code : "",
+                                  }
+                        )
+                    );
                 return;
             }
             const isSuccess = (req.query.oauth as string) === "success";
