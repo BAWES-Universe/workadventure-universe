@@ -162,7 +162,7 @@ describe('BaseBehavior interruption routing', () => {
 
         expect(action).toBe('queued');
         const state = behavior.getState(SENDER);
-        expect(state.pendingAnswers).toEqual(['the quick answer']);
+        expect(state.pendingAnswers).toEqual([{ words: 'the quick answer', arrived: 1 }]);
         expect(state.messageQueue).toHaveLength(0);
     });
 
@@ -366,6 +366,38 @@ describe('BaseBehavior interruption routing', () => {
 
         expect(await first).toBe('cancelled');
         expect(behavior.getState(SENDER).messageQueue).toHaveLength(0);
+    });
+
+    it.each([
+        ['before', 'queue', ''],
+        ['before', 'answer', 'Sunny.'],
+        ['after', 'queue', ''],
+        ['after', 'answer', 'Sunny.'],
+    ])('a message sent after a stop and checked %s the stop is still answered (%s)', async (order, action, words) => {
+        const flush = vi.spyOn(behavior as any, 'safeGenerateResponse').mockResolvedValue('generated');
+        behavior.testStartGeneration(SENDER, SPACE);
+        const land: Array<(result: { action: string; message: string }) => void> = [];
+        ai.quickClassify.mockImplementation(() => new Promise((resolve) => land.push(resolve)));
+
+        const stop = behavior.testHandleInterruption(SENDER, 'please stop that', 'please stop that');
+        const next = behavior.testHandleInterruption(SENDER, "what's the weather?", "what's the weather?");
+        await vi.waitFor(() => expect(land).toHaveLength(2));
+        if (order === 'before') {
+            land[1]({ action, message: words });
+            await next;
+            land[0]({ action: 'cancel', message: '' });
+        } else {
+            land[0]({ action: 'cancel', message: '' });
+            await stop;
+            land[1]({ action, message: words });
+        }
+        expect(await stop).toBe('cancelled');
+
+        // Checked after the stop, there is no reply running: it gets a reply of its own, or the quick answer at once
+        if (order === 'after') expect(await next).toBe(action === 'answer' ? 'queued' : 'proceed');
+        const said = bot.sendStreamMessage.mock.calls.map((call: any[]) => call[4]);
+        if (action === 'answer') expect(said).toContain(words);
+        else if (order === 'before') expect(flush.mock.calls[0]).toContain("what's the weather?");
     });
 
     it('classify failure: falls back to queue instead of dropping the message', async () => {
