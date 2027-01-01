@@ -92,12 +92,7 @@ const Rights = z.object({
     inChat: z.boolean().optional(),
 });
 
-// The Brick that made it, kept for its owner only (`open`): "Ask Brick to fix it" opens that chat
-const Opened = z.object({
-    artifact: ArtifactView.extend({ makerBotId: z.string().optional() }),
-    version: VersionView,
-    you: Rights,
-});
+const Opened = z.object({ artifact: ArtifactView, version: VersionView, you: Rights });
 /** Orbit's format: opening UUID, two positive JS integers and two base64url SHA-256 MACs. Orbit verifies both. */
 export const RenderToken = z
     .string()
@@ -364,7 +359,6 @@ export class ArtifactsService {
         const { urlExpiresAt, media, ...shown } = answer.version;
         // An address that never stops (every artifact but a "Just you" one) has no life to tell
         const life = shown.url !== null && urlExpiresAt ? Date.parse(urlExpiresAt) - this.now() : NaN;
-        if (!answer.you.owner) delete opened.artifact.makerBotId;
         return {
             ...opened,
             ...(renderToken && intent === "window" && !answer.you.owner ? { renderToken } : {}),

@@ -215,14 +215,15 @@ function soon<T>(answer: Promise<T>, otherwise: T): Promise<T> {
  * and through the record (with a signal to hurry it) when another server writes it.
  */
 export class RunningReplies {
-    private running = new Map<string, { askerId: string; stopper: AbortController; finished?: boolean }>();
+    /** `finishing`: its words are written and the record is being asked which came first, the finish or a Stop. */
+    private running = new Map<string, { askerId: string; stopper: AbortController; finishing?: boolean; finished?: boolean }>();
 
     constructor(private readonly records: ReplyRecords, private readonly lookEveryMs = REPLY_LOOK_MS) {}
 
     begin(owner: ReplyOwner, task = ''): RunningReply {
         const replyId = randomUUID();
         const stopper = new AbortController();
-        const entry: { askerId: string; stopper: AbortController; finished?: boolean } = { askerId: owner.askerId, stopper };
+        const entry: { askerId: string; stopper: AbortController; finishing?: boolean; finished?: boolean } = { askerId: owner.askerId, stopper };
         this.running.set(replyId, entry);
         void this.records.open(owner, replyId, task).catch((error: unknown) => {
             console.warn('[ReplyRecords] Could not keep a record of a reply:', error instanceof Error ? error.message : error);
@@ -238,6 +239,7 @@ export class RunningReplies {
             signal: stopper.signal,
             lookForStop,
             stoppedFirst: async () => {
+                entry.finishing = true;
                 const ended = await soon(this.records.finish(replyId), 'finished' as ReplyEnd);
                 if (ended === 'stopped') stopper.abort();
                 else if (!stopper.signal.aborted) entry.finished = true;
@@ -257,6 +259,12 @@ export class RunningReplies {
         if (here) {
             // Its words are already final: there is nothing left to stop
             if (here.askerId !== askerId || here.finished) return 'nothing';
+            // The finish is on its way to the record, which alone says which came first: a Stop that lost stops nothing
+            if (here.finishing) {
+                if ((await soon(this.records.stop(replyId, askerId), 'already-finished')) !== 'stopped') return 'nothing';
+                here.stopper.abort();
+                return 'here';
+            }
             here.stopper.abort();
             await this.records.stop(replyId, askerId).catch(() => undefined);
             return 'here';

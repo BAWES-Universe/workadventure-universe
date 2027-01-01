@@ -1,4 +1,6 @@
 import { get } from "svelte/store";
+import { openOrbitPage } from "../../external-modules/admin-api/index";
+import { STATUS_LINK, STATUS_PAGE } from "../Bots/BrickTellCard";
 import { APP_LINK, APP_NEW_LINK, appLinkId, appNewLinkKey, requestAppKey, requestAppPage } from "./Apps/AppLink";
 import { APPS_LINK, openAppsPage } from "./Apps/OpenApps";
 import { keyFormLinkId, KEY_FORM_LINK, openKeyFormSheet } from "./Apps/KeyFormLink";
@@ -69,6 +71,12 @@ export function brickChatLinks(node: HTMLElement): { destroy: () => void } {
                 requestAppPage(appId);
                 openAppsPage();
             }
+            return;
+        }
+        if (href === STATUS_LINK) {
+            // "Try again now" under what a Brick says stopped: Orbit's Status page opens
+            event.preventDefault();
+            openOrbitPage(STATUS_PAGE);
             return;
         }
         if (href === GOALS_LINK) {

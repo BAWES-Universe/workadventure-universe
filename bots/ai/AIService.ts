@@ -29,10 +29,9 @@ import { MCPConnector, REQUEST_TIMEOUT, narrowedToInputs, signInRefusalOf, toolT
 import { toolIssueNote, type ToolIssue } from '../mcp/ToolSignIn';
 import { ToolSignInShown, toolSignInCard, type ToolSignInCard, type ToolSignInDelivery } from '../mcp/ToolSignInCard';
 import { asksGitHub, isGitHubAction, nextGitHubCardRevision, takeGitHubAccess, type GitHubAccessCard } from '../mcp/GitHubAccessCard';
-import type { ToolSuggester } from '../mcp/ToolCatalog';
+import type { ToolHeading, ToolSuggester } from '../mcp/ToolCatalog';
 import { checkGitHubWorkflows } from '../mcp/GitHubWorkflowCheck';
 import { CANNOT_CHECK_TOOL_LINE, ToolGate, type GateCall, type GateDecision, type JudgedPart } from '../mcp/ToolGate';
-import type { ToolHeading } from '../mcp/ToolCatalog';
 import { APP_BATCH_TOOL, ownCopyLine, ownCopyOf, SCRUBBED_LOOKUPS, appActionEntry, appIsAllOff, batchOf, batchOutcomes, batchParts, isBatchTool, isOffRow, linkToolHeading, offNote, ownerOfAction, slugKey, strictestOf, toolErrorMayHaveRun, whichAppLine, withoutOff, type BatchPart, type PartOutcome } from '../mcp/AppActions';
 import { actionName } from '../mcp/AppBatch';
 import { isJoinedLookup, joinLookupAnswers, lookupRequests, retryWithoutSession, SessionOwners, withoutSession } from '../mcp/AppLookups';
@@ -144,7 +143,7 @@ import { answerRule, answerSettingOf } from './answerLength';
 import { ANSWER_LENGTH_TOOL, answerToolDefinition, isAnswerTool, runAnswerTool } from './AnswerTools';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
-import { draftIdIn, MemoryDraftStore, newDraftTurn, progressOf, unfinishedLine, unfinishedNote, withDraftLock, type DraftStore, type DraftTurn, mayNameTo } from './ArtifactDrafts';
+import { draftIdIn, MemoryDraftStore, newDraftTurn, progressOf, unfinishedLine, unfinishedNote, withDraftLock, type DraftStore, type DraftTurn, mayNameTo, namelessUnfinishedLine } from './ArtifactDrafts';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { KeyFailureRuns } from './keyFailureRuns';
 import { RefusalRuns, failReasonOf, isRefusal, modelNameOf, providerLabelOf, type KeyFailure } from './keyRefusal';
@@ -178,6 +177,7 @@ import {
     nothingSavedRetryMessage,
     runArtifactTool,
     type ArtifactCard,
+    type ArtifactToolRun,
 } from './ArtifactTools';
 import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
@@ -208,6 +208,7 @@ import {
     instantReceiptTitle,
     instantToolDefinitions,
     instantToolsNote,
+    isResting,
     isInstantTool,
     newInstantTask,
     instantTaskPending,
@@ -220,7 +221,7 @@ import {
     stableJson,
 } from './InstantTools';
 import { brickFollowUpRules } from './brickRules';
-import { brickAbilitiesNote } from './BrickYou';
+import { brickAbilitiesNote, roomAppsNote } from './BrickYou';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
@@ -338,6 +339,8 @@ interface TurnFacts {
     fileDerived?: { joined(): boolean };
     /** What this turn did with files written in parts (#2346). */
     drafts?: DraftTurn;
+    /** Set when other people read the reply: whether someone has walked up who was not there when it started. */
+    strangerHere?(): boolean;
 }
 
 /**
@@ -1883,10 +1886,12 @@ export class AIService {
                 const unfinished = [...(turn.drafts?.open.values() ?? [])];
                 if (unfinished.length) {
                     held.length = 0;
-                    for (const draft of unfinished) yield { content: '', done: false, build: { ...draft, state: 'unfinished' } };
+                    // Someone walked up since: the file's name and how far it got are not theirs to see (#1993)
+                    const unnamed = turn.strangerHere?.() === true;
+                    for (const draft of unnamed ? [] : unfinished) yield { content: '', done: false, build: { ...draft, state: 'unfinished' } };
                     if (abortSignal?.aborted) yield chunk;
                     else {
-                        const lines = unfinished.map((draft) => unfinishedLine(draft, arabic)).join(' ');
+                        const lines = unnamed ? namelessUnfinishedLine(arabic) : unfinished.map((draft) => unfinishedLine(draft, arabic)).join(' ');
                         yield { content: spoke ? `\n\n${lines}` : lines, done: false };
                         // A provider that failed part-way still leaves this to say: the reply did not fail for the person
                         yield chunk.metadata?.error ? { ...chunk, metadata: { ...chunk.metadata, error: false } } : chunk;
@@ -2324,6 +2329,7 @@ export class AIService {
             // The newest files line is asked for now, so it comes in while the map context is read
             // With other people reading, only what all of them were shown is named (#1993)
             const present = options?.shared ? options.present ?? [SOMEONE_UNKNOWN] : undefined;
+            if (present !== undefined && turn) turn.strangerHere = () => this.someoneCameSince(botClient, spaceName, playerId, present);
             const recentFiles = this.recentFilesFor(botId, playerId, botClient, spaceName, adminApiService, present).then((line) => {
                 // Files named in the prompt of a reply others read: who is here is checked again when its words are delivered
                 if (line && present !== undefined && turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
@@ -2491,7 +2497,13 @@ export class AIService {
                     // What waits from an earlier visit stays waiting while other people are here (#1993)
                     options?.shared || options?.onlyForThem ? '' : this.conversationMemory.getPendingMediaNotice(botId, playerId),
                     artifactsEnabled() ? turnMediaNotice(turnMedia) : '',
-                    artifactsEnabled() && !options?.onlyForThem ? await this.unfinishedNoteFor(botId, playerId, botClient, spaceName, options?.shared ? options.present ?? [SOMEONE_UNKNOWN] : undefined) : '',
+                    artifactsEnabled() && !options?.onlyForThem
+                        ? await this.unfinishedNoteFor(botId, playerId, botClient, spaceName, present).then((note) => {
+                              // It names their files: who is here is checked again when the words are delivered
+                              if (note && present !== undefined && turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
+                              return note;
+                          })
+                        : '',
                     // A person's own first Brick, in their direct messages: it can make Bricks, and what it already suggested (#1996)
                     channel === 'dm' && botId && playerId !== undefined ? await this.brickNoteFor(botId, playerId, adminApiService) : '',
                     // A person's own Brick can lead them to connect an App (game #2001)
@@ -2609,11 +2621,18 @@ export class AIService {
                       connectable: offerableApps(brickApps?.apps ?? null, brickApps?.declined ?? []),
                       computer: computerOn,
                       reminders: !!taskSettings,
-                      instant: !!instantListing,
+                      instant: !!instantListing && !isResting(instantListing),
                       canOffer: !!brickApps?.apps && this.appToolsOn(botId, botClient, adminApiService),
                   })
                 : '';
-            const systemPrompt = [basePrompt, brickAbilities, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? [])].filter(Boolean).join('\n\n');
+            // A Brick that lives in a room, or a room's bot, is told how Apps are added to it (a person's own Brick is told above)
+            const roomApps = channel === 'dm' && !botClient && botId && !this.ownBricks.has(botId) && !forOthers && !options?.onlyForThem && (adminApiService ?? this.adminApiService)?.isConfigured?.()
+                ? roomAppsNote(!!talker.userId && talker.isGuest !== true && (await this.toolGate.canManage?.(botId, talker.userId)) === true)
+                : '';
+            // In a direct message, that no earlier card is waiting any more: told last, after what the provider caches
+            const dm = channel === 'dm' && !botClient && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+            const closedCards = dm?.dmRoomId && dm.userUuid ? this.approvals?.closedNote?.(botId!, dm.dmRoomId, dm.userUuid) ?? '' : '';
+            const systemPrompt = [basePrompt, brickAbilities, roomApps, nearbyRule, neverAsk, forOthers || options?.onlyForThem ? '' : toolIssueNote(toolIssues ?? []), appsOff, visit || forOthers ? visitingRule(visit?.ownerName ?? null, forOthers, forOthers && tools.some((tool) => !!toolServerMap.get(tool?.function?.name ?? '')?.sharedJob)) : '', ...(options?.rules ?? []), closedCards].filter(Boolean).join('\n\n');
             if (turn) turn.artifactTools = tools.some((tool) => writesArtifact(tool?.function?.name ?? ''));
             if (turn) turn.fileTools = tools.some((tool) => tool?.function?.name === MAKE_FILE_TOOL);
 
@@ -3096,7 +3115,9 @@ export class AIService {
                         // Yield reset to clear any streamed pre-tool content from frontend
                         // before executing tools — the bubble will be finalized by the
                         // behavior with the accumulated pre-tool text.
-                        yield {content: '', done: false, reset: true, toolNames: displayToolNames, toolSteps: this.stepsOf(Array.from(toolCallAccumulator.values()).filter(call => canAnnounce(call.name)), toolServerMap)};
+                        // The round's steps, kept so each is known to have gone once its call is made
+                        let roundSteps = this.stepsOf(Array.from(toolCallAccumulator.values()).filter(call => canAnnounce(call.name)), toolServerMap);
+                        yield {content: '', done: false, reset: true, toolNames: displayToolNames, toolSteps: roundSteps};
 
                         // Convert accumulated tool calls to array (arguments should now be complete)
                         pendingToolCalls = Array.from(toolCallAccumulator.values()).map(tc => ({
@@ -3178,6 +3199,7 @@ export class AIService {
                                     parentSpan?.setAttribute('bot.write_cut_off', `${cutOffWrites.join(', ')}: ${problem}`);
                                 }
                             }
+                            for (const step of roundSteps) if (step.unsent) step.unsent.yes = false;
                             const toolResults = await this.executeToolCalls(pendingToolCalls, botClient, adminApiService || this.adminApiService, toolServerMap, playerUuid, spaceName, botId, playerId, abortSignal, toolTimeoutSeconds ?? botClient?.getFullConfig()?.toolTimeoutSeconds, replyCutOff, (resolved as { source?: string }).source, turnMedia, present, !!taskSettings, forOthers, options?.onlyForThem === true, reviewedApps, channel, (resolved as { vision?: ResolvedVision }).vision, reportTurn, {
                                 // A note to the Universe team says which of these steps it is about and how it ended (recorded as the round ends)
                                 apps: toolServerMap,
@@ -3234,7 +3256,8 @@ export class AIService {
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
                             // How far a file written in parts has got, for the one card that says it is still being built (#2346)
                             for (const tr of toolResults) {
-                                if (!writesArtifact(tr.name)) continue;
+                                // Its name and progress go on a card everyone reads: not once someone has walked up (#1993)
+                                if (!writesArtifact(tr.name) || this.someoneCameSince(botClient, spaceName, playerId, present)) continue;
                                 const r = tr.result;
                                 if (r?.draft === true && !r.error) yield { content: '', done: false, build: { id: r.id, title: r.title, kind: r.kind, done: r.done, total: r.total, state: 'building' } };
                                 else if (typeof r?.finishedDraft === 'string') yield { content: '', done: false, build: { id: r.finishedDraft, title: r.title, kind: r.kind ?? 'app', done: 0, total: 0, state: 'done' } };
@@ -3574,7 +3597,8 @@ export class AIService {
                                 // Yield reset so the behavior creates a new bubble
                                 // for the next follow-up round's content, instead of
                                 // concatenating all rounds into the current bubble.
-                                yield {content: '', done: false, reset: true, toolNames: displayFollowUpToolNames, toolSteps: this.stepsOf(pendingToolCalls.filter(call => canAnnounce(call.name)), toolServerMap)};
+                                roundSteps = this.stepsOf(pendingToolCalls.filter(call => canAnnounce(call.name)), toolServerMap);
+                                yield {content: '', done: false, reset: true, toolNames: displayFollowUpToolNames, toolSteps: roundSteps};
                                 continue; // Back to while loop to execute new tool calls
                             }
                         }
@@ -5767,11 +5791,6 @@ ${toolsOffClosing()}`;
         permit: (paidBy?: 'universe', route?: WorkTurn['route']) => Promise<boolean>;
         runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
-        /**
-         * A check's rules for its ending: the last round offers only the ending, and an ending is never taken beside another call. `skipped`
-         * hears of a call that was not run, so the answer does not count as if it had. A work card's job does not give this.
-         */
-        endRules?: { skipped: () => void };
         usage: { runId: string; attempt: number; userId?: string };
     }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
         // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
@@ -5788,13 +5807,7 @@ ${toolsOffClosing()}`;
         // A model that answers in words instead of calling a tool is asked once more, then it is a no
         let user = opts.user;
         let nudged = false;
-        // With `endRules`, the last round is for ending the run: a run that used every round on reading would otherwise end with nothing to
-        // show for any of it. Only the ending tool is offered then and nothing else is run.
-        const rules = opts.endRules;
-        const finishing = opts.tools.filter((tool) => tool?.function?.name === opts.final);
         for (let round = 1; round <= opts.maxSteps; round++) {
-            const last = !!rules && round >= opts.maxSteps;
-            const asked = last ? `${user}\n\nThis is the last step of this check, so end it now by calling ${opts.final}. Say what you found and what you could not get to.` : user;
             if (opts.signal?.aborted) return { ended: 'failed', error: 'stopped' };
             if (!(await opts.permit(paidBy, route))) return { ended: 'not_permitted' };
             // One ledger for each call: each is a usage row of its own
@@ -5806,7 +5819,7 @@ ${toolsOffClosing()}`;
             const calls = new Map<string, { id: string; name: string; arguments: string }>();
             let failed: string | null = null;
             try {
-                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, asked, config, last ? finishing : opts.tools, opts.signal, undefined, rounds.steps.length > 0 ? rounds : undefined)) {
+                for await (const chunk of this.meteredStream(ledger, config.providerId, opts.system, user, config, opts.tools, opts.signal, undefined, rounds.steps.length > 0 ? rounds : undefined)) {
                     if (chunk.content) content += chunk.content;
                     for (const call of chunk.toolCalls ?? []) {
                         // A call that only began (its arguments are still being written) is not a call: nothing here shows a steps line, and a
@@ -5867,20 +5880,12 @@ ${toolsOffClosing()}`;
             }
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
-            for (const [at, call] of pending.entries()) {
+            for (const call of pending) {
                 if (!(await opts.permit(paidBy, route))) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
-                    // A call from memory of an earlier round: nothing is run that no later round could read
-                    if (last && call.name !== opts.final) {
-                        rules.skipped();
-                        text = JSON.stringify({ error: `This check is out of steps: call ${opts.final}.` });
-                    } else if (rules && !last && call.name === opts.final && pending.some((other) => other.name !== opts.final)) {
-                        // The calls of a step are all written before any of them is answered: an ending beside something else, before it or
-                        // after it, was written without what that found, so it waits for the next step
-                        text = JSON.stringify({ error: `You have not seen the answers to your other calls yet. Look at them, then call ${opts.final} in the next step.` });
-                    } else text = await opts.runTool(call.name, args, round >= opts.maxSteps);
+                    text = await opts.runTool(call.name, args, round >= opts.maxSteps);
                 } catch (error) {
                     text = JSON.stringify({ error: 'That did not work just now.' });
                     console.warn(`[AIService] A step of a goal or task failed (${call.name}):`, error instanceof Error ? error.message : error);
@@ -5889,8 +5894,6 @@ ${toolsOffClosing()}`;
                 // The first finish that was accepted ends it: nothing after it in the same round runs or changes what it said
                 if (call.name === opts.final && !text.includes('"error"')) {
                     finished = true;
-                    // What was asked for after the ending is never read
-                    if (pending.slice(at + 1).some((later) => later.name !== opts.final)) rules?.skipped();
                     break;
                 }
             }
@@ -6473,7 +6476,7 @@ ${toolsOffClosing()}`;
     private async runArtifactToolCall(
         name: string,
         args: Record<string, unknown>,
-        where: { botClient?: BotClient; adminApiService?: AdminApiService; spaceName?: string; botId?: string; playerId?: number; turnMedia?: TurnMedia[]; present?: readonly string[]; drafts?: DraftTurn }
+        where: { botClient?: BotClient; adminApiService?: AdminApiService; spaceName?: string; botId?: string; playerId?: number; turnMedia?: TurnMedia[]; present?: readonly string[]; drafts?: DraftTurn; signal?: AbortSignal }
     ): Promise<Record<string, unknown>> {
         const { botClient, spaceName, botId, playerId, present } = where;
         const admin = where.adminApiService ?? this.adminApiService;
@@ -6506,7 +6509,10 @@ ${toolsOffClosing()}`;
         // With nothing lasting to know them by (a player number is another person's tomorrow), nothing unfinished is kept
         const known = !!person.identifier;
         // One draft step at a time: two parts written in one round must not overwrite each other
-        const run = await withDraftLock(scope, () => runArtifactTool(name, args, {
+        const run = await withDraftLock(scope, async (): Promise<ArtifactToolRun> => {
+            // Stopped while this waited behind another write: nothing more is started (#2346)
+            if (where.signal?.aborted && writesArtifact(name)) return { result: { error: 'They stopped the reply, so nothing was saved from this call.' } };
+            return runArtifactTool(name, args, {
             ...(where.drafts && known ? { drafts: { store: this.artifactDrafts, scope, turn: where.drafts } } : {}),
             ...(where.drafts && !known ? { noDrafts: true } : {}),
             present,
@@ -6520,7 +6526,8 @@ ${toolsOffClosing()}`;
             everyoneHere: present !== undefined,
             saveTimeoutMs: limits.artifactSaveSeconds * 1000,
             media: { turn: where.turnMedia ?? memory?.turnMedia ?? [], maxBytes: limits.artifactMediaBytes },
-        }));
+            });
+        });
         if (!run.card) return run.result;
         // The write is kept whether or not its card goes out: a retry of the same turn places the card, and never saves a second copy
         if (repeatKey && memory) (memory.artifactCalls ??= new Map()).set(repeatKey, run.result);
@@ -6970,7 +6977,7 @@ ${toolsOffClosing()}`;
                         result = await this.runArtifactToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { botClient, adminApiService, spaceName, botId, playerId, turnMedia, present, drafts: draftTurn }
+                            { botClient, adminApiService, spaceName, botId, playerId, turnMedia, present, drafts: draftTurn, signal: abortSignal }
                         );
                         break;
 
@@ -8469,7 +8476,7 @@ ${toolsOffClosing()}`;
     ): ToolStep[] {
         return calls
             .filter((call) => call.name && showsAsStep(call.name, toolServerMap.has(call.name)))
-            .map((call) => describeStep(call, toolServerMap.get(call.name)?.title, toolServerMap.get(call.name)?.serverName));
+            .map((call) => ({ ...describeStep(call, toolServerMap.get(call.name)?.title, toolServerMap.get(call.name)?.serverName), unsent: { yes: true } }));
     }
 
     /**

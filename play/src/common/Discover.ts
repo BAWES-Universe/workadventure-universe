@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { cardPreview } from "./ArtifactPictures";
-import { libraryTeam } from "./Library";
 
 // Match Orbit's title, summary and identifier bounds. No page size is sent by the client.
 export const SEARCH_MAX = 500;
@@ -100,8 +99,6 @@ const status = z.object({
     on: z.boolean(),
     state: z.enum(["off", "not_listed", "checking", "on_discover", "needs_changes", "cant_verify"]),
     held: z.literal(true).optional(),
-    // When this version went on Discover; an Orbit from before does not say
-    listedAt: z.string().optional(),
     version: z.number().int().positive().nullable(),
     reason: label.extend({ code: z.string() }).nullable(),
     shelf: z.object({
@@ -146,12 +143,4 @@ const copy = {
     }),
 };
 export type PrivateCopy = z.infer<typeof copy.answer>;
-// What the Share panel reads of each team Library in one answer. An Orbit from before the panel has no such route, which is
-// how the game knows not to ask it to follow. Only what the game uses is kept.
-const panel = { body: empty, answer: z.object({ teams: z.array(libraryTeam) }) };
-export const memberRoutes = {
-    discover: { body: change, answer },
-    "discover/status": { body: empty, answer },
-    panel,
-    copy,
-};
+export const memberRoutes = { discover: { body: change, answer }, "discover/status": { body: empty, answer }, copy };

@@ -16,11 +16,12 @@ import { installEmailRedaction } from "./redactEmails";
 import { randomUUID } from 'crypto';
 import { BotManager } from './BotManager';
 import { BotAPI } from './BotAPI';
-import { deliverReports, saidNotices } from './ReportDelivery';
+import { deliverBudgetWarnings, deliverReports, saidNotices } from './ReportDelivery';
 import { AdminApiService } from './AdminApiService';
 import { BotRegistry } from './BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from './brickChanges';
 import { BrickRunner } from './BrickRunner';
+import { BrickTellings } from './BrickTellings';
 import { createBrickWorkService } from './BrickWorkService';
 import { ComputerReports } from './ComputerReports';
 import { movementLogger } from '../utils/MovementLogger';
@@ -237,7 +238,16 @@ const approvals = new ToolApprovals({
         marked: (actionId) => botRegistry.taskCardUnshown(actionId),
         clear: (actionId) => botRegistry.clearTaskCardUnshown(actionId),
     },
-    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(),
+    // A card in a bubble names the Brick only for its owner, who can always ask it directly and reach its Apps there. For anyone else
+    // that can't be asked without Orbit noting a direct message they never wrote (a Brick that stands in a room keeps who did)
+    ownChat: async (botId, personUuid) => {
+        if (!matrixBridge) return undefined;
+        const config = await dmReplies?.getBotConfig(botId).catch(() => null);
+        const brick = config?.brick;
+        if (!config?.name || config.enabled === false || !brick || brick.deleted) return undefined;
+        return brick.ownerUuid === personUuid || brick.ownerId === personUuid ? config.name : undefined;
+    },
+    followUp: (outcome) => matrixBridge?.sayHowItEnded(outcome) ?? Promise.resolve(false),
     // GitHub said no to a call the owner approved: their card, where the card that asked was
     gitHubCard: async ({ botId, roomId, person, nearby }, card) => {
         if (nearby) return nearbyAsks.gitHub(botId, roomId, person, card);
@@ -273,6 +283,7 @@ const BRICK_WORK_EVERY_MS = 10 * 1000;
 let brickWork: ReturnType<typeof createBrickWorkService>['runner'] | undefined;
 /** Brick tells the person how a computer job went, in their own chat with it (the report back). */
 let computerReports: ComputerReports | undefined;
+let brickTellings: BrickTellings | undefined;
 const COMPUTER_REPORTS_EVERY_MS = 10 * 1000;
 
 /** Turns direct messages on once Synapse accepts this bot server's registration; leaves them off otherwise. */
@@ -390,15 +401,13 @@ async function setupMatrix(): Promise<void> {
     }
     const saidReportNotices = saidNotices(() => botRegistry.evidenceClient());
     // Every half minute: the events whose server went away are taken up here, oldest first
+    // What Orbit has waiting is said in the Brick's direct chat with that one person, and nowhere else
+    const sayInDirectChat = async (botId: string, address: string, text: string, key: string) =>
+        'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key));
     matrixRecoverInterval = setInterval(() => {
         void matrixRouter?.recover();
-        void deliverReports(
-            (body) => adminApiService.reportWork(body),
-            async (botId, address, text, key) => 'eventId' in (await answersBridge.speakInDirectChat(botId, address, text, key)),
-            undefined,
-            undefined,
-            saidReportNotices
-        );
+        void deliverReports((body) => adminApiService.reportWork(body), sayInDirectChat, undefined, undefined, saidReportNotices);
+        void deliverBudgetWarnings((body) => adminApiService.budgetWarnings(body), sayInDirectChat, saidReportNotices);
     }, RECOVER_EVERY_MS);
     matrixRecoverInterval.unref?.();
     // The game shows a bot's state in its chat header and the People list. Same cached lookup the replies use.
@@ -494,6 +503,9 @@ async function setupMatrix(): Promise<void> {
         console
     );
     computerReports.start(COMPUTER_REPORTS_EVERY_MS);
+    // What Orbit wants a person's own Brick to tell them (something stopped, or works again): said in their chat
+    brickTellings = new BrickTellings(adminApiService, { say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, extra) }, console);
+    brickTellings.start(COMPUTER_REPORTS_EVERY_MS);
     console.log(`[BotServer] Matrix direct messages on for ${matrixConfig.domain}`);
 }
 // Made in start(), once direct messages are settled: their routes are part of the API.
@@ -538,6 +550,7 @@ async function shutdown(signal: string) {
         brickRunner?.stop();
         brickWork?.stop();
         computerReports?.stop();
+        brickTellings?.stop();
         
         // Stop movement analysis
         stopMovementAnalysis();
@@ -588,7 +601,7 @@ async function start() {
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
             const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId), {
                 // A reply another bot server marked stopped ends here at once (#2346)
-                stopped: (replyId) => matrixBridge?.stoppedElsewhere(replyId),
+                stopped: (replyId, keepWaiting) => matrixBridge?.stoppedElsewhere(replyId, keepWaiting),
             });
             stopBrickListening = listening.stop;
             await listening.firstTry;

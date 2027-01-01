@@ -14,6 +14,7 @@ const stubs = {
     LocalUserStore:
         "export const localUserStore={getAuthToken:()=>'owner',getLocalUser:()=>({uuid:'owner'}),isLogged:()=>true, getName:()=> 'Sara'}",
     target: "export function signIn(){};export function openCard(){}",
+    open: "export function openDiscover(){}",
     CoWebsiteStore:
         "import {readable} from 'svelte/store'; export const coWebsites=readable([]),windowSize=readable({width:innerWidth,height:innerHeight})",
     BlackListManager:
@@ -40,31 +41,14 @@ const stubs = {
  export const saveArtifactPicture=async(id,version,chat,edit,locale)=>window.save(id,edit,locale);
  export const publishArtifact=()=>{},unpublishArtifact=()=>{},restoreArtifactVersion=()=>{},shareArtifact=()=>{},payOnArtifact=()=>{},reportArtifactRender=()=>{};
  export const post=async(path,body)=>{
-   if(path.endsWith('/panel'))return {teams:[{id:'sunny',name:'Sunny Studio',slug:'sunny',members:4}]};
    if(path==='discover/shelves')return {shelves:window.shelves};
    if(path==='discover/page')return {items:body.shelf==='picks'?[]:window.items,next:null};
    if(path.endsWith('/discover/status'))return {discover:{state:'off',on:false,version:null,shelf:{maker:{state:'none'}}}};
    return {};
  }`,
 };
-// Named with their folder: more than one file is called "open", "state" or "api".
-const byPath = {
-    "Artifacts/Discover/open": "export function openDiscover(){}",
-    "Artifacts/Share/open":
-        "import {writable} from 'svelte/store';export const shareRequest=writable(undefined);export function openSharePanel(){}",
-    "Artifacts/Library/state": `
- import {writable} from 'svelte/store';
- export const libraryChanges=writable(0),libraryChanged=()=>{},showLibrary=()=>{},rememberTeam=()=>{},defaultTeam=(teams)=>teams[0];`,
-    "Artifacts/Library/api": `
- export const codeOf=(error)=>error?.code,checkCopy=async()=>({action:'add'});
- export const fetchTeams=async()=>({teams:[]}),addCopy=async()=>({}),followCopy=async()=>({}),updateCopy=async()=>({}),withdrawCopy=async()=>({});`,
-    "Chat/Bricks/BrickChat": "export const openBrickChat=async()=>{}",
-    "Chat/Bricks/MyBricksStore":
-        "import {readable} from 'svelte/store';export const myBricksStore=readable([]),loadMyBricks=async()=>{}",
-    "Chat/Stores/ComposerWordsStore": "export const putInComposer=()=>{}",
-};
 const icons =
-    "Apps FileText Photo World Search X Dots Flag Star StarFilled AlertTriangle Check Code Copy Download Eye EyeOff History Lock Link Loader Refresh Share User ArrowRight ArrowUpRight ChevronDown ChevronLeft ChevronRight Compass CompassOff DoorExit Key LinkOff PhotoEdit Share2 Sparkles Users".split(
+    "Apps FileText Photo World Search X Dots Flag Star StarFilled AlertTriangle Check Code Copy Download Eye EyeOff History Lock Link Loader Refresh Share User".split(
         " "
     );
 async function component(src, filename) {
@@ -132,9 +116,6 @@ export const bundle = await build({
                     if (key === "@wa-icons" || key === "Icons") return { path: "icons", namespace: "fixture" };
                     if (key.startsWith("fixture-icon-")) return { path: key, namespace: "fixture" };
                     if (!args.path.startsWith(".")) return;
-                    const full = resolve(args.resolveDir, args.path).replace(/\.ts$/, "");
-                    const named = Object.keys(byPath).find((path) => full.endsWith("/src/front/" + path));
-                    if (named) return { path: named, namespace: "fixture" };
                     if (Object.hasOwn(stubs, key)) return { path: key, namespace: "fixture" };
                     if (
                         [
@@ -161,7 +142,7 @@ export const bundle = await build({
                     if (path.startsWith("fixture-icon-")) {
                         const name = path
                             .slice(13)
-                            .replace(/[A-Z]|[0-9]+/g, (c) => "-" + c.toLowerCase())
+                            .replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())
                             .slice(1);
                         const svg = tabler[name].body;
                         return component(
@@ -171,18 +152,10 @@ export const bundle = await build({
                             resolve(path + ".svelte")
                         );
                     }
-                    return { contents: stubs[path] ?? byPath[path], resolveDir: here };
+                    return { contents: stubs[path], resolveDir: here };
                 });
                 build.onLoad({ filter: /\.svelte$/ }, async ({ path }) => component(readFileSync(path, "utf8"), path));
-                // A component's own stylesheet goes in, so that what it hides and shows is what the app hides and shows
-                build.onLoad({ filter: /\.css$/ }, ({ path }) => ({
-                    contents: path.startsWith(resolve("src"))
-                        ? 'document.head.insertAdjacentHTML("beforeend",' +
-                          JSON.stringify("<style>" + readFileSync(path, "utf8") + "</style>") +
-                          ")"
-                        : "",
-                    loader: "js",
-                }));
+                build.onLoad({ filter: /\.css$/ }, ({ path }) => ({ contents: "", loader: "js" }));
             },
         },
     ],

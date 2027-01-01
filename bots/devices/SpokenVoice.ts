@@ -216,12 +216,16 @@ export class SpokenVoice {
  * The board plays a spoken answer as it was made, and a speech provider leaves it far quieter than a song. So the quiet and
  * loud parts are first brought closer, then the whole line is lifted to about LOUDNESS LUFS, with a limiter holding the peaks.
  */
-const LEVEL = 'acompressor=threshold=-30dB:ratio=3:attack=5:release=80';
+/** The deep bass is cut first: the board's small speaker can't play it, and it takes room the voice could use. Then the compressor. */
+const LEVEL = 'highpass=f=150,acompressor=threshold=-30dB:ratio=3:attack=5:release=80';
 const LOUDNESS = -14;
 /** What the limiter takes off again, so it is added to the lift. */
-const LIMITED_DB = 1.5;
-/** The limiter reads samples, and MP3 adds a little above them, so it stops short of the -1.5 dB the peaks should stay near. */
-const CEILING = 'alimiter=limit=-3dB:attack=5:release=60:level=disabled';
+const LIMITED_DB = 2.5;
+/**
+ * The limiter reads samples, and MP3 adds a little above them, so it stops short of the -1.5 dB the peaks should stay near.
+ * `latency` makes up for its 5 ms delay, which would otherwise cut that much off the end of the line.
+ */
+const CEILING = 'alimiter=limit=-3.5dB:attack=5:release=60:level=disabled:latency=1';
 /** A line quieter than this holds no speech to lift, and no line is lifted by more than this many dB. */
 const SILENT_LUFS = -60;
 const MOST_LIFT_DB = 30;

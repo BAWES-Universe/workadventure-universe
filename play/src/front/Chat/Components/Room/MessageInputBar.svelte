@@ -78,7 +78,6 @@
     import type { PickedEmoji } from "../../../Components/EmojiPicker/emojiData";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
     import { draftMessageService } from "../../Services/DraftMessageService";
-    import { composerWordsStore } from "../../Stores/ComposerWordsStore";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import { MatrixChatRoom } from "../../Connection/Matrix/MatrixChatRoom";
@@ -139,6 +138,8 @@
     export let allowVoiceNotes = true;
     export let stopWriting: (() => void) | undefined = undefined;
     export let hasLiveWords = false;
+    /** Told whether this box shows its own Stop just now: a draft, a file or a voice note has Send in its place. */
+    export let onStopShown: (shown: boolean) => void = () => undefined;
     /** Words only: no files, GIFs or voice notes. The Brick for guests (#1997) can only read what is written. */
     export let textOnly = false;
 
@@ -309,14 +310,6 @@
     let draftLoaded = false;
     let restoredDraftFor: string | undefined;
     $: restoreContinuedDraft($proximitySessions, draftLoaded);
-    // Words asked for this chat from elsewhere ("Ask Brick to fix it") go in after its draft, and are never sent by themselves
-    $: takeAskedWords($composerWordsStore, draftLoaded);
-
-    function takeAskedWords(asked: { roomId: string; words: string } | undefined, loaded: boolean) {
-        if (!loaded || !asked || asked.roomId !== draftRoomId) return;
-        composerWordsStore.set(undefined);
-        void putText(asked.words);
-    }
 
     function restoreContinuedDraft(sessions: ProximitySession<ChatMessage>[], loaded: boolean) {
         if (!loaded || !(room instanceof ProximityChatRoom)) return;
@@ -817,6 +810,10 @@
 
     // A cleared or sent message box starts again with every preview on.
     $: if (isEmptyMessage(message) && closedLinkPreviews.length > 0) closedLinkPreviews = [];
+    $: showsSend = !voiceActive && (!isEmptyMessage(message) || files.length !== 0);
+    $: showsStop = !!stopWriting && !voiceActive && !showsSend;
+    $: onStopShown(showsStop);
+    onDestroy(() => onStopShown(false));
 
     function onInputHandler() {
         // The field itself: the bound message can still hold what was there before this key.
@@ -1693,7 +1690,7 @@
         onSend={sendVoiceNote}
         onError={(text) => showUploadError(text)}
     />
-    {#if !voiceActive && (!isEmptyMessage(message) || files.length !== 0)}
+    {#if showsSend}
         <button
             data-testid="sendMessageButton"
             class="send-button disabled:opacity-30 disabled:!cursor-none text-white py-0 px-3 m-0 h-full rounded-none"
@@ -1702,7 +1699,7 @@
         >
             <IconSend />
         </button>
-    {:else if stopWriting && !voiceActive}
+    {:else if showsStop && stopWriting}
         <!-- In the send button's place while the box is empty (the approved drawing) -->
         <StopWriting stop={stopWriting} locale={$locale} />
     {/if}

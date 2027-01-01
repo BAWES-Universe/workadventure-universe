@@ -86,7 +86,7 @@
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "../../Bots/ReplyCards/replyCardsContext";
     import { BOT_REPLY_CONTEXT, type BotReplyActions } from "../../Bots/botReply";
     import PrivateReplyNote from "../../Bots/PrivateReplyNote.svelte";
-    import { STARTER_IDEAS, brickChatId } from "../../Bricks/Brick";
+    import { STARTER_IDEAS, brickChatId, ownBrickInChat } from "../../Bricks/Brick";
     import {
         APP_CONNECT,
         APP_OTHER,
@@ -391,8 +391,19 @@
         lastRoom = room;
         roomInstance++;
     }
+    $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
+    // The chat whose one other member is the person's own Brick is that Brick's chat whatever type the chat server gives it,
+    // as in the list: it has the Brick's header, call button and profile, not a group's.
+    $: asDirect =
+        matrixRoom !== undefined &&
+        (matrixRoom.type === "direct" ||
+            ownBrickInChat(
+                $members.map((member) => member.id),
+                myChatID,
+                $myBricksByChatId
+            ) !== undefined);
     // A direct chat knows who the other person is and where they are right now (header, menu, profile).
-    $: directPartner = matrixRoom?.type === "direct" ? directPartnerStore(matrixRoom) : undefined;
+    $: directPartner = matrixRoom && asDirect ? directPartnerStore(matrixRoom) : undefined;
     $: profileOpen = directPartner !== undefined && $openProfileRoomIdStore === room.id;
     // A group's details, and the page of what a chat shared over either, sit over the conversation like the profile.
     $: roomDetailsOpen = matrixRoom !== undefined && directPartner === undefined && $openRoomDetailsIdStore === room.id;
@@ -579,8 +590,7 @@
     // server. The bot's account being out of the room does not mean it was deleted: it also leaves when it declines an
     // invite (resting, not ready, no access). So the chat closes only when the state, or the bot's own goodbye note, says
     // it is gone.
-    $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
-    $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
+    $: partner = room.type === "direct" || asDirect ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
     function observeReply(here: MatrixChatRoom, brick: string): Readable<LiveState> {
         return observeLiveWords(
@@ -604,7 +614,11 @@
             });
         };
     }
-    $: composerStops.set($nearbyReply ?? ($live.stop ? $live.draft?.replyId : undefined));
+    // The steps line keeps its own Stop whenever the composer has none to press
+    let composerShowsStop = false;
+    $: composerStops.set(
+        composerShowsStop ? $nearbyReply ?? ($live.stop ? $live.draft?.replyId : undefined) : undefined
+    );
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -2104,6 +2118,7 @@
                         partner={$directPartner}
                         inputHint={botPlaceholder}
                         stopWriting={stopNearby ?? $live.stop}
+                        onStopShown={(shown) => (composerShowsStop = shown)}
                         hasLiveWords={!!$live.draft?.body && $live.draft.state !== "stopped"}
                         allowVoiceNotes={pendingRoom
                             ? false

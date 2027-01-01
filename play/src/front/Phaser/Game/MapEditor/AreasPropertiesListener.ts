@@ -92,6 +92,7 @@ import { setHandsOffHere } from "../../../Space/RaiseHand/RaiseHandStore";
 import { cameraOnStore, showCameraToSpeakers, stageSeesCamerasStore } from "../../../Space/AttendeeCamera";
 import { areaChatRooms, areaPresenceStore } from "../../../Chat/Stores/AreaPresenceStore";
 import { resolveMeetingAreaName } from "../../../Chat/Components/TopRow/TopRowSummary";
+import { applyAreaUpdate } from "./applyAreaUpdate";
 import { leaveAreaSpaceIfJoined } from "./leaveAreaSpace";
 import { playableSoundLink } from "./uploadedSoundLink";
 
@@ -153,42 +154,12 @@ export class AreasPropertiesListener {
         oldProperties: AreaDataProperties | undefined,
         newProperties: AreaDataProperties | undefined
     ): void {
-        const propertiesTreated = new Set<string>();
-
-        if (newProperties === undefined) {
-            return;
-        }
-
-        // Only the settings that are switched on count: switching one off runs the "removed" path (its effects
-        // stop), switching it back on runs the "added" path.
-        oldProperties = oldProperties?.filter(isAreaPropertyActive);
-        newProperties = newProperties.filter(isAreaPropertyActive);
-
-        if (oldProperties !== undefined) {
-            for (const oldProperty of oldProperties) {
-                const newProperty = newProperties.find((searchedProperty) => searchedProperty.id === oldProperty.id);
-
-                if (JSON.stringify(oldProperty) === JSON.stringify(newProperty)) {
-                    propertiesTreated.add(oldProperty.id);
-                    continue;
-                }
-
-                if (newProperty === undefined) {
-                    this.removePropertyFilter(oldProperty);
-                } else {
-                    this.updatePropertyFilter(oldProperty, newProperty, area);
-                }
-
-                propertiesTreated.add(oldProperty.id);
-            }
-        }
-
-        for (const newProperty of newProperties) {
-            if (propertiesTreated.has(newProperty.id)) {
-                continue;
-            }
-            this.addPropertyFilter(newProperty, area);
-        }
+        const liveArea = this.scene.getGameMapFrontWrapper().areasManager?.getAreaById(area.id);
+        applyAreaUpdate(area, oldProperties, newProperties, liveArea, {
+            leave: (property, current, data) => this.removePropertyFilter(property, current, data),
+            change: (before, after, data, current) => this.updatePropertyFilter(before, after, data, current),
+            enter: (property, data, current) => this.addPropertyFilter(property, data, current),
+        });
     }
 
     public onLeaveAreasHandler(areasData: AreaData[], areas?: Area[]): void {
@@ -325,7 +296,12 @@ export class AreasPropertiesListener {
         }
     }
 
-    private updatePropertyFilter(oldProperty: AreaDataProperty, newProperty: AreaDataProperty, area: AreaData) {
+    private updatePropertyFilter(
+        oldProperty: AreaDataProperty,
+        newProperty: AreaDataProperty,
+        area: AreaData,
+        liveArea?: Area
+    ) {
         if (oldProperty.type !== newProperty.type) {
             throw new Error("Cannot update a property with a different type");
         }
@@ -415,8 +391,8 @@ export class AreasPropertiesListener {
             }
             case "personalAreaPropertyData": {
                 newProperty = newProperty as typeof oldProperty;
-                this.handlePersonalAreaPropertyOnLeave();
-                this.handlePersonalAreaPropertyOnEnter(newProperty, area);
+                this.handlePersonalAreaPropertyOnLeave(liveArea);
+                this.handlePersonalAreaPropertyOnEnter(newProperty, area, liveArea);
                 break;
             }
             case "matrixRoomPropertyData": {
