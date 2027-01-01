@@ -3,7 +3,7 @@
  * said as what they are, more of what can really be undone runs straight from speech, a public post is asked with its words,
  * and what is public or risky by another name is asked about.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 
@@ -15,6 +15,14 @@ import { composeQuestion } from '../SpokenAsk';
 import { ToolGate, type GateCall } from '../ToolGate';
 import type { PolicyTool, ServerPolicy, ToolSetting } from '../ToolPolicy';
 import type { ToolHeading } from '../ToolCatalog';
+
+// The dates below are written for the last days of 2026. A spoken line names the year of a date in another year, so the
+// clock stays there.
+beforeAll(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-28T09:00:00+03:00'));
+});
+afterAll(() => vi.useRealTimers());
 
 const SARA: ItemScope = { botId: 'b1', roomId: '!dm', person: 'sara@x.co', serverId: 'app', connectionId: 'c1' };
 const answer = (data: unknown) => [{ type: 'text', text: JSON.stringify(data) }];

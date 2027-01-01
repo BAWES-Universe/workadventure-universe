@@ -2,7 +2,7 @@
  * Naming an id from what its App answered (KnownItems), so "Delete event" can be said yes to by voice; and what else may be done
  * by voice: look-ups, run-together names and "yep".
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 
@@ -15,6 +15,14 @@ import { ToolApprovals, type ProposeInput } from '../ToolApprovals';
 import type { GateDecision } from '../ToolGate';
 import type { ToolServerEntry } from '../MCPConnector';
 import { FakeOrbit } from './FakeOrbit';
+
+// The dates below are written for the last days of 2026. A spoken line names the year of a date in another year, so the
+// clock stays there.
+beforeAll(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-28T09:00:00+03:00'));
+});
+afterAll(() => vi.useRealTimers());
 
 const SARA: ItemScope = { botId: 'b1', roomId: '!dm', person: 'sara', serverId: 'calendar', connectionId: 'c1' };
 /** A tool's answer as it comes back: text items holding data. */

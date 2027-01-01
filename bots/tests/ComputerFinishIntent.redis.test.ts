@@ -342,13 +342,14 @@ describe.skipIf(!REAL_REDIS)('a committed give-up survives the runner that made 
             return value === undefined || value === null ? null : { committed: value.endsWith('c') };
         };
         /** The first turn: every call of it is refused for want of room in the pool, and it goes on until it is stopped. */
-        const poolBusyTurn = (notes: RefusalNotes) => {
+        // `untilCancelled`: the turn goes on until it is cancelled, never ending by itself once Orbit has ended the job
+        const poolBusyTurn = (notes: RefusalNotes, untilCancelled = false) => {
             fake.state.turnScript.push(async function* () {
                 yield { type: 'created', id: 'r', sessionId: 's' };
                 setTimeout(() => notes.record(job.botId, job.jobId, poolRefusal), 0);
                 await new Promise<void>((resolve) => {
                     const stop = setInterval(() => {
-                        if (fake.state.cancels > 0 || fake.state.over) {
+                        if (fake.state.cancels > 0 || (fake.state.over && !untilCancelled)) {
                             clearInterval(stop);
                             resolve();
                         }
@@ -989,7 +990,7 @@ describe.skipIf(!REAL_REDIS)('a committed give-up survives the runner that made 
     it('a CUTOFF answer (Orbit\'s own pool cutoff already decided): the finish goes as it would, the job is ended once, as ours, and nothing is ended twice', async () => {
         const { fake, notesOf, runnerOn, poolBusyTurn, work } = rig({ intent: () => 'cutoff' });
         const notes = notesOf('A');
-        poolBusyTurn(notes);
+        poolBusyTurn(notes, true);
         await work(runnerOn(notes, 'run1'));
         expect(fake.state.ledger).toHaveLength(1);
         expect(fake.state.ledger[0]).toMatchObject({ outcome: 'failed', cause: 'ours', by: 'cutoff' });

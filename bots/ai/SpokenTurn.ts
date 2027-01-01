@@ -10,7 +10,7 @@
  */
 import { OFFER_APP_TOOL } from './AppTools';
 import { isArtifactTool } from './ArtifactTools';
-import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
+import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, LIST_BRICK_WORK_TOOL, MY_TASKS_TOOL, STOP_BRICK_WORK_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL } from './BrickTasks';
 import { isBrickTool } from './BrickTools';
 import { isComputerTool } from './ComputerTools';
 import { isReviewTool } from './FileReviewTools';
@@ -35,6 +35,8 @@ const FROM_SPEECH: readonly string[] = [
     'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page',
     'send_image', 'send_file', 'send_audio', 'send_video',
     SET_REMINDER_TOOL, MY_TASKS_TOOL, KEEP_WORKDAYS_TOOL,
+    // Work handed to another Brick can be looked at and stopped. Handing it over spends, so that waits for a typed line
+    LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL,
     OFFER_APP_TOOL, ASK_FOR_KEY_TOOL, ASK_PERSON_TOOL, WHAT_I_REMEMBER_TOOL,
     // The first three can be stopped afterwards. A note to the Universe team (ReportTools) goes with the Brick's own words about
     // the product, with “Take it back” under it in the chat for 24 hours; their own words never go without their Send. The file
