@@ -24,11 +24,20 @@
     }
 
     function onChangesAskAgain() {
-        localStorage.setItem("notAskAgainHelpWebRtcSettingsPopup", `${notAskAgain}`);
+        try {
+            localStorage.setItem("notAskAgainHelpWebRtcSettingsPopup", `${notAskAgain}`);
+        } catch (e) {
+            console.warn("Could not save a setting", e);
+        }
     }
 
     onMount(() => {
-        const notAskAgainValue = localStorage.getItem("notAskAgainHelpWebRtcSettingsPopup");
+        let notAskAgainValue: string | null = null;
+        try {
+            notAskAgainValue = localStorage.getItem("notAskAgainHelpWebRtcSettingsPopup");
+        } catch (e) {
+            console.warn("Could not read a setting", e);
+        }
         if (notAskAgainValue === "true") {
             // Close this popup but show warning message
             // Only a relay that failed stays on the card: one that is just slow to answer may still do so

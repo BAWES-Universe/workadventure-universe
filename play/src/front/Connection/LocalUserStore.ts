@@ -109,6 +109,63 @@ interface PlayerVariable {
     isPublic: boolean;
 }
 
+/** What the storage refused to take, so that the choice still holds for as long as the page is open. */
+const unsaved = new Map<string, string>();
+/** What could not be read just now: nothing built on it is saved, as it would take the place of what is there. */
+const unread = new Set<string>();
+
+/**
+ * Saves a setting for next time. A storage that refuses the write (full, or blocked by the browser) costs only that:
+ * it must not break off what the setting was changed for, such as turning a device off.
+ */
+function remember(key: string, value: string): void {
+    try {
+        localStorage.setItem(key, value);
+        unsaved.delete(key);
+    } catch (e) {
+        unsaved.set(key, value);
+        console.warn("Could not save a setting", key, e);
+    }
+}
+
+/**
+ * Reads a saved setting. A storage that throws on reading (blocked by the browser while the game runs) reads as never
+ * set: these reads happen while the camera and microphone are worked out, and an error there stalls every store, so a
+ * later "off" would never reach the device.
+ */
+function recall(key: string): string | null {
+    const kept = unsaved.get(key);
+    if (kept !== undefined) return kept;
+    try {
+        const value = localStorage.getItem(key);
+        unread.delete(key);
+        return value;
+    } catch (e) {
+        unread.add(key);
+        console.warn("Could not read a setting", key, e);
+        return null;
+    }
+}
+
+/** A camera or microphone choice: on when never saved, off when it cannot be read. */
+function requested(key: string): boolean {
+    try {
+        return JSON.parse(unsaved.get(key) ?? (localStorage.getItem(key) || "true"));
+    } catch (e) {
+        console.warn("Could not read a setting", key, e);
+        return false;
+    }
+}
+
+function forget(key: string): void {
+    unsaved.delete(key);
+    try {
+        localStorage.removeItem(key);
+    } catch (e) {
+        console.warn("Could not remove a setting", key, e);
+    }
+}
+
 class LocalUserStore {
     private jwt: JwtAuthToken | undefined;
     private name: string | undefined;
@@ -118,7 +175,7 @@ class LocalUserStore {
     }
 
     getLocalUser(): LocalUser | null {
-        const data = localStorage.getItem("localUser");
+        const data = recall("localUser");
         return data ? JSON.parse(data) : null;
     }
 
@@ -139,7 +196,7 @@ class LocalUserStore {
 
     /** The name this device last got as this account's own (see setName), if it holds one. */
     getAccountName(userUuid: string): string | null {
-        return localStorage.getItem(playerNameIsAccountsKey) === userUuid ? this.getName() : null;
+        return recall(playerNameIsAccountsKey) === userUuid ? this.getName() : null;
     }
 
     /**
@@ -149,10 +206,10 @@ class LocalUserStore {
     backupGuestName(): void {
         // Only a guest's: never the account's name the device kept, also once its sign-in was refused and the device
         // carried on as a guest.
-        if (this.isLogged() || localStorage.getItem(playerNameIsAccountsKey) !== null) return;
+        if (this.isLogged() || recall(playerNameIsAccountsKey) !== null) return;
         // And only one a guest typed: a name an older version stored may be an account's, and nothing tells them apart.
         const name = this.getName();
-        if (name !== null && localStorage.getItem(guestTypedNameKey) === name) localStorage.setItem(guestNameKey, name);
+        if (name !== null && recall(guestTypedNameKey) === name) localStorage.setItem(guestNameKey, name);
     }
 
     /**
@@ -163,11 +220,11 @@ class LocalUserStore {
     restoreGuestName(wasSignedIn = false): void {
         // A guest's own name stays: it is only the account's name the device kept that goes (a guest can get here too,
         // when their token is refused).
-        if (localStorage.getItem(playerNameIsAccountsKey) === null) {
+        if (recall(playerNameIsAccountsKey) === null) {
             const name = this.getName();
-            if (!wasSignedIn || name === null || localStorage.getItem(guestTypedNameKey) === name) return;
+            if (!wasSignedIn || name === null || recall(guestTypedNameKey) === name) return;
         }
-        const backup = localStorage.getItem(guestNameKey);
+        const backup = recall(guestNameKey);
         if (backup && isUserNameValid(backup)) {
             this.setName(backup);
             return;
@@ -183,7 +240,7 @@ class LocalUserStore {
      * guest's own name, or none. True when it did, so the game can be told.
      */
     dropOtherAccountsName(userUuid: string): boolean {
-        const owner = localStorage.getItem(playerNameIsAccountsKey);
+        const owner = recall(playerNameIsAccountsKey);
         // "true" is a name marked when no user was saved yet: nothing says whose it is.
         if (owner === null || owner === "true" || owner === userUuid) return false;
         this.restoreGuestName();
@@ -194,7 +251,7 @@ class LocalUserStore {
         if (this.name) {
             return this.name;
         }
-        const value = localStorage.getItem(playerNameKey) || "";
+        const value = recall(playerNameKey) || "";
         return isUserNameValid(value) ? value : null;
     }
 
@@ -203,7 +260,7 @@ class LocalUserStore {
     }
 
     getPlayerCharacterIndex(): number {
-        return parseInt(localStorage.getItem(selectedPlayerKey) || "");
+        return parseInt(recall(selectedPlayerKey) || "");
     }
 
     setCustomCursorPosition(activeRow: number, selectedLayers: number[]): void {
@@ -211,23 +268,23 @@ class LocalUserStore {
     }
 
     getCustomCursorPosition(): { activeRow: number; selectedLayers: number[] } | null {
-        return JSON.parse(localStorage.getItem(customCursorPositionKey) || "null");
+        return JSON.parse(recall(customCursorPositionKey) || "null");
     }
 
     getRequestedCameraState(): boolean {
-        return JSON.parse(localStorage.getItem(requestedCameraStateKey) || "true");
+        return requested(requestedCameraStateKey);
     }
 
     setRequestedCameraState(value: boolean): void {
-        localStorage.setItem(requestedCameraStateKey, JSON.stringify(value));
+        remember(requestedCameraStateKey, JSON.stringify(value));
     }
 
     getRequestedMicrophoneState(): boolean {
-        return JSON.parse(localStorage.getItem(requestedMicrophoneStateKey) || "true");
+        return requested(requestedMicrophoneStateKey);
     }
 
     setRequestedMicrophoneState(value: boolean): void {
-        localStorage.setItem(requestedMicrophoneStateKey, JSON.stringify(value));
+        remember(requestedMicrophoneStateKey, JSON.stringify(value));
     }
 
     setCharacterTextures(textureIds: string[]): void {
@@ -235,7 +292,7 @@ class LocalUserStore {
     }
 
     getCharacterTextures(): string[] | null {
-        const value = JSON.parse(localStorage.getItem(characterTexturesKey) || "null");
+        const value = JSON.parse(recall(characterTexturesKey) || "null");
         return areCharacterTexturesValid(value) ? value : null;
     }
 
@@ -255,12 +312,12 @@ class LocalUserStore {
      * A woka saved during the logged-in session (e.g. the account's own) always wins.
      */
     restoreGuestCharacterTextures(): boolean {
-        if (this.getCharacterTextures() !== null) {
+        if (this.getCharacterTextures() !== null || unread.has(characterTexturesKey)) {
             return false;
         }
         let backup: unknown;
         try {
-            backup = JSON.parse(localStorage.getItem(guestCharacterTexturesKey) || "null");
+            backup = JSON.parse(recall(guestCharacterTexturesKey) || "null");
         } catch {
             return false;
         }
@@ -279,7 +336,7 @@ class LocalUserStore {
     }
 
     getCompanionTextureId(): string | null {
-        const companion = JSON.parse(localStorage.getItem(companionKey) || "null");
+        const companion = JSON.parse(recall(companionKey) || "null");
 
         if (typeof companion !== "string" || companion === "") {
             return null;
@@ -289,75 +346,75 @@ class LocalUserStore {
     }
 
     wasCompanionSet(): boolean {
-        return localStorage.getItem(companionKey) ? true : false;
+        return recall(companionKey) ? true : false;
     }
 
     setAudioPlayerVolume(value: number): void {
-        localStorage.setItem(audioPlayerVolumeKey, "" + value);
+        remember(audioPlayerVolumeKey, "" + value);
     }
 
     getAudioPlayerVolume(): number {
-        return parseFloat(localStorage.getItem(audioPlayerVolumeKey) || "1");
+        return parseFloat(recall(audioPlayerVolumeKey) || "1");
     }
 
     setAudioPlayerMuted(value: boolean): void {
-        localStorage.setItem(audioPlayerMuteKey, value.toString());
+        remember(audioPlayerMuteKey, value.toString());
     }
 
     getAudioPlayerMuted(): boolean {
-        return localStorage.getItem(audioPlayerMuteKey) === "true";
+        return recall(audioPlayerMuteKey) === "true";
     }
 
     setHelpCameraSettingsShown(): void {
-        localStorage.setItem(helpCameraSettingsShown, "1");
+        remember(helpCameraSettingsShown, "1");
     }
 
     getHelpCameraSettingsShown(): boolean {
-        return localStorage.getItem(helpCameraSettingsShown) === "1";
+        return recall(helpCameraSettingsShown) === "1";
     }
 
     setFullscreen(value: boolean): void {
-        localStorage.setItem(fullscreenKey, value.toString());
+        remember(fullscreenKey, value.toString());
     }
 
     getFullscreen(): boolean {
-        return localStorage.getItem(fullscreenKey) === "true";
+        return recall(fullscreenKey) === "true";
     }
 
     setBlockAudio(value: boolean): void {
-        localStorage.setItem(blockAudio, value.toString());
+        remember(blockAudio, value.toString());
     }
     getBlockAudio(): boolean {
-        return localStorage.getItem(blockAudio) === "true";
+        return recall(blockAudio) === "true";
     }
 
     setForceCowebsiteTrigger(value: boolean): void {
-        localStorage.setItem(forceCowebsiteTriggerKey, value.toString());
+        remember(forceCowebsiteTriggerKey, value.toString());
     }
 
     getForceCowebsiteTrigger(): boolean {
-        return localStorage.getItem(forceCowebsiteTriggerKey) === "true";
+        return recall(forceCowebsiteTriggerKey) === "true";
     }
 
     setIgnoreFollowRequests(value: boolean): void {
-        localStorage.setItem(ignoreFollowRequests, value.toString());
+        remember(ignoreFollowRequests, value.toString());
     }
 
     getIgnoreFollowRequests(): boolean {
-        return localStorage.getItem(ignoreFollowRequests) === "true";
+        return recall(ignoreFollowRequests) === "true";
     }
     setDecreaseAudioPlayerVolumeWhileTalking(value: boolean): void {
-        localStorage.setItem(decreaseAudioPlayerVolumeWhileTalking, value.toString());
+        remember(decreaseAudioPlayerVolumeWhileTalking, value.toString());
     }
     getDecreaseAudioPlayerVolumeWhileTalking(): boolean {
-        return localStorage.getItem(decreaseAudioPlayerVolumeWhileTalking) === "true";
+        return recall(decreaseAudioPlayerVolumeWhileTalking) === "true";
     }
 
     setDisableAnimations(value: boolean): void {
-        localStorage.setItem(disableAnimations, value.toString());
+        remember(disableAnimations, value.toString());
     }
     getDisableAnimations(): boolean {
-        return localStorage.getItem(disableAnimations) === "true";
+        return recall(disableAnimations) === "true";
     }
 
     async setLastRoomUrl(roomUrl: string): Promise<void> {
@@ -377,10 +434,10 @@ class LocalUserStore {
     /** What the install card remembers: when it last showed and how it was closed. A malformed record counts as none. */
     readInstallCard(): InstallCardRecord | undefined {
         try {
-            const record = this.parseInstallCard(localStorage.getItem(installCardKey));
+            const record = this.parseInstallCard(recall(installCardKey));
             if (record !== undefined) return record;
             // The card used to show once, ever (a flag): that last showing counts as now, so it waits the gap.
-            if (localStorage.getItem(installCardSeenKey) !== "true") return undefined;
+            if (recall(installCardSeenKey) !== "true") return undefined;
             const migrated: InstallCardRecord = { lastShownAt: Date.now(), closeStreak: 0, lastClosed: false };
             localStorage.setItem(installCardKey, JSON.stringify(migrated));
             localStorage.removeItem(installCardSeenKey);
@@ -430,7 +487,7 @@ class LocalUserStore {
 
     private readInstallFlag(key: string): boolean {
         try {
-            return localStorage.getItem(key) === "true";
+            return recall(key) === "true";
         } catch (e) {
             console.warn("Could not read the install state from the browser storage", e);
             return false;
@@ -451,11 +508,11 @@ class LocalUserStore {
 
     /** Whether a last room was ever saved here (otherwise getLastRoomUrl gives the start page). */
     hasLastRoomUrl(): boolean {
-        return localStorage.getItem(lastRoomUrl) !== null;
+        return recall(lastRoomUrl) !== null;
     }
 
     getLastRoomUrl(): string {
-        return localStorage.getItem(lastRoomUrl) ?? window.location.protocol + "//" + window.location.host + "/";
+        return recall(lastRoomUrl) ?? window.location.protocol + "//" + window.location.host + "/";
     }
 
     getLastRoomUrlCacheApi(): Promise<string | undefined> {
@@ -481,7 +538,7 @@ class LocalUserStore {
     }
 
     getAuthToken(): string | null {
-        return localStorage.getItem(authToken);
+        return recall(authToken);
     }
 
     /**
@@ -490,14 +547,14 @@ class LocalUserStore {
      * 30 minutes, on logout and when the device gets a new guest.
      */
     keepGuestTokenAside(now = Date.now()): void {
-        const token = localStorage.getItem(authToken);
+        const token = recall(authToken);
         if (!token || this.storedTokenIsAccounts()) return;
         localStorage.setItem(guestTokenAsideKey, JSON.stringify({ token, at: now }));
     }
 
     /** The guest token kept aside, without removing it. Null when there is none or it is too old. */
     peekGuestTokenAside(now = Date.now()): string | null {
-        const raw = localStorage.getItem(guestTokenAsideKey);
+        const raw = recall(guestTokenAsideKey);
         if (!raw) return null;
         try {
             const kept = z.object({ token: z.string().min(1), at: z.number().finite() }).parse(JSON.parse(raw));
@@ -546,7 +603,7 @@ class LocalUserStore {
      * (whose token names an email or an account) and when there is no token.
      */
     guestId(): string | null {
-        const token = localStorage.getItem(authToken);
+        const token = recall(authToken);
         if (!token || this.storedTokenIsAccounts()) return null;
         try {
             const identifier = (LocalUserStore.parseJwt(token) as { identifier?: unknown }).identifier;
@@ -558,6 +615,14 @@ class LocalUserStore {
 
     /** A guest's chat with the Brick as this device kept it (#1997), text as it was saved; never sent anywhere by itself. */
     getGuestBrickChat(): string | null {
+        return recall(guestBrickChatKey);
+    }
+
+    /**
+     * The same, for the room that writes it: a failed read is thrown, so that it is never taken for "nothing kept" and
+     * written over.
+     */
+    readGuestBrickChat(): string | null {
         return localStorage.getItem(guestBrickChatKey);
     }
 
@@ -574,7 +639,7 @@ class LocalUserStore {
      * even when there is no room left to save the chat again with the mark.
      */
     getGuestBrickChatTaken(): string | null {
-        return localStorage.getItem(guestBrickChatTakenKey);
+        return recall(guestBrickChatTakenKey);
     }
 
     setGuestBrickChatTaken(mark: string): void {
@@ -586,8 +651,8 @@ class LocalUserStore {
     }
 
     dropGuestBrickChat(): void {
-        localStorage.removeItem(guestBrickChatKey);
-        localStorage.removeItem(guestBrickChatTakenKey);
+        forget(guestBrickChatKey);
+        forget(guestBrickChatTakenKey);
     }
 
     isLogged(): boolean {
@@ -599,7 +664,7 @@ class LocalUserStore {
      * until the pusher accepts it, so this reads the device.
      */
     storedTokenIsAccounts(): boolean {
-        const token = localStorage.getItem(authToken);
+        const token = recall(authToken);
         if (!token) return false;
         try {
             const accessToken = JwtAuthToken.parse(LocalUserStore.parseJwt(token)).accessToken;
@@ -626,17 +691,17 @@ class LocalUserStore {
     }
 
     setNotification(value: boolean): void {
-        localStorage.setItem(notification, value.toString());
+        remember(notification, value.toString());
     }
 
     getNotification(): boolean {
-        return localStorage.getItem(notification) === "true";
+        return recall(notification) === "true";
     }
 
     /** This browser's id in Your devices once Orbit saved it (#863), so it is known even while switched off. */
     getPushDeviceId(): string | null {
         try {
-            return localStorage.getItem("pushDeviceId");
+            return recall("pushDeviceId");
         } catch (e) {
             console.warn("Could not read the saved device id", e);
             return null;
@@ -654,28 +719,28 @@ class LocalUserStore {
 
     /** Whether notifications were switched on or off here; null when that was never set. */
     getNotificationChoice(): boolean | null {
-        const value = localStorage.getItem(notification);
+        const value = recall(notification);
         return value === null ? null : value === "true";
     }
 
     setAllowPictureInPicture(value: boolean): void {
-        localStorage.setItem(allowPictureInPicture, value.toString());
+        remember(allowPictureInPicture, value.toString());
     }
 
     getAllowPictureInPicture(): boolean {
-        return localStorage.getItem(allowPictureInPicture) !== "false";
+        return recall(allowPictureInPicture) !== "false";
     }
 
     setChatSounds(value: boolean): void {
-        localStorage.setItem(chatSounds, value.toString());
+        remember(chatSounds, value.toString());
     }
 
     getChatSounds(): boolean {
-        return localStorage.getItem(chatSounds) !== "false";
+        return recall(chatSounds) !== "false";
     }
 
     private getFoldersOpened(): Set<string> {
-        const foldersStr = localStorage.getItem(foldersOpened);
+        const foldersStr = recall(foldersOpened);
         if (!foldersStr) {
             return new Set<string>();
         }
@@ -684,13 +749,14 @@ class LocalUserStore {
             return parsed ?? new Set<string>();
         } catch (e) {
             console.warn("Error parsing folders opened from localStorage:", e);
-            localStorage.removeItem(foldersOpened);
+            forget(foldersOpened);
             return new Set<string>();
         }
     }
 
     private setFoldersOpened(folders: Set<string>) {
-        localStorage.setItem(foldersOpened, JSON.stringify(Array.from(folders)));
+        if (unread.has(foldersOpened)) return;
+        remember(foldersOpened, JSON.stringify(Array.from(folders)));
     }
 
     hasFolderOpened(folderId: string): boolean {
@@ -713,7 +779,7 @@ class LocalUserStore {
      * Media devices this browser has already seen, as "kind:label" keys (see NewMediaDevices.ts).
      */
     getKnownMediaDevices(): string[] {
-        const stored = localStorage.getItem(knownMediaDevices);
+        const stored = recall(knownMediaDevices);
         if (!stored) {
             return [];
         }
@@ -721,14 +787,15 @@ class LocalUserStore {
             return KnownMediaDevicesSchema.parse(JSON.parse(stored));
         } catch (e) {
             console.warn("Error parsing known media devices from localStorage:", e);
-            localStorage.removeItem(knownMediaDevices);
+            forget(knownMediaDevices);
             return [];
         }
     }
 
     setKnownMediaDevices(keys: string[]) {
+        if (unread.has(knownMediaDevices)) return;
         try {
-            localStorage.setItem(knownMediaDevices, JSON.stringify(keys));
+            remember(knownMediaDevices, JSON.stringify(keys));
         } catch (e) {
             // A full or blocked storage must not stop the device list from updating.
             console.warn("Error saving known media devices to localStorage:", e);
@@ -739,7 +806,7 @@ class LocalUserStore {
      * Device names the player asked never to be offered again ("Don't ask for this device"), see NewMediaDevices.ts.
      */
     getIgnoredNewMediaDevices(): string[] {
-        const stored = localStorage.getItem(ignoredNewMediaDevices);
+        const stored = recall(ignoredNewMediaDevices);
         if (!stored) {
             return [];
         }
@@ -747,7 +814,7 @@ class LocalUserStore {
             return KnownMediaDevicesSchema.parse(JSON.parse(stored));
         } catch (e) {
             console.warn("Error parsing ignored media devices from localStorage:", e);
-            localStorage.removeItem(ignoredNewMediaDevices);
+            forget(ignoredNewMediaDevices);
             return [];
         }
     }
@@ -755,8 +822,9 @@ class LocalUserStore {
     addIgnoredNewMediaDevices(keys: string[]) {
         // Most recent last, and bounded like the known devices.
         const kept = this.getIgnoredNewMediaDevices().filter((key) => !keys.includes(key));
+        if (unread.has(ignoredNewMediaDevices)) return;
         try {
-            localStorage.setItem(ignoredNewMediaDevices, JSON.stringify([...kept, ...keys].slice(-100)));
+            remember(ignoredNewMediaDevices, JSON.stringify([...kept, ...keys].slice(-100)));
         } catch (e) {
             console.warn("Error saving ignored media devices to localStorage:", e);
         }
@@ -764,24 +832,24 @@ class LocalUserStore {
 
     setPreferredVideoInputDevice(deviceId?: string) {
         if (deviceId === undefined) {
-            localStorage.removeItem(preferredVideoInputDevice);
+            forget(preferredVideoInputDevice);
             return;
         }
 
-        localStorage.setItem(preferredVideoInputDevice, deviceId);
+        remember(preferredVideoInputDevice, deviceId);
     }
 
     setPreferredAudioInputDevice(deviceId?: string) {
         if (deviceId === undefined) {
-            localStorage.removeItem(preferredAudioInputDevice);
+            forget(preferredAudioInputDevice);
             return;
         }
 
-        localStorage.setItem(preferredAudioInputDevice, deviceId);
+        remember(preferredAudioInputDevice, deviceId);
     }
 
     getPreferredVideoInputDevice(): string | undefined {
-        const deviceId = localStorage.getItem(preferredVideoInputDevice);
+        const deviceId = recall(preferredVideoInputDevice);
 
         if (deviceId === null) {
             return undefined;
@@ -791,7 +859,7 @@ class LocalUserStore {
     }
 
     getPreferredAudioInputDevice(): string | undefined {
-        const deviceId = localStorage.getItem(preferredAudioInputDevice);
+        const deviceId = recall(preferredAudioInputDevice);
 
         if (deviceId === null) {
             return undefined;
@@ -806,7 +874,7 @@ class LocalUserStore {
     }
 
     getLookAroundHintSeen(): boolean {
-        return localStorage.getItem(lookAroundHintSeenKey) === "true";
+        return recall(lookAroundHintSeenKey) === "true";
     }
 
     /** The "Pick a tool on the right" hint of the room editor has been seen (a tool was picked once). */
@@ -815,17 +883,18 @@ class LocalUserStore {
     }
 
     getEditHintSeen(): boolean {
-        return localStorage.getItem(editHintSeenKey) === "true";
+        return recall(editHintSeenKey) === "true";
     }
 
     /** The objects placed most recently in the room editor, newest first, by prefab id. */
     setRecentEditObjects(ids: string[]): void {
+        if (unread.has(recentEditObjectsKey)) return;
         localStorage.setItem(recentEditObjectsKey, JSON.stringify(ids));
     }
 
     getRecentEditObjects(): string[] {
         try {
-            const parsed: unknown = JSON.parse(localStorage.getItem(recentEditObjectsKey) ?? "[]");
+            const parsed: unknown = JSON.parse(recall(recentEditObjectsKey) ?? "[]");
             return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : [];
         } catch {
             return [];
@@ -833,15 +902,12 @@ class LocalUserStore {
     }
 
     setCameraPrivacySettings(option: boolean) {
-        localStorage.setItem(cameraPrivacySettings, option.toString());
+        remember(cameraPrivacySettings, option.toString());
     }
 
+    // Read while the devices are worked out, so it writes nothing: a default needs no saving
     getCameraPrivacySettings() {
-        //if this setting doesn't exist in LocalUserStore, we set a default value
-        if (localStorage.getItem(cameraPrivacySettings) == null) {
-            localStorage.setItem(cameraPrivacySettings, "false");
-        }
-        return localStorage.getItem(cameraPrivacySettings) === "true";
+        return recall(cameraPrivacySettings) === "true";
     }
 
     private isPhone(): boolean {
@@ -849,19 +915,20 @@ class LocalUserStore {
     }
 
     setMicrophonePrivacySettings(option: boolean) {
-        localStorage.setItem(
-            this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings,
-            option.toString()
-        );
+        remember(this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings, option.toString());
     }
 
     getMicrophonePrivacySettings() {
         const key = this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings;
-        //if this setting doesn't exist in LocalUserStore, we set a default value
-        if (localStorage.getItem(key) == null) {
-            localStorage.setItem(key, this.isPhone() ? "false" : "true");
+        let stored: string | null | undefined = unsaved.get(key);
+        try {
+            stored ??= localStorage.getItem(key);
+        } catch (e) {
+            // Unreadable, not absent: the desktop default would keep a hidden tab capturing, so stop it
+            console.warn("Could not read a setting", key, e);
+            return false;
         }
-        return localStorage.getItem(key) === "true";
+        return stored === null ? !this.isPhone() : stored === "true";
     }
 
     getAllUserProperties(context: string): Map<string, PlayerVariable> {
@@ -871,7 +938,7 @@ class LocalUserStore {
             const key = localStorage.key(i);
             if (key) {
                 if (key.startsWith(userProperties + "_" + context + "__|__")) {
-                    const storedValue = localStorage.getItem(key);
+                    const storedValue = recall(key);
                     if (storedValue) {
                         const userKey = key.substring((userProperties + "_" + context + "__|__").length);
 
@@ -956,10 +1023,12 @@ class LocalUserStore {
         for (const data of value.values()) {
             valueToSave.push(data);
         }
-        localStorage.setItem(emojiFavorite, JSON.stringify(valueToSave));
+        // Read once as the page loads: after a failed read these are the defaults, which must not replace the person's own
+        if (unread.has(emojiFavorite)) return;
+        remember(emojiFavorite, JSON.stringify(valueToSave));
     }
     getEmojiFavorite(): Map<number, Emoji> | null {
-        const value = localStorage.getItem(emojiFavorite);
+        const value = recall(emojiFavorite);
         if (value == undefined) return null;
         try {
             const emojis: Emoji[] = JSON.parse(value);
@@ -970,41 +1039,42 @@ class LocalUserStore {
             });
             return map;
         } catch (e) {
-            localStorage.removeItem(emojiFavorite);
+            forget(emojiFavorite);
             console.error("The localStorage key 'emojiFavorite' format is incorrect:", e);
             return null;
         }
     }
 
     setQuickPhrases(value: QuickPhrase[]) {
-        localStorage.setItem(quickPhrases, JSON.stringify(value));
+        if (unread.has(quickPhrases)) return;
+        remember(quickPhrases, JSON.stringify(value));
     }
     getQuickPhrases(): QuickPhrase[] | null {
-        const value = localStorage.getItem(quickPhrases);
+        const value = recall(quickPhrases);
         if (value == undefined) return null;
         try {
             return arrayQuickPhrase.parse(JSON.parse(value));
         } catch (e) {
-            localStorage.removeItem(quickPhrases);
+            forget(quickPhrases);
             console.error("The localStorage key 'quickPhrases' format is incorrect:", e);
             return null;
         }
     }
 
     setSpeakerDeviceId(value: string) {
-        localStorage.setItem(speakerDeviceId, value);
+        remember(speakerDeviceId, value);
     }
 
     getSpeakerDeviceId() {
-        return localStorage.getItem(speakerDeviceId);
+        return recall(speakerDeviceId);
     }
 
     setVideoBandwidth(value: number | "unlimited") {
-        localStorage.setItem("videoBandwidth", value.toString());
+        remember("videoBandwidth", value.toString());
     }
 
     getVideoBandwidth(): number | "unlimited" {
-        const value = localStorage.getItem("videoBandwidth");
+        const value = recall("videoBandwidth");
 
         if (!value) {
             return PEER_VIDEO_RECOMMENDED_BANDWIDTH;
@@ -1018,11 +1088,11 @@ class LocalUserStore {
     }
 
     setScreenShareBandwidth(value: number | "unlimited") {
-        localStorage.setItem("screenShareBandwidth", value.toString());
+        remember("screenShareBandwidth", value.toString());
     }
 
     getScreenShareBandwidth(): number | "unlimited" {
-        const value = localStorage.getItem("screenShareBandwidth");
+        const value = recall("screenShareBandwidth");
 
         if (!value) {
             return PEER_SCREEN_SHARE_RECOMMENDED_BANDWIDTH;
@@ -1037,52 +1107,52 @@ class LocalUserStore {
 
     // Microphone noise filter: "standard" (browser), "strong" (on-device model) or "voiceOnly" (browser voice isolation)
     setNoiseFilter(value: string) {
-        localStorage.setItem("noiseFilter", value);
+        remember("noiseFilter", value);
     }
 
     getNoiseFilter(): string | null {
-        return localStorage.getItem("noiseFilter");
+        return recall("noiseFilter");
     }
 
     // Background transformation settings
     setBackgroundMode(value: string) {
-        localStorage.setItem("backgroundMode", value);
+        remember("backgroundMode", value);
     }
 
     getBackgroundMode(): string | null {
-        return localStorage.getItem("backgroundMode");
+        return recall("backgroundMode");
     }
 
     setBackgroundBlurAmount(value: number) {
-        localStorage.setItem("backgroundBlurAmount", value.toString());
+        remember("backgroundBlurAmount", value.toString());
     }
 
     getBackgroundBlurAmount(): number | null {
-        const value = localStorage.getItem("backgroundBlurAmount");
+        const value = recall("backgroundBlurAmount");
         return value ? parseInt(value) : null;
     }
 
     setBackgroundImage(value: string) {
-        localStorage.setItem("backgroundImage", value);
+        remember("backgroundImage", value);
     }
 
     getBackgroundImage(): string | null {
-        return localStorage.getItem("backgroundImage");
+        return recall("backgroundImage");
     }
 
     getRequestedStatus(): RequestedStatus | null {
-        return requestedStatusFactory.createRequestedStatus(localStorage.getItem(requestedStatus));
+        return requestedStatusFactory.createRequestedStatus(recall(requestedStatus));
     }
 
     setRequestedStatus(newStatus: RequestedStatus | null) {
-        localStorage.setItem(requestedStatus, String(newStatus));
+        remember(requestedStatus, String(newStatus));
     }
 
     getLastNotificationPermissionRequest(): string | null {
-        return localStorage.getItem("lastNotificationPermissionRequest");
+        return recall("lastNotificationPermissionRequest");
     }
     setLastNotificationPermissionRequest() {
-        localStorage.setItem("lastNotificationPermissionRequest", new Date().toString());
+        remember("lastNotificationPermissionRequest", new Date().toString());
     }
 
     setMatrixUserId(value: string | null) {
@@ -1094,7 +1164,7 @@ class LocalUserStore {
     }
 
     getMatrixUserId(): string | null {
-        return localStorage.getItem(matrixUserId);
+        return recall(matrixUserId);
     }
 
     setMatrixAccessToken(value: string | null) {
@@ -1106,7 +1176,7 @@ class LocalUserStore {
     }
 
     getMatrixAccessToken(): string | null {
-        return localStorage.getItem(matrixAccessToken);
+        return recall(matrixAccessToken);
     }
 
     setMatrixAccessTokenExpireDate(value: Date | null) {
@@ -1118,7 +1188,7 @@ class LocalUserStore {
     }
 
     getMatrixAccessTokenExpireDate(): Date | null {
-        const value = localStorage.getItem(matrixAccessTokenExpireDate);
+        const value = recall(matrixAccessTokenExpireDate);
         if (value === null) {
             return null;
         }
@@ -1134,7 +1204,7 @@ class LocalUserStore {
     }
 
     getMatrixRefreshToken(): string | null {
-        return localStorage.getItem(matrixRefreshToken);
+        return recall(matrixRefreshToken);
     }
 
     setMatrixDeviceId(value: string | null, userUuid: string) {
@@ -1146,7 +1216,7 @@ class LocalUserStore {
     }
 
     getMatrixDeviceId(userUuid: string): string | null {
-        return localStorage.getItem(matrixDeviceId + "_" + userUuid) ?? "";
+        return recall(matrixDeviceId + "_" + userUuid) ?? "";
     }
 
     setMatrixLoginToken(value: string | null) {
@@ -1158,16 +1228,16 @@ class LocalUserStore {
     }
 
     getMatrixLoginToken() {
-        return localStorage.getItem(matrixLoginToken);
+        return recall(matrixLoginToken);
     }
 
     //TODO : Remove duplicate code (getMatrixUserId) and change matrix id to chatID in localStorage
     getChatId(): string | null {
-        return localStorage.getItem(matrixUserId);
+        return recall(matrixUserId);
     }
 
     isGuest(): boolean {
-        return localStorage.getItem(matrixGuest) === "true";
+        return recall(matrixGuest) === "true";
     }
 
     setGuest(isGuest: boolean): void {
@@ -1175,19 +1245,19 @@ class LocalUserStore {
     }
 
     getVolumeProximityDiscussion(): number {
-        return parseFloat(localStorage.getItem(volumeProximityDiscussion) || "1");
+        return parseFloat(recall(volumeProximityDiscussion) || "1");
     }
 
     setVolumeProximityDiscussion(value: number): void {
-        localStorage.setItem(volumeProximityDiscussion, `${value}`);
+        remember(volumeProximityDiscussion, `${value}`);
     }
 
     setCameraContainerHeight(ratio: number): void {
-        localStorage.setItem(cameraContainerHeightKey, ratio.toString());
+        remember(cameraContainerHeightKey, ratio.toString());
     }
 
     getCameraContainerHeight(): number {
-        const value = localStorage.getItem(cameraContainerHeightKey);
+        const value = recall(cameraContainerHeightKey);
         if (!value) {
             return 0.2; // Default value of 20%
         }
@@ -1195,11 +1265,11 @@ class LocalUserStore {
     }
 
     setChatSideBarWidth(width: number): void {
-        localStorage.setItem(chatSideBarWidthKey, width.toString());
+        remember(chatSideBarWidthKey, width.toString());
     }
 
     getChatSideBarWidth(): number {
-        const value = localStorage.getItem(chatSideBarWidthKey);
+        const value = recall(chatSideBarWidthKey);
         if (!value) {
             return INITIAL_SIDEBAR_WIDTH;
         }
@@ -1208,11 +1278,11 @@ class LocalUserStore {
     }
 
     setMapEditorSideBarWidth(width: number): void {
-        localStorage.setItem(mapEditorSideBarWidthKey, width.toString());
+        remember(mapEditorSideBarWidthKey, width.toString());
     }
 
     getMapEditorSideBarWidth(): number {
-        const value = localStorage.getItem(mapEditorSideBarWidthKey);
+        const value = recall(mapEditorSideBarWidthKey);
         if (!value) {
             return INITIAL_MAP_EDITOR_SIDEBAR_WIDTH;
         }
@@ -1221,7 +1291,7 @@ class LocalUserStore {
     }
 
     setBubbleSound(value: "ding" | "wobble"): void {
-        localStorage.setItem(bubbleSound, value);
+        remember(bubbleSound, value);
     }
 
     /**
@@ -1229,16 +1299,16 @@ class LocalUserStore {
      * for "off" and the three others by name; anything else saved is read as the default, talk and listen.
      */
     setVoiceChoice(value: VoiceChoice): void {
-        localStorage.setItem(voiceChoiceKey, value);
+        remember(voiceChoiceKey, value);
     }
 
     getVoiceChoice(): VoiceChoice {
-        const value = localStorage.getItem(voiceChoiceKey);
+        const value = recall(voiceChoiceKey);
         return VOICE_CHOICES.find((choice) => choice === value) ?? DEFAULT_VOICE_CHOICE;
     }
 
     getBubbleSound(): "ding" | "wobble" {
-        const value = localStorage.getItem(bubbleSound);
+        const value = recall(bubbleSound);
         if (value === "wobble") {
             return "wobble";
         }
