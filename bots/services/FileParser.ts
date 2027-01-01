@@ -218,7 +218,7 @@ export class FileParser {
             const buffer = await FileParser.fetchBuffer(url, undefined, options.signal, (arrived) => ticket?.setBytes(arrived));
             ticket.setBytes(buffer.byteLength);
             const output = await ticket.run(
-                { kind: 'pdf', mimeType: 'application/pdf', maxChars: 0, timeLimitMs: Math.floor(pool.config.timeoutMs * 0.8), draw: wanted },
+                { kind: 'pdf', mimeType: 'application/pdf', maxChars: 0, timeLimitMs: Math.min(Math.floor(pool.config.timeoutMs * 0.8), wanted.withinMs ?? Infinity), draw: wanted },
                 new Uint8Array(buffer),
                 options.signal
             );

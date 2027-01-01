@@ -283,6 +283,20 @@ describe('The Brick for guests reads what a guest sends', () => {
         }
     });
 
+    it('takes a wait that is not a whole number of milliseconds', async () => {
+        const page = `data:image/jpeg;base64,${markedAsPage(Buffer.from('??a page')).toString('base64')}`;
+        const before = SETUP.credentials.limits;
+        SETUP.credentials.limits = { ...before, waitSeconds: 1.001 } as never;
+        try {
+            const { generate, media, service } = makeService();
+            media.readFiles.mockResolvedValueOnce({ text: 'words', images: [page] });
+            Object.assign(service, { providers: { getOrCreateProvider: () => ({ isReady: () => true, generate, supportsVision: () => true }) } });
+            expect(await service.reply(ask({ message: 'look', files: ['r1'] }))).toMatchObject({ kind: 'reply' });
+        } finally {
+            SETUP.credentials.limits = before;
+        }
+    });
+
     it('has Orbit’s ZIP sizes before the guest’s files are read', async () => {
         setZipSizeLimits({});
         SETUP.credentials.limits = { ...SETUP.credentials.limits, zipTotalBytes: 3 * 1024 * 1024, zipFileBytes: 1024 * 1024 } as never;

@@ -463,7 +463,7 @@ export class GuestBrickService {
             const wordsAlone = `${withoutPageClaims(message)}${PAGES_UNSEEN}`;
             const sees = pages > 0 && provider.supportsVision(config);
             // Asking again shares the one deadline: the device stops waiting, and a later answer would be counted but never seen
-            const waits = Number(config.settings?.timeout);
+            const waits = Math.floor(Number(config.settings?.timeout));
             const asked = Date.now();
             const deadline = sees ? AbortSignal.timeout(waits) : undefined;
             let response = pages > 0 && !sees ? await askModel(wordsAlone, photos) : await askModel(message, images, config, deadline);

@@ -24,6 +24,8 @@ export interface ReadJob {
 export interface PagesWanted {
     /** The most pages drawn. */
     max: number;
+    /** The time there is for it: the reader stops in time with the pages it has. The pool's own limit when not given. */
+    withinMs?: number;
     /** The pages the person asked about: drawn in place of the first ones when the file is longer than `max`. */
     named?: number[];
     /** What each picture is headed with, before the page number ("PDF page", "File 2 page"). */

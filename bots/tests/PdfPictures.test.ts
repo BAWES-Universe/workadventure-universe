@@ -66,9 +66,11 @@ describe('which pages, and how large', () => {
     });
 
     it('keeps a picture within what a model sees without shrinking it, heading included', () => {
-        for (const [width, height] of [[595, 842], [842, 595], [200, 6000], [6000, 200], [100, 100], [3000, 3000]]) {
+        for (const [width, height] of [[595, 842], [842, 595], [200, 6000], [6000, 200], [100, 100], [3000, 3000], [10, 10000], [10, 3900], [612, 1009]]) {
             const w = pageWidth(width, height);
-            const h = Math.round((height * w) / width) + 40;
+            // Too tall even one point wide: the drawing itself is scaled down (below)
+            if (w === 1) continue;
+            const h = Math.ceil((height * w) / width) + 40;
             expect(Math.max(w, h)).toBeLessThanOrEqual(1568);
             expect(Math.ceil(w / 28) * Math.ceil(h / 28)).toBeLessThanOrEqual(1568);
         }
@@ -112,6 +114,15 @@ describe('pages drawn in the reader process', () => {
         expect(dark).toBeGreaterThan(500);
     }, 60_000);
 
+    it('keeps a page that is one long strip within the long edge, with its heading', async () => {
+        const url = 'https://files.example.com/strip.pdf';
+        const bytes = new Uint8Array(Buffer.from(Buffer.from(makePagedPdf(['x'])).toString('latin1').replace('[0 0 300 400]', '[0 0 2 9999]'), 'latin1'));
+        const drawn = await FileParser.withLoadedFiles(loadedPdfs({ [url]: bytes }), () => FileParser.drawPdfPages(url, { max: 1, heading: 'PDF page' }));
+        const image = await loadImage(Buffer.from(drawn.pages[0].data, 'base64'));
+        expect(image.height).toBeLessThanOrEqual(1568);
+        expect(image.width).toBeGreaterThanOrEqual(360);
+    }, 60_000);
+
     it('gives no pictures, and no error, for a file that is not a PDF', async () => {
         const url = 'https://files.example.com/bad.pdf';
         const drawn = await FileParser.withLoadedFiles(loadedPdfs({ [url]: new Uint8Array(Buffer.from('not a pdf at all')) }), () => FileParser.drawPdfPages(url, { max: 20, heading: 'PDF page' }));
@@ -146,6 +157,28 @@ describe('a PDF somebody sends', () => {
         expect(read.pictures).toHaveLength(1);
         expect(read.text).toContain('pages 23 of its 25');
     }, 30_000);
+
+    it('gives all of a message’s PDFs one time to be drawn in', async () => {
+        const urls = ['a', 'b', 'c'].map((name) => `https://files.example.com/${name}-slow.pdf`);
+        vi.useFakeTimers({ toFake: ['Date'] });
+        const draw = vi.spyOn(FileParser, 'drawPdfPages').mockImplementation(async () => {
+            vi.setSystemTime(Date.now() + 12_000);
+            return { pages: [], total: 0 };
+        });
+        try {
+            await FileParser.withLoadedFiles(loadedPdfs(Object.fromEntries(urls.map((url) => [url, makePagedPdf(['x'])]))), () => new Reader().read('look', urls));
+            // The third is not started at all: the first two used the time
+            expect(draw.mock.calls.map((call) => call[1].withinMs)).toEqual([20_000, 8_000]);
+        } finally {
+            draw.mockRestore();
+            vi.useRealTimers();
+        }
+    });
+
+    it('words a message by its pictures, so a changed file behind the same link is a different message', () => {
+        expect(pictureNote([1], 1, 'PDF page', ['one'])).not.toBe(pictureNote([1], 1, 'PDF page', ['two']));
+        expect(pictureNote([1], 1, 'PDF page', ['one'])).toBe(pictureNote([1], 1, 'PDF page', ['one']));
+    });
 
     it('keeps its words when the pages cannot be drawn', async () => {
         const url = 'https://files.example.com/words.pdf';

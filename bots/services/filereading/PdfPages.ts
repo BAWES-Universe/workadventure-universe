@@ -9,19 +9,21 @@ import { markedAsPage } from './pageStore';
 import { ReadRefusal, type PagePicture, type ReadJob, type ReadOutput } from './types';
 
 const LABEL_HEIGHT = 40;
+const LABEL_MIN_WIDTH = 360;
 const LABEL_FONT = 'PageHeading';
 
 /** The width to draw a page at: as large as a model sees without shrinking it, its heading included. */
 export function pageWidth(width: number, height: number): number {
     const { longEdge, maxPatches, patch, maxScale } = READ_LIMITS.pages;
-    const fits = (scale: number) => {
-        const w = Math.round(width * scale);
-        const h = Math.round(height * scale) + LABEL_HEIGHT;
+    // Asked of the whole width that is returned, since the page's height follows from it
+    const fits = (w: number) => {
+        const h = Math.ceil((height * w) / width) + LABEL_HEIGHT;
         return Math.max(w, h) <= longEdge && Math.ceil(w / patch) * Math.ceil(h / patch) <= maxPatches;
     };
-    let scale = Math.min(maxScale, longEdge / Math.max(width, height), Math.sqrt((maxPatches * patch * patch) / (width * height)));
-    while (!fits(scale) && scale * Math.max(width, height) > 1) scale *= 0.98;
-    return Math.max(1, Math.round(width * scale));
+    const scale = Math.min(maxScale, longEdge / Math.max(width, height), Math.sqrt((maxPatches * patch * patch) / (width * height)));
+    let drawn = Math.max(1, Math.floor(width * scale));
+    while (drawn > 1 && !fits(drawn)) drawn = Math.max(1, Math.floor(drawn * 0.98));
+    return drawn;
 }
 
 /** Which pages to draw: the ones named when the file is too long to draw whole, else from the first. */
@@ -57,7 +59,11 @@ export async function drawPdf(bytes: Uint8Array, job: ReadJob): Promise<ReadOutp
                 const size = (await parser.getInfo({ parsePageInfo: true, partial: [page] })).pages[0];
                 const shot = await parser.getScreenshot({ partial: [page], desiredWidth: pageWidth(size.width, size.height), imageDataUrl: false, imageBuffer: true });
                 const image = await loadImage(Buffer.from(shot.pages[0].data));
-                const canvas = createCanvas(image.width, image.height + LABEL_HEIGHT);
+                // A strip so tall that even the narrowest drawing is too long is scaled down here; the canvas stays wide enough for the heading
+                const shrink = Math.min(1, (READ_LIMITS.pages.longEdge - LABEL_HEIGHT) / image.height);
+                const width = Math.max(1, Math.round(image.width * shrink));
+                const height = Math.round(image.height * shrink);
+                const canvas = createCanvas(Math.max(width, LABEL_MIN_WIDTH), height + LABEL_HEIGHT);
                 const context = canvas.getContext('2d');
                 context.fillStyle = '#ffffff';
                 context.fillRect(0, 0, canvas.width, canvas.height);
@@ -65,7 +71,7 @@ export async function drawPdf(bytes: Uint8Array, job: ReadJob): Promise<ReadOutp
                 context.font = `24px ${LABEL_FONT}`;
                 context.fillText(`${wanted.heading} ${page} of ${total}`, 12, 28);
                 context.fillRect(0, LABEL_HEIGHT - 2, canvas.width, 2);
-                context.drawImage(image, 0, LABEL_HEIGHT);
+                context.drawImage(image, 0, LABEL_HEIGHT, width, height);
                 drawn.push({ page, data: markedAsPage(await canvas.encode('jpeg', READ_LIMITS.pages.jpegQuality)).toString('base64') });
             } catch {
                 // One page that can't be drawn doesn't stop the others; the reply is told which pages it was given

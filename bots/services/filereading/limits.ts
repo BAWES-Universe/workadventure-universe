@@ -51,6 +51,11 @@ export const READ_LIMITS = {
     pages: {
         /** The most page pictures one reply is given, across all its files. */
         perReply: 20,
+        /**
+         * The most time drawing takes for one message, however many PDFs it has: a guest's device waits 130 s and the model is given
+         * up to 90 s of that (GUEST_REPLY_CEILING_MS), so a file that draws slowly must leave the rest to the words' answer.
+         */
+        drawMs: 20_000,
         longEdge: 1568,
         maxPatches: 1568,
         patch: 28,

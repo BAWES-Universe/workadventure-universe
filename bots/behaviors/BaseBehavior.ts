@@ -2808,14 +2808,21 @@ export abstract class BaseBehavior {
         const pictureNotes = new Map<number, string>();
         const pagePictures: string[] = [];
         let picturesLeft = READ_LIMITS.pages.perReply;
+        // One deadline for all of them: a file that is slow to draw takes its time from the others, never from the answer
+        const drawUntil = Date.now() + READ_LIMITS.pages.drawMs;
         for (const [n, { fileUrl, i }] of pdfs.entries()) {
             const heading = pdfs.length > 1 ? `File ${n + 1} page` : 'PDF page';
-            const drawn = picturesLeft > 0
-                ? await FileParser.drawPdfPages(fileUrl, { max: picturesLeft, named: pagesNamed(message), heading }, { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive' })
+            const withinMs = drawUntil - Date.now();
+            const drawn = picturesLeft > 0 && withinMs > 0
+                ? await FileParser.drawPdfPages(
+                      fileUrl,
+                      { max: picturesLeft, named: pagesNamed(message), heading, withinMs },
+                      { owner: botId ?? this.bot?.getBotId() ?? 'shared', priority: 'interactive', signal: AbortSignal.timeout(withinMs) }
+                  )
                 : { pages: [], total: 0 };
             picturesLeft -= drawn.pages.length;
             pagePictures.push(...drawn.pages.map((page) => `data:image/jpeg;base64,${page.data}`));
-            pictureNotes.set(i, pictureNote(drawn.pages.map((page) => page.page), drawn.total, heading));
+            pictureNotes.set(i, pictureNote(drawn.pages.map((page) => page.page), drawn.total, heading, drawn.pages.map((page) => page.data)));
         }
 
         for (let i = 0; i < allUrls.length; i++) {
