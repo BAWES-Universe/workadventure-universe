@@ -79,6 +79,33 @@ describe('PersistentMemory: saved memories that could not be read', () => {
         }
     };
 
+    it('is not saved now while Orbit has not been read, so no receipt follows', async () => {
+        annaSays('hi');
+        expect(await memory.saveNow(BOT, NUMBER)).toBe(false);
+        expect(saved).toEqual([]);
+
+        away = false;
+        expect(await memory.saveNow(BOT, NUMBER)).toBe(true);
+        bothHeld();
+    });
+
+    it('keeps the requests to another Brick that either copy had written down', async () => {
+        vi.mocked(memory.getMemoryStorage().loadMemories).mockImplementation(async () => {
+            if (away) throw new Error('Orbit is away');
+            const one = before();
+            one.relationship.keptWork = ['job-1'];
+            return [one];
+        });
+        annaSays('hi');
+        memory.getMemory(BOT, NUMBER)!.relationship.keptWork = ['job-2'];
+
+        away = false;
+        await vi.advanceTimersByTimeAsync(31_000);
+
+        expect(memory.getMemory(BOT, NUMBER)!.relationship.keptWork!.sort()).toEqual(['job-1', 'job-2']);
+        expect(saved.at(-1)!.relationship.keptWork!.sort()).toEqual(['job-1', 'job-2']);
+    });
+
     it('saves nothing until they have been read, and then what was there with what was said since', async () => {
         annaSays('hi');
         await vi.advanceTimersByTimeAsync(31_000);
