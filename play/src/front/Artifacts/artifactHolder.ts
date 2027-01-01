@@ -1,7 +1,7 @@
 /**
  * The page an artifact's frame is held in. The game's own page may hold any site (maps embed all kinds), so an artifact
  * is not framed by it directly: it sits one level down, in a small page of the game's whose policy lets its one frame hold
- * the artifact's address and nothing else, as Orbit's shared page does. The holder also passes the page's payment messages
+ * the artifact's address and nothing else, as Orbit's shared page does. The holder also passes the page's payment and AI messages
  * between the page and the window, so the page still talks to its parent and hears its parent, and tells the window when the
  * page tried to go to another website.
  */
@@ -46,7 +46,7 @@ export const ARTIFACT_DRAWN_ASKED = "universe-artifact-drawn?";
 export const RELOAD_WAIT_MS = 200;
 
 // Because the holder has the game's origin, what the page says must not reach the window as it is: only the payment
-// messages (see PagePayments), the note that the page is drawn and the question whether it is pass, rebuilt from their own fields, and only plain values.
+// messages (see PagePayments), the AI's (see PageAi), the note that the page is drawn and the question whether it is pass, rebuilt from their own fields, and only plain values.
 const RELAY = `
 var loads = 0;
 var stopped = false;
@@ -65,17 +65,31 @@ function only(data, kind, fields) {
     });
     return out;
 }
+// What a person typed for a page's AI: the one value that is not plain, rebuilt only when each part of it is text or a number
+function typed(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    var out = {};
+    var plain = Object.keys(value).every(function (name) {
+        out[name] = value[name];
+        return typeof value[name] === "string" || typeof value[name] === "number";
+    });
+    return plain ? out : null;
+}
 addEventListener("message", function (event) {
     var page = held();
     if (!page) return;
     if (event.source === page.contentWindow) {
         var asked =
             only(event.data, "use-app", ["app", "request", "session", "restore"]) ||
+            only(event.data, "use-ai", ["request", "session", "check"]) ||
             only(event.data, "${ARTIFACT_DRAWN}", []);
+        var inputs = asked && asked.universe === "use-ai" && typed(event.data.inputs);
+        if (inputs) asked.inputs = inputs;
         if (asked) parent.postMessage(asked, "*");
     } else if (event.source === parent) {
         var told =
             only(event.data, "app-result", ["status", "request", "session", "test"]) ||
+            only(event.data, "ai-result", ["status", "request", "session", "text"]) ||
             only(event.data, "${ARTIFACT_DRAWN_ASKED}", []);
         if (told) page.contentWindow.postMessage(told, "*");
     }

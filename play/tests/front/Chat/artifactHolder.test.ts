@@ -75,6 +75,28 @@ describe("the holder page of an artifact's frame", () => {
         expect(holder.getElementById("page")?.getAttribute("src")).toBe(address);
     });
 
+    it("passes on the page's AI questions and their answers, with only text and numbers typed", () => {
+        const { inner, outer, say } = runHolder();
+        const asked = { universe: "use-ai", request: "r1", session: "s1" };
+        say({ source: inner, data: { ...asked, inputs: { dish: "soup", people: 2 }, key: { deep: 1 } } });
+        say({ source: inner, data: { ...asked, check: true } });
+        for (const inputs of ["soup", ["soup"], { dish: { deep: 1 } }])
+            say({ source: inner, data: { ...asked, inputs } });
+        expect(outer.postMessage.mock.calls).toStrictEqual([
+            [{ ...asked, inputs: { dish: "soup", people: 2 } }, "*"],
+            [{ ...asked, check: true }, "*"],
+            // What cannot be rebuilt stays behind: the window then says the use failed
+            [asked, "*"],
+            [asked, "*"],
+            [asked, "*"],
+        ]);
+
+        const told = { universe: "ai-result", status: "ok", request: "r1", session: "s1", text: "Lentil soup" };
+        say({ source: outer, data: { ...told, more: { deep: 1 } } });
+        say({ source: {}, data: told });
+        expect(inner.postMessage.mock.calls).toStrictEqual([[told, "*"]]);
+    });
+
     it("passes on only the payment messages, rebuilt from their own plain fields", () => {
         const { inner, outer, say } = runHolder();
         const asked = { universe: "use-app", app: "shop", request: "r1", session: "s1", restore: true };
