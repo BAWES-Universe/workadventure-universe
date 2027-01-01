@@ -37,16 +37,21 @@ export function neededClosing(raw: unknown): boolean {
         // Not valid as it came: see whether anything was left open
     }
     let depth = 0;
-    // The quote that opened the string being read: some models write arguments with single quotes, which are read and mended too
+    /** The mark that closes the string being read. The repair also takes single-quoted ones, so they are read as strings here too. */
     let quote = '';
+    /** The last mark outside a string: a single quote starts one only where a name or value can, never as an apostrophe in a bare word. */
+    let last = '';
     for (let i = 0; i < raw.length; i++) {
         const ch = raw[i];
         if (quote) {
             if (ch === '\\') i++;
             else if (ch === quote) quote = '';
-        } else if (ch === '"' || ch === "'") quote = ch;
+            continue;
+        }
+        if (ch === '"' || (ch === "'" && ['', '{', '[', ',', ':'].includes(last))) quote = ch;
         else if (ch === '{' || ch === '[') depth++;
         else if (ch === '}' || ch === ']') depth--;
+        if (ch.trim()) last = ch;
     }
-    return !!quote || depth > 0;
+    return quote !== '' || depth > 0;
 }
