@@ -593,7 +593,9 @@
         matrixRoom && partnerBotId && $members.length === 2
             ? observeReply(matrixRoom, partnerBotId)
             : readable<LiveState>({});
-    $: composerStops.set($live.stop ? $live.draft?.replyId : undefined);
+    // The steps line keeps its own Stop whenever the composer has none to press
+    let composerShowsStop = false;
+    $: composerStops.set(composerShowsStop && $live.stop ? $live.draft?.replyId : undefined);
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -2093,6 +2095,7 @@
                         partner={$directPartner}
                         inputHint={botPlaceholder}
                         stopWriting={$live.stop}
+                        onStopShown={(shown) => (composerShowsStop = shown)}
                         hasLiveWords={!!$live.draft?.body && $live.draft.state !== "stopped"}
                         allowVoiceNotes={pendingRoom
                             ? false

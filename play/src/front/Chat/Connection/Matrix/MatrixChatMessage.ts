@@ -718,7 +718,8 @@ export class MatrixChatMessage implements ChatMessage {
         Object.assign(this, cards);
         this.content.set(this.getMessageContent());
         this.loadMediaUrl();
-        if (changed) this.onCardsChanged?.();
+        // A reply that only now shows it was being written live: the list is what takes its preview away
+        if (changed || this.liveReplyId) this.onCardsChanged?.();
         if (this.groupTag === undefined && this.groupMembers === undefined) {
             this.groupTag = readMediaGroup(this.event.getOriginalContent());
             if (this.groupTag !== undefined) this.onTagged?.();
