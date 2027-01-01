@@ -28,8 +28,6 @@
     /** The bot's name, for the words "Finish it" sends in a bubble. */
     export let botName = "";
 
-    /** Thinking this long adds that it can take a few minutes. */
-    const SLOW_MS = 30_000;
     /** A Stop the line has not answered by then is offered again. */
     const STOP_ANSWER_MS = 15_000;
     /** Shorter thinking gets no row of its own. */
@@ -91,7 +89,6 @@
         : shown.line;
     $: since = wait ? wait.since : shown?.startedAt ?? 0;
     $: clockWords = long && since > 0 ? stepsClock((now - since) / 1000) : "";
-    $: slow = wait?.what === "thinking" && now - wait.since >= SLOW_MS;
 
     /** A reply that ended some other way than with what its calls did: said in the game's own words. */
     $: special =
@@ -228,9 +225,7 @@
                     {/if}
                     {#if clockWords && !stopping}
                         <small class="bot-steps-clock">
-                            <bdi role="timer">{clockWords}</bdi>{#if slow}<span>&nbsp;· </span><bdi
-                                    >{$LL.chat.botSteps.takesMinutes()}</bdi
-                                >{/if}
+                            <bdi role="timer">{clockWords}</bdi>
                         </small>
                     {/if}
                     {#if stopFailed}

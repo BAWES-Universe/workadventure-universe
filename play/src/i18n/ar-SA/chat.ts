@@ -2,6 +2,21 @@ import type { DeepPartial } from "../DeepPartial";
 import type { Translation } from "../i18n-types";
 
 const chat: DeepPartial<Translation["chat"]> = {
+    fileViewer: {
+        from: "من {name}",
+        fromYou: "منك",
+        opening: "جارٍ الفتح…",
+        download: "تنزيل",
+        downloadFile: "تنزيل {name}",
+        close: "إغلاق",
+        search: "بحث",
+        searchPlaceholder: "بحث في الملف",
+        zoomIn: "تكبير",
+        zoomOut: "تصغير",
+        matchCount: "{current} من {total}",
+        noMatches: "لا توجد نتائج",
+        pageList: "الصفحات",
+    },
     intro: "هنا سجل الدردشة الخاص بك:",
     adventurers: "المستخدمون",
     onlineUsers: "المستخدم المتصل",
@@ -42,7 +57,6 @@ const chat: DeepPartial<Translation["chat"]> = {
         hide: "إخفاء الخطوات",
         thinking: "جارٍ التفكير…",
         thought: "التفكير",
-        takesMinutes: "قد يستغرق هذا بضع دقائق",
         working: "جارٍ العمل…",
         making: "جارٍ إنشاء عمل",
         changing: "جارٍ تعديل عمل",
@@ -749,6 +763,9 @@ const chat: DeepPartial<Translation["chat"]> = {
                 start_expired: "انتهت مهلة بدء المهمة",
             },
             update: "التحقّق من المستجدات",
+            checking: "جارٍ التحقّق…",
+            noNews: "لا جديد حتى الآن",
+            checkFailed: "تعذّر التحقّق. حاول مرة أخرى.",
             progress: {
                 new: "تم الاستلام",
                 working: "قيد العمل",
@@ -1460,6 +1477,7 @@ const chat: DeepPartial<Translation["chat"]> = {
         waiting: "تُزال المخلّفات من هذه الحواسيب عند تشغيل كل منها: {names}.",
         nothing: "لا شيء لمسحه الآن.",
         looking: "ما زلنا نفحص حواسيبك…",
+        lookingGaveUp: "تعذّر إكمال فحص حواسيبك.",
     },
     artifacts: {
         kindApp: "تطبيق مصغّر",

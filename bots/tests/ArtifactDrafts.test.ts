@@ -73,6 +73,15 @@ describe('a file written in parts', () => {
         expect(await store.list('bot1|uuid-1|dm')).toEqual([]);
     });
 
+    it('sends the card line and the preview script with the file when it is saved at last', async () => {
+        const { orbit, context } = setup();
+        const id = (await runArtifactTool('make_artifact', { title: 'Tap', kind: 'app', content: SKELETON, line: 'Tap the dots' }, context)).result.id as string;
+        await write(context, id, 'style', 'a');
+        await write(context, id, 'game', 'b');
+        await runArtifactTool('change_artifact', { id, part: 'help', content: 'c', play: [{ t: 100, key: 'Space' }] }, context);
+        expect((orbit.makeArtifact.mock.calls[0] as unknown[])[1]).toMatchObject({ line: 'Tap the dots', play: [{ t: 100, key: 'Space' }] });
+    });
+
     it('is found again in a later reply, for "Finish it"', async () => {
         const first = setup();
         const id = (await start(first.context)).result.id as string;
