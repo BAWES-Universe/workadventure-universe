@@ -48,6 +48,10 @@
      * A key typed here goes straight to Orbit, which keeps it locked; it is never sent through a chat, and no Brick sees it.
      * The sheet is the place a later "Add a key" for a service with no link of its own plugs into.
      */
+    // No target means the person's own Apps. Map grants are created, signed in, tested
+    // and removed only through their own bot, including after this sheet was closed.
+    export let mapBotId: string | undefined = undefined;
+    export let mapAppName = "";
     export let onClose: () => void;
     /** The app is connected and the person chose Done: open its page */
     export let onDone: (appId: string) => void;
@@ -55,13 +59,13 @@
     export let onOpenListed: ((app: { key: string; name: string }) => void) | undefined = undefined;
 
     type Phase = "empty" | "checking" | "found" | "pick" | "connected";
-    type Trouble = "" | "failed" | "unsure" | "stopped" | "blocked" | "reserved" | "refused";
+    type Trouble = "" | "failed" | "unsure" | "stopped" | "blocked" | "reserved" | "refused" | "test";
 
-    $: text = $LL.chat.brick.apps.addOwn;
+    $: text = mapBotId ? $LL.chat.brick.apps.mapForm : $LL.chat.brick.apps.addOwn;
     let phase: Phase = "empty";
     let link = "";
-    let name = "";
-    let nameTouched = false;
+    let name = mapAppName;
+    let nameTouched = !!name;
     let discovery: Discovery = NO_DISCOVERY;
     let signIn: SignIn = "oauth";
     let sentAs: SentAs = "bearer";
@@ -146,7 +150,7 @@
         keyFrom = "";
         if (signedIn || phase === "connected") return;
         // The clean-up outlives the sheet and tries again until Orbit says the app is gone (or was never there)
-        void removeApp(id);
+        void removeApp(id, mapBotId);
     }
 
     /**
@@ -160,7 +164,7 @@
         if (pending.length > 0) {
             // Those keys are about to be freed (their apps taken away): a form that goes back to the same content makes a new app with a new key
             keyFrom = "";
-            for (const body of pending) void findAndRemove(body);
+            for (const body of pending) void findAndRemove(body, mapBotId);
         }
         await settledCleanups();
     }
@@ -339,12 +343,14 @@
     async function create(body: NewApp, from: string): Promise<string> {
         let known = false;
         try {
-            const id = parseNewAppId(await botApiService.addMyApp(body));
+            const id = parseNewAppId(
+                mapBotId ? await botApiService.createBotMcpServer(mapBotId, body) : await botApiService.addMyApp(body)
+            );
             if (!id) throw new Error("Orbit did not say which app it made");
             known = true;
             if (closed) {
                 // The sheet was closed while Orbit was making it: nobody is left to finish it
-                void removeApp(id);
+                void removeApp(id, mapBotId);
                 throw new Error("The sheet was closed");
             }
             createdId = id;
@@ -402,7 +408,7 @@
         const controller = new AbortController();
         signInAbort = controller;
         try {
-            const result = await signInInPopup(creating, { signal: controller.signal });
+            const result = await signInInPopup(creating, { signal: controller.signal, mapBotId });
             // A window that could not open answers before the app is made: the sheet stays busy until Orbit has answered, so a
             // second tap cannot make a second app
             await creating.catch(() => undefined);
@@ -443,6 +449,19 @@
         // Done is there and the Apps are read again at once: what the app can do is asked for apart, and only said when it
         // comes back while the sheet still shows this app. Orbit may not say (yet): the sheet then just says "Connected".
         phase = "connected";
+        if (mapBotId) {
+            void botApiService
+                .testBotMcpServer(mapBotId, id)
+                .then((result) => {
+                    if (closed || createdId !== id) return;
+                    if (result.success) things = parseThings({ things: result.toolNames });
+                    else trouble = "test";
+                })
+                .catch(() => {
+                    if (!closed && createdId === id) trouble = "test";
+                });
+            return;
+        }
         loadMyApps(true).catch((error: unknown) => console.warn("Could not read your apps", error));
         void botApiService
             .getMyAppThings(id)
@@ -535,13 +554,13 @@
                 <span class="hint" data-testid="addAppLinkHelp">{text.linkHelp()}</span>
             {/if}
         </label>
-        {#if phase === "empty"}
+        {#if phase === "empty" && !mapBotId}
             <a
                 class="what"
                 href="https://modelcontextprotocol.io/docs/getting-started/intro"
                 target="_blank"
                 rel="noopener noreferrer"
-                data-testid="addAppWhatIsMcp">{text.whatIsMcp()} ↗</a
+                data-testid="addAppWhatIsMcp">{$LL.chat.brick.apps.addOwn.whatIsMcp()} ↗</a
             >
         {/if}
         {#if phase === "empty" || phase === "checking"}
@@ -759,7 +778,9 @@
         {/if}
     {/if}
 
-    {#if trouble === "failed"}
+    {#if trouble === "test"}
+        <p class="bad" role="alert">{$LL.chat.brick.apps.mapBot.testFailed()}</p>
+    {:else if trouble === "failed"}
         <p class="bad" data-testid="addAppFailed">{orbitWords || text.failed()}</p>
     {:else if trouble === "unsure"}
         <p class="bad" data-testid="addAppUnsure">{text.unsure()}</p>
