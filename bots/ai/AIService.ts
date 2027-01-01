@@ -4426,7 +4426,7 @@ ${toolsOffClosing()}`;
 
     /**
      * A call one Brick made for another has to be counted before it makes the next one. Orbit keeps the same report sent twice as one
-     * call, so it is sent again. False when it still could not be: the run stops there, and the report goes on being sent later.
+     * call, so it is sent again. False when it still could not be: no further model call is made, and the report goes on being sent later.
      */
     private async countWorkCall(send: () => Promise<boolean>): Promise<boolean> {
         const wait = (ms: number) =>
@@ -5709,6 +5709,8 @@ ${toolsOffClosing()}`;
      * the model and its tools go on until `final` is called (that call ends it, after it ran), the model stops calling tools, or the steps
      * are used up. Every model call is its own usage row on the task channel under the run's id, so what a run costs is on the books call by
      * call. `permit` is asked before every model call and every tool: a run that was paused, finished, deleted or changed stops there.
+     * A caller whose permit also lets a model call in (and may refuse for want of replies) gives `beforeTool`, asked before a tool instead.
+     * `uncounted`: a call Orbit never confirmed it counted. The same work must not be run again: it would pay for a second call.
      */
     async runBrickTask(opts: {
         botId: string;
@@ -5723,10 +5725,11 @@ ${toolsOffClosing()}`;
          * the route that serves these calls, when it can be named: a work card records it before the first model call.
          */
         permit: (paidBy?: 'universe', route?: WorkTurn['route']) => Promise<boolean>;
+        beforeTool?: () => Promise<boolean>;
         runTool: (name: string, args: Record<string, unknown>, last?: boolean) => Promise<string>;
         final: string;
         usage: { runId: string; attempt: number; userId?: string };
-    }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'failed'; error?: string; status?: number; refusal?: string }> {
+    }): Promise<{ ended: 'final' | 'no_tool' | 'steps' | 'not_permitted' | 'resting' | 'uncounted' | 'failed'; error?: string; status?: number; refusal?: string }> {
         // Asked as the owner, as their own reply is: a Brick that is out visiting is otherwise asked about for nobody, and would be served
         // Universe AI for a check on its owner's own key
         const resolved = await this.resolveProvider(opts.providerId, opts.botId, opts.usage.userId ? { asker: opts.usage.userId } : undefined);
@@ -5795,9 +5798,11 @@ ${toolsOffClosing()}`;
                 { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
             );
             // Only work one Brick does for another goes no further uncounted. A goal's or task's waits for one try, and its report goes on being sent by itself
+            let uncounted = false;
             if (!opts.usage.runId.startsWith('work:')) await report();
-            else if (!(await this.countWorkCall(report))) return { ended: 'failed', error: 'The call could not be counted' };
+            else uncounted = !(await this.countWorkCall(report));
             if (errored) {
+                if (uncounted) return { ended: 'uncounted' };
                 return {
                     ended: 'failed', error: failed ?? meta?.errorText ?? 'The model did not answer',
                     ...(meta?.errorStatus ? { status: meta.errorStatus } : {}),
@@ -5807,6 +5812,7 @@ ${toolsOffClosing()}`;
             }
             const pending = Array.from(calls.values()).filter((call) => call.name.trim() !== '');
             if (pending.length === 0) {
+                if (uncounted) return { ended: 'uncounted' };
                 if (nudged || round >= opts.maxSteps) return { ended: 'no_tool' };
                 nudged = true;
                 user = `${opts.user}\n\nAnswer by calling a tool this time: end the check by calling ${opts.final}, not with plain words.`;
@@ -5814,8 +5820,9 @@ ${toolsOffClosing()}`;
             }
             const results: { id: string; name: string; text: string }[] = [];
             let finished = false;
-            for (const call of pending) {
-                if (!(await opts.permit(paidBy, route))) return { ended: 'not_permitted' };
+            // Uncounted: only an answer already given is still taken. Nothing that would need another model call is started
+            for (const call of uncounted ? pending.slice(0, 1).filter((first) => first.name === opts.final) : pending) {
+                if (!(await (opts.beforeTool ? opts.beforeTool() : opts.permit(paidBy, route)))) return { ended: 'not_permitted' };
                 const args = this.safeParseToolArgs(call.arguments || '{}');
                 let text: string;
                 try {
@@ -5832,6 +5839,7 @@ ${toolsOffClosing()}`;
                 }
             }
             if (finished) return { ended: 'final' };
+            if (uncounted) return { ended: 'uncounted' };
             room.add(stepOf(round, content, pending, results, reasoning));
         }
         return { ended: 'steps' };
