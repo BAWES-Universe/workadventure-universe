@@ -2219,6 +2219,14 @@ export class AIService {
                         allowance = await ask();
                     }
                 }
+                // Stopped while it was being asked: nothing is made. A place just taken is held, so the turn's end gives it back
+                if (allowance && abortSignal?.aborted) {
+                    if (!('limit' in allowance) && replyTurn && asked) {
+                        replyTurn.replyId = asked;
+                        this.replyPlaces.hold(botId, asked, adminApiService || this.adminApiService);
+                    }
+                    return;
+                }
                 if (allowance && 'limit' in allowance) {
                     const { limit, resetsAt, who } = allowance;
                     yield { content: '', done: true, replyLimit: { limit, resetsAt, who }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };

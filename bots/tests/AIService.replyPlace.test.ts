@@ -238,6 +238,28 @@ describe("AIService: a reply holds its place while it is being made", () => {
         expect(h.askedWith()).toHaveLength(1);
     });
 
+    it.each([
+        ["the first time", []],
+        ["again after a wait", [WAIT]],
+    ])("makes nothing, and gives the place back, when stopped while it is being asked %s", async (_when, before) => {
+        const stopped = new AbortController();
+        const h = await harness({ person: { dmEventId: "$event-9" } });
+        for (const answer of before) h.adminApi.checkReplyAllowance.mockResolvedValueOnce(answer);
+        h.adminApi.checkReplyAllowance.mockImplementationOnce(async () => {
+            stopped.abort();
+            return { allowed: true };
+        });
+        vi.useFakeTimers();
+        const answered = h.reply("dm", false, stopped.signal);
+        await vi.advanceTimersByTimeAsync(10_000);
+        const chunks = await answered;
+        vi.useRealTimers();
+        expect(chunks).toEqual([]);
+        expect(hoisted.generateStream).not.toHaveBeenCalled();
+        expect(h.adminApi.trackAIUsage).not.toHaveBeenCalled();
+        expect(h.adminApi.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$event-9" }] }]]);
+    });
+
     it("stops waiting when the person stops it", async () => {
         const stopped = new AbortController();
         const h = await harness({ allowance: WAIT, person: { dmEventId: "$event-7" } });
@@ -326,6 +348,20 @@ describe("AIService: a usage report is sent until Orbit has it", () => {
         await vi.advanceTimersByTimeAsync(20 * 60_000);
         expect(h.adminApi.replyPlaces).not.toHaveBeenCalled();
         expect(h.adminApi.trackAIUsage).toHaveBeenCalledTimes(6);
+    });
+
+    it("still sends a report it gave up on when the server stops, and not again once Orbit has it", async () => {
+        const h = await harness({ person: { dmEventId: "$event-1" } });
+        h.adminApi.trackAIUsage.mockResolvedValue(false);
+        vi.useFakeTimers();
+        await h.reply("dm");
+        await vi.advanceTimersByTimeAsync(20 * 60_000);
+        expect(h.adminApi.trackAIUsage).toHaveBeenCalledTimes(6);
+        h.adminApi.trackAIUsage.mockResolvedValue(true);
+        await h.service.sendUnconfirmedUsage();
+        await h.service.sendUnconfirmedUsage();
+        expect(h.adminApi.trackAIUsage).toHaveBeenCalledTimes(7);
+        expect(gaveUp()).toHaveLength(1);
     });
 
     it("sends a report once when Orbit's answer can't change, and lets the place go", async () => {

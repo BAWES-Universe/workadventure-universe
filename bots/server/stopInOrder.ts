@@ -4,8 +4,10 @@ import { noLongerThan } from './noLongerThan';
 
 /** How long shutdown waits for direct messages being answered. */
 const DM_SHUTDOWN_GRACE_MS = 8000;
-/** How long the last sending of usage reports is given. */
+/** How long a sending of usage reports is given when stopping. */
 const REPORTS_SHUTDOWN_MS = 3000;
+/** What all the limits of a stop add up to (see BotManager): nothing here waits past it. */
+const STOP_MS = 29_000;
 
 /** What takes time to stop. */
 export interface ToStop {
@@ -22,6 +24,7 @@ export interface ToStop {
 
 /** Stops them in order. All of it together stays under the container's stop time (docker-compose.bots.yaml). */
 export async function stopInOrder({ router, bridge, purges, devices, api, bots, reports }: ToStop): Promise<void> {
+    const began = Date.now();
     // Direct messages already taken in get their answer first; new ones go back to Synapse for the next bot server.
     // Waiting messages a drain took but hasn't started on go back in line (before the shared store closes), and the
     // ones being answered get the same time. Kept under the container's stop grace, so nothing is killed mid-way.
@@ -50,4 +53,9 @@ export async function stopInOrder({ router, bridge, purges, devices, api, bots, 
     // Shutdown bot manager (disconnects all bots)
     await bots.shutdown();
     await sending;
+
+    // A reply that ended while the Bricks were stopping reported after that sending began: what is unconfirmed goes once
+    // more, in what is left of the stop's time
+    const left = Math.min(REPORTS_SHUTDOWN_MS, STOP_MS - (Date.now() - began));
+    if (reports && left > 0) await noLongerThan(left, 'usage reports', reports.sendUnconfirmedUsage());
 }

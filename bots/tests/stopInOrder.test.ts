@@ -60,7 +60,17 @@ describe('Stopping the bot server', () => {
             bots: { saveMemoryBeforeStopping: async () => undefined, shutdown: async () => void order.push('bots') } as never,
             reports: { sendUnconfirmedUsage: async () => void order.push('reports') },
         });
-        // Usage reports go after what can still make one has ended
-        expect(order).toEqual(['spoken turns', 'api', 'reports', 'bots']);
+        // Usage reports go after what can still make one has ended, and once more for a reply that ended while the Bricks stopped
+        expect(order).toEqual(['spoken turns', 'api', 'reports', 'bots', 'reports']);
+    });
+
+    it('sends what a reply reported while the Bricks were stopping before the stop ends', async () => {
+        const pending: string[] = [];
+        const sent: string[] = [];
+        await stopInOrder({
+            bots: { saveMemoryBeforeStopping: async () => undefined, shutdown: async () => void pending.push('late reply') } as never,
+            reports: { sendUnconfirmedUsage: async () => void sent.push(...pending.splice(0)) },
+        });
+        expect(sent).toEqual(['late reply']);
     });
 });
