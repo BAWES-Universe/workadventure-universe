@@ -790,6 +790,17 @@ let fallingBack = false;
 let microphoneAttempts = 0;
 let cameraAttempts = 0;
 
+/** Whether asking for the microphone can no longer bring a prompt up, as the player has already allowed it. */
+async function microphoneAlreadyAllowed(): Promise<boolean> {
+    try {
+        const permission = await navigator.permissions.query({ name: "microphone" as PermissionName });
+        return permission.state === "granted";
+    } catch {
+        // This browser does not say
+        return false;
+    }
+}
+
 /** Runs what makes us ask again after a failure: that is the same attempt, not a newer request. */
 function asFallback(askAgain: () => void): void {
     fallingBack = true;
@@ -961,12 +972,19 @@ export const rawLocalStreamStore = derived<[typeof mediaStreamConstraintsStore],
                                 type: "error",
                                 error: e instanceof Error ? e : new Error("An unknown error happened"),
                             });
+                            // A refusal of both is the player's answer: do not put the prompt up again for the
+                            // microphone. With no stream yet, audio only is tried as it always was.
+                            const refused = e instanceof Error && e.name === "NotAllowedError";
+                            const mayAsk = !refused || !currentStream || (await microphoneAlreadyAllowed());
                             // Let's try without video constraints
                             //if (constraints.video !== false) {
                             asFallback(() => {
                                 requestedCameraState.disableWebcam();
-                                // With a stream already there, that alone never asks for the microphone
-                                if (microphoneStillWaits()) requestedMicrophoneState.askForMicrophoneAgain();
+                                if (!microphoneStillWaits()) return;
+                                // With a stream already there, that alone never asks for the microphone. Not asked
+                                // for, it shows as off, until the player turns it on
+                                if (mayAsk) requestedMicrophoneState.askForMicrophoneAgain();
+                                else requestedMicrophoneState.setForNewRequest(false);
                             });
                         } else if (!constraints.video && !constraints.audio) {
                             console.error("Error. getUserMedia called with no audio and no video.");

@@ -477,6 +477,37 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         unsubscribe();
     });
 
+    const refusal = () => Object.assign(new Error("Permission denied"), { name: "NotAllowedError" });
+
+    it("does not prompt for the microphone again after both were refused, and shows it off", async () => {
+        const { media, wait, fail, unsubscribe } = await cameraAndMicrophoneTogether();
+        devices.asked = 0;
+        await fail(refusal());
+        await wait();
+
+        expect(devices.asked).toBe(0);
+        expect(get(media.requestedMicrophoneState)).toBe(false);
+        expect(get(media.requestedCameraState)).toBe(false);
+        unsubscribe();
+    });
+
+    it("still asks for a microphone already allowed when the camera beside it is refused", async () => {
+        Object.defineProperty(navigator, "permissions", {
+            configurable: true,
+            value: { query: () => Promise.resolve({ state: "granted" }) },
+        });
+        const { media, wait, fail, microphones, unsubscribe } = await cameraAndMicrophoneTogether();
+        devices.asked = 0;
+        await fail(refusal());
+        await wait();
+
+        expect(devices.asked).toBe(1);
+        expect(microphones()).toBe(1);
+        expect(get(media.requestedMicrophoneState)).toBe(true);
+        unsubscribe();
+        Reflect.deleteProperty(navigator, "permissions");
+    });
+
     it("keeps the camera asked for with a microphone that is no longer there", async () => {
         const { media, fail, unsubscribe } = await cameraAndMicrophoneTogether(undefined, "unplugged-microphone");
         await fail(cameraGone());
