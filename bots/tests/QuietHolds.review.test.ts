@@ -801,7 +801,7 @@ describe('a held question and its fixed answer (review of 68f0a1c0)', () => {
             nextPlayerId: -1,
             loadedBots: new Set(['brick']),
             conversationMemory: new ConversationMemory(),
-            keepSaid: () => void order.push('exchange'),
+            keepPersonLine: () => void order.push('exchange'),
             replyNow: async (_bot: string, _person: unknown, text: string) => {
                 if (text === 'first') await new Promise<void>((resolve) => (release = resolve));
                 order.push(text);
