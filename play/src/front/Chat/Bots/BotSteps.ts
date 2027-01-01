@@ -78,8 +78,6 @@ const STATES = ["working", "done", "stopped"];
 const WAITS = ["thinking", "working"];
 const BUILD_STATES = ["building", "unfinished", "done"];
 const ARTIFACT_KINDS = ["app", "page", "markdown", "svg"];
-/** A file has at most this many parts; a larger number is not one the bot server writes. */
-const PARTS_MAX = 1000;
 const STEP_STATES = ["running", "done", "failed", "unknown", "waiting"];
 /** A step opens to at most this many lines. */
 const SHOWS_MAX = 8;
@@ -163,8 +161,9 @@ function buildOf(value: unknown): BotBuild | undefined {
     };
 }
 
+/** A count of a file's parts. The bot server limits a file by its size, never by how many parts it is written in. */
 function parts(value: unknown): number | undefined {
-    return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= PARTS_MAX ? value : undefined;
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
 /**

@@ -3401,7 +3401,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // Both tries are one message to Matrix: a first try that arrived but whose answer was lost is not sent twice.
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => {
+                        // Someone may have joined while the first try was out
+                        if (!alone()) throw error;
+                        return out.sendMessage(botUserId, event.room_id, content, txnId);
+                    })
                     .catch(async (error) => {
                         console.warn(`[MatrixDmBridge] Could not send a Brick suggestion from bot ${botId}:`, error?.message ?? error);
                         // Two answers that never came (timeouts, a 5xx) do not say the card was NOT delivered: the claim is given back only when the room was read and the card is not in it.
@@ -3442,7 +3446,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const txnId = randomUUID();
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => {
+                        // Someone may have joined while the first try was out
+                        if (!alone()) throw error;
+                        return out.sendMessage(botUserId, event.room_id, content, txnId);
+                    })
                     .then(
                         (eventId) => {
                             // A send that was suppressed resolves with no event id: no card reached the chat, so no typed yes may accept it
@@ -3462,7 +3470,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 const content = { msgtype: 'm.text', body: ask || name, [APP_OFFER_KEY]: { topic: appTopic, app, name, connectKind, state, connectionId, ask, asked, other }, [NOTICE_TXN_KEY]: txnId };
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => {
+                        // Someone may have joined while the first try was out
+                        if (!alone()) throw error;
+                        return out.sendMessage(botUserId, event.room_id, content, txnId);
+                    })
                     .catch(async (error) => {
                         console.warn(`[MatrixDmBridge] Could not send an App offer from bot ${botId}:`, error?.message ?? error);
                         // The same as the Brick suggestion: two answers that never came do not say the card was NOT delivered. The claim goes back only when the room was read and the card is not in it
@@ -3509,7 +3521,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 await out
                     .sendMessage(botUserId, event.room_id, content, txnId)
                     // The card alone is tried once more, under the same id so one whose answer was lost is not posted twice. Nothing is made again
-                    .catch(() => out.sendMessage(botUserId, event.room_id, content, txnId))
+                    .catch((error) => {
+                        // Someone may have joined while the first try was out
+                        if (!alone()) throw error;
+                        return out.sendMessage(botUserId, event.room_id, content, txnId);
+                    })
                     .then(landed, async (error) => {
                         const there = await this.noticeInRoom(botUserId, event.room_id, txnId);
                         if (there) return landed(there);
