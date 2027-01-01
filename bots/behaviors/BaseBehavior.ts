@@ -2,7 +2,7 @@
  * BaseBehavior - Abstract base class for all bot behaviors
  */
 
-import { ALREADY_FINISHED_LINE, alreadyFinishedLine, isBareStop, wentOutLines } from '../server/SharedTurn';
+import { ALREADY_FINISHED_LINE, alreadyFinishedLine, CHECKS_PER_REPLY, isBareStop, wentOutLines } from '../server/SharedTurn';
 import { BotClient } from '../client/BotClient';
 import { typedLanguages } from '../voice/NoteWords';
 import type { PositionInterface } from '../../play/src/front/Connection/ConnexionModels';
@@ -62,6 +62,8 @@ export interface ConversationState {
     generation: number;
     /** The id of the reply being written, which the Stop on its line names (#2346) */
     replyId?: string;
+    /** Messages sent during this reply that the classifier has read (see CHECKS_PER_REPLY) */
+    checks?: number;
     /** LLM-generated answers for 'answer' classifications, drained after stream finishes */
     pendingAnswers: string[];
     /** LLM-generated acknowledgment for 'update', sent before new generation starts */
@@ -1850,6 +1852,7 @@ export abstract class BaseBehavior {
         state.currentTask = currentTask || state.currentTask;
         state.generation = (state.generation || 0) + 1;
         state.replyId = crypto.randomUUID();
+        state.checks = 0;
         state.abortController = new AbortController();
         // The last reply's bubble is not this one: a Stop before the first word must not mark it
         state.activeResponseId = undefined;
@@ -2426,6 +2429,13 @@ export abstract class BaseBehavior {
             await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, 'queue', true, heardAt, heard);
             return 'queued';
         }
+
+        // A flood must not buy a paid read per message (see CHECKS_PER_REPLY): past it, a message waits unread, and a bare "stop" is still acted on
+        if ((state.checks ?? 0) >= CHECKS_PER_REPLY && !isBareStop(originalMessage)) {
+            await this.enqueueMessage(senderId, originalMessage, augmentedMessage, url, mediaType, mimeType, galleryUrls, undefined, false, heardAt, heard);
+            return 'queued';
+        }
+        state.checks = (state.checks ?? 0) + 1;
 
         const interruptedGen = state.generation;
         const currentTask = state.currentTask || originalMessage;
