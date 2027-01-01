@@ -2,19 +2,17 @@
     import { onDestroy, tick } from "svelte";
     import { locale } from "../../../i18n/i18n-svelte";
     import { discoverWords } from "../../../i18n/discover";
-    import { sharePanelWords } from "../../../i18n/sharePanel";
     import { SEARCH_MAX } from "../../../common/Discover";
     import { localUserStore } from "../../Connection/LocalUserStore";
-    import { openSharePanel } from "../Share/open";
-    import { getListedArtifact, getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
-    import { append, emptyPage, fresh, home, readPage, sameItem, type Query } from "./model";
+    import { getPage, getShelves, type DiscoverCard, type Shelf, type Format } from "./api";
+    import { append, emptyPage, fresh, home, readPage, type Query } from "./model";
     import { openCard } from "./target";
     import Card from "./Card.svelte";
     import SavedTabs from "./Saved/SavedTabs.svelte";
-    import { IconChevronLeft, IconSearch, IconX } from "@wa-icons";
+    import { IconSearch, IconX } from "@wa-icons";
 
     export let visible: boolean;
-    export let focus: { artifactId?: string; maker?: string; yours?: boolean } | undefined = undefined;
+    export let focus: { artifactId?: string; maker?: string } | undefined = undefined;
 
     let expanded = false;
     let view: HTMLElement;
@@ -23,12 +21,6 @@
     let shelves: Shelf[] = [];
     let page = emptyPage();
     let picks: DiscoverCard[] = [];
-    // The maker's own card, when they came from Share to see it: first on the home view, and marked for them alone
-    let mine: DiscoverCard | undefined;
-    $: ownId = focus?.yours ? focus.artifactId : undefined;
-    $: panelWords = sharePanelWords($locale);
-    $: first = mine && home(query) ? mine : undefined;
-    $: fresher = first ? page.items.filter((card) => !sameItem(card, first)) : [];
     let since = 0;
     let recorded = false;
     let loading = false;
@@ -102,9 +94,7 @@
         if (destination !== lastFocus) {
             lastFocus = destination;
             input = "";
-            // To see their own card the maker lands on the home view; any other link to one creation shows it alone
-            query = { ...fresh(), artifactId: destination?.yours ? undefined : destination?.artifactId };
-            mine = undefined;
+            query = { ...fresh(), artifactId: destination?.artifactId };
             pages = 1;
             scroll = 0;
         } else if (wasVisible) return;
@@ -124,20 +114,12 @@
         if (!more) {
             page = emptyPage();
             picks = [];
-            mine = undefined;
         }
         try {
-            const own = !more && home(selected) && focus?.yours ? focus.artifactId : undefined;
-            const [rows, first, chosen, listed] = await Promise.all([
+            const [rows, first, chosen] = await Promise.all([
                 more ? shelves : getShelves(),
                 readPage(selected, start),
                 !more && home(selected) ? getPage("picks", "").catch(() => undefined) : undefined,
-                // No longer listed: Discover reads as it always does
-                own
-                    ? getListedArtifact(own)
-                          .then((found) => found.item)
-                          .catch(() => undefined)
-                    : undefined,
             ]);
             if (request !== turn) return;
             let current = first;
@@ -151,7 +133,6 @@
             // eslint-disable-next-line require-atomic-updates -- The request generation is checked after each await.
             shelves = rows;
             if (!more) picks = chosen?.items ?? [];
-            if (!more && home(selected)) mine = listed;
             if (home(selected) && !focus?.maker) visit();
             if (more) pages++;
             // eslint-disable-next-line require-atomic-updates -- A newer request invalidates this entire turn.
@@ -211,16 +192,6 @@
 </script>
 
 <section class="gallery ph-no-capture" bind:this={view} dir={lang === "ar" ? "rtl" : "ltr"} aria-label={words.title}>
-    {#if ownId}
-        <button
-            type="button"
-            class="back"
-            data-testid="discoverBackToShare"
-            on:click={() => openSharePanel(ownId ?? "")}
-        >
-            <span class="turn" aria-hidden="true"><IconChevronLeft font-size="18" /></span>{panelWords.backToShare}
-        </button>
-    {/if}
     {#if !expanded}
         <form role="search" on:submit|preventDefault={search}>
             <button type="submit" aria-label={words.search}><IconSearch font-size="17" /></button>
@@ -264,20 +235,7 @@
         </div>
     {/if}
     <SavedTabs {visible} {focus} home={home(query) && !error} onOpen={open} bind:expanded>
-        {#if first}
-            <div class="title">
-                <h3>{heading ?? ""}</h3>
-                <button type="button" data-testid="discoverAllNew" on:click={() => select({ ...fresh(), allNew: true })}
-                    >{words.seeAll}</button
-                >
-            </div>
-            <div class="grid">
-                <Card card={first} yours onOpen={open} />
-                {#each fresher.slice(0, 5) as card (card.listingId)}
-                    <Card {card} onOpen={open} />
-                {/each}
-            </div>
-        {:else if home(query) && picks.length}
+        {#if home(query) && picks.length}
             <div class="title">
                 <h3>{words.picks}</h3>
                 <small>{words.pickedBy}</small>
@@ -289,7 +247,7 @@
                 {/each}
             </div>
         {/if}
-        {#if page.items.length && !first}
+        {#if page.items.length}
             {#if home(query)}
                 <div class="title">
                     <h3>{newer.length ? words.since.replace("{date}", visitDate(since, $locale)) : heading}</h3>
@@ -305,7 +263,7 @@
                     <Card {card} onOpen={open} />
                 {/each}
             </div>
-        {:else if !loading && !error && !first}
+        {:else if !loading && !error}
             <p role="status">{query.search ? words.noResults : words.empty}</p>
         {/if}
         {#if loading}
@@ -439,22 +397,6 @@
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 16px 10px;
-    }
-    .back {
-        display: flex;
-        align-items: center;
-        gap: 4px;
-        align-self: flex-start;
-        min-height: 32px;
-        font-size: 14px;
-        font-weight: 600;
-        color: #d7c7ff;
-    }
-    .gallery[dir="rtl"] .turn {
-        transform: scaleX(-1);
-    }
-    .turn {
-        display: inline-flex;
     }
     .games {
         text-align: start;

@@ -214,26 +214,14 @@ export const screenSharingLocalStreamStore = derived<Readable<MediaStreamConstra
             return;
         }
 
-        // The picker can stay open while the request changes: Stop, leaving the conversation, or a newer Start.
-        let outdated = false;
-
         (async () => {
             try {
                 stopScreenSharing();
-                const stream = await currentStreamPromise;
-
-                if (outdated) {
-                    // Nobody asks for this pick any more: release it before anything can send it.
-                    stream?.getTracks().forEach((track) => track.stop());
-                    return;
-                }
-                currentStream = stream;
+                currentStream = await currentStreamPromise;
 
                 // If stream ends (for instance if user clicks the stop screen sharing button in the browser), let's close the view
-                for (const track of stream.getTracks()) {
+                for (const track of currentStream.getTracks()) {
                     track.onended = () => {
-                        // A track of an earlier share must not close a newer one
-                        if (currentStream !== stream) return;
                         stopScreenSharing();
                         requestedScreenSharingState.disableScreenSharing();
                         previousComputedVideoConstraint = false;
@@ -251,8 +239,6 @@ export const screenSharingLocalStreamStore = derived<Readable<MediaStreamConstra
                 });
                 return;
             } catch (e) {
-                // The failure of a pick that was already given up on says nothing about the current one
-                if (outdated) return;
                 currentStream = undefined;
                 requestedScreenSharingState.disableScreenSharing();
                 console.info("Error. Unable to share screen.", e);
@@ -262,11 +248,6 @@ export const screenSharingLocalStreamStore = derived<Readable<MediaStreamConstra
                 });
             }
         })().catch((e) => console.error(e));
-
-        // Svelte calls this before the store computes again, and when it loses its last subscriber
-        return () => {
-            outdated = true;
-        };
     }
 );
 

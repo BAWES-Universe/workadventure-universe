@@ -1,5 +1,5 @@
-import type { MatrixClient, RoomMember } from "matrix-js-sdk";
-import { EventType, MatrixEvent, RoomMemberEvent } from "matrix-js-sdk";
+import type { MatrixClient, MatrixEvent, RoomMember } from "matrix-js-sdk";
+import { RoomMemberEvent } from "matrix-js-sdk";
 import type { Writable } from "svelte/store";
 import { get, writable } from "svelte/store";
 import type { ChatRoomMember, ChatRoomMembership, memberTypingInformation } from "../ChatConnection";
@@ -34,29 +34,6 @@ export class MatrixChatRoomMember implements ChatRoomMember {
         this.pictureMxc = writable(this.roomMember.getMxcAvatarUrl());
         this.pictureStore = changingMatrixAvatarStore(client, this.pictureMxc, 24);
         this.startHandlingChatRoomMemberEvents();
-        // Built while they are already typing: that was said before anyone here listened, and it isn't said again.
-        if (this.roomMember.typing) this.showTyping();
-    }
-
-    /**
-     * After a gap in the sync the SDK moves the room to a copy of its state, with new member objects. The old ones
-     * hear nothing more, so the new one is listened to from here on.
-     */
-    follow(roomMember: RoomMember): void {
-        if (roomMember === this.roomMember) return;
-        // The copy doesn't know who was typing: told here, so a later "stopped" is still heard as a change.
-        if (this.roomMember.typing) {
-            roomMember.setTypingEvent(
-                new MatrixEvent({ type: EventType.Typing, content: { user_ids: [roomMember.userId] } })
-            );
-        }
-        this.stopHandlingChatRoomMemberEvents();
-        this.roomMember = roomMember;
-        this.startHandlingChatRoomMemberEvents();
-        this.name.set(roomMember.name);
-        this.membership.set(roomMember.membership ?? "unknown");
-        this.permissionLevel.set(MatrixChatRoomMember.getPermissionLevel(roomMember.powerLevelNorm));
-        this.refreshPicture();
     }
 
     private startHandlingChatRoomMemberEvents(): void {
@@ -64,22 +41,6 @@ export class MatrixChatRoomMember implements ChatRoomMember {
         this.roomMember.on(RoomMemberEvent.PowerLevel, this.handleRoomMemberPowerLevel);
         this.roomMember.on(RoomMemberEvent.Name, this.handleRoomMemberName);
         this.roomMember.on(RoomMemberEvent.Typing, this.handleRoomMemberTyping);
-    }
-
-    private stopHandlingChatRoomMemberEvents(): void {
-        this.roomMember.off(RoomMemberEvent.Membership, this.handleRoomMemberMembership);
-        this.roomMember.off(RoomMemberEvent.PowerLevel, this.handleRoomMemberPowerLevel);
-        this.roomMember.off(RoomMemberEvent.Name, this.handleRoomMemberName);
-        this.roomMember.off(RoomMemberEvent.Typing, this.handleRoomMemberTyping);
-    }
-
-    private showTyping(): void {
-        const memberInformation: memberTypingInformation = {
-            id: this.id,
-            name: get(this.name),
-            pictureStore: this.pictureStore,
-        };
-        this.isTypingInformation.set(memberInformation);
     }
 
     private onRoomMemberMembership(ev: MatrixEvent, member: RoomMember) {
@@ -94,7 +55,12 @@ export class MatrixChatRoomMember implements ChatRoomMember {
     private onRoomMemberTyping(ev: MatrixEvent, member: RoomMember) {
         this.clearTypingGrace();
         if (member.typing) {
-            this.showTyping();
+            const memberInformation: memberTypingInformation = {
+                id: this.id,
+                name: get(this.name),
+                pictureStore: this.pictureStore,
+            };
+            this.isTypingInformation.set(memberInformation);
             return;
         }
         if (get(this.isTypingInformation) === null) return;
@@ -153,7 +119,10 @@ export class MatrixChatRoomMember implements ChatRoomMember {
     }
 
     destroy() {
-        this.stopHandlingChatRoomMemberEvents();
+        this.roomMember.off(RoomMemberEvent.Membership, this.handleRoomMemberMembership);
+        this.roomMember.off(RoomMemberEvent.PowerLevel, this.handleRoomMemberPowerLevel);
+        this.roomMember.off(RoomMemberEvent.Name, this.handleRoomMemberName);
+        this.roomMember.off(RoomMemberEvent.Typing, this.handleRoomMemberTyping);
         this.clearTypingGrace();
     }
 }

@@ -212,11 +212,51 @@ export class SpokenVoice {
     }
 }
 
-/** A WAV from the voice worker as MP3, mono, 24 kHz, about 48 kbit/s, or null when ffmpeg could not. */
+/*
+ * The board plays a spoken answer as it was made, and a speech provider leaves it far quieter than a song. So the quiet and
+ * loud parts are first brought closer, then the whole line is lifted to about LOUDNESS LUFS, with a limiter holding the peaks.
+ */
+/** The deep bass is cut first: the board's small speaker can't play it, and it takes room the voice could use. Then the compressor. */
+const LEVEL = 'highpass=f=150,acompressor=threshold=-30dB:ratio=3:attack=5:release=80';
+const LOUDNESS = -14;
+/** What the limiter takes off again, so it is added to the lift. */
+const LIMITED_DB = 2.5;
+/**
+ * The limiter reads samples, and MP3 adds a little above them, so it stops short of the -1.5 dB the peaks should stay near.
+ * `latency` makes up for its 5 ms delay, which would otherwise cut that much off the end of the line.
+ */
+const CEILING = 'alimiter=limit=-3.5dB:attack=5:release=60:level=disabled:latency=1';
+/** A line quieter than this holds no speech to lift, and no line is lifted by more than this many dB. */
+const SILENT_LUFS = -60;
+const MOST_LIFT_DB = 30;
+
+const FROM_WAV = ['-hide_banner', '-nostats', '-f', 'wav', '-i', 'pipe:0', '-vn', '-ac', '1'];
+
+/** The meter reads nothing from a line shorter than 0.4 seconds ("Yes"), so one it could not read is heard over and over. */
+const AGAIN = 'aloop=loop=7:size=480000';
+
+/** The loudness of this line after the compressor, or null when nothing could be read: too short, silent or ffmpeg failed. */
+async function loudnessOf(wav: Buffer, ffmpegPath: string, filters: string): Promise<number | null> {
+    const result = await runCommand(ffmpegPath, [...FROM_WAV, '-af', `${filters},ebur128=framelog=verbose`, '-f', 'null', '-'], wav, { timeoutMs: 10_000, maxOutputBytes: 1024 }).catch(() => null);
+    if (!result || result.code !== 0 || result.stopped) return null;
+    // The summary at the end: the lines before it carry no "I:" of their own at this log level
+    const loudness = Number(/Integrated loudness:\s+I:\s+(-?\d+(?:\.\d+)?) LUFS/.exec(result.stderr)?.[1]);
+    return loudness > SILENT_LUFS ? loudness : null;
+}
+
+/** The filters that bring this line to a steady loudness, or none when it could not be measured or holds no sound. */
+async function levelling(wav: Buffer, ffmpegPath: string): Promise<string[]> {
+    const loudness = (await loudnessOf(wav, ffmpegPath, LEVEL)) ?? (await loudnessOf(wav, ffmpegPath, `${LEVEL},${AGAIN}`));
+    if (loudness === null) return [];
+    const lift = Math.min(LOUDNESS - loudness + LIMITED_DB, MOST_LIFT_DB);
+    return ['-af', `${LEVEL},volume=${lift.toFixed(1)}dB,${CEILING}`];
+}
+
+/** A WAV from the voice worker as MP3, mono, 24 kHz, about 48 kbit/s, at a steady loudness, or null when ffmpeg could not. */
 export async function wavToMp3(wav: Buffer, ffmpegPath = process.env.FFMPEG_PATH ?? '/usr/bin/ffmpeg'): Promise<Buffer | null> {
     const result = await runCommand(
         ffmpegPath,
-        ['-hide_banner', '-loglevel', 'error', '-f', 'wav', '-i', 'pipe:0', '-vn', '-ac', '1', '-ar', '24000', '-c:a', 'libmp3lame', '-b:a', '48k', '-f', 'mp3', 'pipe:1'],
+        [...FROM_WAV, '-loglevel', 'error', ...(await levelling(wav, ffmpegPath)), '-ar', '24000', '-c:a', 'libmp3lame', '-b:a', '48k', '-f', 'mp3', 'pipe:1'],
         wav,
         { timeoutMs: 20_000, maxOutputBytes: 4 * 1024 * 1024 }
     ).catch(() => null);

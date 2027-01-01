@@ -8,7 +8,17 @@ export interface BotView {
     state: "hearing" | "heard" | "thinking" | "working" | "done" | "failed";
     reason?: string;
     resetsAt?: string;
-    answer?: { caption?: unknown; more?: unknown; made?: unknown; needsOk?: unknown };
+    words?: unknown;
+    lang?: unknown;
+    answer?: {
+        caption?: unknown;
+        more?: unknown;
+        made?: unknown;
+        needsOk?: unknown;
+        words?: unknown;
+        rest?: unknown;
+        lang?: unknown;
+    };
     sound?: { bytes: number; sha256: string };
 }
 

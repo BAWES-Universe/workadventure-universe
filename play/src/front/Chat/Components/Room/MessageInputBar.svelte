@@ -77,7 +77,6 @@
     import type { PickedEmoji } from "../../../Components/EmojiPicker/emojiData";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
     import { draftMessageService } from "../../Services/DraftMessageService";
-    import { composerWordsStore } from "../../Stores/ComposerWordsStore";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
     import { MatrixChatRoom } from "../../Connection/Matrix/MatrixChatRoom";
@@ -306,14 +305,6 @@
     let draftLoaded = false;
     let restoredDraftFor: string | undefined;
     $: restoreContinuedDraft($proximitySessions, draftLoaded);
-    // Words asked for this chat from elsewhere ("Ask Brick to fix it") go in after its draft, and are never sent by themselves
-    $: takeAskedWords($composerWordsStore, draftLoaded);
-
-    function takeAskedWords(asked: { roomId: string; words: string } | undefined, loaded: boolean) {
-        if (!loaded || !asked || asked.roomId !== draftRoomId) return;
-        composerWordsStore.set(undefined);
-        void putText(asked.words);
-    }
 
     function restoreContinuedDraft(sessions: ProximitySession<ChatMessage>[], loaded: boolean) {
         if (!loaded || !(room instanceof ProximityChatRoom)) return;
