@@ -232,6 +232,8 @@ import {
 import { brickFollowUpRules } from './brickRules';
 import { knownLookUp, takesAway } from '../mcp/SaidBack';
 import { brickAbilitiesNote } from './BrickYou';
+import { DEVICE_APPS_TOOL, MAKE_DEVICE_APP_TOOL, deviceAppDefinitions, isDeviceAppTool, runDeviceAppTool, type DeviceAppContext } from './DeviceAppTools';
+import { tryDeviceApp } from '../services/deviceapps/tryDeviceApp';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from './BrickTools';
 import { CHANGE_TASK_TOOL, KEEP_WORKDAYS_TOOL, keepCancelled, noteCancel, MY_TASKS_TOOL, SET_BRIEFING_TOOL, SET_GOAL_TOOL, SET_REMINDER_TOOL, SET_WATCH_TOOL, isTaskTool, isWorkTool, runTaskTool, taskSettingsFor, taskToolDefinitions, taskToolsNote, tasksAreOn, ASK_BRICK_TOOL, LIST_BRICK_WORK_TOOL, STOP_BRICK_WORK_TOOL, type TaskSettings, type WorkTurn } from './BrickTasks';
 import { linkOfStore } from '../services/ChatFiles';
@@ -2578,6 +2580,10 @@ export class AIService {
                       instantListing,
                       computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
                   );
+            // Tools: small apps for their linked device (ai/DeviceAppTools). The owner's own direct chat or spoken turn, when they have such a device
+            if (!options?.onlyForThem && channel === 'dm' && (await this.hasAppDevice(botId, playerId, botClient, adminApiService))) {
+                tools.push(...deviceAppDefinitions().filter((tool) => !toolServerMap.has(tool.function.name)));
+            }
             if (!botClient && channel === 'dm' && botId && playerId !== undefined) this.applyMakeRules(tools, toolServerMap, botId, playerId);
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
@@ -5768,7 +5774,8 @@ ${toolsOffClosing()}`;
         if (!grant) memory.makeable = makeableWith(tools.map(named));
         for (let at = tools.length - 1; at >= 0; at--) {
             const { name, fromApp } = named(tools[at]);
-            if (makesSomething(name, fromApp) && !(grant && grantAllows(grant, name, fromApp))) tools.splice(at, 1);
+            // The device app tool stays: it also changes an app, which asks nothing. A new one is held at the call (gateOf)
+            if (makesSomething(name, fromApp) && !(grant && grantAllows(grant, name, fromApp)) && !(name === MAKE_DEVICE_APP_TOOL && !fromApp)) tools.splice(at, 1);
         }
         if (!grant && this.makes && memory.makeable?.length) tools.push(askToMakeDefinition(memory.makeable));
     }
@@ -5801,7 +5808,9 @@ ${toolsOffClosing()}`;
             return { result: await this.askToMake({ kind, title }, botId, playerId) };
         }
         const fromApp = where.toolServerMap?.has(name) === true;
-        if (makesSomething(name, fromApp)) {
+        // A change to an app made for their device asks nothing: the version before can be brought back
+        const changesDeviceApp = name === MAKE_DEVICE_APP_TOOL && !fromApp && typeof args.app === 'string' && !!args.app;
+        if (makesSomething(name, fromApp) && !changesDeviceApp) {
             if (!grant) return refuse(`Nothing is made before they say yes. Call ${ASK_TO_MAKE_TOOL} instead.`);
             if (!grantAllows(grant, name, fromApp) || memory.makingDone) return refuse(memory.makingUnsure ? MAKE_UNSURE : 'Not made: only the one thing they said yes to is made, once.');
             memory.makingDone = true;
@@ -5887,7 +5896,8 @@ ${toolsOffClosing()}`;
                 continue;
             }
             if (artifact && typeof result.id === 'string') this.noteMadeHere(botId, playerId, result.id);
-            if (memory.dmMake || memory.dmVia) {
+            // The board says itself when an app for it is ready
+            if ((memory.dmMake || memory.dmVia) && name !== MAKE_DEVICE_APP_TOOL) {
                 memory.madeKind = memory.dmMake ? madeOf(memory.dmMake.kind) : 'page';
                 if (artifact && typeof result.id === 'string') memory.madeId = result.id;
             }
@@ -6275,6 +6285,79 @@ ${toolsOffClosing()}`;
         return runMemoryTool(name, args, {
             memory: this.conversationMemory.getMemory(botId, playerId),
             forget: this.forgetFor(botId, playerId),
+        });
+    }
+
+    /** Whether this reply may have the device app tools: a Brick of the person's own, and they are its owner, signed in, in its direct messages. */
+    private deviceAppsOn(botId?: string, playerId?: number, botClient?: BotClient, adminApiService?: AdminApiService): boolean {
+        if (!this.appToolsOn(botId, botClient, adminApiService) || playerId === undefined) return false;
+        const memory = this.conversationMemory?.getMemory(botId!, playerId);
+        return !!memory?.userUuid && memory.isGuest === false && this.talkerIsOwner(botId!, memory.userUuid);
+    }
+
+    /** Whether they also have a linked device with this Brick. Asked of Orbit at most once a minute. */
+    private async hasAppDevice(botId?: string, playerId?: number, botClient?: BotClient, adminApiService?: AdminApiService): Promise<boolean> {
+        const admin = adminApiService ?? this.adminApiService;
+        if (!this.deviceAppsOn(botId, playerId, botClient, admin) || !admin?.deviceAppList) return false;
+        const userId = this.conversationMemory!.getMemory(botId!, playerId!).userUuid!;
+        const key = `${botId}|${userId}`;
+        const seen = this.appDevices.get(key);
+        if (seen && Date.now() - seen.at < 60_000) return seen.has;
+        const list = await admin.deviceAppList(botId!, userId).catch(() => null);
+        const has = !!list?.devices.length;
+        if (this.appDevices.size >= 1000) this.appDevices.clear();
+        this.appDevices.set(key, { at: Date.now(), has });
+        return has;
+    }
+
+    private readonly appDevices = new Map<string, { at: number; has: boolean }>();
+    /** The failed tries of each reply, by its notes. */
+    private readonly appTries = new WeakMap<object, { failed: number }>();
+    private askAppCard?: (where: { botId: string; roomId: string; person: { uuid: string; name?: string }; userUuid: string }, card: Parameters<DeviceAppContext['ask']>[0]) => Promise<boolean>;
+
+    /** The chat cards about device apps that only a tap answers (mcp/DeviceAppCards). */
+    setDeviceAppCards(ask: NonNullable<AIService['askAppCard']>): void {
+        this.askAppCard = ask;
+    }
+
+    /** The picture of an app just kept, as the try saw it, with the reply in their chat. A wrong result can be seen before it is opened (A5). */
+    private async sendAppPicture(app: { name: string; uses: string[]; picture?: Buffer }, botId: string, memory: BotPlayerMemory): Promise<void> {
+        if (!app.picture) return;
+        const pending = (memory.pendingMedia ??= []);
+        if (pending.length >= (memory.maxPendingMedia || 5)) return;
+        try {
+            const url = (await uploadAttachmentWithLink(app.picture, 'image/png', 'app.png'))?.location;
+            if (!url) return;
+            if (memory.userUuid) noteOwnUpload(url, botId, memory.userUuid);
+            const mic = app.uses.includes('mic') ? ` · ${isArabic(app.name) ? 'يستخدم المايك' : 'Uses the mic'}` : '';
+            pending.push({ url, originalUrl: url, mediaType: 'image', mimeType: 'image/png', caption: `${app.name}${mic}`, createdAt: Date.now(), retryCount: 0, name: `${app.name}.png` });
+        } catch {
+            console.warn('[DeviceApps] Could not send the picture of an app');
+        }
+    }
+
+    /** Runs make_device_app or device_apps for the owner in this direct message. */
+    private async runDeviceAppToolCall(name: string, args: Record<string, unknown>, where: { adminApiService?: AdminApiService; botId?: string; playerId?: number }): Promise<Record<string, unknown>> {
+        const admin = where.adminApiService ?? this.adminApiService;
+        const { botId, playerId } = where;
+        const memory = botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        if (!admin || !botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
+        const notes = (memory.pendingBricks ??= []);
+        let tries = this.appTries.get(notes);
+        if (!tries) this.appTries.set(notes, (tries = { failed: 0 }));
+        // Spoken on a device, or started by the yes to a question that device asked: a new app goes on that one
+        const turnId = memory.dmMake?.turnId ?? (memory.dmEventId?.startsWith('$device-') ? memory.dmEventId.slice('$device-'.length) : undefined);
+        const userUuid = memory.userUuid;
+        const roomId = memory.dmRoomId;
+        return runDeviceAppTool(name, args, {
+            orbit: admin,
+            botId,
+            userId: userUuid,
+            ...(turnId ? { turnId } : {}),
+            tryApp: tryDeviceApp,
+            tries,
+            made: (app) => this.sendAppPicture(app, botId, memory),
+            ask: async (card) => !!roomId && !!this.askAppCard && (await this.askAppCard({ botId, roomId, person: { uuid: userUuid, ...(memory.playerName ? { name: memory.playerName } : {}) }, userUuid }, card)),
         });
     }
 
@@ -6964,7 +7047,7 @@ ${toolsOffClosing()}`;
                 // never offered next to it (the Instant App is), so a name that is in the server map is that server's alone
                 const instantRun = isInstantTool(toolCall.name) && !toolServerMap?.has(toolCall.name);
                 // A visitor's turn never runs the owner's artifacts, files, made files, computer, Apps, Instant Apps or reminders, even if the model calls one it was not offered
-                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || (isAnswerTool(toolCall.name) && !toolServerMap?.has(toolCall.name)) || isTaskTool(toolCall.name) || instantRun;
+                const ownersOnly = isArtifactTool(toolCall.name) || isFileTool(toolCall.name) || isMakeFileTool(toolCall.name) || isComputerTool(toolCall.name) || isBrickTool(toolCall.name) || isDeviceAppTool(toolCall.name) || isAppTool(toolCall.name) || isKeyTool(toolCall.name) || (isAnswerTool(toolCall.name) && !toolServerMap?.has(toolCall.name)) || isTaskTool(toolCall.name) || instantRun;
                 let acceptedTask: string | undefined;
                 // Said out loud in a call (game #2004): what spends and has no card of its own waits for a typed line (see SpokenTurn)
                 const saidOutLoud = this.saidOutLoud(botId, playerId, botClient);
@@ -7037,7 +7120,7 @@ ${toolsOffClosing()}`;
                     }
                     if (note && !asTyped) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isDeviceAppTool(toolCall.name) && (channel !== 'dm' || !this.deviceAppsOn(botId, playerId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -7385,6 +7468,15 @@ ${toolsOffClosing()}`;
                     case LIST_BRICK_WORK_TOOL:
                     case STOP_BRICK_WORK_TOOL:
                         result = await this.runTaskToolCall(
+                            toolCall.name,
+                            typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
+                            { adminApiService, botId, playerId }
+                        );
+                        break;
+
+                    case MAKE_DEVICE_APP_TOOL:
+                    case DEVICE_APPS_TOOL:
+                        result = await this.runDeviceAppToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
                             { adminApiService, botId, playerId }

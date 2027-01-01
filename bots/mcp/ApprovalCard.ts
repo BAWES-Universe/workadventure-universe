@@ -463,10 +463,10 @@ export interface ParsedTap {
 
 const DECISIONS: AskDecision[] = ['approve', 'approveAndRemember', 'decline'];
 
-/** The ids of a pick on a question card: one to four distinct "c1".."c4". Anything else is not a pick. */
+/** The ids of a pick on a question card: one to four distinct "c1".."c8" (only a full device's card has more than four). Anything else is not a pick. */
 export function readPick(value: unknown): string[] | null {
     if (!Array.isArray(value) || value.length < 1 || value.length > 4) return null;
-    if (!value.every((item) => typeof item === 'string' && /^c[1-4]$/.test(item))) return null;
+    if (!value.every((item) => typeof item === 'string' && /^c[1-8]$/.test(item))) return null;
     return new Set(value).size === value.length ? (value as string[]) : null;
 }
 
