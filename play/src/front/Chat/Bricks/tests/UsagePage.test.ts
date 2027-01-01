@@ -105,6 +105,31 @@ describe("the Usage page (#1999)", () => {
     const text = () => target.textContent?.replace(/\s+/g, " ").trim() ?? "";
     const byId = (id: string) => target.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 
+    it.each(["en-US", "ar-SA"] as const)("shows App payers in Activity in %s", async (lang) => {
+        loadLocale(lang);
+        setLocale(lang);
+        try {
+            const at = new Date().toISOString();
+            game.getMyUsage.mockResolvedValue(usage({
+                connectedApps: [
+                    { at, payer: "you", basis: "paid_by_other" },
+                    { at, payer: "connection", basis: "paid_by_other" },
+                    { at, payer: "universe", basis: "estimated", amountMicros: 120000 },
+                    { at, payer: "universe", basis: "unknown" },
+                ],
+            }));
+            await open();
+            expect(byId("usageSecActivity")).toBeTruthy();
+            expect(text()).toContain(lang === "en-US" ? "Your account" : "حسابك");
+            expect(text()).toContain(lang === "en-US" ? "Connection owner" : "صاحب الاتصال");
+            expect(text()).toContain(lang === "en-US" ? "Estimated" : "تقديري");
+            expect(text()).toContain(lang === "en-US" ? "Price not known yet" : "السعر غير معروف بعد");
+            expect(byId("usageActivity")).toBeNull();
+        } finally {
+            setLocale("en-US");
+        }
+    });
+
     it("shows one bar and plain words for Universe AI, and nothing for a computer or storage when no Brick uses one", async () => {
         await open();
         expect(target.querySelector(".em-title")?.textContent).toBe("Usage");

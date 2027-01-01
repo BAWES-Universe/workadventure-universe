@@ -2154,6 +2154,16 @@ const chat: BaseTranslation = {
             botUsesBoth: "Apps and computer",
             botNone: "Nothing yet this month",
             activity: "Activity",
+            appPayer: {
+                you: "Apps · Your account",
+                connection: "Apps · Connection owner",
+                universe: "Apps · Universe",
+                unknown: "Apps · Unknown payer",
+            },
+            appExternal: "Billed by the App",
+            appUnknownPrice: "Price not known yet",
+            appEstimated: "Estimated {amount}",
+            appRecorded: "Recorded {amount}",
             activityNote:
                 "Tap a task to see what it used. If one fails on our side, it's given back by itself. A task that ran is paid for, even if it wasn't what you hoped. Ask your Brick to try again.",
             activityNone: "Tasks you ask your Bricks to do with Apps or a computer show here.",

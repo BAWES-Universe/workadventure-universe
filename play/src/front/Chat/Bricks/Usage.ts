@@ -218,6 +218,13 @@ export interface GoalUsage {
     }[];
 }
 
+export interface ConnectedAppReceipt {
+    at: string;
+    payer: "you" | "connection" | "universe" | "unknown";
+    basis: "measured" | "estimated" | "paid_by_other" | "unknown";
+    amountMicros?: number;
+}
+
 export interface MyUsage {
     /** Orbit's stamp: a bigger one is newer, and an older answer never replaces a newer one. null when it sent none. */
     version: number | null;
@@ -229,6 +236,7 @@ export interface MyUsage {
     credit: ExtraCredit[];
     bots: BotSpend[];
     activity: ActivityItem[];
+    connectedApps?: ConnectedAppReceipt[];
     /** What their Bricks keep, in bytes. */
     storageBytes: number | null;
     /** Who pays for it; Universe says so on the page */
@@ -256,6 +264,32 @@ function words(value: unknown): UsageWords | undefined {
 
 function fraction(value: unknown): number | undefined {
     return typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : undefined;
+}
+
+function parseConnectedApps(value: unknown): ConnectedAppReceipt[] {
+    const out: ConnectedAppReceipt[] = [];
+    for (const item of list(value, ACTIVITY_MAX)) {
+        const at = when(item.at);
+        if (!at) continue;
+        const { payer, basis, amountMicros } = item;
+        if (payer === "you" || payer === "connection") {
+            out.push({ at, payer, basis: basis === "paid_by_other" ? basis : "unknown" });
+        } else if (payer === "universe") {
+            if (
+                (basis === "estimated" || basis === "measured") &&
+                typeof amountMicros === "number" &&
+                Number.isSafeInteger(amountMicros) &&
+                amountMicros >= 0
+            ) {
+                out.push({ at, payer, basis, amountMicros });
+            } else {
+                out.push({ at, payer, basis: "unknown" });
+            }
+        } else {
+            out.push({ at, payer: "unknown", basis: "unknown" });
+        }
+    }
+    return out;
 }
 
 function when(value: unknown): string | null {
@@ -610,6 +644,7 @@ export function parseUsage(value: unknown): MyUsage | undefined {
 
     const bytes = (isRaw(storage) ? storage : {}).bytes;
     const stamp = value.version;
+    const connectedApps = parseConnectedApps(value.connectedApps);
     return {
         version: typeof stamp === "number" && Number.isFinite(stamp) ? stamp : null,
         chat: {
@@ -625,6 +660,7 @@ export function parseUsage(value: unknown): MyUsage | undefined {
         credit: parseCredit(value.credit),
         bots: parseBots(value.bots),
         activity: parseActivity(value.activity),
+        ...(connectedApps.length > 0 ? { connectedApps } : {}),
         storageBytes: typeof bytes === "number" && Number.isFinite(bytes) && bytes >= 0 ? bytes : null,
         storagePaidByUniverse: isRaw(storage) && storage.payer === "universe",
         extraUntil: when(isRaw(extra) ? extra.until : undefined),

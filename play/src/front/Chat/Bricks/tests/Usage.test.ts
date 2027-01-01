@@ -21,6 +21,32 @@ const answer = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("a person's usage as Orbit sends it (#1999)", () => {
+    it("keeps an actual zero and drops unrelated or unreliable App amounts", () => {
+        const at = "2026-11-12T17:40:00.000Z";
+        const event = { at, payer: "universe", basis: "estimated", amountMicros: 0 };
+        const unknown = { at, payer: "universe", basis: "unknown" };
+        const connectedApps = [
+            event,
+            { ...event, amountMicros: -1 },
+            { ...event, amountMicros: 0.1 },
+            { ...event, amountMicros: Number.MAX_SAFE_INTEGER + 1 },
+            { ...event, payer: "connection", basis: "paid_by_other", detail: "omitted" },
+            { ...event, payer: "other" },
+            { ...event, at: "invalid" },
+        ];
+        const result = parseUsage(answer({ connectedApps }));
+        expect(result?.connectedApps).toEqual([
+            event,
+            unknown,
+            unknown,
+            unknown,
+            { at, payer: "connection", basis: "paid_by_other" },
+            { at, payer: "unknown", basis: "unknown" },
+        ]);
+        expect(result?.activity).toEqual([]);
+        expect(parseUsage(answer({ connectedApps: Array(70).fill(event) }))?.connectedApps).toHaveLength(50);
+    });
+
     it("reads the Universe AI bar, with nothing else for someone whose Brick uses no computer", () => {
         expect(parseUsage(answer())).toEqual({
             version: null,
