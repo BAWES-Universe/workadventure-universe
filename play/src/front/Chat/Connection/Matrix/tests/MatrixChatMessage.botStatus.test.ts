@@ -61,7 +61,11 @@ describe("MatrixChatMessage bot status notes", () => {
 
     it("keeps Arabic status actions on the original Brick message and leaves forwarding off", () => {
         const buttons = [{ label: "حاول الآن", href: "#status" }];
-        const content = { msgtype: "m.text", body: "التطبيقات الفورية متوقفة مؤقتًا.", "universe.brick_card": { buttons } };
+        const content = {
+            msgtype: "m.text",
+            body: "التطبيقات الفورية متوقفة مؤقتًا.",
+            "universe.brick_card": { buttons },
+        };
         const message = new MatrixChatMessage(noteEvent(content), fakeRoom(), false, true);
         expect(message.tellCard).toEqual({ title: "", line: "", buttons });
         expect(message.forwardable).toBe(false);
