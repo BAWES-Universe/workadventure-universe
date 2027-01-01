@@ -23,6 +23,11 @@ describe("what a Brick says it changed about itself", () => {
         expect(read({ personality: { long: true } })).toEqual({ botId: "brick-1", personality: { long: true } });
     });
 
+    it("offers no Undo when what was there before is too long to carry", () => {
+        const personality = { before: "x".repeat(20_001), after: "Be brief." };
+        expect(read({ personality })?.personality).toEqual({ long: true });
+    });
+
     it("offers Undo only while the Brick is still as the card left it", () => {
         const changed = read(value)!;
         const now = { name: "Chef", characterTextureId: "brick-teal" };

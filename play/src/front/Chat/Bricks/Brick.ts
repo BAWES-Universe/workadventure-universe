@@ -431,7 +431,12 @@ export function readBrickChanged(
     if (namePart?.before) changed.name = namePart;
     const lookPart = changedPart(look, NAME_MAX * 3);
     if (lookPart) changed.look = lookPart;
-    if (personality && typeof personality === "object" && (personality as { long?: unknown }).long === true) {
+    const told = (personality && typeof personality === "object" ? personality : {}) as {
+        long?: unknown;
+        before?: unknown;
+    };
+    // A "before" too long to carry is not "nothing before": Undo from it would save empty words
+    if (told.long === true || (typeof told.before === "string" && told.before.length > PERSONALITY_MAX)) {
         changed.personality = { long: true };
     } else {
         const part = changedPart(personality, PERSONALITY_MAX);
