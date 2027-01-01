@@ -33,6 +33,8 @@ export interface ComputerJob {
     /** When a paused job was paused (ISO), and why. Null for every job that is not paused. */
     pausedAt: string | null;
     pausedWhy: PausedWhy | null;
+    /** A paused job's computer time so far, in whole seconds, as Orbit recorded it. Absent when it is not paused or Orbit does not say. */
+    pausedSeconds?: number;
     /** The job ran and was paused before, and now waits in line to carry on by itself ("Do this first" put it back). */
     pausedBefore: boolean;
     /** The names of the chat files copied onto the computer for this job ("with 1 file"). Absent or empty for every job that has none. */
@@ -127,11 +129,18 @@ function filesOf(value: unknown): { files: string[] } | Record<string, never> {
 }
 
 /** A job is paused only while it sits in line marked paused; anything else Orbit says about a pause is ignored. */
-function pausedOf(row: Record<string, unknown>): { pausedAt: string | null; pausedWhy: PausedWhy | null } {
+function pausedOf(row: Record<string, unknown>): {
+    pausedAt: string | null;
+    pausedWhy: PausedWhy | null;
+    pausedSeconds?: number;
+} {
     if (row.status !== "queued" || row.queuedFor !== "paused") return { pausedAt: null, pausedWhy: null };
     return {
         pausedAt: typeof row.pausedAt === "string" && row.pausedAt ? row.pausedAt : null,
         pausedWhy: row.pausedWhy === "allowance" || row.pausedWhy === "rule" ? row.pausedWhy : "person",
+        ...(typeof row.pausedSeconds === "number" && row.pausedSeconds > 0
+            ? { pausedSeconds: Math.trunc(row.pausedSeconds) }
+            : {}),
     };
 }
 
@@ -343,20 +352,24 @@ export const jobsStopEnds = (view: BrickComputerView | undefined): ComputerJob[]
  * - Cancel of a job that has run (it holds the computer, or ran before it was paused): "one", the job named back before it ends.
  *   Cancel of a job that never started ends at once: nothing is lost and nothing was charged: null.
  * Null also when there is nothing to end.
+ * `askOne`: the status pill's Stop asks once even for a single job (decision 36), since it is tapped away from the job.
  */
-export type EndQuestion = { kind: "one"; job: ComputerJob } | { kind: "all"; jobs: ComputerJob[] };
+export type EndWhat = { stop: true; askOne?: boolean } | { cancel: string };
+
+export type EndQuestion =
+    | { kind: "one"; job: ComputerJob }
+    | { kind: "stop"; job: ComputerJob }
+    | { kind: "all"; jobs: ComputerJob[] };
 
 /** A job that has used computer time: it holds the computer now, or it ran before it was paused or put back in line. */
 export const hasStarted = (job: ComputerJob): boolean =>
     job.status === "running" || job.status === "waiting" || job.pausedBefore;
 
-export function endQuestion(
-    view: BrickComputerView | undefined,
-    what: { stop: true } | { cancel: string }
-): EndQuestion | null {
+export function endQuestion(view: BrickComputerView | undefined, what: EndWhat): EndQuestion | null {
     if ("stop" in what) {
         const ending = jobsStopEnds(view);
-        return ending.length > 1 ? { kind: "all", jobs: ending } : null;
+        if (ending.length > 1) return { kind: "all", jobs: ending };
+        return what.askOne && ending.length === 1 ? { kind: "stop", job: ending[0] } : null;
     }
     const job = jobsStopEnds(view).find((each) => each.id === what.cancel);
     return job && hasStarted(job) ? { kind: "one", job } : null;
@@ -395,4 +408,48 @@ export function parseJobActivity(value: unknown): ComputerStep[] | undefined {
         });
     }
     return [...bySeq.values()].sort((a, b) => a.seq - b.seq);
+}
+
+/**
+ * Whether the step in hand has no browser page to show (game #2170), from Orbit's Activity answer (`{ job: { background } }`): true when the runner said it
+ * (commands, installs, long runs), false when the step has a page, undefined when it was not said (an older Orbit or runner, or no step yet), which keeps Watch
+ * showing the screen as it always did. Only a real boolean counts.
+ */
+export function parseJobBackground(value: unknown): boolean | undefined {
+    const root = value as { job?: unknown } | null;
+    const job =
+        root && typeof root === "object" ? (root.job as { background?: unknown } | null | undefined) : undefined;
+    return job && typeof job === "object" && typeof job.background === "boolean" ? job.background : undefined;
+}
+
+/**
+ * When the runner last reported (`job.backgroundAt`, as an ISO time), which can be later than the latest step's time: the same step again adds no step.
+ * Undefined when Orbit did not say (an older Orbit), and the latest step's time is used instead.
+ */
+export function parseJobBackgroundAt(value: unknown): string | undefined {
+    const root = value as { job?: unknown } | null;
+    const job =
+        root && typeof root === "object" ? (root.job as { backgroundAt?: unknown } | null | undefined) : undefined;
+    const at = job && typeof job === "object" ? job.backgroundAt : undefined;
+    return typeof at === "string" && !Number.isNaN(new Date(at).getTime()) ? at : undefined;
+}
+
+/**
+ * The step the runner reported with its last report (`job.backgroundStep`), read by Orbit from the same job row as `backgroundAt`: the words and the time
+ * always belong together, even when that step's own line in the list is late or was never added. Undefined when Orbit did not say (an older Orbit): the
+ * latest step's line is used instead.
+ */
+export function parseJobBackgroundStep(value: unknown): string | undefined {
+    const root = value as { job?: unknown } | null;
+    const job =
+        root && typeof root === "object" ? (root.job as { backgroundStep?: unknown } | null | undefined) : undefined;
+    const step = job && typeof job === "object" ? job.backgroundStep : undefined;
+    return typeof step === "string" && step.trim() !== "" ? step : undefined;
+}
+
+/** The latest step the computer reported (not a note or a pause), the one "Background activity" names. Undefined when it has reported none. */
+export function latestStepOf(steps: readonly ComputerStep[] | undefined): ComputerStep | undefined {
+    if (!steps) return undefined;
+    for (let i = steps.length - 1; i >= 0; i--) if (steps[i].kind === "step") return steps[i];
+    return undefined;
 }

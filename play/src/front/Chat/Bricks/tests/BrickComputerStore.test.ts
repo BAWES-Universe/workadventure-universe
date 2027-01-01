@@ -241,6 +241,55 @@ describe("the Bricks' computers store (#2000)", () => {
         warn.mockRestore();
     });
 
+    it("reads slowly while only the status pill follows, and quickly as soon as something shows it", async () => {
+        game.getBrickComputer.mockResolvedValue(computer({ machine: "working", job: runningJob }));
+        const pill = followBrickComputer(BRICK, { background: true });
+        await vi.advanceTimersByTimeAsync(0);
+        await vi.advanceTimersByTimeAsync(19_999);
+        expect(game.getBrickComputer).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(game.getBrickComputer).toHaveBeenCalledTimes(2);
+        const bar = followBrickComputer(BRICK);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(game.getBrickComputer).toHaveBeenCalledTimes(3);
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(game.getBrickComputer).toHaveBeenCalledTimes(4);
+        bar();
+        // The read already set stays; the one after it is at the pill's pace again
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(game.getBrickComputer).toHaveBeenCalledTimes(5);
+        await vi.advanceTimersByTimeAsync(19_999);
+        expect(game.getBrickComputer).toHaveBeenCalledTimes(5);
+        pill();
+    });
+
+    it("waits longer after each failed read while only the pill follows, up to 64 seconds", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        game.getBrickComputer.mockRejectedValue(new Error("offline"));
+        const pill = followBrickComputer(BRICK, { background: true });
+        await vi.advanceTimersByTimeAsync(0);
+        for (const [wait, reads] of [
+            [40_000, 2],
+            [64_000, 3],
+            [64_000, 4],
+        ]) {
+            // eslint-disable-next-line no-await-in-loop
+            await vi.advanceTimersByTimeAsync(wait - 1);
+            expect(game.getBrickComputer).toHaveBeenCalledTimes(reads - 1);
+            // eslint-disable-next-line no-await-in-loop
+            await vi.advanceTimersByTimeAsync(1);
+            expect(game.getBrickComputer).toHaveBeenCalledTimes(reads);
+        }
+        // One that goes through brings the usual pace back
+        game.getBrickComputer.mockResolvedValue(computer());
+        await vi.advanceTimersByTimeAsync(64_000);
+        expect(game.getBrickComputer).toHaveBeenCalledTimes(5);
+        await vi.advanceTimersByTimeAsync(20_000);
+        expect(game.getBrickComputer).toHaveBeenCalledTimes(6);
+        pill();
+        warn.mockRestore();
+    });
+
     describe("pieces that show the same Brick", () => {
         const OTHER = "9f8e7d6c-1111-4222-8333-000011112222";
 

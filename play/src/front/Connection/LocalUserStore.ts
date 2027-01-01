@@ -44,6 +44,7 @@ export const GUEST_TOKEN_ASIDE_MS = 30 * 60 * 1000;
 /** Where a guest's chat with the Brick is kept, on this device only (#1997). */
 const guestBrickChatKey = "guestBrickChat";
 const guestBrickChatTakenKey = "guestBrickChatTaken";
+const guestBrickHelloKey = "guestBrickHello";
 const notification = "notificationPermission";
 const allowPictureInPicture = "allowPictureInPicture";
 const chatSounds = "chatSounds";
@@ -531,6 +532,16 @@ class LocalUserStore {
         localStorage.removeItem(guestTokenAsideKey);
     }
 
+    /** Who a token names: an email or an account id, or a guest's id. Null when it can't be read. */
+    identifierOf(token: string): string | null {
+        try {
+            const identifier = (LocalUserStore.parseJwt(token) as { identifier?: unknown }).identifier;
+            return typeof identifier === "string" && identifier ? identifier : null;
+        } catch {
+            return null;
+        }
+    }
+
     /**
      * The id the game gives this device as a guest: the one the bot server and Orbit know them by. Null for an account
      * (whose token names an email or an account) and when there is no token.
@@ -575,9 +586,23 @@ class LocalUserStore {
         }
     }
 
+    /** The first words a guest saw, under their own key: a build that rewrites the saved chat without knowing them leaves them alone. */
+    getGuestBrickHello(): string | null {
+        return localStorage.getItem(guestBrickHelloKey);
+    }
+
+    setGuestBrickHello(value: string): void {
+        try {
+            localStorage.setItem(guestBrickHelloKey, value);
+        } catch {
+            // No room to keep it: it is shown until the page reloads
+        }
+    }
+
     dropGuestBrickChat(): void {
         localStorage.removeItem(guestBrickChatKey);
         localStorage.removeItem(guestBrickChatTakenKey);
+        localStorage.removeItem(guestBrickHelloKey);
     }
 
     isLogged(): boolean {

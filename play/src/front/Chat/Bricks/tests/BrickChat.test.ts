@@ -149,11 +149,18 @@ const brick = (id: string, name: string): BrickCard => ({
 const settle = () => Promise.resolve();
 
 it("looks up a check's names only in the existing direct chat, without opening one", async () => {
-    const room = { type: "direct" };
+    const room = { type: "direct", ...fakeRoom("dm", [ME, chatIdOf(BRICK)]) };
+    myBricksByChatId.set(new Map([[chatIdOf(BRICK), brick(BRICK, "Brick")]]));
     const getDirectRoomFor = vi.fn().mockReturnValueOnce(room).mockReturnValueOnce({ type: "multiple" });
     game.connection = { getDirectRoomFor };
     expect(await loadedBrickChat(BRICK)).toBe(room);
     expect(getDirectRoomFor).toHaveBeenCalledWith(chatIdOf(BRICK));
+    expect(await loadedBrickChat(BRICK)).toBeUndefined();
+    getDirectRoomFor.mockReturnValue(room);
+    room.members.set([{ id: ME }, { id: chatIdOf(BRICK) }, { id: "@another:chat.test" }]);
+    expect(await loadedBrickChat(BRICK)).toBeUndefined();
+    myBricksByChatId.set(new Map());
+    room.members.set([{ id: ME }, { id: chatIdOf(BRICK) }]);
     expect(await loadedBrickChat(BRICK)).toBeUndefined();
     expect(game.openDirectChatRoom).not.toHaveBeenCalled();
     expect(game.askDirectChat).not.toHaveBeenCalled();

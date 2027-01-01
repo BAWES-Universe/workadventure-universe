@@ -1,3 +1,4 @@
+import { pipeline } from "stream";
 import { v4 } from "uuid";
 //import {HttpRequest, HttpResponse} from "uWebSockets.js";
 //import {Readable} from 'stream'
@@ -27,6 +28,7 @@ import {
   getAudioExtension,
   validateAudioMessage,
 } from "../Service/AudioMessageValidator";
+import { mimeTypeManager } from "../Service/MimeType";
 import {
   isValidPlayAuthToken,
   playGameIdentifier,
@@ -93,6 +95,33 @@ export function lastingLocationOf(bucket: string | undefined, fileUuid: string, 
   return { lastingLocation: `${UPLOADER_URL.replace(/\/+$/, "")}/chat-file/${encodeURIComponent(bucket)}/${encodeURIComponent(fileUuid)}` };
 }
 
+/**
+ * The stored chat file a link names, when it is a link this uploader gave out: a chat bucket's public link, or its own
+ * lasting /chat-file one. Nothing else is looked up, and the link itself is never fetched.
+ */
+export function storedFileOf(link: unknown): { bucket: string; id: string } | undefined {
+  if (typeof link !== "string") return undefined;
+  const chatBuckets = [
+    { bucket: S3_CDN_USER_REFS_BUCKET, publicUrl: S3_CDN_USER_REFS_PUBLIC_URL },
+    { bucket: S3_CDN_BOT_GENS_BUCKET, publicUrl: S3_CDN_BOT_GENS_PUBLIC_URL },
+  ];
+  for (const { bucket, publicUrl } of chatBuckets) {
+    if (!bucket) continue;
+    const bases = [
+      publicUrl,
+      UPLOADER_URL && `${UPLOADER_URL.replace(/\/+$/, "")}/chat-file/${encodeURIComponent(bucket)}`,
+    ];
+    for (const base of bases) {
+      if (!base) continue;
+      const prefix = `${base.replace(/\/+$/, "")}/`;
+      if (!link.startsWith(prefix)) continue;
+      const id = link.slice(prefix.length).replace(/^\/+/, "");
+      if (CHAT_FILE_ID_REGEX.test(id)) return { bucket, id };
+    }
+  }
+  return undefined;
+}
+
 /** What a player says an upload is for; anything else is a chat file. */
 function purposeOf(value: unknown): ReceiptPurpose {
   return RECEIPT_PURPOSES.includes(value as ReceiptPurpose) ? (value as ReceiptPurpose) : "chat-file";
@@ -114,6 +143,7 @@ export class FileController {
     this.downloadAudioMessage();
     this.downloadFile();
     this.chatFile();
+    this.storedFile();
     this.uploadFile();
     this.refreshReceipt();
     this.deleteUploadedFile();
@@ -272,6 +302,64 @@ export class FileController {
           Sentry.captureException(e);
           if (!response.headersSent) response.status(500).send("Internal server error");
         });
+    });
+  }
+
+  /**
+   * The bytes of a chat file, for the game to read by script. The buckets' public links send no CORS header, so a
+   * browser shows a picture from one but hands its bytes to no page, and the game could not open or preview the file.
+   * Anyone holding the link can already read the file, so this gives nothing more. Served with the same type and
+   * disposition as the bucket serves it, and never as a page of this origin.
+   */
+  storedFile() {
+    this.App.get("/stored-file", (request, response) => {
+      const found = storedFileOf(request.query["link"]);
+      const provider = found && getCdnProvider(found.bucket);
+      if (!found || !provider) {
+        response.status(404).json({ message: "not-found" });
+        return;
+      }
+      (async () => {
+        const size = await provider.sizeOf(found.id);
+        if (size === undefined) {
+          response.status(404).json({ message: "not-found" });
+          return;
+        }
+        // One part at a time is enough for a video or a song to seek; anything else gets the whole file
+        const ranges = request.headers.range ? request.range(size) : undefined;
+        if (ranges === -1) {
+          response.setHeader("Content-Range", `bytes */${size}`);
+          response.status(416).end();
+          return;
+        }
+        const part = Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1 ? ranges[0] : undefined;
+        response.setHeader("Content-Type", mimeTypeManager.getSafeMimeTypeByFileName(found.id));
+        response.setHeader("Content-Disposition", mimeTypeManager.getContentDispositionByFileName(found.id));
+        response.setHeader("X-Content-Type-Options", "nosniff");
+        response.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+        response.setHeader("Cache-Control", "private, max-age=3600");
+        response.setHeader("Accept-Ranges", "bytes");
+        if (part) {
+          response.status(206);
+          response.setHeader("Content-Range", `bytes ${part.start}-${part.end}/${size}`);
+        }
+        response.setHeader("Content-Length", part ? part.end - part.start + 1 : size);
+        if (request.method === "HEAD" || size === 0) {
+          response.end();
+          return;
+        }
+        pipeline(provider.read(found.id, part), response, (error) => {
+          // A closed tab or a cancelled preview is not a fault
+          if (error && error.code !== "ERR_STREAM_PREMATURE_CLOSE") {
+            console.error(error);
+            Sentry.captureException(error);
+          }
+        });
+      })().catch((e) => {
+        console.error(e);
+        Sentry.captureException(e);
+        if (!response.headersSent) response.status(500).send("Internal server error");
+      });
     });
   }
 

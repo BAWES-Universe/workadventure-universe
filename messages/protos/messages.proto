@@ -1485,7 +1485,8 @@ message CommunicationStrategyMessage {
  */
 message BotReplyLimitMessage {
   string limit = 1;     // "universe-ai" | "guest" | "guests" | "bot"
-  string resetsAt = 2;  // ISO time the bot answers them again
+  string resetsAt = 2;  // ISO time the current window ends
+  optional bool noTime = 8;  // No Universe AI replies are allocated, so don't promise a time.
   string who = 3;       // "guest" | "member" | "maker": which button the card shows
   string botId = 4;
   string botName = 5;

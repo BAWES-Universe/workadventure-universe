@@ -7,10 +7,12 @@
     import { brickComputerJobAction, pendingJobCalls } from "./BrickComputerStore";
     import { canWatch, jobControls, jobRowState, type BrickComputerView, type ComputerJob } from "./BrickComputer";
     import { jobTitle, refusalWords, rowLine } from "./ComputerJobWords";
+    import { jobBarsInChat, screenShared } from "./JobOnScreen";
     import { openBrickScreen, type BrickRef } from "./BrickScreenStore";
     import { IconChevronRight, IconClock, IconPauseFilled, IconPlayerPlayFilled } from "@wa-icons";
 
     export let brick: BrickRef;
+    $: unnamed = $screenShared || !$jobBarsInChat.has(brick.id);
     export let view: BrickComputerView;
     export let jobs: ComputerJob[];
     export let onOpen: (job: ComputerJob) => void;
@@ -47,8 +49,10 @@
                     />{:else}<IconClock font-size="18" />{/if}</span
             >
             <button type="button" class="cj-tx" data-testid="computerJobOpen" on:click={() => onOpen(job)}>
-                <span class="cj-t">{jobTitle($LL, job)}<IconChevronRight class="cj-cv" font-size="14" /></span>
-                <span class="cj-m">{rowLine($LL, view, job)}</span>
+                <span class="cj-t"
+                    >{jobTitle($LL, job, unnamed)}<IconChevronRight class="cj-cv" font-size="14" /></span
+                >
+                <span class="cj-m">{rowLine($LL, view, job, unnamed)}</span>
             </button>
             <span class="cj-bt">
                 {#if running}

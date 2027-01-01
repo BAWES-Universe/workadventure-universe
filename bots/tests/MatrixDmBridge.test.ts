@@ -115,6 +115,13 @@ describe('MatrixDmBridge', () => {
         expect((bridge as any).localWaiting.size).toBe(0);
     });
 
+    it('keeps the reply limit expiry without promising a time when there is no allowance', () => {
+        const limit = { limit: 'universe-ai', resetsAt: '2026-10-28T09:05:00.000Z', who: 'member', noTime: true } as const;
+        const notice = replyLimitContent(limit, 'Brick');
+        expect(notice[REPLY_LIMIT_KEY]).toEqual(limit);
+        expect(notice.body).toBe('No Universe AI replies are available for your account.');
+    });
+
     it("names the bot's own limit and a guest's on the card's words", () => {
         expect(replyLimitContent({ limit: 'bot', resetsAt: '2026-10-28T09:05:00.000Z', who: 'member' }, 'Nora').body)
             .toBe("You've reached Nora's reply limit for now. Nora answers you again at 09:05 UTC.");
@@ -5598,6 +5605,68 @@ describe('MatrixDmBridge a reply made from a file review\'s notes, and a third p
     });
 });
 
+describe('a turn spoken on a linked device, in the chat (device link part 8)', () => {
+    const brick = { botId: BOT, name: 'Guide', enabled: true, aiProviderRef: 'p' } as never;
+
+    it("puts the answer in the person's own chat and nothing of what they said, in no other room", async () => {
+        const client = makeClient();
+        const deps = makeDeps();
+        const bridge = new MatrixDmBridge(config, client as never, deps);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, { text: 'It is noon.' });
+        const sends = [...client.sendText.mock.calls, ...client.sendMessage.mock.calls] as unknown[][];
+        expect(sends.length).toBeGreaterThan(0);
+        expect(sends.every((call) => call[0] === BOT_USER && call[1] === ROOM)).toBe(true);
+        expect(JSON.stringify(sends)).toContain('It is noon.');
+    });
+
+    it('puts nothing in the chat once the turn is over, also while the name for a card was looked up', async () => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        const stillOn = vi.fn(async () => false);
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, { text: 'It is noon.' }, stillOn);
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, { text: '', replyLimit: { limit: 'universe-ai', resetsAt: '2027-01-01T00:00:00Z', who: 'member' } }, stillOn);
+        expect(stillOn).toHaveBeenCalledTimes(2);
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it.each(['words', 'card'])('sends no %s once someone else has joined while the turn was asked about', async (which) => {
+        const client = makeClient();
+        const bridge = new MatrixDmBridge(config, client as never, makeDeps());
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('hello'));
+        client.sendText.mockClear();
+        client.sendMessage.mockClear();
+        const stillOn = vi.fn(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: '@carol:matrix.test', event_id: '$cj', state_key: '@carol:matrix.test', content: { membership: 'join' } });
+            return true;
+        });
+        const reply = which === 'words' ? { text: 'It is noon.' } : { text: '', replyLimit: { limit: 'universe-ai' as const, resetsAt: '2027-01-01T00:00:00Z', who: 'member' as const } };
+        await bridge.deliverSpokenReply(BOT, ROOM, ALICE, brick, reply, stillOn);
+        expect(stillOn).toHaveBeenCalledTimes(1);
+        expect(client.sendText).not.toHaveBeenCalled();
+        expect(client.sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('says whether the person may talk to the Brick, or that it cannot tell', async () => {
+        const deps = makeDeps();
+        const bridge = new MatrixDmBridge(config, makeClient() as never, deps);
+        expect(await bridge.mayTalk(BOT, ALICE)).toBe(true);
+        deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'restricted', user: null });
+        expect(await bridge.mayTalk(BOT, ALICE)).toBe(false);
+        deps.checkAccess.mockResolvedValue({ allowed: false, reason: 'admin_api_unreachable', user: null });
+        expect(await bridge.mayTalk(BOT, ALICE)).toBeNull();
+    });
+});
+
 describe('how much a Brick says: the card and its Undo', () => {
     let client: any;
     let deps: any;
@@ -5668,6 +5737,72 @@ describe('how much a Brick says: the card and its Undo', () => {
         };
         await bridge.checkWaiting();
         expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'universe.answers': card }), 'txn-1');
+        expect(stored.size).toBe(0);
+    });
+
+    const sharedStore = (entries: [string, object][] = []) => {
+        const stored = new Map(entries.map(([id, value]) => [id, JSON.stringify(value)]));
+        deps.rooms = {
+            ...deps.rooms,
+            rememberOwedAnswerCard: vi.fn(async (txnId: string, value: string) => void stored.set(txnId, value)),
+            owedAnswerCards: vi.fn(async () => [...stored].map(([txnId, value]) => ({ txnId, value }))),
+            clearOwedAnswerCard: vi.fn(async (txnId: string) => void stored.delete(txnId)),
+        };
+        return stored;
+    };
+    const asked = (value: object = {}) => ({ botId: BOT, roomId: ROOM, matrixUserId: ALICE, at: Date.now() - OWED_ANSWERS_AFTER_MS - 1000, ...value });
+
+    it('keeps an Undo whose card could not be changed, and changes it later without asking again', async () => {
+        const stored = sharedStore();
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        vi.spyOn(console, 'warn').mockImplementation(() => {});
+        client.sendMessage.mockRejectedValueOnce(new Error('the homeserver did not answer'));
+        await bridge.onEvent(tap());
+        expect(stored.has('answers-edit-$card')).toBe(true);
+        client.sendMessage.mockClear();
+        await bridge.onEvent({ ...tap(), event_id: '$tap-again' });
+        expect(deps.undoAnswers).toHaveBeenCalledTimes(1);
+        expect(client.sendMessage).toHaveBeenCalledWith(BOT_USER, ROOM, expect.objectContaining({ 'm.relates_to': { rel_type: 'm.replace', event_id: '$card' } }), 'answers-edit-$card');
+        expect(stored.size).toBe(0);
+    });
+
+    it('sends an owed change of a card on its own, once it has waited', async () => {
+        const stored = sharedStore([['answers-edit-$card', asked({ card: { ...card, state: 'undone' }, editOf: '$card' })]]);
+        await bridge.checkWaiting();
+        expect(sentContents().find((content: any) => content?.['m.new_content'])?.['m.new_content']).toMatchObject({ 'universe.answers': { state: 'undone' } });
+        expect(stored.size).toBe(0);
+    });
+
+    it('takes the cards owed to a cleared chat, and no others, out of the shared store', async () => {
+        const stored = sharedStore([['save-1', asked({ card })], ['save-2', asked({ card, roomId: '!other:matrix.test' })]]);
+        const drop = () => (bridge as any).dropOwedAnswersIn(ROOM);
+        deps.rooms.clearOwedAnswerCard.mockRejectedValueOnce(new Error('down'));
+        await expect(drop()).rejects.toThrow('down');
+        deps.rooms.clearOwedAnswerCard.mockImplementationOnce(async () => undefined);
+        await expect(drop()).rejects.toThrow('still there');
+        await drop();
+        expect([...stored.keys()]).toEqual(['save-2']);
+    });
+
+    it('coalesces two simultaneous taps on the same change', async () => {
+        const stored = sharedStore();
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        await Promise.all([bridge.onEvent(tap()), bridge.onEvent(tap())]);
+        expect(deps.undoAnswers).toHaveBeenCalledTimes(1);
+        expect(sentContents().filter((content: any) => content?.['m.new_content'])).toHaveLength(1);
+        expect(stored.size).toBe(0);
+    });
+
+    it('drops the pending edit when the chat clears while the result is being recorded', async () => {
+        const stored = sharedStore();
+        client.getEvent = vi.fn(async () => ({ sender: BOT_USER, content: { 'universe.answers': card } }));
+        deps.rooms.rememberOwedAnswerCard.mockImplementationOnce(async (id: string, value: string) => {
+            (bridge as any).clearEpochs.set(ROOM, 1);
+            stored.set(id, value);
+        });
+        await bridge.onEvent(tap());
+        expect(deps.undoAnswers).toHaveBeenCalledTimes(1);
+        expect(sentContents().filter((content: any) => content?.['m.new_content'])).toEqual([]);
         expect(stored.size).toBe(0);
     });
 

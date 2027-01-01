@@ -14,7 +14,7 @@ vi.mock("../BrickChat", () => ({ loadedBrickChat: orbit.loadedBrickChat }));
 
 import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import { setLocale } from "../../../../i18n/i18n-svelte";
-import { readBotCheck } from "../../Bots/BotCheck";
+import { isCheckChat, readBotCheck } from "../../Bots/BotCheck";
 import { checkList, pickedTime, type CheckRecord } from "../CheckRecords";
 import CheckMessageItems from "../CheckMessageItems.svelte";
 import CheckPanel from "../CheckPanel.svelte";
@@ -45,7 +45,14 @@ const row: CheckRecord = {
     lastActionId: null,
 };
 const second = { ...row, id: actionId, index: 1 };
-const message = { id: eventId, isDeleted: writable(false), check, date: new Date() } as unknown as ChatMessage;
+const message = {
+    id: eventId,
+    isDeleted: writable(false),
+    isModified: writable(false),
+    content: writable({ body: "A check", url: undefined, urls: undefined, filename: undefined, fileNames: undefined }),
+    check,
+    date: new Date(),
+} as unknown as ChatMessage;
 
 describe("check message and the owner's list (#2280)", () => {
     let target: HTMLElement;
@@ -91,6 +98,34 @@ describe("check message and the owner's list (#2280)", () => {
         parts.splice(0).forEach((part) => part.$destroy());
         target.remove();
         vi.useRealTimers();
+    });
+
+    it("needs the owner and the matching Brick without another participant", () => {
+        const owner = "@owner:matrix.test";
+        const pair = [{ id: sender }, { id: owner }];
+        expect(isCheckChat(owner, sender, pair)).toBe(true);
+        expect(isCheckChat(null, sender, pair)).toBe(false);
+        expect(isCheckChat(owner, owner, pair)).toBe(false);
+        expect(isCheckChat(owner, sender, [{ id: owner }])).toBe(false);
+        expect(isCheckChat(owner, sender, [...pair, { id: "@other:matrix.test" }])).toBe(false);
+    });
+
+    it("shows Arabic actions and requires an explicit choice before asking Orbit to change anything", async () => {
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        try {
+            await mount();
+            await press("checkMore");
+            expect(text()).toContain("لهذا التحقق فقط");
+            expect(text()).toContain("فهمت");
+            expect(text()).toContain("تمّ");
+            await press("checkRemind");
+            expect(text()).toContain("التاريخ والوقت");
+            expect(by("checkConfirm").disabled).toBe(true);
+            expect(orbit.tapCheckRecord).not.toHaveBeenCalled();
+        } finally {
+            setLocale("en-US");
+        }
     });
 
     it("only reads the Brick's original, direct, structured text and keeps a missing name in place", () => {
@@ -205,7 +240,7 @@ describe("check message and the owner's list (#2280)", () => {
         expect(text()).toContain("What this check keeps");
         expect(text()).toContain("Got it · since 10:58 AM");
         expect(text()).toContain(
-            "This check keeps a short list of which emails it already told you about (by a reference, not the text) and what you said about them. It's deleted when you delete the check, disconnect the App or ask Brick to forget."
+            "This check keeps a short list of which emails it already told you about (by a reference, not the text) and what you said about them. It's deleted when you delete the check or disconnect the App."
         );
         for (const other of [
             { id: "$other" },
@@ -213,6 +248,8 @@ describe("check message and the owner's list (#2280)", () => {
             { check: { ...check, itemId: id } },
             { check: { ...check, runId: id } },
             { isDeleted: writable(true) },
+            { isModified: writable(true) },
+            { content: writable({ ...get(message.content), forwarded: { note: "Forwarded", words: "A check" } }) },
         ]) {
             messages.set([{ ...message, ...other }]);
             // eslint-disable-next-line no-await-in-loop

@@ -97,7 +97,7 @@
         {/each}
         {#if waiting.gaveUp}
             <button type="button" class="again" data-testid="checkRetry" on:click={() => list.reload()}>
-                {$LL.chat.brick.goals.retry()}
+                {$LL.chat.brick.check.retry()}
             </button>
         {/if}
     </div>

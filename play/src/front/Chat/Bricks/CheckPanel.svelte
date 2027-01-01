@@ -17,6 +17,8 @@
             !check ||
             !message ||
             get(message.isDeleted) ||
+            get(message.isModified) ||
+            get(message.content)?.forwarded ||
             check.brickId !== brick ||
             check.itemId !== item ||
             !belongsTo(row, check, message.id)
@@ -30,7 +32,7 @@
     <summary>{$LL.chat.brick.check.keeps()}</summary>
     {#if expanded}
         {#if $shown.failed}
-            <button type="button" on:click={() => list?.reload()}>{$LL.chat.brick.goals.retry()}</button>
+            <button type="button" on:click={() => list?.reload()}>{$LL.chat.brick.check.retry()}</button>
         {:else}
             {#each $shown.records as row (row.id)}
                 <div class="kept">

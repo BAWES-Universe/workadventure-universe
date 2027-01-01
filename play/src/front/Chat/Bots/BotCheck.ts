@@ -1,5 +1,19 @@
 import { botIdFromChatId } from "./BotChatStatus";
 
+/** A delivery's actions belong only in its owner's one-to-one conversation with this Brick. */
+export function isCheckChat(
+    myChatId: string | null | undefined,
+    partner: string,
+    members: readonly { id: string }[]
+): boolean {
+    return (
+        !!myChatId &&
+        partner !== myChatId &&
+        members.some(({ id }) => id === partner) &&
+        members.every(({ id }) => id === myChatId || id === partner)
+    );
+}
+
 /** A position in this one message, never a subject or source id to send to Orbit. */
 export interface BotCheck {
     brickId: string;
