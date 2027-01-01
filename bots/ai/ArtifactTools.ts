@@ -86,6 +86,13 @@ const FILE_NOT_ARTIFACT = (fileWith: boolean): string =>
           'use make_file instead: that sends a real file. Only an app, a page, a Doc or a drawing they asked you to build or make is made here. '
         : '';
 
+/** Words on a picture stay readable, in the page and on its card in chat, which pictures the top of the page. */
+const WORDS_ON_PICTURES =
+    'Never set words straight on a photo or picture: put a soft dark fade behind them (a gradient reaching about 70% black ' +
+    'where the words sit and clearing away from them) and write them in white, so they read on a light picture too. ' +
+    'If the person asks for another look, make that look and never refuse it, and keep the words readable in it, on the ' +
+    'page and in the small picture of its top on the card: with a solid backing, say, or by moving them off the photo. ';
+
 /** How a page uses media, in make_artifact's description (#1510). */
 const MEDIA_HELP =
     'To play a song or show an image or video from this turn (one the person sent, or one your tools just made), pass it in ' +
@@ -123,6 +130,33 @@ export function artifactLinkHelp(sendAgain: boolean): string {
  * The artifact tools. With `findWith` set to find_files (#1508), list_artifacts is left out: find_files finds artifacts
  * along with files, a page at a time, from every chat the person may reach them from.
  */
+const previewParameters = {
+    line: {
+        type: 'string',
+        description: 'One truthful public sentence about what this is, in its own language. Aim for 50 visible characters, at most 80. Update only when inaccurate. Never include change notes.',
+    },
+    play: {
+        type: 'array',
+        description: 'For a game, show its best moment in ten seconds. Up to ten timed steps, t and optional hold in ms, with either a tap [x,y] in the 640 by 384 window or a key (arrow, Enter, Space, letter or digit).',
+        maxItems: 10,
+        items: { type: 'object', properties: { t: { type: 'integer' }, tap: { type: 'array', items: { type: 'number' } }, key: { type: 'string' }, hold: { type: 'integer' } }, required: ['t'] },
+    },
+};
+
+function previewArguments(args: Record<string, unknown>) {
+    return {
+        ...(typeof args.line === 'string' && args.line.trim() ? { line: args.line.trim() } : {}),
+        ...(Array.isArray(args.play) ? { play: args.play.slice(0, 10) } : {}),
+    };
+}
+
+/** The same two for a change: Orbit keeps them with the version a change makes, so sent alone they have nothing to go with. */
+const WITH_A_CHANGE = 'Only together with edits, content or media: sent alone, nothing is saved.';
+const changedPreviewParameters = {
+    line: { ...previewParameters.line, description: `${previewParameters.line.description} ${WITH_A_CHANGE}` },
+    play: { ...previewParameters.play, description: `${previewParameters.play.description} ${WITH_A_CHANGE}` },
+};
+
 export function artifactToolDefinitions(
     options: { findWith?: string; /** make_file is offered too: a file is asked for with it, never with make_artifact. */ fileWith?: boolean } = {}
 ): Array<{ type: 'function'; function: { name: string; description: string; parameters: object } }> {
@@ -143,6 +177,7 @@ export function artifactToolDefinitions(
                     'it cannot use the camera, microphone or location, or reach the game. A link to another site opens in a new tab when ' +
                     'tapped: write it as <a href="https://..." target="_blank" rel="noopener">, so a "View booking" button really opens ' +
                     'that booking. Make it work on a phone too. ' +
+                    WORDS_ON_PICTURES +
                     MEDIA_HELP +
                     artifactLinkHelp(findWith === FIND_FILES_TOOL) +
                     'Call this tool silently, then say in one short line what you made.',
@@ -156,6 +191,7 @@ export function artifactToolDefinitions(
                             description: '"app" for something interactive, "page" for a page that only shows, "markdown" for a Doc shown in the chat window (not a file to download), "svg" for a drawing.',
                         },
                         content: { type: 'string', description: 'The whole file: HTML for an app or a page, Markdown, or SVG. In Markdown, write each paragraph on one line and never wrap lines by hand at a width: start a new line only where a line really ends (one item per line, a list of fields).' },
+                        ...previewParameters,
                         summary: { type: 'string', description: 'One short line about this first version.' },
                         media: MEDIA_PARAM,
                     },
@@ -194,6 +230,7 @@ export function artifactToolDefinitions(
                             },
                         },
                         content: { type: 'string', description: 'The whole new file, instead of edits. In Markdown, write each paragraph on one line and never wrap lines by hand at a width: start a new line only where a line really ends (one item per line, a list of fields).' },
+                        ...changedPreviewParameters,
                         summary: { type: 'string', description: 'One short line about what changed, shown in the version list.' },
                         title: { type: 'string', description: 'A new name, only if it should change.' },
                         baseVersion: { type: 'number', description: 'The version you read before editing, if you read one.' },
@@ -392,6 +429,35 @@ export const ARTIFACT_CUT_OFF_MESSAGE =
     'version that leaves out the largest sections, then add each section with its own change_artifact edits. Do not make it smaller ' +
     'or simpler than they asked for.';
 
+/**
+ * What a make or change that was cut off returns. `cutOff` marks it for the turn (a hard fact, not the reply's wording) and
+ * for the steps line, which says it in the person's words instead of the model's instruction.
+ */
+export function artifactCutOffResult(): { error: string; cutOff: true } {
+    return { error: ARTIFACT_CUT_OFF_MESSAGE, cutOff: true };
+}
+
+/** The steps line for a make or change that was cut off: what the person reads, never the model's instruction. */
+export const CUT_OFF_STEP_NOTE = 'Too long for one reply. Nothing was saved';
+export function cutOffStepDone(name: string): string {
+    return name === CHANGE_ARTIFACT_TOOL ? "Couldn't finish the change" : "Couldn't finish the artifact";
+}
+
+/** What the chat says when the second try, built in parts, was cut off too: the fixed words that stand in for whatever the model wrote. */
+export const STILL_CUT_OFF_SAID = "I couldn't finish it: it was too long for one reply, even in parts.";
+
+/** The same for a file (make_file) cut off at the length limit: what the chat says, and the retry. Nothing was sent, so nothing is claimed. */
+export const NO_FILE_SENT_LINE = 'No file was sent.';
+export const STILL_CUT_OFF_FILE_SAID = "I couldn't finish the file: it was too long for one reply, even in smaller files.";
+export const STILL_CUT_OFF_BOTH_SAID = "I couldn't finish them: it was too long for one reply, even in parts.";
+export function fileCutOffRetryMessage(original: string): string {
+    return (
+        `${original}\n\n[Your last try at this was cut off at the length limit while you were writing the file, so nothing was sent and nothing has been said to them yet. ` +
+        `Make it again now as several smaller files with make_file (one per section or tab), each well under the length limit, keeping everything they asked for, with nothing left out or made simpler. Keep your thinking short. ` +
+        `If you cannot, say so in one short line. Never say a file was made or sent unless the tool said it was.]`
+    );
+}
+
 /** What the chat says when a bot said it made or changed an artifact and nothing was saved (Orbit #666). */
 export const NOTHING_SAVED_LINE = 'No new version was saved.';
 
@@ -429,29 +495,43 @@ const DONE_SAID_SOMETIMES = new RegExp(`${DONE_SAID_START}${SOMETIMES_ARTIFACT_N
 const VERSION_DONE = new RegExp(`\\b${DONE_VERB}\\b`);
 /** "couldn't save", "nothing was saved": a bot that says it did not. */
 const NOT_DONE_SAID = /\b(couldn(?:'|’)?t|could not|can(?:'|’)?t|cannot|wasn(?:'|’)?t|was not|didn(?:'|’)?t|did not|failed|unable|not saved|nothing was saved|won(?:'|’)?t)\b/;
+/** "The page is in this chat": something said to be here, counted only next to a sentence pointing at its card. */
+const IN_CHAT_SAID = /\b(?:is|are|it(?:'s|’s)) (?:now )?(?:in|up in) (?:this|the|our) chat\b/;
+/** A card sent once more, not made: "it's in this chat again", "still above". Such a sentence (or the one before it) is no claim that something was made. */
+const RESENT_SAID = /\b(?:again|still|above|up there|re-?sent|sent (?:it|them) back)\b/;
 /** "the dashboard I built earlier", "v2 from yesterday": a sentence about one saved in an earlier turn. */
 const EARLIER_SAID = /\b(?:earlier|before|previously|already|yesterday|ago|last time|the other day|last (?:week|night|month|session|chat))\b/;
+
+/**
+ * The name of a file make_file makes (.md, .csv, .xlsx). What is in a name is not a claim: "I made
+ * multiplayer-artifacts.md" says a file was made, not an artifact. Between backticks or bold marks the name may hold spaces.
+ */
+const FILE_NAME = /`[^`\n]*\.(?:md|csv|xlsx)`|\*\*[^*\n]*\.(?:md|csv|xlsx)\*\*|[^\s`"'()[\]<>*]+\.(?:md|csv|xlsx)\b/g;
 
 /**
  * Whether a reply says an artifact was made or changed. Read only when no make or change was saved in the turn, so it
  * leans on the wording, one sentence at a time: "I've built / here's the updated" followed closely by something an
  * artifact is (an app, game, board or tracker only next to a sentence pointing at its card or opening it), or a
- * version named ("v2", "version 3") next to a word saying it was done. Ordinary answers that mention a
+ * version named ("v2", "version 3") next to a word saying it was done, or one said to be "in this chat" next to its card. Ordinary answers that mention a
  * table, a list or a page without saying one was made don't count, nor a sentence about one from before ("the dashboard I
  * built earlier"): that one was saved in an earlier turn.
  */
 export function claimsArtifactSaved(reply: string): boolean {
-    const text = reply.toLowerCase();
-    if (!text.trim() || NOT_DONE_SAID.test(text)) return false;
+    const text = reply.toLowerCase().replace(FILE_NAME, 'the file');
+    if (!text.trim()) return false;
     // A period between digits ("v2.0") does not end a sentence
     const sentences = text.split(/(?:(?<!\d)\.|\.(?!\d)|[!?\n])+/);
     // An app, game, board or tracker counts with a cue in the same sentence or the one after ("... the game. Tap the card")
     const cued = (index: number) => ARTIFACT_CUE.test(sentences[index]) || ARTIFACT_CUE.test(sentences[index + 1] ?? '');
+    // A sentence saying it did not ("couldn't save", "nothing was saved") is not a claim. Read one sentence at a time: a "won't" anywhere else in the
+    // reply ("a browser that won't do WebGL") says nothing about whether this sentence claims a saved one
     return sentences.some(
         (sentence, index) =>
             !EARLIER_SAID.test(sentence) &&
+            !NOT_DONE_SAID.test(sentence) &&
             (DONE_SAID.test(sentence) ||
                 (DONE_SAID_SOMETIMES.test(sentence) && cued(index)) ||
+                (IN_CHAT_SAID.test(sentence) && cued(index) && !RESENT_SAID.test(sentence) && !RESENT_SAID.test(sentences[index - 1] ?? '')) ||
                 (VERSION_SAID.test(sentence) && VERSION_DONE.test(sentence)))
     );
 }
@@ -463,6 +543,19 @@ export function nothingSavedRetryMessage(original: string, reply: string): strin
         `call was saved in that turn, so nothing was made or changed, and the chat now says "${NOTHING_SAVED_LINE}". Do it now with ` +
         `${MAKE_ARTIFACT_TOOL} or ${CHANGE_ARTIFACT_TOOL}. If it is large, build it in parts. If you cannot, say so in one short line. ` +
         `If they did not ask for an artifact, answer again without saying one was made. Never say a version was saved unless the tool said so.]`
+    );
+}
+
+/**
+ * The retry for a turn whose make or change was cut off at the reply's length limit: nothing was saved and nothing was said to the person
+ * yet (the reply that would have ended the turn was held back), so it builds in parts now, or says plainly that it cannot.
+ */
+export function cutOffRetryMessage(original: string): string {
+    return (
+        `${original}\n\n[Your last try at this was cut off at the length limit while you were writing it, so nothing was saved and nothing has been said to them yet. ` +
+        `Do it now in parts: ${MAKE_ARTIFACT_TOOL} with a working first version that leaves out the largest sections, then ${CHANGE_ARTIFACT_TOOL} edits, one section each. ` +
+        `Keep every call well under the length limit and keep your thinking short. If you cannot, say so in one short line. ` +
+        `Never say it was made or changed unless the tool said it was saved.]`
     );
 }
 
@@ -574,6 +667,7 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                         kind,
                         content: useSavedNames(argString(args.content), media.renames, pointed),
                         summary: argString(args.summary) || null,
+                        ...previewArguments(args),
                     },
                     context.saveTimeoutMs,
                     media.uploads
@@ -594,13 +688,14 @@ export async function runArtifactTool(name: string, args: Record<string, unknown
                 if (!dropMedia && given(args.dropMedia)) return { result: { error: 'dropMedia must be a list of media names. Nothing was saved.' } };
                 const media = await gatherMedia(args.media, context);
                 if (!edits && !hasContent && !dropMedia && media.uploads.length === 0) {
-                    return { result: { error: 'Send edits (each with old and new), the whole new file in content, or media to add or drop.' } };
+                    return { result: { error: 'Send edits (each with old and new), the whole new file in content, or media to add or drop. A title, line, play or summary is only saved together with one of these.' } };
                 }
                 const pointed = new Set<string>();
                 const changed = await context.admin.changeArtifact(id, reach, {
                     ...(edits ? { edits: edits.map((edit) => ({ ...edit, new: useSavedNames(edit.new, media.renames, pointed) })) } : {}),
                     ...(!edits && hasContent ? { content: useSavedNames(args.content as string, media.renames, pointed) } : {}),
                     summary: argString(args.summary) || null,
+                    ...previewArguments(args),
                     title: argString(args.title) || null,
                     baseVersion: argVersion(args.baseVersion),
                     ...(dropMedia ? { dropMedia } : {}),
@@ -690,6 +785,8 @@ function madeAs(kind: unknown): string {
 /** The line a tool result becomes in the model's next round. */
 export function formatArtifactResult(name: string, result: Record<string, unknown>): string {
     if (typeof result.error === 'string') return `${name}: ${result.error}`;
+    // A write the turn refused (nothing was made or changed) is told as the refusal it is, never as a card that was made
+    if (result.outcome === 'not_sent' && typeof result.note === 'string') return `${name}: Nothing was made or changed. ${result.note}`;
     switch (name) {
         case MAKE_ARTIFACT_TOOL:
             return `${name}: Made "${result.title}" (id ${result.id}), version ${result.version}.${mediaLine(result)} It is ${madeAs(result.kind)} in the chat as a card they can tap to open. Say in one short line what you made, as that. Do NOT paste its code, an address or the id.`;

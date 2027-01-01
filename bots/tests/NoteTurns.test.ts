@@ -262,6 +262,25 @@ describe('a note for a bot', () => {
         expect(hearer.hear).not.toHaveBeenCalled();
     });
 
+    it('never keeps words it was too unsure of as heard: the hearing is closed, counted, and let go', async () => {
+        const order: string[] = [];
+        orbit.recordVoiceNote.mockImplementation(async (_id: string, event: TurnEvent) => void (events.push(event), order.push(event.event)));
+        orbit.addVoiceNoteCleanup.mockImplementation(async (job: { kind: string }) => void order.push(`cleanup ${job.kind}`));
+        hearer.hear.mockImplementationOnce(async (_settings, clip, hooks) => {
+            expect((clip as { expect?: string[] }).expect).toEqual(['ar']);
+            await hooks?.onSubmitted?.({ file: 'f-3', transcription: 't-3' });
+            await hooks?.cleanup?.({ file: 'f-3', transcription: 't-3' });
+            return { text: 'bore da', seconds: 3, uploadMs: 1, waitMs: 1, confidence: 0.2, tokens: 2, language: 'cy' };
+        });
+        const lines: string[] = [];
+        const heard = await turns({ unclearBelow: 0.5, log: (line) => void lines.push(line) }).hear('bot-1', 'event-u', { bytes: new Uint8Array([1]), expect: ['ar'] }, SENDER);
+        expect(lines).toEqual(['voice note: hearing unclear: median confidence 0.200, 2 tokens, cut-off 0.5']);
+        expect(heard).toEqual({ ok: false, reason: 'unclear', language: 'cy' });
+        expect(order).toEqual(['submitted', 'hearing-failed', 'cleanup transcription', 'cleanup file']);
+        expect(events.at(-1)).toMatchObject({ event: 'hearing-failed', charged: 'yes' });
+        expect(JSON.stringify(events)).not.toContain('bore da');
+    });
+
     it('looks a lost hearing up by its provider ids instead of sending the note again', async () => {
         orbit.leaseVoiceNote.mockResolvedValue({ granted: true, generation: 2, leaseUntil: 'later', hearing: UNIVERSE_AI, reconcile: { transcription: 't-9' } });
         expect(await turns().hear('bot-1', 'e-1', { bytes: new Uint8Array([1]) }, SENDER)).toMatchObject({ ok: true, text: 'found again' });
@@ -287,9 +306,16 @@ describe('a note for a bot', () => {
         expect(await turns().hear('bot-1', 'e-2', { bytes: new Uint8Array([1]) }, SENDER)).toMatchObject({ ok: false, reason: 'failed' });
         hearer.hear.mockRejectedValueOnce(new HearingError('slow', 504));
         await turns().hear('bot-1', 'e-3', { bytes: new Uint8Array([1]) }, SENDER);
+        // Taken by the provider and then lost: it may have been charged, and nothing says that it was
+        hearer.hear.mockImplementationOnce(async (_s, _c, hooks) => {
+            await hooks?.onSubmitted?.({ transcription: 't-4' });
+            throw new Error('connection reset');
+        });
+        await expect(turns().hear('bot-1', 'e-4', { bytes: new Uint8Array([1]) }, SENDER)).resolves.toMatchObject({ ok: false });
         expect(events.filter((event) => event.event === 'hearing-failed')).toEqual([
             { event: 'hearing-failed', generation: 1, charged: 'no' },
-            { event: 'hearing-failed', generation: 1, charged: 'yes' },
+            { event: 'hearing-failed', generation: 1, charged: 'unknown' },
+            { event: 'hearing-failed', generation: 1, charged: 'unknown' },
             { event: 'hearing-failed', generation: 1, charged: 'unknown' },
         ]);
     });
@@ -309,6 +335,65 @@ describe('a note for a bot', () => {
         expect(clientTurnIdOf(long)).toBe(clientTurnIdOf(long));
         expect(clientTurnIdOf(long).length).toBeLessThanOrEqual(255);
         expect(clientTurnIdOf('event-1')).toBe('event-1');
+    });
+});
+
+describe('a turn spoken on a linked device that is over', () => {
+    const spoken = (stillOn: () => Promise<boolean>) =>
+        turns().spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:d:s:t', deviceId: 'd', bytes: new Uint8Array([1, 2, 3]), contentHash: 'h', source: 'own-key', stillOn });
+
+    it('holds nothing when it ended while the sound was measured', async () => {
+        expect(await spoken(async () => false)).toEqual({ kind: 'refused', why: 'failed' });
+        expect(orbit.reserveVoiceNote).not.toHaveBeenCalled();
+        expect(hearer.hear).not.toHaveBeenCalled();
+    });
+
+    it('pays for no hearing when it ended while the turn was reserved, and says nothing was charged', async () => {
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true);
+        expect(await spoken(stillOn)).toEqual({ kind: 'refused', why: 'failed' });
+        expect(orbit.reserveVoiceNote).toHaveBeenCalledWith(expect.objectContaining({ source: 'own-key' }), expect.anything());
+        expect(hearer.hear).not.toHaveBeenCalled();
+        expect(events).toEqual([{ event: 'hearing-failed', generation: 1, charged: 'no' }]);
+    });
+
+    it('goes on telling Orbit that nothing was heard until it takes it', async () => {
+        orbit.recordVoiceNote.mockRejectedValueOnce(new Error('away'));
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true);
+        await turns({ sleep: async () => undefined }).spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:d:s:t', deviceId: 'd', bytes: new Uint8Array([1]), contentHash: 'h', source: 'own-key', stillOn });
+        expect(orbit.recordVoiceNote).toHaveBeenCalledTimes(2);
+        expect(events).toEqual([{ event: 'hearing-failed', generation: 1, charged: 'no' }]);
+    });
+
+    it('has what a lost hearing left at the provider deleted all the same', async () => {
+        orbit.leaseVoiceNote.mockResolvedValue({ granted: true, generation: 2, leaseUntil: 'later', hearing: UNIVERSE_AI, reconcile: { file: 'f-9', transcription: 't-9' } });
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true);
+        expect(await spoken(stillOn)).toEqual({ kind: 'refused', why: 'failed' });
+        expect(hearer.reconcile).not.toHaveBeenCalled();
+        expect(orbit.addVoiceNoteCleanup.mock.calls.map((call) => (call[0] as { objectId: string }).objectId).sort()).toEqual(['f-9', 't-9']);
+        expect(events).toEqual([{ event: 'hearing-failed', generation: 2, charged: 'unknown' }]);
+    });
+
+    it('leaves a lost hearing where it can still be read while Orbit cannot be told it is over', async () => {
+        orbit.leaseVoiceNote.mockResolvedValue({ granted: true, generation: 2, leaseUntil: 'later', hearing: UNIVERSE_AI, reconcile: { file: 'f-9', transcription: 't-9' } });
+        orbit.recordVoiceNote.mockRejectedValue(new Error('away'));
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true);
+        await turns({ sleep: async () => undefined }).spokenNote({ botId: 'bot-1', userId: 'uuid-sara', turnId: 'dev:d:s:t', deviceId: 'd', bytes: new Uint8Array([1]), contentHash: 'h', source: 'own-key', stillOn });
+        expect(orbit.addVoiceNoteCleanup).not.toHaveBeenCalled();
+        expect(hearer.remove).not.toHaveBeenCalled();
+    });
+
+    it('counts nothing when it ended while the sound was on its way to the provider', async () => {
+        hearer.hear.mockImplementation(async (_settings, _clip, hooks) => {
+            const on = await hooks.stillOn();
+            await hooks.cleanup?.({ file: 'f-1' });
+            if (!on) throw new HearingError('called off');
+            return { text: 'never', seconds: 1, uploadMs: 1, waitMs: 1 };
+        });
+        const stillOn = vi.fn(async () => false).mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+        expect(await spoken(stillOn)).toEqual({ kind: 'refused', why: 'failed' });
+        expect(events).toEqual([{ event: 'hearing-failed', generation: 1, charged: 'no' }]);
+        expect(orbit.addVoiceNoteCleanup).toHaveBeenCalledTimes(1);
+        expect(report).not.toHaveBeenCalled();
     });
 });
 
@@ -392,6 +477,11 @@ describe("a guest's note to the Brick for guests", () => {
         orbit.reserveVoiceNote.mockResolvedValueOnce({ ok: false, reason: 'note-minutes', limit: 'person', resetsAt: 'tomorrow' });
         expect(await turns().guestNote(NOTE)).toEqual({ kind: 'refused', why: 'failed' });
         expect(hearer.hear).not.toHaveBeenCalled();
+    });
+
+    it('says a note heard too poorly to act on was unclear, not just failed', async () => {
+        hearer.hear.mockResolvedValueOnce({ text: 'bore da', seconds: 3, uploadMs: 1, waitMs: 1, confidence: 0.2, tokens: 2, language: 'cy' } as never);
+        expect(await turns({ unclearBelow: 0.5, log: () => {} }).guestNote(NOTE)).toEqual({ kind: 'refused', why: 'unclear' });
     });
 
     it('hears nothing with an Orbit that does not have every part, and the mic shows only when Universe AI hears', async () => {

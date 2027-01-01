@@ -387,6 +387,27 @@ describe('Create (approve)', () => {
         expect(s.outcomes).toEqual([expect.objectContaining({ state: 'done', title: 'Create issue', result: 'Created WEB-12', person: SARA })]);
     });
 
+    it('shows the pick on the tapped card while its tool still runs, so the next waiting card comes forward, and leaves the other card waiting', async () => {
+        let finish: (value: unknown) => void = () => undefined;
+        s.run.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+        await s.approvals.propose(input());
+        await s.approvals.propose(input({ args: { team: 'IOS', title: 'Fix sign up' } }));
+        const lastOf = (id: string) => [...s.sent].reverse().find((m) => field(m.content).id === id)!;
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        // The tool has not answered yet: the tapped card is already answered (the game takes it off the waiting cards)
+        const tapped = lastOf('act_1').content;
+        expect(tapped['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
+        expect(field(tapped).answer).toEqual({ option: 'approve' });
+        // The other card still waits for its own answer
+        expect(field(lastOf('act_2').content).answer).toBeUndefined();
+        finish([{ type: 'text', text: 'Created WEB-12' }]);
+        await settle();
+        await settle();
+        expect(field(lastOf('act_1').content).answer).toEqual({ option: 'approve', result: 'Created WEB-12' });
+    });
+
     it('keeps data off the card but still tells the bot what came back', async () => {
         s = setup({ runResult: [{ type: 'text', text: '{"successful":true,"data":{"id":"WEB-12"}}' }] });
         await s.approvals.propose(input());
@@ -973,6 +994,37 @@ describe("a ready-made App's actions on a Brick (Ask, Do, Ignore)", () => {
         expect(t.run).not.toHaveBeenCalled();
         await read({ filter: { labels: ['B', 'A'], from: 'shop' } });
         expect(t.orbit.actions.size).toBe(2);
+    });
+
+    it.each([
+        { label: 'a change', decision: ASK_LABEL },
+        { label: 'an unreviewed lookup', decision: { ...ASK_LABEL, heading: 'looksUp' as const, notReviewed: true } },
+    ])('does not extend reviewed-read matching to $label', async ({ decision }) => {
+        const t = setup({ entry: GMAIL, verdict: decision });
+        for (const args of [{ first: 1, second: 2 }, { second: 2, first: 1 }]) {
+            await t.approvals.propose(input({ toolName: 'LABEL', entry: GMAIL, decision, args }));
+        }
+        expect(t.orbit.actions.size).toBe(2);
+        expect(t.run).not.toHaveBeenCalled();
+    });
+
+    it('keeps three read results in order on one approval when a later tap repeats', async () => {
+        const decision = { ...ASK_LABEL, heading: 'looksUp' as const };
+        const reads = ['North', 'West', 'South'].map((folder) => ({ tool_slug: 'GMAIL_FETCH_EMAILS', arguments: { folder } }));
+        const results = [2, 0, 1].map((index) => ({ index, tool_slug: reads[index].tool_slug, response: { successful: index !== 1 } }));
+        const runResult = [{ type: 'text', text: JSON.stringify({ data: { results } }) }];
+        const t = setup({ entry: GMAIL, verdict: decision, runResult });
+        await t.approvals.propose(input({ entry: GMAIL, toolName: LABEL_ENTRY.appAction!.batchTool, decision, args: { tools: reads } }));
+        expect(t.orbit.actions.size).toBe(1);
+        expect(field(t.sent[0].content).lines).toHaveLength(3);
+        for (let click = 0; click < 2; click++) {
+            await t.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+            await settle();
+            const card = field(t.sent.at(-1)!.content);
+            expect(card.id).toBe('act_1');
+            expect(card.answer?.operations).toEqual(['succeeded', 'uncertain', 'succeeded']);
+        }
+        expect(t.run).toHaveBeenCalledTimes(1);
     });
 
     const tools = ['North', 'West', 'South'].map((label) => ({ tool_slug: LABEL_ENTRY.appAction!.slug, arguments: { label } }));

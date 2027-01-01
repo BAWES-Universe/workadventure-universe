@@ -88,12 +88,13 @@ describe("closeChatLevel", () => {
         expect(get(selectedRoomStore)).toBe(room);
     });
 
-    it("leaving the conversation drops the reply and the restore", () => {
+    it("leaving the conversation drops the restore, and leaves the reply for the message box to keep", () => {
         openRoom();
         selectedChatMessageToReply.set({ id: "m" } as never);
         shouldRestoreChatStateStore.set(true);
         closeChatLevel();
-        expect(get(selectedChatMessageToReply)).toBeNull();
+        // The box saves it with this chat's draft and then lets it go (MessageInputBar.reply.test.ts)
+        expect(get(selectedChatMessageToReply)).toEqual({ id: "m" });
         expect(get(shouldRestoreChatStateStore)).toBe(false);
     });
 });

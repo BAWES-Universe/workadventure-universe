@@ -16,11 +16,13 @@ import {
 import {
     BRICK_NEW_JOB_CARD,
     BRICK_OFFER_CARD,
+    NEW_JOB_NOT_NOW,
     NEW_JOB_START,
     OFFER_MAKE,
     OFFER_NOT_NOW,
     brickHello,
     brickNewJobCard,
+    newJobTap,
     brickOfferCard,
 } from "../BrickHello";
 import { newJobCardKey, offerCardKey } from "../ClosedBrickCards";
@@ -39,7 +41,10 @@ const card = (over: Record<string, unknown> = {}) => ({
 });
 
 describe("more Bricks (#1996): what Orbit and a Brick say, as the game reads it", () => {
-    beforeAll(() => loadLocale("en-US"));
+    beforeAll(() => {
+        loadLocale("en-US");
+        loadLocale("ar-SA");
+    });
 
     it("reads a Brick's own first words, and has none for a Brick without", () => {
         expect(parseBrickCard(card({ hello: "  Send me a recipe and I'll keep it. " }))?.hello).toBe(
@@ -233,5 +238,96 @@ describe("more Bricks (#1996): what Orbit and a Brick say, as the game reads it"
         expect(shown.question?.multiple).toBe(false);
         expect(shown.expiresAt).toBe(Number.MAX_SAFE_INTEGER);
         expect(newJobCardKey("$event")).toBe("new_job:$event");
+    });
+
+    // "Start a new job?": the card that asks before a paid start while a job of theirs is on record (the 17 Dec mock)
+    it("reads the ask-first marks of the card, only with a title and only from a Brick", () => {
+        const offer = { title: "Flight search", ask: true, running: "Hotel booking" };
+        const content = { msgtype: "m.text", body: "Flight search", "universe.computer_new_job_offer": offer };
+        expect(readNewJobOffer(BRICK, content)).toEqual(offer);
+        expect(
+            readNewJobOffer(BRICK, {
+                ...content,
+                "universe.computer_new_job_offer": { title: "Flight search", ask: true },
+            })
+        ).toEqual({
+            title: "Flight search",
+            ask: true,
+        });
+        // a running job means nothing without the ask, and ask must be exactly true
+        expect(
+            readNewJobOffer(BRICK, {
+                ...content,
+                "universe.computer_new_job_offer": { title: "Flight search", running: "Hotel booking" },
+            })
+        ).toEqual({
+            title: "Flight search",
+        });
+        expect(
+            readNewJobOffer(BRICK, {
+                ...content,
+                "universe.computer_new_job_offer": { title: "Flight search", ask: "yes" },
+            })
+        ).toEqual({
+            title: "Flight search",
+        });
+        expect(readNewJobOffer("@sara:chat.test", content)).toBeUndefined();
+    });
+
+    it.each([
+        [
+            "en-US",
+            "Start “Flight search” as a new job?",
+            "Start a new job",
+            "Starts when “Hotel booking” ends",
+            "Not now",
+            "Nothing new starts",
+            "Brick needs your answer",
+        ],
+        [
+            "ar-SA",
+            "هل أبدأ «Flight search» كمهمة جديدة؟",
+            "ابدأ مهمة جديدة",
+            "تبدأ عندما ينتهي «Hotel booking»",
+            "ليس الآن",
+            "لن يبدأ شيء جديد",
+            "Brick بحاجة إلى إجابتك",
+        ],
+    ] as const)(
+        "asks before a paid start in %s: Start a new job and Not now",
+        (locale, ask, start, startsWhen, notNow, notNowLine, head) => {
+            const LL = i18nObject(locale);
+            const shown = brickNewJobCard({ title: "Flight search", ask: true, running: "Hotel booking" }, LL);
+            expect(shown.id).toBe(BRICK_NEW_JOB_CARD);
+            expect(shown.title).toBe(ask);
+            expect(shown.question?.choices).toEqual([
+                { id: NEW_JOB_START, label: start, line: startsWhen },
+                { id: NEW_JOB_NOT_NOW, label: notNow, line: notNowLine },
+            ]);
+            expect(shown.question?.multiple).toBe(false);
+            expect(LL.chat.brick.newJobCard.head({ name: "Brick" })).toBe(head);
+        }
+    );
+
+    it("starts on Start, closes without sending on Not now (only on the ask-first card), and ignores anything else", () => {
+        expect(newJobTap({ ask: true }, NEW_JOB_START)).toBe("start");
+        expect(newJobTap({}, NEW_JOB_START)).toBe("start");
+        expect(newJobTap({ ask: true }, NEW_JOB_NOT_NOW)).toBe("close");
+        expect(newJobTap({}, NEW_JOB_NOT_NOW)).toBeUndefined();
+        expect(newJobTap({ ask: true }, "other")).toBeUndefined();
+        expect(newJobTap({ ask: true }, undefined)).toBeUndefined();
+        expect(newJobTap(undefined, NEW_JOB_START)).toBeUndefined();
+    });
+
+    it("says it starts from the beginning when no job is running, and the plain card has no Not now", () => {
+        const LL = i18nObject("en-US");
+        expect(brickNewJobCard({ title: "Flight search", ask: true }, LL).question?.choices[0]).toEqual({
+            id: NEW_JOB_START,
+            label: "Start a new job",
+            line: "From the beginning",
+        });
+        expect(
+            brickNewJobCard({ title: "Flight search", running: "Hotel booking" }, LL).question?.choices
+        ).toHaveLength(1);
     });
 });

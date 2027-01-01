@@ -14,12 +14,22 @@ vi.mock('axios', () => ({
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 vi.mock('../mcp/MCPConnector', () => ({ MCPConnector: { clearCache: vi.fn() } }));
 vi.mock('../utils/MovementLogger', () => ({ movementLogger: {} }));
+vi.mock('../services/CardPictures', () => ({
+    CardPictureFinder: class {
+        async findEach(items: unknown[], _budget: number, onResult: (index: number, result: unknown) => Promise<void>) {
+            for (let index = 0; index < items.length; index++) {
+                await onResult(index, index === 0 ? { thumbnail: { data: Buffer.from([0xff, 0xd8, 0xff, 0]), mime: 'image/jpeg', width: 256, height: 192 } } : { miss: 'no_image' });
+            }
+        }
+    },
+}));
 
 import { AdminApiService, type OfferableApp } from '../server/AdminApiService';
 import { BRICK_REPORTS_KEY, MatrixDmBridge, SOMEONE_JOINED_REVIEW_LINE } from '../matrix/MatrixDmBridge';
 import { REPORT_TOOL, aboutAnApp, failureOf, isReportTool, newReportTurn, noteWhatRan, reportSentText, reportToolDefinition, runReportTool, type ReportToolContext } from '../ai/ReportTools';
 import type { BrickNote, ReportSentNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
+import { buildReplyBlocks } from '../../libs/shared-utils/src/ReplyCards';
 
 const request = axios.request as unknown as ReturnType<typeof vi.fn>;
 
@@ -75,7 +85,7 @@ describe('The send_to_universe_team tool', () => {
         expect(tool.function.description).toContain('The note holds no words');
         const parameters = tool.function.parameters as { required: string[]; properties: Record<string, unknown> };
         expect(parameters.required).toEqual(['kind', 'area', 'effect']);
-        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'reason', 'step', 'words']);
+        expect(Object.keys(parameters.properties).sort()).toEqual(['app', 'area', 'effect', 'kind', 'lookup', 'reason', 'step', 'words']);
     });
 
     it('a check that told the same thing again is one closed note about Checks and goals: no step, no words, whatever else the model said (mock "tell once", frame 6)', async () => {
@@ -106,6 +116,48 @@ describe('The send_to_universe_team tool', () => {
         expect(sentOf(ctx).draftWords).toBe('The alert repeated; key [hidden] and login code: [hidden] were in it');
     });
 
+    it('fits long words to what Orbit keeps: whole sentences, else whole words, never cut inside one', async () => {
+        const drafted = async (words: string) => {
+            const ctx = context();
+            await runReportTool({ ...args, words }, ctx);
+            return sentOf(ctx).draftWords as string;
+        };
+        const short = 'The job ended and still blocks a new one.';
+        expect(await drafted(short)).toBe(short);
+        const exact = 'x'.repeat(279) + '.';
+        expect(await drafted(exact)).toBe(exact);
+        const first = `The old job ended without finishing ${'and then nothing happened '.repeat(6)}at all.`;
+        expect(await drafted(`${first} It then blocked a new job, and after I approved the card it said I already have a job from an earlier ask, so nothing started.`)).toBe(first);
+        // One long sentence: the last whole word, and Orbit writes "…" as three dots
+        const long = await drafted('blocked '.repeat(60));
+        expect(long).toBe(`${'blocked '.repeat(34).trim()}…`);
+        expect(long.normalize('NFKC').length).toBeLessThanOrEqual(280);
+        // A dot inside a number is not the end of a sentence
+        expect(await drafted(`${'a'.repeat(200)} version 1.5 ${'b '.repeat(60)}`)).toMatch(/b…$/);
+    });
+
+    it('fits the words as Orbit will rewrite them, so a character that becomes several never pushes one past the limit', async () => {
+        const drafted = async (words: string) => {
+            const ctx = context();
+            await runReportTool({ ...args, words }, ctx);
+            const out = sentOf(ctx).draftWords as string;
+            // What is shown is what Orbit keeps: rewriting it again changes nothing but "…", and it is inside the limit
+            expect(out.replace(/…$/, '').normalize('NFKC')).toBe(out.replace(/…$/, ''));
+            expect(Array.from(out.normalize('NFKC')).length).toBeLessThanOrEqual(280);
+            return out;
+        };
+        // 272 characters as typed, 285 once "ﬁ" is written as two letters
+        expect(await drafted('The \uFB01le was blocked. '.repeat(13))).toBe('The file was blocked. '.repeat(12).trim());
+        const arabic = await drafted('\uFEFB شيء '.repeat(47));
+        expect(arabic.replace(/…$/, '').split(' ').every((word) => word === 'لا' || word === 'شيء')).toBe(true);
+        expect(await drafted('作業が止まりました！'.repeat(40))).toBe('作業が止まりました!'.repeat(28));
+        const unspaced = await drafted('作業が止まりました'.repeat(40));
+        expect('作業が止まりました'.repeat(40).startsWith(unspaced.slice(0, -1))).toBe(true);
+        expect(unspaced).toMatch(/…$/);
+        // A letter and the mark on it are never parted
+        expect(await drafted('q\u0301'.repeat(200))).toBe(`${'q\u0301'.repeat(138)}…`);
+    });
+
     it('sends only fixed fields, filled from what the reply ran, and keeps the note for the line under the answer', async () => {
         const ctx = context();
         const result = await runReportTool({ ...args, title: 'Cannot open Blue Plover binder', tried: 'Alice asked about the Blue Plover binder' }, ctx);
@@ -118,6 +170,7 @@ describe('The send_to_universe_team tool', () => {
             kind: 'problem',
             area: 'pages',
             operation: 'read_page',
+            code: 'page_read_failed',
             failure: 'failed',
             retried: false,
             effect: 'stopped',
@@ -196,6 +249,7 @@ describe('The send_to_universe_team tool', () => {
                 // The area is the App's, whatever the model picked
                 area: 'apps',
                 operation: 'app:linear',
+                code: 'app_not_allowed',
                 appConnectionId: LINEAR_CONNECTION,
                 failure: 'not_allowed',
                 retried: false,
@@ -448,6 +502,23 @@ describe('The send_to_universe_team tool', () => {
         expect(sentOf(quiet)).toMatchObject({ operation: 'list_files', failure: 'no_result' });
     });
 
+    it('a computer problem with no step named never borrows an App that failed in the same reply', async () => {
+        const sources = { apps: new Map([['Blue_Plover_binder_open', { connectionId: CONNECTION }]]), offered: new Set(['use_computer', 'Blue_Plover_binder_open']) };
+        const turn = newReportTurn('$event-1');
+        noteWhatRan(turn, [{ name: 'Blue_Plover_binder_open', result: { success: false, error: 'Not found' } }], sources);
+        const ctx = context({ turn });
+        await runReportTool({ kind: 'problem', area: 'computer', effect: 'stopped' }, ctx);
+        expect(sentOf(ctx)).toMatchObject({ area: 'computer', operation: 'none', failure: 'failed' });
+        expect(sentOf(ctx)).not.toHaveProperty('appConnectionId');
+        // The computer's own failed step is still what it is about, even with an App failing after it
+        const both = newReportTurn('$event-2');
+        noteWhatRan(both, [{ name: 'use_computer', result: { started: false, reason: 'expired' } }], sources);
+        noteWhatRan(both, [{ name: 'Blue_Plover_binder_open', result: { success: false, error: 'Not found' } }], sources);
+        const own = context({ turn: both });
+        await runReportTool({ kind: 'problem', area: 'computer', effect: 'stopped' }, own);
+        expect(sentOf(own)).toMatchObject({ operation: 'use_computer', code: 'start_expired' });
+    });
+
     it('the same note again in this reply with words gets the words: the same receipt, nothing new kept, words shown with Send', async () => {
         const ctx = context();
         await runReportTool(args, ctx);
@@ -523,7 +594,8 @@ describe('The send_to_universe_team tool', () => {
         const result = await runReportTool(args, lost);
         expect(result).toMatchObject({ sent: false, uncertain: true });
         expect(String(result.note)).toContain('never say it was sent');
-        expect(lost.notes).toEqual([]);
+        // No "Sent" line and no number; the line under the answer says it could not be confirmed, once
+        expect(lost.notes).toEqual([{ kind: 'report_unconfirmed' }]);
     });
 
     it('sends one note per problem and at most two in a reply', async () => {
@@ -673,6 +745,7 @@ function makeClient(): any {
         sendMessage: vi.fn(async () => '$evt'),
         setTyping: vi.fn(async () => undefined),
         getJoinedMembers: vi.fn(async () => [ALICE, BRICK_USER]),
+        sendEvent: vi.fn(async () => '$pictures'),
         getRecentMessages: vi.fn(async (): Promise<MatrixEvent[]> => []),
     };
 }
@@ -774,6 +847,38 @@ describe('A note in a Brick\'s direct message', () => {
         expect(sent).not.toContain('key-1');
         expect(sent).not.toContain('Links inside pages do not open');
         expect(reportsDelivered).not.toHaveBeenCalled();
+    });
+
+    it('a third person who joined while the pictures of its cards were stored gets no pictures event at all (a chat that is no longer only theirs)', async () => {
+        const { bridge, client, deps } = makeBridge();
+        const BOB = '@bob:matrix.test';
+        const built = buildReplyBlocks([
+            { text: 'Here are two lamps. ' },
+            { card: { kind: 'shortlist', title: 'Two lamps', items: [{ title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }, { title: 'Mush Mini', link: 'https://mush.example/mini' }] } },
+            { text: 'Sent to the Universe team: Failed: read_page.' },
+        ]);
+        if (!built.ok) throw new Error('fixture does not build');
+        const text = built.reply.body;
+        const blocks = built.reply.blocks;
+        // The words go first; Bob joins while the first picture is being stored, and the one pictures event that follows must carry nothing of the notes
+        client.uploadMedia = vi.fn(async () => {
+            await bridge.onEvent({ type: 'm.room.member', room_id: ROOM, sender: BOB, event_id: '$join-bob', state_key: BOB, content: { membership: 'join' } } as MatrixEvent);
+            return 'mxc://matrix.test/pic';
+        });
+        deps.reply.mockResolvedValue({
+            text,
+            media: [],
+            bricks: [note],
+            reportsDelivered: vi.fn(async () => undefined),
+            cards: { blocks, wanted: [{ segment: 1, item: 0, title: 'Lumo Fold Lamp', link: 'https://lumo-store.example/fold' }] },
+        });
+        await bridge.onEvent(invite());
+        await bridge.onEvent(message('Show me lamps and tell the team'));
+        await vi.waitFor(() => expect(client.uploadMedia).toHaveBeenCalled());
+        // Bob is in the room now: the chat is no longer theirs alone, so no event goes (the person has the words and the tiles already)
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        expect(client.sendEvent).not.toHaveBeenCalled();
+        expect([...client.sendMessage.mock.calls].filter((call) => JSON.stringify(call).includes('m.replace'))).toHaveLength(0);
     });
 
     it('an answer with no note sends plain words, as before', async () => {

@@ -203,7 +203,7 @@ export function appNotUsedLine(reason: AppUseRefusal, context: AppUseContext = {
         case 'not_owner':
             return `That App is only for its owner, so it cannot be used for this request.${tail}`;
         case 'off':
-            return `That App is switched off for this bot.${tail}`;
+            return `That App is switched off for this Brick.${tail}`;
         case 'paused':
             // The team paused Apps for a while: nothing is lost, and it is back by itself when they resume it
             return `Apps are paused for a while.${tail}`;
@@ -290,6 +290,8 @@ function forVisitor(failed: Record<string, unknown>): Record<string, unknown> {
         error: own && typeof failed.error === 'string' ? failed.error : SHARED_FAILED_LINE,
         ...(typeof failed.outcome === 'string' ? { outcome: failed.outcome } : {}),
         ...(own && typeof failed.hint === 'string' ? { hint: failed.hint } : {}),
+        // Which refusal it was carries nothing of the owner's, and a note about it needs it
+        ...(failed.status === 400 || failed.status === 429 ? { status: failed.status } : {}),
     };
 }
 

@@ -187,6 +187,19 @@ describe("the honest check before a take over, as the game reads it", () => {
             expect(read(bad)?.check).toBeNull();
     });
 
+    it("never grants input from a reservation or a stale signal alone (#2251)", () => {
+        const held = { status: "waiting", control: "person", screenHeldByPerson: true };
+        const current = (over: Record<string, unknown>) => view({ job: parseComputerJob(job({ ...held, ...over })) });
+        expect(personHasScreen(current({}))).toBe(true);
+        for (const screenHeldByPerson of [false, "true", 1, null]) {
+            expect(personHasScreen(current({ screenHeldByPerson }))).toBe(false);
+        }
+        expect(personHasScreen(current({ status: "running" }))).toBe(false);
+        expect(personHasScreen(current({ control: "brick" }))).toBe(false);
+        expect(personHasScreen({ ...current({}), check: { state: "blocked", restartOffered: true } })).toBe(false);
+        expect(personHasScreen({ ...current({}), check: { state: "restarting", restartOffered: false } })).toBe(false);
+    });
+
     it("has the screen only when the job is the person's and nothing is being asked or restarted first", () => {
         expect(personHasScreen(read(null))).toBe(true);
         expect(personHasScreen(read({ state: "running", restartOffered: true }))).toBe(true);

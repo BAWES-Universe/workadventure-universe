@@ -16,6 +16,8 @@ export type WaitingFor = "details" | "signin" | "upload" | "pay" | "submit" | "a
 
 export interface ComputerJob {
     id: string;
+    /** A retry names the specific job it continues, never inferred from its title. */
+    continuesJobId?: string;
     title: string;
     status: JobStatus;
     queuedFor: QueuedFor | null;
@@ -24,6 +26,8 @@ export interface ComputerJob {
     stepLabel: string | null;
     waitingFor: WaitingFor | null;
     control: "brick" | "person";
+    /** Orbit can reserve a job for the person while the screen is still changing hands. Older replies omit this. */
+    screenHeldByPerson?: boolean;
     /** What Brick is ready to put in at the hand-over, and where: the one tap approves exactly this. */
     ready: { what: string; where: string } | null;
     /** When a paused job was paused (ISO), and why. Null for every job that is not paused. */
@@ -49,6 +53,7 @@ export interface ComputerCheck {
 }
 
 export interface BrickComputerView {
+    screenChangingHands?: boolean;
     /** False on a server with no computers: the page says they are not open yet. */
     available: boolean;
     on: boolean;
@@ -91,6 +96,7 @@ export function parseComputerJob(value: unknown): ComputerJob | undefined {
     const where = ready ? text(ready.where, 150) : null;
     return {
         id: row.id,
+        ...(typeof row.continuesJobId === "string" && row.continuesJobId ? { continuesJobId: row.continuesJobId } : {}),
         title: text(row.title) ?? "",
         status: row.status as JobStatus,
         queuedFor:
@@ -103,6 +109,7 @@ export function parseComputerJob(value: unknown): ComputerJob | undefined {
                 ? (row.waitingFor as WaitingFor)
                 : null,
         control: row.control === "person" ? "person" : "brick",
+        ...(row.screenHeldByPerson === undefined ? {} : { screenHeldByPerson: row.screenHeldByPerson === true }),
         ready: what && where ? { what, where } : null,
         ...pausedOf(row),
         pausedBefore: row.pausedBefore === true || (typeof row.pauses === "number" && row.pauses > 0),
@@ -136,6 +143,7 @@ export function parseBrickComputer(value: unknown): BrickComputerView | undefine
     const month = row.month as Record<string, unknown> | null | undefined;
     const files = (row.files ?? {}) as Record<string, unknown>;
     return {
+        ...(row.screenChangingHands === true ? { screenChangingHands: true } : {}),
         available: row.available === true,
         on: row.on === true,
         machine:
@@ -175,7 +183,10 @@ function parseCheck(value: unknown): ComputerCheck | null {
  */
 export const personHasScreen = (view: BrickComputerView | undefined): boolean =>
     !!view?.job &&
+    !view.screenChangingHands &&
+    view.job.status === "waiting" &&
     view.job.control === "person" &&
+    view.job.screenHeldByPerson !== false &&
     view.check?.state !== "blocked" &&
     view.check?.state !== "restarting";
 
