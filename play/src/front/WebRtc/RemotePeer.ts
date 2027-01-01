@@ -15,6 +15,7 @@ import type { SpaceInterface } from "../Space/SpaceInterface";
 import { decrementWebRtcConnectionsCount, incrementWebRtcConnectionsCount } from "../Utils/E2EHooks";
 import { deriveSwitchStore } from "../Stores/InterruptorStore";
 import { streamToSend } from "../Space/StreamToSend";
+import { callMicGate, microphoneAllowedIn } from "../Space/CallMicGate";
 import { volumeProximityDiscussionStore } from "../Stores/PeerStore";
 import { getSdpTransform } from "../Components/Video/utils";
 import type { ConstraintMessage, ObtainedMediaStreamConstraints } from "./P2PMessages/ConstraintMessage";
@@ -589,9 +590,11 @@ export class RemotePeer extends Peer implements Streamable {
             }
         });
 
-        this.apparentMediaConstraintStoreSubscribe = this._apparentMediaContraintStore.subscribe(() =>
-            this.tellConstraints()
-        );
+        // Told again when a call takes or gives back the microphone too
+        this.apparentMediaConstraintStoreSubscribe = derived(
+            [this._apparentMediaContraintStore, callMicGate],
+            (values) => values
+        ).subscribe(() => this.tellConstraints());
 
         const showVoiceIndicator = this.space.getSpaceUserBySpaceUserId(this._spaceUserId)?.reactiveUser
             .showVoiceIndicator;
@@ -600,15 +603,23 @@ export class RemotePeer extends Peer implements Streamable {
         }
     }
 
-    /**
-     * The apparent store says audio while a sound clip lasts, which is only so for a peer the clip still plays to. A
-     * screen share has a store of its own.
-     */
+    /** What this peer is told we are sending it, which draws its muted and camera icons. */
     private tellConstraints() {
-        const clipIsNotForThisPeer = this.type === "video" && !this.underSound;
-        this.writeConstraints(
-            get(clipIsNotForThisPeer ? obtainedMediaConstraintStore : this._apparentMediaContraintStore)
-        );
+        // A screen share has a store of its own
+        if (this.type !== "video") {
+            this.writeConstraints(get(this._apparentMediaContraintStore));
+            return;
+        }
+        // A script's sound stands in for the devices: it is audio, and no camera goes with it
+        if (this.underSound) {
+            this.writeConstraints({ ...get(this._apparentMediaContraintStore), video: false });
+            return;
+        }
+        // Not the apparent store: it says audio while a sound clip lasts, and no clip plays to this peer
+        const obtained = get(obtainedMediaConstraintStore);
+        const name = this.space.getName?.();
+        const microphone = name === undefined || microphoneAllowedIn(name, get(callMicGate));
+        this.writeConstraints({ ...obtained, audio: obtained.audio && microphone });
     }
 
     private writeConstraints(constraints: ObtainedMediaStreamConstraints) {
