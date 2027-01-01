@@ -450,6 +450,18 @@ const NEARBY_ASK_RULE =
 const ARTIFACT_NOT_PLACED = 'The conversation ended before the card could be placed in chat. Say so; do not claim it was shown.';
 /** The card of a saved artifact that nobody was shown yet, by the result its write was kept under: a retry of the turn places it. */
 const unshownCards = new WeakMap<object, ArtifactCard>();
+
+/** A nearby reply's artifact card, waiting for the reply to end (#1511). */
+interface HeldCard {
+    card: ArtifactCard;
+    botClient: BotClient;
+    spaceName: string;
+    playerId: number;
+    /** Who else was reading when it was saved: undefined for a reply written for one person (#1993). */
+    present?: readonly string[];
+}
+
+const replyCardsKey = (botId: string, spaceName: string, playerId: number): string => JSON.stringify([botId, spaceName, playerId]);
 const SOMEONE_CAME = "Someone else just joined, so it wasn't sent. Say so in one short line; they can ask again.";
 /** The one line everyone reads instead of a reply built from files or pages when someone walked up while it was made (#1993). */
 const SOMEONE_CAME_READING = "Someone else just joined, so I'm not going to say what I found in your files here. Ask me again and I'll answer for everyone who is here now.";
@@ -1596,7 +1608,7 @@ export class AIService {
      * corrected, or an acknowledgement ahead of the work, is never said.
      */
     async *generateBotResponseStream(...args: Parameters<AIService['streamBotResponse']>): AsyncGenerator<AIStreamChunk> {
-        const [botId, playerId, , , , , , , adminApiService, , , , , , , isRetry] = args;
+        const [botId, playerId, , , , spaceName, , botClient, adminApiService, , , , , , , isRetry] = args;
         // The turn's Instant tasks are its own: a newer turn starting meanwhile never ends them, and this one never ends the newer turn's
         const memory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         const instantTurn = isRetry ? (memory ? (memory.instantTurn ??= { tasks: [] }) : undefined) : this.startInstantTurn(botId, memory, adminApiService);
@@ -1604,13 +1616,25 @@ export class AIService {
         if (instantTurn) instantTurn.over = false;
         // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
         if (isRetry && memory) delete memory.pendingCards;
+        // In nearby chat the reply's artifact cards wait for it to end, one per artifact (#1511); a direct message's already do. A reply written again adds to the same ones
+        const cardsKey = botClient && spaceName && !isRetry ? replyCardsKey(botId, spaceName, playerId) : undefined;
+        const cards = new Map<string, HeldCard>();
+        if (cardsKey) this.replyCards.set(cardsKey, cards);
         try {
             yield* this.streamBotResponse(...args);
         } finally {
+            // Also when it was stopped or failed: what was saved is still shown
+            if (cardsKey) {
+                if (this.replyCards.get(cardsKey) === cards) this.replyCards.delete(cardsKey);
+                this.sendHeldCards(cards);
+            }
             // However the turn ends, the Instant tasks it ran get their receipts closed once (game #2053)
             await this.endInstantTurn(botId, memory?.userUuid, instantTurn, adminApiService);
         }
     }
+
+    /** The nearby replies being made now, each with the artifact cards it will send, by artifact id. */
+    private readonly replyCards = new Map<string, Map<string, HeldCard>>();
 
     /** The answer itself: `generateBotResponseStream` is this, followed by the end of the turn's Instant task. */
     async *streamBotResponse(
@@ -6284,7 +6308,7 @@ ${toolsOffClosing()}`;
             });
             if (!run.card) return run.result;
             if (this.someoneCameSince(botClient, spaceName, playerId, present)) return { error: SOMEONE_CAME };
-            if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
+            if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, { botId, playerId, present })) {
                 return { error: 'The conversation ended before the card could be placed in chat. Say so; do not claim it was shown.' };
             }
             return run.result;
@@ -6476,7 +6500,7 @@ ${toolsOffClosing()}`;
             const owed = unshownCards.get(earlier);
             if (!owed) return { ...earlier, replayed: true };
             if (this.someoneCameSince(botClient, spaceName, playerId, present)) return { ...earlier, notShown: SOMEONE_CAME, replayed: true };
-            if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
+            if (!this.deliverArtifactCard(owed, botClient, spaceName, memory, { botId, playerId, present })) {
                 return { ...earlier, notShown: ARTIFACT_NOT_PLACED, replayed: true };
             }
             unshownCards.delete(earlier);
@@ -6515,7 +6539,7 @@ ${toolsOffClosing()}`;
             unshownCards.set(run.result, run.card);
             return { ...run.result, notShown: SOMEONE_CAME };
         }
-        if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, present === undefined ? playerId : undefined)) {
+        if (!this.deliverArtifactCard(run.card, botClient, spaceName, memory, { botId, playerId, present })) {
             // The bubble closed while the file was being made: the file is saved, but nobody was shown it, so a retry may place it
             unshownCards.set(run.result, run.card);
             return { ...run.result, notShown: ARTIFACT_NOT_PLACED };
@@ -6523,23 +6547,47 @@ ${toolsOffClosing()}`;
         return run.result;
     }
 
+    /** Takes a card for the chat: into the reply being made, which sends it when it ends, or at once when there is none. False when the conversation is over. */
     private deliverArtifactCard(
         card: ArtifactCard,
         botClient: BotClient | undefined,
         spaceName: string | undefined,
         memory: { pendingArtifacts?: ArtifactCard[] } | undefined,
-        /** The one person the card goes to, for a reply written for them alone (#1993). */
-        only?: number
+        reply: { botId: string; playerId: number; present?: readonly string[] }
     ): boolean {
         if (botClient && spaceName) {
             if (!botClient.isInSpace(spaceName)) return false;
-            if (only === undefined) botClient.sendChatMessage(spaceName, artifactMarker(card));
-            else botClient.sendChatMessage(spaceName, artifactMarker(card), only);
+            const waiting: HeldCard = { card, botClient, spaceName, playerId: reply.playerId, present: reply.present };
+            const held = this.replyCards.get(replyCardsKey(reply.botId, spaceName, reply.playerId));
+            if (!held) this.sendCard(waiting);
+            else if (card.version >= (held.get(card.id)?.card.version ?? 0)) held.set(card.id, waiting);
             return true;
         }
         if (!memory) return false;
-        (memory.pendingArtifacts ??= []).push(card);
+        const pending = (memory.pendingArtifacts ??= []);
+        const at = pending.findIndex((one) => one.id === card.id);
+        if (at < 0) pending.push(card);
+        else if (card.version >= pending[at].version) pending[at] = card;
         return true;
+    }
+
+    private sendHeldCards(cards: ReadonlyMap<string, HeldCard>): void {
+        for (const held of cards.values()) {
+            try {
+                if (held.botClient.isInSpace(held.spaceName)) this.sendCard(held);
+                else console.warn(`[AIService] The conversation ended before the card of artifact ${held.card.id} could be shown`);
+            } catch (error) {
+                // Never in place of how the reply itself ended
+                console.warn(`[AIService] Could not send the card of artifact ${held.card.id}:`, error instanceof Error ? error.message : error);
+            }
+        }
+    }
+
+    /** One card into nearby chat. Someone who walked up since it was saved was not asked about, so it then goes to the one who asked (#1993). */
+    private sendCard({ card, botClient, spaceName, playerId, present }: HeldCard): void {
+        const only = present === undefined || this.someoneCameSince(botClient, spaceName, playerId, present) ? playerId : undefined;
+        if (only === undefined) botClient.sendChatMessage(spaceName, artifactMarker(card));
+        else botClient.sendChatMessage(spaceName, artifactMarker(card), only);
     }
 
     /**
