@@ -1907,6 +1907,13 @@
                                     message={entry.message}
                                     runStart={place?.runStart ?? true}
                                     plain={entry.message.local === true}
+                                    computerRenewsAt={matrixRoom &&
+                                    ownBrick &&
+                                    partner &&
+                                    partnerBotId === ownBrick.id &&
+                                    entry.message.computerRenewal?.from === partner.id
+                                        ? entry.message.computerRenewal.at
+                                        : undefined}
                                 />
                             {/key}
                             {#if entry.message.brickMade?.length}

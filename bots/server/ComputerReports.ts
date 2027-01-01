@@ -87,8 +87,14 @@ export interface ComputerReport {
     pausedWhy: PausedWhy | null;
     /** Only for `paused`: the person held the job's screen when the limit was reached, so Brick took the screen back to pause it (decisions 23 Nov, section 7). False for every other kind. */
     heldScreen: boolean;
+    renewsAt?: string;
     /** Only for `needs`: the person already holds the screen (they took over before they were told, or it was theirs when the wait began), so there is nothing to take over. False for every other kind. */
     screenYours: boolean;
+}
+
+function nextRenewal(): string {
+    const now = new Date();
+    return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
 }
 
 const KINDS: readonly ReportKind[] = ['done', 'failed', 'needs', 'unanswered', 'month', 'rule', 'late', 'paused', 'carried_on', 'can_carry_on', 'back_in_line', 'screen_back', 'reminder'];
@@ -203,6 +209,9 @@ export function computerReportOf(raw: unknown): ComputerReport | null {
         holdReleased: kind === 'late' && report.holdReleased === true,
         through,
         pausedWhy,
+        ...((kind === 'month' || pausedWhy === 'allowance') && typeof report.renewsAt === 'string' && report.renewsAt === nextRenewal()
+            ? { renewsAt: report.renewsAt }
+            : {}),
         heldScreen: kind === 'paused' && report.heldScreen === true,
         screenYours: kind === 'needs' && report.screenYours === true,
     };
@@ -491,7 +500,7 @@ export interface ComputerSpeaker {
         matrixUserId: string,
         text: string,
         transactionId: string,
-        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string }
+        extra?: { steps?: { field: StepsField; text: string }; files?: AttachedFile[]; room?: string; fields?: { 'universe.computerRenewsAt': string } }
     ): Promise<ComputerSpoke>;
 }
 
@@ -586,6 +595,9 @@ export class ComputerReports {
         const spoke = await this.speaker.say(report.botId, report.matrixUserId, reportText(report), report.key, {
             // Back to the conversation the job began in: never a chat made or picked for it
             ...(report.origin ? { room: report.origin.ref } : {}),
+            ...(report.origin && report.renewsAt === nextRenewal() && (report.kind === 'month' || (report.kind === 'paused' && report.pausedWhy === 'allowance'))
+                ? { fields: { 'universe.computerRenewsAt': report.renewsAt } }
+                : {}),
             ...(report.kind === 'done' ? { steps: workedLine(report), ...(files.length > 0 ? { files } : {}) } : {}),
         });
         if ('eventId' in spoke) {

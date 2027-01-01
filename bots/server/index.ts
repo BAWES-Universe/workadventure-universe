@@ -497,7 +497,7 @@ async function setupMatrix(): Promise<void> {
         { reports: () => adminApiService.computerReports(), keepTold: (report) => adminApiService.keepComputerReportTold(report), keepUndeliverable: (report, why) => adminApiService.keepComputerReportUndeliverable(report, why), keepFileDelivered: (jobId, fileId) => adminApiService.keepComputerFileDelivered(jobId, fileId), file: (jobId, fileId) => adminApiService.computerReportFile(jobId, fileId) },
         { say: (brickId, matrixUserId, text, transactionId, extra) => bridge.speakInDirectChat(brickId, matrixUserId, text, transactionId, {
             ...extra,
-            fields: { 'universe.task': /\p{Script=Arabic}/u.test(text) ? 'ar' : 'en' },
+            fields: { ...extra?.fields, 'universe.task': /\p{Script=Arabic}/u.test(text) ? 'ar' : 'en' },
         }) },
         console
     );

@@ -1191,3 +1191,47 @@ describe('a job Orbit paused by itself (the month or the person`s own limit), an
     });
 });
 
+
+describe('the renewal on an existing computer report', () => {
+    const renewsAt = '2028-03-01T00:00:00.000Z';
+    const origin = { kind: 'dm' as const, ref: '!room:test' };
+    it('keeps the same words, transaction and confirmation on month and allowance-pause reports', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2028-02-29T23:59:58Z'));
+            for (const one of [report({ kind: 'month', origin }), report({ kind: 'paused', pausedWhy: 'allowance', seq: 2, origin, heldScreen: true })]) {
+                const parsed = computerReportOf({ ...one, renewsAt })!;
+                const { runner, speaker, told } = round([parsed]);
+                expect(await runner.tick()).toBe(1);
+                expect(speaker.say).toHaveBeenCalledTimes(1);
+                expect(speaker.say).toHaveBeenCalledWith(one.botId, one.matrixUserId, reportText(one), one.key, { room: origin.ref, fields: { 'universe.computerRenewsAt': renewsAt } });
+                expect(told).toEqual([{ jobId: one.jobId, kind: one.kind, seq: one.seq }]);
+            }
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it('keeps unrelated, unaddressed and older reports unchanged, including a renewal during delivery', async () => {
+        vi.useFakeTimers();
+        try {
+            vi.setSystemTime(new Date('2028-02-29T23:59:58Z'));
+            const month = report({ kind: 'month', origin });
+            const delayed = computerReportOf({ ...month, renewsAt })!;
+            const others = [report({ kind: 'done', origin }), report({ kind: 'paused', seq: 1, pausedWhy: 'rule', origin })];
+            for (const other of others) expect(computerReportOf({ ...other, renewsAt })?.renewsAt).toBeUndefined();
+            for (const date of [undefined, 'invalid', '2028-02-01T00:00:00.000Z', '2028-04-01T00:00:00.000Z']) {
+                expect(computerReportOf({ ...month, renewsAt: date })?.renewsAt).toBeUndefined();
+            }
+            const noRoom = round([{ ...delayed, origin: null }]);
+            expect(await noRoom.runner.tick()).toBe(1);
+            expect(vi.mocked(noRoom.speaker.say).mock.calls[0][4]?.fields).toBeUndefined();
+            vi.setSystemTime(new Date(renewsAt));
+            const later = round([delayed]);
+            expect(await later.runner.tick()).toBe(1);
+            expect(vi.mocked(later.speaker.say).mock.calls[0][4]?.fields).toBeUndefined();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});

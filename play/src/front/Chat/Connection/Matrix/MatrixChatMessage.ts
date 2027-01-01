@@ -281,6 +281,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** The notes a Brick sent to the Universe team with this answer (mock "Brick reports inbox"). */
     brickReports: BrickReport[];
     brickSummary: BrickSummary | undefined;
+    computerRenewal?: { from: string; at: string };
     /** A note the Brick tried to send and could not confirm. */
     brickReportUnconfirmed: boolean;
     brickWork: BrickWorkNote | undefined;
@@ -345,6 +346,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
         this.brickSummary = cards.brickSummary;
+        this.computerRenewal = cards.computerRenewal;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
@@ -679,6 +681,7 @@ export class MatrixChatMessage implements ChatMessage {
         const sender = this.event.getSender();
         const content = this.event.getOriginalContent();
         const botStatus = readBotStatusNote(sender, content);
+        const renewal = content["universe.computerRenewsAt"];
         return {
             botStatus,
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
@@ -699,6 +702,15 @@ export class MatrixChatMessage implements ChatMessage {
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
             brickSummary: this.isDirect ? readBrickSummary(sender, content) : undefined,
+            computerRenewal:
+                this.isDirect &&
+                sender &&
+                botIdFromChatId(sender) !== undefined &&
+                content.msgtype === "m.text" &&
+                content["net.bawes.universe.alone"] === true &&
+                typeof renewal === "string"
+                    ? { from: sender, at: renewal }
+                    : undefined,
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
@@ -755,6 +767,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickMade: this.brickMade,
             brickReports: this.brickReports,
             brickSummary: this.brickSummary,
+            computerRenewal: this.computerRenewal,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,
             brickOffer: this.brickOffer,

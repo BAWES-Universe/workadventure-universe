@@ -273,6 +273,8 @@ export interface ChatMessage {
     answeredNearby?: boolean;
     /** The actual Matrix sender of a saved hello, checked against the direct chat partner. */
     brickHelloFrom?: string;
+    /** The UTC renewal attached to this Brick's computer report. */
+    computerRenewal?: { from: string; at: string };
     /** Set on a Brick's fixed "what I can do" answer (#1995): while it is the newest message, its ideas show above the message box. */
     brickIdeas?: boolean;
     /** The Bricks a Brick made while writing this answer (#1996): each is one tap from its chat, under the answer. */
