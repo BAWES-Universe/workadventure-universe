@@ -147,7 +147,7 @@
         const start = new Date();
         start.setHours(0, 0, 0, 0);
         try {
-            const parsed = parsePageUses(await botApiService.getAppPages(appId, start.toISOString()));
+            const parsed = parsePageUses(await botApiService.getAppPages(appId, start.toISOString()), appId);
             if (mine !== reading) return;
             if (parsed) pageUses = parsed;
             pageUsesFailed = !parsed;
@@ -248,7 +248,9 @@
     }
 
     function pageLine(one: PageUse): string {
-        const price = `${one.amount} ${one.currency}`;
+        const amount = `${one.amount} ${one.currency}`;
+        // Keep the figure and its currency together, apart from a neighbouring payment count in Arabic.
+        const price = $locale === "ar-SA" ? `\u2066${amount}\u2069` : amount;
         const opens = one.active && one.takesPayments;
         return [
             opens

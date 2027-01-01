@@ -230,15 +230,18 @@ export interface PageUse {
 }
 
 /** `/api/me/apps/pages`. Undefined when it is not that. */
-export function parsePageUses(value: unknown): PageUse[] | undefined {
+export function parsePageUses(value: unknown, appId?: string): PageUse[] | undefined {
     if (!isRaw(value)) return undefined;
+    const ids = new Set<string>();
     return list(value.pages, (item) => {
         if (!isRaw(item)) return undefined;
         const id = text(item.id);
         const amount = text(item.amount);
         const currency = text(item.currency);
         const status = text(item.status);
-        if (!id || !amount || !currency || !status) return undefined;
+        if (!id || ids.has(id) || !amount || !currency || (status !== "active" && status !== "stopped")) return undefined;
+        if (appId && item.connectionId !== undefined && item.connectionId !== appId) return undefined;
+        ids.add(id);
         return {
             id,
             title: text(item.title) ?? "",

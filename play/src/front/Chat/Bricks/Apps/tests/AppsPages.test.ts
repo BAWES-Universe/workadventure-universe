@@ -1034,6 +1034,44 @@ describe("the Apps pages (#2001)", () => {
             expect(get(appBrickStart)).toBeUndefined();
         });
 
+        it("keeps the card's request when the read after the tap failed and the list held lacks the App, and opens it on the next read", async () => {
+            game.getMyApps.mockResolvedValueOnce({ apps: [tavily({ bricks: [] })], bricks: [] });
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            expect(byId("appsPage")).not.toBeNull();
+            game.getMyApps.mockRejectedValueOnce(new Error("down"));
+            const tapped = { botId: "b1", serverId: "s1" };
+            requestAppBrick(tapped);
+            await settle();
+            await settle();
+            warn.mockRestore();
+            expect(game.getMyApps).toHaveBeenCalledTimes(2);
+            expect(byId("appBrickScreen")).toBeNull();
+            expect(get(appBrickStart)).toBe(tapped);
+            // The next tap on a card reads again: now the list has the App
+            requestAppBrick({ botId: "b1", serverId: "s1" });
+            await settle();
+            await settle();
+            expect(game.getMyApps).toHaveBeenCalledTimes(3);
+            expect(game.getMyApp).toHaveBeenCalledWith("gmail");
+            expect(byId("appBrickScreen")).not.toBeNull();
+            expect(get(appBrickStart)).toBeUndefined();
+        });
+
+        it("still opens the card's App from the list held when the read after the tap failed", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            game.getMyApps.mockRejectedValueOnce(new Error("down"));
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+            requestAppBrick({ botId: "b1", serverId: "s1" });
+            await settle();
+            await settle();
+            warn.mockRestore();
+            expect(byId("appBrickScreen")).not.toBeNull();
+            expect(get(appBrickStart)).toBeUndefined();
+        });
+
         it("reads the card's App afresh when the page already shows another App", async () => {
             requestAppPage("tavily");
             page = new AppsPage({ target, props: { onBack: () => {} } });
@@ -1095,6 +1133,33 @@ describe("the Apps pages (#2001)", () => {
                 0,
                 new Date().toDateString(),
             ]);
+        });
+
+        it("keeps the amount and currency together in Arabic, apart from the paid count", async () => {
+            loadLocale("ar-SA");
+            try {
+                setLocale("ar-SA");
+                await open();
+                const cookie = words(allById("appPageUse")[0]);
+                expect(cookie).toContain("\u20664.500 KWD\u2069");
+                expect(cookie).toContain("3 مدفوعة اليوم");
+                expect(words(allById("appPageStop")[0])).toBe("إيقاف");
+                expect(game.stopAppPage).not.toHaveBeenCalled();
+            } finally {
+                setLocale("en-US");
+            }
+        });
+
+        it.each([
+            ["a duplicate row", pageUse()],
+            ["a row from another App", pageUse({ id: "other", connectionId: "another" })],
+            ["an unrecognized state", pageUse({ id: "other", status: "pending" })],
+        ])("offers a retry instead of Stop on a list with %s", async (_, extra) => {
+            game.getAppPages.mockResolvedValue({ pages: [both[0], extra] });
+            await open();
+            expect(byId("appPagesTryAgain")).not.toBeNull();
+            expect(byId("appPageStop")).toBeNull();
+            expect(game.stopAppPage).not.toHaveBeenCalled();
         });
 
         it("stops one page and leaves the other taking payments", async () => {

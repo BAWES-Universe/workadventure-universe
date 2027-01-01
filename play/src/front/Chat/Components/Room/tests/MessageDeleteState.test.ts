@@ -152,3 +152,46 @@ describe("the look of a delete that is on its way or did not go through", () => 
         expect(target.querySelector("[data-testid=messageDeleteFailed]")).toBeNull();
     });
 });
+
+describe("the line of a message that was not sent", () => {
+    let target: HTMLElement;
+    let shown: { $destroy: () => void } | undefined;
+
+    afterEach(() => {
+        shown?.$destroy();
+        shown = undefined;
+        target.remove();
+    });
+
+    function show(sending: boolean) {
+        const unsent = { eventId: () => "$m1", retry: vi.fn(), discard: vi.fn() };
+        const { chatMessage } = message(undefined, { unsent, sending: readable(sending) });
+        target = document.createElement("div");
+        document.body.appendChild(target);
+        shown = new Message({ target, props: { message: chatMessage } });
+        return unsent;
+    }
+
+    const find = (testId: string) => target.querySelector<HTMLElement>(`[data-testid="${testId}"]`);
+
+    it("says Not sent with Try again and Delete, and offers no action on the message", async () => {
+        const unsent = show(false);
+        await tick();
+        const line = find("messageSendFailed");
+        expect(line?.getAttribute("role")).toBe("status");
+        expect(line?.textContent).toContain("Not sent.");
+        expect(target.querySelector(".message")?.classList.contains("send-failed")).toBe(true);
+        expect(find("messageHoverBar")).toBeNull();
+        find("messageSendRetry")?.click();
+        expect(unsent.retry).toHaveBeenCalledTimes(1);
+        find("messageSendDelete")?.click();
+        expect(unsent.discard).toHaveBeenCalledTimes(1);
+    });
+
+    it("is gone while it is being sent again, and the bubble is faded", async () => {
+        show(true);
+        await tick();
+        expect(find("messageSendFailed")).toBeNull();
+        expect(target.querySelector(".message")?.classList.contains("sending")).toBe(true);
+    });
+});

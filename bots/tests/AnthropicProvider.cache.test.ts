@@ -3,7 +3,7 @@
  * other provider's request changes because of any of it.
  */
 
-import { usageFromMetadata } from "../ai/pricing/ledger";
+import { priceMetadata, usageFromMetadata } from "../ai/pricing/ledger";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 const span = { setStatus: vi.fn(), setAttribute: vi.fn() };
@@ -232,7 +232,24 @@ describe("Claude's cache figures", () => {
 
     it("takes the figures from the closing event when Claude gives them there", async () => {
         reply({ input_tokens: 25 }, { output_tokens: 9, cache_read_input_tokens: 2000, cache_creation_input_tokens: 10 });
-        expect((await doneOf()).metadata).toMatchObject({ cacheReadTokens: 2000, cacheWriteTokens: 10 });
+        const metadata = (await doneOf()).metadata;
+        expect(metadata).toMatchObject({ promptTokens: 2035, cacheReadTokens: 2000, cacheWriteTokens: 10, tokensUsed: 2044 });
+        const priced = priceMetadata({ ...config(), settings: { costPerToken: 0.000002 } }, metadata, new Date());
+        expect(priced.usage).toMatchObject({ inputTokens: 25, cachedTokens: 2000, cacheWriteTokens: 10, outputTokens: 9 });
+        expect(priced.cost.micros).toBe(4088);
+    });
+
+    it("adds the figures up the same whichever event brings each, counting none twice", async () => {
+        const all = { input_tokens: 25, cache_read_input_tokens: 2000, cache_creation_input_tokens: 10 };
+        for (const [first, closing] of [
+            [all, { output_tokens: 9 }],
+            [all, { output_tokens: 9, ...all }],
+            [{ input_tokens: 25, cache_read_input_tokens: 2000 }, { output_tokens: 9, cache_creation_input_tokens: 10 }],
+            [{ cache_read_input_tokens: 2000, cache_creation_input_tokens: 10 }, { output_tokens: 9, input_tokens: 25 }],
+        ] as Array<Array<Record<string, number>>>) {
+            reply(first, closing);
+            expect((await doneOf()).metadata).toMatchObject({ promptTokens: 2035, tokensUsed: 2044 });
+        }
     });
 
     it("reports zero when Claude says nothing about a cache", async () => {
