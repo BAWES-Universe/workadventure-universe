@@ -1,4 +1,5 @@
 import { savedWords } from "../../../i18n/savedGallery";
+import { brickCalled } from "../artifactCredit";
 
 export interface Credited {
     kind: "artifact" | "brick_template";
@@ -13,9 +14,10 @@ export interface Credited {
  */
 export function creditLine({ kind, makerName, brickName }: Credited, locale: string): string | undefined {
     if (kind === "brick_template") return makerName ?? undefined;
-    if (makerName && brickName)
+    const brick = brickName ? brickCalled(brickName) : brickName;
+    if (makerName && brick)
         return savedWords(locale)
             .withBrick.replace("{person}", () => makerName)
-            .replace("{brick}", () => brickName);
-    return makerName ?? brickName ?? undefined;
+            .replace("{brick}", () => brick);
+    return makerName ?? brick ?? undefined;
 }

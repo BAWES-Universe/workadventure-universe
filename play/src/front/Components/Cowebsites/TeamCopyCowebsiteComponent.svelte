@@ -10,6 +10,7 @@
     import TeamBadge from "../../Artifacts/Library/TeamBadge.svelte";
     import { artifactBadge } from "../../Artifacts/artifactBadge";
     import { artifactKindOf } from "../../Artifacts/artifactCard";
+    import { brickCalled } from "../../Artifacts/artifactCredit";
     import OpenHereRow from "../EmbedScreens/OpenHereRow.svelte";
     import OpenHereItemIcon from "../EmbedScreens/OpenHereItemIcon.svelte";
     import { IconAlertTriangle, IconLoader, IconLock } from "@wa-icons";
@@ -38,7 +39,10 @@
     $: line =
         refused || !opened
             ? undefined
-            : fill(words.teamLine, { name: opened.item.addedByName, maker: opened.item.makerName });
+            : fill(words.teamLine, {
+                  name: opened.item.addedByName,
+                  maker: brickCalled(opened.item.makerName),
+              });
     $: badge = artifactBadge(artifactKindOf(opened?.item.kind ?? $summaryStore.kind), $LL);
     // Another version was asked for from the Library
     $: if ($versionStore !== shownVersion) void load($versionStore);
@@ -171,7 +175,7 @@
                 title={opened.version.title}
                 frameTitle={$LL.chat.artifacts.frameTitle({
                     title: opened.version.title,
-                    maker: opened.item.makerName,
+                    by: $LL.chat.artifacts.by({ maker: brickCalled(opened.item.makerName) }),
                 })}
             />
         {:else if state === "opening"}

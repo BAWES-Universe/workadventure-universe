@@ -42,8 +42,35 @@ export const REPORT_FAILURES = Object.freeze(['failed', 'signed_out', 'timed_out
 export type ReportFailure = (typeof REPORT_FAILURES)[number];
 /** The one closed reason a note can carry besides its kind and area (mock "tell once", frame 6): a check told the person what it had already told them. */
 const REASONS = ['repeated_alert'] as const;
-/** The person's own words, as the Brick drafts them for the person to check (Orbit cleans them and cuts them to 280). */
-const WORDS_MAX = 1200;
+/**
+ * The person's own words, as the Brick drafts them for the person to check. Orbit rewrites their characters (NFKC can make one into several),
+ * keeps 280 and cuts off the rest wherever it falls, so they are rewritten the same way here and then fitted: up to the last whole sentence
+ * that leaves at least half, else the last whole word and "…".
+ */
+const WORDS_MAX = 280;
+
+function fitWords(raw: string): string {
+    const words = raw.normalize('NFKC').replace(/\p{Cf}+/gu, '').replace(/\p{Cc}+/gu, ' ').replace(/\s+/g, ' ').trim();
+    const chars = Array.from(words);
+    if (chars.length <= WORDS_MAX) return words;
+    const head = chars.slice(0, WORDS_MAX).join('');
+    // One character more, to tell a sentence that ends at the limit from a dot inside a word or number. NFKC writes "！" and "？" as "!"
+    // and "?", which end a Japanese or Chinese sentence with no space after them
+    const sentence = /^[\s\S]*(?:[.!?؟](?=\s)|。|[!?](?=[\p{sc=Han}\p{sc=Hira}\p{sc=Kana}]))/u.exec(chars.slice(0, WORDS_MAX + 1).join(''))?.[0];
+    if (sentence && sentence.length <= head.length && Array.from(sentence).length >= WORDS_MAX / 2) return sentence;
+    // Three short of the limit: Orbit writes "…" as three dots
+    const room = chars.slice(0, WORDS_MAX - 3).join('').length;
+    const lastBreak = (granularity: 'word' | 'grapheme') => {
+        let end = 0;
+        for (const { index, segment } of new Intl.Segmenter(undefined, { granularity }).segment(words)) {
+            if (index + segment.length > room) break;
+            end = index + segment.length;
+        }
+        return end;
+    };
+    // Words are found in scripts written without spaces too; one endless word is cut between whole characters
+    return `${words.slice(0, lastBreak('word') || lastBreak('grapheme')).trimEnd()}…`;
+}
 /** Notes one reply sends: one per problem, and a reply is about one or two. */
 const NOTES_PER_REPLY = 2;
 /** One of the Brick's own tools, as Orbit accepts it. */
@@ -99,7 +126,7 @@ export function reportToolDefinition(): ToolDefinition {
                     },
                     words: {
                         type: 'string',
-                        description: 'Only when the person asked you to tell the team something: what they want to say, in their words, short. Leave it out otherwise.',
+                        description: 'Only when the person asked you to tell the team something: what they want to say, in their words, in whole sentences of 280 characters at most. Leave it out otherwise.',
                     },
                 },
                 required: ['kind', 'area', 'effect'],
@@ -444,8 +471,12 @@ export function noteWhatRan(
 
 const FAILURE_OF_KIND: Record<Kind, ReportFailure> = { problem: 'failed', cant_do: 'missing_ability', friction: 'corrected', idea: 'idea' };
 
-/** The step a note is about: the one it names, or for a problem the last step that failed; none for anything else. */
-function stepOf(turn: ReportTurn | undefined, kind: Kind, named: unknown): ReportStep | undefined {
+/** Whether a problem that names no step may be about this one: an App's step only in Apps or Other, a Computer problem only the computer's. */
+const couldBeAbout = (step: ReportStep, area: string): boolean =>
+    area === 'computer' ? step.operation.includes('computer') : step.operation !== 'app' || area === 'apps' || area === 'other';
+
+/** The step a note is about: the one it names, or for a problem the last step of its area that failed; none for anything else. */
+function stepOf(turn: ReportTurn | undefined, kind: Kind, named: unknown, area: string): ReportStep | undefined {
     const steps = turn?.steps ?? [];
     const last = (of: ReportStep[], is: (step: ReportStep) => boolean) => [...of].reverse().find(is);
     // For a problem: a failure still open comes before one done after all, so another job's success never stands in for it
@@ -458,7 +489,7 @@ function stepOf(turn: ReportTurn | undefined, kind: Kind, named: unknown): Repor
         const called = steps.filter((step) => step.name === named);
         if (called.length) return (kind === 'problem' ? failedOf(called) : undefined) ?? called[called.length - 1];
     }
-    return kind === 'problem' ? failedOf(steps) : undefined;
+    return kind === 'problem' ? failedOf(steps.filter((step) => couldBeAbout(step, area))) : undefined;
 }
 
 /** What a note says about an App the Brick could not use, from Orbit's list for this Brick: never from the model's words. */
@@ -573,7 +604,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
     // the note names that this reply ran is what it is about instead; an App named beside a step that merely failed last is the App's note.
     const namesAStep = typeof args.step === 'string' && !!args.step && (context.turn?.steps ?? []).some((one) => one.name === args.step);
     const about = !repeated && !namesAStep && (kind === 'problem' || kind === 'cant_do') ? await appAboutNote(args.app, context) : undefined;
-    const ran = repeated || about ? undefined : stepOf(context.turn, kind, args.step);
+    const ran = repeated || about ? undefined : stepOf(context.turn, kind, args.step, oneOf(args.area, AREAS) ?? 'other');
     // A problem with no failed step in this reply: the one that failed in this chat just before, if the note is about that part
     const before = !ran && !about && !repeated && kind === 'problem' && !namesAStep ? earlierFailure(context.turn?.chat, oneOf(args.area, AREAS) ?? 'other') : undefined;
     const step = ran ?? before?.step;
@@ -603,7 +634,7 @@ export async function runReportTool(args: Record<string, unknown>, context: Repo
         ? before.retried || !!context.turn?.again
         : // A failure of the same work before it, or any go at it afterwards
           !!step && steps.some((other, at) => other !== step && (other.failure !== null || at > steps.indexOf(step)) && sameWork(other, step, true));
-    const draftWords = typeof args.words === 'string' && args.words.trim() ? hideSecrets(args.words).trim().slice(0, WORDS_MAX) : undefined;
+    const draftWords = typeof args.words === 'string' && args.words.trim() ? fitWords(hideSecrets(args.words).trim()) : undefined;
     const replyRef = context.turn?.replyRef ?? `reply:${randomUUID()}`;
     // Every App is "app" to Orbit, so which App it was (its connection; the Apps a batch's parts ran on; its tool for one with none) keeps
     // two Apps' notes apart
