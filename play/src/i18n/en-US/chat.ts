@@ -986,7 +986,6 @@ const chat: BaseTranslation = {
         hide: "Hide steps",
         thinking: "Thinking…",
         thought: "Thought",
-        takesMinutes: "This can take a few minutes",
         working: "Working…",
         making: "Making an artifact",
         changing: "Changing an artifact",
@@ -1320,6 +1319,9 @@ const chat: BaseTranslation = {
                 start_expired: "Job waited too long to start",
             },
             update: "Check for updates",
+            checking: "Checking…",
+            noNews: "No change yet",
+            checkFailed: "We couldn’t check. Try again.",
             progress: {
                 new: "Received",
                 working: "In progress",
@@ -2928,6 +2930,7 @@ const chat: BaseTranslation = {
         waiting: "Leftovers on these computers go the next time each is on: {names}.",
         nothing: "Nothing to clear right now.",
         looking: "Still looking at your computers…",
+        lookingGaveUp: "Couldn't finish looking at your computers.",
     },
     artifacts: {
         kindApp: "Mini app",

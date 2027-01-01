@@ -157,7 +157,11 @@ export class FakeOrbit {
                 this.linkEnded = false;
                 return [200, { linked: true, ...this.token(), name: this.name, seats: this.seats }];
             case "signin":
-                return this.linkEnded ? refused : [200, { ...this.token(), name: this.name, seats: this.seats }];
+                // A sealed key is told its link is over; the other kind is refused
+                if (this.linkEnded) return String(body.publicKey).length > 200 ? [410, { error: "Over" }] : refused;
+                return [200, { ...this.token(), name: this.name, seats: this.seats }];
+            case "bye":
+                return [200, {}];
             case "device":
                 return this.linkEnded || this.tokens.get(String(body.token)) !== this.linkNumber
                     ? refused
