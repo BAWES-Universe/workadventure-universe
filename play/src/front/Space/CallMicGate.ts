@@ -1,5 +1,5 @@
 import type { Readable } from "svelte/store";
-import { derived, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 
 import { isPrivateSpace, privateGate, type PrivateGate } from "../Chat/Calls/PrivateMediaRoutes";
 
@@ -26,12 +26,19 @@ export function setCallMicGate(value: CallMicGate | undefined): void {
     gate.set(value);
 }
 
+const isWithACall = (value: CallMicGate | undefined): boolean => value?.owner === "bot" || value?.owner === "private";
+
+/** Whether a call has the microphone right now. */
+export function callHasMicrophone(): boolean {
+    return isWithACall(get(callMicGate));
+}
+
 /** Calls back each time the microphone leaves a call, with a Brick or a friend, for the people around. */
 export function onCallLettingGoOfMicrophone(callback: () => void): () => void {
     let withTheCall = false;
     return callMicGate.subscribe((value) => {
         const wasWithTheCall = withTheCall;
-        withTheCall = value?.owner === "bot" || value?.owner === "private";
+        withTheCall = isWithACall(value);
         if (wasWithTheCall && !withTheCall) callback();
     });
 }
