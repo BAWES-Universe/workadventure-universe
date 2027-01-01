@@ -588,7 +588,7 @@ async function start() {
             // The stop is kept before the first try ends, so a shutdown meanwhile ends the retries too
             const listening = listenForBrickChanges(botRegistry, (botId, ownerId) => void replies.forgetBrickOf(botId, ownerId), {
                 // A reply another bot server marked stopped ends here at once (#2346)
-                stopped: (replyId) => matrixBridge?.stoppedElsewhere(replyId),
+                stopped: (replyId, keepWaiting) => matrixBridge?.stoppedElsewhere(replyId, keepWaiting),
             });
             stopBrickListening = listening.stop;
             await listening.firstTry;

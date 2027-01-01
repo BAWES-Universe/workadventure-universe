@@ -273,6 +273,23 @@ describe("MatrixChatMessage replyCards", () => {
         expect(isMarkedEdited(live)).toBe(true);
     });
 
+    it("tells the room when a late decryption shows a reply was written live, so its preview goes", () => {
+        setEnv();
+        let content: Record<string, unknown> = { msgtype: "m.bad.encrypted", body: "" };
+        let decrypted = () => {};
+        const event = Object.assign(fakeEvent(BRICK), {
+            getOriginalContent: () => content,
+            on: (_name: string, handler: () => void) => (decrypted = handler),
+        }) as unknown as MatrixEvent;
+        const message = new MatrixChatMessage(event, room, false, true);
+        let told = 0;
+        message.onCardsChanged = () => told++;
+        content = { msgtype: "m.text", body: "Done.", "universe.live_reply": "r1" };
+        decrypted();
+        expect(message.liveReplyId).toBe("r1");
+        expect(told).toBe(1);
+    });
+
     it("gives pictures to no message that is not a Brick's own direct reply", () => {
         setEnv();
         timelinePictures = [pictureEvent({ sender: ALICE })];

@@ -37,15 +37,16 @@ export function neededClosing(raw: unknown): boolean {
         // Not valid as it came: see whether anything was left open
     }
     let depth = 0;
-    let inString = false;
+    // The quote that opened the string being read: some models write arguments with single quotes, which are read and mended too
+    let quote = '';
     for (let i = 0; i < raw.length; i++) {
         const ch = raw[i];
-        if (inString) {
+        if (quote) {
             if (ch === '\\') i++;
-            else if (ch === '"') inString = false;
-        } else if (ch === '"') inString = true;
+            else if (ch === quote) quote = '';
+        } else if (ch === '"' || ch === "'") quote = ch;
         else if (ch === '{' || ch === '[') depth++;
         else if (ch === '}' || ch === ']') depth--;
     }
-    return inString || depth > 0;
+    return !!quote || depth > 0;
 }

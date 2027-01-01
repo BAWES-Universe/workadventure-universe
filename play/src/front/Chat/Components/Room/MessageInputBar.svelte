@@ -138,6 +138,8 @@
     export let allowVoiceNotes = true;
     export let stopWriting: (() => void) | undefined = undefined;
     export let hasLiveWords = false;
+    /** Told whether this box shows its own Stop just now: a draft, a file or a voice note has Send in its place. */
+    export let onStopShown: (shown: boolean) => void = () => undefined;
     /** Words only: no files, GIFs or voice notes. The Brick for guests (#1997) can only read what is written. */
     export let textOnly = false;
 
@@ -808,6 +810,10 @@
 
     // A cleared or sent message box starts again with every preview on.
     $: if (isEmptyMessage(message) && closedLinkPreviews.length > 0) closedLinkPreviews = [];
+    $: showsSend = !voiceActive && (!isEmptyMessage(message) || files.length !== 0);
+    $: showsStop = !!stopWriting && !voiceActive && !showsSend;
+    $: onStopShown(showsStop);
+    onDestroy(() => onStopShown(false));
 
     function onInputHandler() {
         // The field itself: the bound message can still hold what was there before this key.
@@ -1684,7 +1690,7 @@
         onSend={sendVoiceNote}
         onError={(text) => showUploadError(text)}
     />
-    {#if !voiceActive && (!isEmptyMessage(message) || files.length !== 0)}
+    {#if showsSend}
         <button
             data-testid="sendMessageButton"
             class="send-button disabled:opacity-30 disabled:!cursor-none text-white py-0 px-3 m-0 h-full rounded-none"
@@ -1693,7 +1699,7 @@
         >
             <IconSend />
         </button>
-    {:else if stopWriting && !voiceActive}
+    {:else if showsStop && stopWriting}
         <!-- In the send button's place while the box is empty (the approved drawing) -->
         <StopWriting stop={stopWriting} locale={$locale} />
     {/if}
