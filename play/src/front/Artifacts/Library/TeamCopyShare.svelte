@@ -185,7 +185,7 @@
 {#if sheet === "add" && team && check?.action === "add"}
     <Sheet title={words.addTitle} {rtl} on:close={() => (sheet = undefined)}>
         <div class="thumb">
-            <LibraryCover {title} {kind} small />
+            <LibraryCover preview={{ subjectId: artifactId, version }} {chat} {kind} small />
             <div>
                 <b dir="auto">{title}</b>
                 <small
