@@ -2679,7 +2679,7 @@ const chat: BaseTranslation = {
                 warning: "Custom Apps aren't checked by Universe. Only add ones you trust.",
                 name: "Name",
                 nameHint: "From the App. Change it any time.",
-                namePlaceholder: "Like Firecrawl",
+                namePlaceholder: "My App",
                 nameDefault: "My App",
                 next: "Next",
                 back: "Back",
