@@ -41,6 +41,17 @@ let screen: DriveWindow | undefined;
 const find = (id: string) => document.querySelector<HTMLInputElement>(`[data-testid="${id}"]`);
 
 beforeAll(() => {
+    // jsdom's files cannot hand over their bytes this way; browsers' can
+    Object.assign(Blob.prototype, {
+        arrayBuffer(this: Blob) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(new Error("read"));
+                reader.readAsArrayBuffer(this);
+            });
+        },
+    });
     loadLocale("en-US");
     setLocale("en-US");
 });
@@ -127,6 +138,15 @@ describe("Retry a Drive upload", () => {
         expect(api.send.mock.calls.map(([file]) => file.name)).toEqual(["a", "b", "b", "c"]);
         expect(await upload("a", selection())).toBe("sent");
         expect(api.send).toHaveBeenCalledTimes(7);
+    });
+    it("sends a different file again, even with the same name, size and time", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        const upload = createDriveUploader();
+        const pick = (words: string) => ["a", "b"].map((name) => new File([words], name, { lastModified: 1 }));
+        api.send.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("offline"));
+        expect(await upload("a", pick("old"))).toBe("failed");
+        expect(await upload("a", pick("new"))).toBe("sent");
+        expect(api.send.mock.calls.map(([file]) => file.name)).toEqual(["a", "b", "a", "b"]);
     });
     it("keeps another Brick's upload independent", async () => {
         vi.spyOn(console, "warn").mockImplementation(() => undefined);
