@@ -5,6 +5,7 @@
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { ReplySteps } from "../ai/ToolSteps";
 
 vi.mock("@sentry/node", () => ({
     startSpanManual: vi.fn((_opts: unknown, callback: (span: any) => any) =>
@@ -325,6 +326,14 @@ describe("AIService – a make cut off at the length limit is never reported as 
             const steps = chunks.flatMap((chunk) => chunk.toolStepResults ?? []).map((step: any) => step.done);
             expect(steps).toContain("Planned 2 parts");
             expect(steps).toContain("Wrote part 1 of 2");
+            expect(steps).toContain("Saved an artifact");
+            const all = chunks.flatMap((chunk) => chunk.toolSteps ?? []);
+            const ran = chunks.flatMap((chunk) => chunk.toolStepResults ?? []);
+            const line = new ReplySteps();
+            line.start(all);
+            line.finish(ran);
+            line.end();
+            expect(line.field().line).toBe("Planned 2 parts · Wrote part 1 of 2 · Saved an artifact");
         });
 
         it("ends with one plain line, never a success story, when a part is cut off", async () => {
@@ -343,6 +352,55 @@ describe("AIService – a make cut off at the length limit is never reported as 
             mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(says("تم."));
             const chunks = await reply(new AIService(memory, admin, "http://admin.local"), "اصنع لعبة النقر من فضلك");
             expect(said(chunks)).toBe("لم أتمكن من إكمال Tap.");
+        });
+
+        /** A bot in a bubble with one other person, whom a third joins once `join` is called. */
+        const inBubble = () => {
+            let there = ["uuid-2"];
+            return {
+                join: () => {
+                    there = ["uuid-2", "uuid-3"];
+                },
+                botClient: {
+                    isInSpace: vi.fn(() => true),
+                    getRoomUrl: vi.fn(() => "http://play.test/_/global/maps.test/m.tmj"),
+                    getFullConfig: vi.fn(() => undefined),
+                    getPersonForArtifacts: vi.fn(() => ({ signedIn: true, identifier: "uuid-1", name: "Khalid" })),
+                    sendChatMessage: vi.fn(),
+                    holdSpeech: vi.fn(),
+                    releaseSpeech: vi.fn(),
+                    othersWith: vi.fn(() => there),
+                },
+            };
+        };
+
+        it("does not name an unfinished file to someone who walked up while it was written", async () => {
+            const { admin, memory } = buildMocks(LONG);
+            memory.getConversationContext = vi.fn(() => "");
+            const { botClient, join } = inBubble();
+            mockGenerateStream.mockImplementationOnce(start).mockImplementationOnce(writes("a")).mockImplementationOnce(writes("b", true)).mockImplementationOnce(says("All done!"));
+            const service = new AIService(memory, admin, "http://admin.local");
+            const chunks: any[] = [];
+            for await (const chunk of service.generateBotResponseStream("bot-1", 42, "make a game", "You are a bot.", "universe-ai", "space-1", "", botClient, admin)) {
+                chunks.push(chunk);
+                if (chunk.build?.state === "building") join();
+            }
+            expect(said(chunks)).toBe("I couldn't finish the file. The part I finished is kept.");
+            expect(chunks.filter((chunk) => chunk.build).at(-1).build).toMatchObject({ state: "unfinished", title: "the file" });
+        });
+
+        it("saves nothing for a write that was still waiting its turn when the reply was stopped", async () => {
+            const { admin, memory } = buildMocks(LONG);
+            const { botClient } = inBubble();
+            const stopped = new AbortController();
+            stopped.abort();
+            const result = await (new AIService(memory, admin, "http://admin.local") as any).runArtifactToolCall(
+                "make_artifact",
+                { title: "Tap", kind: "app", content: "<h1>Tap</h1>" },
+                { botClient, adminApiService: admin, spaceName: "space-1", botId: "bot-1", playerId: 42, abortSignal: stopped.signal }
+            );
+            expect(result).toEqual({ error: "Stopped: nothing was saved." });
+            expect(admin.makeArtifact).not.toHaveBeenCalled();
         });
     });
 
