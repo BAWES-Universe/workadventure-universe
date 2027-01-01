@@ -84,6 +84,53 @@ describe("a browser storage that refuses to be written", () => {
     });
 });
 
+describe("a browser storage that refuses to remove", () => {
+    beforeEach(() => {
+        localStorage.clear();
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    const denyRemoving = () =>
+        vi.spyOn(Storage.prototype, "removeItem").mockImplementation(() => {
+            throw new DOMException("The operation is insecure.", "SecurityError");
+        });
+
+    it.each([
+        {
+            what: "the camera picked",
+            pick: (id?: string) => localUserStore.setPreferredVideoInputDevice(id),
+            picked: () => localUserStore.getPreferredVideoInputDevice(),
+        },
+        {
+            what: "the microphone picked",
+            pick: (id?: string) => localUserStore.setPreferredAudioInputDevice(id),
+            picked: () => localUserStore.getPreferredAudioInputDevice(),
+        },
+    ])("keeps $what cleared for the page, until another is picked", ({ pick, picked }) => {
+        pick("old");
+        denyRemoving();
+        pick(undefined);
+        expect(picked()).toBeUndefined();
+        pick("new");
+        expect(picked()).toBe("new");
+        vi.restoreAllMocks();
+        expect(picked()).toBe("new");
+    });
+
+    it("keeps a guest's chat dropped for the page, until another is kept", () => {
+        localUserStore.setGuestBrickChat("old");
+        denyRemoving();
+        localUserStore.dropGuestBrickChat();
+        expect(localUserStore.getGuestBrickChat()).toBeNull();
+        expect(localUserStore.readGuestBrickChat()).toBeNull();
+        localUserStore.setGuestBrickChat("new");
+        expect(localUserStore.getGuestBrickChat()).toBe("new");
+        expect(localUserStore.readGuestBrickChat()).toBe("new");
+    });
+});
+
 const reads: [string, () => unknown, unknown][] = [
     ["the camera on or off", () => localUserStore.getRequestedCameraState(), false],
     ["the microphone on or off", () => localUserStore.getRequestedMicrophoneState(), false],

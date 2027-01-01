@@ -109,8 +109,11 @@ interface PlayerVariable {
     isPublic: boolean;
 }
 
-/** What the storage refused to take, so that the choice still holds for as long as the page is open. */
-const unsaved = new Map<string, string>();
+/**
+ * What the storage refused to take, so that the choice still holds for as long as the page is open.
+ * Null is a removal it refused.
+ */
+const unsaved = new Map<string, string | null>();
 /** What could not be read just now: nothing built on it is saved, as it would take the place of what is there. */
 const unread = new Set<string>();
 
@@ -150,7 +153,8 @@ function recall(key: string): string | null {
 /** A camera or microphone choice: on when never saved, off when it cannot be read. */
 function requested(key: string): boolean {
     try {
-        return JSON.parse(unsaved.get(key) ?? (localStorage.getItem(key) || "true"));
+        const value = unsaved.has(key) ? unsaved.get(key) : localStorage.getItem(key);
+        return JSON.parse(value || "true");
     } catch (e) {
         console.warn("Could not read a setting", key, e);
         return false;
@@ -158,10 +162,11 @@ function requested(key: string): boolean {
 }
 
 function forget(key: string): void {
-    unsaved.delete(key);
     try {
         localStorage.removeItem(key);
+        unsaved.delete(key);
     } catch (e) {
+        unsaved.set(key, null);
         console.warn("Could not remove a setting", key, e);
     }
 }
@@ -623,12 +628,14 @@ class LocalUserStore {
      * written over.
      */
     readGuestBrickChat(): string | null {
-        return localStorage.getItem(guestBrickChatKey);
+        // One the storage would not remove is gone all the same
+        return unsaved.has(guestBrickChatKey) ? null : localStorage.getItem(guestBrickChatKey);
     }
 
     setGuestBrickChat(value: string): void {
         try {
             localStorage.setItem(guestBrickChatKey, value);
+            unsaved.delete(guestBrickChatKey);
         } catch {
             // No room to keep it: the chat lasts until the page reloads
         }
@@ -645,6 +652,7 @@ class LocalUserStore {
     setGuestBrickChatTaken(mark: string): void {
         try {
             localStorage.setItem(guestBrickChatTakenKey, mark);
+            unsaved.delete(guestBrickChatTakenKey);
         } catch {
             // No room even for this: the mark is kept for this page only, by the caller
         }
