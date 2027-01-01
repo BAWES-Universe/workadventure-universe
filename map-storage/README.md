@@ -122,9 +122,12 @@ If `directory` is not passed, upload is performed at the root of the storage dir
 
 ## S3 permissions
 
-The credentials must be able to write, read and delete any object in the map folders, and to list the bucket
-(`s3:ListBucket`). Whether the bucket can refuse a second create and a stale write is checked once, with a scratch
-object, and taken to hold for every key. Without `s3:ListBucket` a missing file answers 403, which cannot be told from a
+The credentials must be able to write, read and delete any object in the map folders and under `__history/` (see
+[room history](#room-history)), and to list the bucket (`s3:ListBucket`). Without access to `__history/`, a save that
+removes an area or an object, and a room deletion, are refused.
+
+Whether the bucket can refuse a second create and a stale write is checked once, with a scratch object, and taken to
+hold for every key. Without `s3:ListBucket` a missing file answers 403, which cannot be told from a
 refused one: map-storage then reports the refusal, and the game server keeps the areas of such a room closed.
 
 The store must honour `If-Match` and `If-None-Match`. One that only refuses a second create still takes new rooms, but
@@ -145,3 +148,27 @@ version without recovery copies, move or delete the `.bak` copies.
 A single recovery copy cannot be deleted or moved through the API. To remove one, delete that file directly in the
 storage (under `STORAGE_DIRECTORY` on disk, or the object in the S3 bucket). Deleting the whole folder through the API
 also removes the copies in it, along with everything else there.
+
+## Room history
+
+Before a room's file is overwritten or deleted, what it held is copied to
+`__history/<folder>/<room>.wam.history-<UTC time>-<room hash>-<random>.bak`. Ordinary edits keep one copy in ten minutes; a save that removes
+an area or an object always keeps one, and does not happen if the copy cannot be made. Copies older than 30 days are
+removed, and the last ten of a room stay. Deleting a room's folder leaves its history in place.
+
+To restore a room, take everyone out of it and put a copy back with `POST /copy` (delete the current `.wam` first).
+
+This is kept by map-storage and not by bucket versioning on purpose: Hetzner lists conditional writes on versioned
+buckets as an exception, and saving a room depends on them.
+
+## Release check
+
+No deploy should leave a room with fewer areas or objects. In the map-storage container, before and after:
+
+```
+tsx src/Scripts/RoomAreas.ts > /tmp/rooms-before.json
+tsx src/Scripts/RoomAreas.ts /tmp/rooms-before.json
+```
+
+The second run exits 1 and names each room that lost something, is gone, or cannot be read. It only reads. A room
+someone edited on purpose in between is named too: check it against its history.

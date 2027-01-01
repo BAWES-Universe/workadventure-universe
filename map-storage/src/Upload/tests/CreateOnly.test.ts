@@ -577,7 +577,12 @@ describe("WAM writes", () => {
     it("fails a ZIP, and puts the room back, when an old file cannot be removed", async () => {
         await disk.writeStringAsFile(key, JSON.stringify(blank));
         await disk.writeStringAsFile("rooms/a/old.tmj", "old map");
-        vi.spyOn(fs, "unlink").mockRejectedValueOnce(Object.assign(new Error("EACCES"), { code: "EACCES" }));
+        const unlink = fs.unlink.bind(fs);
+        // Only the old file refuses: other removals, like a temporary file's, go through.
+        vi.spyOn(fs, "unlink").mockImplementation(async (file) => {
+            if (String(file).endsWith("old.tmj")) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+            await unlink(file);
+        });
         const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
         expect((await upload("map.wam", replacing)).status).toBe(500);

@@ -1,4 +1,5 @@
 import path from "path";
+import { resolve } from "node:path";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { pipeline } from "node:stream/promises";
@@ -11,7 +12,8 @@ import { MapListService } from "../Services/MapListService";
 import { FileNotFoundError } from "./FileNotFoundError";
 import type { FileSystemInterface, FileVersion } from "./FileSystemInterface";
 import { NodeError } from "./NodeError";
-import { RECOVERY_COPY } from "./RecoveryCopy";
+import { isHistoryCopy, RECOVERY_COPY } from "./RecoveryCopy";
+import { HISTORY_FOLDER, isInHistory, keepRoomHistory } from "./RoomHistory";
 
 const TEMPORARY_NAME = /^\.wam-create-[0-9a-f-]{36}\.tmp$/;
 
@@ -23,14 +25,37 @@ export class DiskFileSystem implements FileSystemInterface {
 
     async deleteFiles(path: string, removed?: (key?: string) => void): Promise<void> {
         const fullPath = this.getFullPath(path);
+        if (isInHistory(path)) {
+            // Only a single copy is ever removed, never a folder of them.
+            if (RECOVERY_COPY.test(path)) await fs.rm(fullPath, { force: true });
+            return;
+        }
         if (await fs.pathExists(fullPath)) {
-            if (path === "/" || path === "" || path === "./") {
+            if ((await fs.stat(fullPath)).isFile()) {
+                await keepRoomHistory(this, path);
+                await fs.rm(fullPath, { force: true });
+            } else if (resolve(fullPath) === resolve(this.baseDirectory)) {
                 // Special case: if root dir, empty the directory but don't try to remove it (we might not have the right to do so)
-                await fs.emptyDir(fullPath);
+                await this.keepRoomsWithin(path, await this.getAllFilesWithin(fullPath, fullPath));
+                const history = HISTORY_FOLDER.replace("/", "");
+                for (const entry of await fs.promises.readdir(fullPath)) {
+                    // eslint-disable-next-line no-await-in-loop
+                    if (entry !== history) await fs.rm(`${fullPath}/${entry}`, { recursive: true, force: true });
+                }
             } else {
+                await this.keepRoomsWithin(path, await this.getAllFilesWithin(fullPath, fullPath));
                 await fs.rm(fullPath, { recursive: true, force: true });
             }
             removed?.();
+        }
+    }
+
+    /** Copies every room about to be removed, before any of them is: one failure leaves them all in place. */
+    private async keepRoomsWithin(directory: string, files: string[]): Promise<void> {
+        for (const file of files) {
+            const key = path.posix.join(directory, file).replace(/^\/+/, "");
+            // eslint-disable-next-line no-await-in-loop
+            if (!isInHistory(key)) await keepRoomHistory(this, key);
         }
     }
 
@@ -43,7 +68,7 @@ export class DiskFileSystem implements FileSystemInterface {
         if (await fs.pathExists(fullPath)) {
             const files = await this.getAllFilesWithin(fullPath, fullPath);
             const brought = new Set(filesFromZip);
-            const promises: Promise<void>[] = [];
+            const doomed: string[] = [];
             for (const file of files) {
                 // What the ZIP brings under the same name is written over, never removed first.
                 if (RECOVERY_COPY.test(file) || brought.has(file)) continue;
@@ -54,18 +79,20 @@ export class DiskFileSystem implements FileSystemInterface {
                         continue;
                     }
                 }
-                promises.push(
-                    fs.promises.unlink(path.resolve(fullPath, file)).then(
-                        () => {
-                            removed?.(path.posix.join(directory, file).replace(/^\/+/, ""));
-                        },
-                        (error: NodeJS.ErrnoException) => {
-                            // Gone already is what was wanted.
-                            if (error.code !== "ENOENT") throw error;
-                        }
-                    )
-                );
+                doomed.push(file);
             }
+            await this.keepRoomsWithin(directory, doomed);
+            const promises = doomed.map((file) =>
+                fs.promises.unlink(path.resolve(fullPath, file)).then(
+                    () => {
+                        removed?.(path.posix.join(directory, file).replace(/^\/+/, ""));
+                    },
+                    (error: NodeJS.ErrnoException) => {
+                        // Gone already is what was wanted.
+                        if (error.code !== "ENOENT") throw error;
+                    }
+                )
+            );
             // Keep the directory lock until every unlink has finished, even on a partial failure.
             const results = await Promise.allSettled(promises);
             for (const result of results) if (result.status === "rejected") throw result.reason;
@@ -247,6 +274,7 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     async writeStringAsFile(virtualPath: string, content: string, _version?: FileVersion): Promise<void> {
+        await keepRoomHistory(this, virtualPath, content);
         return this.replaceFile(this.getFullPath(virtualPath), (file, flag, mode) =>
             fs.promises.writeFile(file, content, { encoding: "utf-8", flag, mode })
         );
@@ -279,8 +307,8 @@ export class DiskFileSystem implements FileSystemInterface {
     }
 
     /** Never over a file, but others can see this one while it is written. */
-    private async writeNewFile(fullPath: string, content: string): Promise<boolean> {
-        const handle = await fs.promises.open(fullPath, "wx").catch((error: NodeJS.ErrnoException) => {
+    private async writeNewFile(fullPath: string, content: string, mode?: number): Promise<boolean> {
+        const handle = await fs.promises.open(fullPath, "wx", mode).catch((error: NodeJS.ErrnoException) => {
             if (error.code === "EEXIST") return undefined;
             throw error;
         });
@@ -308,7 +336,9 @@ export class DiskFileSystem implements FileSystemInterface {
         await fs.mkdirp(dir);
         // Publish a complete file in one step. Unlike rename, link cannot replace the winner of a race.
         const temporary = this.temporaryPath(dir);
-        const handle = await fs.promises.open(temporary, "wx");
+        // A room's history can hold what its file no longer shows, and the file may be private.
+        const mode = isHistoryCopy(virtualPath) ? 0o600 : undefined;
+        const handle = await fs.promises.open(temporary, "wx", mode);
         try {
             try {
                 await handle.writeFile(content);
@@ -322,7 +352,7 @@ export class DiskFileSystem implements FileSystemInterface {
                 const code = (error as NodeJS.ErrnoException).code ?? "";
                 if (code === "EEXIST") return false;
                 if (!NO_HARD_LINKS.includes(code)) throw error;
-                return await this.writeNewFile(fullPath, content);
+                return await this.writeNewFile(fullPath, content, mode);
             }
         } finally {
             await fs.promises.unlink(temporary).catch((error) => console.error("Failed to clean up", temporary, error));
@@ -337,7 +367,7 @@ export class DiskFileSystem implements FileSystemInterface {
 
     archiveDirectory(archiver: Archiver, virtualPath: string): Promise<void> {
         const fullPath = this.getFullPath(virtualPath);
-        archiver.glob("**/*", { cwd: fullPath, ignore: MapListService.CACHE_NAME });
+        archiver.glob("**/*", { cwd: fullPath, ignore: [MapListService.CACHE_NAME, "**/*.wam.history-*.bak"] });
         return Promise.resolve();
     }
 

@@ -18,6 +18,7 @@ import {
     PutObjectCommand,
     S3ServiceException,
     GetObjectCommand,
+    NoSuchKey,
 } from "@aws-sdk/client-s3";
 
 vi.hoisted(() => {
@@ -105,7 +106,9 @@ describe("folder changes and unsaved edits", () => {
                         command instanceof ListObjectsV2Command ? { Contents: names.map((Key) => ({ Key })) } : {}
                     )
                 );
-                const s3 = new S3FileSystem({ send } as unknown as S3, "bucket");
+                // A removed room is read first, for its history. This bucket holds nothing to keep.
+                const getObject = vi.fn(() => Promise.reject(new NoSuchKey({ message: "none", $metadata: {} })));
+                const s3 = new S3FileSystem({ send, getObject } as unknown as S3, "bucket");
                 await s3.deleteFilesExceptWAM("rooms/a", zip, (name) => removed.push(name));
             }
             const kept = zip.length ? [key] : [];
@@ -1034,7 +1037,9 @@ describe("folder changes and unsaved edits", () => {
             }
             throw new Error("Unexpected S3 command");
         };
-        const s3 = new S3FileSystem({ send } as unknown as S3, "bucket");
+        // The rooms are read first, for their history. This bucket holds nothing to keep.
+        const getObject = () => Promise.reject(new NoSuchKey({ message: "none", $metadata: {} }));
+        const s3 = new S3FileSystem({ send, getObject } as unknown as S3, "bucket");
         vi.spyOn(disk, "deleteFiles").mockImplementationOnce(s3.deleteFiles.bind(s3));
         const queueRemovalRepairs = vi.spyOn(mapList, "queueRemovalRepairs");
         expect(
