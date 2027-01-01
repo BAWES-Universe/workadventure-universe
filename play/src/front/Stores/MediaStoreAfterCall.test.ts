@@ -195,6 +195,36 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         unsubscribe();
     });
 
+    it("is asked for after the call when it failed while a camera request waited behind it", async () => {
+        const { media, gate, unsubscribe } = await onACall();
+        // Short waits: alone for ten seconds, the camera and the mic are put to rest
+        const wait = () => vi.advanceTimersByTimeAsync(500);
+        const { myCameraStore } = await import("./MyMediaStore");
+        media.requestedCameraState.disableWebcam();
+        myCameraStore.set(true);
+        media.requestedMicrophoneState.disableMicrophone();
+        await wait();
+        devices.hold = true;
+        media.requestedMicrophoneState.enableMicrophone();
+        await wait();
+        // The camera's own request queues behind the microphone's, and is answered after it has failed
+        media.requestedCameraState.enableWebcam();
+        await wait();
+        devices.hold = false;
+        devices.waiting.shift()?.fail();
+        await wait();
+        expect(get(media.localStreamStore).type).toBe("success");
+        expect(microphoneTracks(media)).toHaveLength(0);
+        devices.asked = 0;
+
+        gate.setCallMicGate(undefined);
+        await wait();
+
+        expect(devices.asked).toBe(1);
+        expect(microphoneTracks(media)).toHaveLength(1);
+        unsubscribe();
+    });
+
     it.each([
         { camera: "on", turnOn: true },
         { camera: "off", turnOn: false },
