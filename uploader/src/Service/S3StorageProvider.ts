@@ -1,3 +1,4 @@
+import {Readable} from "stream";
 import AWS, {S3} from "aws-sdk";
 import {CORSRules} from "aws-sdk/clients/s3";
 import {
@@ -62,6 +63,29 @@ export class S3StorageProvider implements StorageProvider {
             ResponseContentDisposition: mimeTypeManager.getContentDispositionByFileName(key),
         };
         return await this.S3().getSignedUrlPromise('getObject', params);
+    }
+
+    /** The size of a stored file, or undefined when there is no such file. */
+    async sizeOf(key: string): Promise<number | undefined> {
+        try {
+            const head = await this.S3().headObject({ Bucket: this.bucketName, Key: key }).promise();
+            return head.ContentLength;
+        } catch (error) {
+            if ((error as { statusCode?: number }).statusCode === 404) return undefined;
+            throw error;
+        }
+    }
+
+    /** A stored file's bytes, or one part of them (both ends included). */
+    read(key: string, part?: { start: number; end: number }): Readable {
+        const range = part ? { Range: `bytes=${part.start}-${part.end}` } : {};
+        const request = this.S3().getObject({ Bucket: this.bucketName, Key: key, ...range });
+        const stream = request.createReadStream();
+        // Closing the stream does not end the request: a cancelled download would hold its connection to storage.
+        stream.once("close", () => {
+            if (!stream.readableEnded) request.abort();
+        });
+        return stream;
     }
 
     async deleteFileById(fileId: string): Promise<void> {

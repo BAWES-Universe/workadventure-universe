@@ -281,7 +281,7 @@ describe('MatrixDmBridge: purging a deleted Brick\'s chats (R29)', () => {
         client.setDisplayName = vi.fn(async () => undefined);
         const bridge = new MatrixDmBridge(config, client as never, stores.deps) as any;
         expect(await bridge.purgeChats(BOT)).toBe(true);
-        await bridge.ensureBotAccount(BOT, { name: 'Nora' });
+        await bridge.ensureBotAccount(BOT);
         expect(client.ensureRegistered).not.toHaveBeenCalled();
         expect(client.setDisplayName).not.toHaveBeenCalled();
         await bridge.rememberWaiting(BOT, said('$w1', ALICE, ROOM_A));
@@ -294,8 +294,9 @@ describe('MatrixDmBridge: purging a deleted Brick\'s chats (R29)', () => {
         let release!: () => void;
         client.ensureRegistered = vi.fn(() => new Promise<void>((resolve) => (release = resolve)));
         client.setDisplayName = vi.fn(async () => undefined);
+        stores.deps.getBotConfig = vi.fn(async () => ({ name: 'Nora' })) as never;
         const bridge = new MatrixDmBridge(config, client as never, stores.deps) as any;
-        const writing = bridge.ensureBotAccount(BOT, { name: 'Nora' });
+        const writing = bridge.ensureBotAccount(BOT);
         const purging = bridge.purgeChats(BOT);
         await new Promise((resolve) => setTimeout(resolve, 10));
         expect(client.clearProfile).not.toHaveBeenCalled();
