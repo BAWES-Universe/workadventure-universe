@@ -86,7 +86,7 @@
     import { REPLY_CARDS_CONTEXT, type ReplyCardsActions } from "../../Bots/ReplyCards/replyCardsContext";
     import { BOT_REPLY_CONTEXT, type BotReplyActions } from "../../Bots/botReply";
     import PrivateReplyNote from "../../Bots/PrivateReplyNote.svelte";
-    import { STARTER_IDEAS, brickChatId } from "../../Bricks/Brick";
+    import { STARTER_IDEAS, brickChatId, ownBrickInChat } from "../../Bricks/Brick";
     import {
         APP_CONNECT,
         APP_OTHER,
@@ -232,6 +232,14 @@
     // Stop and "Finish it" on a bot's steps line (#2346): a bubble sends both as the person's own words (the bot reads
     // "Stop" there, and stops by the mark on it), a direct chat stops with an event of its own.
     const composerStops = writable<string | undefined>(undefined);
+    // A direct chat, or a chat with one of their own Bricks alone that the chat server has not typed as direct
+    const theirsAlone = (here: MatrixChatRoom): boolean =>
+        here.type === "direct" ||
+        ownBrickInChat(
+            get(here.members).map((member) => member.id),
+            localUserStore.getChatId(),
+            get(myBricksByChatId)
+        ) !== undefined;
     setContext<BotReplyActions>(BOT_REPLY_CONTEXT, {
         composerStops,
         isMine: (askedBy) => {
@@ -239,7 +247,7 @@
                 return askedBy !== undefined && askedBy === gameManager.getCurrentGameScene().connection?.getUserId();
             return (
                 room instanceof MatrixChatRoom &&
-                room.type === "direct" &&
+                theirsAlone(room) &&
                 (askedBy === undefined || askedBy === room.accountId())
             );
         },

@@ -293,9 +293,13 @@ export class MatrixChatMessage implements ChatMessage {
     /** The Matrix id of the sender, which only the same sender's messages can join a send with. */
     readonly senderId: string | undefined;
 
-    /** Only an original Brick answer in a direct chat can take over a local preview. */
+    /**
+     * Only an original Brick answer in a chat of the two of them can take over a local preview: a direct chat, or one of two that the
+     * chat server has not typed as direct (the person's own Brick).
+     */
     get liveReplyId(): string | undefined {
-        if (!this.isDirect || this.isMyMessage || !botIdFromChatId(this.senderId)) return undefined;
+        const two = () => this.room.getJoinedMemberCount() + this.room.getInvitedMemberCount() === 2;
+        if (this.isMyMessage || !botIdFromChatId(this.senderId) || (!this.isDirect && !two())) return undefined;
         const id: unknown = this.event.getOriginalContent()["universe.live_reply"];
         return typeof id === "string" ? id : undefined;
     }
