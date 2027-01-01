@@ -66,7 +66,7 @@ describe('the price of a paid App', () => {
     it('goes with an approved call, with the task it was asked in', async () => {
         const orbit = fakeOrbit('paid-2');
         const entry = await entryOf('bot-price-2');
-        const service = new AIService('http://orbit.test');
+        const service = new AIService(null!, null!, 'http://orbit.test');
         service.useAppUse(async () => ({ allowed: true }));
         // The price moved after the card was made: what was on the card is still what is sent, and Orbit refuses it
         orbit.price = 900_000;

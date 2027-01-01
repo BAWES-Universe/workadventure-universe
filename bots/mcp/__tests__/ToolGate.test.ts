@@ -75,6 +75,14 @@ describe('a confirmed tool', () => {
         expect(await gate.decide(call())).toMatchObject({ kind: 'run', heading: 'looksUp', policyRevision: 7 });
     });
 
+    it('requires a tap for a paid use even on Right away, and keeps Off blocked', async () => {
+        const { gate } = gateFor(policy({ tools: [['tool', { heading: 'looksUp' }]] }));
+        expect(await gate.decide(call({ priceMicros: 0 }))).toMatchObject({ kind: 'run' });
+        expect(await gate.decide(call({ priceMicros: 400_000 }))).toEqual({ kind: 'ask', heading: 'looksUp', fingerprint: 'fp', policyRevision: 7, notReviewed: false });
+        const off = gateFor(policy({ tools: [['tool', { heading: 'looksUp', setting: 'off' }]] }));
+        expect(await off.gate.decide(call({ priceMicros: 400_000 }))).toMatchObject({ kind: 'refuse', why: 'off' });
+    });
+
     it('asks first when its heading asks first, and names the heading, revision and tool as it is', async () => {
         const { gate } = gateFor(policy({ tools: [['tool', { heading: 'changesThings', fingerprint: 'fp-9' }]] }));
         expect(await gate.decide(call({ fingerprint: 'fp-9' }))).toEqual({ kind: 'ask', heading: 'changesThings', notReviewed: false, policyRevision: 7, fingerprint: 'fp-9' });

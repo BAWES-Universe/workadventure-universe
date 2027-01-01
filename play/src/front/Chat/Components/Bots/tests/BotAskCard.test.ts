@@ -1,31 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 
-// The wording is the approved mock's (en-US), filled in the same way the app fills it.
-vi.mock("../../../../../i18n/i18n-svelte", async () => {
-    const { readable } = await import("svelte/store");
-    const en = (await import("../../../../../i18n/en-US/chat")).default as unknown as {
-        botAsk: Record<string, string>;
-        brick: { closeCard: string; apps: { control: { cardLink: string } } };
-    };
-    const botAsk = Object.fromEntries(
-        Object.entries(en.botAsk).map(([key, text]) => [
-            key,
-            (values: Record<string, string | number> = {}) =>
-                text.replace(/\{(\w+)\}/g, (_, name: string) => String(values[name])),
-        ])
-    );
-    const fill =
-        (text: string) =>
-        (values: Record<string, string | number> = {}) =>
-            text.replace(/\{(\w+)(?::\w+)?\}/g, (_, name: string) => String(values[name]));
-    const brick = {
-        closeCard: () => en.brick.closeCard,
-        apps: { control: { cardLink: fill(en.brick.apps.control.cardLink) } },
-    };
-    return { default: readable({ chat: { botAsk, brick } }), locale: readable("en-US") };
-});
-
+import { setLocale } from "../../../../../i18n/i18n-svelte";
 import type { BotAsk } from "../../../Bots/BotAsk";
 import { i18nObject } from "../../../../../i18n/i18n-util";
 import { loadLocale } from "../../../../../i18n/i18n-util.sync";
@@ -61,6 +37,8 @@ describe("the card a bot shows before it changes something", () => {
     const onTap = vi.fn();
 
     beforeEach(() => {
+        loadLocale("en-US");
+        setLocale("en-US");
         target = document.createElement("div");
         document.body.appendChild(target);
         vi.clearAllMocks();
@@ -83,6 +61,15 @@ describe("the card a bot shows before it changes something", () => {
         element?.click();
         await tick();
     };
+
+    it("shows the saved amount in the title and on the tap with an Arabic unit", async () => {
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        const title = "Make a song · $0.40 a use";
+        await show(ask({ title, options: [{ id: "approve", label: title }] }), { docked: true });
+        expect(text().match(/\$0\.40 للاستخدام الواحد/g)).toHaveLength(2);
+        expect(text()).not.toContain("a use");
+    });
 
     it("says what will happen, whose account does it, and offers the three ways to answer", async () => {
         await show(ask(), { docked: true, position: { at: 1, total: 1 } });

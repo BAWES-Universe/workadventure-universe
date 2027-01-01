@@ -139,7 +139,7 @@ function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: Tool
     const outcomes: Outcome[] = [];
     let n = 0;
     let calls = 0;
-    const run = vi.fn(async () => options.runResult ?? [{ type: 'text', text: 'Created WEB-12' }]);
+    const run = vi.fn(async (_botId: string, _entry: ToolServerEntry) => options.runResult ?? [{ type: 'text', text: 'Created WEB-12' }]);
     const decide = vi.fn(async (): Promise<GateDecision> => options.verdict ?? ASK);
     const find = vi.fn(async () => (options.entry === undefined ? ENTRY : options.entry));
     const approvals = new ToolApprovals({
@@ -385,6 +385,27 @@ describe('Create (approve)', () => {
         expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
         expect(field(edit).answer).toEqual({ option: 'approve', result: 'Created WEB-12' });
         expect(s.outcomes).toEqual([expect.objectContaining({ state: 'done', title: 'Create issue', result: 'Created WEB-12', person: SARA })]);
+    });
+
+    it('shows the pick on the tapped card while its tool still runs, so the next waiting card comes forward, and leaves the other card waiting', async () => {
+        let finish: (value: unknown) => void = () => undefined;
+        s.run.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+        await s.approvals.propose(input());
+        await s.approvals.propose(input({ args: { team: 'IOS', title: 'Fix sign up' } }));
+        const lastOf = (id: string) => [...s.sent].reverse().find((m) => field(m.content).id === id)!;
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        // The tool has not answered yet: the tapped card is already answered (the game takes it off the waiting cards)
+        const tapped = lastOf('act_1').content;
+        expect(tapped['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
+        expect(field(tapped).answer).toEqual({ option: 'approve' });
+        // The other card still waits for its own answer
+        expect(field(lastOf('act_2').content).answer).toBeUndefined();
+        finish([{ type: 'text', text: 'Created WEB-12' }]);
+        await settle();
+        await settle();
+        expect(field(lastOf('act_1').content).answer).toEqual({ option: 'approve', result: 'Created WEB-12' });
     });
 
     it('keeps data off the card but still tells the bot what came back', async () => {
@@ -1019,6 +1040,17 @@ describe('a paid card says the price it was saved with', () => {
     const AMOUNT = ' · $0.40 a use';
     const ask = (entry: ToolServerEntry, args: Record<string, unknown> = ARGS) => input({ entry, toolName: 'maker_make_song', toolTitle: entry.title, args, taskKey: 'instant-turn-1' });
 
+    it('asks for each paid use even with an earlier approval for this action', async () => {
+        s.orbit.grants.push({ id: 'older', toolName: 'maker_make_song', fixed: {} });
+        expect(await s.approvals.remembered(ask(PAID))).toBe(false);
+        expect(await s.approvals.propose(ask(PAID))).toMatchObject({ kind: 'waiting' });
+        expect(s.orbit.actions.get('act_1')).toMatchObject({ priceMicros: 400_000, taskKey: 'instant-turn-1', rememberScope: null });
+        expect(field(s.sent[0].content).options.map((option) => option.id)).toEqual(['approve', 'decline']);
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approveAndRemember' }));
+        await settle();
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
     it('saves the price with the action and ends the title with it once', async () => {
         await s.approvals.propose(ask(PAID));
         expect(s.orbit.actions.get('act_1')).toMatchObject({ priceMicros: 400_000 });
@@ -1049,8 +1081,7 @@ describe('a paid card says the price it was saved with', () => {
         const last = field(restarted.sent.at(-1)!.content);
         expect(last.title).toBe(`Make a song${AMOUNT}`);
         expect(JSON.stringify(restarted.sent.at(-1)!.content)).not.toContain('0.90');
-        const [, ranOn] = restarted.run.mock.calls[0] as [string, ToolServerEntry];
-        expect(ranOn.priceMicros).toBe(400_000);
+        expect(restarted.run).toHaveBeenCalledWith('b1', expect.objectContaining({ priceMicros: 400_000 }), 'maker_make_song', ARGS, SARA.uuid, expect.objectContaining({ taskKey: 'instant-turn-1' }));
     });
 
     it('leaves the words of a free action and of an App nobody pays for as they are', async () => {
