@@ -342,6 +342,53 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         unsubscribe();
     });
 
+    const unreadable = [
+        {
+            what: "every read",
+            deny: () =>
+                vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+                    throw new DOMException("The operation is insecure.", "SecurityError");
+                }),
+        },
+        {
+            what: "the storage itself",
+            deny: () =>
+                vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
+                    throw new DOMException("The operation is insecure.", "SecurityError");
+                }),
+        },
+    ];
+
+    it.each(unreadable)("turns both devices off after the window is hidden while $what is denied", async ({ deny }) => {
+        const { media, wait, unsubscribe } = await onACall();
+        const { myCameraStore } = await import("./MyMediaStore");
+        myCameraStore.set(true);
+        media.requestedCameraState.enableWebcam();
+        await wait();
+        const value = get(media.localStreamStore);
+        const tracks = value.type === "success" ? [...(value.stream?.getTracks() ?? [])] : [];
+        expect(tracks.map((track) => track.kind).sort()).toEqual(["audio", "video"]);
+
+        const denied = deny();
+        const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        await wait();
+        hidden.mockReturnValue("visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+        await wait();
+
+        // Turned off while the storage still cannot be read
+        media.requestedMicrophoneState.disableMicrophone();
+        media.requestedCameraState.disableWebcam();
+        await wait();
+        denied.mockRestore();
+
+        const after = get(media.localStreamStore);
+        const now = after.type === "success" ? after.stream?.getTracks() ?? [] : [];
+        expect([...tracks, ...now].filter((track) => track.readyState === "live")).toEqual([]);
+        unsubscribe();
+    });
+
     it("stays an error, asked for once, when the microphone is still broken", async () => {
         const { media, gate, wait, breakMicrophone, unsubscribe } = await onACall();
         await breakMicrophone();

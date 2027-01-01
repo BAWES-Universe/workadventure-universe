@@ -75,3 +75,39 @@ describe("a browser storage that refuses to be written", () => {
         expect(localUserStore.getNotification()).toBe(false);
     });
 });
+
+const reads: [string, () => unknown, unknown][] = [
+    ["the camera on or off", () => localUserStore.getRequestedCameraState(), false],
+    ["the microphone on or off", () => localUserStore.getRequestedMicrophoneState(), false],
+    ["the camera picked", () => localUserStore.getPreferredVideoInputDevice(), undefined],
+    ["the microphone picked", () => localUserStore.getPreferredAudioInputDevice(), undefined],
+    ["the speaker picked", () => localUserStore.getSpeakerDeviceId(), null],
+    ["the devices seen", () => localUserStore.getKnownMediaDevices(), []],
+    ["the devices not to offer", () => localUserStore.getIgnoredNewMediaDevices(), []],
+    ["camera privacy", () => localUserStore.getCameraPrivacySettings(), false],
+    ["microphone privacy", () => localUserStore.getMicrophonePrivacySettings(), false],
+    ["the noise filter", () => localUserStore.getNoiseFilter(), null],
+    ["the background", () => localUserStore.getBackgroundMode(), null],
+    ["the volume nearby", () => localUserStore.getVolumeProximityDiscussion(), 1],
+    // Read inside stores on every player or stream change, so they must not throw either
+    ["who is here", () => localUserStore.getLocalUser(), null],
+    ["the chat id", () => localUserStore.getChatId(), null],
+    ["the name", () => localUserStore.getName(), null],
+];
+
+describe("a browser storage that cannot be read", () => {
+    beforeEach(() => {
+        localStorage.clear();
+        vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+            throw new DOMException("The operation is insecure.", "SecurityError");
+        });
+    });
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    // Devices and privacy read as off: nothing comes on, and a hidden tab stops capturing
+    it.each(reads)("reads %s without throwing, and devices and privacy as off", (_what, read, value) => {
+        expect(read()).toEqual(value);
+    });
+});

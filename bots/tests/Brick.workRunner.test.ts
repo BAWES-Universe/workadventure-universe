@@ -731,3 +731,20 @@ it('tries again after any other failure without a status, whatever refusal text 
     expect(flaky.all('retry')).toHaveLength(1);
     expect(flaky.all('end')).toEqual([]);
 });
+
+it('never runs a job again when a call of it was not confirmed counted', async () => {
+    const w = world(async () => ({ ended: 'uncounted' }));
+    await w.go();
+    expect(w.all('retry')).toEqual([]);
+    expect(w.all('end')).toEqual([expect.objectContaining({ reason: 'dead_run' })]);
+});
+
+it('takes the answer of the last reply: giving it asks for no further model call', async () => {
+    const w = world(async (input) => {
+        expect(await input.beforeTool?.()).toBe(true);
+        return reply(input);
+    });
+    await w.go();
+    expect(w.all('check').filter((c) => c.op === 'check' && c.action === 'model')).toHaveLength(1);
+    expect(w.all('finish')).toHaveLength(1);
+});

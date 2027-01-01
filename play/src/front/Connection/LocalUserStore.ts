@@ -126,13 +126,39 @@ function remember(key: string, value: string): void {
     }
 }
 
+/**
+ * Reads a saved setting. A storage that throws on reading (blocked by the browser while the game runs) reads as never
+ * set: these reads happen while the camera and microphone are worked out, and an error there stalls every store, so a
+ * later "off" would never reach the device.
+ */
 function recall(key: string): string | null {
-    return unsaved.get(key) ?? localStorage.getItem(key);
+    const kept = unsaved.get(key);
+    if (kept !== undefined) return kept;
+    try {
+        return localStorage.getItem(key);
+    } catch (e) {
+        console.warn("Could not read a setting", key, e);
+        return null;
+    }
+}
+
+/** A camera or microphone choice: on when never saved, off when it cannot be read. */
+function requested(key: string): boolean {
+    try {
+        return JSON.parse(unsaved.get(key) ?? (localStorage.getItem(key) || "true"));
+    } catch (e) {
+        console.warn("Could not read a setting", key, e);
+        return false;
+    }
 }
 
 function forget(key: string): void {
     unsaved.delete(key);
-    localStorage.removeItem(key);
+    try {
+        localStorage.removeItem(key);
+    } catch (e) {
+        console.warn("Could not remove a setting", key, e);
+    }
 }
 
 class LocalUserStore {
@@ -241,7 +267,7 @@ class LocalUserStore {
     }
 
     getRequestedCameraState(): boolean {
-        return JSON.parse(recall(requestedCameraStateKey) || "true");
+        return requested(requestedCameraStateKey);
     }
 
     setRequestedCameraState(value: boolean): void {
@@ -249,7 +275,7 @@ class LocalUserStore {
     }
 
     getRequestedMicrophoneState(): boolean {
-        return JSON.parse(recall(requestedMicrophoneStateKey) || "true");
+        return requested(requestedMicrophoneStateKey);
     }
 
     setRequestedMicrophoneState(value: boolean): void {
@@ -877,7 +903,14 @@ class LocalUserStore {
 
     getMicrophonePrivacySettings() {
         const key = this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings;
-        const stored = recall(key);
+        let stored: string | null | undefined = unsaved.get(key);
+        try {
+            stored ??= localStorage.getItem(key);
+        } catch (e) {
+            // Unreadable, not absent: the desktop default would keep a hidden tab capturing, so stop it
+            console.warn("Could not read a setting", key, e);
+            return false;
+        }
         return stored === null ? !this.isPhone() : stored === "true";
     }
 
