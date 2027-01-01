@@ -1,5 +1,5 @@
 /* eslint-disable no-await-in-loop -- the tests wait for the screen to settle, one step after another */
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { tick } from "svelte";
 import { get, writable } from "svelte/store";
 
@@ -29,15 +29,16 @@ vi.mock("../../Artifacts/ArtifactApi", () => {
         payOnArtifact: vi.fn(),
     };
 });
-const discover = vi.hoisted(() => ({ forget: vi.fn(), save: vi.fn(), status: undefined as object | undefined }));
+const discover = vi.hoisted(() => ({ forget: vi.fn(), turnOff: vi.fn() }));
 vi.mock("../../Artifacts/Discover/shareState", async () => {
     const { readable } = await import("svelte/store");
     return {
         discoverShare: () => ({
-            ...readable({ status: discover.status, shelves: [] }),
+            ...readable({ status: undefined, shelves: [] }),
             connect: vi.fn(),
             read: vi.fn(),
-            save: discover.save,
+            save: vi.fn(),
+            turnOff: discover.turnOff,
             shelves: vi.fn(),
             turnOnNext: vi.fn(),
             forget: discover.forget,
@@ -132,31 +133,21 @@ describe("Share in the artifact window", () => {
         loadLocale("en-US");
         setLocale("en-US");
     });
+    beforeEach(() => {
+        discover.turnOff.mockResolvedValue(true);
+    });
     afterEach(() => {
         document.body.replaceChildren();
         shareRequest.set(undefined);
         vi.clearAllMocks();
-        discover.status = undefined;
         vi.unstubAllGlobals();
         Reflect.deleteProperty(navigator, "clipboard");
     });
 
-    it("takes nothing back when Discover could not be turned off, and says it did not stop", async () => {
-        // The save answers, and the choice to list is still on: it failed
-        discover.status = {
-            itemId: "i",
-            state: "on_discover",
-            on: true,
-            version: 2,
-            reason: null,
-            shelf: {
-                chosen: null,
-                source: null,
-                maker: { state: "unanswered", shelfId: null },
-                auto: null,
-                lock: null,
-            },
-        };
+    it("takes nothing back and publishes nothing while Discover cannot be confirmed off", async () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+        // Its status was never read, and Orbit does not confirm the Off
+        discover.turnOff.mockResolvedValue(false);
         api.fetchArtifact.mockResolvedValue({
             ...opened,
             artifact: artifact({ version: 2, at: "2026-12-20T09:12:00Z" }),
@@ -170,10 +161,21 @@ describe("Share in the artifact window", () => {
         await settle();
         byId("shareStopYes")?.click();
         await settle();
-        expect(discover.save).toHaveBeenCalledWith({ on: false });
+        expect(discover.turnOff).toHaveBeenCalled();
         expect(api.unpublishArtifact).not.toHaveBeenCalled();
         expect(byId("shareFailed")).not.toBeNull();
         view.$destroy();
+        document.body.replaceChildren();
+
+        api.fetchArtifact.mockResolvedValue(opened);
+        shareRequest.set("d1");
+        const unpublished = mount();
+        await settle();
+        byId("artifactPublish")?.click();
+        await settle();
+        expect(api.publishArtifact).not.toHaveBeenCalled();
+        unpublished.$destroy();
+        warn.mockRestore();
     });
 
     it("starts the copy inside the tap on Publish and copy link, and drops an earlier wish to be listed", async () => {

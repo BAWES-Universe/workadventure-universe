@@ -150,6 +150,32 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
             }
         }
     }
-    return { subscribe, connect, read, save, shelves, turnOnNext, forget };
+    /**
+     * Makes sure it is off, and says so only on Orbit's own word. A status that was never read is not "off": the choice may
+     * be on, and would list the page at a later publish without being asked.
+     */
+    async function turnOff(): Promise<boolean> {
+        if (current.pending) return false;
+        if (current.status) {
+            if (current.status.on) await save({ on: false });
+            return current.status?.on === false;
+        }
+        wanted = false;
+        const call = ++generation;
+        reading = false;
+        patch({ pending: "off", problem: undefined });
+        try {
+            const { discover } = await (await api()).setDiscover(id, { on: false });
+            if (discover.on) throw new Error("Unconfirmed choice");
+            if (call === generation) patch({ status: discover, delayed: false });
+            return true;
+        } catch (error) {
+            if (call === generation) patch({ problem: writeFailure(error, true, discoverWords(locale)) });
+            return false;
+        } finally {
+            if (call === generation) patch({ pending: undefined });
+        }
+    }
+    return { subscribe, connect, read, save, turnOff, shelves, turnOnNext, forget };
 }
 export type ShareState = ReturnType<typeof discoverShare>;
