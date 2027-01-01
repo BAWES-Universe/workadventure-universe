@@ -26,3 +26,13 @@ describe('arguments that stop before their end', () => {
         }
     );
 });
+
+describe('arguments with single-quoted text, which the repair reads too', () => {
+    it.each(["{'content':'Use {'}", "{'name':'notes','list':['[', 'b']}", "{\"content\":\"it's {\"}"])('%s is whole', (raw) => {
+        expect(neededClosing(raw)).toBe(false);
+    });
+
+    it.each(["{'content':'<div", "{'content':'a'", "{'content':'a}"])('%s needed closing', (raw) => {
+        expect(neededClosing(raw)).toBe(true);
+    });
+});

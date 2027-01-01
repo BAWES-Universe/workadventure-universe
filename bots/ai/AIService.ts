@@ -143,7 +143,7 @@ import { answerRule, answerSettingOf } from './answerLength';
 import { ANSWER_LENGTH_TOOL, answerToolDefinition, isAnswerTool, runAnswerTool } from './AnswerTools';
 import type { FileStore, MadeWith } from '../services/ChatFiles';
 import { cutOffWriteProblem, replyProblem, refusalReason } from './replyProblem';
-import { draftIdIn, MemoryDraftStore, newDraftTurn, progressOf, unfinishedLine, unfinishedNote, withDraftLock, type DraftStore, type DraftTurn, mayNameTo } from './ArtifactDrafts';
+import { draftIdIn, MemoryDraftStore, newDraftTurn, progressOf, unfinishedLine, unfinishedNote, withDraftLock, type DraftStore, type DraftTurn, mayNameTo, namelessUnfinishedLine } from './ArtifactDrafts';
 import { detectLanguage } from '../matrix/BotStatusNotes';
 import { KeyFailureRuns } from './keyFailureRuns';
 import { RefusalRuns, failReasonOf, isRefusal, modelNameOf, providerLabelOf, type KeyFailure } from './keyRefusal';
@@ -177,6 +177,7 @@ import {
     nothingSavedRetryMessage,
     runArtifactTool,
     type ArtifactCard,
+    type ArtifactToolRun,
 } from './ArtifactTools';
 import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
@@ -337,6 +338,8 @@ interface TurnFacts {
     fileDerived?: { joined(): boolean };
     /** What this turn did with files written in parts (#2346). */
     drafts?: DraftTurn;
+    /** Set when other people read the reply: whether someone has walked up who was not there when it started. */
+    strangerHere?(): boolean;
 }
 
 /**
@@ -1875,10 +1878,12 @@ export class AIService {
                 const unfinished = [...(turn.drafts?.open.values() ?? [])];
                 if (unfinished.length) {
                     held.length = 0;
-                    for (const draft of unfinished) yield { content: '', done: false, build: { ...draft, state: 'unfinished' } };
+                    // Someone walked up since: the file's name and how far it got are not theirs to see (#1993)
+                    const unnamed = turn.strangerHere?.() === true;
+                    for (const draft of unnamed ? [] : unfinished) yield { content: '', done: false, build: { ...draft, state: 'unfinished' } };
                     if (abortSignal?.aborted) yield chunk;
                     else {
-                        const lines = unfinished.map((draft) => unfinishedLine(draft, arabic)).join(' ');
+                        const lines = unnamed ? namelessUnfinishedLine(arabic) : unfinished.map((draft) => unfinishedLine(draft, arabic)).join(' ');
                         yield { content: spoke ? `\n\n${lines}` : lines, done: false };
                         // A provider that failed part-way still leaves this to say: the reply did not fail for the person
                         yield chunk.metadata?.error ? { ...chunk, metadata: { ...chunk.metadata, error: false } } : chunk;
@@ -2316,6 +2321,7 @@ export class AIService {
             // The newest files line is asked for now, so it comes in while the map context is read
             // With other people reading, only what all of them were shown is named (#1993)
             const present = options?.shared ? options.present ?? [SOMEONE_UNKNOWN] : undefined;
+            if (present !== undefined && turn) turn.strangerHere = () => this.someoneCameSince(botClient, spaceName, playerId, present);
             const recentFiles = this.recentFilesFor(botId, playerId, botClient, spaceName, adminApiService, present).then((line) => {
                 // Files named in the prompt of a reply others read: who is here is checked again when its words are delivered
                 if (line && present !== undefined && turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
@@ -2480,7 +2486,13 @@ export class AIService {
                     // What waits from an earlier visit stays waiting while other people are here (#1993)
                     options?.shared || options?.onlyForThem ? '' : this.conversationMemory.getPendingMediaNotice(botId, playerId),
                     artifactsEnabled() ? turnMediaNotice(turnMedia) : '',
-                    artifactsEnabled() && !options?.onlyForThem ? await this.unfinishedNoteFor(botId, playerId, botClient, spaceName, options?.shared ? options.present ?? [SOMEONE_UNKNOWN] : undefined) : '',
+                    artifactsEnabled() && !options?.onlyForThem
+                        ? await this.unfinishedNoteFor(botId, playerId, botClient, spaceName, present).then((note) => {
+                              // It names their files: who is here is checked again when the words are delivered
+                              if (note && present !== undefined && turn) turn.fileDerived = { joined: () => this.someoneCameSince(botClient, spaceName, playerId, present) };
+                              return note;
+                          })
+                        : '',
                     // A person's own first Brick, in their direct messages: it can make Bricks, and what it already suggested (#1996)
                     channel === 'dm' && botId && playerId !== undefined ? await this.brickNoteFor(botId, playerId, adminApiService) : '',
                     // A person's own Brick can lead them to connect an App (game #2001)
@@ -3222,7 +3234,8 @@ export class AIService {
                             if (toolStepResults.length) yield {content: '', done: false, toolStepResults};
                             // How far a file written in parts has got, for the one card that says it is still being built (#2346)
                             for (const tr of toolResults) {
-                                if (!writesArtifact(tr.name)) continue;
+                                // Its name and progress go on a card everyone reads: not once someone has walked up (#1993)
+                                if (!writesArtifact(tr.name) || this.someoneCameSince(botClient, spaceName, playerId, present)) continue;
                                 const r = tr.result;
                                 if (r?.draft === true && !r.error) yield { content: '', done: false, build: { id: r.id, title: r.title, kind: r.kind, done: r.done, total: r.total, state: 'building' } };
                                 else if (typeof r?.finishedDraft === 'string') yield { content: '', done: false, build: { id: r.finishedDraft, title: r.title, kind: r.kind ?? 'app', done: 0, total: 0, state: 'done' } };
@@ -6440,7 +6453,7 @@ ${toolsOffClosing()}`;
     private async runArtifactToolCall(
         name: string,
         args: Record<string, unknown>,
-        where: { botClient?: BotClient; adminApiService?: AdminApiService; spaceName?: string; botId?: string; playerId?: number; turnMedia?: TurnMedia[]; present?: readonly string[]; drafts?: DraftTurn }
+        where: { botClient?: BotClient; adminApiService?: AdminApiService; spaceName?: string; botId?: string; playerId?: number; turnMedia?: TurnMedia[]; present?: readonly string[]; drafts?: DraftTurn; signal?: AbortSignal }
     ): Promise<Record<string, unknown>> {
         const { botClient, spaceName, botId, playerId, present } = where;
         const admin = where.adminApiService ?? this.adminApiService;
@@ -6473,7 +6486,10 @@ ${toolsOffClosing()}`;
         // With nothing lasting to know them by (a player number is another person's tomorrow), nothing unfinished is kept
         const known = !!person.identifier;
         // One draft step at a time: two parts written in one round must not overwrite each other
-        const run = await withDraftLock(scope, () => runArtifactTool(name, args, {
+        const run = await withDraftLock(scope, async (): Promise<ArtifactToolRun> => {
+            // Stopped while this waited behind another write: nothing more is started (#2346)
+            if (where.signal?.aborted && writesArtifact(name)) return { result: { error: 'They stopped the reply, so nothing was saved from this call.' } };
+            return runArtifactTool(name, args, {
             ...(where.drafts && known ? { drafts: { store: this.artifactDrafts, scope, turn: where.drafts } } : {}),
             ...(where.drafts && !known ? { noDrafts: true } : {}),
             present,
@@ -6487,7 +6503,8 @@ ${toolsOffClosing()}`;
             everyoneHere: present !== undefined,
             saveTimeoutMs: limits.artifactSaveSeconds * 1000,
             media: { turn: where.turnMedia ?? memory?.turnMedia ?? [], maxBytes: limits.artifactMediaBytes },
-        }));
+            });
+        });
         if (!run.card) return run.result;
         // The write is kept whether or not its card goes out: a retry of the same turn places the card, and never saves a second copy
         if (repeatKey && memory) (memory.artifactCalls ??= new Map()).set(repeatKey, run.result);
@@ -6935,7 +6952,7 @@ ${toolsOffClosing()}`;
                         result = await this.runArtifactToolCall(
                             toolCall.name,
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
-                            { botClient, adminApiService, spaceName, botId, playerId, turnMedia, present, drafts: draftTurn }
+                            { botClient, adminApiService, spaceName, botId, playerId, turnMedia, present, drafts: draftTurn, signal: abortSignal }
                         );
                         break;
 

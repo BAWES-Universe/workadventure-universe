@@ -485,3 +485,21 @@ describe('a make or change cut off at the length limit, as the line shows it (8 
         expect(resultOf('d', { error: 'Something else' }, 'make_artifact')).not.toMatchObject({ done: "Couldn't finish the artifact" });
     });
 });
+
+describe('a file written in parts, in the finished line (#2346)', () => {
+    const results = [
+        resultOf('a', { draft: true, total: 2, done: 0 }, 'make_artifact'),
+        resultOf('b', { draft: true, total: 2, done: 1, written: 'style' }, 'change_artifact'),
+        resultOf('c', { success: true, finishedDraft: 'draft-1' }, 'change_artifact'),
+    ];
+
+    it('says what was planned, written and saved, not that an artifact was made and changed twice', () => {
+        results.forEach((result) => expect(result.ok).toBe(true));
+        expect(summaryOf(results.map((result) => ({ group: result.group, done: result.done!, state: 'done' as const })))).toBe('Planned 2 parts · Wrote part 1 of 2 · Saved an artifact');
+    });
+
+    it('counts several written parts as one thing', () => {
+        const part = resultOf('b', { draft: true, total: 3, done: 2, written: 'game' }, 'change_artifact');
+        expect(summaryOf([results[1], part].map((result) => ({ group: result.group, done: result.done!, state: 'done' as const })))).toBe('Wrote 2 parts');
+    });
+});

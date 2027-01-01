@@ -67,6 +67,8 @@ export interface ToolStepResult {
     noChange?: boolean;
     /** What the step says once it has ended, when "Forgot" or "Read a page" would be untrue ("Didn't forget anything"). */
     done?: string;
+    /** What the step counts with in the finished line, when not with the other calls of its tool. */
+    group?: string;
 }
 
 /** unknown: the call went out and no answer came back, so it may have run (#1692). waiting: a card waits for the person's OK (#2061). */
@@ -183,11 +185,12 @@ function asDetail(line: string | undefined): string | undefined {
 }
 
 /** How a group reads in the summary, by count. Groups without one say "<done> 3 times". */
-const OWN_GROUPS: Record<string, (count: number) => string> = {
+const OWN_GROUPS: Record<string, (count: number, done: string) => string> = {
     page: (n) => (n === 1 ? 'Read 1 page' : `Read ${n} pages`),
     make_artifact: (n) => (n === 1 ? 'Made an artifact' : `Made ${n} artifacts`),
     make_file: (n) => (n === 1 ? 'Made a file' : `Made ${n} files`),
     change_artifact: (n) => (n === 1 ? 'Changed an artifact' : `Changed an artifact ${n} times`),
+    draft_part: (n, done) => (n === 1 ? done : `Wrote ${n} parts`),
 };
 
 /** The line once every call has finished and the answer is being written. */
@@ -275,8 +278,12 @@ export function resultOf(id: string, result: unknown, name?: string): ToolStepRe
         const r = result as Record<string, unknown>;
         // A step of a file written in parts: what was planned or written, never "Made an artifact" before it is whole (#2346)
         if (r.draft === true && !r.error && typeof r.total === 'number') {
-            return { id, ok: true, done: typeof r.written === 'string' ? `Wrote part ${r.done} of ${r.total}` : `Planned ${r.total} parts` };
+            return typeof r.written === 'string'
+                ? { id, ok: true, done: `Wrote part ${r.done} of ${r.total}`, group: 'draft_part' }
+                : { id, ok: true, done: `Planned ${r.total} parts`, group: 'draft_plan' };
         }
+        // The last part: the file is saved whole, whether the draft made a new one or changed one
+        if (typeof r.finishedDraft === 'string' && r.success === true) return { id, ok: true, done: 'Saved an artifact', group: 'draft_saved' };
         // A make or change cut off at the reply's length limit: said in the person's words, never the model's instruction to build it in parts
         if (r.cutOff === true && (name === MAKE_ARTIFACT_TOOL || name === CHANGE_ARTIFACT_TOOL)) {
             return { id, ok: false, done: cutOffStepDone(name), note: r.broke === true ? BROKE_OFF_STEP_NOTE : CUT_OFF_STEP_NOTE };
@@ -379,6 +386,7 @@ export class ReplySteps {
             if (result.shows?.length) step.shows = result.shows;
             if (result.note) step.note = result.note;
             if (result.done) step.done = result.done;
+            if (result.group) step.group = result.group;
             changed = true;
         }
         return changed;
@@ -507,7 +515,7 @@ export function summaryOf(steps: Array<{ group?: string; done: string; state: St
         else groups.set(key, { done: step.done, count: 1 });
     }
     const parts = [...groups.entries()].map(([key, { done, count }]) =>
-        OWN_GROUPS[key] ? OWN_GROUPS[key](count) : count > 1 ? `${done} ${count} times` : done
+        OWN_GROUPS[key] ? OWN_GROUPS[key](count, done) : count > 1 ? `${done} ${count} times` : done
     );
     if (parts.length) return parts.join(' · ');
     // Nothing worked: the line only counts, and says how many didn't work beside it
