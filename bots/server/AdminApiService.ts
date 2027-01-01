@@ -16,6 +16,7 @@ import type { WokaList } from '../matrix/wokaPicture';
 import type { VoiceActiveAnswer, VoiceCredentialsAnswer, VoiceHealthReport, VoiceLimits } from '../voice/VoiceSettings';
 import type { CleanupJob, CleanupOutcome, Lease, NoteHearingAnswer, Reservation, ReserveInput, TurnEvent, VoiceNoteCapabilities } from '../voice/VoiceNoteOrbit';
 import { brickLimitFrom } from '../ai/BrickLimit';
+import { isPrivateHttp } from './adminApiUrl';
 import { computerReportOf, type ComputerReport, type UndeliverableWhy } from './ComputerReports';
 import { dueRunOf, failedNoticeOf, heldNoticeOf, type DueRun, type FailedNotice, type HeldNotice, type ReportAnswer, type RunCheck, type RunReport } from './BrickRunner';
 import { retryJobOf, type RetryJob } from '../ai/ComputerTryAgain';
@@ -55,22 +56,10 @@ let warnedInsecureAdminUrl = false;
 
 /**
  * Whether an Orbit session may be sent to this Admin API URL. Production needs https. Outside production,
- * plain http is also allowed to hosts that only exist on a local or docker network (loopback, *.localhost,
- * single-label docker service names, host.docker.internal and private IPv4 ranges), never to public hosts.
+ * plain http is also allowed to hosts that only exist on a local or docker network, never to public hosts.
  */
 export function canSendSessionTo(adminApiUrl: URL, nodeEnv: string | undefined = process.env.NODE_ENV): boolean {
-    if (adminApiUrl.protocol === 'https:') return true;
-    if (adminApiUrl.protocol !== 'http:' || nodeEnv === 'production') return false;
-
-    const hostname = adminApiUrl.hostname.toLowerCase();
-    if (hostname === 'localhost' || hostname.endsWith('.localhost') || hostname === '[::1]') return true;
-    if (hostname === 'host.docker.internal' || hostname.endsWith('.internal')) return true;
-    if (!hostname.includes('.')) return true; // docker compose service name, e.g. http://admin:3000
-
-    const ipv4 = hostname.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-    if (!ipv4) return false;
-    const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
-    return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+    return adminApiUrl.protocol === 'https:' || (nodeEnv !== 'production' && isPrivateHttp(adminApiUrl));
 }
 
 // ---- Live artifacts (game #1422, Orbit #622) -----------------------------------------------------------------------
@@ -4164,12 +4153,13 @@ export class AdminApiService {
             if (pathMatch) {
                 const slug = pathMatch[1]; // "bawes/bawes/headquarters"
                 
-                // Call Admin API's /api/room/info endpoint (public, no auth required)
+                // Call Admin API's /api/room/info endpoint, as the game server (admin token)
                 const adminApiUrl = this.adminApiUrl || process.env.ADMIN_API_URL;
                 if (adminApiUrl) {
                     const infoUrl = `${adminApiUrl}/api/room/info?slug=${encodeURIComponent(slug)}`;
                     
                     const response = await axios.get(infoUrl, {
+                        headers: this.adminApiToken ? { Authorization: `Bearer ${this.adminApiToken}` } : {},
                         timeout: 10000,
                     });
 
