@@ -59,6 +59,14 @@ describe("MatrixChatMessage bot status notes", () => {
         expect(message.botStatusAt).toBe(101_000);
     });
 
+    it("keeps Arabic status actions on the original Brick message and leaves forwarding off", () => {
+        const buttons = [{ label: "حاول الآن", href: "#status" }];
+        const content = { msgtype: "m.text", body: "التطبيقات الفورية متوقفة مؤقتًا.", "universe.brick_card": { buttons } };
+        const message = new MatrixChatMessage(noteEvent(content), fakeRoom(), false, true);
+        expect(message.tellCard).toEqual({ title: "", line: "", buttons });
+        expect(message.forwardable).toBe(false);
+    });
+
     it("gives no note time to an ordinary reply", () => {
         const message = new MatrixChatMessage(noteEvent({ msgtype: "m.text", body: "Hello" }), fakeRoom(), false, true);
         expect(message.botStatus).toBeUndefined();

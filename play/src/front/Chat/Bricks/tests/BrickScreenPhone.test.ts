@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  * while watching and the viewer must hear nothing; then the same after take over, to show the drive is not empty.
  */
 const game = vi.hoisted(() => ({
+    getBrickComputerJobActivity: vi.fn<(brickId: string, jobId: string) => Promise<unknown>>(),
     getBrickComputer: vi.fn<(brickId: string) => Promise<unknown>>(),
     brickComputerAction: vi.fn<(brickId: string, action: string) => Promise<unknown>>(),
     screenTicketForBrick: vi.fn<(brickId: string, mode: string) => Promise<unknown>>(),
@@ -52,7 +53,7 @@ import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import LL, { setLocale } from "../../../../i18n/i18n-svelte";
 import BrickScreen from "../Computer/BrickScreen.svelte";
 import BrickScreenView from "../Computer/BrickScreenView.svelte";
-import { loadBrickComputer } from "../Computer/BrickComputerStore";
+import { handBackScreen, loadBrickComputer } from "../Computer/BrickComputerStore";
 import { KEY_ESCAPE } from "../Computer/screenKeys";
 import { HOLD_MS, SCROLL_LEFT, SCROLL_RIGHT } from "../Computer/screenTouch";
 
@@ -125,6 +126,10 @@ beforeEach(() => {
     viewer.mouse.mockClear();
     viewer.key.mockClear();
     viewer.opened = 0;
+    game.getBrickComputerJobActivity.mockReset().mockResolvedValue({
+        job: { id: "j1", background: false },
+        steps: [],
+    });
     game.screenTicketForBrick.mockReset().mockResolvedValue({ ticket: "t" });
     game.screenSocketUrl.mockReset().mockReturnValue("ws://screen.test/s");
     game.brickComputerAction.mockReset().mockResolvedValue(undefined);
@@ -296,6 +301,41 @@ describe("the screen's page on a phone", () => {
         find("brickScreenWatchHint")?.querySelector("button")?.click();
         await settle();
         expect(find("brickScreenWatchHint")).toBeNull();
+    });
+
+    it("keeps background work watch-only until Take over is confirmed and restores it on Hand back", async () => {
+        game.getBrickComputerJobActivity.mockResolvedValue({
+            job: { id: "j1", background: true, backgroundStep: "Preparing tickets" },
+            steps: [],
+        });
+        await openScreen({});
+        expect(find("brickScreenBackgroundStep")?.textContent).toContain("Preparing tickets");
+        expect(find("brickScreenKeyRow")).toBeNull();
+        expect(game.screenTicketForBrick).toHaveBeenCalledWith(BRICK, "watch");
+        expect(game.brickComputerAction).not.toHaveBeenCalled();
+
+        game.brickComputerAction.mockResolvedValueOnce(
+            computer({ status: "waiting", control: "person", waitingFor: "control" })
+        );
+        find("brickScreenTakeOver")?.click();
+        expect(find("brickScreenKeyRow")).toBeNull();
+        expect(game.screenTicketForBrick).not.toHaveBeenCalledWith(BRICK, "input");
+        await settle();
+        expect(game.brickComputerAction).toHaveBeenCalledWith(BRICK, "take-over");
+        expect(game.screenTicketForBrick).toHaveBeenCalledWith(BRICK, "input");
+        expect(find("brickScreenBackground")).toBeNull();
+        expect(find("brickScreenKeyRow")).not.toBeNull();
+
+        game.brickComputerAction.mockResolvedValueOnce(computer({}));
+        find("brickScreenHandBack")?.click();
+        // The bar and the card use this same action, even if Watch closes before the answer.
+        expect(await handBackScreen(BRICK)).toBeUndefined();
+        expect(game.brickComputerAction).toHaveBeenCalledTimes(2);
+        await settle();
+        expect(game.brickComputerAction).toHaveBeenCalledWith(BRICK, "hand-back");
+        expect(game.screenTicketForBrick).toHaveBeenLastCalledWith(BRICK, "watch");
+        expect(find("brickScreenKeyRow")).toBeNull();
+        expect(find("brickScreenBackgroundStep")?.textContent).toContain("Preparing tickets");
     });
 
     it("shows each hint once on a device", async () => {

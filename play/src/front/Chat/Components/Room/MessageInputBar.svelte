@@ -48,7 +48,6 @@
     import { slide } from "svelte/transition";
     import { v4 as uuid } from "uuid";
     import * as Sentry from "@sentry/svelte";
-    import type { EmojiClickEvent } from "emoji-picker-element/shared";
     import { get, readable } from "svelte/store";
     import type { Readable } from "svelte/store";
     import { analyticsClient } from "../../../Administration/AnalyticsClient";
@@ -74,8 +73,10 @@
         type HideableFloatingUi,
     } from "../../../Utils/svelte-floatingui-show";
     import { emoteMenuStore } from "../../../Stores/EmoteStore";
-    import LazyEmote from "../../../Components/EmoteMenu/LazyEmote.svelte";
+    import LazyEmote, { warmEmojiPicker } from "../../../Components/EmoteMenu/LazyEmote.svelte";
+    import type { PickedEmoji } from "../../../Components/EmojiPicker/emojiData";
     import { composerDraftStore } from "../../Stores/ComposerDraftStore";
+    import { leaveAttachments, takeAttachments } from "../../Stores/CarriedAttachments";
     import { draftMessageService } from "../../Services/DraftMessageService";
     import { GUEST_BRICK_ID } from "../../Bricks/GuestBrick";
     import { localUserStore } from "../../../Connection/LocalUserStore";
@@ -89,6 +90,7 @@
     import { typingExceptWorkingBots, workingBotIds } from "../../Bots/BotTyping";
     import { holdsKeys, uploadAvailability } from "./ComposerRules";
     import { appendEmoji } from "./AppendEmoji";
+    import { cursorToKeep, insertAtCaret } from "./InsertAtCaret";
     import { withoutBlankEdges } from "./BlankEdges";
     import { withWordsAdded } from "./ComposerWords";
     import { canHover } from "./FocusAfterSend";
@@ -167,6 +169,8 @@
     let fileAttachementEnabled = false;
     let voiceUploadEnabled = false;
     let isUploading = false;
+    // The files being sent right now: never offered again by the next box of this chat.
+    let sendingFiles: { id: string; file: File }[] = [];
     let uploadError: string | null = null;
     // The files an upload failed for, each with why, so the line can be rebuilt when one of them is removed.
     let failedFiles: Map<string, UploadFailure> = new Map();
@@ -471,7 +475,7 @@
                         return;
                     }
                     // Separate successes from failures
-                    const succeeded: { location: string; name: string; type: string }[] = [];
+                    const succeeded: { location: string; name: string; type: string; receipt?: string }[] = [];
                     const failedIds: string[] = [];
                     const failures = new Map<string, UploadFailure>();
                     for (let i = 0; i < uploadResults.length; i++) {
@@ -527,7 +531,11 @@
                             first.type.startsWith("image/") ? "image" : "file",
                             first.type,
                             undefined,
-                            first.name
+                            first.name,
+                            undefined,
+                            undefined,
+                            undefined,
+                            [first.receipt]
                         );
                         messageToSend = "";
                         clearComposerIfUnchanged(submittedDraft);
@@ -542,7 +550,11 @@
                             first.type.startsWith("image/") ? "image" : "file",
                             first.type,
                             undefined,
-                            first.name
+                            first.name,
+                            undefined,
+                            undefined,
+                            undefined,
+                            [first.receipt]
                         );
                     } else if (succeeded.length > 1 && messageText) {
                         // Multiple files + text: first file in url, rest in galleryUrls
@@ -558,7 +570,10 @@
                             first.type,
                             extraUrls,
                             first.name,
-                            allNames
+                            allNames,
+                            undefined,
+                            undefined,
+                            succeeded.map((f) => f.receipt)
                         );
                         messageToSend = "";
                         clearComposerIfUnchanged(submittedDraft);
@@ -576,7 +591,10 @@
                             first.type,
                             extraUrls,
                             first.name,
-                            allNames
+                            allNames,
+                            undefined,
+                            undefined,
+                            succeeded.map((f) => f.receipt)
                         );
                     }
                 } catch (error: unknown) {
@@ -609,6 +627,7 @@
                 const sentFiles = files;
                 clearUploadError();
                 isUploading = true;
+                sendingFiles = sentFiles;
                 if (destination.room instanceof MatrixChatRoom && messageToSend.trim().length !== 0) {
                     // Files with words in a chat room (a Brick's chat too): ONE message, the words as the first file's caption.
                     // Sent apart, the Brick would answer the file alone before it ever read the question.
@@ -642,6 +661,7 @@
                         reportUploadFailure(failures, sentFiles.length);
                     } finally {
                         isUploading = false;
+                        sendingFiles = [];
                     }
                     // The words went with the file, or stay in the box: either way none is sent on their own below.
                     return;
@@ -671,6 +691,7 @@
                     })
                     .finally(() => {
                         isUploading = false;
+                        sendingFiles = [];
                     });
             }
         }
@@ -828,7 +849,7 @@
     let checkedTextOnly: boolean | undefined;
     async function checkUploads(textOnlyNow: boolean): Promise<void> {
         const ask = ++uploadCheck;
-        const roomUploads = gameManager.getCurrentGameScene().room.isChatUploadEnabled;
+        const roomUploads = gameManager.currentMapRoom.isChatUploadEnabled;
         let uploaderConfigured = true;
         // Check CDN config for proximity chat before enabling the button
         // The nearby chat and the Brick for guests send files through the uploader: only when its bucket is set up
@@ -857,8 +878,13 @@
     }
 
     onMount(async () => {
+        warmEmojiPicker();
         // A request made before this box existed: the subscription ran before the input did.
         focusOnRequest(get(chatComposerFocusRequestStore));
+        // Attached on the conversation screen before the map, and not sent yet
+        const carried = takeAttachments(room.id).map((file) => ({ id: uuid(), file }));
+        files = [...files, ...carried];
+        addToPreviews(carried);
         checkedTextOnly = textOnly;
         // Taken before anything is waited for: the field takes typing from the start
         const typedBeforeRead = message;
@@ -914,7 +940,7 @@
                 spaceGeneration: spaceGenerationOf(room),
             });
         } else if (keepsDraft) {
-            draftMessageService.saveDraft({
+            void draftMessageService.saveDraft({
                 id: draftId,
                 roomId: room.id,
                 userId: localUserStore.getChatId(),
@@ -927,6 +953,10 @@
     $: if (keyHeld && draftLoaded) forgetSavedDraft();
 
     onDestroy(() => {
+        leaveAttachments(
+            room.id,
+            files.filter((one) => !sendingFiles.includes(one)).map(({ file }) => file)
+        );
         unsubscribeComposerFocusRequest();
         // Leaving the conversation ends the typing status there.
         typingSignal.stop();
@@ -995,7 +1025,7 @@
                 draftMessageService
                     .updateDraft(draftId, (saved) => ({ ...where, ...over(saved) }))
                     .catch((error) => console.error("Could not save the draft:", error));
-            } else draftMessageService.saveDraft({ ...where, ...over(undefined) });
+            } else void draftMessageService.saveDraft({ ...where, ...over(undefined) });
         }
         hideGifPicker();
         if (emojiPickerOpen) emoteMenuStore.closeEmoteMenu();
@@ -1101,9 +1131,9 @@
             messageBarRef,
             LazyEmote,
             {
-                onEmojiClick: (event: EmojiClickEvent) => {
-                    message = appendEmoji(message, event.detail.unicode ?? "");
-                },
+                // As wide as the chat panel the message bar sits on, like the GIF picker.
+                anchor: messageBarRef,
+                onPick: ({ emoji }: PickedEmoji) => putEmoji(emoji),
                 onClose: (event?: Event) => {
                     // The emoji button opens and closes the picker itself: its click is not a click outside. The
                     // picker has already marked itself closed for the game's keys, so an open picker says so again.
@@ -1118,9 +1148,25 @@
             {
                 placement: "top-end",
             },
-            12,
-            true
+            8,
+            false,
+            8
         );
+    }
+
+    // Where the cursor was last in the box: a picked emoji goes there, not to the end.
+    let caret: Range | undefined;
+
+    function keepCaret() {
+        caret = cursorToKeep(messageInput, caret);
+    }
+
+    function putEmoji(emoji: string) {
+        if (messageInput && insertAtCaret(messageInput, caret, emoji)) {
+            message = messageInput.innerHTML;
+        } else {
+            message = appendEmoji(message, emoji);
+        }
     }
 
     function hideEmojiPicker() {
@@ -1374,7 +1420,8 @@
                             uploaded.name,
                             undefined,
                             undefined,
-                            details
+                            details,
+                            [uploaded.receipt]
                         )
                     );
                 }
@@ -1531,6 +1578,7 @@
         </div>
     </div>
 {/if}
+<svelte:document on:selectionchange={keepCaret} />
 <div
     class="message-bar flex w-full flex-none items-center border border-solid border-b-0 border-x-0 border-t-1 border-white/10 bg-contrast/50 relative"
     bind:this={messageBarRef}

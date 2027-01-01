@@ -1,3 +1,4 @@
+import { quietLinks } from "@workadventure/shared-utils/src/ChatLinks/findLinks";
 import type { ChatMessage, ChatMessageContent } from "../Connection/ChatConnection";
 import { artifactLink } from "../../Artifacts/ArtifactApi";
 import { artifactIdOfLink } from "../../Artifacts/artifactLinkCard";
@@ -39,10 +40,14 @@ export function forwardMaterialOf(message: ChatMessage, content: ChatMessageCont
         const id = /\s/.test(link) ? undefined : artifactIdOfLink(link);
         if (id) return { kind: "document", words: link, files: [], document: { id, version: 0, title: link, link } };
     }
+    // One of its files waits for a tap to load: nothing is forwarded until all of them are here, so none is left out unsaid
+    if (content.deferredFiles?.length) return undefined;
     const files = getSaveableFiles(message.type, content);
     if (files.length > MAX_FORWARD_FILES) return undefined;
     if (message.type === "text" || message.type === "proximity") {
-        return words === "" ? undefined : { kind: "text", words, files: [] };
+        if (words === "") return undefined;
+        // A reply that carried cards goes on as plain words, where nothing marks a card's: none of its links is previewed
+        return { kind: "text", words: message.wordsOutsideCards === undefined ? words : quietLinks(words), files: [] };
     }
     if (files.length === 0) return undefined;
     if (message.type === "audio" && content.isVoice === true) {

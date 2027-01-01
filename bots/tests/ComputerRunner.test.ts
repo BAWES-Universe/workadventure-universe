@@ -20,6 +20,8 @@ import {
     whyOf,
     continuePrompt,
     jobPrompt,
+    GIT_RULE,
+    GIT_RULE_READ_ONLY,
     WATCH_RULE_LOOK_ONLY,
     outputFolderOf,
     probeRelay,
@@ -150,6 +152,21 @@ describe('how the agent says its turn ended', () => {
         expect(jobPrompt({ ...JOB, jobId: 'job-2' })).not.toContain('Outputs/job-1');
         expect(jobPrompt({ ...JOB, writes: false })).not.toContain('Outputs/');
     });
+
+    it('tells the agent git already works as the person, what a push may do, and that no key is there to find; a look-only job may only read', () => {
+        const prompt = jobPrompt(JOB);
+        expect(prompt).toContain(GIT_RULE);
+        expect(prompt).toContain('git clone https://github.com/OWNER/REPO');
+        expect(prompt).toMatch(/force push.*refused/);
+        expect(prompt).toContain('python3 ~/.universe/open-pr OWNER/REPO BRANCH');
+        expect(prompt).toContain('that address and the branch name in your last reply');
+        expect(GIT_RULE_READ_ONLY).not.toContain('open-pr');
+        expect(prompt).toMatch(/no key or token on this computer/);
+        const lookOnly = jobPrompt({ ...JOB, writes: false });
+        expect(lookOnly).toContain(GIT_RULE_READ_ONLY);
+        expect(lookOnly).not.toContain(GIT_RULE);
+        expect(lookOnly).toContain('Pushing is refused');
+    });
 });
 
 describe('what the agent is told about the screen the person may be watching', () => {
@@ -229,7 +246,122 @@ describe('a job that runs', () => {
         const { orbit, seen } = fakeOrbit([events]);
         await runJob(orbit);
         const progress = seen.actions.filter((a) => a.action === 'progress');
-        expect(progress.at(-1)).toEqual({ action: 'progress', stepDone: 2, label: 'Typing the dates' });
+        expect(progress.at(-1)).toEqual({ action: 'progress', stepDone: 2, label: 'Typing the dates', background: false });
+    });
+
+    it('says whether the step in hand ran in a terminal (no browser page to show), with the plain label a terminal step gets (game #2170)', async () => {
+        const events: RunnerEvent[] = [
+            { type: 'created', id: 'r', sessionId: 's' },
+            { type: 'tool', state: 'started', tool: 'browser', label: 'Opening the form' },
+            { type: 'tool', state: 'completed', tool: 'browser' },
+            { type: 'tool', state: 'started', tool: 'terminal', label: 'ffmpeg -i sunset.mov out.mp4' },
+            { type: 'tool', state: 'completed', tool: 'terminal' },
+            { type: 'completed', outputText: '[[done]]', usage: null },
+        ];
+        const { orbit, seen } = fakeOrbit([events]);
+        await runJob(orbit);
+        const progress = seen.actions.filter((a) => a.action === 'progress');
+        // A terminal's label is a command: it leaves the server as the plain words, never as the command
+        expect(progress.at(-1)).toEqual({ action: 'progress', stepDone: 2, label: 'Working on the computer', background: true });
+        // A step that has no page says so only with its own label: the earlier browser step said false
+        expect(progress.some((a) => a.background === false && a.label === 'Opening the form')).toBe(true);
+    });
+
+    it('says a step is in a terminal when it starts, and that the next one is not when that one starts, never only when each ends (game #2170)', async () => {
+        const events: RunnerEvent[] = [
+            { type: 'created', id: 'r', sessionId: 's' },
+            { type: 'tool', state: 'started', tool: 'browser', label: 'Opening the form' },
+            { type: 'tool', state: 'completed', tool: 'browser' },
+            { type: 'tool', state: 'started', tool: 'terminal', label: 'ffmpeg -i sunset.mov out.mp4' },
+            // the long command: nothing completes for a while, then a browser step starts after it
+            { type: 'tool', state: 'started', tool: 'browser', label: 'Checking the render' },
+            { type: 'tool', state: 'completed', tool: 'browser' },
+            { type: 'completed', outputText: '[[done]]', usage: null },
+        ];
+        const { orbit, seen } = fakeOrbit([events]);
+        await runJob(orbit);
+        const progress = seen.actions.filter((a) => a.action === 'progress');
+        // The terminal step was said while it was in hand (one step done so far), before anything of it completed
+        const terminal = progress.findIndex((a) => a.background === true && a.stepDone === 1);
+        expect(terminal).toBeGreaterThan(-1);
+        // The browser step after it said it was not, from its own start (still one step done)
+        expect(progress.slice(terminal + 1).some((a) => a.background === false && a.stepDone === 1 && a.label === 'Checking the render')).toBe(true);
+    });
+
+    it('says a terminal step again when its first report did not get through, until Orbit has confirmed it (game #2170)', async () => {
+        const events: RunnerEvent[] = [
+            { type: 'created', id: 'r', sessionId: 's' },
+            { type: 'tool', state: 'started', tool: 'terminal', label: 'npm install' },
+            // the first report is lost; another long command starts before anything completes
+            { type: 'tool', state: 'started', tool: 'terminal', label: 'npm run build' },
+            { type: 'tool', state: 'completed', tool: 'terminal' },
+            { type: 'completed', outputText: '[[done]]', usage: null },
+        ];
+        const { orbit, seen } = fakeOrbit([events]);
+        const action = orbit.action;
+        let lost = 1;
+        orbit.action = async (botId, jobId, body) => {
+            if (body.action === 'progress' && lost > 0) {
+                lost--;
+                seen.actions.push(body);
+                throw new Error('Orbit could not be reached');
+            }
+            return action(botId, jobId, body);
+        };
+        await runJob(orbit);
+        const told = seen.actions.filter((a) => a.action === 'progress' && a.background === true);
+        // The lost report, then the next terminal step's start sent it again before that step ended (still no step done)
+        expect(told.length).toBeGreaterThanOrEqual(2);
+        expect(told[1].stepDone).toBe(0);
+    });
+
+    it('retries an unsent terminal flag at the end of the progress interval, even when another step started inside it and nothing completes for a while (game #2170)', async () => {
+        const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+        let told = -1;
+        const turn = (): TurnOpened => ({
+            ok: true,
+            events: (async function* () {
+                yield { type: 'created', id: 'r', sessionId: 's' } as RunnerEvent;
+                yield { type: 'tool', state: 'started', tool: 'terminal', label: 'npm install' } as RunnerEvent;
+                // another long command starts inside the interval after the lost report, and then nothing completes for a good while
+                await wait(10);
+                yield { type: 'tool', state: 'started', tool: 'terminal', label: 'npm run build' } as RunnerEvent;
+                await wait(250);
+                told = seen.actions.filter((a) => a.action === 'progress' && a.background === true).length;
+                yield { type: 'tool', state: 'completed', tool: 'terminal' } as RunnerEvent;
+                yield { type: 'completed', outputText: '[[done]]', usage: null } as RunnerEvent;
+            })(),
+        });
+        const { orbit, seen } = fakeOrbit([turn]);
+        const action = orbit.action;
+        let lost = 1;
+        orbit.action = async (botId, jobId, body) => {
+            if (body.action === 'progress' && lost > 0) {
+                lost--;
+                seen.actions.push(body);
+                throw new Error('Orbit could not be reached');
+            }
+            return action(botId, jobId, body);
+        };
+        const runner = createComputerRunner({ orbit, relayUrl: RELAY, sleep: instantly, log: quiet, timing: { waitMs: 0, progressMs: 40, reconnectMs: [0, 0], prepareMs: [0, 0] } });
+        orbit.running = async () => [JOB];
+        await runner.tick();
+        await runner.idle();
+        // The lost report and its retry were both before the long step ended (nothing had completed yet)
+        expect(told).toBeGreaterThanOrEqual(2);
+    });
+
+    it('sends no `background` before any step has been named, so Orbit keeps it unsaid', async () => {
+        const events: RunnerEvent[] = [
+            { type: 'created', id: 'r', sessionId: 's' },
+            { type: 'tool', state: 'completed', tool: 'click' },
+            { type: 'completed', outputText: '[[done]]', usage: null },
+        ];
+        const { orbit, seen } = fakeOrbit([events]);
+        await runJob(orbit);
+        const progress = seen.actions.filter((a) => a.action === 'progress');
+        expect(progress.length).toBeGreaterThan(0);
+        expect(progress.every((a) => !('background' in a))).toBe(true);
     });
 
     it('asks to renew its room once, by the clock Orbit gives, and not again for each turn', async () => {
