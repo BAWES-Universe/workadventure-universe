@@ -31,6 +31,8 @@
     import { formatPeopleNames } from "../TopRow/TopRowSummary";
     import { availabilityFromNote, botChatClosed, botHeaderState, botIdFromChatId } from "../../Bots/BotChatStatus";
     import { botCallAccessCache, botHearsCache, botStatusCache } from "../../Bots/BotStatusStore";
+    import AllowCalls from "../../Calls/AllowCalls.svelte";
+    import CallDoor from "../../Calls/CallDoor.svelte";
     import CallButton from "../../Bricks/Call/CallButton.svelte";
     import CallBarHost from "../../Bricks/Call/CallBarHost.svelte";
     import { botCallStore, callBarInChatStore } from "../../Bricks/Call/CallStore";
@@ -555,6 +557,15 @@
     $: members = "members" in room ? (room as ChatRoom & ChatRoomMembershipManagement).members : readable([]);
     $: partner = room.type === "direct" ? $members.find((member) => member.id !== myChatID) : undefined;
     $: partnerBotId = botIdFromChatId(partner?.id);
+    $: callChatId =
+        matrixRoom &&
+        !partnerBotId &&
+        $directPartner &&
+        !$directPartner.isBot &&
+        !$directPartner.isBlocked &&
+        !$directPartner.isGameBlocked
+            ? $directPartner.chatId
+            : undefined;
     $: partnerMembership = partner?.membership ?? readable(undefined);
     $: botLeft = partnerBotId !== undefined && $partnerMembership === "leave";
     $: botAvailability = partnerBotId ? botStatusCache.store(partnerBotId) : readable(undefined);
@@ -1647,6 +1658,9 @@
                         </svelte:element>
                     {/if}
                 </div>
+                {#if callChatId}
+                    <CallDoor target={callChatId} name={$roomName} />
+                {/if}
                 {#if partnerBotId !== undefined && $canCall && !$botCallStore}
                     <div class="flex h-12 w-12 shrink-0 items-center justify-center">
                         <CallButton onCall={() => void startCallWith(partnerBotId, $roomName)} />
@@ -2034,6 +2048,16 @@
                         onSend={(turnId) => proximityRoom?.sendVoiceDraft(turnId)}
                         onDiscard={(turnId) => proximityRoom?.discardVoiceDraft(turnId)}
                     />
+                {/if}
+                {#if callChatId && matrixRoom}
+                    {#key roomInstance}
+                        <AllowCalls
+                            room={matrixRoom}
+                            chatId={callChatId}
+                            uuid={$directPartner?.uuid}
+                            name={$roomName}
+                        />
+                    {/key}
                 {/if}
                 {#key room.id}
                     <MessageInputBar
