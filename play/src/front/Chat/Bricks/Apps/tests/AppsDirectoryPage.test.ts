@@ -373,6 +373,54 @@ describe("the Apps home and the page of an App that is not connected", () => {
             expect(allById("appsListRow").map(words)[0]).toContain("Stripe");
         });
 
+        it("localizes the Search group on its chip, list and App without changing the directory request", async () => {
+            const app = row({ key: "leafindex", name: "LeafIndex", groups: ["search"] });
+            game.getAppDirectoryGroups.mockResolvedValue(
+                groupsAnswer({
+                    groups: [
+                        { key: "search", name: "Search", count: 1 },
+                        { key: "custom", name: "Search tools", count: 2 },
+                    ],
+                })
+            );
+            game.getAppDirectory.mockResolvedValue({ total: 1, apps: [app], nextCursor: null });
+            game.getAppDirectoryApp.mockResolvedValue(detail(app));
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            const searchChip = () => target.querySelector<HTMLElement>('[data-chip="search"]');
+            expect(words(searchChip())).toContain("Search");
+            searchChip()?.click();
+            await settle();
+            expect(words(byId("appsListTitle"))).toContain("Search ·");
+            expect(game.getAppDirectory).toHaveBeenLastCalledWith(expect.objectContaining({ group: "search" }));
+            const reads = game.getAppDirectory.mock.calls.length;
+            loadLocale("ar-SA");
+            try {
+                setLocale("ar-SA");
+                await settle();
+                expect(words(searchChip())).toContain("البحث");
+                expect(searchChip()?.getAttribute("aria-checked")).toBe("true");
+                expect(words(byId("appsListTitle"))).toContain("البحث ·");
+                expect(words(target.querySelector<HTMLElement>('[data-chip="custom"]'))).toContain("Search tools");
+                expect(game.getAppDirectory).toHaveBeenCalledTimes(reads);
+                await click("appsListRow");
+                expect(words(byId("appDirectoryName"))).toBe("LeafIndex");
+                expect(words(byId("appDirectoryPage"))).toContain("البحث ·");
+                setLocale("en-US");
+                await settle();
+                expect(words(byId("appDirectoryPage"))).toContain("Search ·");
+                expect(game.getAppDirectoryApp).toHaveBeenCalledTimes(1);
+            } finally {
+                setLocale("en-US");
+            }
+        });
+
+        it("does not add a Search group if the directory sends none", async () => {
+            page = new AppsPage({ target, props: { onBack: () => {} } });
+            await settle();
+            expect(target.querySelector('[data-chip="search"]')).toBeNull();
+        });
+
         it("searches every App even when a group chip was picked before", async () => {
             page = new AppsPage({ target, props: { onBack: () => {} } });
             await settle();

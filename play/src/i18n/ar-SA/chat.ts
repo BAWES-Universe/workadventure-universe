@@ -840,6 +840,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             notNowLine: "لن يبدأ شيء جديد",
         },
         apps: {
+            backToBricks: "العودة إلى Bricks",
             backToApps: "العودة إلى Apps",
             loading: "جارٍ تحميل Apps الخاصة بك…",
             loadFailed: "تعذّر تحميل Apps الخاصة بك.",
@@ -939,6 +940,7 @@ const chat: DeepPartial<Translation["chat"]> = {
                 clearSearch: "مسح البحث",
                 groups: "مجموعات Apps",
                 chipAll: "الكل",
+                chipSearch: "البحث",
                 chipPopular: "الأكثر شيوعًا",
                 yourApps: "Apps الخاصة بك · {count}",
                 popular: "الأكثر شيوعًا",
