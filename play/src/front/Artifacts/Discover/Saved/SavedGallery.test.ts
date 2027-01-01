@@ -765,6 +765,7 @@ describe("Maker visibility", () => {
         const links = [
             { label: "Site", url: "https://sara.studio" },
             { label: "Bad", url: "javascript:alert(1)" },
+            { label: "  ", url: "https://blank.example" },
         ];
         const orbit = fixture.post.getMockImplementation();
         fixture.post.mockImplementation((path: string, body) =>
@@ -777,6 +778,10 @@ describe("Maker visibility", () => {
         expect(anchors.map((a) => [a.textContent, a.href, a.rel, a.target])).toEqual([
             ["Site", "https://sara.studio/", "noopener noreferrer nofollow ugc", "_blank"],
         ]);
+    });
+    it("passes an older window's read, and refuses to hide a page", () => {
+        expect(galleryRequest("makers", { action: "me" }, true)).toBeDefined();
+        expect(galleryRequest("makers", { action: "disable" }, true)).toBeUndefined();
     });
     it("reads by visit UUID, reuses the public pin and opens the same artifact window", async () => {
         const close = vi.fn();

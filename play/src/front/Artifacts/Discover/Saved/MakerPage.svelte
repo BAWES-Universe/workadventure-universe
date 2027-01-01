@@ -68,7 +68,7 @@
                         <div class="links">
                             {#each maker.links as link, position (position)}
                                 {@const href = webAddress(link.url)}
-                                {#if href}
+                                {#if href && link.label.trim()}
                                     <a {href} target="_blank" rel="noopener noreferrer nofollow ugc" dir="auto"
                                         >{link.label}</a
                                     >
