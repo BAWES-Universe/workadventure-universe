@@ -140,6 +140,42 @@ describe("the owner's website screens (item 73)", () => {
 
     const noVisitorLimit = { perVisitorReplies: null, perVisitorSeconds: null };
 
+    it("starts a new website at 20 messages in 240 seconds without choosing a payer or a total", async () => {
+        await website({ ...noVisitorLimit, saved: false, sites: [], snippet: null, problem: "no-sites" });
+        expect(byId<HTMLInputElement>("websitePerVisitorReplies")?.value).toBe("20");
+        expect(byId<HTMLInputElement>("websitePerVisitorSeconds")?.value).toBe("240");
+        expect(byId<HTMLInputElement>("websitePayUniverse")?.checked).toBe(false);
+        expect(byId<HTMLInputElement>("websitePayKey")?.checked).toBe(false);
+        byId("websitePayUniverse")?.click();
+        await settle();
+        expect(byId<HTMLInputElement>("websiteTotalReplies")?.value).toBe("");
+        expect(byId<HTMLInputElement>("websiteTotalHours")?.value).toBe("");
+        expect(game.saveBrickWebsite).not.toHaveBeenCalled();
+        typeIn("websiteTotalReplies", "100");
+        typeIn("websiteTotalHours", "24");
+        const change = { payer: "universe-ai" as const, perVisitorReplies: 20, perVisitorSeconds: 240, ...total };
+        game.saveBrickWebsite.mockResolvedValue(view(change));
+        byId("websiteSave")?.click();
+        await settle();
+        expect(game.saveBrickWebsite.mock.calls).toEqual([["b1", change]]);
+    });
+
+    it.each([
+        ["websitePerVisitorReplies", "7", { perVisitorReplies: 7, perVisitorSeconds: 240 }],
+        ["websitePerVisitorSeconds", "60", { perVisitorReplies: 20, perVisitorSeconds: 60 }],
+    ] as const)("lets the owner change %s alone without selecting who pays", async (field, value, pair) => {
+        await website({ ...noVisitorLimit, saved: false, sites: [], snippet: null, problem: "no-sites" });
+        game.saveBrickWebsite.mockResolvedValue(view(pair));
+        typeIn(field, value);
+        byId(field)?.dispatchEvent(new Event("change"));
+        await settle();
+        expect(game.saveBrickWebsite.mock.calls).toEqual([["b1", pair]]);
+        expect(byId<HTMLInputElement>("websitePerVisitorReplies")?.value).toBe(String(pair.perVisitorReplies));
+        expect(byId<HTMLInputElement>("websitePerVisitorSeconds")?.value).toBe(String(pair.perVisitorSeconds));
+        expect(byId<HTMLInputElement>("websitePayUniverse")?.checked).toBe(false);
+        expect(byId<HTMLInputElement>("websitePayKey")?.checked).toBe(false);
+    });
+
     it.each(["universe-ai", "own-key"] as const)("holds %s until the owner types both limits", async (payer) => {
         const key = { id: "k1", name: "My key", model: null, down: false };
         await website({ ...noVisitorLimit, keys: [key] });

@@ -25,9 +25,8 @@
 
     /**
      * A Brick's "Website" screen (item 73): where its bubble shows, the line to paste, what it may use for visitors, what
-     * visitors see, who pays for their answers, and the limits. Every change is saved as it is made. Nothing is picked for
-     * the owner: who pays stays empty until they choose, together with limits for one visitor and all visitors.
-     * Visitors are not answered before that.
+     * visitors see, who pays for their answers, and the limits. Owners can change the starting limit for one visitor.
+     * They must choose who pays and enter the total before visitors can get answers.
      */
     export let botId: string;
     export let name: string;
@@ -75,6 +74,9 @@
     let payerPart: HTMLElement | undefined;
 
     $: view = $data.view;
+    // Match Orbit on first setup. A missing limit on an existing site still needs the owner's input.
+    $: startingReplies = view?.perVisitorReplies ?? (view?.saved === false ? 20 : null);
+    $: startingSeconds = view?.perVisitorSeconds ?? (view?.saved === false ? 240 : null);
     $: selected = pendingPay?.payer ?? (ownKeyPicked ? "own-key" : view?.payer ?? null);
     $: out = !!view && view.allowance.out && view.payer === "universe-ai";
     // A visitor who asks for a person is told to the owner in their chat with the Brick: it has to exist before then
@@ -194,8 +196,8 @@
     }
 
     function visitorLimit() {
-        const perVisitorReplies = wholeNumber(visitorReplies ?? view?.perVisitorReplies ?? "", 1_000_000);
-        const perVisitorSeconds = wholeNumber(visitorSeconds ?? view?.perVisitorSeconds ?? "", 31 * 24 * 3600);
+        const perVisitorReplies = wholeNumber(visitorReplies ?? startingReplies ?? "", 1_000_000);
+        const perVisitorSeconds = wholeNumber(visitorSeconds ?? startingSeconds ?? "", 31 * 24 * 3600);
         if (perVisitorReplies === null || perVisitorSeconds === null) return null;
         if (perVisitorReplies === view?.perVisitorReplies && perVisitorSeconds === view?.perVisitorSeconds) return {};
         return { perVisitorReplies, perVisitorSeconds };
@@ -204,8 +206,8 @@
     async function saveVisitorLimit() {
         // While choosing who pays the Save button handles all four fields together.
         if (!view || pendingPay) return;
-        if (visitorReplies === undefined && view.perVisitorReplies === null) return;
-        if (visitorSeconds === undefined && view.perVisitorSeconds === null) return;
+        if (visitorReplies === undefined && startingReplies === null) return;
+        if (visitorSeconds === undefined && startingSeconds === null) return;
         const replies = visitorReplies;
         const seconds = visitorSeconds;
         const limits = visitorLimit();
@@ -949,7 +951,7 @@
                             max="1000000"
                             data-testid="websitePerVisitorReplies"
                             aria-label={$LL.chat.brick.website.perVisitor()}
-                            value={visitorReplies ?? view.perVisitorReplies ?? ""}
+                            value={visitorReplies ?? startingReplies ?? ""}
                             on:input={(e) => (visitorReplies = e.currentTarget.value)}
                             readonly={busy}
                             on:change={saveVisitorLimit}
@@ -962,7 +964,7 @@
                             max="2678400"
                             data-testid="websitePerVisitorSeconds"
                             aria-label={$LL.chat.brick.website.seconds()}
-                            value={visitorSeconds ?? view.perVisitorSeconds ?? ""}
+                            value={visitorSeconds ?? startingSeconds ?? ""}
                             on:input={(e) => (visitorSeconds = e.currentTarget.value)}
                             readonly={busy}
                             on:change={saveVisitorLimit}
