@@ -1,5 +1,5 @@
 # Build stage
-FROM node:20.18-bookworm-slim AS builder
+FROM node:24.24-bookworm-slim AS builder
 
 WORKDIR /usr/src/app
 
@@ -15,7 +15,7 @@ RUN npm run build
 RUN npm test
 
 # Production stage
-FROM node:20.18-bookworm-slim
+FROM node:24.24-bookworm-slim
 
 WORKDIR /usr/src/app
 

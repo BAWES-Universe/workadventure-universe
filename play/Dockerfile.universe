@@ -1,5 +1,5 @@
 # protobuf build
-FROM --platform=$BUILDPLATFORM node:20.18-bookworm-slim AS proto-builder
+FROM --platform=$BUILDPLATFORM node:24.24-bookworm-slim AS proto-builder
 WORKDIR /usr/src
 COPY messages/package-lock.json messages/package.json ./
 RUN npm ci
@@ -8,7 +8,7 @@ COPY libs ./../libs
 RUN npm run tag-version && npm run ts-proto
 
 # typescript build
-FROM --platform=$BUILDPLATFORM node:20.18-bookworm-slim AS builder
+FROM --platform=$BUILDPLATFORM node:24.24-bookworm-slim AS builder
 ARG NODE_OPTIONS="--max-old-space-size=16384"
 ARG FAST_BUILD=""
 # "false", "hidden" or empty (linked maps). See play/vite.config.mts.
@@ -72,7 +72,7 @@ RUN --mount=type=secret,id=SENTRY_AUTH_TOKEN \
     fi
 
 # final production image
-FROM node:20.18-bookworm-slim
+FROM node:24.24-bookworm-slim
 EXPOSE 3000
 WORKDIR /usr/src
 RUN apt-get update && apt-get install -y git curl

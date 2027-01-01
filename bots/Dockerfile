@@ -1,5 +1,5 @@
 # protobuf build
-FROM node:20.18-bookworm-slim AS proto-builder
+FROM node:22.24-bookworm-slim AS proto-builder
 WORKDIR /usr/src
 COPY messages/package-lock.json messages/package.json ./
 RUN npm ci
@@ -8,7 +8,7 @@ COPY libs ./../libs
 RUN npm run tag-version && npm run ts-proto
 
 # main stage
-FROM node:20.18-bookworm-slim
+FROM node:22.24-bookworm-slim
 
 # curl for the healthcheck; ffmpeg measures a voice note's real length before anything is paid and writes the copy a hearing
 # provider gets (bots/voice/NoteLength.ts); prlimit (util-linux, already in the image) bounds it
