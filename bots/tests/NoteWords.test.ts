@@ -110,9 +110,10 @@ describe('how sure the hearing was', () => {
 
 describe('how much a Brick says, a setting of the Brick', () => {
     const owner = (config: unknown) => answerRule(config, { subjects: true });
-    it('says nothing for a Brick without the setting, so it answers as before', () => {
+    it('counts a Brick with no saved choice as "Match me"', () => {
+        const match = owner({ answerLength: 'match' });
         for (const config of [undefined, null, {}, { answerLength: 'any' }, { answerLength: true }, { answerTopics: [] }, { answerTopics: [{ topic: '', length: 'full' }] }])
-            expect(owner(config)).toBe('');
+            expect(owner(config)).toBe(match);
     });
 
     it('has its own words for each of the three choices', () => {
@@ -150,10 +151,10 @@ describe('how much a Brick says, a setting of the Brick', () => {
         const config = { answerLength: 'short', answerTopics: [{ topic: 'my divorce', length: 'full' }] };
         expect(answerRule(config, { subjects: false })).not.toContain('divorce');
         expect(answerRule(config, { subjects: false })).toContain('one to three short plain sentences');
-        expect(answerRule({ answerTopics: config.answerTopics }, { subjects: false })).toBe('');
+        expect(answerRule({ answerTopics: config.answerTopics }, { subjects: false })).toBe(owner({}));
     });
 
-    it('adds its words after the fixed rules, and nothing at all to a Brick without it', () => {
+    it('adds its words after the fixed rules, and leaves the rest of the prompt as it was', () => {
         const base = {
             chatInstructions: 'You are Zed. Answer at length.',
             now: new Date('2026-10-24T11:30:00Z'),
