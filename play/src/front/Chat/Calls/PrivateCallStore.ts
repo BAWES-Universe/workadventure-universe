@@ -33,6 +33,8 @@ let failures = 0;
 let readNumber = 0;
 let pending = false;
 const unsent = new Map<string, { owner: string; item: PrivateCallHistory }>();
+/** Calls hung up here. The server may not have heard, and would bring them back, microphone and all. */
+const hungUp = new Set<string>();
 
 async function request(action: string, targetUuid = "", callId = "", callFrom = "") {
     const current = connection;
@@ -124,7 +126,9 @@ export function leaveCall(): void {
     const call = get(privateCall);
     if (!call) return;
     privateCall.set(undefined);
-    if (["ringing", "active", "reconnecting"].includes(call.phase)) void act("leave", call.callId);
+    if (!["ringing", "active", "reconnecting"].includes(call.phase)) return;
+    hungUp.add(call.callId);
+    void act("leave", call.callId);
 }
 
 export function toggleCallMute(): void {
@@ -134,7 +138,12 @@ export function toggleCallMute(): void {
 function receive(event: PrivateCallEvent) {
     const before = get(privateCall);
     if (event.phase === "ended") {
+        hungUp.delete(event.callId);
         if (before?.callId === event.callId) privateCall.set(undefined);
+        return;
+    }
+    if (hungUp.has(event.callId)) {
+        void act("leave", event.callId);
         return;
     }
     if (!phases.some((phase) => phase === event.phase)) return;
