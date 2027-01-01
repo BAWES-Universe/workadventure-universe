@@ -39,7 +39,11 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock("../../../../i18n/i18n-svelte", () => ({ locale: writable("en-US") }));
 vi.mock("../../../Connection/LocalUserStore", () => ({
-    localUserStore: { isLogged: () => fixture.signedIn, getAuthToken: () => fixture.token },
+    localUserStore: {
+        isLogged: () => fixture.signedIn,
+        getAuthToken: () => fixture.token,
+        identifierOf: (token: string) => token.split(":")[0],
+    },
 }));
 vi.mock("../../../Enum/EnvironmentVariable", () => ({ ADMIN_URL: "https://orbit.example/" }));
 vi.mock("../../../Enum/ComputedConst", () => ({ ABSOLUTE_PUSHER_URL: "https://game.example/" }));
@@ -973,6 +977,26 @@ describe("Your page", () => {
             null,
             "omar"
         );
+    });
+    it("drops what it read for one account when another tab signs in as somebody else", async () => {
+        mountYours();
+        await click("seeAllMade");
+        await shown("Lantern Run");
+        const orbit = fixture.post.getMockImplementation();
+        // The same person's token renewed: nothing is read again, and the page stays
+        fixture.token = "session:renewed";
+        window.dispatchEvent(new Event("storage"));
+        await tick();
+        expect(lookup("savedBack")).toBeDefined();
+        const theirs = { ...yours, bio: "Somebody else.", items: [creation("Their own")] };
+        fixture.post.mockImplementation((path: string, body) =>
+            body.action === "yours" ? { yours: theirs } : orbit?.(path, body)
+        );
+        fixture.token = "somebody-else";
+        window.dispatchEvent(new Event("storage"));
+        await shown(theirs.bio);
+        expect(document.body.textContent).not.toContain("Lantern Run");
+        expect(lookup("savedBack")).toBeUndefined();
     });
     it("lists everything with a search by title, and goes back to your page", async () => {
         mountYours();

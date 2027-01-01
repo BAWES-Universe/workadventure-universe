@@ -15,7 +15,7 @@ const stubs = {
         "export const localUserStore={getAuthToken:()=>'owner',getLocalUser:()=>({uuid:'owner'}),isLogged:()=>true, getName:()=> 'Sara'}",
     target: "export function signIn(){};export function openCard(){}",
     CoWebsiteStore:
-        "import {readable} from 'svelte/store'; export const coWebsites=readable([]),windowSize=readable({width:innerWidth,height:innerHeight})",
+        "import {readable} from 'svelte/store'; export const coWebsites=readable([]),windowSize=readable({width:innerWidth,height:innerHeight}),coWebsiteManager={},openedByPersonCoWebsite=()=>{},openedFromChat=()=>{}",
     BlackListManager:
         "import {NEVER} from 'rxjs'; export const blackListManager={onBlockStream:NEVER,onUnBlockStream:NEVER,isBlackListed:()=>false}",
     ArtifactCoWebsite: "export class ArtifactCoWebsite {}",
@@ -28,14 +28,17 @@ const stubs = {
     textFiles: "export const renderMarkdown=()=>''",
     artifactDownload:
         "export const fileNameOf=()=>'',markdownFile=()=>{},markdownTables=()=>[],saveFile=()=>{},spreadsheetFile=()=>{}",
-    ChatSheetStore: "import {readable} from 'svelte/store';export const chatOwnSheetHeightStore=readable(0)",
-    OpenHereSheetStore: "export const askOpenHereForRoom=()=>{}",
+    ChatSheetStore:
+        "import {readable} from 'svelte/store';export const chatOwnSheetHeightStore=readable(0),lowerChatSheet=()=>{}",
+    OpenHereSheetStore:
+        "import {writable} from 'svelte/store';export const askOpenHereForRoom=()=>{},openHereShareOpenStore=writable(0)",
     mount: "export function dailyPublishing(){}",
     window: "export function showSharingResult(){}",
     ArtifactApi: `
  export class ArtifactRequestError extends Error {}
  export const artifactLink=id=>'https://test.invalid/a/'+id;
  export const fetchArtifactPicture=async(id)=>window.answers[id];
+ export const fetchChatArtifacts=async()=>[],fetchYourArtifacts=async()=>({artifacts:[]});
  export const fetchArtifact=async(id)=>window.artifact,fetchArtifactCode=async()=>({}),fetchArtifactVersions=async()=>[];
  export const saveArtifactPicture=async(id,version,chat,edit,locale)=>window.save(id,edit,locale);
  export const publishArtifact=()=>{},unpublishArtifact=()=>{},restoreArtifactVersion=()=>{},shareArtifact=()=>{},payOnArtifact=()=>{},reportArtifactRender=()=>{};
@@ -64,7 +67,7 @@ const byPath = {
     "Chat/Stores/ComposerWordsStore": "export const putInComposer=()=>{}",
 };
 const icons =
-    "Apps FileText Photo World Search X Dots Flag Star StarFilled AlertTriangle Check Code Copy Download Eye EyeOff History Lock Link Loader Refresh Share User ArrowRight ArrowUpRight ChevronDown ChevronLeft ChevronRight Compass CompassOff DoorExit Key LinkOff PhotoEdit Share2 Sparkles Users".split(
+    "Apps FileText Photo World Search X Dots Flag Star StarFilled AlertTriangle Check Code Copy Download Eye EyeOff History Lock Link Loader Refresh Share User ArrowRight ArrowUpRight ChevronDown ChevronLeft ChevronRight Compass CompassOff DoorExit Key LinkOff PhotoEdit Share2 Sparkles Users Clock UserCheck".split(
         " "
     );
 async function component(src, filename) {

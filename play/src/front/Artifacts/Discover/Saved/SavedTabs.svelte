@@ -62,6 +62,21 @@
         }
     }
 
+    // Who the token on this device names. Another tab can sign in as somebody else, and what is on screen here was
+    // read for the account before: it goes, and what the new one may see is read from the start
+    const whose = () => {
+        const token = localUserStore.getAuthToken();
+        return token ? localUserStore.identifierOf(token) ?? token : "";
+    };
+    let account = whose();
+    function stored() {
+        const now = whose();
+        if (now === account) return;
+        account = now;
+        history = [];
+        places = [];
+    }
+
     function top(follow: boolean) {
         void tick().then(() => {
             const list = panel?.closest(".list");
@@ -98,54 +113,58 @@
     }
 </script>
 
+<svelte:window on:storage={stored} />
+
 <div class="saved-gallery ph-no-capture" tabindex="-1" bind:this={panel}>
-    {#if visible}
-        {#if tab}
-            <!-- A person's page and a collection draw their own bar -->
-            {#if (tab.kind !== "collection" && tab.kind !== "maker") || (tab.kind === "collection" && !signedIn && tab.owner)}
-                <PageBar {back} name={pageName(tab)} />
-            {/if}
-            {#key tab}
-                {#if tab.kind === "maker"}
-                    <MakerPage handle={tab.handle} {back} showCollection={showPublic} let:entry let:by>
-                        <ListedCard {entry} {onOpen} {by} />
-                    </MakerPage>
-                {:else if tab.kind === "collection" && (signedIn || !tab.owner)}
-                    <CollectionPage id={tab.id} owner={tab.owner} close={back} />
-                {:else if tab.kind === "curated"}
-                    <Curated all show={showPublic} />
-                {:else if !signedIn}
-                    <p>{w.signIn}</p>
-                {:else if tab.kind === "stars"}
-                    <Starred all showAll={() => push({ kind: "stars" })} {onOpen} bind:depth />
-                {:else if tab.kind === "mine"}
-                    <MyCollections show={showMine} />
-                {:else if tab.kind === "made"}
-                    <MadeAll />
+    {#key account}
+        {#if visible}
+            {#if tab}
+                <!-- A person's page and a collection draw their own bar -->
+                {#if (tab.kind !== "collection" && tab.kind !== "maker") || (tab.kind === "collection" && !signedIn && tab.owner)}
+                    <PageBar {back} name={pageName(tab)} />
                 {/if}
-            {/key}
-        {:else if home && signedIn}
-            {#if yours}
-                <!-- Yours is your page: you, your Bricks and what you made, then your stars and collections -->
-                <YoursPage preview={() => push({ kind: "maker" })} seeAll={() => push({ kind: "made" })} />
+                {#key tab}
+                    {#if tab.kind === "maker"}
+                        <MakerPage handle={tab.handle} {back} showCollection={showPublic} let:entry let:by>
+                            <ListedCard {entry} {onOpen} {by} />
+                        </MakerPage>
+                    {:else if tab.kind === "collection" && (signedIn || !tab.owner)}
+                        <CollectionPage id={tab.id} owner={tab.owner} close={back} />
+                    {:else if tab.kind === "curated"}
+                        <Curated all show={showPublic} />
+                    {:else if !signedIn}
+                        <p>{w.signIn}</p>
+                    {:else if tab.kind === "stars"}
+                        <Starred all showAll={() => push({ kind: "stars" })} {onOpen} bind:depth />
+                    {:else if tab.kind === "mine"}
+                        <MyCollections show={showMine} />
+                    {:else if tab.kind === "made"}
+                        <MadeAll />
+                    {/if}
+                {/key}
+            {:else if home && signedIn}
+                {#if yours}
+                    <!-- Yours is your page: you, your Bricks and what you made, then your stars and collections -->
+                    <YoursPage preview={() => push({ kind: "maker" })} seeAll={() => push({ kind: "made" })} />
+                {/if}
+                <Starred all={false} {yours} showAll={() => push({ kind: "stars" })} {onOpen} />
+                {#if yours}
+                    <MyCollections compact show={showMine}>
+                        <h3 class="section">
+                            <button type="button" data-testid="myCollections" on:click={() => push({ kind: "mine" })}
+                                >{w.yourCollections}</button
+                            >
+                        </h3>
+                    </MyCollections>
+                {/if}
+            {:else if home && yours}
+                <div class="stack" data-testid="guestPage">
+                    <p>{w.signInPage}</p>
+                    <button type="button" class="primary" on:click={signIn}>{w.signInAction}</button>
+                </div>
             {/if}
-            <Starred all={false} {yours} showAll={() => push({ kind: "stars" })} {onOpen} />
-            {#if yours}
-                <MyCollections compact show={showMine}>
-                    <h3 class="section">
-                        <button type="button" data-testid="myCollections" on:click={() => push({ kind: "mine" })}
-                            >{w.yourCollections}</button
-                        >
-                    </h3>
-                </MyCollections>
-            {/if}
-        {:else if home && yours}
-            <div class="stack" data-testid="guestPage">
-                <p>{w.signInPage}</p>
-                <button type="button" class="primary" on:click={signIn}>{w.signInAction}</button>
-            </div>
         {/if}
-    {/if}
+    {/key}
 </div>
 <div class="results" hidden={expanded}>
     <slot />

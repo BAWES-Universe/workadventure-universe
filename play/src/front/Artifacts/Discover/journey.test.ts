@@ -61,6 +61,7 @@ vi.mock("../../Connection/LocalUserStore", () => ({
         isLogged: () => game.token !== "guest",
         getLocalUser: () => ({ uuid: game.token }),
         getAuthToken: () => game.token,
+        identifierOf: (token: string) => token,
     },
 }));
 vi.mock("../../Connection/ConnectionManager", () => ({ connectionManager: { goToSignIn: game.signIn } }));

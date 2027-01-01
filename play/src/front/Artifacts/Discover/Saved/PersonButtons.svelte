@@ -1,6 +1,7 @@
 <script lang="ts">
     import LL, { locale } from "../../../../i18n/i18n-svelte";
     import { savedWords } from "../../../../i18n/savedGallery";
+    import { friendNoticeStore } from "../../../Chat/Components/UserList/FriendActions";
     import { friendMenuAction } from "../../../Chat/Components/UserList/FriendMenuAction";
     import { friendsEnabledStore, friendsStore, relationshipsStore } from "../../../Chat/Stores/FriendsStore";
     import { gameManager } from "../../../Phaser/Game/GameManager";
@@ -47,7 +48,16 @@
     </div>
 {/if}
 
+<!-- A refusal is said here too: the friends list, which otherwise says it, may not be on screen -->
+{#if $friendNoticeStore}
+    <p class="notice" role="alert">{$friendNoticeStore}</p>
+{/if}
+
 <style>
+    .notice {
+        font-size: 13px;
+        color: var(--mute);
+    }
     .people {
         display: flex;
         flex-wrap: wrap;

@@ -31,6 +31,7 @@ vi.mock("../../Connection/LocalUserStore", () => ({
         isLogged: () => session.token === "member",
         getLocalUser: () => ({ uuid: session.token }),
         getAuthToken: () => session.token,
+        identifierOf: (token: string) => token,
     },
 }));
 vi.mock("../../../i18n/i18n-svelte", () => {
