@@ -166,6 +166,38 @@ describe("a room link in chat", () => {
         expect(fetchWebPreview).not.toHaveBeenCalled();
     });
 
+    it("keeps one count on the fallback scene when there is no picture or visible avatar", async () => {
+        orbit.getLiveView.mockResolvedValue({ available: true, places: [{ roomId: "r1", count: 3, people: [] }] });
+        await show();
+        expect(find("roomCardDoor")).not.toBeNull();
+        expect(target.querySelectorAll("[data-testid='roomCardCount']")).toHaveLength(1);
+        expect(find("roomCardCount")?.textContent).toContain("hereNow 3");
+        expect(find("roomCardPeople")).toBeNull();
+    });
+
+    it("keeps one count and the names when the picture fails and nobody has an avatar", async () => {
+        orbit.getRoomCard.mockResolvedValue({ ...open, pictureUrl: "https://files.example/room.png" });
+        orbit.getLiveView.mockResolvedValue({
+            available: true,
+            places: [{ roomId: "r1", count: 1, people: [{ ...omar, woka: [] }] }],
+        });
+        await show();
+        expect(find("roomCardCount")?.textContent).toContain("hereNow 1");
+        target.querySelector(".room-card-picture")?.dispatchEvent(new Event("error"));
+        await tick();
+        expect(find("roomCardDoor")).not.toBeNull();
+        expect(target.querySelectorAll("[data-testid='roomCardCount']")).toHaveLength(1);
+        expect(find("roomCardCount")?.textContent).toContain("hereNow 1");
+        expect(find("roomCardPeople")?.textContent).toContain("Omar");
+    });
+
+    it("leaves an empty room to its nobody line", async () => {
+        orbit.getLiveView.mockResolvedValue({ available: true, places: [] });
+        await show();
+        expect(find("roomCardCount")).toBeNull();
+        expect(find("roomCardPeople")?.textContent).toContain("nobody");
+    });
+
     it("keeps its top whether people are there or not, with a door where there is no picture", async () => {
         await show();
         expect(find("roomCardScene")).not.toBeNull();

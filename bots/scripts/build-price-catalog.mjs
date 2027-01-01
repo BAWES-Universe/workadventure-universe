@@ -9,10 +9,13 @@
  *   npm install --no-save @opencode-ai/models@latest
  *   node bots/scripts/build-price-catalog.mjs
  *
+ * For a scoped refresh of the four models in #2521, append --claude-5-only to the command above.
+ *
  * Prices never change by themselves. Run this, and the diff shows exactly which prices moved; they change when that
  * diff is merged. The script prints every price that changed, then the providers Orbit offers that it could not match.
  */
 import { createRequire } from 'node:module';
+import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -71,7 +74,7 @@ function pricesOf(cost) {
     return result;
 }
 
-const catalog = { source: 'models.dev', package: `@opencode-ai/models@${version}`, generatedAt, version: generatedAt.slice(0, 10), addresses: {}, providers: {} };
+let catalog = { source: 'models.dev', package: `@opencode-ai/models@${version}`, generatedAt, version: generatedAt.slice(0, 10), addresses: {}, providers: {} };
 
 for (const [id, provider] of Object.entries(providers)) {
     const models = {};
@@ -85,6 +88,13 @@ for (const [id, provider] of Object.entries(providers)) {
     const address = provider.api ? split(provider.api) : null;
     if (address) (catalog.addresses[address.host] ??= []).push({ provider: id, path: address.path });
 }
+// The 2026-12-29 models.dev snapshot only lists Fable. Anthropic publishes the same
+// standard rates for Mythos 5.2. Prefer its own entry when the snapshot adds one.
+// https://platform.claude.com/docs/en/models/mythos-5-2/overview
+const anthropic = catalog.providers.anthropic?.models;
+if (anthropic && !anthropic['claude-mythos-5-2']) {
+    anthropic['claude-mythos-5-2'] = { input: 8, output: 40, cache_read: 0.2, cache_write: 10 };
+}
 for (const [host, id] of Object.entries(ADDRESSES_WITHOUT_API)) {
     if (catalog.providers[id]) (catalog.addresses[host] ??= []).push({ provider: id, path: '' });
 }
@@ -94,6 +104,25 @@ for (const id of Object.keys(catalog.providers)) if (!reachable.has(id)) delete 
 for (const list of Object.values(catalog.addresses)) list.sort((a, b) => b.path.length - a.path.length || a.provider.localeCompare(b.provider));
 catalog.addresses = Object.fromEntries(Object.entries(catalog.addresses).sort(([a], [b]) => a.localeCompare(b)));
 catalog.providers = Object.fromEntries(Object.entries(catalog.providers).sort(([a], [b]) => a.localeCompare(b)));
+
+// Keep prices and provenance for the rest of the bundled list when updating just these four entries.
+if (process.argv.includes('--claude-5-only')) {
+    const baseline = JSON.parse(readFileSync(out, 'utf8'));
+    const models = baseline.providers.anthropic.models;
+    const refreshed = ['claude-opus-5-6', 'claude-sonnet-5-6', 'claude-fable-5-2', 'claude-mythos-5-2'];
+    for (const model of refreshed) {
+        if (!anthropic?.[model]) throw new Error(`No price available for ${model}`);
+        models[model] = anthropic[model];
+    }
+    baseline.providers.anthropic.models = Object.fromEntries(Object.entries(models).sort(([a], [b]) => a.localeCompare(b)));
+    baseline.anthropicUpdate = { package: catalog.package, generatedAt, models: refreshed };
+    // The same refresh can start from different lists. Include the combined prices and their origins, never the old version.
+    const { providers, addresses, package: basePackage, generatedAt: baseDate, anthropicUpdate } = baseline;
+    const digest = createHash('sha256').update(JSON.stringify([providers, addresses, basePackage, baseDate, anthropicUpdate])).digest('base64url');
+    // Even the two DeepSeek versions together must fit the existing 60-character ledger field.
+    baseline.version = `c5-${digest.slice(0, 10)}`;
+    catalog = baseline;
+}
 
 // What moved, so the PR that carries the new file can say so
 if (existsSync(out)) {

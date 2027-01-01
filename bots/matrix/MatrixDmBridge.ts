@@ -822,6 +822,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
     private personOfChatId = new Map<string, string>();
     /** Events this process posted on its own and already kept in the conversation: a run tried again is the same event, kept once. */
     private keptPosts = new Set<string>();
+    /** A delivered message waiting for memory only. Its Matrix transaction must never be sent again for this. */
+    private readonly postRetries = new Map<string, { botId: string; timer: NodeJS.Timeout }>();
     /** The Forget mark each run was first posted with, by bot, person and transaction id (speakInDirectChat). */
     private firstMarks = new Map<string, number>();
     /** By bot and person: answers they got in nearby chat that are not in their direct chat yet (#1993). */
@@ -900,6 +902,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
         // Parked sends stay where they are kept (the store holds them for the next process, and this one's own copies go with it)
         for (const timer of this.parkTimers.values()) clearTimeout(timer);
         this.parkTimers.clear();
+        for (const { timer } of this.postRetries.values()) clearTimeout(timer);
+        this.postRetries.clear();
         for (const [botId, queue] of this.drainQueues) {
             for (const event of queue.splice(0)) await this.rememberWaiting(botId, event, attemptsOf(event));
         }
@@ -1664,19 +1668,36 @@ export class MatrixDmBridge implements MatrixEventHandler {
     }
 
     /** Hands a message the bot posted on its own to the conversation, once for each event. */
-    private keepPost(botId: string, matrixUserId: string, person: DmAccessResult['user'], eventId: string, words: string, at: number, forgets?: number): void {
-        if (!person || !this.deps.keepPosted || this.keptPosts.has(eventId)) return;
+    private keepPost(botId: string, matrixUserId: string, person: DmAccessResult['user'], eventId: string, words: string, at: number, forgets?: number, attempt = 0): void {
+        if (!person || !this.deps.keepPosted || this.keptPosts.has(eventId) || this.purgedBots.has(botId)) return;
+        // The same event may have arrived again before the timer. Only one offer can be pending at a time.
+        const pending = this.postRetries.get(eventId);
+        if (pending) {
+            clearTimeout(pending.timer);
+            this.postRetries.delete(eventId);
+        }
         this.keptPosts.add(eventId);
         if (this.keptPosts.size > DIRECT_ROOMS_MAX) this.keptPosts.delete(this.keptPosts.values().next().value!);
+        const retry = () => {
+            this.keptPosts.delete(eventId);
+            const delay = [1000, 5000, 15_000][attempt];
+            if (delay === undefined || this.stopping || this.purgedBots.has(botId) || this.postRetries.size >= DIRECT_ROOMS_MAX) return;
+            // The original Forget mark travels with the original words, including when a later attempt is needed.
+            const timer = setTimeout(() => {
+                this.postRetries.delete(eventId);
+                this.keepPost(botId, matrixUserId, person, eventId, words, at, forgets, attempt + 1);
+            }, delay);
+            timer.unref?.();
+            this.postRetries.set(eventId, { botId, timer });
+        };
         // Not waited for: it takes its turn behind a reply in progress, and the run that posted must not wait for that
         const mark: [number?] = forgets === undefined ? [] : [forgets];
         void this.deps.keepPosted(botId, { matrixUserId, uuid: person.uuid, isGuest: person.isGuest }, words, at, eventId, ...mark).then(
             (kept) => {
-                // Not kept: the same event offered again is tried again
-                if (kept === false) this.keptPosts.delete(eventId);
+                if (kept === false) retry();
             },
             (error: any) => {
-                this.keptPosts.delete(eventId);
+                retry();
                 console.warn(`[MatrixDmBridge] Could not keep what bot ${botId} posted:`, error?.message ?? error);
             }
         );
@@ -1871,6 +1892,11 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (this.purging.has(botId)) return false;
         this.purging.add(botId);
         this.purgedBots.add(botId);
+        for (const [eventId, retry] of this.postRetries) {
+            if (retry.botId !== botId) continue;
+            clearTimeout(retry.timer);
+            this.postRetries.delete(eventId);
+        }
         try {
             // What was already writing this Brick's profile finishes first, so it cannot put the name back after it is cleared
             await Promise.all([...(this.profileWork.get(botId) ?? [])]);

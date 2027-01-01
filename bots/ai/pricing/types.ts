@@ -27,7 +27,7 @@ export interface PriceCatalog {
     source: string;
     package: string;
     generatedAt: string;
-    /** The date of the models.dev list the prices were taken from, e.g. 2026-10-25. */
+    /** The full list date or, for a partial refresh, the scope and a fingerprint of the combined catalog. */
     version: string;
     /** Where each provider is served from: host, then the providers on it with the path their address starts with. */
     addresses: Record<string, Array<{ provider: string; path: string }>>;
