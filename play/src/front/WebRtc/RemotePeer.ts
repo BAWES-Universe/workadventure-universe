@@ -481,6 +481,7 @@ export class RemotePeer extends Peer implements Streamable {
                     this.stopSending(this.localStream);
                 }
                 this.localStream = undefined;
+                this.tellConstraints();
                 return;
             }
             if (streamValue.type === "success") {
@@ -579,10 +580,8 @@ export class RemotePeer extends Peer implements Streamable {
                         this.localStream = stream;
                         newAudioTrack = streamValue.stream.getAudioTracks()[0];
                         newVideoTrack = streamValue.stream.getVideoTracks()[0];
-                        if (underSound) {
-                            // The sound told them there was no camera
-                            this.tellConstraints();
-                        }
+                        // Until now they were told there was nothing, or only a script's sound
+                        this.tellConstraints();
                     }
                     this.localAudioTrack = newAudioTrack;
                     this.localVideoTrack = newVideoTrack;
@@ -616,10 +615,15 @@ export class RemotePeer extends Peer implements Streamable {
             return;
         }
         // Not the apparent store: it says audio while a sound clip lasts, and no clip plays to this peer
+        // With nothing selected there is no camera or mic to promise, whatever the devices last said
+        const sending = this.localStream !== undefined;
         const obtained = get(obtainedMediaConstraintStore);
         const name = this.space.getName?.();
         const microphone = name === undefined || microphoneAllowedIn(name, get(callMicGate));
-        this.writeConstraints({ ...obtained, audio: obtained.audio && microphone });
+        this.writeConstraints({
+            audio: sending && obtained.audio && microphone,
+            video: sending && obtained.video,
+        });
     }
 
     private writeConstraints(constraints: ObtainedMediaStreamConstraints) {
