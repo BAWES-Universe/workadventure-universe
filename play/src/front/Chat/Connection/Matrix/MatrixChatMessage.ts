@@ -251,6 +251,12 @@ export class MatrixChatMessage implements ChatMessage {
     roomLink: BotRoomLink | undefined;
     tellCard: BrickTellCard | undefined;
     replyLimit: BotReplyLimit | undefined;
+    get isTaskUpdate(): boolean {
+        const content = this.event.getOriginalContent();
+        const task = content["universe.task"];
+        return task === "ar" || task === "en" || !!content["universe.held"];
+    }
+
     held: BotHeld | undefined;
     keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;

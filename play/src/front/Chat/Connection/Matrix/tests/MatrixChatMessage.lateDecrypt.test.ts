@@ -51,6 +51,14 @@ const room = {
 } as unknown as Room;
 
 describe("a Brick's message decrypted after it was made", () => {
+    it("recognizes a task event on late decryption", () => {
+        const { event, decrypt } = encryptedFromBrick();
+        const message = new MatrixChatMessage(event, room, false, true);
+        expect(message.isTaskUpdate).toBe(false);
+        decrypt({ msgtype: "m.text", body: "Done.", "universe.task": "en" });
+        expect(message.isTaskUpdate).toBe(true);
+    });
+
     it("reads what it carries (ideas, answered nearby, a guest's chat) from the decrypted content", () => {
         const { event, decrypt } = encryptedFromBrick();
         const message = new MatrixChatMessage(event, room, false, true);
