@@ -2117,7 +2117,7 @@ const chat: BaseTranslation = {
             instantApps: "Apps",
             computers: "Computers",
             instantNote:
-                "For apps that work without you connecting anything. Apps you connected yourself, like Gmail, don't use it.",
+                "For apps that work without you connecting anything. Apps you connected yourself don't use it.",
             creditOfTotal: "{available} of {total} available",
             startingCredit: "{available} of your {total} starting credit available",
             startingCreditUsedUp: "Your {total} starting credit is used up",

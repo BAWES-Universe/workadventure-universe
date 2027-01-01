@@ -1,6 +1,7 @@
 import type { brickUsage as english } from "../en-US/brickUsage";
 
 export const brickUsage: typeof english = {
+    split: (spent: string, held: string) => `المصروف ${spent} · المحجوز ${held}`,
     heading: "استخدامك · لا يراه أحد غيرك",
     open: "فتح الاستخدام",
     key: "إذا استخدمت Brick مفتاح الذكاء الاصطناعي الخاص بك، فلن يُخصم من رصيد Universe AI.",

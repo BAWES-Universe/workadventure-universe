@@ -780,7 +780,7 @@ const chat: DeepPartial<Translation["chat"]> = {
             noPersonalLimitNoDay: "لا حد شخصي للردود حاليًا",
             instantApps: "التطبيقات",
             computers: "أجهزة الكمبيوتر",
-            instantNote: "للتطبيقات التي تعمل دون أن تربط شيئًا. التطبيقات التي ربطتها بنفسك، مثل Gmail، لا تستخدمه.",
+            instantNote: "للتطبيقات التي تعمل دون أن تربط شيئًا. التطبيقات التي ربطتها بنفسك لا تستخدمه.",
             creditOfTotal: "{available} من {total} متاح",
             startingCredit: "{available} من رصيدك الأولي البالغ {total} متاح",
             startingCreditUsedUp: "نفد رصيدك الأولي البالغ {total}",
