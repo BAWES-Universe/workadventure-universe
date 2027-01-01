@@ -824,6 +824,18 @@ const chat: DeepPartial<Translation["chat"]> = {
             appUnknownPrice: "السعر غير معروف بعد",
             appEstimated: "تقديري {amount}",
             appRecorded: "مسجّل {amount}",
+            // A paused computer job's receipt so far, and a job that ran in parts because it was paused
+            activityPaused: "متوقف مؤقتًا",
+            soFar: "{amount} حتى الآن",
+            receiptPausedByYou:
+                "أوقفته أنت مؤقتًا. لا يُحتسب شيء أثناء الإيقاف، ولا يُحجز له شيء. عند المتابعة يُضاف الوقت إلى هذا الإيصال نفسه.",
+            receiptPausedMonth:
+                "متوقف مؤقتًا: نفد وقت الحاسوب لهذا الشهر. لا يُحتسب شيء أثناء الإيقاف، ولا يُحجز له شيء. عند المتابعة يُضاف الوقت إلى هذا الإيصال نفسه.",
+            receiptPausedRule:
+                "متوقف مؤقتًا: بلغ حد الإنفاق الذي حددته. لا يُحتسب شيء أثناء الإيقاف، ولا يُحجز له شيء. عند المتابعة يُضاف الوقت إلى هذا الإيصال نفسه.",
+            partTimes: "من {from} إلى {to}",
+            receiptRanInParts:
+                "جرى على {count} {{أجزاء|جزء|جزأين|أجزاء|جزءًا|جزء}}: {parts}. لم يُحتسب الوقت بينها، حين كان متوقفًا مؤقتًا.",
             activityNote:
                 "اضغط على مهمة لترى ما استخدمته. إذا فشلت مهمة بسبب من جهتنا، يُعاد المبلغ تلقائيًا. المهمة التي نُفِّذت تُدفع تكلفتها، حتى لو لم تكن ما أردت. اطلب من Brick المحاولة مرة أخرى.",
             activityNone: "تظهر هنا المهام التي تطلبها من Bricks باستخدام التطبيقات أو الكمبيوتر.",
@@ -1209,6 +1221,11 @@ const chat: DeepPartial<Translation["chat"]> = {
         },
         // شاشات حاسوب Brick: الشريط فوق المحادثة، وبطاقته، والمهام، وشاشة المشاهدة
         computer: {
+            activityPausedFor: "متوقف مؤقتًا · {time} حتى الآن",
+            activityTimeAfter: "{line} · {time} حتى الآن",
+            activityMinutes: "{count} {{دقيقة|دقيقة|دقيقتان|دقائق|دقيقة|دقيقة}}",
+            activityHours: "{count} {{ساعة|ساعة|ساعتان|ساعات|ساعة|ساعة}}",
+            activityHoursMinutes: "{hours} و{minutes}",
             title: "الحاسوب",
             briefOff: "متوقف · امنح {name} حاسوبًا",
             briefResting: "يعمل · في راحة إلى أن تحتاجه مهمة",
@@ -1369,6 +1386,9 @@ const chat: DeepPartial<Translation["chat"]> = {
             notReady: "تعذّر تجهيز الحاسوب. لم يتغيّر شيء عليه. حاول مرة أخرى.",
             takeOverShared:
                 "يعمل {name} على أكثر من مهمة واحدة على هذا الحاسوب. يمكنك تولّي التحكم عندما تبقى مهمة واحدة، أو أوقف المهام الأخرى مؤقتًا أولًا.",
+            screenBackground: "نشاط في الخلفية",
+            screenBackgroundAt: "آخر تحديث الساعة {time}",
+            screenBackgroundNone: "لا يوجد تقدّم حالياً.",
         },
         memory: {
             close: "إغلاق",
