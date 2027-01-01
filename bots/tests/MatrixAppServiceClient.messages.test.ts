@@ -4,6 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 const http = vi.hoisted(() => ({ get: vi.fn(), put: vi.fn(), post: vi.fn() }));
 vi.mock('axios', () => ({ default: { create: () => http }, create: () => http }));
 
+import { readOpening } from '../matrix/BrickOpening';
 import { MatrixAppServiceClient } from '../matrix/MatrixAppServiceClient';
 
 const client = new MatrixAppServiceClient({ homeserverUrl: 'http://hs', domain: 'matrix.test', asToken: 't', hsToken: 'h' });
@@ -72,6 +73,66 @@ describe('MatrixAppServiceClient.getRecentMessages', () => {
     });
 });
 
+describe('MatrixAppServiceClient.getOldestMessages', () => {
+    beforeEach(() => {
+        http.get.mockReset();
+    });
+
+    it('reads back to the beginning and returns the oldest ones first, however many pages there are', async () => {
+        http.get
+            .mockResolvedValueOnce({ data: { chunk: [message('$6'), message('$5'), message('$4')], end: 'tok1' } })
+            .mockResolvedValueOnce({ data: { chunk: [message('$3'), message('$2'), message('$1')], end: 'tok2' } })
+            .mockResolvedValueOnce({ data: { chunk: [] } });
+        const got = await client.getOldestMessages(USER, ROOM, 2);
+        expect(got.map((one) => one.event_id)).toEqual(['$1', '$2']);
+        expect(http.get.mock.calls.every(([, config]) => config.params.dir === 'b')).toBe(true);
+        expect(http.get.mock.calls[1][1].params.from).toBe('tok1');
+    });
+
+    it('follows `end` past an empty page, and sends the filter along', async () => {
+        http.get
+            .mockResolvedValueOnce({ data: { chunk: [], end: 'tok1' } })
+            .mockResolvedValueOnce({ data: { chunk: [message('$old')] } });
+        const got = await client.getOldestMessages(USER, ROOM, 1, { types: ['m.room.message'], not_senders: [USER] });
+        expect(got.map((one) => one.event_id)).toEqual(['$old']);
+        expect(JSON.parse(http.get.mock.calls[0][1].params.filter)).toEqual({ types: ['m.room.message'], not_senders: [USER] });
+    });
+
+    it('throws when the beginning of the history was not reached, never "none"', async () => {
+        let n = 0;
+        http.get.mockImplementation(async () => ({ data: { chunk: [], end: `tok${++n}` } }));
+        await expect(client.getOldestMessages(USER, ROOM, 1)).rejects.toThrow(/not read to its beginning/);
+        expect(http.get.mock.calls.length).toBeLessThanOrEqual(40);
+    });
+
+    it('reads no more pages than the caller allows', async () => {
+        let n = 0;
+        http.get.mockImplementation(async () => ({ data: { chunk: [], end: `tok${++n}` } }));
+        await expect(client.getOldestMessages(USER, ROOM, 1, undefined, 3)).rejects.toMatchObject({ name: 'HistoryTooLong' });
+        expect(http.get).toHaveBeenCalledTimes(3);
+    });
+});
+
+describe('the greeting read-back of a long history', () => {
+    beforeEach(() => {
+        http.get.mockReset();
+    });
+
+    it('goes further back each turn until it finds the greeting behind pages of edits and notices', async () => {
+        const greeting = { ...message('$hello'), content: { msgtype: 'm.text', body: 'Hi, I am your Brick.', 'universe.brick_hello': true } };
+        // Page 0 is the newest; page 6 holds the room's first message
+        http.get.mockImplementation(async (_url: string, config: { params: { from?: string } }) => {
+            const page = Number(config.params.from ?? 0);
+            return { data: page < 6 ? { chunk: [message(`$notice${page}`)], end: String(page + 1) } : { chunk: [greeting] } };
+        });
+        const room = { bot: USER, roomId: ROOM, alone: () => true };
+        expect(await readOpening(client, room)).toEqual({ failed: true });
+        expect(await readOpening(client, room)).toEqual({ failed: true });
+        expect(await readOpening(client, room)).toEqual({ words: 'Hi, I am your Brick.' });
+        expect(http.get.mock.calls.map(([, config]) => config.params.from)).toEqual([undefined, '1', '2', '3', '4', '5', '6']);
+    });
+});
+
 describe('MatrixAppServiceClient.sendMessage hides credentials', () => {
     beforeEach(() => {
         http.put.mockReset();
@@ -95,5 +156,22 @@ describe('MatrixAppServiceClient.sendMessage hides credentials', () => {
         const plain = { msgtype: 'm.text', body: 'Design review at 1:00 PM.' };
         await client.sendMessage(USER, ROOM, plain);
         expect(http.put.mock.calls[2][1]).toBe(plain);
+    });
+});
+
+describe('a computer report outside a chat turn', () => {
+    it.each([
+        ['computer-told:j:paused:2', 'm.text', true, true],
+        ['computer-told:j:done', 'm.text', true, true],
+        ['computer-told:j:done:steps', 'm.notice', true, false],
+        ['computer-told:j:done:file', 'm.file', true, false],
+        ['computer-told:j:done', 'm.text', false, false],
+        ['reminder:computer-told:j:done', 'm.text', true, false],
+    ] as const)('projects only private job words for %s %s %s', async (key, msgtype, alone, card) => {
+        const content = { msgtype, body: 'Job status', 'net.bawes.universe.alone': alone };
+        http.put.mockResolvedValueOnce({ data: { event_id: '$accepted' } });
+        expect(await client.sendMessage(USER, ROOM, content, key)).toBe('$accepted');
+        expect(http.put.mock.calls[http.put.mock.calls.length - 1]?.[1]).toEqual(card ? { ...content, 'universe.brick_jobs': { at: expect.any(Number) } } : content);
+        expect(content).not.toHaveProperty('universe.brick_jobs');
     });
 });

@@ -64,6 +64,10 @@
         border-radius: 999px;
         background: linear-gradient(90deg, #8629fc, #4156f6);
     }
+    .meter + :global(.bp-row .bp-m) {
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
     .meter.low span {
         background: #e9c74c;
     }

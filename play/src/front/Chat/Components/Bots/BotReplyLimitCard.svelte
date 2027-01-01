@@ -42,7 +42,9 @@
         <div class="flex min-w-0 flex-col gap-0.5">
             <b class="reply-limit-title" dir="auto">
                 {#if kind === "member" || kind === "maker"}
-                    {$LL.chat.replyLimit.titleUniverseAi()}
+                    {replyLimit.noTime
+                        ? $LL.chat.replyLimit.titleUniverseAiNoTime()
+                        : $LL.chat.replyLimit.titleUniverseAi()}
                 {:else if kind === "guest"}
                     {$LL.chat.replyLimit.titleGuest()}
                 {:else}
@@ -50,7 +52,11 @@
                 {/if}
             </b>
             <p class="reply-limit-line m-0" dir="auto">
-                {#if kind === "member"}
+                {#if kind === "member" && replyLimit.noTime}
+                    {$LL.chat.replyLimit.lineMemberNoTime()}
+                {:else if kind === "maker" && replyLimit.noTime}
+                    {$LL.chat.replyLimit.lineMakerNoTime({ name })}
+                {:else if kind === "member"}
                     {$LL.chat.replyLimit.lineMember({ name, time })}
                 {:else if kind === "maker"}
                     {$LL.chat.replyLimit.lineMaker({ name, time })}

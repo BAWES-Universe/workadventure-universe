@@ -138,6 +138,13 @@ describe("ProximityChatRoom reply limit card (#1159)", () => {
         expect(get(shown.canReact)).toBe(false);
     });
 
+    it("passes on a private card that must not name a reply time", () => {
+        const event = card(nora);
+        const botReplyLimit = { ...event.botReplyLimit, noTime: true };
+        emit({ ...event, botReplyLimit });
+        expect(cards()[0]?.replyLimit).toMatchObject({ noTime: true, resetsAt: event.botReplyLimit.resetsAt });
+    });
+
     it("keeps one card per bot: a newer one takes the last one's place", () => {
         emit(card(nora));
         emit(card(nora, BOT_ID, "2026-10-27T21:00:00.000Z"));

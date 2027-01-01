@@ -16,9 +16,11 @@ import {
     type ParsedReply,
 } from "@workadventure/shared-utils/src/ReplyCards";
 import { botIdFromChatId, readBotStatusNote, type BotStatusNote } from "../../Bots/BotChatStatus";
+import { readBrickTellCard, type BrickTellCard } from "../../Bots/BrickTellCard";
 import { readCardPictures, readReplyBlocks } from "../../Bots/ReplyBlocks";
 import { readBotRoomLink, type BotRoomLink } from "../../Bots/BotRoomLink";
 import { readBotReplyLimit, type BotReplyLimit } from "../../Bots/BotReplyLimit";
+import { readBotHeld, type BotHeld } from "../../Bots/BotHeld";
 import { readBotKeyRefused, type BotKeyRefused } from "../../Bots/BotKeyRefused";
 import { readBotToolSignIn, type BotToolSignIn } from "../../Bots/BotToolSignIn";
 import { readBotGitHubAccess, type BotGitHubAccess } from "../../Bots/BotGitHubAccess";
@@ -38,6 +40,7 @@ import {
     type MadeBrick,
 } from "../../Bricks/Brick";
 import { readBrickSummary, type BrickSummary } from "../../Bricks/BrickSummary";
+import { brickHelloSender } from "../../Bricks/BrickFirstOpen";
 import { readBrickReports, readReportUnconfirmed, type BrickReport } from "../../Bricks/BrickReport";
 import { readBrickWorkNote, type BrickWorkNote } from "../../Bricks/BrickWork";
 import { LL } from "../../../../i18n/i18n-svelte";
@@ -54,13 +57,14 @@ import type {
     DeleteState,
     SharedFileInfo,
 } from "../ChatConnection";
+import { byteLimit } from "../../../FileViewer/preview/preview";
 import { canRenderAttachmentInline } from "../../../Utils/InlineMimeType";
 import { fromMatrixWaveform, secondsFromMatrixDuration } from "../../VoiceNote/VoiceNote";
 import { chatUserFactory } from "./MatrixChatUser";
 import { MatrixChatMessageReaction } from "./MatrixChatMessageReaction";
 import { MatrixChatRelation } from "./MatrixChatRelation";
 import type { MatrixMediaHold } from "./MatrixMedia";
-import { holdMatrixMedia } from "./MatrixMedia";
+import { holdMatrixMedia, matrixPreview } from "./MatrixMedia";
 import { readMediaGroup, type MediaGroupTag } from "./MatrixMediaGroup";
 import { currentDeleteState, deleteStateOf, setDeleteState } from "./MatrixDeleteState";
 
@@ -151,9 +155,23 @@ function withoutReplyFallback(body: unknown, quotedBodies: unknown[] = []): stri
 function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]): ChatMessageContent {
     const items = kinds.map((type, i) => ({ type, content: contents[i] }));
     const ready = items.filter((item) => item.content.url !== undefined);
+    const waiting = contents.filter((content) => content.loadFile);
+    const deferredFiles = waiting.length ? waiting : undefined;
     const loading = items.some(
-        (item) => item.content.url === undefined && !item.content.mediaFailed && !item.content.mediaGone
+        (item) =>
+            item.content.url === undefined &&
+            !item.content.loadFile &&
+            !item.content.mediaFailed &&
+            !item.content.mediaGone
     );
+    // A file that could not be fetched, beside files that could or that wait for a tap: it stays in the gallery as a line that says so
+    const missing = items
+        .filter((item) => item.content.url === undefined && !item.content.loadFile)
+        .map((item) => ({
+            name: item.content.filename ?? item.content.body ?? "",
+            gone: item.content.mediaGone === true,
+        }));
+    const unavailable = missing.length > 0 ? missing : undefined;
     const first = contents[0];
     // The words of a Matrix file are its body when that is not its name (MSC2530).
     const body = first.body?.trim() && first.body.trim() !== first.filename?.trim() ? first.body : "";
@@ -166,28 +184,29 @@ function galleryContent(kinds: ChatMessageType[], contents: ChatMessageContent[]
             // What the gallery holds is known before its addresses are: a notification or a list line can say it.
             fileNames: items.map((item) => item.content.filename ?? item.content.body ?? ""),
             itemTypes: items.map((item) => galleryItemType(item.type)),
-            mediaFailed: !loading && ready.length === 0 ? true : undefined,
+            deferredFiles,
+            unavailable: !loading && deferredFiles ? unavailable : undefined,
+            mediaFailed: !loading && !deferredFiles && ready.length === 0 ? true : undefined,
             mediaGone:
                 !loading && ready.length === 0 && items.every((item) => item.content.mediaGone) ? true : undefined,
             // The send was a forward: its label and note are drawn over the gallery as over any forwarded message.
             forwarded: first.forwarded,
         };
     }
-    // A file that could not be fetched, beside files that could: it stays in the gallery as a line that says so
-    const unavailable = items
-        .filter((item) => item.content.url === undefined)
-        .map((item) => ({
-            name: item.content.filename ?? item.content.body ?? "",
-            gone: item.content.mediaGone === true,
-        }));
     return {
         body,
         url: ready[0].content.url,
         urls: ready.slice(1).map((item) => item.content.url as string),
         filename: undefined,
         fileNames: ready.map((item) => item.content.filename ?? item.content.body ?? ""),
+        deferredFiles,
+        itemMedia: ready.map(({ content: { thumbnail, fileSize, requestedFile } }) => ({
+            thumbnail,
+            fileSize,
+            requestedFile,
+        })),
         itemTypes: ready.map((item) => galleryItemType(item.type)),
-        unavailable: unavailable.length > 0 ? unavailable : undefined,
+        unavailable,
         forwarded: first.forwarded,
     };
 }
@@ -230,7 +249,9 @@ export class MatrixChatMessage implements ChatMessage {
     botStatus: BotStatusNote | undefined;
     botStatusAt: number | undefined;
     roomLink: BotRoomLink | undefined;
+    tellCard: BrickTellCard | undefined;
     replyLimit: BotReplyLimit | undefined;
+    held: BotHeld | undefined;
     keyRefused: BotKeyRefused | undefined;
     toolSignIn: BotToolSignIn | undefined;
     githubAccess: BotGitHubAccess | undefined;
@@ -246,6 +267,7 @@ export class MatrixChatMessage implements ChatMessage {
     /** Set for a message that carries the cards field, drawn or not: the only words a link preview may come from. */
     wordsOutsideCards: string | undefined;
     answeredNearby: boolean;
+    brickHelloFrom: string | undefined;
     /** A Brick's fixed "what I can do" answer (#1995): shown in the person's language, with its ideas under it. */
     brickIdeas: boolean;
     /** The Bricks a Brick made while writing this answer (#1996). */
@@ -285,6 +307,7 @@ export class MatrixChatMessage implements ChatMessage {
     readonly canReact = writable(true);
     readonly canReply = writable(true);
     private isShown = false;
+    private previewLoad: AbortController | undefined;
     private mediaHold: MatrixMediaHold | undefined;
     private myReactions = new Map<string, MyReaction>();
     /** The pictures events of a Brick's card reply that were told to this message as they came (the room timeline's own are read when the cards are). */
@@ -301,14 +324,17 @@ export class MatrixChatMessage implements ChatMessage {
         this.botStatus = cards.botStatus;
         this.botStatusAt = cards.botStatusAt;
         this.roomLink = cards.roomLink;
+        this.tellCard = cards.tellCard;
         this.replyCards = cards.replyCards;
         this.wordsOutsideCards = cards.wordsOutsideCards;
         this.replyLimit = cards.replyLimit;
+        this.held = cards.held;
         this.keyRefused = cards.keyRefused;
         this.toolSignIn = cards.toolSignIn;
         this.githubAccess = cards.githubAccess;
         this.artifact = cards.artifact;
         this.answeredNearby = cards.answeredNearby;
+        this.brickHelloFrom = cards.brickHelloFrom;
         this.brickIdeas = cards.brickIdeas;
         this.brickMade = cards.brickMade;
         this.brickReports = cards.brickReports;
@@ -652,14 +678,17 @@ export class MatrixChatMessage implements ChatMessage {
             // The homeserver's clock can differ from ours: the SDK's local timestamp is the send time on our clock.
             botStatusAt: botStatus ? this.event.localTimestamp : undefined,
             roomLink: readBotRoomLink(sender, content, window.location.origin),
+            tellCard: readBrickTellCard(sender, content),
             replyCards: this.readReplyCards(sender, content),
             wordsOutsideCards: this.readWordsOutsideCards(content),
             replyLimit: readBotReplyLimit(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
+            held: readBotHeld(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             keyRefused: readBotKeyRefused(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             toolSignIn: readBotToolSignIn(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             githubAccess: readBotGitHubAccess(sender, content, this.room.getMember(sender ?? "")?.name ?? ""),
             artifact: readArtifactField(sender, content),
             answeredNearby: readAnsweredNearby(sender, content),
+            brickHelloFrom: brickHelloSender(sender, content),
             brickIdeas: readBrickIdeas(sender, content),
             brickMade: readBrickMade(sender, content),
             brickReports: readBrickReports(sender, content),
@@ -705,14 +734,17 @@ export class MatrixChatMessage implements ChatMessage {
             botStatus: this.botStatus,
             botStatusAt: this.botStatusAt,
             roomLink: this.roomLink,
+            tellCard: this.tellCard,
             replyCards: this.replyCards,
             wordsOutsideCards: this.wordsOutsideCards,
             replyLimit: this.replyLimit,
+            held: this.held,
             keyRefused: this.keyRefused,
             toolSignIn: this.toolSignIn,
             githubAccess: this.githubAccess,
             artifact: this.artifact,
             answeredNearby: this.answeredNearby,
+            brickHelloFrom: this.brickHelloFrom,
             brickIdeas: this.brickIdeas,
             brickMade: this.brickMade,
             brickReports: this.brickReports,
@@ -727,7 +759,7 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     /** Files need the access token to download (authenticated media): the URL arrives once fetched. */
-    private loadMediaUrl() {
+    private loadMediaUrl(requested = false) {
         this.releaseMedia();
         if (!this.isShown || this.type === "text" || this.event.isDecryptionFailure()) return;
         const content = this.event.getOriginalContent();
@@ -736,6 +768,38 @@ export class MatrixChatMessage implements ChatMessage {
         let mimetype =
             typeof info === "object" && info !== null ? (info as Record<string, unknown>).mimetype : undefined;
         const filename = content.filename ?? content.body;
+        if (info && typeof info === "object" && this.type !== "audio" && !/\.html?$/i.test(String(filename))) {
+            const hint = info as Record<string, unknown>;
+            const source =
+                hint.thumbnail_file ?? (content.file || this.event.isEncrypted?.() ? undefined : hint.thumbnail_url);
+            if (source) {
+                const controller = new AbortController();
+                this.previewLoad = controller;
+                matrixPreview(this.room.client, source, controller.signal)
+                    .then((thumbnail) => {
+                        if (thumbnail && !controller.signal.aborted)
+                            this.content.update((value) => ({ ...value, thumbnail }));
+                    })
+                    .catch(() => undefined);
+            }
+        }
+        if (
+            !requested &&
+            !/\.html?$/i.test(String(filename)) &&
+            info &&
+            typeof info === "object" &&
+            "size" in info &&
+            typeof info.size === "number" &&
+            info.size > byteLimit()
+        ) {
+            const loadFile = () => {
+                if (!this.isShown || this.mediaHold) return;
+                this.content.update((value) => ({ ...value, loadFile: undefined, requestedFile: true }));
+                this.loadMediaUrl(true);
+            };
+            this.content.update((value) => ({ ...value, loadFile, requestedFile: false }));
+            return;
+        }
         if (mimetype === undefined && typeof filename === "string" && /\.svg$/i.test(filename)) {
             mimetype = "image/svg+xml";
         }
@@ -759,12 +823,17 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     private releaseMedia() {
+        this.previewLoad?.abort();
+        this.previewLoad = undefined;
         this.mediaHold?.release();
         this.mediaHold = undefined;
     }
 
     private getMessageContent(): ChatMessageContent {
         const content = this.readMessageContent();
+        const info: unknown = this.event.getOriginalContent().info;
+        if (this.type !== "text" && info && typeof info === "object" && "size" in info && typeof info.size === "number")
+            content.fileSize = info.size;
         // Edited since: the edit's words are what it says now, and nothing of the forward is drawn over them
         if (this.event.getUnsigned()["m.relations"]?.["m.replace"] || this.event.isDecryptionFailure()) return content;
         const original = this.event.getOriginalContent();
@@ -799,7 +868,9 @@ export class MatrixChatMessage implements ChatMessage {
         return !(
             this.botStatus ||
             this.replyLimit ||
+            this.held ||
             this.toolSignIn ||
+            this.tellCard ||
             this.brickOffer ||
             this.appOffer ||
             this.newJobOffer ||

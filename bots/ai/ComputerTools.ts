@@ -63,7 +63,9 @@ export function computerToolDefinitions(): { type: 'function'; function: { name:
 export function computerToolsNote(): string {
     return [
         'Your computer: you have your own computer (use_computer). Choose in this order: answer yourself, then an App you have, then the computer. Use it without hesitation for any job an App or your own knowledge cannot do, such as a page that needs a real browser, files, or code.',
-        'It does one writing job at a time: a second job waits its turn, and you say so in one line. For usage or cost, use show_usage in your owner’s direct chat. Never write a figure, price, size or machine name.',
+        'In your owner’s direct chat, use show_usage for questions about usage or cost.',
+        'When they ask about working side by side, call show_jobs. You can chat, use Apps, read pages and files, and keep scheduled reminders, briefings and goal checks going while a computer job runs. Only one writing job runs at a time. Call show_jobs whenever you mention jobs from notes. Do not claim a job changed based on this card.',
+        'It does one writing job at a time: a second job waits its turn, and you say so in one line. Never say how much of their month is left, and never name a price, a size or a machine.',
         'Paying and sending the person\'s own details are theirs: you stop and ask them, you never do them alone.',
         OFFER_FILE_NOTE,
         computerControlNote(),
@@ -1077,7 +1079,7 @@ function answerWords(started: StartAnswer, context: ComputerToolContext, earlier
             return { started: false, queued: true, paused: true, ...(earlier ? { earlier: true } : {}), note: `That job is paused, and nothing new was started. Say in one short sentence that it is paused and ask whether to resume it; if they say yes, call resume_computer_job.${laterNote}` };
         }
         if (made.queuedFor === 'allowance') {
-            return { started: false, queued: true, ...(earlier ? { earlier: true } : {}), note: `It is waiting: their computer time for this month is used up. The work is kept. The job line reports the request for more only if the Universe team received it. Never claim you asked on your own. Never give a number or a price.${laterNote}` };
+            return { started: false, queued: true, ...(earlier ? { earlier: true } : {}), note: `It is waiting: their computer time for this month is used up. Say so in one sentence, that the work is kept and goes on by itself when more is available, and that they can tap Ask for more in Usage. Never give a number or a price.${laterNote}` };
         }
         if (made.queuedFor === 'turn') {
             return { started: false, queued: true, ...(earlier ? { earlier: true } : {}), note: `It is next in line: your computer does one job at a time. Say so in one line, e.g. "Will do, right after the current job. My computer does one job at a time, so this is next in line."${laterNote}` };

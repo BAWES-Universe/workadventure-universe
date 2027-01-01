@@ -10,6 +10,23 @@ import { SelectCharacterSceneName } from "./SelectCharacterScene";
 
 export const LoginSceneName = "LoginScene";
 
+/** A conversation link can collect a name before there is a login scene to leave. */
+export async function savePlayerName(name: string): Promise<void> {
+    if (isUserNameTooLong(name)) {
+        throw new NameTooLongError();
+    }
+    if (!isUserNameValid(name)) {
+        throw new NameNotValidError();
+    }
+
+    analyticsClient.validationName();
+    name = name.trim();
+    await connectionManager.saveName(name);
+    gameManager.setPlayerName(name);
+    // Also kept on this device, signed in or not: a device that kept an older name showed it again (#1192).
+    localUserStore.setName(name, localUserStore.isLogged());
+}
+
 export class LoginScene extends ResizableScene {
     private name = "";
 
@@ -44,20 +61,7 @@ export class LoginScene extends ResizableScene {
     }
 
     public async login(name: string): Promise<void> {
-        if (isUserNameTooLong(name)) {
-            throw new NameTooLongError();
-        }
-        if (!isUserNameValid(name)) {
-            throw new NameNotValidError();
-        }
-
-        analyticsClient.validationName();
-        name = name.trim();
-        await connectionManager.saveName(name);
-        gameManager.setPlayerName(name);
-        // Also kept on this device, signed in or not: a device that kept an older name showed it again (#1192).
-        localUserStore.setName(name, localUserStore.isLogged());
-
+        await savePlayerName(name);
         this.scene.stop(LoginSceneName);
         gameManager.goToNextSceneAfterName();
         this.scene.remove(LoginSceneName);
