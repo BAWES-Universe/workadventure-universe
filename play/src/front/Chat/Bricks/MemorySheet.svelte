@@ -6,6 +6,9 @@
     import PageButton from "../../external-modules/bots/components/page/PageButton.svelte";
     import { warningMessageStore } from "../../Stores/ErrorStore";
     import { botMemoryList, type MemoryItem } from "./BotMemory";
+    import { correctionList } from "./BrickCorrections";
+    import CorrectionRows from "./CorrectionRows.svelte";
+    import LearnSwitch from "./LearnSwitch.svelte";
     import { keepFocusInside } from "./keepFocusInside";
     import { myBricksStore } from "./MyBricksStore";
     import MemoryRows from "./MemoryRows.svelte";
@@ -35,6 +38,11 @@
     let asking = false;
     let busy = false;
 
+    // How they like things done (universe-ux #135): only their own Brick keeps any
+    $: corrections = mine ? correctionList(botId) : undefined;
+    $: corrections?.load().catch((error) => console.error(error));
+    $: kept = $corrections?.items.length ?? 0;
+
     onMount(() => {
         list.load().catch((error) => console.error(error));
     });
@@ -52,6 +60,7 @@
         busy = true;
         list.forgetEverything()
             .then((gone) => {
+                corrections?.load().catch((error) => console.error(error));
                 if (gone) asking = false;
                 else warningMessageStore.addWarningMessage($LL.chat.brick.memory.forgotFailed());
             })
@@ -99,17 +108,23 @@
                             >{$LL.chat.brick.memory.retry()}</PageButton
                         >
                     </div>
-                {:else if $state === "ready" && $items.length === 0}
+                {:else if $state === "ready" && $items.length + kept === 0}
                     <p class="bkg-lead" data-testid="memoryEmpty">{$LL.chat.brick.memory.leadNone({ name })}</p>
+                    {#if mine}<LearnSwitch {botId} />{/if}
                 {:else if $state === "ready"}
+                    {#if mine}<CorrectionRows {botId} />{/if}
+                    {#if kept > 0 && $items.length > 0}
+                        <h4 class="ms-about">{$LL.chat.brick.corrections.about()}</h4>
+                    {/if}
                     <MemoryRows items={$items} onForget={forget} />
+                    {#if mine}<LearnSwitch {botId} />{/if}
                 {/if}
             </div>
             {#if asking}
                 <p class="ms-ask" role="alert" data-testid="memoryAsk">{$LL.chat.brick.memory.startsFresh({ name })}</p>
             {/if}
             <div class="ms-btns">
-                {#if $items.length > 0}
+                {#if $items.length + kept > 0}
                     {#if asking}
                         <PageButton tall disabled={busy} testId="memoryKeep" on:click={() => (asking = false)}
                             >{$LL.mapEditor.edit.bots.page.about.keep()}</PageButton
@@ -194,6 +209,17 @@
         display: flex;
         flex-direction: column;
         gap: 6px;
+    }
+    .ms-about {
+        margin: 6px 4px 0;
+        padding-top: 10px;
+        border-top: 1px solid rgba(255, 255, 255, 0.08);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: rgba(244, 242, 250, 0.56);
     }
     .ms-ask {
         margin: 0;

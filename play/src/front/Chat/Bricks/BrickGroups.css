@@ -207,3 +207,14 @@ button.bkg-tap:focus-visible {
     gap: 4px;
     padding: 4px;
 }
+
+/* A row's small buttons take a 44px tap without looking taller */
+.bkg-tap .bp-btn:not(.tall) {
+    position: relative;
+}
+.bkg-tap .bp-btn:not(.tall)::after {
+    content: "";
+    position: absolute;
+    inset-block: -6px;
+    inset-inline: 0;
+}

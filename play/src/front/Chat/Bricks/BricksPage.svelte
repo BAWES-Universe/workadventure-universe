@@ -15,6 +15,7 @@
     import BrickPicture from "./BrickPicture.svelte";
     import BricksNow from "./BricksNow.svelte";
     import DeletedBrickFiles from "./DeletedBrickFiles.svelte";
+    import HandoverList from "./HandoverList.svelte";
     import {
         loadMyBricks,
         myBricksListFailed,
@@ -354,6 +355,7 @@
                         </div>
                     {/each}
                 {/if}
+                <HandoverList />
                 <DeletedBrickFiles />
             </div>
             <div class="bk-use">

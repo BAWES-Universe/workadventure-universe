@@ -26,7 +26,7 @@ import { BotRegistry } from '../server/BotRegistry';
 import { brickChangedEverywhere, listenForBrickChanges } from '../server/brickChanges';
 import { BRICK_NOT_MADE_TEXT, DmReplyService, brickMadeText } from '../server/DmReplyService';
 import { ConversationMemory } from '../memory/ConversationMemory';
-import { BRICK_MADE_KEY, BRICK_MAKE_KEY, BRICK_OFFER_KEY, COMPUTER_NEW_JOB_KEY, COMPUTER_NEW_JOB_OFFER_KEY, NOTICE_TXN_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
+import { BRICK_MADE_KEY, BRICK_MAKE_KEY, BRICK_OFFER_KEY, COMPUTER_NEW_JOB_KEY, COMPUTER_NEW_JOB_OFFER_KEY, MEMORY_UPDATED_KEY, NOTICE_TXN_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import { AIService } from '../ai/AIService';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
@@ -808,6 +808,38 @@ describe("More Bricks in a Brick's chat", () => {
         deps.reply.mockResolvedValue({ text: 'Here is the pasta recipe.', media: [], bricks: [offer], claimOffer: vi.fn(async () => null) });
         await bridge.onEvent(message('pasta?'));
         expect(client.sendMessage.mock.calls.some(([, , content]) => BRICK_OFFER_KEY in content)).toBe(false);
+    });
+
+    it('saves a correction after the answer is out, and says "Memory updated" only when it was saved (universe-ux #135)', async () => {
+        const { bridge, client, deps } = makeBridge();
+        const order: string[] = [];
+        client.sendText.mockImplementation(async () => (order.push('answer'), '$answer'));
+        client.sendMessage.mockImplementation(async () => (order.push('line'), '$line'));
+        const saveCorrection = vi.fn(async () => {
+            order.push('save');
+            return { id: 'c1', text: 'Show dinars first, then dollars.' };
+        });
+        deps.reply.mockResolvedValue({ text: 'Done, dinars first.', media: [], saveCorrection });
+        await bridge.onEvent(invite());
+
+        await bridge.onEvent(message('always show dinars first'));
+
+        expect(order).toEqual(['answer', 'save', 'line']);
+        expect(client.sendMessage.mock.calls[0]).toEqual([BRICK_USER, ROOM, { msgtype: 'm.notice', body: 'Memory updated', [MEMORY_UPDATED_KEY]: { id: 'c1', text: 'Show dinars first, then dollars.' } }, expect.any(String)]);
+
+        // Orbit would not keep it: the answer goes out alone, and nothing is claimed
+        client.sendMessage.mockClear();
+        const refused = vi.fn(async () => null);
+        deps.reply.mockResolvedValue({ text: 'Done.', media: [], saveCorrection: refused });
+        await bridge.onEvent(message('always be brief'));
+        expect(refused).toHaveBeenCalled();
+        expect(client.sendMessage.mock.calls.some(([, , content]) => MEMORY_UPDATED_KEY in content)).toBe(false);
+
+        // No answer, nothing saved
+        const unasked = vi.fn(async () => ({ id: 'c2', text: 'x' }));
+        deps.reply.mockResolvedValue({ text: '', media: [], saveCorrection: unasked });
+        await bridge.onEvent(message('again'));
+        expect(unasked).not.toHaveBeenCalled();
     });
 
     it('sends one suggestion card when two devices race it: Orbit allows the topic once', async () => {

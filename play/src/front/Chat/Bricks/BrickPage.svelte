@@ -14,6 +14,8 @@
     import BrickPicture from "./BrickPicture.svelte";
     import BrickVisitCard from "./BrickVisitCard.svelte";
     import { brickUndoDays, changeMyBrick, deleteMyBrick } from "./MyBricksStore";
+    import { loadHandovers } from "./BrickHandover";
+    import BrickHandoverPage from "./BrickHandoverPage.svelte";
 
     /**
      * A Brick's own page (game #1996), opened by a tap on its row on the Bricks page: the bot page every bot has (mock
@@ -40,9 +42,14 @@
     let didOpen = false;
     // The Brick's Apps screen (the apps it can use and what it may do with each), open over the page the same way
     let appsOpen = false;
+    // Its handover note, open over the page while its delete question waits underneath (universe-ux #145)
+    let handoverOpen = false;
+    // Offered only where a saved note can be kept: an Orbit without the list would spend a reply on a note it loses
+    let handoverKept = false;
     $: if (brick.id !== loadedFor) {
         didOpen = false;
         appsOpen = false;
+        handoverOpen = false;
     }
 
     $: if (brick.id !== loadedFor) load(brick);
@@ -51,6 +58,12 @@
         loadedFor = card.id;
         bot = undefined;
         failed = false;
+        handoverKept = false;
+        loadHandovers()
+            .then((saved) => {
+                if (loadedFor === card.id) handoverKept = saved !== undefined;
+            })
+            .catch((error) => console.error(error));
         botApiService
             .getBot(card.id)
             .then((read) => {
@@ -71,6 +84,11 @@
         openDid: () => {
             didOpen = true;
         },
+        handover: handoverKept
+            ? () => {
+                  handoverOpen = true;
+              }
+            : undefined,
         openBrickApps: () => {
             appsOpen = true;
         },
@@ -100,7 +118,14 @@
 {#if appsOpen}
     <BrickAppsPage botId={brick.id} botName={brick.name} onBack={() => (appsOpen = false)} />
 {/if}
-<div class="bkp flex h-full min-h-0 flex-col" class:hidden={didOpen || appsOpen} data-testid="brickPage">
+{#if handoverOpen}
+    <BrickHandoverPage botId={brick.id} name={brick.name} onBack={() => (handoverOpen = false)} />
+{/if}
+<div
+    class="bkp flex h-full min-h-0 flex-col"
+    class:hidden={didOpen || appsOpen || handoverOpen}
+    data-testid="brickPage"
+>
     <PanelHeader
         title={backTitle ?? $LL.chat.brick.bricks()}
         {onBack}

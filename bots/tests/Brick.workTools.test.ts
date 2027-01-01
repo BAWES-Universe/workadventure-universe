@@ -47,6 +47,7 @@ function fixture(change: Partial<WorkTurn> = {}) {
             setBrickItem: vi.fn(),
             listBrickItems: vi.fn(),
             changeBrickItem: vi.fn(),
+            setOvernight: vi.fn(),
         },
         botId: fromId,
         userId,
@@ -62,7 +63,9 @@ describe('private work tools', () => {
     it('keeps the existing task definitions intact and offers no role, route or file contents as model parameters', () => {
         const { work } = fixture();
         const ordinary = taskToolDefinitions();
-        expect(ordinary).toHaveLength(7);
+        expect(taskToolDefinitions(undefined, false)).toHaveLength(7);
+        expect(ordinary).toHaveLength(8);
+        expect(ordinary[7].function.name).toBe('think_overnight');
         expect(workNames.every(isTaskTool)).toBe(true);
         const definitions = taskToolDefinitions(work);
         expect(definitions.slice(0, ordinary.length)).toEqual(ordinary);
@@ -385,7 +388,7 @@ describe('private work tools', () => {
 
     it('tells the model to make the request complete on its own', () => {
         const { work } = fixture();
-        const [ask] = taskToolDefinitions(work).slice(7);
+        const [ask] = taskToolDefinitions(work).slice(taskToolDefinitions().length);
         expect(ask.function.description).toContain('never this chat');
         expect(ask.function.description).toContain('ask the owner to say what they mean first');
     });

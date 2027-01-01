@@ -2687,6 +2687,8 @@ export class PersistentMemory extends ConversationMemory {
             },
             pendingMedia: memory.pendingMedia ? memory.pendingMedia.map(item => ({ ...item })) : [],
             // The turn being answered belongs to the chat it is in, never to a copy in another one
+            ownWords: undefined,
+            corrections: undefined,
             pendingArtifacts: undefined,
             pendingBricks: undefined,
             answersSaved: undefined,
@@ -2701,6 +2703,7 @@ export class PersistentMemory extends ConversationMemory {
             workTurn: undefined,
             pendingWork: undefined,
             dmEventTs: undefined,
+            dmArrivedAt: undefined,
             pointedArtifacts: undefined,
             artifactCalls: undefined,
             instantCalls: undefined,
@@ -2708,6 +2711,7 @@ export class PersistentMemory extends ConversationMemory {
             computerConfirmations: undefined,
             // the turn's own state (the retry choice, and what a Stop or cancel question is answerable by) is the active chat's: another chat of the person starts with none, and never shares the object
             computerControls: undefined,
+            overnightAsk: undefined,
             computerRetry: undefined,
             sharedUncertain: undefined,
             sharedInFlight: undefined,
