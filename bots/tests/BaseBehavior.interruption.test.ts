@@ -252,6 +252,50 @@ describe('BaseBehavior interruption routing', () => {
         });
     });
 
+    describe('a Stop still being weighed when another reply is already being written', () => {
+        /** The first check is held until let; returns how to let it answer. */
+        const held = () => {
+            let answer!: (result: { action: string; message: string }) => void;
+            ai.quickClassify.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+            const checked = behavior.testHandleInterruption(SENDER, 'stop that', 'stop that');
+            return { answer, checked };
+        };
+
+        it('says the one it meant had finished, and leaves the next one and its line alone', async () => {
+            behavior.testStartGeneration(SENDER, SPACE);
+            const { answer, checked } = held();
+            behavior.testFinishGeneration(SENDER, false);
+            behavior.testStartGeneration(SENDER, SPACE);
+            const state = behavior.getState(SENDER);
+            const next = state.abortController;
+
+            answer({ action: 'cancel', message: 'stopping now' });
+
+            expect(await checked).toBe('cancelled');
+            expect(next.signal.aborted).toBe(false);
+            expect(state.isGenerating).toBe(true);
+            expect(state.messageQueue).toHaveLength(0);
+            expect(bot.sendStreamMessage.mock.calls.map((c: any[]) => c[4])).toEqual([ALREADY_FINISHED_LINE]);
+        });
+
+        it('still stops a reply that was only changed meanwhile', async () => {
+            behavior.testStartGeneration(SENDER, SPACE);
+            const { answer, checked } = held();
+            ai.quickClassify.mockResolvedValueOnce({ action: 'update', message: '' });
+            await behavior.testHandleInterruption(SENDER, 'make it a poem', 'make it a poem');
+            behavior.testStartGeneration(SENDER, SPACE);
+            const state = behavior.getState(SENDER);
+            const changed = state.abortController;
+
+            answer({ action: 'cancel', message: '' });
+
+            expect(await checked).toBe('cancelled');
+            expect(changed.signal.aborted).toBe(true);
+            expect(state.isGenerating).toBe(false);
+            expect(state.messageQueue).toHaveLength(0);
+        });
+    });
+
     it('finishGeneration: stale call from an aborted stream is ignored', () => {
         behavior.testStartGeneration(SENDER, SPACE); // generation = 1
         const state = behavior.getState(SENDER);
