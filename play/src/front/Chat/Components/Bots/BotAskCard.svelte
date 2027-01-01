@@ -91,9 +91,11 @@
     // A question card (#1661): choices instead of options, and what the person types or says counts as the answer
     $: question = shown.question;
     // The saved price stays exactly as shown. Translate only the unit on an action card.
-    $: localPrice = (text: string) =>
-        question ? text : text.replace(/( · \$\d+(?:\.\d+)?) a use$/, "$1 " + $LL.chat.botAsk.perUse());
-    $: title = localPrice(shown.title);
+    function localPrice(text: string, unit: string | undefined): string {
+        return unit ? text.replace(/( · \$\d+(?:\.\d+)?) a use$/, "$1 " + unit) : text;
+    }
+    $: unit = question ? undefined : $LL.chat.botAsk.perUse();
+    $: title = localPrice(shown.title, unit);
     $: pickedNames =
         question && answer?.picked
             ? question.choices.filter((choice) => answer?.picked?.includes(choice.id)).map((choice) => choice.label)
@@ -299,7 +301,7 @@
                             data-option={option.id}
                             on:click={() => tap({ action: "decide", option: option.id })}
                         >
-                            {localPrice(option.label)}
+                            {localPrice(option.label, unit)}
                         </button>
                     {/each}
                 </div>
@@ -349,7 +351,7 @@
         {:else if question && answer?.spoken}
             <span class="ask-who" dir="auto" data-testid="botAskAnswered">{$LL.chat.botAsk.answeredOutLoud()}</span>
         {:else if picked}
-            <span class="ask-done" dir="auto"><IconCheck />{$LL.chat.botAsk.picked({ label: localPrice(picked.label) })}</span>
+            <span class="ask-done" dir="auto"><IconCheck />{$LL.chat.botAsk.picked({ label: localPrice(picked.label, unit) })}</span>
             {#if answer?.allowedMore}
                 <div class="ask-row">
                     <span class="ask-who" dir="auto">{answer.allowedMore}</span>
