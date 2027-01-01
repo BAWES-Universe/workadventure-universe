@@ -461,7 +461,7 @@
     async function refreshToolList(serverId: string) {
         // Orbit only checked that the server answers. The bot server reads the whole list and saves it to Orbit
         // (#1654): that is what fills the server's page, so wait for it before reading the page again.
-        const couldNotRead = "Couldn't read the tools right now. Tap Test server to try again.";
+        const couldNotRead = $LL.mapEditor.edit.bots.page.tools.readToolsFailed();
         try {
             const refreshed = await botApiService.refreshMcpServerTools(botId, serverId);
             // The bot server answers 200 when it read the tools but Orbit did not get them: the page stays empty
@@ -488,7 +488,7 @@
                 // Reload servers from API to get updated lastTestResult / lastTestedAt, and the tools just saved
                 void loadServers();
             } else {
-                testError = { ...testError, [serverId]: result.error || "Connection failed" };
+                testError = { ...testError, [serverId]: result.error || $LL.mapEditor.edit.bots.page.tools.connectionFailed() };
                 // Reload servers so the persisted lastTestResult (with error details) is
                 // reflected immediately — otherwise the template won't render the error
                 // because server.lastTestResult is still null in the cached array
@@ -496,8 +496,8 @@
             }
         } catch (error) {
             console.error("[BotMcpServersEditor] Error testing MCP server:", error);
-            testError = { ...testError, [serverId]: "Connection test failed" };
-            testProblem = { ...testProblem, [serverId]: "Connection test failed" };
+            testError = { ...testError, [serverId]: $LL.mapEditor.edit.bots.page.tools.testFailed() };
+            testProblem = { ...testProblem, [serverId]: $LL.mapEditor.edit.bots.page.tools.testFailed() };
         } finally {
             testingServerId = null;
         }
@@ -857,8 +857,8 @@
         if (key) return key;
         const result = server.lastTestResult;
         if (server.authType === "oauth" && !server.oauthConnected) return notConnected(server);
-        if (!result) return "Not tested yet";
-        if (!result.success) return testError[server.id] || result.error || "Can't connect";
+        if (!result) return $LL.mapEditor.edit.bots.page.tools.notTestedYet();
+        if (!result.success) return testError[server.id] || result.error || $LL.mapEditor.edit.bots.page.tools.cannotConnect();
         const count = result.toolCount ?? 0;
         return `Can do ${count} thing${count !== 1 ? "s" : ""} · Connected`;
     }
@@ -871,8 +871,8 @@
         if (key) return key;
         const result = server.lastTestResult;
         if (server.authType === "oauth" && !server.oauthConnected) return notConnected(server);
-        if (!result) return "Not tested yet";
-        if (!result.success) return testError[server.id] || result.error || "Can't connect";
+        if (!result) return $LL.mapEditor.edit.bots.page.tools.notTestedYet();
+        if (!result.success) return testError[server.id] || result.error || $LL.mapEditor.edit.bots.page.tools.cannotConnect();
         const count = result.toolCount ?? 0;
         return `Connected · it can do ${count} thing${count !== 1 ? "s" : ""}`;
     }
@@ -1051,19 +1051,23 @@
                         >
                     {/if}
                     {#if removingServerId === server.id}
-                        <span class="mcp-m">Remove {server.name}?</span>
+                        <span class="mcp-m"
+                            >{$LL.mapEditor.edit.bots.page.tools.confirmRemoveServer({ server: server.name })}</span
+                        >
                         <button
                             type="button"
                             class="mcp-chip mcp-bad"
                             on:click={() => handleRemoveServer(server.id)}
                             disabled={removingLoading}
                         >
-                            Yes
+                            {$LL.mapEditor.edit.bots.page.tools.removeYes()}
                         </button>
-                        <button type="button" class="mcp-chip" on:click={() => (removingServerId = null)}>No</button>
+                        <button type="button" class="mcp-chip" on:click={() => (removingServerId = null)}
+                            >{$LL.mapEditor.edit.bots.page.tools.removeNo()}</button
+                        >
                     {:else}
                         <button type="button" class="mcp-chip mcp-bad" on:click={() => (removingServerId = server.id)}>
-                            Remove server
+                            {$LL.mapEditor.edit.bots.page.tools.removeServer()}
                         </button>
                     {/if}
                 </div>

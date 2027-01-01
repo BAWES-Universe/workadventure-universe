@@ -143,6 +143,21 @@ describe("a tool server the bot server found with a lost sign-in (#1819)", () =>
         expect(mocks.testBotMcpServer).not.toHaveBeenCalled();
     });
 
+    it("uses Arabic for the refused key and its replacement form", async () => {
+        loadLocale("ar-SA");
+        setLocale("ar-SA");
+        try {
+            mocks.getBotMcpServers.mockResolvedValue([server({ authType: "api-key", signInLostAt: LOST_AT })]);
+            await mountServer();
+            expect(head()).toContain("رُفض المفتاح");
+            expect(head()).toContain("مفتاح API جديد من");
+            expect(byTestId("bot-save-key")?.textContent).toContain("حفظ وتحقّق");
+            expect(byTestId("bot-test-server")?.textContent).toContain("اختبار");
+        } finally {
+            setLocale("en-US");
+        }
+    });
+
     it.each([
         ["accepted", "Working · it can do 4 things"],
         ["unchecked", "Actions available · Key not checked"],

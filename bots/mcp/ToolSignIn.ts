@@ -114,6 +114,8 @@ interface Entry {
     connectionId?: string;
     /** The refusal was met on a real call, so a list that opens does not end it (some apps list to anyone) */
     fromCall?: boolean;
+    /** Neither an ordinary success nor an open list can clear a refused pasted key. */
+    refusedKey?: boolean;
 }
 
 export interface SeenServer {
@@ -170,7 +172,7 @@ export class ToolHealth {
     /**
      * Before a server is called: whether to leave it alone now. A server whose credentials changed since it failed is tried
      * at once; otherwise it waits out its time. A server Orbit marks but this process never saw (after a restart) is
-     * adopted, and tried at once.
+     * adopted. A refused key waits for a replacement or a Test that accepted it.
      */
     shouldSkip(botId: string, server: SeenServer): boolean {
         const key = this.key(botId, server.id);
@@ -190,6 +192,7 @@ export class ToolHealth {
                 credentials: credentialsKey(server),
                 reported: true,
                 generation: ++this.generations,
+                refusedKey: !Number.isNaN(lost) && kindOf(server).kind === 'key' && !server.readyMade && server.signInLostAt !== this.replaced.get(key),
                 ...(!Number.isNaN(lost) && server.signInLostOnCall && server.signInLostAt !== this.replaced.get(key) ? { fromCall: true } : {}),
             };
             this.entries.set(key, entry);
@@ -205,15 +208,29 @@ export class ToolHealth {
             entry.reported = false;
             entry.waitMs = undefined;
             entry.fromCall = false;
+            entry.refusedKey = false;
             if (server.signInLostAt) this.replaced.set(key, server.signInLostAt);
             entry.generation = ++this.generations;
             return false;
+        }
+        if (server.signInLostAt && server.signInLostAt !== this.replaced.get(key) && kindOf(server).kind === 'key' && !server.readyMade) {
+            // A refusal recorded by Orbit supersedes a local 'no answer', even while the server was waiting for a retry.
+            const lost = Date.parse(server.signInLostAt);
+            if (!Number.isNaN(lost)) entry.sinceMs = lost;
+            entry.state = 'expired';
+            entry.refusedKey = true;
+            entry.reported = true;
         }
         // Orbit held this mark and no longer does: the sign-in was made again where this process cannot see it in the
         // credentials (an App's connection, signed in again on the Apps page, keeps the same ones). Tried at once; if it is
         // refused again, Orbit is told again, so an unchanged server is not tried at every reply.
         const orbitHolds = entry.state === 'expired' ? server.signInLostAt : server.noAnswerAt;
         if (entry.reported && !orbitHolds) {
+            if (entry.refusedKey) {
+                // Orbit already checked the replacement or accepted a Test. No second success report is needed.
+                this.entries.delete(key);
+                return false;
+            }
             entry.checkedMs = 0;
             entry.waitMs = undefined;
             entry.reported = false;
@@ -234,11 +251,11 @@ export class ToolHealth {
      * got the key accepted, a Reconnect). Ready-made Apps are reached through Orbit, which holds their sign-in, and a
      * signed-in App's token is renewed by Orbit, so both are tried again by their list as before.
      *
-     * A refusal only Orbit remembers, older than the recheck wait, no longer holds: a restart may have lost the report of
-     * a call that worked since, and only a call can show that. Refused again, it holds.
+     * Extra headers keep their usual recheck. Pasted keys stay refused across restarts, however old the mark is.
      */
     heldByCall(botId: string, server: SeenServer): boolean {
         const entry = this.entries.get(this.key(botId, server.id));
+        if (entry?.refusedKey) return entry.credentials === credentialsKey(server);
         if (!entry?.fromCall || entry.state !== 'expired' || server.readyMade === true || server.authType === 'oauth') return false;
         if (entry.credentials !== credentialsKey(server)) return false;
         // A mark from before a call that worked: Orbit has not heard of that call yet
@@ -247,6 +264,10 @@ export class ToolHealth {
         const old = this.now() - entry.sinceMs >= this.settings().recheckMs;
         if (old && entry.failedMs === undefined && !this.met.has(`${this.key(botId, server.id)}:${entry.credentials}`)) return false;
         return !(entry.reported && !server.signInLostAt);
+    }
+
+    keyRefused(botId: string, serverId: string): boolean {
+        return this.entries.get(this.key(botId, serverId))?.refusedKey === true;
     }
 
     /** Whether the mark on the server is a refusal met on a real call. */
@@ -264,7 +285,9 @@ export class ToolHealth {
         }
         const entry = this.entries.get(key);
         const now = this.now();
+        const refusedKey = state === 'expired' && kindOf(server).kind === 'key' && !server.readyMade;
         if (entry && entry.state === state) {
+            entry.refusedKey = refusedKey;
             entry.checkedMs = now;
             entry.waitMs = undefined;
             entry.credentials = credentialsKey(server);
@@ -297,6 +320,7 @@ export class ToolHealth {
             credentials: credentialsKey(server),
             reported: false,
             generation: ++this.generations,
+            refusedKey,
             ...(fromCall && state === 'expired' ? { fromCall: true } : {}),
         });
         return true;
@@ -407,7 +431,10 @@ export class ToolHealth {
             this.proven.clear();
             return;
         }
-        for (const key of [...this.entries.keys()]) if (key.startsWith(`${botId}:`)) this.entries.delete(key);
+        // A respawn cannot forget a refused key before Orbit has even received the report.
+        for (const [key, entry] of this.entries) {
+            if (key.startsWith(`${botId}:`) && !entry.refusedKey) this.entries.delete(key);
+        }
     }
 }
 

@@ -65,6 +65,13 @@ afterEach(() => {
 
 const discover = () => MCPConnector.discoverToolsWithMapping('bot-1', ORBIT, 'admin', 'svc');
 const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+// Only a Test that accepted the key clears Orbit's refusal for these credentials.
+const testAccepted = async () => {
+    delete servers[0].signInLostAt;
+    delete servers[0].signInLostOnCall;
+    servers[0].lastTestResult = { success: true, check: 'accepted' };
+    return discover();
+};
 const lastHeaders = () => sentHeaders[sentHeaders.length - 1];
 
 async function callOnce() {
@@ -137,9 +144,15 @@ describe('a key refused on a real call', () => {
         expect((await discover()).tools).toEqual([]);
     });
 
-    it('gets one real try after a restart once it is old, so a call that worked and was never heard of is not lost', async () => {
-        servers = [{ ...base, authConfig: 'key-1', signInLostAt: new Date(Date.now() - 31 * 60_000).toISOString(), signInLostOnCall: true }];
-        const { tools, issues } = await discover();
+    it.each([true, false])('waits for an accepted Test even after a restart and the usual wait (on call: %s)', async (onCall) => {
+        servers = [{ ...base, authConfig: 'key-1', signInLostAt: new Date(Date.now() - 31 * 60_000).toISOString(), signInLostOnCall: onCall }];
+        expect((await discover()).tools).toEqual([]);
+        expect(http.post).not.toHaveBeenCalled();
+        servers[0].lastTestResult = { success: true, check: 'unchecked' };
+        await MCPConnector.refreshServerTools('bot-1', 'srv-1', ORBIT, 'admin');
+        expect((await discover()).tools).toEqual([]);
+        expect(reports).toEqual([]);
+        const { tools, issues } = await testAccepted();
         expect(tools).toHaveLength(1);
         expect(issues).toEqual([]);
         callRefused = false;
@@ -150,9 +163,11 @@ describe('a key refused on a real call', () => {
         expect(servers[0].signInLostAt).toBeUndefined();
     });
 
-    it('holds again when that try is refused, a respawn included', async () => {
+    it('holds again when the first call after an accepted Test is refused, a respawn included', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         servers = [{ ...base, authConfig: 'key-1', signInLostAt: new Date(Date.now() - 31 * 60_000).toISOString(), signInLostOnCall: true }];
+        expect((await discover()).tools).toEqual([]);
+        expect((await testAccepted()).tools).toHaveLength(1);
         const { entry } = await callOnce();
         MCPConnector.noteRefused(entry, orbit, 401);
         await flush();
@@ -174,7 +189,7 @@ describe('a key refused on a real call', () => {
         expect((await discover()).tools).toEqual([]);
     });
 
-    it('is told again without counting as met again, so a call already on its way can still end it', async () => {
+    it('retries a missed refusal report and ignores a normal success until an accepted Test', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         const { entry } = await callOnce();
         http.put.mockRejectedValueOnce(new Error('down'));
@@ -187,13 +202,23 @@ describe('a key refused on a real call', () => {
         await flush();
         MCPConnector.noteWorked(entry, orbit, began);
         await flush();
+        expect(reports.map((report) => report.state)).toEqual(['expired']);
+        expect((await discover()).tools).toEqual([]);
+        const checked = await testAccepted();
+        MCPConnector.noteWorked(checked.toolServerMap.get('list_projects')!, orbit);
+        await flush();
         expect(reports.map((report) => report.state)).toEqual(['expired', 'ok']);
     });
 
-    it('is not taken up again after a call that worked, though Orbit never heard of that call', async () => {
+    it('survives an ordinary success and a respawn, then stays clear after an accepted Test even if the next report is lost', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         await refuse();
         vi.setSystemTime(Date.now() + 1_000);
+        MCPConnector.clearCache('bot-1');
+        MCPConnector.noteWorked({ botId: 'bot-1', serverId: 'srv-1', serverName: 'Stitch', serverUrl: base.serverUrl, authType: 'api-key', authConfig: 'key-1' }, orbit);
+        await flush();
+        expect((await discover()).tools).toEqual([]);
+        expect((await testAccepted()).tools).toHaveLength(1);
         http.put.mockRejectedValue(new Error('down'));
         const entry = { botId: 'bot-1', serverId: 'srv-1', serverName: 'Stitch', serverUrl: base.serverUrl, authType: 'api-key', authConfig: 'key-1' };
         MCPConnector.noteWorked(entry, orbit);
@@ -236,7 +261,7 @@ describe('a call that works', () => {
         expect(reports).toEqual([expect.objectContaining({ state: 'ok', used: true })]);
     });
 
-    it('is told again after an hour, and at once after a refusal', async () => {
+    it('is told again after an hour, and at once after a refused key passes Test', async () => {
         vi.useFakeTimers({ toFake: ['Date'] });
         callRefused = false;
         const { entry } = await callOnce();
@@ -245,6 +270,10 @@ describe('a call that works', () => {
         MCPConnector.noteWorked(entry, orbit);
         MCPConnector.noteRefused(entry, orbit, 401);
         MCPConnector.noteWorked(entry, orbit);
+        await flush();
+        expect(reports.map((report) => report.state)).toEqual(['ok', 'ok', 'expired']);
+        const accepted = await testAccepted();
+        MCPConnector.noteWorked(accepted.toolServerMap.get('list_projects')!, orbit);
         await flush();
         expect(reports.map((report) => report.state)).toEqual(['ok', 'ok', 'expired', 'ok']);
     });

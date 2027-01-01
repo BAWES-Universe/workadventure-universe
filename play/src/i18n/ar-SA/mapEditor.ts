@@ -462,6 +462,22 @@ const mapEditor: DeepPartial<Translation["mapEditor"]> = {
         bots: {
             page: {
                 tools: {
+                    newToken: "رمز جديد من {server}",
+                    newApiKey: "مفتاح API جديد من {server}",
+                    pasteItHere: "الصقه هنا",
+                    saveAndCheck: "حفظ وتحقّق",
+                    saving: "جارٍ الحفظ…",
+                    couldntSaveKey: "تعذّر حفظه. حاول مرة أخرى.",
+                    replacesOldKey: "يحلّ محلّ المفتاح السابق. سيستخدمه {bot} بدءًا من ردّه التالي.",
+                    readToolsFailed: "تعذّرت قراءة الأدوات الآن. اضغط «اختبار» للمحاولة من جديد.",
+                    testFailed: "فشل اختبار الاتصال",
+                    connectionFailed: "فشل الاتصال",
+                    cannotConnect: "تعذّر الاتصال",
+                    notTestedYet: "لم يُختبر بعد",
+                    confirmRemoveServer: "هل تريد إزالة {server}؟",
+                    removeServer: "إزالة الخادم",
+                    removeYes: "نعم",
+                    removeNo: "لا",
                     keyRefused: "المفتاح مرفوض",
                     keyRefusedAt: "رُفض المفتاح الساعة {time}",
                     keyRefusedSince: "المفتاح مرفوض · منذ {time}",

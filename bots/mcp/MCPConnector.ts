@@ -1104,6 +1104,12 @@ export class MCPConnector {
                 toolListCache.delete(cacheKey);
                 return;
             }
+            // A report may need another try. That is no reason to try the key again.
+            if (MCPConnector.health.keyRefused(botId, server.id)) {
+                toolListCache.delete(cacheKey);
+                MCPConnector.tellAgain(botId, server, orbit);
+                return;
+            }
             const cached = toolListCache.get(cacheKey);
 
             if (cached && Date.now() < cached.cachedAt + CACHE_TTL && !MCPConnector.health.heldByCall(botId, server)) {
@@ -1304,7 +1310,7 @@ export class MCPConnector {
         // As for a refusal: a call made with a replaced key says nothing about the new one
         if (this.health.isStale(botId, serverId, credentials)) return;
         // A refusal met since this call began is the newer news: this success neither ends it nor is told
-        if (this.health.failedSince(botId, serverId, Date.parse(calledAt))) return;
+        if (this.health.keyRefused(botId, serverId) || this.health.failedSince(botId, serverId, Date.parse(calledAt))) return;
         this.health.worked(botId, serverId, credentials, Date.parse(calledAt));
         const key = `${botId}:${serverId}:${credentials}:${entry.serverUrl}`;
         const marked = this.health.ok(botId, serverId, credentials);
@@ -1320,7 +1326,7 @@ export class MCPConnector {
         const id = `${botId}:${serverId}`;
         stopWorkedRetries(id);
         // A refusal met after this call, or another key, is newer than what it showed
-        const outdated = () => this.health.isStale(botId, serverId, credentials) || this.health.failedSince(botId, serverId, Date.parse(calledAt));
+        const outdated = () => this.health.keyRefused(botId, serverId) || this.health.isStale(botId, serverId, credentials) || this.health.failedSince(botId, serverId, Date.parse(calledAt));
         const send = (attempt: number): Promise<void> =>
             reportToolState(orbit, botId, serverId, 'ok', calledAt, undefined, { used: true, credential: entry.credential }).then((told) => {
                 if (told) {
@@ -1503,9 +1509,11 @@ export class MCPConnector {
                 // from a genuinely unreachable server.
                 return { error: `Tool call cancelled: ${toolName}`, outcome, cancelled: true };
             }
+            // A refused (400) or limited (429) call keeps its status, so a note about it can say which
+            const status = attempt.status === 400 || attempt.status === 429 ? { status: attempt.status } : {};
             return outcome === 'not_sent'
-                ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT }
-                : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT };
+                ? { error: NOT_SENT_ERROR, outcome, hint: NOT_SENT_HINT, ...status }
+                : { error: NO_ANSWER_ERROR, outcome, hint: MAY_HAVE_RUN_HINT, ...status };
         }
 
         if (response.error) {

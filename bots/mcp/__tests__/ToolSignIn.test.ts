@@ -88,6 +88,21 @@ describe('ToolHealth', () => {
         expect(h.shouldSkip('bot', server())).toBe(false);
     });
 
+    it('keeps a newer key refusal when Orbit removes the earlier no-answer mark', () => {
+        const { h, clock } = health();
+        const key = server({ authType: 'api-key', authConfig: 'fixture' });
+        h.fail('bot', key, 'no-answer');
+        h.reported('bot', key.id);
+        clock.now += MIN;
+        const refused = { ...key, signInLostAt: new Date(clock.now).toISOString() };
+        expect(h.shouldSkip('bot', refused)).toBe(true);
+        expect(h.issuesFor('bot', new Set([key.id]))[0]).toMatchObject({ state: 'expired', since: refused.signInLostAt });
+        clock.now += 31 * MIN;
+        expect(h.shouldSkip('bot', refused)).toBe(true);
+        expect(h.shouldSkip('bot', key)).toBe(false);
+        expect(h.issuesFor('bot', new Set([key.id]))).toEqual([]);
+    });
+
     it('tries a new sign-in or a new key at once, and keeps the mark until the server answers', () => {
         const { h } = health();
         h.fail('bot', server(), 'expired');
