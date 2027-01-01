@@ -97,6 +97,7 @@
                 rows="3"
                 maxlength="900"
                 dir="auto"
+                disabled={state === "sending"}
                 aria-label={card.buttons.find((button) => replyRequestId(button.href))?.label}
                 on:keydown|stopPropagation
                 on:keyup|stopPropagation
@@ -106,8 +107,11 @@
                 <button type="submit" class="brick-tell-button u-cta" disabled={state === "sending" || !note.trim()}
                     >{words.send()}</button
                 >
-                <button type="button" class="brick-tell-button second" on:click={() => (writingTo = undefined)}
-                    >{words.cancel()}</button
+                <button
+                    type="button"
+                    class="brick-tell-button second"
+                    disabled={state === "sending"}
+                    on:click={() => (writingTo = undefined)}>{words.cancel()}</button
                 >
             </div>
         </form>

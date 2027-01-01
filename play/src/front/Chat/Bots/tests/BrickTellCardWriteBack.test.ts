@@ -60,6 +60,25 @@ describe("Write back under the team's answer", () => {
         expect((target.querySelector("textarea") as HTMLTextAreaElement).value).toBe("Hello");
     });
 
+    it("keeps the box and Cancel still while it sends, so nothing typed is thrown away", async () => {
+        let fail: (error: unknown) => void = () => undefined;
+        actions.writeBackToTeam.mockImplementationOnce(
+            () =>
+                new Promise<boolean>((_, reject) => {
+                    fail = reject;
+                })
+        );
+        await type("Hello");
+        await tick();
+        const box = target.querySelector("textarea") as HTMLTextAreaElement;
+        expect(box.disabled).toBe(true);
+        expect(button("Cancel").disabled).toBe(true);
+        fail(new Error("offline"));
+        await vi.waitFor(() => expect(box.disabled).toBe(false));
+        expect(button("Cancel").disabled).toBe(false);
+        expect(box.value).toBe("Hello");
+    });
+
     it("asks for more with one tap, and says when there is nothing to ask for yet", async () => {
         const ended = {
             title: "",
