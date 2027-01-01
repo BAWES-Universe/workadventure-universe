@@ -712,6 +712,7 @@ export class SocialBehavior extends BaseBehavior {
         // Find and remove conversation
         for (const [playerId, state] of this.activeConversations.entries()) {
             if (state.spaceName === spaceName) {
+                state.left = true;
                 this.activeConversations.delete(playerId);
                 const config = this.config as SocialBehaviorConfig;
                 this.conversationHistory.set(playerId, Date.now());

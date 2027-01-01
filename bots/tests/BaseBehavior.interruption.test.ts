@@ -349,6 +349,25 @@ describe('BaseBehavior interruption routing', () => {
         expect(phantom).toBeFalsy();
     });
 
+    it.each(['stopped', 'left'])('a message still being checked when the person has %s starts no new reply', async (how) => {
+        behavior.testStartGeneration(SENDER, SPACE);
+        let checked!: (result: { action: string; message: string }) => void;
+        ai.quickClassify.mockReturnValueOnce(new Promise((resolve) => (checked = resolve)));
+
+        const first = behavior.testHandleInterruption(SENDER, 'and the weather?', 'and the weather?');
+        await vi.waitFor(() => expect(ai.quickClassify).toHaveBeenCalled());
+        if (how === 'stopped') {
+            ai.quickClassify.mockResolvedValueOnce({ action: 'cancel', message: '' });
+            await behavior.testHandleInterruption(SENDER, 'stop', 'stop');
+        } else {
+            behavior.getState(SENDER).left = true;
+        }
+        checked({ action: 'queue', message: '' });
+
+        expect(await first).toBe('cancelled');
+        expect(behavior.getState(SENDER).messageQueue).toHaveLength(0);
+    });
+
     it('classify failure: falls back to queue instead of dropping the message', async () => {
         behavior.testStartGeneration(SENDER, SPACE);
         ai.quickClassify.mockRejectedValueOnce(new Error('provider down'));
