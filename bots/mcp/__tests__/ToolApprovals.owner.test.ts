@@ -136,6 +136,7 @@ describe('an Ask on an App shared on a map Brick', () => {
         expect(s.sent[0].room).toBe(OWNER_ROOM);
         const card = field(s.sent[0].content);
         expect(card.lines[0]).toEqual({ text: 'Sara (Staff) asked in Headquarters' });
+        expect(card.appPrompt).toEqual({ kind: 'owner', name: 'Sara (Staff)', place: 'Headquarters' });
         expect(card.options.map((option) => option.label)).toEqual(['Allow once', 'No']);
         expect(s.orbit.created[0]).toMatchObject({ requesterKey: OWNER.uuid, askedByKey: SARA.uuid, askedIn: `dm:${ROOM}`, conversationKey: `owner:${SARA.uuid}`, rememberScope: null });
         expect(s.run).not.toHaveBeenCalled();
@@ -342,6 +343,15 @@ describe('paying or deleting for good on an App that is not shared', () => {
     const tapAsk = { ...ASK, tap: true as const };
     const ask = (s: ReturnType<typeof setup>) => s.approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: 'delete_file', entry: lent, args: ARGS, decision: tapAsk });
 
+    it('checks the current owner even when the Brick has its own server', async () => {
+        const s = setup({ allowed: false, reason: 'not_owner' });
+        const entry = { ...lent, connectionId: undefined };
+        expect(await s.approvals.propose({ botId: 'b1', roomId: ROOM, person: SARA, toolName: 'delete_file', entry, args: ARGS, decision: tapAsk })).toMatchObject({ kind: 'failed' });
+        expect(s.sent).toHaveLength(0);
+        expect(s.appUse).toHaveBeenCalledTimes(1);
+        expect(s.appUse).toHaveBeenCalledWith('b1', ENTRY.serverId, expect.objectContaining({ requesterKey: SARA.uuid, tapCheck: true }));
+    });
+
     it('shows no card to someone whose tap would not count', async () => {
         const s = setup({ allowed: false, reason: 'not_owner' });
         expect(await ask(s)).toMatchObject({ kind: 'failed', result: { error: expect.stringContaining('Only the person whose App this is') } });
@@ -408,6 +418,7 @@ describe('an App that changed actions visitors used', () => {
         const card = field(s.sent[0].content);
         expect(card.title).toBe('Dune Music changed an action');
         expect(card.lines).toEqual([{ text: 'People in Café Lobby can\'t use it until you open it again' }, { label: 'Publish a song', text: 'Now also asks for: Your page link' }]);
+        expect(card.appPrompt?.kind).toBe('reopen');
         expect(card.options.map((option) => option.label)).toEqual(['Open it again', 'Not now']);
         expect(orbit.reopenShown).toHaveBeenCalledWith('b1', 'act_1');
         expect(s.orbit.created[0]).toMatchObject({ toolName: 'universe.reopen', conversationKey: 'reopen:grant-1', requesterKey: OWNER.uuid, arguments: { actions: REOPEN.actions } });

@@ -171,6 +171,8 @@ export function askOrbitAboutAppUse(side: () => { adminApiUrl: string; serviceTo
             );
             if (response.status === 404) return { allowed: false, reason: 'gone' };
             if (response.data?.allowed === true) {
+                // Older Orbit versions can answer a tap check as an ordinary use.
+                if (request.tapCheck && response.data.tapChecked !== true) return { allowed: false, reason: 'not_owner' };
                 const shared = sharedOf(response.data?.shared);
                 const note = ownerNoteOf(response.data?.ownerNote);
                 const askOwner = askOwnerOf(response.data?.askOwner);
@@ -313,6 +315,8 @@ function forVisitor(failed: Record<string, unknown>): Record<string, unknown> {
         error: own && typeof failed.error === 'string' ? failed.error : SHARED_FAILED_LINE,
         ...(typeof failed.outcome === 'string' ? { outcome: failed.outcome } : {}),
         ...(own && typeof failed.hint === 'string' ? { hint: failed.hint } : {}),
+        // Which refusal it was carries nothing of the owner's, and a note about it needs it
+        ...(failed.status === 400 || failed.status === 429 ? { status: failed.status } : {}),
     };
 }
 

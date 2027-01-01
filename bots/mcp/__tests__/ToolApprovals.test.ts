@@ -132,7 +132,7 @@ interface Setup {
     find: ReturnType<typeof vi.fn>;
 }
 
-function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
+function setup(options: { checkOwner?: boolean; runResult?: unknown; sendFails?: boolean; entry?: ToolServerEntry | null; verdict?: GateDecision; hold?: { call: number; until: Promise<void> } } = {}): Setup {
     const orbit = new FakeOrbit();
     const sent: Setup['sent'] = [];
     const said: string[] = [];
@@ -144,6 +144,7 @@ function setup(options: { runResult?: unknown; sendFails?: boolean; entry?: Tool
     const find = vi.fn(async () => (options.entry === undefined ? ENTRY : options.entry));
     const approvals = new ToolApprovals({
         orbit: orbit as never,
+        appUse: options.checkOwner ? async (_bot, _server, request) => ({ allowed: request.tapCheck === true && request.requesterKey === SARA.uuid }) : undefined,
         cards: {
             send: async (_bot, _room, content) => {
                 if (options.sendFails) throw new Error('matrix down');
@@ -336,6 +337,23 @@ describe('showing the card', () => {
         expect(field(s.sent[0].content).waitMinutes).toBe(30);
     });
 
+    it('leaves a tap-only action unavailable if no owner can be checked for the Brick’s own server', async () => {
+        expect((await s.approvals.propose(input({ decision: { ...ASK, tap: true } }))).kind).toBe('failed');
+        expect(s.sent).toHaveLength(0);
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
+    it('never applies or offers a remembered approval to a tap-only action under any heading', async () => {
+        s = setup({ checkOwner: true });
+        s.orbit.grants.push({ id: 'g1', toolName: 'create_issue', fixed: { team: 'WEB' } });
+        const guarded = input({ decision: { ...ASK, tap: true } });
+        expect(await s.approvals.remembered(guarded)).toBe(false);
+        expect((await s.approvals.propose(guarded)).kind).toBe('waiting');
+        expect(s.orbit.actions.get('act_1')!.rememberScope).toBeNull();
+        expect(field(s.sent[0].content).options.map((option) => option.id)).not.toContain('approveAndRemember');
+        expect(s.run).not.toHaveBeenCalled();
+    });
+
     it('lets a remembered approval that covers the call run it with no card', async () => {
         s.orbit.grants.push({ id: 'g1', toolName: 'create_issue', fixed: { team: 'WEB' } });
         expect((await s.approvals.propose(input())).kind).toBe('run');
@@ -385,6 +403,27 @@ describe('Create (approve)', () => {
         expect(edit['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
         expect(field(edit).answer).toEqual({ option: 'approve', result: 'Created WEB-12' });
         expect(s.outcomes).toEqual([expect.objectContaining({ state: 'done', title: 'Create issue', result: 'Created WEB-12', person: SARA })]);
+    });
+
+    it('shows the pick on the tapped card while its tool still runs, so the next waiting card comes forward, and leaves the other card waiting', async () => {
+        let finish: (value: unknown) => void = () => undefined;
+        s.run.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+        await s.approvals.propose(input());
+        await s.approvals.propose(input({ args: { team: 'IOS', title: 'Fix sign up' } }));
+        const lastOf = (id: string) => [...s.sent].reverse().find((m) => field(m.content).id === id)!;
+        await s.approvals.handleTap('b1', ROOM, SARA, tap('act_1', 1, { action: 'decide', option: 'approve' }));
+        await settle();
+        expect(s.run).toHaveBeenCalledTimes(1);
+        // The tool has not answered yet: the tapped card is already answered (the game takes it off the waiting cards)
+        const tapped = lastOf('act_1').content;
+        expect(tapped['m.relates_to']).toEqual({ rel_type: 'm.replace', event_id: '$card0' });
+        expect(field(tapped).answer).toEqual({ option: 'approve' });
+        // The other card still waits for its own answer
+        expect(field(lastOf('act_2').content).answer).toBeUndefined();
+        finish([{ type: 'text', text: 'Created WEB-12' }]);
+        await settle();
+        await settle();
+        expect(field(lastOf('act_1').content).answer).toEqual({ option: 'approve', result: 'Created WEB-12' });
     });
 
     it('keeps data off the card but still tells the bot what came back', async () => {

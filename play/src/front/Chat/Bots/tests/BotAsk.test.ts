@@ -41,6 +41,15 @@ const FIELD = {
 const notice = (field: unknown) => ({ msgtype: "m.notice", body: "Create a Linear issue?", "universe.ask": field });
 
 describe("a card of a ready-made App's action (Ask, Do, Ignore)", () => {
+    it("keeps App labels only on an approval from a Brick and rejects unknown prompts", () => {
+        const appPrompt = { kind: "reopen", name: "Notes", place: "Office" };
+        expect(readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, appPrompt }), 0)?.appPrompt).toEqual(appPrompt);
+        expect(readBotAsk("@sara:example.test", notice({ ...FIELD, appPrompt }), 0)).toBeUndefined();
+        expect(
+            readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, appPrompt: { ...appPrompt, kind: "other" } }), 0)?.appPrompt
+        ).toBeUndefined();
+    });
+
     it("reads the Brick, its grant of the App and the App's name, and nothing that is not an id", () => {
         const app = { botId: "b1", serverId: "g1", name: "Gmail" };
         expect(readBotAsk(BOT_CHAT_ID, notice({ ...FIELD, app }), 50_000)?.app).toEqual(app);

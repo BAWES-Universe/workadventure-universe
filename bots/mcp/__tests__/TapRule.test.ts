@@ -115,6 +115,16 @@ describe('a call that pays or deletes for good', () => {
         expect(judgeAction(policy, 'GMAIL_SEND_EMAIL')).toMatchObject({ setting: 'rightAway', heading: 'deletesOrSends' });
     });
 
+    it('keeps a listed payment or permanent delete on Tap when an older Orbit omitted the field', async () => {
+        const rows = [{ name: 'delete_file', heading: 'deletesOrSends', setting: 'rightAway' }];
+        const older = served(rows);
+        expect(await gate(older).decide(call('delete_file'))).toMatchObject({ kind: 'ask', tap: true });
+        expect(await gate(older).decide(call('delete_file', { voice: true }))).toMatchObject({ kind: 'ask', tap: true });
+        expect(await gate(served(rows, { state: 'notCheckedYet' })).decide(call('delete_file'))).toMatchObject({ kind: 'ask', tap: true });
+        const app = served([{ name: 'PAY_INVOICE', heading: 'deletesOrSends', setting: 'rightAway' }], { kind: 'appActions' });
+        expect(judgeAction(app, 'PAY_INVOICE')).toMatchObject({ setting: 'asksFirst', tap: true });
+    });
+
     it('reads an older Orbit’s answer as before', () => {
         const policy = served([{ name: 'delete_file', heading: 'deletesOrSends', setting: null }]);
         expect(policy.tools.get('delete_file')).not.toHaveProperty('tap');

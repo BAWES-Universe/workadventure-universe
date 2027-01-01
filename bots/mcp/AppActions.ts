@@ -87,8 +87,8 @@ export function judgeAction(policy: Pick<ServerPolicy, 'tools' | 'settings'>, sl
     let row = policy.tools.get(slug.trim());
     if (!row) for (const tool of policy.tools.values()) if (slugKey(tool.name) === key) row = tool;
     const byName = nameRule(key);
-    // Orbit says which of its rows are a tap; an action with no row is judged by its name
-    const tap = row ? row.tap === true : paysOrDeletesByName(key);
+    // Orbit's Tap always holds. An older Orbit may omit it on a listed action.
+    const tap = row?.tap === true || paysOrDeletesByName(slug);
     const heading: ToolHeading = tap ? 'deletesOrSends' : row?.heading ? (byName ? stricterHeading(row.heading, byName) : row.heading) : (byName ?? 'deletesOrSends');
     const chosen = row?.setting ?? policy.settings[heading];
     const setting: ToolSetting = tap && chosen === 'rightAway' ? 'asksFirst' : chosen;

@@ -84,6 +84,33 @@ describe("the card a bot shows before it changes something", () => {
         await tick();
     };
 
+    it("keeps the App's action names and exact tap when showing an opening card", async () => {
+        await show(ask({
+            appPrompt: { kind: "reopen", name: "Notes", place: "Office" },
+            lines: [{ text: "Place" }, { label: "Edit a note", text: "Now also asks for: title" }],
+            options: [{ id: "approve", label: "OK" }, { id: "decline", label: "No" }],
+        }), { docked: true });
+        expect(text()).toContain("Notes changed an action");
+        expect(text()).toContain("People in Office can't use it until you open it again");
+        expect(text()).toContain("Edit a note");
+        expect(text()).toContain("Now also asks for: title");
+        expect(text()).toContain("Open it again");
+        expect(text()).toContain("Not now");
+        await click(target.querySelector('[data-option="approve"]'));
+        expect(onTap.mock.calls[0][1]).toEqual({ action: "decide", option: "approve" });
+    });
+
+    it("shows who asked, where and what on the owner's App approval", async () => {
+        await show(ask({
+            appPrompt: { kind: "owner", name: "Sara", place: "Office" },
+            lines: [{ text: "Place" }, { label: "Title", text: "My note" }],
+            options: [{ id: "approve", label: "OK" }, { id: "decline", label: "No" }],
+        }), { docked: true });
+        expect(text()).toContain("Sara asked in Office");
+        expect(text()).toContain("My note");
+        expect(text()).toContain("Allow once");
+    });
+
     it("says what will happen, whose account does it, and offers the three ways to answer", async () => {
         await show(ask(), { docked: true, position: { at: 1, total: 1 } });
         expect(text()).toContain("Linear SH needs your answer");

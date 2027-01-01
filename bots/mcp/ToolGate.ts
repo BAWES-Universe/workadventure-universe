@@ -167,7 +167,7 @@ export class ToolGate {
             if (call.voice) return refusal('voice_unchecked', `${nameOf(call)} can't be used by voice until someone picks what it may do on the App's page.`);
             const listed = policy.tools.get(call.toolName);
             // Paying or deleting for good is a tap, also on a server nobody has checked
-            if (!(listed ? listed.tap : paysOrDeletesByName(call.toolName))) return { kind: 'run' };
+            if (!listed?.tap && !paysOrDeletesByName(call.toolName)) return { kind: 'run' };
             // Orbit gives a listed tap tool its own effective choice; one it did not list goes by Deletes or sends out
             if ((listed ? listed.setting : policy.settings.deletesOrSends) === 'off') return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
             const stopped = await this.missingPermission(call, 'deletesOrSends');
@@ -190,7 +190,7 @@ export class ToolGate {
             const heading = tool?.heading ?? tool?.suggestedHeading ?? 'deletesOrSends';
             // Off holds for managers too: a heading turned off lets nothing under it through, reviewed or not, and neither does a tool turned off
             // on its own. A tool's own choice was made for the tool as it was confirmed, so it never opens an Off heading for one nobody reviewed
-            const tap = tool ? tool.tap === true : paysOrDeletesByName(call.toolName);
+            const tap = tool?.tap === true || paysOrDeletesByName(call.toolName);
             // A tap tool's choice is its own (Tap or Never); any other is held by its heading's Off and its own
             const turnedOff = tap && tool ? tool.setting === 'off' : policy.settings[heading] === 'off' || tool?.setting === 'off';
             if (turnedOff) return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
@@ -201,11 +201,13 @@ export class ToolGate {
         }
 
         const heading = tool.heading!;
+        // A policy from an older Orbit can omit the Tap field even on a listed action.
+        const tap = tool.tap || paysOrDeletesByName(call.toolName);
         // A tool's own choice wins over its heading's (Right away, Asks first, Off), as on a ready-made App's actions
         const setting = tool.setting ?? policy.settings[heading];
         if (setting === 'off') return refusal('off', `${nameOf(call)} is turned off for this Brick.`);
         // Kept for text from before anyone checked the list: voice never ran it, and does not start to by itself
-        if (call.voice && tool.notByVoice && setting === 'rightAway' && !tool.tap) {
+        if (call.voice && tool.notByVoice && setting === 'rightAway' && !tap) {
             return refusal('voice_unchecked', `${nameOf(call)} can't be used by voice yet. Someone who manages this Brick can pick Ask or Always for it on the App's page.`);
         }
 
@@ -213,8 +215,8 @@ export class ToolGate {
         if (refused) return refused;
 
         // Paying or deleting for good is never Right away
-        if (setting === 'asksFirst' || tool.tap) {
-            return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...(tool.tap ? { tap: true as const } : {}) };
+        if (setting === 'asksFirst' || tap) {
+            return { kind: 'ask', heading, notReviewed: false, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint, ...(tap ? { tap: true as const } : {}) };
         }
         return { kind: 'run', heading, policyRevision: policy.policyRevision, fingerprint: tool.fingerprint };
     }
