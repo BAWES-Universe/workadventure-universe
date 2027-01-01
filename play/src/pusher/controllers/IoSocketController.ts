@@ -940,6 +940,14 @@ export class IoSocketController {
                                             this.sendAnswerMessage(socket, answerMessage);
                                             break;
                                         }
+                                        case "privateCallQuery": {
+                                            answerMessage.answer = await socketManager.privateCalls.query(
+                                                socket,
+                                                message.message.queryMessage.query.privateCallQuery
+                                            );
+                                            this.sendAnswerMessage(socket, answerMessage);
+                                            break;
+                                        }
                                         case "ringQuery": {
                                             answerMessage.answer = await socketManager.handleRingQuery(
                                                 socket,

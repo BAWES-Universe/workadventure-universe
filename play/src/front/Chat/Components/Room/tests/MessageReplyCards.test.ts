@@ -96,6 +96,10 @@ vi.mock("../../../Bricks/BrickWorkedWith.svelte", async () => ({
 vi.mock("../../Bots/SpokenReplyControl.svelte", async () => ({
     default: (await import("./BlankStub.svelte")).default,
 }));
+// A private call's line has its own tests (Chat/Calls)
+vi.mock("../../../Calls/CallHistoryLine.svelte", async () => ({
+    default: (await import("./BlankStub.svelte")).default,
+}));
 
 import type { ChatMessage } from "../../../Connection/ChatConnection";
 import { botApiService } from "../../../../external-modules/bots/services/BotApiService";

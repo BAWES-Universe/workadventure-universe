@@ -380,6 +380,10 @@ export class MatrixChatMessage implements ChatMessage {
     }
 
     /** When it was sent or arrived, on this device's clock. */
+    get privateCallLine(): unknown {
+        return this.isDirect ? this.event.getOriginalContent()["universe.call"] : undefined;
+    }
+
     get sentHereAt(): number | undefined {
         return this.event.localTimestamp;
     }
