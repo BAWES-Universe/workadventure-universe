@@ -62,6 +62,8 @@
     export let onStartBrickTaken: () => void = () => undefined;
     /** Its logo, when the list the person came from knew it (Orbit's picture path) */
     export let logo: string | null = null;
+    /** The Apps page was opened for this Brick ("Connect an app" on its own Apps): it is offered first when it doesn't use the App */
+    export let offerBrick: { botId: string; botName: string } | undefined = undefined;
 
     $: text = $LL.chat.brick.apps;
     let page: MyAppPage | undefined;
@@ -460,6 +462,16 @@
                 {/each}
             {/if}
 
+            {#if offerBrick && !app.bricks.some((brick) => brick.botId === offerBrick?.botId) && page.canLetUse.some((brick) => brick.id === offerBrick?.botId)}
+                <PageButton
+                    tall
+                    go
+                    disabled={busy}
+                    testId="appOfferBrick"
+                    on:click={() => offerBrick && void addBrickUse(offerBrick.botId)}
+                    >{text.directory.letBrickUse({ brick: offerBrick.botName, app: app.name })}</PageButton
+                >
+            {/if}
             <div class="pg-box" data-testid="appBricksBox">
                 <h3>{text.directory.bricksUsing()}</h3>
                 {#each app.bricks as brick (brick.botId)}

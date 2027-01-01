@@ -68,7 +68,7 @@ vi.mock("../../../../external-modules/bots/services/BotApiService", () => ({
         askForApp: game.askForApp,
         connectAppWithKey: game.connectAppWithKey,
         askForAppName: game.askForAppName,
-        appLogoUrl: () => null,
+        appLogoUrl: (path: string) => `https://orbit.test${path}`,
         getMyApp: game.getMyApp,
         getMyAppUniverses: game.getMyAppUniverses,
         getUniverseApps: game.getUniverseApps,
@@ -136,6 +136,7 @@ import AppDirectoryPage from "../AppDirectoryPage.svelte";
 import AppsPage from "../AppsPage.svelte";
 import { requestAppKey } from "../AppLink";
 import { forgetMyApps } from "../AppsStore";
+import { appsForBrickStart } from "../AppsSearch";
 
 const row = (over: Record<string, unknown> = {}) => ({
     key: "slack",
@@ -645,6 +646,91 @@ describe("the Apps home and the page of an App that is not connected", () => {
             });
         });
 
+        // "Connect an app" on a Brick's own Apps: what is connected there is for that Brick
+        describe("opened for one Brick", () => {
+            beforeEach(() => {
+                game.letBrickUseApp.mockResolvedValue({});
+                game.getMyApp.mockResolvedValue(undefined);
+                appsForBrickStart.set({ botId: "b7", botName: "Linear Brick" });
+            });
+
+            it("says it is for that Brick, and adds that Brick to an App connected there before its page opens", async () => {
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                expect(words(byId("appsForBrick"))).toBe(
+                    "Connecting for Linear Brick. An App you connect here is added to Linear Brick."
+                );
+                await click("appsListRow");
+                await click("appDirectoryConnect");
+                expect(game.connect).toHaveBeenCalled();
+                expect(game.letBrickUseApp).toHaveBeenCalledWith("c1", "b7");
+                expect(byId("appPage")).not.toBeNull();
+            });
+
+            it("adds no Brick once the person stops connecting for it", async () => {
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                await click("appsForBrickStop");
+                expect(byId("appsForBrick")).toBeNull();
+                await click("appsListRow");
+                await click("appDirectoryConnect");
+                expect(game.connect).toHaveBeenCalled();
+                expect(game.letBrickUseApp).not.toHaveBeenCalled();
+            });
+
+            it("still opens the App when the Brick could not be added, and says so", async () => {
+                game.letBrickUseApp.mockRejectedValue(new Error("Maximum of 5 apps per bot reached"));
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                await click("appsListRow");
+                await click("appDirectoryConnect");
+                expect(game.letBrickUseApp).toHaveBeenCalledWith("c1", "b7");
+                expect(byId("appPage")).not.toBeNull();
+                // Back on the list, which says the Brick was not added
+                byId("appPage")?.querySelector("button")?.click();
+                await settle();
+                expect(words(byId("appsForBrickFailed"))).toBe(
+                    "Connected, but Linear Brick couldn't be added. Open the App to add it."
+                );
+            });
+
+            it("stops being for the Brick when the open page is asked to open again for no Brick", async () => {
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                expect(byId("appsForBrick")).not.toBeNull();
+                appsForBrickStart.set(null);
+                await settle();
+                expect(byId("appsForBrick")).toBeNull();
+                await click("appsListRow");
+                await click("appDirectoryConnect");
+                expect(game.letBrickUseApp).not.toHaveBeenCalled();
+            });
+
+            it("clears the could-not-add note once a later add goes through", async () => {
+                game.letBrickUseApp.mockRejectedValueOnce(new Error("Maximum of 5 apps per bot reached"));
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                await click("appsListRow");
+                await click("appDirectoryConnect");
+                byId("appPage")?.querySelector("button")?.click();
+                await settle();
+                expect(byId("appsForBrickFailed")).not.toBeNull();
+                await click("appsListRow");
+                await click("appDirectoryConnect");
+                expect(game.letBrickUseApp).toHaveBeenCalledTimes(2);
+                byId("appPage")?.querySelector("button")?.click();
+                await settle();
+                expect(byId("appsForBrickFailed")).toBeNull();
+            });
+
+            it("is not kept for a later opening that names no Brick", async () => {
+                appsForBrickStart.set(null);
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                expect(byId("appsForBrick")).toBeNull();
+            });
+        });
+
         describe("GitHub, once Orbit has Universe's own GitHub App", () => {
             const githubRow = (over: Record<string, unknown> = {}) =>
                 row({ key: "github", name: "GitHub", blurb: "Code and issues", groups: ["dev"], ...over });
@@ -790,6 +876,42 @@ describe("the Apps home and the page of an App that is not connected", () => {
                 await click("appsListRow", 0);
                 expect(byId("appDirectoryPage")).toBeNull();
                 expect(game.getMyApp).toHaveBeenCalledWith("gh1");
+            });
+
+            it("shows GitHub's logo on its row under Your Apps when it is connected through Orbit's own GitHub App", async () => {
+                game.getAppCatalog.mockResolvedValue(ownGitHub("gh1"));
+                game.getMyApps.mockResolvedValue({
+                    apps: [
+                        {
+                            id: "gh1",
+                            name: "GitHub",
+                            authType: "oauth",
+                            source: "github",
+                            connected: true,
+                            reconnectRequired: false,
+                            signInLostAt: null,
+                            connectedAt: "2026-12-03T09:00:00.000Z",
+                            lendable: false,
+                            kind: "mcp",
+                            keyLast4: null,
+                            keyMode: null,
+                            bricks: [],
+                        },
+                    ],
+                    bricks: [],
+                });
+                game.getAppDirectory.mockResolvedValue({
+                    total: 1,
+                    apps: [githubRow({ logo: "/api/me/apps/logo/github" })],
+                    nextCursor: null,
+                });
+                page = new AppsPage({ target, props: { onBack: () => {} } });
+                await settle();
+                const mine = allById("appsRow")[0];
+                expect(words(mine)).toContain("GitHub");
+                expect(mine?.querySelector("img")?.getAttribute("src")).toBe(
+                    "https://orbit.test/api/me/apps/logo/github"
+                );
             });
 
             it("waits for Orbit's list before Connect can be tapped", async () => {

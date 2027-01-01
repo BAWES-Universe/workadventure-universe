@@ -24,7 +24,7 @@ vi.mock("../../ChatBack", () => ({ leaveChat }));
 vi.mock("../../Stores/ChatStore", () => ({ bricksPageOpenStore, navChat: { switchToChat } }));
 
 import { appsPageRequest, openAppsPage, takeAppsPageRequest } from "../Apps/OpenApps";
-import { appsSearchStart } from "../Apps/AppsSearch";
+import { appsForBrickStart, appsSearchStart } from "../Apps/AppsSearch";
 import { appBrickStart, takeAppBrickStart } from "../Apps/AppLink";
 
 beforeEach(() => {
@@ -49,6 +49,13 @@ describe("opening the Apps page from a chat", () => {
         expect(get(appsSearchStart)).toBe("calendar");
         openAppsPage({ search: "   " });
         expect(get(appsSearchStart)).toBeUndefined();
+    });
+
+    it("asks for the Brick it is opened for, and for no Brick when opened without one, so an open page stops being for it", () => {
+        openAppsPage({ forBrick: { botId: "b7", botName: "Linear Brick" } });
+        expect(get(appsForBrickStart)).toEqual({ botId: "b7", botName: "Linear Brick" });
+        openAppsPage();
+        expect(get(appsForBrickStart)).toBeNull();
     });
 
     it("is answered once: the Bricks page takes the request", () => {
