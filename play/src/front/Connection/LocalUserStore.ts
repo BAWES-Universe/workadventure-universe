@@ -109,6 +109,50 @@ interface PlayerVariable {
     isPublic: boolean;
 }
 
+/**
+ * Saves a setting for next time. A storage that refuses the write (full, or blocked by the browser) costs only that:
+ * it must not break off what the setting was changed for, such as turning a device off.
+ */
+function remember(key: string, value: string): void {
+    try {
+        localStorage.setItem(key, value);
+    } catch (e) {
+        console.warn("Could not save a setting", key, e);
+    }
+}
+
+/**
+ * Reads a saved setting. A storage that throws on reading (blocked by the browser while the game runs) reads as never
+ * set: these reads happen while the camera and microphone are worked out, and an error there stalls every store, so a
+ * later "off" would never reach the device.
+ */
+function recall(key: string): string | null {
+    try {
+        return localStorage.getItem(key);
+    } catch (e) {
+        console.warn("Could not read a setting", key, e);
+        return null;
+    }
+}
+
+/** A camera or microphone choice: on when never saved, off when it cannot be read. */
+function requested(key: string): boolean {
+    try {
+        return JSON.parse(localStorage.getItem(key) || "true");
+    } catch (e) {
+        console.warn("Could not read a setting", key, e);
+        return false;
+    }
+}
+
+function forget(key: string): void {
+    try {
+        localStorage.removeItem(key);
+    } catch (e) {
+        console.warn("Could not remove a setting", key, e);
+    }
+}
+
 class LocalUserStore {
     private jwt: JwtAuthToken | undefined;
     private name: string | undefined;
@@ -118,7 +162,7 @@ class LocalUserStore {
     }
 
     getLocalUser(): LocalUser | null {
-        const data = localStorage.getItem("localUser");
+        const data = recall("localUser");
         return data ? JSON.parse(data) : null;
     }
 
@@ -194,7 +238,7 @@ class LocalUserStore {
         if (this.name) {
             return this.name;
         }
-        const value = localStorage.getItem(playerNameKey) || "";
+        const value = recall(playerNameKey) || "";
         return isUserNameValid(value) ? value : null;
     }
 
@@ -211,23 +255,23 @@ class LocalUserStore {
     }
 
     getCustomCursorPosition(): { activeRow: number; selectedLayers: number[] } | null {
-        return JSON.parse(localStorage.getItem(customCursorPositionKey) || "null");
+        return JSON.parse(recall(customCursorPositionKey) || "null");
     }
 
     getRequestedCameraState(): boolean {
-        return JSON.parse(localStorage.getItem(requestedCameraStateKey) || "true");
+        return requested(requestedCameraStateKey);
     }
 
     setRequestedCameraState(value: boolean): void {
-        localStorage.setItem(requestedCameraStateKey, JSON.stringify(value));
+        remember(requestedCameraStateKey, JSON.stringify(value));
     }
 
     getRequestedMicrophoneState(): boolean {
-        return JSON.parse(localStorage.getItem(requestedMicrophoneStateKey) || "true");
+        return requested(requestedMicrophoneStateKey);
     }
 
     setRequestedMicrophoneState(value: boolean): void {
-        localStorage.setItem(requestedMicrophoneStateKey, JSON.stringify(value));
+        remember(requestedMicrophoneStateKey, JSON.stringify(value));
     }
 
     setCharacterTextures(textureIds: string[]): void {
@@ -293,71 +337,71 @@ class LocalUserStore {
     }
 
     setAudioPlayerVolume(value: number): void {
-        localStorage.setItem(audioPlayerVolumeKey, "" + value);
+        remember(audioPlayerVolumeKey, "" + value);
     }
 
     getAudioPlayerVolume(): number {
-        return parseFloat(localStorage.getItem(audioPlayerVolumeKey) || "1");
+        return parseFloat(recall(audioPlayerVolumeKey) || "1");
     }
 
     setAudioPlayerMuted(value: boolean): void {
-        localStorage.setItem(audioPlayerMuteKey, value.toString());
+        remember(audioPlayerMuteKey, value.toString());
     }
 
     getAudioPlayerMuted(): boolean {
-        return localStorage.getItem(audioPlayerMuteKey) === "true";
+        return recall(audioPlayerMuteKey) === "true";
     }
 
     setHelpCameraSettingsShown(): void {
-        localStorage.setItem(helpCameraSettingsShown, "1");
+        remember(helpCameraSettingsShown, "1");
     }
 
     getHelpCameraSettingsShown(): boolean {
-        return localStorage.getItem(helpCameraSettingsShown) === "1";
+        return recall(helpCameraSettingsShown) === "1";
     }
 
     setFullscreen(value: boolean): void {
-        localStorage.setItem(fullscreenKey, value.toString());
+        remember(fullscreenKey, value.toString());
     }
 
     getFullscreen(): boolean {
-        return localStorage.getItem(fullscreenKey) === "true";
+        return recall(fullscreenKey) === "true";
     }
 
     setBlockAudio(value: boolean): void {
-        localStorage.setItem(blockAudio, value.toString());
+        remember(blockAudio, value.toString());
     }
     getBlockAudio(): boolean {
-        return localStorage.getItem(blockAudio) === "true";
+        return recall(blockAudio) === "true";
     }
 
     setForceCowebsiteTrigger(value: boolean): void {
-        localStorage.setItem(forceCowebsiteTriggerKey, value.toString());
+        remember(forceCowebsiteTriggerKey, value.toString());
     }
 
     getForceCowebsiteTrigger(): boolean {
-        return localStorage.getItem(forceCowebsiteTriggerKey) === "true";
+        return recall(forceCowebsiteTriggerKey) === "true";
     }
 
     setIgnoreFollowRequests(value: boolean): void {
-        localStorage.setItem(ignoreFollowRequests, value.toString());
+        remember(ignoreFollowRequests, value.toString());
     }
 
     getIgnoreFollowRequests(): boolean {
-        return localStorage.getItem(ignoreFollowRequests) === "true";
+        return recall(ignoreFollowRequests) === "true";
     }
     setDecreaseAudioPlayerVolumeWhileTalking(value: boolean): void {
-        localStorage.setItem(decreaseAudioPlayerVolumeWhileTalking, value.toString());
+        remember(decreaseAudioPlayerVolumeWhileTalking, value.toString());
     }
     getDecreaseAudioPlayerVolumeWhileTalking(): boolean {
-        return localStorage.getItem(decreaseAudioPlayerVolumeWhileTalking) === "true";
+        return recall(decreaseAudioPlayerVolumeWhileTalking) === "true";
     }
 
     setDisableAnimations(value: boolean): void {
-        localStorage.setItem(disableAnimations, value.toString());
+        remember(disableAnimations, value.toString());
     }
     getDisableAnimations(): boolean {
-        return localStorage.getItem(disableAnimations) === "true";
+        return recall(disableAnimations) === "true";
     }
 
     async setLastRoomUrl(roomUrl: string): Promise<void> {
@@ -626,11 +670,11 @@ class LocalUserStore {
     }
 
     setNotification(value: boolean): void {
-        localStorage.setItem(notification, value.toString());
+        remember(notification, value.toString());
     }
 
     getNotification(): boolean {
-        return localStorage.getItem(notification) === "true";
+        return recall(notification) === "true";
     }
 
     /** This browser's id in Your devices once Orbit saved it (#863), so it is known even while switched off. */
@@ -654,28 +698,28 @@ class LocalUserStore {
 
     /** Whether notifications were switched on or off here; null when that was never set. */
     getNotificationChoice(): boolean | null {
-        const value = localStorage.getItem(notification);
+        const value = recall(notification);
         return value === null ? null : value === "true";
     }
 
     setAllowPictureInPicture(value: boolean): void {
-        localStorage.setItem(allowPictureInPicture, value.toString());
+        remember(allowPictureInPicture, value.toString());
     }
 
     getAllowPictureInPicture(): boolean {
-        return localStorage.getItem(allowPictureInPicture) !== "false";
+        return recall(allowPictureInPicture) !== "false";
     }
 
     setChatSounds(value: boolean): void {
-        localStorage.setItem(chatSounds, value.toString());
+        remember(chatSounds, value.toString());
     }
 
     getChatSounds(): boolean {
-        return localStorage.getItem(chatSounds) !== "false";
+        return recall(chatSounds) !== "false";
     }
 
     private getFoldersOpened(): Set<string> {
-        const foldersStr = localStorage.getItem(foldersOpened);
+        const foldersStr = recall(foldersOpened);
         if (!foldersStr) {
             return new Set<string>();
         }
@@ -713,7 +757,7 @@ class LocalUserStore {
      * Media devices this browser has already seen, as "kind:label" keys (see NewMediaDevices.ts).
      */
     getKnownMediaDevices(): string[] {
-        const stored = localStorage.getItem(knownMediaDevices);
+        const stored = recall(knownMediaDevices);
         if (!stored) {
             return [];
         }
@@ -721,14 +765,14 @@ class LocalUserStore {
             return KnownMediaDevicesSchema.parse(JSON.parse(stored));
         } catch (e) {
             console.warn("Error parsing known media devices from localStorage:", e);
-            localStorage.removeItem(knownMediaDevices);
+            forget(knownMediaDevices);
             return [];
         }
     }
 
     setKnownMediaDevices(keys: string[]) {
         try {
-            localStorage.setItem(knownMediaDevices, JSON.stringify(keys));
+            remember(knownMediaDevices, JSON.stringify(keys));
         } catch (e) {
             // A full or blocked storage must not stop the device list from updating.
             console.warn("Error saving known media devices to localStorage:", e);
@@ -739,7 +783,7 @@ class LocalUserStore {
      * Device names the player asked never to be offered again ("Don't ask for this device"), see NewMediaDevices.ts.
      */
     getIgnoredNewMediaDevices(): string[] {
-        const stored = localStorage.getItem(ignoredNewMediaDevices);
+        const stored = recall(ignoredNewMediaDevices);
         if (!stored) {
             return [];
         }
@@ -747,7 +791,7 @@ class LocalUserStore {
             return KnownMediaDevicesSchema.parse(JSON.parse(stored));
         } catch (e) {
             console.warn("Error parsing ignored media devices from localStorage:", e);
-            localStorage.removeItem(ignoredNewMediaDevices);
+            forget(ignoredNewMediaDevices);
             return [];
         }
     }
@@ -756,7 +800,7 @@ class LocalUserStore {
         // Most recent last, and bounded like the known devices.
         const kept = this.getIgnoredNewMediaDevices().filter((key) => !keys.includes(key));
         try {
-            localStorage.setItem(ignoredNewMediaDevices, JSON.stringify([...kept, ...keys].slice(-100)));
+            remember(ignoredNewMediaDevices, JSON.stringify([...kept, ...keys].slice(-100)));
         } catch (e) {
             console.warn("Error saving ignored media devices to localStorage:", e);
         }
@@ -764,24 +808,24 @@ class LocalUserStore {
 
     setPreferredVideoInputDevice(deviceId?: string) {
         if (deviceId === undefined) {
-            localStorage.removeItem(preferredVideoInputDevice);
+            forget(preferredVideoInputDevice);
             return;
         }
 
-        localStorage.setItem(preferredVideoInputDevice, deviceId);
+        remember(preferredVideoInputDevice, deviceId);
     }
 
     setPreferredAudioInputDevice(deviceId?: string) {
         if (deviceId === undefined) {
-            localStorage.removeItem(preferredAudioInputDevice);
+            forget(preferredAudioInputDevice);
             return;
         }
 
-        localStorage.setItem(preferredAudioInputDevice, deviceId);
+        remember(preferredAudioInputDevice, deviceId);
     }
 
     getPreferredVideoInputDevice(): string | undefined {
-        const deviceId = localStorage.getItem(preferredVideoInputDevice);
+        const deviceId = recall(preferredVideoInputDevice);
 
         if (deviceId === null) {
             return undefined;
@@ -791,7 +835,7 @@ class LocalUserStore {
     }
 
     getPreferredAudioInputDevice(): string | undefined {
-        const deviceId = localStorage.getItem(preferredAudioInputDevice);
+        const deviceId = recall(preferredAudioInputDevice);
 
         if (deviceId === null) {
             return undefined;
@@ -806,7 +850,7 @@ class LocalUserStore {
     }
 
     getLookAroundHintSeen(): boolean {
-        return localStorage.getItem(lookAroundHintSeenKey) === "true";
+        return recall(lookAroundHintSeenKey) === "true";
     }
 
     /** The "Pick a tool on the right" hint of the room editor has been seen (a tool was picked once). */
@@ -815,7 +859,7 @@ class LocalUserStore {
     }
 
     getEditHintSeen(): boolean {
-        return localStorage.getItem(editHintSeenKey) === "true";
+        return recall(editHintSeenKey) === "true";
     }
 
     /** The objects placed most recently in the room editor, newest first, by prefab id. */
@@ -833,15 +877,12 @@ class LocalUserStore {
     }
 
     setCameraPrivacySettings(option: boolean) {
-        localStorage.setItem(cameraPrivacySettings, option.toString());
+        remember(cameraPrivacySettings, option.toString());
     }
 
+    // Read while the devices are worked out, so it writes nothing: a default needs no saving
     getCameraPrivacySettings() {
-        //if this setting doesn't exist in LocalUserStore, we set a default value
-        if (localStorage.getItem(cameraPrivacySettings) == null) {
-            localStorage.setItem(cameraPrivacySettings, "false");
-        }
-        return localStorage.getItem(cameraPrivacySettings) === "true";
+        return recall(cameraPrivacySettings) === "true";
     }
 
     private isPhone(): boolean {
@@ -849,19 +890,20 @@ class LocalUserStore {
     }
 
     setMicrophonePrivacySettings(option: boolean) {
-        localStorage.setItem(
-            this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings,
-            option.toString()
-        );
+        remember(this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings, option.toString());
     }
 
     getMicrophonePrivacySettings() {
         const key = this.isPhone() ? phoneMicrophonePrivacySettings : microphonePrivacySettings;
-        //if this setting doesn't exist in LocalUserStore, we set a default value
-        if (localStorage.getItem(key) == null) {
-            localStorage.setItem(key, this.isPhone() ? "false" : "true");
+        let stored: string | null;
+        try {
+            stored = localStorage.getItem(key);
+        } catch (e) {
+            // Unreadable, not absent: the desktop default would keep a hidden tab capturing, so stop it
+            console.warn("Could not read a setting", key, e);
+            return false;
         }
-        return localStorage.getItem(key) === "true";
+        return stored === null ? !this.isPhone() : stored === "true";
     }
 
     getAllUserProperties(context: string): Map<string, PlayerVariable> {
@@ -956,10 +998,10 @@ class LocalUserStore {
         for (const data of value.values()) {
             valueToSave.push(data);
         }
-        localStorage.setItem(emojiFavorite, JSON.stringify(valueToSave));
+        remember(emojiFavorite, JSON.stringify(valueToSave));
     }
     getEmojiFavorite(): Map<number, Emoji> | null {
-        const value = localStorage.getItem(emojiFavorite);
+        const value = recall(emojiFavorite);
         if (value == undefined) return null;
         try {
             const emojis: Emoji[] = JSON.parse(value);
@@ -970,41 +1012,41 @@ class LocalUserStore {
             });
             return map;
         } catch (e) {
-            localStorage.removeItem(emojiFavorite);
+            forget(emojiFavorite);
             console.error("The localStorage key 'emojiFavorite' format is incorrect:", e);
             return null;
         }
     }
 
     setQuickPhrases(value: QuickPhrase[]) {
-        localStorage.setItem(quickPhrases, JSON.stringify(value));
+        remember(quickPhrases, JSON.stringify(value));
     }
     getQuickPhrases(): QuickPhrase[] | null {
-        const value = localStorage.getItem(quickPhrases);
+        const value = recall(quickPhrases);
         if (value == undefined) return null;
         try {
             return arrayQuickPhrase.parse(JSON.parse(value));
         } catch (e) {
-            localStorage.removeItem(quickPhrases);
+            forget(quickPhrases);
             console.error("The localStorage key 'quickPhrases' format is incorrect:", e);
             return null;
         }
     }
 
     setSpeakerDeviceId(value: string) {
-        localStorage.setItem(speakerDeviceId, value);
+        remember(speakerDeviceId, value);
     }
 
     getSpeakerDeviceId() {
-        return localStorage.getItem(speakerDeviceId);
+        return recall(speakerDeviceId);
     }
 
     setVideoBandwidth(value: number | "unlimited") {
-        localStorage.setItem("videoBandwidth", value.toString());
+        remember("videoBandwidth", value.toString());
     }
 
     getVideoBandwidth(): number | "unlimited" {
-        const value = localStorage.getItem("videoBandwidth");
+        const value = recall("videoBandwidth");
 
         if (!value) {
             return PEER_VIDEO_RECOMMENDED_BANDWIDTH;
@@ -1018,11 +1060,11 @@ class LocalUserStore {
     }
 
     setScreenShareBandwidth(value: number | "unlimited") {
-        localStorage.setItem("screenShareBandwidth", value.toString());
+        remember("screenShareBandwidth", value.toString());
     }
 
     getScreenShareBandwidth(): number | "unlimited" {
-        const value = localStorage.getItem("screenShareBandwidth");
+        const value = recall("screenShareBandwidth");
 
         if (!value) {
             return PEER_SCREEN_SHARE_RECOMMENDED_BANDWIDTH;
@@ -1037,52 +1079,52 @@ class LocalUserStore {
 
     // Microphone noise filter: "standard" (browser), "strong" (on-device model) or "voiceOnly" (browser voice isolation)
     setNoiseFilter(value: string) {
-        localStorage.setItem("noiseFilter", value);
+        remember("noiseFilter", value);
     }
 
     getNoiseFilter(): string | null {
-        return localStorage.getItem("noiseFilter");
+        return recall("noiseFilter");
     }
 
     // Background transformation settings
     setBackgroundMode(value: string) {
-        localStorage.setItem("backgroundMode", value);
+        remember("backgroundMode", value);
     }
 
     getBackgroundMode(): string | null {
-        return localStorage.getItem("backgroundMode");
+        return recall("backgroundMode");
     }
 
     setBackgroundBlurAmount(value: number) {
-        localStorage.setItem("backgroundBlurAmount", value.toString());
+        remember("backgroundBlurAmount", value.toString());
     }
 
     getBackgroundBlurAmount(): number | null {
-        const value = localStorage.getItem("backgroundBlurAmount");
+        const value = recall("backgroundBlurAmount");
         return value ? parseInt(value) : null;
     }
 
     setBackgroundImage(value: string) {
-        localStorage.setItem("backgroundImage", value);
+        remember("backgroundImage", value);
     }
 
     getBackgroundImage(): string | null {
-        return localStorage.getItem("backgroundImage");
+        return recall("backgroundImage");
     }
 
     getRequestedStatus(): RequestedStatus | null {
-        return requestedStatusFactory.createRequestedStatus(localStorage.getItem(requestedStatus));
+        return requestedStatusFactory.createRequestedStatus(recall(requestedStatus));
     }
 
     setRequestedStatus(newStatus: RequestedStatus | null) {
-        localStorage.setItem(requestedStatus, String(newStatus));
+        remember(requestedStatus, String(newStatus));
     }
 
     getLastNotificationPermissionRequest(): string | null {
-        return localStorage.getItem("lastNotificationPermissionRequest");
+        return recall("lastNotificationPermissionRequest");
     }
     setLastNotificationPermissionRequest() {
-        localStorage.setItem("lastNotificationPermissionRequest", new Date().toString());
+        remember("lastNotificationPermissionRequest", new Date().toString());
     }
 
     setMatrixUserId(value: string | null) {
@@ -1163,7 +1205,7 @@ class LocalUserStore {
 
     //TODO : Remove duplicate code (getMatrixUserId) and change matrix id to chatID in localStorage
     getChatId(): string | null {
-        return localStorage.getItem(matrixUserId);
+        return recall(matrixUserId);
     }
 
     isGuest(): boolean {
@@ -1175,19 +1217,19 @@ class LocalUserStore {
     }
 
     getVolumeProximityDiscussion(): number {
-        return parseFloat(localStorage.getItem(volumeProximityDiscussion) || "1");
+        return parseFloat(recall(volumeProximityDiscussion) || "1");
     }
 
     setVolumeProximityDiscussion(value: number): void {
-        localStorage.setItem(volumeProximityDiscussion, `${value}`);
+        remember(volumeProximityDiscussion, `${value}`);
     }
 
     setCameraContainerHeight(ratio: number): void {
-        localStorage.setItem(cameraContainerHeightKey, ratio.toString());
+        remember(cameraContainerHeightKey, ratio.toString());
     }
 
     getCameraContainerHeight(): number {
-        const value = localStorage.getItem(cameraContainerHeightKey);
+        const value = recall(cameraContainerHeightKey);
         if (!value) {
             return 0.2; // Default value of 20%
         }
@@ -1195,11 +1237,11 @@ class LocalUserStore {
     }
 
     setChatSideBarWidth(width: number): void {
-        localStorage.setItem(chatSideBarWidthKey, width.toString());
+        remember(chatSideBarWidthKey, width.toString());
     }
 
     getChatSideBarWidth(): number {
-        const value = localStorage.getItem(chatSideBarWidthKey);
+        const value = recall(chatSideBarWidthKey);
         if (!value) {
             return INITIAL_SIDEBAR_WIDTH;
         }
@@ -1208,11 +1250,11 @@ class LocalUserStore {
     }
 
     setMapEditorSideBarWidth(width: number): void {
-        localStorage.setItem(mapEditorSideBarWidthKey, width.toString());
+        remember(mapEditorSideBarWidthKey, width.toString());
     }
 
     getMapEditorSideBarWidth(): number {
-        const value = localStorage.getItem(mapEditorSideBarWidthKey);
+        const value = recall(mapEditorSideBarWidthKey);
         if (!value) {
             return INITIAL_MAP_EDITOR_SIDEBAR_WIDTH;
         }
@@ -1221,7 +1263,7 @@ class LocalUserStore {
     }
 
     setBubbleSound(value: "ding" | "wobble"): void {
-        localStorage.setItem(bubbleSound, value);
+        remember(bubbleSound, value);
     }
 
     /**
@@ -1229,16 +1271,16 @@ class LocalUserStore {
      * for "off" and the three others by name; anything else saved is read as the default, talk and listen.
      */
     setVoiceChoice(value: VoiceChoice): void {
-        localStorage.setItem(voiceChoiceKey, value);
+        remember(voiceChoiceKey, value);
     }
 
     getVoiceChoice(): VoiceChoice {
-        const value = localStorage.getItem(voiceChoiceKey);
+        const value = recall(voiceChoiceKey);
         return VOICE_CHOICES.find((choice) => choice === value) ?? DEFAULT_VOICE_CHOICE;
     }
 
     getBubbleSound(): "ding" | "wobble" {
-        const value = localStorage.getItem(bubbleSound);
+        const value = recall(bubbleSound);
         if (value === "wobble") {
             return "wobble";
         }

@@ -36,7 +36,10 @@ vi.mock("@workadventure/simple-peer", async () => {
     }
     return { default: FakeSimplePeer };
 });
-vi.mock("../../../src/front/Stores/MediaStore", () => ({ videoBandwidthStore: readable("unlimited") }));
+vi.mock("../../../src/front/Stores/MediaStore", () => ({
+    obtainedMediaConstraintStore: readable({ audio: true, video: true }),
+    videoBandwidthStore: readable("unlimited"),
+}));
 vi.mock("../../../src/front/Stores/PeerStore", () => ({ volumeProximityDiscussionStore: readable(1) }));
 vi.mock("../../../src/front/Phaser/Components/SoundMeter", () => ({ SoundMeter: class {} }));
 vi.mock("../../../src/front/Components/Video/utils", () => ({ getSdpTransform: () => (sdp: string) => sdp }));
