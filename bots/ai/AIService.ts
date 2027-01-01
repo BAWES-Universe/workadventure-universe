@@ -8,10 +8,7 @@
  * - Usage tracking
  */
 
-import { createHash, randomUUID } from 'crypto';
-import { ReplyPlaces } from './ReplyPlaces';
-import { UsageReports } from './UsageReports';
-import { clientTurnIdOf } from '../voice/NoteTurns';
+import { createHash } from 'crypto';
 import { pointedArtifactIds, universeArtifactIdOf } from './ArtifactReferences';
 import type { ConversationMemory } from '../memory/ConversationMemory';
 import type { AdminApiService, AIProviderCredentials, BotAccessPerson, BotAiCredentialsAnswer, BotVisionPlan, InstantListing } from '../server/AdminApiService';
@@ -177,7 +174,7 @@ import {
     runArtifactTool,
     type ArtifactCard,
 } from './ArtifactTools';
-import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia, type ReplyTurn } from '../memory/ConversationMemory';
+import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
@@ -319,22 +316,6 @@ function claimedUnsavedArtifact(turn: TurnFacts, reply: string): boolean {
     return turn.guard && turn.artifactTools && !turn.artifactSaved && !turn.fileMade && claimsArtifactSaved(reply);
 }
 
-/** How often a reply that waits for another one to end asks again whether there is room for it. */
-const REPLY_ASK_AGAIN_MS = 3_000;
-
-/** Waits this long, or less when stopped. */
-function pause(ms: number, signal?: AbortSignal): Promise<void> {
-    return new Promise((resolve) => {
-        const done = () => {
-            clearTimeout(timer);
-            signal?.removeEventListener('abort', done);
-            resolve();
-        };
-        const timer = setTimeout(done, ms);
-        signal?.addEventListener('abort', done, { once: true });
-    });
-}
-
 /**
  * What two answers to one message share (#1993), so the message is recorded once: one row of usage, which is one reply
  * of the person's allowance, with the cost of both.
@@ -343,7 +324,7 @@ interface SharedUsage {
     ledger: UsageLedger;
     /** Set once a second answer is known to follow: this answer's figures wait in `held` and are not recorded. */
     hold: boolean;
-    held?: { providerId: string; tokensUsed: number; promptTokens: number; completionTokens: number; cacheReadTokens: number; cacheWriteTokens: number; latency: number; error: boolean; replyId?: string };
+    held?: { providerId: string; tokensUsed: number; promptTokens: number; completionTokens: number; cacheReadTokens: number; cacheWriteTokens: number; latency: number; error: boolean };
 }
 
 /** How one answer of a turn differs from an ordinary one (#1993). */
@@ -378,7 +359,7 @@ function sentOnlyTo(options: TurnOptions | undefined, playerId: number | undefin
 /** `unasked`: the model was never asked, so nothing was bought. */
 export type TalkAnswer = { text: string } | { replyLimit: ReplyLimitReached } | { failed: true; unasked?: true };
 
-type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean; replyId?: string };
+type UsageTalker = { channel: 'dm' | 'nearby' | 'task'; userId?: string; isGuest?: boolean; greeting?: boolean; runId?: string; eventId?: string; imageRead?: boolean };
 
 /**
  * Whose look at an image Universe AI's vision takes (G7): the bot and the person who sent or opened it. The look is reported as that person's
@@ -1567,17 +1548,6 @@ export class AIService {
         return this.getProviderCredentials(selected.providerId);
     }
 
-    /** The places of the replies being made here, in people's limits. */
-    private readonly replyPlaces = new ReplyPlaces();
-
-    /** The usage reports Orbit has not confirmed yet. */
-    private readonly usageReports = new UsageReports();
-
-    /** The server is stopping: the usage reports Orbit has not confirmed go once more. */
-    sendUnconfirmedUsage(): Promise<void> {
-        return this.usageReports.sendUnconfirmed();
-    }
-
     /** The fixed lines resting bots have said (#374): the same line twice in a row is not a repetition to fix. */
     private readonly restingLines = new Set<string>();
 
@@ -1606,14 +1576,9 @@ export class AIService {
         if (instantTurn) instantTurn.over = false;
         // The cards of the reply being written again are dropped with it, so the new attempt may show its own (show_cards refuses a second set)
         if (isRetry && memory) delete memory.pendingCards;
-        // This message's reply and its id; a reply written again is the same one
-        if (!isRetry && memory) memory.replyTurn = {};
-        const replyTurn = isRetry ? undefined : memory?.replyTurn;
         try {
             yield* this.streamBotResponse(...args);
         } finally {
-            // Ended without reporting any usage: the place it held is free again
-            if (replyTurn?.replyId) this.replyPlaces.giveBack(botId, replyTurn.replyId);
             // However the turn ends, the Instant tasks it ran get their receipts closed once (game #2053)
             await this.endInstantTurn(botId, memory?.userUuid, instantTurn, adminApiService);
         }
@@ -1643,12 +1608,8 @@ export class AIService {
         greeting = false
     ): AsyncGenerator<AIStreamChunk> {
         const turn: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false };
-        // This turn's own holder of its reply's id, taken before anything is waited for: a newer turn of this person puts its own in memory
-        const replyTurn = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.replyTurn : undefined;
         // Direct messages have no bot on the map: their first answer passes no client, and their second try (after a repeat) a null one
         const hearing = spaceName !== undefined && botClient ? { spaceName, botClient } : undefined;
-        // Said aloud nearby: read now, before looking for a waiting card uses the mark up
-        if (!isRetry && replyTurn && hearing && channel === 'world' && playerId !== undefined) replyTurn.saidAloud = hearing.botClient.saidOutLoud?.(hearing.spaceName, playerId) === true;
         // A new turn starts with nothing held, whatever an earlier one that was cut short left behind
         if (!isRetry) hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
         // Who else reads this reply (#1993). With other people in the bubble or meeting room it is built again from only
@@ -1668,7 +1629,7 @@ export class AIService {
         const usage: SharedUsage | undefined = watch ? { ledger: new UsageLedger(), hold: false } : undefined;
         const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : undefined;
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
-            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options, replyTurn);
+            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
         if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
             yield { content: '', done: true } as AIStreamChunk;
@@ -1716,8 +1677,7 @@ export class AIService {
                     { botId, playerId, message, chatInstructions, providerId, spaceName: hearing.spaceName, botClient: hearing.botClient, adminApiService, abortSignal, images, name },
                     usage,
                     said,
-                    emotionBlockOf(watch.after),
-                    replyTurn
+                    emotionBlockOf(watch.after)
                 );
                 return;
             }
@@ -1988,9 +1948,7 @@ export class AIService {
         /** What everyone already read of the first answer, before the marker. */
         saidBefore: string,
         /** The emotion block of the first answer, which was made without anything private. */
-        emotionBlock: string,
-        /** This turn's holder of its reply's id. */
-        replyTurn: ReplyTurn | undefined
+        emotionBlock: string
     ): AsyncGenerator<AIStreamChunk> {
         const { botId, playerId, spaceName, botClient } = ask;
         const startTime = Date.now();
@@ -2002,7 +1960,7 @@ export class AIService {
             botId, playerId, ask.message, ask.chatInstructions, ask.providerId, spaceName,
             this.conversationMemory.getConversationContext(botId, playerId), botClient, ask.adminApiService, ask.abortSignal, ask.images,
             'world', undefined, undefined, undefined, true, undefined, false,
-            { onlyForThem: true, rules: [onlyForThemRule(ask.name)], usage }, replyTurn
+            { onlyForThem: true, rules: [onlyForThemRule(ask.name)], usage }
         )) {
             if (chunk.done) last = chunk;
             else if (chunk.reset) written = '';
@@ -2070,7 +2028,7 @@ export class AIService {
             ...(held.cacheReadTokens || held.cacheWriteTokens ? { cacheReadTokens: held.cacheReadTokens, cacheWriteTokens: held.cacheWriteTokens } : {}),
             latency: held.latency,
             error: held.error,
-        }, usage.ledger.summary(), { ...this.usageTalker(botId, playerId, 'world', false), ...(held.replyId ? { replyId: held.replyId } : {}) }).catch(() => {});
+        }, usage.ledger.summary(), this.usageTalker(botId, playerId, 'world', false)).catch(() => {});
     }
 
     /**
@@ -2126,9 +2084,7 @@ export class AIService {
          */
         greeting = false,
         /** In a group (#1993): the answer everyone reads, or the one that goes to its person alone. */
-        options?: TurnOptions,
-        /** This turn's holder of its reply's id (`generateBotResponseStream` made it). */
-        replyTurn?: ReplyTurn
+        options?: TurnOptions
     ): AsyncGenerator<AIStreamChunk> {
         const startTime = Date.now();
         // What each call to the provider cost, priced as it finishes; the reply's cost is their sum (#1173). Two answers
@@ -2169,8 +2125,6 @@ export class AIService {
         // holds its own list, so a turn that a newer message replaced can't add to the newer one's
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         const computerTurn = computerRequest(turnMemory, message);
-        // A reply written again keeps the id its limits were asked with; a greeting has none
-        let replyId = isRetry ? replyTurn?.replyId : undefined;
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
         // Buffer for content received before tool calls are detected
@@ -2202,36 +2156,15 @@ export class AIService {
             // would run on. At a limit nothing is called and nothing is tracked; the caller shows the fixed card. A retry
             // makes the same reply again, already allowed, so it is never asked twice.
             if (talker.userId && !isRetry && !greeting) {
-                // A direct message is named by its own event, so another server taking it up names the same reply
-                const asked = replyTurn ? (channel === 'dm' && turnMemory?.dmEventId ? clientTurnIdOf(turnMemory.dmEventId) : randomUUID()) : undefined;
-                const ask = async () =>
-                    (adminApiService || this.adminApiService).checkReplyAllowance?.(botId, {
-                        userId: talker.userId!,
-                        ...(talker.isGuest !== undefined ? { isGuest: talker.isGuest } : {}),
-                        source: resolved.source,
-                        ...(asked ? { replyId: asked } : {}),
-                    });
-                let allowance = await ask();
-                // Only replies still being made are in the way: a typed message waits a short while for one to end. Something
-                // said aloud gets the card at once
-                if (!replyTurn?.saidAloud) {
-                    const { limits } = (resolved as Extract<ResolvedProvider, { resting: false }>).config;
-                    const giveUpAt = Date.now() + (limits ?? BOT_LIMIT_DEFAULTS).waitSeconds * 1000;
-                    while (allowance && 'limit' in allowance && allowance.waiting && Date.now() < giveUpAt) {
-                        await pause(REPLY_ASK_AGAIN_MS, abortSignal);
-                        // Stopped while it waited: whoever stopped it says so
-                        if (abortSignal?.aborted) return;
-                        allowance = await ask();
-                    }
-                }
+                const allowance = await (adminApiService || this.adminApiService).checkReplyAllowance?.(botId, {
+                    userId: talker.userId,
+                    ...(talker.isGuest !== undefined ? { isGuest: talker.isGuest } : {}),
+                    source: resolved.source,
+                });
                 if (allowance && 'limit' in allowance) {
                     const { limit, resetsAt, who } = allowance;
                     yield { content: '', done: true, replyLimit: { limit, resetsAt, who }, metadata: { tokensUsed: 0, latency: Date.now() - startTime } };
                     return;
-                }
-                if (allowance && replyTurn && asked) {
-                    replyId = replyTurn.replyId = asked;
-                    this.replyPlaces.hold(botId, asked, adminApiService || this.adminApiService);
                 }
             }
 
@@ -4225,7 +4158,6 @@ ${toolsOffClosing()}`;
                     cacheReadTokens: cacheLedger.read + (before?.cacheReadTokens ?? 0),
                     cacheWriteTokens: cacheLedger.write + (before?.cacheWriteTokens ?? 0),
                     error: error || ourFault,
-                    ...(replyId ? { replyId } : {}),
                 };
                 if (options?.usage?.hold && !replyThrew) {
                     // A second answer follows: it records both
@@ -4239,7 +4171,7 @@ ${toolsOffClosing()}`;
                         ...(figures.cacheReadTokens || figures.cacheWriteTokens ? { cacheReadTokens: figures.cacheReadTokens, cacheWriteTokens: figures.cacheWriteTokens } : {}),
                         latency,
                         error: figures.error,
-                    }, ledger.summary(), { ...this.usageTalker(botId, playerId, channel, greeting), ...(replyId ? { replyId } : {}) }).catch(err => {
+                    }, ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(err => {
                         // Always log errors, even without debug mode
                         console.error('[AIService] Failed to track usage:', err);
                         if (err instanceof Error) {
@@ -4287,7 +4219,7 @@ ${toolsOffClosing()}`;
                 tokensUsed: 0,
                 latency,
                 error: true,
-            }, usageRecorded ? null : ledger.summary(), { ...this.usageTalker(botId, playerId, channel, greeting), ...(replyId ? { replyId } : {}) }).catch(() => {});
+            }, usageRecorded ? null : ledger.summary(), this.usageTalker(botId, playerId, channel, greeting)).catch(() => {});
 
             // Yield error chunk — content was already streamed word-by-word
             // so don't replay preToolBuffer (would duplicate on frontend).
@@ -4348,10 +4280,6 @@ ${toolsOffClosing()}`;
         turn: TurnCost | null,
         talker?: UsageTalker
     ): Promise<boolean> {
-        // The report takes the reply's held place over, once Orbit has it. A failed try leaves it: the reply may be written again,
-        // and the end of the turn gives it back
-        const replyId = talker?.replyId && !metadata.error ? talker.replyId : undefined;
-        if (replyId) this.replyPlaces.reported(botId, replyId);
         try {
             const cost: TurnCost = turn ?? {
                 basis: 'priced',
@@ -4370,9 +4298,8 @@ ${toolsOffClosing()}`;
             const promptTokens = Math.max(metadata.promptTokens || 0, estimate ? estimate.inputTokens + estimate.cachedTokens + estimate.cacheWriteTokens : 0);
             const completionTokens = Math.max(metadata.completionTokens || 0, estimate ? estimate.outputTokens + estimate.reasoningTokens : 0);
 
-            // Made once, so a report sent again is the very same one, under the same id
-            const report: Parameters<AdminApiService['trackAIUsage']>[0] = {
-                reportId: randomUUID(),
+            // Track via Admin API
+            const counted = await this.adminApiService.trackAIUsage({
                 botId,
                 providerId,
                 tokensUsed: Math.max(metadata.tokensUsed || 0, estimate ? promptTokens + completionTokens : 0),
@@ -4393,24 +4320,13 @@ ${toolsOffClosing()}`;
                 error: metadata.error || false,
                 timestamp: new Date().toISOString(),
                 ...(talker ?? {}),
-            };
-            const send = () => this.adminApiService.trackAIUsage(report);
+            });
 
-            // Work one Brick does for another is sent again its own way (countWorkCall), never both
-            const counted = talker?.runId?.startsWith('work:')
-                ? (await send()) !== false
-                : await this.usageReports.send(send, (saved) => {
-                      if (!replyId) return;
-                      if (saved) this.replyPlaces.confirmed(botId, replyId);
-                      else this.replyPlaces.lost(botId, replyId);
-                  });
-
-            if (counted && (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true')) {
+            if (process.env.NODE_ENV === 'development' || process.env.ENABLE_BOT_DEBUG === 'true') {
                 console.log(`[AIService] Usage tracked successfully for ${providerId}`);
             }
-            return counted;
+            return counted !== false;
         } catch (error) {
-            if (replyId) this.replyPlaces.lost(botId, replyId);
             // Fire-and-forget: don't throw
             console.error('[AIService] Error tracking usage:', error);
             if (process.env.ENABLE_BOT_DEBUG === 'true' && error instanceof Error) {
@@ -5791,7 +5707,7 @@ ${toolsOffClosing()}`;
                 summary,
                 { channel: 'task', runId: opts.usage.runId, eventId: `${opts.usage.attempt}.${round}`, ...(opts.usage.userId ? { userId: opts.usage.userId } : {}) }
             );
-            // Only work one Brick does for another goes no further uncounted. A goal's or task's waits for one try, and its report goes on being sent by itself
+            // Only work one Brick does for another waits on its report: a goal's or task's is sent once, as before
             if (!opts.usage.runId.startsWith('work:')) await report();
             else if (!(await this.countWorkCall(report))) return { ended: 'failed', error: 'The call could not be counted' };
             if (errored) {
@@ -8883,29 +8799,15 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
         signal: AbortSignal;
         /** Asked right before the model is: false once the turn may not be worked on any more. */
         stillOn?: () => Promise<boolean>;
-        /** The id this reply holds its place in the limits under (a voice note's turn id). */
-        replyId?: string;
     }): Promise<TalkAnswer> {
-        const { botId, providerId, userId, signal, replyId } = input;
+        const { botId, providerId, userId, signal } = input;
         const startedAt = Date.now();
         const resolved = await this.resolveProvider(providerId, botId, this.brickAsk(botId, userId));
         // Narrowed by the field: the compiler here does not narrow on `resting`
         if ('line' in resolved) return { text: resolved.line };
-        const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source, ...(replyId ? { replyId } : {}) });
+        const allowance = await this.adminApiService.checkReplyAllowance?.(botId, { userId, isGuest: false, source: resolved.source });
         if (allowance && 'limit' in allowance) return { replyLimit: { limit: allowance.limit, resetsAt: allowance.resetsAt, who: allowance.who } };
-        if (allowance && replyId) this.replyPlaces.hold(botId, replyId, this.adminApiService);
-        const giveBack = () => replyId && this.replyPlaces.giveBack(botId, replyId);
-        let stopped: boolean;
-        try {
-            stopped = signal.aborted || (!!input.stillOn && !(await input.stillOn()));
-        } catch (error) {
-            giveBack();
-            throw error;
-        }
-        if (stopped) {
-            giveBack();
-            return { failed: true, unasked: true };
-        }
+        if (signal.aborted || (input.stillOn && !(await input.stillOn()))) return { failed: true, unasked: true };
 
         const { config } = resolved;
         const ledger = new UsageLedger();
@@ -8937,20 +8839,13 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
             (signal.aborted
                 ? { basis: 'unknown', micros: null, source: null, version: null, usage: { inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 } }
                 : null);
-        // Never waited for: a person holding a device hears the answer now, and the report goes on being sent if it must
-        void this.trackUsage(botId, config.providerId, { ...counts, latency: Date.now() - startedAt, error: failed }, cost, { channel: 'dm', userId, isGuest: false, ...(replyId ? { replyId } : {}) });
-        if (failed) giveBack();
+        await this.trackUsage(botId, config.providerId, { ...counts, latency: Date.now() - startedAt, error: failed }, cost, { channel: 'dm', userId, isGuest: false });
         if (resolved.source === 'own-key' && !signal.aborted) {
             // 401 and 403 mean the provider turned the key down
             const report = failed ? ({ ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } as const) : ({ ok: true } as const);
             this.adminApiService.reportAiHealth(botId, { ...report, ...this.healthSentOn(config, !!resolved.forOthers) }).catch(() => {});
         }
         return failed || signal.aborted ? { failed: true } : { text: text.trim() };
-    }
-
-    /** A voice note was dealt with: if no reply was asked for it, it stops counting as one on its way. */
-    noReplyFor(botId: string, turnId: string): void {
-        this.replyPlaces.noReply(botId, clientTurnIdOf(turnId), this.adminApiService);
     }
 
     /**

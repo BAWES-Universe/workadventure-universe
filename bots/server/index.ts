@@ -362,7 +362,6 @@ async function setupMatrix(): Promise<void> {
         rooms: botRegistry,
         uploadAttachment,
         noteHearing: (noteHearing = sharedNoteHearing(adminApiService)) ?? undefined,
-        noteDone: (botId, eventId) => aiService.noReplyFor(botId, eventId),
         noteLanguages: (botId, person) => dmReplyService.typedLanguagesFor(botId, person),
         restingLine: (config, text, asker) => dmReplyService.restingLine(config, text, asker),
         waiting: botRegistry,
@@ -550,7 +549,7 @@ async function shutdown(signal: string) {
         fileReadingWatch?.stop();
         
         // Then what takes time: direct messages, the API server, the Bricks and their memory
-        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, devices: deviceTurns, api: botAPI, bots: botManager, reports: aiService });
+        await stopInOrder({ router: matrixRouter, bridge: matrixBridge, purges: chatPurges, devices: deviceTurns, api: botAPI, bots: botManager });
         
         process.exit(0);
     } catch (error) {

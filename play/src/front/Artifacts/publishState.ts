@@ -82,7 +82,8 @@ export function publishWhen(
     const clock = clockLabel(date, locale);
     if (days === 0) return `${words.today} ${clock}`;
     if (days === 1) return `${words.yesterday} ${clock}`;
-    const day = date.toLocaleDateString(locale.toLowerCase().startsWith("ar") ? "ar" : "en-US", {
+    // The same digits as the clock beside it
+    const day = date.toLocaleDateString(locale.toLowerCase().startsWith("ar") ? "ar-u-nu-arab" : "en-US", {
         month: "short",
         day: "numeric",
         ...(date.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}),

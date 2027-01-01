@@ -332,8 +332,6 @@ export interface MatrixDmBridgeDeps {
     uploadAttachment?(data: Buffer, mimeType: string, filename: string): Promise<string | null>;
     /** Hearing for voice notes (#1979 follow-up): without it a note reaches the bot as the audio file it always was. */
     noteHearing?: Pick<NoteHearingService, 'hear' | 'canHear' | 'limits'>;
-    /** A voice note that was heard has been dealt with, whether or not a reply was made for it. */
-    noteDone?: (botId: string, eventId: string) => void;
     /** The languages this person writes to this bot in, for hearing their voice notes. Without it a note is heard among all languages. */
     noteLanguages?(botId: string, person: { matrixUserId: string; uuid: string; isGuest: boolean }): Promise<string[]>;
     /** One short in-character "not now" from a resting bot, or '' to leave only the plain note. */
@@ -2791,22 +2789,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
      */
     /** `recovered`: a message kept while the store was down, tried again. A newer message may have been answered, or have started to be, while this one waited on Orbit. */
     /** `hooks.paid` is given only for a live message off the Matrix transaction: it says when this event has begun something the person pays for, so the durable inbox never hands it out again. */
-    /** The voice notes being dealt with, by event, and the bot that heard each. */
-    private readonly heardNotes = new Map<string, string>();
-
     private async handleMessage(event: MatrixEvent, catchUp: boolean, batch?: { troubleSent: boolean }, recovered = false, hooks?: EventHooks): Promise<void> {
-        try {
-            await this.takeMessage(event, catchUp, batch, recovered, hooks);
-        } finally {
-            const botId = this.heardNotes.get(event.event_id);
-            if (botId !== undefined) {
-                this.heardNotes.delete(event.event_id);
-                this.deps.noteDone?.(botId, event.event_id);
-            }
-        }
-    }
-
-    private async takeMessage(event: MatrixEvent, catchUp: boolean, batch: { troubleSent: boolean } | undefined, recovered: boolean, hooks: EventHooks | undefined): Promise<void> {
         let content = event.content ?? {};
         let botId: string | null;
         // Only an event a durable entry holds is held here while a store is down: with nothing behind it (no inbox, or the store not connected) a held event would stop every later message of its room
@@ -3082,7 +3065,6 @@ export class MatrixDmBridge implements MatrixEventHandler {
         if (read.note && this.deps.noteHearing) {
             // A voice note is heard once, here: the bot answers the words, and the note shows what was heard (or that it could not be)
             const expect = await this.deps.noteLanguages?.(botId, { matrixUserId: event.sender, uuid: user.uuid, isGuest: user.isGuest }).catch(() => undefined);
-            this.heardNotes.set(event.event_id, botId);
             const heard = await this.hearNote(botUserId, botId, event, { ...read.note, ...(expect?.length ? { expect } : {}) }, { userId: user.uuid, isGuest: user.isGuest });
             if (heard === 'unheard') return;
             // Words heard in a note are screened like typed ones: never shown, remembered or given to the model
