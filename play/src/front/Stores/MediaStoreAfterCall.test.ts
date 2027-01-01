@@ -218,6 +218,26 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         unsubscribe();
     });
 
+    it("still follows a mute after the window is hidden while storage refuses every write", async () => {
+        const { media, wait, unsubscribe } = await onACall();
+        const value = get(media.localStreamStore);
+        const track = value.type === "success" ? value.stream?.getAudioTracks()[0] : undefined;
+        refuseStorage(false);
+        // Hidden with nobody around, the privacy settings are read while the devices are worked out
+        const hidden = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+        document.dispatchEvent(new Event("visibilitychange"));
+        await wait();
+        hidden.mockReturnValue("visible");
+        document.dispatchEvent(new Event("visibilitychange"));
+        await wait();
+
+        media.requestedMicrophoneState.disableMicrophone();
+        await wait();
+
+        expect(track?.readyState).toBe("ended");
+        unsubscribe();
+    });
+
     it("stays an error, asked for once, when the microphone is still broken", async () => {
         const { media, gate, wait, breakMicrophone, unsubscribe } = await onACall();
         await breakMicrophone();
