@@ -3,7 +3,8 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { SpokenVoice, wavToMp3, type SpokenVoicePorts } from '../devices/SpokenVoice';
-import { CAPTION_MAX, REST_MAX, spokenFrom } from '../devices/spokenText';
+import { CAPTION_MAX, REST_MAX, heardWords, spokenFrom } from '../devices/spokenText';
+import { holdsAKey } from '../matrix/KeyInChat';
 import type { HelloPreviewAnswer } from '../voice/VoiceHello';
 
 vi.mock('../ai/encryption', () => ({ decryptApiKey: (value: string) => `key-of-${value}` }));
@@ -54,6 +55,11 @@ describe('what a device shows and says of an answer', () => {
         expect(said.endsWith('word…')).toBe(true);
         expect(`${said.slice(0, -1)} ${rest}`).toBe(`${'word '.repeat(160)}end.`);
         expect(more).toBe(false);
+    });
+    it('shows nothing of what was heard when a chat would hide part of it, key or not', () => {
+        const heard = 'my verification code is 482913';
+        expect(holdsAKey(heard)).toBe(false);
+        expect(heardWords(heard)).toEqual({ lang: 'en' });
     });
     it('drops code, addresses and marks that turn text around', () => {
         expect(spokenFrom('Run this:\n```\nrm -rf /\n```\nSee https://x.test/a now‮.').said).toBe('Run this: See now .');
