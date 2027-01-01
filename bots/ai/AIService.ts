@@ -1629,6 +1629,8 @@ export class AIService {
         greeting = false
     ): AsyncGenerator<AIStreamChunk> {
         const turn: TurnFacts = { artifactTools: false, artifactSaved: false, guard: false };
+        // This turn's own holder of its reply's id, taken before anything is waited for: a newer turn of this person puts its own in memory
+        const replyTurn = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.replyTurn : undefined;
         // Direct messages have no bot on the map: their first answer passes no client, and their second try (after a repeat) a null one
         const hearing = spaceName !== undefined && botClient ? { spaceName, botClient } : undefined;
         // A new turn starts with nothing held, whatever an earlier one that was cut short left behind
@@ -1650,7 +1652,7 @@ export class AIService {
         const usage: SharedUsage | undefined = watch ? { ledger: new UsageLedger(), hold: false } : undefined;
         const shared: TurnOptions | undefined = others ? { shared: true, present: others.present, rules: personSaid ? [othersHereRule(name)] : [] } : undefined;
         const attempt = (text: string, retry: boolean, facts: TurnFacts, options = shared) =>
-            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options);
+            this.generateTurn(botId, playerId, text, chatInstructions, providerId, spaceName, context, botClient, adminApiService, abortSignal, images, channel, toolTimeoutSeconds, homeRoomUrl, peopleInRoom, retry, facts, greeting, options, replyTurn);
         // A card waits for this person in the bubble (#1658): a yes never sends, and anything else closes it
         if (personSaid && !isRetry && channel === 'world' && botClient && spaceName && playerId !== undefined && (await this.whileCardWaits(botId, playerId, message, providerId, spaceName, botClient))) {
             yield { content: '', done: true } as AIStreamChunk;
@@ -1698,7 +1700,8 @@ export class AIService {
                     { botId, playerId, message, chatInstructions, providerId, spaceName: hearing.spaceName, botClient: hearing.botClient, adminApiService, abortSignal, images, name },
                     usage,
                     said,
-                    emotionBlockOf(watch.after)
+                    emotionBlockOf(watch.after),
+                    replyTurn
                 );
                 return;
             }
@@ -1969,7 +1972,9 @@ export class AIService {
         /** What everyone already read of the first answer, before the marker. */
         saidBefore: string,
         /** The emotion block of the first answer, which was made without anything private. */
-        emotionBlock: string
+        emotionBlock: string,
+        /** This turn's holder of its reply's id. */
+        replyTurn: { replyId?: string } | undefined
     ): AsyncGenerator<AIStreamChunk> {
         const { botId, playerId, spaceName, botClient } = ask;
         const startTime = Date.now();
@@ -1981,7 +1986,7 @@ export class AIService {
             botId, playerId, ask.message, ask.chatInstructions, ask.providerId, spaceName,
             this.conversationMemory.getConversationContext(botId, playerId), botClient, ask.adminApiService, ask.abortSignal, ask.images,
             'world', undefined, undefined, undefined, true, undefined, false,
-            { onlyForThem: true, rules: [onlyForThemRule(ask.name)], usage }
+            { onlyForThem: true, rules: [onlyForThemRule(ask.name)], usage }, replyTurn
         )) {
             if (chunk.done) last = chunk;
             else if (chunk.reset) written = '';
@@ -2105,7 +2110,9 @@ export class AIService {
          */
         greeting = false,
         /** In a group (#1993): the answer everyone reads, or the one that goes to its person alone. */
-        options?: TurnOptions
+        options?: TurnOptions,
+        /** This turn's holder of its reply's id (`generateBotResponseStream` made it). */
+        replyTurn?: { replyId?: string }
     ): AsyncGenerator<AIStreamChunk> {
         const startTime = Date.now();
         // What each call to the provider cost, priced as it finishes; the reply's cost is their sum (#1173). Two answers
@@ -2147,7 +2154,6 @@ export class AIService {
         const turnMemory = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
         const computerTurn = computerRequest(turnMemory, message);
         // A reply written again keeps the id its limits were asked with; a greeting has none
-        const replyTurn = turnMemory?.replyTurn;
         let replyId = isRetry ? replyTurn?.replyId : undefined;
         const turnMedia: TurnMedia[] = isRetry ? turnMemory?.turnMedia ?? [] : startTurnMedia(message, images);
         if (turnMemory) turnMemory.turnMedia = turnMedia;
@@ -4320,8 +4326,9 @@ ${toolsOffClosing()}`;
         turn: TurnCost | null,
         talker?: UsageTalker
     ): Promise<boolean> {
-        // The report takes the reply's held place over
-        if (talker?.replyId) this.replyPlaces.reported(botId, talker.replyId);
+        // The report takes the reply's held place over. A failed try leaves it: the reply may be written again, and the end of
+        // the turn gives it back
+        if (talker?.replyId && !metadata.error) this.replyPlaces.reported(botId, talker.replyId);
         try {
             const cost: TurnCost = turn ?? {
                 basis: 'priced',
@@ -8896,6 +8903,7 @@ Return JSON: { "action": "...", "message": "what to say as a followup" }`;
                 ? { basis: 'unknown', micros: null, source: null, version: null, usage: { inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0, reasoningTokens: 0 } }
                 : null);
         await this.trackUsage(botId, config.providerId, { ...counts, latency: Date.now() - startedAt, error: failed }, cost, { channel: 'dm', userId, isGuest: false, ...(replyId ? { replyId } : {}) });
+        if (failed) giveBack();
         if (resolved.source === 'own-key' && !signal.aborted) {
             // 401 and 403 mean the provider turned the key down
             const report = failed ? ({ ok: false, rejected: status === 401 || status === 403, ...(status ? { status } : {}) } as const) : ({ ok: true } as const);

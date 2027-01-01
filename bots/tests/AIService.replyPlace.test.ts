@@ -109,6 +109,42 @@ describe("AIService: a reply holds its place while it is being made", () => {
         expect(h.adminApi.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$event-2" }] }]]);
     });
 
+    it("keeps the place of a try that is reported as failed until the turn ends", async () => {
+        const h = await harness({ person: { dmEventId: "$event-8" } });
+        hoisted.generateStream.mockReset().mockImplementation(async function* () {
+            yield { content: "", done: true, metadata: { tokensUsed: 0, latency: 10, error: true } };
+        });
+        await h.reply("dm");
+        expect(h.reportedWith()).toEqual(["$event-8"]);
+        expect(h.adminApi.replyPlaces.mock.calls).toEqual([[{ ended: [{ botId: "bot-1", replyId: "$event-8" }] }]]);
+    });
+
+    it("keeps each turn's id its own when a newer message arrives while an older one is still waiting", async () => {
+        const h = await harness();
+        const service = h.service as any;
+        // Turns that report nothing, so each one has its place to give back
+        service.trackUsage = vi.fn(async () => true);
+        service.othersReading = () => undefined;
+        let letOlderGoOn!: () => void;
+        const waiting = new Promise<void>((resolve) => (letOlderGoOn = resolve));
+        service.whileCardWaits = vi.fn().mockImplementationOnce(async () => {
+            await waiting;
+            return false;
+        }).mockResolvedValue(false);
+        const botClient: any = { getBotId: () => "bot-1", getRoomUrl: () => undefined, releaseSpeech: vi.fn(), replyStarts: vi.fn(), saidOutLoud: () => false, isInSpace: () => true };
+        const said = async () => {
+            const stream = h.service.generateBotResponseStream("bot-1", 42, "hi", "You are a bot.", "test-provider", "space-1", "", botClient, undefined, undefined, undefined, "world", undefined, undefined, undefined, false, true);
+            for await (const _chunk of stream) { /* drain */ }
+        };
+        const older = said();
+        await said();
+        letOlderGoOn();
+        await older;
+        const ended = h.adminApi.replyPlaces.mock.calls.flatMap((call: any[]) => call[0].ended ?? []).map((one: any) => one.replyId);
+        expect(h.askedWith()).toHaveLength(2);
+        expect(ended.sort()).toEqual(h.askedWith().sort());
+    });
+
     it("holds nothing for a reply that was turned down", async () => {
         const h = await harness({ allowance: { allowed: false, limit: "universe-ai", resetsAt: "2027-01-01T00:00:00Z", who: "member" }, person: { dmEventId: "$event-3" } });
         await h.reply("dm");

@@ -98,6 +98,15 @@ describe('talk alone', () => {
         expect(h.trackUsage.mock.calls[0][3]).toMatchObject({ basis: 'unknown', micros: null });
     });
 
+    it('gives the place back after a call that failed', async () => {
+        const h = harness();
+        h.stream.mockImplementation(async function* () {
+            yield { content: '', done: true, metadata: { error: true } };
+        });
+        expect(await h.talk({ replyId: 'dev:1:9' })).toEqual({ failed: true });
+        expect(h.places.giveBack).toHaveBeenCalledWith('b', 'dev:1:9');
+    });
+
     it("tells Orbit how the person's own key did", async () => {
         const fine = harness({ source: 'own-key' });
         await fine.talk();
