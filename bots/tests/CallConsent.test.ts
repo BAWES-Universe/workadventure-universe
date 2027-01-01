@@ -254,6 +254,12 @@ describe('a tool the model calls on words said out loud', () => {
         await typed.call('instant_app_exa_search', { query: 'hotels' });
         expect(typed.instant).toHaveBeenCalledTimes(1);
         expect(waitsForTyping('ask_for_key', {})).toBe(false);
+        // Handing a job to another Brick waits for a typed line; looking at it or stopping it does not
+        expect(waitsForTyping('brick_work_ask', { name: 'Scout', ask: 'search for flights' })).toBe(true);
+        expect(waitsForTyping('brick_work_list', {})).toBe(false);
+        expect(waitsForTyping('brick_work_stop', { id: 'w1' })).toBe(false);
+        const spoken = turn('Ask Scout to search for flights', []);
+        expect(await spoken.call('brick_work_ask', { name: 'Scout', ask: 'search for flights' })).toEqual({ success: false, outcome: 'not_sent', note: SPOKEN_NOT_RUN_NOTE });
     });
 
     const SERVERS = new Map([

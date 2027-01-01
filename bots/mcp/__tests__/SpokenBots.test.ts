@@ -2,7 +2,7 @@
  * The review's cases for asking out loud: a question names only the item the action touches; only a verb on a thing that can be
  * undone runs with no question; a sender cannot write the question; a time is said on the right clock; look-ups don't ask.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@sentry/node', () => ({ captureException: vi.fn() }));
 
@@ -18,6 +18,14 @@ import type { ToolHeading } from '../ToolCatalog';
 import { ToolGate, type GateCall, type GateDecision } from '../ToolGate';
 import type { ServerPolicy, ToolSetting } from '../ToolPolicy';
 import { FakeOrbit } from './FakeOrbit';
+
+// The dates below are written for the last days of 2026. A spoken line names the year of a date in another year, so the
+// clock stays there.
+beforeAll(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-28T09:00:00+03:00'));
+});
+afterAll(() => vi.useRealTimers());
 
 const SARA: ItemScope = { botId: 'b1', roomId: '!dm', person: 'sara', serverId: 's1', connectionId: 'c1' };
 const answer = (data: unknown) => [{ type: 'text', text: JSON.stringify(data) }];
