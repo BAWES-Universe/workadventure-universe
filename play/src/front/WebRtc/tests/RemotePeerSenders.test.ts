@@ -136,19 +136,51 @@ describe("what a peer nearby is sent while a call with a Brick has the microphon
         expect(sent()).toEqual([]);
     });
 
-    it("leaves a script's sound playing until the devices change, and no sender behind for a call to miss", () => {
+    it("puts exactly the devices back when they change after a script's sound", () => {
         const local = writable(success(stream(camera)));
         const { peer, sent } = nearby(local);
+        const told = vi.spyOn(peer, "write").mockImplementation(() => {});
         local.set(success(stream(camera, microphone)));
         const sound = { kind: "audio", id: "sound" };
         peer.dispatchStream(stream(sound));
         // The same devices told again do not cut the sound
         local.set(success(stream(camera, microphone)));
         expect(sent()).toEqual([sound]);
+        // A browser would play only the sound's track if the microphone were added beside it
+        const other = { kind: "audio", id: "other-mic" };
+        local.set(success(stream(camera, other)));
+        expect(sent()).toEqual([camera, other]);
+        const lastTold = told.mock.calls.at(-1)?.[0] as Uint8Array;
+        expect(new TextDecoder().decode(lastTold)).toContain('"video":true');
+        // And again, for the next sound
+        peer.dispatchStream(stream(sound));
+        expect(sent()).toEqual([sound]);
+        local.set(success(stream(camera, microphone)));
+        expect(sent()).toEqual([camera, microphone]);
         setCallMicGate(brickCall);
-        expect(sent()).not.toContain(microphone);
+        expect(sent()).toEqual([camera]);
         setCallMicGate(undefined);
-        expect(sent()).toContain(microphone);
+        expect(sent()).toEqual([camera, microphone]);
+    });
+
+    it("lets a script's long sound run while you mute, and gives the microphone back when you unmute", () => {
+        const local = writable(success(stream(camera, microphone)));
+        const { peer, sent } = nearby(local);
+        const sound = { kind: "audio", id: "sound" };
+        peer.dispatchStream(stream(sound));
+        local.set(success(stream(camera)));
+        local.set(success(stream()));
+        expect(sent()).toEqual([sound]);
+        local.set(success(stream(microphone)));
+        expect(sent()).toEqual([microphone]);
+    });
+
+    it("does the same for a sound played before we had sent anything", () => {
+        const local = writable<LocalStreamStoreValue>({ type: "error", error: new Error("No device yet") });
+        const { peer, sent } = nearby(local);
+        peer.dispatchStream(stream({ kind: "audio", id: "sound" }));
+        local.set(success(stream(microphone)));
+        expect(sent()).toEqual([microphone]);
     });
 
     it("keeps a second sound playing over the same devices", () => {
@@ -167,12 +199,12 @@ describe("what a peer nearby is sent while a call with a Brick has the microphon
         local.set(success(stream()));
         peer.dispatchStream(stream({ kind: "audio", id: "sound" }));
         local.set(success(stream(microphone)));
-        expect(sent()).toContain(microphone);
+        expect(sent()).toEqual([microphone]);
         peer.dispatchStream(stream({ kind: "audio", id: "another" }));
         local.set(success(stream(camera, microphone)));
-        expect(sent()).toContain(microphone);
+        expect(sent()).toEqual([camera, microphone]);
         setCallMicGate(brickCall);
-        expect(sent()).not.toContain(microphone);
+        expect(sent()).toEqual([camera]);
     });
 
     it("gives the microphone back after a call in which a script played a sound", () => {
