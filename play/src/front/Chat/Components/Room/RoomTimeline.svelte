@@ -167,6 +167,8 @@
     import { brickComputers } from "../../Bricks/Computer/BrickComputerStore";
     import { jobUnderName } from "../../Bricks/Computer/JobPill";
     import { screenShared } from "../../Bricks/Computer/JobOnScreen";
+    import BotMentionTip from "../../Mentions/BotMentionTip.svelte";
+    import NotReadNote from "../../Mentions/NotReadNote.svelte";
     import Message from "./Message.svelte";
     import { sentAt, withNotSent } from "./withNotSent";
     import StoppedBySpeechNote from "./StoppedBySpeechNote.svelte";
@@ -1878,6 +1880,12 @@
                                 isCurrent={entry.isCurrentSession}
                                 resumed={entry.role === "resume"}
                             />
+                        {:else if entry.message.botTip}
+                            <!-- How to talk to a bot that joined a bubble with others, with a button that puts @bot in the box -->
+                            <BotMentionTip
+                                message={entry.message}
+                                onMention={(person) => messageInputBarRef?.putMention(person)}
+                            />
                         {:else if entry.message.type === "outcoming" || entry.message.type === "incoming"}
                             <MessageSystem message={entry.message} />
                         {:else if entry.message.held}
@@ -1952,6 +1960,14 @@
                             {/if}
                             {#if entry.message.keptQuiet}
                                 <KeptQuietNote keptQuiet={entry.message.keptQuiet} />
+                            {/if}
+                            {#if entry.message.notRead && proximityRoom}
+                                <!-- A bot in the bubble did not read this line of theirs (only they see this) -->
+                                <NotReadNote
+                                    notRead={entry.message.notRead}
+                                    onAsk={() => proximityRoom?.askAgain(entry.message)}
+                                    onDismiss={() => proximityRoom?.dismissNotRead(entry.message)}
+                                />
                             {/if}
                             {#if "privateReply" in entry.message && entry.message.privateReply}
                                 <!-- A reply a bot wrote for this person alone, never said aloud (#1658), and the

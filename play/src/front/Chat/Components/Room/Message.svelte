@@ -221,7 +221,12 @@
     }
 
     // An encrypted Matrix message only learns whether it is an image, a file… once decrypted, which updates its content.
-    $: mentionedHere = $content?.mentionsMe === true && replyDepth === 0 && !isQuotedMessage && !$isDeleted && !$isModified;
+    $: mentionedHere =
+        ($content?.mentionsMe === true || message.mentionsMe === true) &&
+        replyDepth === 0 &&
+        !isQuotedMessage &&
+        !$isDeleted &&
+        !$isModified;
     $: contentType = $content ? message.type : type;
     // A gallery in a chat that keeps one message per file (direct, group, Brick chats) is kept about one picture wide, so a send of
     // several files is not a block as wide as the chat; nearby chat's gallery keeps the width of its bubble.

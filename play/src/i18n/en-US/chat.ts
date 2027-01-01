@@ -109,6 +109,25 @@ const chat: BaseTranslation = {
     rankDown: "Retrograde",
     reinit: "Re initialize",
     enterText: "Enter a message ...",
+    // @ mentions (bots and people, in bubbles and group chats)
+    mentions: {
+        // One line under "{bot} joined the discussion", with a button that puts @{bot} in the box
+        botTip: "To talk to {bot}, start with @{bot} or reply to its message.",
+        listHeading: "In your bubble",
+        listLabel: "People you can mention",
+        botSubline: "Hears you when you @ it",
+        personSubline: "Nearby",
+        // The note under a line a bot did not read, for its sender only
+        notRead: "{bot} didn't read this. Start with @{bot} to ask it.",
+        ask: "Ask {bot}",
+        gotIt: "Got it",
+        // A notification, even when the chat is muted
+        alert: "{name} mentioned you",
+        // The mark beside a chat in the Chats list while a mention of you is unread
+        // Under a person who has the same name as a bot in the list, so the two are told apart
+        notTheBot: "Not the Brick",
+        unreadMention: "You were mentioned",
+    },
     timeLine: {
         title: "Your Timeline",
         open: "Open your time line history!",
@@ -1346,6 +1365,9 @@ const chat: BaseTranslation = {
                 start_expired: "Job waited too long to start",
             },
             update: "Check for updates",
+            checking: "Checking…",
+            noNews: "No change yet",
+            checkFailed: "We couldn’t check. Try again.",
             progress: {
                 new: "Received",
                 working: "In progress",

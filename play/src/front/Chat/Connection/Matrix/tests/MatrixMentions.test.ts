@@ -1,10 +1,54 @@
 import { describe, expect, it } from "vitest";
 import { chipsInHtml } from "../../../Mentions/Mentions";
-import { mentionsOfContent, mentionsUser, orderedByPills } from "../MatrixMentions";
+import { mentionContent, mentionsOfContent, mentionsUser, orderedByPills, pillHref } from "../MatrixMentions";
 
-const pillHref = (id: string) => `https://matrix.to/#/${encodeURIComponent(id)}`;
 const NURA = { id: "@nura:matrix.test", name: "Núra" };
 const KHALID = { id: "@khalid:matrix.test", name: "Khalid" };
+
+describe("a group chat message that mentions people", () => {
+    it("lists who was picked and puts a pill on each name, in the order they stand in the words", () => {
+        const content = mentionContent("hi @Núra and @Khalid", [KHALID, NURA]);
+        expect(content["m.mentions"].user_ids).toEqual([KHALID.id, NURA.id]);
+        expect(content.format).toBe("org.matrix.custom.html");
+        expect(content.formatted_body).toBe(
+            `hi <a href="${pillHref(NURA.id)}">@Núra</a> and <a href="${pillHref(KHALID.id)}">@Khalid</a>`
+        );
+    });
+
+    it("keeps the escaped text and turns the box's newlines into line breaks", () => {
+        const content = mentionContent("a &amp; b\n@Khalid&nbsp;now", [KHALID]);
+        expect(content.formatted_body).toBe(`a &amp; b<br><a href="${pillHref(KHALID.id)}">@Khalid</a>&nbsp;now`);
+    });
+
+    it("pills the first free @Name of each person: two with the same name get one pill each", () => {
+        const twin = { id: "@twin:matrix.test", name: "Khalid" };
+        const content = mentionContent("@Khalid @Khalid", [KHALID, twin]);
+        expect(content.formatted_body).toBe(
+            `<a href="${pillHref(KHALID.id)}">@Khalid</a> <a href="${pillHref(twin.id)}">@Khalid</a>`
+        );
+        expect(content["m.mentions"].user_ids).toEqual([KHALID.id, twin.id]);
+    });
+
+    it("pills a whole name only: a short name is not found inside a longer one", () => {
+        const al = { id: "@al:matrix.test", name: "Al" };
+        const content = mentionContent("@Alex hi @Al", [al]);
+        expect(content.formatted_body).toBe(`@Alex hi <a href="${pillHref(al.id)}">@Al</a>`);
+        expect(mentionContent("mail@Al", [al]).formatted_body).toBe("mail@Al");
+    });
+
+    it("adds the person replied to once, as Element does, and no one twice", () => {
+        expect(mentionContent("ok", [], NURA.id)["m.mentions"].user_ids).toEqual([NURA.id]);
+        expect(mentionContent("@Núra ok", [NURA], NURA.id)["m.mentions"].user_ids).toEqual([NURA.id]);
+    });
+
+    it("lists no more people than the limit", () => {
+        const crowd = Array.from({ length: 140 }, (_, index) => ({ id: `@p${index}:matrix.test`, name: `P${index}` }));
+        expect(mentionContent("hi", crowd)["m.mentions"].user_ids).toHaveLength(100);
+        const capped = mentionContent("@P99 @P100", crowd, NURA.id);
+        expect(capped["m.mentions"].user_ids).toHaveLength(100);
+        expect(capped.formatted_body).toBe(`<a href="${pillHref(crowd[99].id)}">@P99</a> @P100`);
+    });
+});
 
 describe("a message read from the chat server", () => {
     const names: Record<string, string> = { [NURA.id]: "Núra", [KHALID.id]: "Khalid" };

@@ -65,6 +65,8 @@ import { chatSoundPlayed } from "../../../Notification/ChatSound";
 import { notificationManager } from "../../../Notification/NotificationManager";
 import type { PictureStore } from "../../../Stores/PictureStore";
 import LL from "../../../../i18n/i18n-svelte";
+import { MentionAlertLimiter, type MentionCandidate, type MentionedPerson } from "../../Mentions/Mentions";
+import { botIdFromChatId } from "../../Bots/BotChatStatus";
 import { previewLine } from "../../Components/Room/MessageActions/messageActions";
 import { toMatrixWaveform, VOICE_NOTE_NAME, type VoiceNoteDetails } from "../../VoiceNote/VoiceNote";
 import { CARD_PICK_KEY, type CardPick } from "../../Bots/ReplyCards/replyCardsContext";
@@ -91,6 +93,7 @@ import { isInvitationGoneError } from "./isInvitationGoneError";
 import { sealAttachment, senderPreview } from "./MatrixPreview";
 import { changingMatrixAvatarStore, holdMatrixMedia, type MatrixMediaHold } from "./MatrixMedia";
 import { lastMessageTimestamp } from "./lastMessageTimestamp";
+import { mentionContent, mentionsUser } from "./MatrixMentions";
 import { currentDeleteState, setDeleteState } from "./MatrixDeleteState";
 import { saveDirectRooms } from "./directRooms";
 import { rememberRoomToForget, retryForgettingRememberedRooms } from "./roomsToForget";
@@ -177,6 +180,14 @@ export class MatrixChatRoom
     readonly type: "multiple" | "direct";
     readonly hasUnreadMessages: Writable<boolean>;
     readonly unreadNotificationCount: Writable<number>;
+    /** Who can be picked from the @ list: the other people of a group chat (a direct chat has only one other person). */
+    readonly mentionables: Readable<MentionCandidate[]>;
+    /** Messages that mention this person and are still unread: the Chats list shows an @ beside the chat until they are read. */
+    readonly unreadMentions: Writable<number>;
+    /** Mentions that arrived in this page while the chat was not on screen: next to the server's count, which is not kept for a muted chat. */
+    private mentionsSeenHere = 0;
+    /** A mention breaks through a muted chat now and then per sender (anyone in a chat can list anyone), never for every line. */
+    private readonly mentionAlerts = new MentionAlertLimiter();
     pictureStore: PictureStore;
     private readonly pictureMxc: Writable<string | undefined>;
     messages: SearchableArrayStore<string, MatrixChatMessage>;
@@ -238,8 +249,14 @@ export class MatrixChatRoom
 
     constructor(
         private matrixRoom: Room,
-        private notifyNewMessage = (message: MatrixChatMessage) => {
-            if (!localUserStore.getChatSounds() || get(this.areNotificationsMuted)) return;
+        private notifyNewMessage = (message: MatrixChatMessage, mentionsMe = false) => {
+            if (!localUserStore.getChatSounds()) return;
+            if (get(this.areNotificationsMuted)) {
+                // Only a mention of this person is told in a muted chat, and from each person at most once in a while
+                const sender = message.sender?.chatId;
+                // A sender that cannot be told apart is not let through a mute: they would hold back everyone else's alerts
+                if (!mentionsMe || !sender || !this.mentionAlerts.allow(sender)) return;
+            }
             if (gameManager.tryGetCurrentGameScene()?.playSound("new-message")) chatSoundPlayed(this.id);
             notificationManager.createNotification(
                 new MessageNotification(
@@ -247,15 +264,18 @@ export class MatrixChatRoom
                     message.isTaskUpdate
                         ? get(LL).chat.header.newMessage()
                         : previewLine(message.type, get(message.content), {
-                                photo: get(LL).chat.messageActions.photo(),
-                                photos: (count) => get(LL).chat.messageActions.photos({ count }),
-                                files: (count) => get(LL).chat.messageActions.files({ count }),
-                                video: get(LL).chat.messageActions.video(),
-                                voice: get(LL).chat.messageActions.voice(),
-                                audio: get(LL).chat.messageActions.audio(),
-                            }),
+                              photo: get(LL).chat.messageActions.photo(),
+                              photos: (count) => get(LL).chat.messageActions.photos({ count }),
+                              files: (count) => get(LL).chat.messageActions.files({ count }),
+                              video: get(LL).chat.messageActions.video(),
+                              voice: get(LL).chat.messageActions.voice(),
+                              audio: get(LL).chat.messageActions.audio(),
+                          }),
                     this.id,
-                    get(this.name)
+                    get(this.name),
+                    mentionsMe
+                        ? get(LL).chat.mentions.alert({ name: message.sender?.username ?? "unknown" })
+                        : undefined
                 )
             );
         },
@@ -270,6 +290,9 @@ export class MatrixChatRoom
         this.type = this.getMatrixRoomType();
         this.hasUnreadMessages = writable(matrixRoom.getUnreadNotificationCount() > 0);
         this.unreadNotificationCount = writable(matrixRoom.getUnreadNotificationCount());
+        this.unreadMentions = writable(
+            this.type === "multiple" ? matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight) : 0
+        );
         // The room's own picture, or for a direct chat the other person's (their woka, which Universe saves there).
         // It follows changes: a new room picture, or the other person saving a new woka.
         this.pictureMxc = writable(this.currentPictureMxc());
@@ -290,6 +313,7 @@ export class MatrixChatRoom
             this.members,
             (members) => members.filter((member) => member.id === this.matrixRoom.myUserId)[0]
         );
+        this.mentionables = this.type === "multiple" ? this.mentionablesOf() : writable([]);
 
         this.timelineWindow = new TimelineWindow(matrixRoom.client, matrixRoom.getLiveTimeline().getTimelineSet());
         this.isEncrypted = writable(matrixRoom.hasEncryptionStateEvent());
@@ -611,6 +635,7 @@ export class MatrixChatRoom
             if (this.destroyed) return;
             this.hasUnreadMessages.set(room.getUnreadNotificationCount() > 0);
             this.unreadNotificationCount.set(room.getUnreadNotificationCount());
+            this.showUnreadMentions();
             if (event.getType() === "m.room.message") {
                 if (this.isEventReplacingExistingOne(event)) {
                     this.handleMessageModification(event);
@@ -774,7 +799,19 @@ export class MatrixChatRoom
         // Also one that arrives late: an open page still shows what was there before it
         if (readBotAnswers(senderID, event?.getContent())) brickAnswersChanged.update((count) => count + 1);
         if (senderID && get(botsChatIds).includes(senderID)) return;
-        if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && !get(this.areNotificationsMuted)) {
+        // A gallery of files is told about whole, with no one event: files carry no mentions
+        const mentionsMe =
+            this.type === "multiple" &&
+            event !== undefined &&
+            mentionsUser(event.getContent(), this.matrixRoom.client.getSafeUserId());
+        if (isFresh && senderID !== this.matrixRoom.client.getSafeUserId() && mentionsMe) {
+            this.countMention();
+        }
+        if (
+            isFresh &&
+            senderID !== this.matrixRoom.client.getSafeUserId() &&
+            (!get(this.areNotificationsMuted) || mentionsMe)
+        ) {
             // A bot's steps line ("Using Generate music…") is not a message to be told about, nor one to open the chat
             // on: its answer follows (#1646). (Only a notice can be one: a gallery of files never is.)
             const content = event?.getContent();
@@ -784,10 +821,15 @@ export class MatrixChatRoom
                     !readBotAnswers(senderID, content) &&
                     !readNoteTranscript(senderID, content))
             ) {
-                this.notifyNewMessage(message);
+                this.notifyNewMessage(message, mentionsMe);
                 message.notified = true;
-                // The conversation screen before the map shows its own chat: nothing else is selected under it.
-                if (!get(beforeMap) && !isAChatRoomIsVisible() && get(selectedRoomStore)?.id !== "proximity") {
+                // A muted chat tells of a mention but never takes the reader to it
+                if (
+                    !get(this.areNotificationsMuted) &&
+                    !get(beforeMap) &&
+                    !isAChatRoomIsVisible() &&
+                    get(selectedRoomStore)?.id !== "proximity"
+                ) {
                     selectedRoomStore.set(this);
                     navChat.switchToChat();
                 }
@@ -1053,6 +1095,8 @@ export class MatrixChatRoom
         this.matrixRoom.setUnreadNotificationCount(NotificationCountType.Total, 0);
         this.hasUnreadMessages.set(false);
         this.unreadNotificationCount.set(0);
+        this.mentionsSeenHere = 0;
+        this.unreadMentions.set(0);
         //TODO check doc with liveEvent
         this.matrixRoom.client
             .sendReadReceipt(this.matrixRoom.getLastLiveEvent() ?? null, ReceiptType.Read)
@@ -1138,9 +1182,67 @@ export class MatrixChatRoom
         if (hello) await hello;
     }
 
+    /** The server's count of unread mentions or what this page saw, the larger: a muted chat's mentions are not counted by the server. */
+    private showUnreadMentions(): void {
+        if (this.type !== "multiple") return;
+        this.unreadMentions.set(
+            Math.max(this.matrixRoom.getUnreadNotificationCount(NotificationCountType.Highlight), this.mentionsSeenHere)
+        );
+    }
+
+    private countMention(): void {
+        // A chat that is open on screen is being read: its mentions are read as they come
+        if (isAChatRoomIsVisible() && get(selectedRoomStore)?.id === this.id) return;
+        this.mentionsSeenHere++;
+        this.showUnreadMentions();
+    }
+
+    private mentionablesOf(): Readable<MentionCandidate[]> {
+        return derived(this.members, (members, set: (value: MentionCandidate[]) => void) => {
+            const others = members.filter(
+                (member) => member.id !== this.matrixRoom.myUserId && botIdFromChatId(member.id) === undefined
+            );
+            if (others.length === 0) {
+                set([]);
+                return;
+            }
+            const candidates = derived(
+                others.map((member) => derived([member.name, member.membership], (values) => values)),
+                (rows) =>
+                    rows.flatMap(([name, membership], index) =>
+                        membership === "join" && name.trim() !== ""
+                            ? [
+                                  {
+                                      id: others[index].id,
+                                      name,
+                                      isBot: false,
+                                      pictureStore: others[index].pictureStore,
+                                      chatId: others[index].id,
+                                  },
+                              ]
+                            : []
+                    )
+            );
+            return candidates.subscribe(set);
+        });
+    }
+
+    /** Sends words with the people picked from the @ list: the server tells them, and a chat app that shows pills shows theirs. */
+    sendMentioning(message: string, mentions: MentionedPerson[]) {
+        this.sendText(message, mentions);
+    }
+
     sendMessage(message: string) {
+        this.sendText(message);
+    }
+
+    private sendText(message: string, mentions?: MentionedPerson[]) {
         const hello = waitForBrickHello(this, message);
         const content = this.getMessageContent(message);
+        if (this.type === "multiple" && mentions?.length) {
+            const repliedTo = get(selectedChatMessageToReply)?.sender?.chatId;
+            Object.assign(content, mentionContent(message, mentions, repliedTo));
+        }
         // The reply is this message's from now on. Let go when the server answers, it would stay in the draft of a chat
         // left meanwhile, and the answer would clear a reply picked since in another chat.
         if (content["m.relates_to"]) selectedChatMessageToReply.set(null);

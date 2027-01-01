@@ -23,8 +23,8 @@ import type { BotAsk, BotAskTap } from "../Bots/BotAsk";
 import type { RoomConnection } from "../../Connection/RoomConnection";
 import type { PictureStore } from "../../Stores/PictureStore";
 import type { HeldRole } from "../Roles/WorldRoles";
-import type { ShownMention } from "../Mentions/Mentions";
 import type { ChatPusher } from "../../Notification/Push/PushChat";
+import type { MentionCandidate, MentionedPerson, ShownMention } from "../Mentions/Mentions";
 
 export type memberTypingInformation = { id: string; name: string | null; pictureStore: PictureStore };
 /**
@@ -126,6 +126,15 @@ export interface ChatRoom {
     /** Where some files went and others did not upload, answers the places (in the list given) of those that did not. */
     readonly sendFiles: (files: FileList) => Promise<number[] | void>;
     /**
+     * Who can be picked from the @ list in this chat (nearby chat: the others in the bubble; a group chat: its members).
+     * Without it, typing @ opens nothing (a direct chat has only the other person).
+     */
+    readonly mentionables?: Readable<MentionCandidate[]>;
+    /** Sends words with the people picked from the @ list, so each is told it was them (and a bot knows it was asked). */
+    readonly sendMentioning?: (message: string, mentions: MentionedPerson[]) => void;
+    /** How many messages that mention this person are still unread here: the chat shows an @ beside it until they are read. */
+    readonly unreadMentions?: Readable<number>;
+    /**
      * Words sent from a Brick's card, answered once the chat server has them (`onNotSent` when they wait on the chat's own Retry).
      * Chats on the chat server have it; a bubble's refuses the words when no bubble is joined (nobody would hear them).
      */
@@ -210,6 +219,19 @@ export interface ChatRoomModeration {
  */
 export type KeptQuiet = "" | "unsaid" | "stopped";
 
+/** How to talk to a bot that joined a bubble with others: the line under "{bot} joined", and the person the button mentions. */
+export interface BotTip {
+    bot: MentionedPerson;
+}
+
+/** What a bot told this person about a line of theirs it did not read, so they can ask it again with @ (or leave it). */
+export interface NotRead {
+    bot: MentionedPerson;
+    /** The words of the line, as sent. */
+    words: string;
+    /** Whether the same people are still in the bubble: only then does Ask repeat the line to the audience it was said to. */
+    canAsk: boolean;
+}
 /**
  * What a delete of a message is doing, when the chat server has not said yet or said no: "Deleting…" while it is on its way (a
  * gallery counts the files that went), "Couldn't delete" with Try again when it was refused or never reached the server.
@@ -238,6 +260,12 @@ export interface ChatMessage {
     botStatus?: BotStatusNote;
     /** When a bot's status note was sent, on this device's clock, so it compares with this device's lookups. */
     botStatusAt?: number;
+    /** Set on a message that mentions this person (people and bots alike): its row is lit for them alone. */
+    mentionsMe?: boolean;
+    /** Set on a line the game drew under "{bot} joined the discussion": how to talk to that bot, and a button that puts @{bot} in the box. */
+    botTip?: BotTip;
+    /** Set on this person's own line that a bot in the bubble did not read: a note under it, with a way to ask again. */
+    notRead?: Readable<NotRead | undefined>;
     /** Set when a bot's reply names the room it lives in: a card under the message takes you there. */
     roomLink?: BotRoomLink;
     /** The buttons under something a Brick tells its owner. */
