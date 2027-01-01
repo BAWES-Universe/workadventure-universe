@@ -1059,6 +1059,10 @@ export type AiHealthReport = ({ ok: true } | { ok: false; rejected: boolean; sta
     keyVersion?: string;
 };
 
+export type BrickSelfState = { name: string; characterTextureId: string | null; chatInstructions: string | null };
+type BrickSelfPart = { before: string | null; after: string };
+export type BrickSelfChanged = { name?: BrickSelfPart; characterTextureId?: BrickSelfPart; chatInstructions?: BrickSelfPart };
+
 export class AdminApiService {
     // One sweep per bot process, even if more than one service instance ticks while Orbit is still answering.
     private static instantSweepRunning = false;
@@ -1624,6 +1628,44 @@ export class AdminApiService {
         const brick = brickCardOf(response.data?.brick);
         if (!brick) throw new Error('Orbit answered without a Brick');
         return { made: response.data?.made === true, brick };
+    }
+
+    /** Read the exact current values before proposing an undoable change. Fail closed for partial or older responses. */
+    async brickSelfState(botId: string, userId: string): Promise<BrickSelfState> {
+        const { data } = await this.brickCall<BrickSelfState>('get', `api/bots/${encodeURIComponent(botId)}/self`, undefined, { userId });
+        if (!data || typeof data.name !== 'string' || (data.characterTextureId !== null && typeof data.characterTextureId !== 'string') ||
+            (data.chatInstructions !== null && typeof data.chatInstructions !== 'string')) throw new Error('Missing Brick settings');
+        return data;
+    }
+
+    /**
+     * A Brick changes its own name, look or personality at its owner's ask (bots/ai/BrickSelf.ts): Orbit answers each changed
+     * part as it was and is now, or why it would not (its words, for the Brick to say). Throws when it cannot be reached.
+     */
+    async changeBrickItself(
+        botId: string,
+        userId: string,
+        change: { expected: Partial<BrickSelfState>; name?: string; characterTextureId?: string; personality?: { mode: 'add' | 'replace'; text: string } }
+    ): Promise<{ changed: BrickSelfChanged } | { refused: string }> {
+        const response = await this.brickCall<{ changed?: unknown }>('post', `api/bots/${encodeURIComponent(botId)}/self`, { userId, ...change }).catch((error: unknown) => {
+            const answer = (error as { response?: { status?: number; data?: { error?: unknown; details?: unknown } } }).response;
+            if (answer?.status === 409) return { data: { refused: 'The settings changed before this could be saved. Nothing was changed here.' } };
+            // A 400 with words and no field list is Orbit saying no in its own words ("Its personality is full")
+            if (answer?.status === 400 && typeof answer.data?.error === 'string' && !answer.data.details) return { data: { refused: answer.data.error } };
+            throw error;
+        });
+        const data = response.data as { changed?: Record<string, unknown>; refused?: string };
+        if (data?.refused) return { refused: data.refused };
+        if (!data?.changed || typeof data.changed !== 'object') throw new Error('Orbit answered without what changed');
+        const part = (value: unknown) => {
+            const one = value as { before?: unknown; after?: unknown } | null | undefined;
+            if (!one || typeof one.after !== 'string') return undefined;
+            return { before: typeof one.before === 'string' ? one.before : null, after: one.after };
+        };
+        const name = part(data.changed.name);
+        const characterTextureId = part(data.changed.characterTextureId);
+        const chatInstructions = part(data.changed.chatInstructions);
+        return { changed: { ...(name ? { name } : {}), ...(characterTextureId ? { characterTextureId } : {}), ...(chatInstructions ? { chatInstructions } : {}) } };
     }
 
     /** Told when a Brick's settings were just saved from its chat, so no copy read before the change answers the next message. */

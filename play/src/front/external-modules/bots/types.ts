@@ -21,6 +21,8 @@ export interface BrickChange {
     behaviorType?: "idle" | "patrol" | "social";
     behaviorConfig?: Record<string, unknown>;
     companionTextureId?: string | null;
+    /** Undo on a "what changed" card: saved only while the Brick still is this (Orbit answers 409 when it is not). */
+    expected?: { name?: string; characterTextureId?: string; chatInstructions?: string };
 }
 
 /** What Delete asks on a Brick's page (game #1996), beside the words every Brick's question has. */

@@ -68,6 +68,9 @@ vi.mock("../../../Bricks/MyBricksStore", async (importOriginal) => {
     const { readable } = await import("svelte/store");
     return {
         ...(await importOriginal<typeof MyBricksStoreModule>()),
+        myBricksStore: readable([
+            { id: "0b7c1d2e-1111-4222-8333-944455556666", name: "Brick", characterTextureId: "brick-teal" },
+        ]),
         myBricksByChatId: readable(
             new Map([
                 [
@@ -188,6 +191,30 @@ describe("the timeline of a chat with a Brick whose message is decrypted after i
         view.$destroy();
         target.remove();
     });
+
+    it.each([BRICK, "@bot_other:matrix.test", "@friend:matrix.test"])(
+        "draws Undo only in the owner's conversation with the right Brick (%s)",
+        async (sender) => {
+            const { view, target, decrypt } = openMessage(sender);
+            try {
+                await tick();
+                decrypt({
+                    msgtype: "m.text",
+                    body: "Done",
+                    "universe.brick_changed": {
+                        name: { before: "Helper", after: "Brick" },
+                        look: { before: "brick-orange", after: "brick-teal" },
+                    },
+                });
+                await tick();
+                await tick();
+                expect(!!target.querySelector('[data-testid="brickChangedUndo"]')).toBe(sender === BRICK);
+            } finally {
+                view.$destroy();
+                target.remove();
+            }
+        }
+    );
 
     const now = new Date();
     const at = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();

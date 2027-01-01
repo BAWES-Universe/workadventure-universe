@@ -30,6 +30,7 @@ import { readAnsweredNearby } from "../../Bots/PrivateAnswer";
 import {
     readAppOffer,
     readBrickIdeas,
+    readBrickChanged,
     readBrickMade,
     readBrickOffer,
     readNewJobOffer,
@@ -37,6 +38,7 @@ import {
     type AppOffer,
     type BrickOffer,
     type GuestChatLine,
+    type BrickChanged,
     type MadeBrick,
 } from "../../Bricks/Brick";
 import { readBrickSummary, type BrickSummary } from "../../Bricks/BrickSummary";
@@ -282,6 +284,8 @@ export class MatrixChatMessage implements ChatMessage {
     brickReports: BrickReport[];
     brickSummary: BrickSummary | undefined;
     computerRenewal?: { from: string; at: string };
+    /** What a Brick changed about itself with this answer. */
+    brickChanged: BrickChanged | undefined;
     /** A note the Brick tried to send and could not confirm. */
     brickReportUnconfirmed: boolean;
     brickWork: BrickWorkNote | undefined;
@@ -347,6 +351,7 @@ export class MatrixChatMessage implements ChatMessage {
         this.brickReports = cards.brickReports;
         this.brickSummary = cards.brickSummary;
         this.computerRenewal = cards.computerRenewal;
+        this.brickChanged = cards.brickChanged;
         this.brickReportUnconfirmed = cards.brickReportUnconfirmed;
         this.brickWork = cards.brickWork;
         this.brickOffer = cards.brickOffer;
@@ -711,6 +716,7 @@ export class MatrixChatMessage implements ChatMessage {
                 typeof renewal === "string"
                     ? { from: sender, at: renewal }
                     : undefined,
+            brickChanged: this.isDirect ? readBrickChanged(sender, content) : undefined,
             brickReportUnconfirmed: readReportUnconfirmed(sender, content),
             brickWork: readBrickWorkNote(sender, content),
             brickOffer: readBrickOffer(sender, content),
@@ -768,6 +774,7 @@ export class MatrixChatMessage implements ChatMessage {
             brickReports: this.brickReports,
             brickSummary: this.brickSummary,
             computerRenewal: this.computerRenewal,
+            brickChanged: this.brickChanged,
             brickReportUnconfirmed: this.brickReportUnconfirmed,
             brickWork: this.brickWork,
             brickOffer: this.brickOffer,

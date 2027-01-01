@@ -9,6 +9,7 @@
  */
 import type { AdminApiService } from '../server/AdminApiService';
 import { BrickLimitReached } from './BrickLimit';
+import type { SelfChangedNote } from './BrickSelf';
 import type { AnswersNote } from './AnswerTools';
 
 export const MAKE_BRICK_TOOL = 'make_brick';
@@ -108,6 +109,7 @@ export type BrickNote =
     | ReportSentNote
     | ReportUnconfirmedNote
     | AnswersNote
+    | SelfChangedNote
     | { kind: 'usage'; at: number }
     | { kind: 'jobs'; at: number };
 

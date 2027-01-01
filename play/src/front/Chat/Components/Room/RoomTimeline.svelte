@@ -118,6 +118,7 @@
     import { brickSummarySlots } from "../../Bricks/BrickSummary";
     import BrickSummarySlot from "../../Bricks/BrickSummarySlot.svelte";
     import BrickReportLine from "../../Bricks/BrickReportLine.svelte";
+    import BrickChangedCard from "../../Bricks/BrickChangedCard.svelte";
     import { GuestBrickChatRoom } from "../../Bricks/GuestBrickChatRoom";
     import { PendingBrickChatRoom } from "../../Bricks/PendingBrickChat";
     import PendingBrickTitle from "../../Bricks/PendingBrickTitle.svelte";
@@ -1918,6 +1919,13 @@
                             {/key}
                             {#if entry.message.brickMade?.length}
                                 <BrickMadeLinks made={entry.message.brickMade} content={entry.message.content} />
+                            {/if}
+                            {#if matrixRoom && ownBrick && partnerBotId === ownBrick.id && entry.message.brickChanged?.botId === ownBrick.id}
+                                <BrickChangedCard
+                                    changed={entry.message.brickChanged}
+                                    deleted={entry.message.isDeleted}
+                                    edited={entry.message.isModified}
+                                />
                             {/if}
                             {#if entry.message.brickReports?.length || entry.message.brickReportUnconfirmed}
                                 <BrickReportLine

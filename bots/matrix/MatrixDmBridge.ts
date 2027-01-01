@@ -140,6 +140,8 @@ export function newJobOfferOf(value: unknown): { title: string } | null {
  * Universe team" under the answer, with what was sent and Take it back. Each carries the key that takes it back, so anyone in the chat can.
  */
 export const BRICK_REPORTS_KEY = 'universe.brick_reports';
+/** On a reply's words: what the Brick changed about itself, each part as it was and is now, for the card with Undo (ai/BrickSelf.ts). */
+export const BRICK_CHANGED_KEY = 'universe.brick_changed';
 /** On the words of a Brick's answer: a note it tried to send may not have gone. The game says so under the answer; never "Sent". */
 export const BRICK_REPORT_UNCONFIRMED_KEY = 'universe.brick_report_unconfirmed';
 export const APP_OFFER_KEY = 'universe.app_offer';
@@ -3260,6 +3262,8 @@ export class MatrixDmBridge implements MatrixEventHandler {
             await refuseKey();
             return;
         }
+        // Their own voice note, heard into words: not a file from outside for what a Brick may do on those words
+        let spokenUrl: string | undefined;
         if (read.note && this.deps.noteHearing) {
             // A voice note is heard once, here: the bot answers the words, and the note shows what was heard (or that it could not be)
             const expect = await this.deps.noteLanguages?.(botId, { matrixUserId: event.sender, uuid: user.uuid, isGuest: user.isGuest }).catch(() => undefined);
@@ -3274,6 +3278,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                 // The words heard in a forwarded note are material the person showed, like the rest of what was forwarded
                 const line = forwardedOf(content) ? forwardedHeard(heard) : `[Voice note] ${heard}`;
                 text = text ? `${text}\n${line}` : line;
+                if (!forwardedOf(content)) spokenUrl = read.attachments[0]?.url;
             }
         }
         if (!text && attachments.length === 0) {
@@ -3350,6 +3355,7 @@ export class MatrixDmBridge implements MatrixEventHandler {
                     : undefined,
                 answersSaved: (note) => this.oweAnswersCard({ botId, roomId: event.room_id, matrixUserId: person.matrixUserId, card: answersCardOf(note), at: Date.now() }),
                 ...(event.event_id ? { eventId: event.event_id } : {}),
+                ...(spokenUrl ? { spokenUrl } : {}),
                 // The moment of consent a start key carries (GPT's seventh and eighth notes, A2): the event's own time, and nothing else. An event with no time of its own, or one kept for a
                 // resting Brick that had none (`universe_no_ts`), has none: no clock (this try's, the inbox's arrival) may stand in for it, so a redelivery can never gain new spending permission
                 ...(typeof event.origin_server_ts === 'number' && event.unsigned?.universe_no_ts !== true ? { eventTs: event.origin_server_ts } : {}),
@@ -3510,12 +3516,17 @@ export class MatrixDmBridge implements MatrixEventHandler {
             // carries only picture references, never a word or a note field
             const reportsHere = reports.length > 0 && this.stillTheirs(event.room_id, botUserId, person.matrixUserId) ? reports : [];
             const ownerFields = ownerCardFields(reply.bricks);
-            const hasOwnerCard = Object.keys(ownerFields).length > 0;
+            const changed = reply.bricks?.find((note) => note.kind === 'changed');
+            const changedField = changed?.kind === 'changed' ? {
+                [BRICK_CHANGED_KEY]: { name: changed.name, look: changed.look, personality: changed.personality },
+                'universe.task': /\p{Script=Arabic}/u.test(reply.text || text) ? 'ar' : 'en',
+            } : {};
+            const hasOwnerCard = !!changed || Object.keys(ownerFields).length > 0;
             // The owner may have left while a tool ran. Withhold the accompanying private words too,
             // and never confirm a job or its first explanation if the message could not be delivered.
             if (hasOwnerCard && (person.isGuest || !person.uuid || config.brick?.ownerUuid !== person.uuid || !this.stillTheirs(event.room_id, botUserId, person.matrixUserId))) return;
             const unconfirmed = !!reply.bricks?.some((note) => note.kind === 'report_unconfirmed');
-            const reportField = { ...ownerFields, ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
+            const reportField = { ...ownerFields, ...changedField, ...(reportsHere.length > 0 ? { [BRICK_REPORTS_KEY]: reportsHere } : {}), ...(unconfirmed ? { [BRICK_REPORT_UNCONFIRMED_KEY]: true } : {}) };
             // The request this reply made to another Brick: on the words from the start, since the game never reads it from a later edit
             const workField = reply.work ? { [BRICK_WORK_KEY]: { v: 1, id: reply.work, at: 'start' } } : {};
             if (reply.roomLink && reply.text) {

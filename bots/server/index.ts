@@ -427,6 +427,7 @@ async function setupMatrix(): Promise<void> {
         void bridge.refreshProfile(botId, ownerId);
         return held;
     };
+    dmReplyService.brickChangedItself = (botId, ownerId) => void brickChanged?.(botId, ownerId);
     // ...and one whose settings were saved from its chat, which only this server knows of
     adminApiService.onBrickSaved = (botId) => dmReplyService.brickSaved(botId, brickChanged);
     // A guest's chat is brought into the Brick they now have (#1997), and only into the one Brick everyone gets

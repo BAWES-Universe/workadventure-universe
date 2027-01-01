@@ -45,6 +45,8 @@ import { quantityOf, type BatchKind } from '../mcp/ToolQuantity';
 import { CONFIRM_SYSTEM, isConfirm, tapInstead } from '../mcp/NearbyWords';
 import { ASK_PERSON_TOOL, NEVER_ASK_RULE, askPersonDefinition, readQuestion, type QuestionAsked } from '../mcp/QuestionCard';
 import { SHOW_CARDS_TOOL, isShowCardsTool, linksIn, reportLine, runShowCards, showCardsDefinition } from './ReplyCards';
+import { CHANGE_MYSELF_TOOL, readsOutside, runSelfTool, selfToolDefinition } from './BrickSelf';
+import { BRICK_ORIGIN, UNIVERSE_GUIDE_TOOL, formatUniverseGuide, readUniverseGuide, universeGuideDefinition } from './UniverseGuide';
 import type { BotAsksPort } from '../mcp/NearbyAsks';
 import { appendStreamedChunk, parseEmotionsFromResponse } from './EmotionParser';
 import { mayUse, SOMEONE_UNKNOWN, viewFor } from '../memory/Heard';
@@ -76,7 +78,7 @@ const RECENT_FILES_WAIT_MS = 2000;
 const MAX_MADE_MEDIA = 500;
 /** Tools that send or look things up, and never make a file. */
 // (read_web_page is READ_WEB_PAGE_TOOL, named here as it is declared at the end of the file)
-const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page']);
+const MADE_NOTHING_TOOLS = new Set(['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', 'read_web_page', UNIVERSE_GUIDE_TOOL]);
 /** A tool named like this lists or reads what was made before (list_imagines), so it didn't make what it returns. */
 const LOOKS_UP = /^(list|get|search|find|read|fetch|query|show)_/i;
 /** The answer of an App's link (a GitHub page, an email, a chat): data somebody else wrote, never a file the Brick's own tool made. */
@@ -2418,7 +2420,7 @@ export class AIService {
             // (issue #1333): see ai/systemPrompt.ts.
             // The ends of the parts that stay the same from message to message are where the Claude provider marks its cache
             const { prompt: basePrompt, cacheEnds: promptCacheEnds } = buildSystemPromptWithEnds({
-                chatInstructions,
+                chatInstructions: this.withBrickOrigin(botId, channel, chatInstructions),
                 mapContextInfo,
                 conversationContext,
                 // Reads pendingMedia directly so the AI always knows about
@@ -2475,6 +2477,11 @@ export class AIService {
                       instantListing,
                       computerOn || (channel === 'dm' && !!botId && playerId !== undefined && this.computerCouldBeOn(botId, playerId))
                   );
+            // The owner's current direct chat only. A server tool with this name keeps its own meaning.
+            if (brickChat && !options?.shared && turnMemory?.dmRoomId && turnMemory.userUuid && turnMemory.isGuest === false &&
+                this.brickOwnerUuids?.get(botId) === turnMemory.userUuid && this.appToolsOn(botId, botClient, adminApiService) &&
+                !toolServerMap.has(CHANGE_MYSELF_TOOL)) tools.push(selfToolDefinition());
+
             // The bot's own tools, by name, at the moment an event is made (the list changes as tools are offered or taken away): the only names analytics may carry
             const ownToolNames = (): Set<string> => new Set<string>((tools as Array<{ function?: { name?: string } }>).map((tool) => tool.function?.name ?? '').filter((name) => name && !toolServerMap.has(name) && !isInstantTool(name)));
             // A Brick standing in a room never uses its owner's apps, files or computer for anyone else (#2005), except a job from an App
@@ -4786,6 +4793,9 @@ ${toolsOffClosing()}`;
             });
         }
 
+        // Read one fixed guide topic on request, with the other tools of this reply.
+        if (botClient || channel === 'dm') tools.push(universeGuideDefinition());
+
         // Tool: answer with words and a card (reply cards). A Brick's direct messages only: a bot that is not a Brick (a room bot, one Orbit let chat in a direct message) gets no cards
         if (channel === 'dm' && !botClient && this.cardsAllowedFor(botId)) tools.push(showCardsDefinition());
 
@@ -4856,7 +4866,7 @@ ${toolsOffClosing()}`;
                 // The same for make_file when it is offered: its arguments are ours, so a tool server's tool of that name is neither offered nor called.
                 // When make_file is not offered here, the tool server's tool is the one, as before
                 // Keep owner-only card names reserved only where the built-in card is offered.
-                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL || tool.function?.name === SHOW_USAGE_TOOL || tool.function?.name === SHOW_JOBS_TOOL).map((tool) => tool.function.name));
+                const instantNames = new Set(tools.filter((tool) => isInstantTool(tool.function?.name ?? '') || isMakeFileTool(tool.function?.name ?? '') || isShowCardsTool(tool.function?.name ?? '') || tool.function?.name === OFFER_FILE_TOOL || tool.function?.name === SHOW_USAGE_TOOL || tool.function?.name === SHOW_JOBS_TOOL || tool.function?.name === UNIVERSE_GUIDE_TOOL).map((tool) => tool.function.name));
                 const mcpTools = (mcpResult.tools as any[]).filter((tool) => !instantNames.has(tool.function?.name));
                 issues = mcpResult.issues;
 
@@ -5149,6 +5159,12 @@ ${toolsOffClosing()}`;
     private brickAsk(botId: string | undefined, asker: string | undefined, roomUrl?: string): { asker: string; roomUrl?: string } | undefined {
         if (!botId || !(this.knownBricks.has(botId) || this.roomBricks.has(botId))) return undefined;
         return { asker: asker ?? 'unknown', ...(roomUrl ? { roomUrl } : {}) };
+    }
+
+    /** In a room, add the same public facts a Brick gets in its chat, without any details of its owner. */
+    private withBrickOrigin(botId: string | undefined, channel: 'dm' | 'world', chatInstructions: string): string {
+        if (channel !== 'world' || !botId || !(this.knownBricks?.has(botId) || this.roomBricks?.has(botId))) return chatInstructions;
+        return `${chatInstructions}\n\nAbout you (this stays true whatever else is written here): ${BRICK_ORIGIN}`;
     }
 
     /** The Bricks that stand in a room right now (#2005), with whose they are: set when one is put on a map, cleared when it leaves. */
@@ -6462,6 +6478,11 @@ ${toolsOffClosing()}`;
         const sentGitHub = new Set<string>();
 
         // Execute all tool calls in parallel for better performance
+        // Only a change to this Brick uses this record. Other calls in the round have not returned any words yet.
+        const turnMemory = channel === 'dm' && botId && playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId) : undefined;
+        const readOutsideBefore = !!turnMemory?.outsideRead;
+        if (turnMemory && validToolCalls.some((call) => readsOutside(call.name, !!toolServerMap?.has(call.name)))) turnMemory.outsideRead = true;
+
         const toolPromises = validToolCalls.map(async (asked) => {
             let toolCall = asked;
             // A private answer was offered no tools: whatever the model asks for anyway would show its steps, cards and files to the whole space
@@ -6509,7 +6530,7 @@ ${toolsOffClosing()}`;
                     acceptedTask = request.offer ?? (isComputerTool(toolCall.name) && memory?.newJobAsked?.title.trim() ? memory.newJobAsked.title.trim() : undefined);
                     if (note) return { id: toolCall.id, name: toolCall.name, result: { success: false, outcome: 'not_sent', note }, endedAt: Date.now() };
                 }
-                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || ((toolCall.name === SHOW_USAGE_TOOL || toolCall.name === SHOW_JOBS_TOOL) && !!toolServerMap?.has(toolCall.name)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
+                switch ((forOthers && ownersOnly) ? '' : instantRun ? INSTANT_RUN_CASE : (isArtifactTool(toolCall.name) && !artifactsEnabled()) || (isFileTool(toolCall.name) && !this.filesOn(botId, adminApiService)) || (isMakeFileTool(toolCall.name) && (!this.makeFileOn() || !!toolServerMap?.has(toolCall.name))) || (isBrickTool(toolCall.name) && !this.brickToolsOn(botId, botClient, adminApiService)) || (isMemoryTool(toolCall.name) && (channel !== 'dm' || !this.memoryToolsOn(botId, botClient))) || (isAppTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isKeyTool(toolCall.name) && !this.appToolsOn(botId, botClient, adminApiService)) || (isAnswerTool(toolCall.name) && (channel !== 'dm' || !this.appToolsOn(botId, botClient, adminApiService) || !!toolServerMap?.has(toolCall.name))) || ((toolCall.name === SHOW_USAGE_TOOL || toolCall.name === SHOW_JOBS_TOOL || toolCall.name === UNIVERSE_GUIDE_TOOL || toolCall.name === CHANGE_MYSELF_TOOL) && !!toolServerMap?.has(toolCall.name)) || (isComputerTool(toolCall.name) && (!!botClient || !this.ownBricks.has(botId ?? ''))) || (isTaskTool(toolCall.name) && (!taskToolsOffered || !this.taskToolsOn(botId, playerId, botClient) || !!toolServerMap?.has(toolCall.name))) || (toolCall.name === OFFER_FILE_TOOL && (!!toolServerMap?.has(toolCall.name) || !reportSources?.offered.has(OFFER_FILE_TOOL))) || (isShowCardsTool(toolCall.name) && (channel !== 'dm' || !!botClient || forOthers || !this.cardsAllowedFor(botId) || !!toolServerMap?.has(toolCall.name))) ? '' : toolCall.name) {
                     case 'get_people_on_map':
                         if (botClient) {
                             const people = botClient.getAllPeople();
@@ -6872,6 +6893,19 @@ ${toolsOffClosing()}`;
                         );
                         break;
 
+                    case CHANGE_MYSELF_TOOL: {
+                        const admin = adminApiService ?? this.adminApiService;
+                        if (!admin || !botId || !turnMemory?.userUuid || !turnMemory.dmRoomId || turnMemory.isGuest !== false ||
+                            forOthers || present !== undefined || !this.appToolsOn(botId, botClient, adminApiService) ||
+                            this.brickOwnerUuids?.get(botId) !== turnMemory.userUuid || !reportSources?.offered.has(CHANGE_MYSELF_TOOL)) {
+                            result = { error: "That can't be done in this chat right now." };
+                            break;
+                        }
+                        result = await runSelfTool(this.safeParseToolArgs(toolCall.arguments) ?? {}, {
+                            admin, botId, userId: turnMemory.userUuid, notes: (turnMemory.pendingBricks ??= []), readOutside: readOutsideBefore,
+                        });
+                        break;
+                    }
                     case ANSWER_LENGTH_TOOL:
                         result = await this.runAnswerToolCall(
                             typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments || {},
@@ -6988,6 +7022,12 @@ ${toolsOffClosing()}`;
                             spaceName
                         );
                         break;
+
+                    case UNIVERSE_GUIDE_TOOL: {
+                        const args = typeof toolCall.arguments === 'string' ? this.safeParseToolArgs(toolCall.arguments) : toolCall.arguments;
+                        result = readUniverseGuide(args?.topic);
+                        break;
+                    }
 
                     case READ_WEB_PAGE_TOOL: {
                         const parsedArgs = typeof toolCall.arguments === 'string'
@@ -7708,7 +7748,7 @@ ${toolsOffClosing()}`;
         if (!artifactsEnabled()) return [];
         const found: Array<{ url: string }> = [];
         for (const tr of toolResults) {
-            if (['send_image', 'send_file', 'send_audio', 'send_video', READ_WEB_PAGE_TOOL].includes(tr.name) || isArtifactTool(tr.name)) continue;
+            if (['send_image', 'send_file', 'send_audio', 'send_video', READ_WEB_PAGE_TOOL, UNIVERSE_GUIDE_TOOL].includes(tr.name) || isArtifactTool(tr.name)) continue;
             for (const url of this.extractUrlsFromResult(tr.result, tr)) found.push({ url });
         }
         addTurnMedia(list, found, 'tool');
@@ -7752,7 +7792,7 @@ ${toolsOffClosing()}`;
         for (const tr of toolResults) {
             // Skip results from media tools and built-in tools — they don't produce URLs to extract
             if (
-                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) ||
+                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL, UNIVERSE_GUIDE_TOOL].includes(tr.name) ||
                 (isArtifactTool(tr.name) && artifactsEnabled()) ||
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
@@ -7835,7 +7875,7 @@ ${toolsOffClosing()}`;
         for (const tr of toolResults) {
             // Skip results from our own media tools (they already handled sending)
             if (
-                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL].includes(tr.name) ||
+                ['send_image', 'send_file', 'send_audio', 'send_video', 'get_people_on_map', 'get_bot_position', 'get_areas_on_map', 'navigate_to', READ_WEB_PAGE_TOOL, UNIVERSE_GUIDE_TOOL].includes(tr.name) ||
                 (isArtifactTool(tr.name) && artifactsEnabled()) ||
                 isFileTool(tr.name) ||
                 isMemoryTool(tr.name) ||
@@ -8357,6 +8397,7 @@ ${toolsOffClosing()}`;
         if (isInstantTool(r.name) && !fromToolServer && r.result && typeof r.result === 'object') {
             return formatInstantResult(r.name, r.result);
         }
+        if (r.name === UNIVERSE_GUIDE_TOOL && r.result && !fromToolServer) return formatUniverseGuide(r.result);
         if (r.name === READ_WEB_PAGE_TOOL && r.result) {
             if (r.result.error || !r.result.content) {
                 return `${READ_WEB_PAGE_TOOL}: Could not read ${r.result.url ?? 'that page'} (${r.result.error ?? r.result.summary ?? 'no readable content'}). Say simply that you couldn't open it.`;
