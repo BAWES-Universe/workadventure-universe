@@ -2044,6 +2044,16 @@ const chat: BaseTranslation = {
             takeOverShared:
                 "{name} is doing more than one job on this computer. You can take over when it's down to one, or pause the others first.",
         },
+        // "Write back" under the team's answer to "Request assistance"
+        told: {
+            send: "Send",
+            cancel: "Cancel",
+            sent: "✓ Sent to the team",
+            failed: "I couldn't confirm it was sent. Try again.",
+            tooMany: "You have sent a lot today. Try again tomorrow.",
+            asked: "✓ Asked",
+            notNeeded: "You still have some left, so there is nothing to ask for yet.",
+        },
         // Usage (#1999): one bar and plain words, never a count and never a price
         usage: {
             title: "Usage",
