@@ -131,6 +131,21 @@ describe("an artifact card in the chat", () => {
         expect(button.classList.contains("open")).toBe(true);
     });
 
+    it("says a version newer than the published one is not published, and asks again once that changes", async () => {
+        api.fetchArtifactPicture.mockResolvedValue({
+            createdAt: new Date().toISOString(),
+            picture: null,
+            newer: true,
+        });
+        const button = mountCard(3);
+        await vi.waitFor(() => expect(button.textContent).toContain("chat.artifacts.cardNotPublished()"));
+
+        // Published: the card on screen asks again by itself
+        api.fetchArtifactPicture.mockResolvedValue({ createdAt: new Date().toISOString(), picture: null });
+        forgetVersionPictures();
+        await vi.waitFor(() => expect(button.textContent).toContain("chat.artifacts.cardUpdatedNow("));
+    });
+
     it("reuses the open window for another card of the same artifact and moves it to that version", async () => {
         const first = mountCard(1);
         first.click();

@@ -13,6 +13,7 @@
     import { ARTIFACT_CHAT_CONTEXT, type ArtifactChatOf } from "./artifactChatContext";
     import { refreshLinkedArtifactCard } from "./artifactLinkCard";
     import { openArtifactFromCard } from "./openArtifact";
+    import { picturesForgotten } from "./picturesForgotten";
     import Cover from "./Discover/Cover.svelte";
     import { whenLabel } from "./whenLabel";
 
@@ -54,8 +55,9 @@
     }
 
     let updatedAt: string | undefined;
+    let newer = false;
     $: linkMaker = shownCard.maker ?? makerName;
-    $: preview = { subjectId: shownCard.id, version: shownCard.version };
+    $: preview = { subjectId: shownCard.id, version: shownCard.version, asked: $picturesForgotten };
     $: kind = shownCard.kind;
     $: kindName = artifactKindName(kind, $LL);
     $: KindIcon =
@@ -65,6 +67,7 @@
         fromLink && linkMaker ? { maker: linkMaker, owner: shownCard.owner, yours: shownCard.yours } : undefined,
         updatedAt,
         shownCard.version,
+        newer,
         $LL
     );
 
@@ -73,10 +76,12 @@
         linked: ArtifactMakers | undefined,
         updatedAt: string | undefined,
         version: number,
+        newer: boolean,
         texts: typeof $LL
     ): string {
         const words = texts.chat.artifacts;
         if (linked) return words.cardBy({ kind, by: artifactCredit(linked, words) });
+        if (newer) return words.cardNotPublished();
         const when = updatedAt ? whenLabel(updatedAt) : "";
         if (!updatedAt || !when) return words.cardVersion({ kind, version });
         if (Date.now() - Date.parse(updatedAt) < 2 * 60_000) return words.cardUpdatedNow({ kind });
@@ -99,7 +104,15 @@
 </script>
 
 <div class="artifact-card" class:open={isOpen} class:mine>
-    <Cover item={preview} format={kind ?? "page"} chatCard {blocked} chat={chatOf?.()} bind:date={updatedAt} />
+    <Cover
+        item={preview}
+        format={kind ?? "page"}
+        chatCard
+        {blocked}
+        chat={chatOf?.()}
+        bind:date={updatedAt}
+        bind:newer
+    />
     <!-- Its hit area covers the whole card, the picture too -->
     <button
         type="button"

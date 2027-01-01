@@ -654,6 +654,22 @@ describe("Discover from Share", () => {
         expect(text()).toContain(discoverWords("en-US").uncertain);
     });
 
+    it("goes to the reason when See why is tapped while it is already open, each time", async () => {
+        await show({}, { status: refused });
+        const pageNow = () => byTestId("sharePanel")?.getAttribute("data-page");
+        expect(pageNow()).toBe("main");
+        const tap = async (whyAsked: number) => {
+            panel?.$set({ whyAsked });
+            await flush();
+            expect(pageNow()).toBe("why");
+            document.querySelector<HTMLButtonElement>(".share-panel [data-back]")?.click();
+            await flush();
+            expect(pageNow()).toBe("main");
+        };
+        await tap(1);
+        await tap(2);
+    });
+
     it("keeps the keyboard in the panel once asked, so Escape still steps back", async () => {
         await show({}, { status: refused, start: "why" });
         const review = byTestId("shareReview") as HTMLButtonElement;

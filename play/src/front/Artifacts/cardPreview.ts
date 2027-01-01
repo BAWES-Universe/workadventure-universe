@@ -14,6 +14,8 @@ export interface Preview {
     card?: string;
     clip?: string;
     createdAt?: string;
+    /** The owner's version is newer than the published one. */
+    newer?: boolean;
     /** Settled: there is no picture to wait for, so a chat card gives its place back. */
     none?: boolean;
 }
@@ -58,6 +60,7 @@ async function refresh(
     return {
         ...media({ card: answer.pictures?.card ?? answer.picture, clip: answer.pictures?.clip ?? null }),
         createdAt: answer.createdAt,
+        newer: answer.newer,
     };
 }
 

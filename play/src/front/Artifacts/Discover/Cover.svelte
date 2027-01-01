@@ -13,6 +13,7 @@
     export let chatRow = false;
     export let blocked = false;
     export let date: string | undefined = undefined;
+    export let newer = false;
 
     let shown: Preview = {};
     /** A picture that would not load: not tried, nor its place opened, each time the card is back on screen. */
@@ -25,6 +26,7 @@
             let stopWatching: (() => void) | undefined;
             shown = {};
             date = undefined;
+            newer = false;
             void import("../cardPreview")
                 .then(({ watchPreview }) => {
                     if (disposed) return;
@@ -34,6 +36,7 @@
                                 ? { createdAt: answer.createdAt, none: true }
                                 : answer;
                         date = answer.createdAt;
+                        newer = answer.newer === true;
                     });
                 })
                 .catch(() => undefined);

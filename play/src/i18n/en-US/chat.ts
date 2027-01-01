@@ -2925,6 +2925,7 @@ const chat: BaseTranslation = {
         cardBy: "{kind} · {by}",
         cardUpdated: "{kind} · Updated {when}",
         cardUpdatedNow: "{kind} · Updated just now",
+        cardNotPublished: "New, not published",
         cardOpen: "Open",
         cardAria: "Open {title}, version {version}",
         by: "By {maker}",

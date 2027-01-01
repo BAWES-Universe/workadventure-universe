@@ -62,14 +62,18 @@ describe('the Brick message about a page that is not on Discover', () => {
         expect(done(calls)).toBe(1);
     });
 
-    it('leaves it for later when it cannot tell, and ignores what it does not know', async () => {
+    it('leaves it for later when it cannot tell, and deals with one it cannot put into words', async () => {
         const calls = orbit();
         await deliverDiscoverNotice(calls, vi.fn().mockResolvedValue({ ok: false, reason: 'unsure' }), saidNotices());
         await deliverDiscoverNotice(calls, vi.fn().mockRejectedValue(new Error('down')), saidNotices());
         expect(done(calls)).toBe(0);
         const say = vi.fn();
-        await deliverDiscoverNotice(orbit({ ...offered, reason: 'something_new' }), say, saidNotices());
-        await deliverDiscoverNotice(orbit({ ...offered, title: 'two\nlines' }), say, saidNotices());
+        // Not acknowledged, they would be offered for ever and hold up the ones behind them
+        const unknown = orbit({ ...offered, reason: 'something_new' });
+        const untitled = orbit({ ...offered, title: 'two\nlines' });
+        await deliverDiscoverNotice(unknown, say, saidNotices());
+        await deliverDiscoverNotice(untitled, say, saidNotices());
+        expect([done(unknown), done(untitled)]).toEqual([1, 1]);
         await deliverDiscoverNotice(vi.fn().mockRejectedValue(new Error('404')), say, saidNotices());
         expect(say).not.toHaveBeenCalled();
     });

@@ -56,6 +56,8 @@
     export let discovery: ShareState;
     /** "why": the panel was opened from "See why", and goes to the reason, never to the panel first. */
     export let start: "main" | "why" = "main";
+    /** Changes each time "See why" is tapped, so an open panel goes to the reason too. */
+    export let whyAsked = 0;
     export let pickingPicture = false;
 
     let page: Page = start;
@@ -182,6 +184,11 @@
         if (code === "already_in_library" || code === "maker_only") return fill(library.inLibrary, { team: name });
         if (code === "library_full") return fill(library.full, { team: name });
         return writing ? library.actionFailed : fill(library.cantAdd, { team: name });
+    }
+
+    $: goToWhy(whyAsked);
+    function goToWhy(asked: number) {
+        if (asked && page !== "stop") void go("why");
     }
 
     async function go(to: Page) {

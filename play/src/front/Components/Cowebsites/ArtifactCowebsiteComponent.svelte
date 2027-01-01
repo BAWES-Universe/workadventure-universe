@@ -47,6 +47,7 @@
     import { discoverWords as galleryWords } from "../../../i18n/discover";
     import SharePanel from "../../Artifacts/Share/SharePanel.svelte";
     import { shareRequest, shareWhyRequest } from "../../Artifacts/Share/open";
+    import { forgetVersionPictures } from "../../Artifacts/versionPicture";
     import { copyOnceOut } from "../../Artifacts/Share/copyOnceOut";
     import { askBrick } from "../../Artifacts/Share/askBrick";
     import type { ShareActions, ShareModel } from "../../Artifacts/Share/model";
@@ -137,6 +138,7 @@
     let shareOpen = false;
     /** "why": opened from "See why", which goes to the reason page and never to the panel first. */
     let shareStart: "main" | "why" = "main";
+    let whyTaps = 0;
     let stoppedSharing = false;
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
     function explainOldLinks() {
@@ -1172,6 +1174,7 @@
 
     /** The bar's "See why": Share opens on the reason itself. */
     function showWhy() {
+        whyTaps++;
         shareStart = "why";
         shareOpen = true;
         prepareShare();
@@ -1265,6 +1268,8 @@
                         followsLatest: artifact.followsLatest ?? false,
                     },
                 };
+                // Cards in chat say whether their version is published: they ask again
+                forgetVersionPictures();
                 sheetOpen = false;
                 // The panel stays, and says it itself: no bar over it
                 if (!inPanel) shareOpen = false;
@@ -1311,6 +1316,7 @@
                     ...opened,
                     artifact: { ...opened.artifact, published: artifact.published ?? null, followsLatest: false },
                 };
+                forgetVersionPictures();
                 sheetOpen = false;
                 previewing = undefined;
                 previewReviewed = undefined;
@@ -1426,6 +1432,7 @@
                         published: artifact.published !== undefined ? artifact.published : opened.artifact.published,
                     },
                 };
+                forgetVersionPictures();
                 if (linkWorked && artifact.openScope !== "link" && artifact.openScope !== "public") explainOldLinks();
                 // To or from "Just you" its files move, and the address they had stops: the version on show is opened
                 // again where they are now. A document is drawn from its text, and has no address.
@@ -2293,7 +2300,13 @@
                     on:click={() => ask("unpublish")}>{$LL.chat.artifacts.unpublish()}</button
                 >
             {:else if shareOpen && opened?.you.owner && shown}
-                <SharePanel model={shareModel} actions={shareActions} {discovery} start={shareStart} />
+                <SharePanel
+                    model={shareModel}
+                    actions={shareActions}
+                    {discovery}
+                    start={shareStart}
+                    whyAsked={shareStart === "why" ? whyTaps : 0}
+                />
             {:else}
                 {#if opened}
                     {#await import("../../Artifacts/Discover/OpenActions.svelte") then actions}

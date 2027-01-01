@@ -82,7 +82,12 @@ export async function deliverDiscoverNotice(
     const notice = await orbit({ action: 'claim' })
         .then((answer) => answer.notice)
         .catch(() => undefined);
-    if (!notice || !/^[0-9a-f]{64}$/.test(notice.key) || !isReason(notice.reason) || !isTitle(notice.title)) return;
+    if (!notice || !/^[0-9a-f]{64}$/.test(notice.key)) return;
+    // One that cannot be put into words is dealt with, or it would be offered for ever
+    if (!isReason(notice.reason) || !isTitle(notice.title)) {
+        await orbit({ action: 'done', key: notice.key }).catch(() => undefined);
+        return;
+    }
     const { key, botId, address, room, artifactId, version, reason, title } = notice;
     let done = await said.has(key).catch(() => false);
     if (!done) {
