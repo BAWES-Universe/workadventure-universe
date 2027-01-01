@@ -1483,7 +1483,14 @@
         unpublishFailed = false;
         discovery.forget();
         // Turned off too, so that publishing again later does not list it without being asked
-        if (ownerStatus?.on) await discovery.save({ on: false });
+        if (ownerStatus?.on) {
+            await discovery.save({ on: false });
+            // Not confirmed off: nothing else is taken back, and it is said that it did not stop
+            if (get(discovery).status?.on !== false) {
+                unpublishFailed = true;
+                return false;
+            }
+        }
         let done = true;
         if (publishState.kind === "published" || publishState.kind === "live") done = await unpublish();
         if (done) {

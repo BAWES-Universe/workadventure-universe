@@ -7,7 +7,7 @@ vi.hoisted(() => {
     (window as unknown as { env: Record<string, unknown> }).env = {};
 });
 
-const api = vi.hoisted(() => ({ fetchArtifact: vi.fn(), publishArtifact: vi.fn() }));
+const api = vi.hoisted(() => ({ fetchArtifact: vi.fn(), publishArtifact: vi.fn(), unpublishArtifact: vi.fn() }));
 vi.mock("../../Artifacts/ArtifactApi", () => {
     class ArtifactRequestError extends Error {
         constructor(public readonly status: number, public readonly code: string) {
@@ -19,6 +19,7 @@ vi.mock("../../Artifacts/ArtifactApi", () => {
         artifactLink: (id: string) => `https://orbit.test/a/${id}`,
         fetchArtifact: api.fetchArtifact,
         publishArtifact: api.publishArtifact,
+        unpublishArtifact: api.unpublishArtifact,
         fetchArtifactCode: vi.fn().mockResolvedValue({ version: { number: 2 }, content: "# Notes" }),
         fetchArtifactVersions: vi.fn(() => Promise.resolve([])),
         fetchArtifactPicture: vi.fn(() => Promise.resolve({ picture: null, createdAt: "today" })),
@@ -28,15 +29,15 @@ vi.mock("../../Artifacts/ArtifactApi", () => {
         payOnArtifact: vi.fn(),
     };
 });
-const discover = vi.hoisted(() => ({ forget: vi.fn() }));
+const discover = vi.hoisted(() => ({ forget: vi.fn(), save: vi.fn(), status: undefined as object | undefined }));
 vi.mock("../../Artifacts/Discover/shareState", async () => {
     const { readable } = await import("svelte/store");
     return {
         discoverShare: () => ({
-            ...readable({ status: undefined, shelves: [] }),
+            ...readable({ status: discover.status, shelves: [] }),
             connect: vi.fn(),
             read: vi.fn(),
-            save: vi.fn(),
+            save: discover.save,
             shelves: vi.fn(),
             turnOnNext: vi.fn(),
             forget: discover.forget,
@@ -135,8 +136,44 @@ describe("Share in the artifact window", () => {
         document.body.replaceChildren();
         shareRequest.set(undefined);
         vi.clearAllMocks();
+        discover.status = undefined;
         vi.unstubAllGlobals();
         Reflect.deleteProperty(navigator, "clipboard");
+    });
+
+    it("takes nothing back when Discover could not be turned off, and says it did not stop", async () => {
+        // The save answers, and the choice to list is still on: it failed
+        discover.status = {
+            itemId: "i",
+            state: "on_discover",
+            on: true,
+            version: 2,
+            reason: null,
+            shelf: {
+                chosen: null,
+                source: null,
+                maker: { state: "unanswered", shelfId: null },
+                auto: null,
+                lock: null,
+            },
+        };
+        api.fetchArtifact.mockResolvedValue({
+            ...opened,
+            artifact: artifact({ version: 2, at: "2026-12-20T09:12:00Z" }),
+        });
+        shareRequest.set("d1");
+        const view = mount();
+        await settle();
+        byId("shareAccess")?.click();
+        await settle();
+        byId("artifactOpenJustYou")?.click();
+        await settle();
+        byId("shareStopYes")?.click();
+        await settle();
+        expect(discover.save).toHaveBeenCalledWith({ on: false });
+        expect(api.unpublishArtifact).not.toHaveBeenCalled();
+        expect(byId("shareFailed")).not.toBeNull();
+        view.$destroy();
     });
 
     it("starts the copy inside the tap on Publish and copy link, and drops an earlier wish to be listed", async () => {

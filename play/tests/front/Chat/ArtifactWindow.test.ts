@@ -92,13 +92,20 @@ function byTestId(id: string): HTMLElement | null {
     return document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
 }
 
+// Orbit as the window asks it, path by path: no team Library, no shelves, and nothing listed on Discover
+function orbit(path: string) {
+    if (path === "discover/shelves") return Promise.resolve({ shelves: [] });
+    if (path.endsWith("/panel")) return Promise.resolve({ teams: [] });
+    return Promise.reject(new api.ArtifactRequestError(404, "not_found"));
+}
+
 describe("the artifact window", () => {
     let target: HTMLElement;
     let component: { $destroy(): void } | undefined;
 
     beforeEach(() => {
         vi.clearAllMocks();
-        api.post.mockResolvedValue({ teams: [] });
+        api.post.mockImplementation(orbit);
         nearby.nearbyPeopleNames.mockReturnValue(readable(["Laura", "Sam", "Omar"]));
         target = document.createElement("div");
         document.body.appendChild(target);
@@ -1694,6 +1701,28 @@ describe("the artifact window", () => {
             await tick();
             // This publish copied nothing: the receipt must not carry the earlier "could not copy"
             expect(byTestId("artifactReceiptLinkText")).toBeNull();
+        });
+
+        it('offers no way back once "Stop sharing" is pressed, by button or by Escape, until Orbit answers', async () => {
+            let answer: (artifact: unknown) => void = () => undefined;
+            api.unpublishArtifact.mockReturnValue(
+                new Promise((resolve) => {
+                    answer = resolve;
+                })
+            );
+            api.shareArtifact.mockResolvedValue({ ...sharedAs("chat", 4).artifact });
+            await mountAs(sharedAs("link", 4, { version: 4 }));
+            await openShareMenu();
+            await stopSharing("artifactOpenChat");
+            const keep = byTestId("shareStopKeep") as HTMLButtonElement;
+            expect(keep.disabled).toBe(true);
+            keep.click();
+            byTestId("sharePanel")?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            await tick();
+            expect(byTestId("shareStopList")).not.toBeNull();
+            answer({ ...sharedAs("chat", 4).artifact, published: null });
+            await vi.waitFor(() => expect(access()).toBe("chat"));
+            expect(byTestId("shareStopList")).toBeNull();
         });
 
         it("takes the link back when who can open it is narrowed, also with nothing new to publish, and asks first", async () => {

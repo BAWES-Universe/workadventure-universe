@@ -160,7 +160,8 @@
         if (event.key !== "Escape" || page === "main") return;
         event.preventDefault();
         event.stopPropagation();
-        back();
+        // "Stop sharing" cannot be taken back once pressed, so nothing steps away as if it could
+        if (!stopping) back();
     }
 
     /** A choice that takes the link from someone is asked first, and only says what is true. */
@@ -660,20 +661,26 @@
                         <li><IconUsers font-size="18" /><span>{words.stopMayKeep}</span></li>
                     {/if}
                 </ul>
-                <!-- Not before the Libraries have answered: what stays is part of what is being agreed to -->
+                <!-- Not before the Libraries have answered: what stays is part of what is being agreed to. Nor while a
+                     Discover choice is still saving, which could not be turned off until it had landed -->
                 <button
                     type="button"
                     class="go full"
-                    disabled={stopping || $teams.state === "loading"}
+                    disabled={stopping || $teams.state === "loading" || !!$discovery.pending}
                     data-testid="shareStopYes"
                     on:click={stopNow}
-                    >{#if stopping || $teams.state === "loading"}<IconLoader
+                    >{#if stopping || $teams.state === "loading" || $discovery.pending}<IconLoader
                             font-size="18"
                             class="spin"
                         />{/if}{words.stopSharing}</button
                 >
-                <button type="button" class="quiet" data-back data-testid="shareStopKeep" on:click={back}
-                    >{words.keepSharing}</button
+                <button
+                    type="button"
+                    class="quiet"
+                    data-back
+                    disabled={stopping}
+                    data-testid="shareStopKeep"
+                    on:click={back}>{words.keepSharing}</button
                 >
             </div>
         {:else if page === "discoverAdd"}
