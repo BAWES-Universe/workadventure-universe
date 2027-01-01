@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { get } from "svelte/store";
 
+// Each test loads the store anew, with import()
+import type * as MediaStoreModule from "./MediaStore";
+
 vi.hoisted(() => {
     // The game reads its settings from window.env when it is loaded.
     (window as unknown as { env: Record<string, unknown> }).env = {
@@ -91,6 +94,8 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
 
     beforeEach(() => {
         vi.resetModules();
+        // Nothing saved by the test before, whether it finished or not
+        localStorage.clear();
         devices = {
             broken: false,
             refused: false,
@@ -152,20 +157,64 @@ describe("the microphone when a call lets go of it", { timeout: 60_000 }, () => 
         unsubscribe();
     });
 
-    it("is not left off by a browser storage that refuses to be written", async () => {
-        const { media, gate, wait, breakMicrophone, unsubscribe } = await onACall();
-        await breakMicrophone();
-        devices.broken = false;
-        devices.asked = 0;
-        vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
-            throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
-        });
+    const storageRefusals = [
+        { writes: "every write", once: false },
+        { writes: "one write", once: true },
+    ];
 
-        gate.setCallMicGate(undefined);
+    function refuseStorage(once: boolean) {
+        const spy = vi.spyOn(Storage.prototype, "setItem");
+        const refuse = () => {
+            throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+        };
+        return once ? spy.mockImplementationOnce(refuse) : spy.mockImplementation(refuse);
+    }
+
+    /** The stream is there with its microphone, nothing is left half done, and the button still works on it. */
+    async function expectAFullyWorkingMicrophone(media: typeof MediaStoreModule, wait: () => Promise<unknown>) {
+        const value = get(media.localStreamStore);
+        const track = value.type === "success" ? value.stream?.getAudioTracks()[0] : undefined;
+        expect(track?.readyState).toBe("live");
+        expect(get(media.batchGetUserMediaStore)).toBe(false);
+
+        media.requestedMicrophoneState.disableMicrophone();
         await wait();
 
-        expect(devices.asked).toBe(1);
-        expect(get(media.requestedMicrophoneState)).toBe(true);
+        expect(get(media.requestedMicrophoneState)).toBe(false);
+        expect(track?.readyState).toBe("ended");
+        const muted = get(media.localStreamStore);
+        expect(muted.type === "success" && (muted.stream?.getAudioTracks().length ?? 0)).toBe(0);
+    }
+
+    it.each(storageRefusals)(
+        "comes back whole after the call when browser storage refuses $writes",
+        async ({ once }) => {
+            const { media, gate, wait, breakMicrophone, unsubscribe } = await onACall();
+            await breakMicrophone();
+            devices.broken = false;
+            devices.asked = 0;
+            refuseStorage(once);
+
+            gate.setCallMicGate(undefined);
+            await wait();
+
+            expect(devices.asked).toBe(1);
+            expect(get(media.requestedMicrophoneState)).toBe(true);
+            await expectAFullyWorkingMicrophone(media, wait);
+            unsubscribe();
+        }
+    );
+
+    it.each(storageRefusals)("comes whole with the camera when browser storage refuses $writes", async ({ once }) => {
+        const { media, wait, unsubscribe } = await cameraAndMicrophoneTogether();
+        refuseStorage(once);
+        devices.hold = false;
+        devices.waiting.shift()?.succeed();
+        await wait();
+
+        const value = get(media.localStreamStore);
+        expect(value.type === "success" && value.stream?.getVideoTracks().length).toBe(1);
+        await expectAFullyWorkingMicrophone(media, wait);
         unsubscribe();
     });
 
