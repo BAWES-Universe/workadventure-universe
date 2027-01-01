@@ -55,6 +55,10 @@ const offer = {
     name: "Recipe Brick",
     line: "It keeps your recipes in one place",
     instructions: "You keep recipes.",
+    known: "Her mum's recipes are in her notes app.",
+    first: "Ask which recipe to save first",
+    show: "The saved recipes as a short list",
+    hello: "Hi, I'm Recipe Brick. Tap Start and I'll begin.",
 };
 
 describe("more Bricks in a Brick's chat (#1996)", () => {

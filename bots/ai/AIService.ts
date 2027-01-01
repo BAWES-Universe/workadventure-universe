@@ -5808,7 +5808,15 @@ ${toolsOffClosing()}`;
         const admin = where.adminApiService ?? this.adminApiService;
         const memory = where.botId && where.playerId !== undefined ? this.conversationMemory?.getMemory(where.botId, where.playerId) : undefined;
         if (!admin || !where.botId || !memory?.userUuid) return { error: "That can't be done in this chat right now." };
-        return runBrickTool(name, args, { admin, botId: where.botId, userId: memory.userUuid, notes: (memory.pendingBricks ??= []) });
+        return runBrickTool(name, args, {
+            admin,
+            botId: where.botId,
+            userId: memory.userUuid,
+            notes: (memory.pendingBricks ??= []),
+            // The new Brick's brief says who made it for whom: this Brick by its name, and the person by the name the chat knows them by
+            makerName: this.brickNames.get(where.botId) ?? '',
+            personName: memory.playerName ?? '',
+        });
     }
 
     /** Saves how much the person asked this Brick to say, and holds it for the next message's words to the model. */

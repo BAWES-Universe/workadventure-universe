@@ -28,6 +28,7 @@ import { BRICK_NOT_MADE_TEXT, DmReplyService, brickMadeText } from '../server/Dm
 import { ConversationMemory } from '../memory/ConversationMemory';
 import { BRICK_MADE_KEY, BRICK_MAKE_KEY, BRICK_OFFER_KEY, COMPUTER_NEW_JOB_KEY, COMPUTER_NEW_JOB_OFFER_KEY, NOTICE_TXN_KEY, MatrixDmBridge } from '../matrix/MatrixDmBridge';
 import { AIService } from '../ai/AIService';
+import { brickBrief } from '../ai/NewBrickBrief';
 import { MAKE_BRICK_TOOL, SUGGEST_BRICK_TOOL, brickToolDefinitions, brickToolsNote, isBrickTool, runBrickTool, type BrickNote } from '../ai/BrickTools';
 import type { MatrixEvent } from '../matrix/MatrixAppServiceRouter';
 
@@ -39,7 +40,16 @@ const BRICK_USER = `@bot_${BRICK}:matrix.test`;
 const ALICE = '@alice:matrix.test';
 const ROOM = '!dm:matrix.test';
 const MADE = { id: 'made-1', name: 'Recipe Brick', description: "Keeps your mum's recipes", characterTextureId: 'brick-red', enabled: true, isDefault: false, hello: null };
-const ASK = { name: 'Recipe Brick', line: "Keeps your mum's recipes", instructions: 'You keep recipes.' };
+const JOB = {
+    line: "Keeps your mum's recipes",
+    instructions: 'You keep recipes.',
+    known: 'Her mum cooks Kuwaiti dishes and keeps the recipes in a notes app.',
+    first: 'Ask which recipe to save first',
+    show: 'The saved recipes as a short list in its chat',
+};
+const HELLO = "Hi Alice, I'm Recipe Brick. Brick made me and I already know your mum's recipes are in your notes app. First I'll ask which one to save. Tap Start and I'll begin.";
+const ASK = { name: 'Recipe Brick', ...JOB, hello: HELLO };
+const MADE_ON = new Date('2026-12-08T16:30:00Z');
 
 afterEach(() => {
     vi.useRealTimers();
@@ -149,7 +159,7 @@ describe('What the bot server asks Orbit about Bricks', () => {
 
 describe('The two Brick tools', () => {
     const admin = { makeBrickFor: vi.fn(), brickOffersFor: vi.fn() };
-    const context = (notes: BrickNote[] = []) => ({ admin, botId: BRICK, userId: 'uuid-alice', notes });
+    const context = (notes: BrickNote[] = []) => ({ admin, botId: BRICK, userId: 'uuid-alice', notes, makerName: 'Brick', personName: 'Alice', now: () => MADE_ON });
 
     beforeEach(() => {
         vi.clearAllMocks();
@@ -183,10 +193,12 @@ describe('The two Brick tools', () => {
 
     it('make the Brick for the person, and leave a note for the game with its name, line and look', async () => {
         const notes: BrickNote[] = [];
-        const result = await runBrickTool(MAKE_BRICK_TOOL, { ...ASK, hello: 'Send me the first recipe.' }, context(notes));
+        const result = await runBrickTool(MAKE_BRICK_TOOL, ASK, context(notes));
 
-        expect(admin.makeBrickFor).toHaveBeenCalledWith(BRICK, 'uuid-alice', { name: 'Recipe Brick', description: "Keeps your mum's recipes", chatInstructions: 'You keep recipes.', hello: 'Send me the first recipe.' });
+        expect(admin.makeBrickFor).toHaveBeenCalledWith(BRICK, 'uuid-alice', { name: 'Recipe Brick', description: "Keeps your mum's recipes", chatInstructions: brickBrief(JOB, { maker: 'Brick', person: 'Alice', madeAt: MADE_ON }), hello: HELLO });
         expect(result).toMatchObject({ made: true, name: 'Recipe Brick' });
+        // The maker is told what happens next, from the first step it wrote
+        expect(String(result.note)).toContain('starts on "Ask which recipe to save first" when they tap Start');
         // The model is handed the link the game opens the new chat from
         expect(String(result.note)).toContain('[Open its chat](#brick-chat=made-1)');
         expect(notes).toEqual([{ kind: 'made', id: 'made-1', name: 'Recipe Brick', line: "Keeps your mum's recipes", look: 'brick-red', made: true }]);
@@ -254,7 +266,7 @@ describe('The two Brick tools', () => {
         const result = await runBrickTool(SUGGEST_BRICK_TOOL, { topic: 'Recipes', ask: 'You cook a lot. Want a Brick just for recipes?', ...ASK }, context(notes));
 
         expect(result).toMatchObject({ shown: true });
-        expect(notes).toEqual([{ kind: 'offer', topic: 'Recipes', ask: 'You cook a lot. Want a Brick just for recipes?', name: 'Recipe Brick', line: "Keeps your mum's recipes", instructions: 'You keep recipes.' }]);
+        expect(notes).toEqual([{ kind: 'offer', topic: 'Recipes', ask: 'You cook a lot. Want a Brick just for recipes?', name: 'Recipe Brick', job: JOB, hello: HELLO }]);
         expect(admin.makeBrickFor).not.toHaveBeenCalled();
     });
 
@@ -324,7 +336,7 @@ describe('Who has the Brick tools', () => {
 describe('A reply that made a Brick, or suggests one', () => {
     const person = { matrixUserId: ALICE, uuid: 'uuid-alice', name: 'Alice', isGuest: false };
     const brickConfig = { botId: BRICK, name: 'Brick', aiProviderRef: 'universe-ai', roomUrl: '', brick: { ownerId: 'user-alice', isDefault: true } };
-    const offered = { topic: 'recipes', name: 'Recipe Brick', line: "Keeps your mum's recipes", instructions: 'You keep recipes.' };
+    const offered = { topic: 'recipes', name: 'Recipe Brick', ...JOB, hello: HELLO };
 
     function makeReplies(config: Record<string, unknown>, duringTheTurn: (memory: ConversationMemory, playerId: number) => void = () => undefined) {
         const service = Object.create(DmReplyService.prototype) as DmReplyService;
@@ -360,6 +372,40 @@ describe('A reply that made a Brick, or suggests one', () => {
 
     beforeEach(() => {
         vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+
+    it('adds what the owner told its maker in the owner\'s own chat, and in nobody else\'s', async () => {
+        const job = { line: "Keeps your mum's recipes", instructions: 'Keep each recipe.', known: 'Her mum has diabetes.', first: 'Ask for a recipe', show: 'A list' };
+        const whole = brickBrief(job, { maker: 'Brick', person: 'Alice', madeAt: new Date('2026-12-08T10:00:00Z') });
+        get.mockResolvedValue({ status: 200, data: { botId: BRICK, name: 'Recipe Brick', aiProviderRef: 'universe-ai', chatInstructions: whole, brick: { ownerId: 'user-alice', ownerUuid: 'uuid-alice', isDefault: false } } });
+        const config = (await new AdminApiService('http://orbit.test', 'admin-token').getBotConfiguration(BRICK, 5000, { bricks: true }))!;
+        // What every other path reads: map talk, visitors and their fallbacks
+        expect(config.chatInstructions).toContain('Keep each recipe.');
+        expect(config.chatInstructions).not.toContain('diabetes');
+
+        const told = async (talker: typeof person) => {
+            const { service, generate } = makeReplies(config as unknown as Record<string, unknown>);
+            await service.reply(BRICK, talker, 'Go ahead and start.', [], { roomId: ROOM });
+            return (generate.mock.calls[0] as unknown[])[3] as string;
+        };
+        expect(await told(person)).toContain('What Alice already told you: Her mum has diabetes.');
+        expect(await told({ ...person, uuid: 'uuid-bob' })).not.toContain('diabetes');
+        expect(await told({ ...person, isGuest: true })).not.toContain('diabetes');
+    });
+
+    it('holds the same words back from a Brick read for a room, as a visitor or living there', async () => {
+        const whole = brickBrief({ line: 'Recipes', instructions: 'Keep each recipe.', known: 'Her mum has diabetes.', first: 'Ask', show: 'A list' }, { maker: 'Brick', person: 'Alice', madeAt: new Date('2026-12-08T10:00:00Z') });
+        const company = { ownerUuid: 'uuid-alice', ownerName: 'Alice' };
+        vi.stubEnv('BOT_SERVICE_TOKEN', 'service');
+        const orbit = new AdminApiService('http://orbit.test', 'admin-token');
+        const entry = (where: Record<string, unknown>) => ({ botId: BRICK, roomUrl: 'http://play.test/_/a', chatInstructions: whole, brick: { ownerId: 'user-alice', isDefault: false, ...where } });
+        request.mockResolvedValueOnce({ status: 200, data: [entry({ visiting: company })] });
+        request.mockResolvedValueOnce({ status: 200, data: [entry({ home: company })] });
+        for (const [read] of [await orbit.getVisitingBricks('http://play.test/_/a', ['uuid-alice']), await orbit.getHomedBricks('http://play.test/_/a')]) {
+            expect(read.chatInstructions).not.toContain('diabetes');
+            expect(read.ownerChatInstructions).toBe(whole);
+        }
+        vi.unstubAllEnvs();
     });
 
     it('tells the AI service before each answer whether this is a first Brick', async () => {
@@ -542,7 +588,7 @@ describe('A reply that made a Brick, or suggests one', () => {
     });
 
     it('asks Orbit about a suggestion only when its card is about to go out, once, and says when to leave it out', async () => {
-        const offer: BrickNote = { kind: 'offer', topic: 'Recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', line: 'Keeps recipes', instructions: 'You keep recipes.' };
+        const offer: BrickNote = { kind: 'offer', topic: 'Recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', job: JOB, hello: '' };
         const suggest = (memory: ConversationMemory, playerId: number) => void (memory.getMemory(BRICK, playerId)!.pendingBricks ??= []).push({ ...offer });
         const { service, admin } = makeReplies(brickConfig, suggest);
         const reply = (await service.reply(BRICK, person, 'pasta again?', [], { roomId: ROOM }))!;
@@ -562,7 +608,7 @@ describe('A reply that made a Brick, or suggests one', () => {
     });
 
     it('takes the claim for a suggestion or an App offer back at Orbit when its card never got out, and never for an App the person asked for by name', async () => {
-        const offer: BrickNote = { kind: 'offer', topic: 'Recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', line: 'Keeps recipes', instructions: 'You keep recipes.' };
+        const offer: BrickNote = { kind: 'offer', topic: 'Recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', job: JOB, hello: '' };
         const { service, admin } = makeReplies(brickConfig, (memory, playerId) => void (memory.getMemory(BRICK, playerId)!.pendingBricks ??= []).push({ ...offer }));
         const reply = (await service.reply(BRICK, person, 'pasta again?', [], { roomId: ROOM }))!;
         expect(admin.releaseBrickOffer).not.toHaveBeenCalled();
@@ -580,7 +626,7 @@ describe('A reply that made a Brick, or suggests one', () => {
     });
 
     it('never uses up a suggestion on a turn that failed or came back empty', async () => {
-        const offer: BrickNote = { kind: 'offer', topic: 'recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', line: 'Keeps recipes', instructions: 'You keep recipes.' };
+        const offer: BrickNote = { kind: 'offer', topic: 'recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', job: JOB, hello: '' };
         const { service, generate, admin } = makeReplies(brickConfig);
         const memory = (service as any).conversationMemory as ConversationMemory;
         const suggest = () => void (memory.getMemory(BRICK, service.playerIdFor(ALICE))!.pendingBricks ??= []).push({ ...offer });
@@ -607,12 +653,23 @@ describe('A reply that made a Brick, or suggests one', () => {
         const reply = await service.reply(BRICK, person, 'Make Recipe Brick', [], { roomId: ROOM, makeOffered: offered });
 
         expect(generate).not.toHaveBeenCalled();
-        expect(admin.makeBrickFor).toHaveBeenCalledWith(BRICK, 'uuid-alice', { name: 'Recipe Brick', description: "Keeps your mum's recipes", chatInstructions: 'You keep recipes.' });
+        // The same brief and hello as a Brick the AI makes: who made it, for whom, what it knows, what it does and shows first
+        expect(admin.makeBrickFor).toHaveBeenCalledWith(BRICK, 'uuid-alice', { name: 'Recipe Brick', description: "Keeps your mum's recipes", chatInstructions: expect.any(String), hello: HELLO });
+        const brief = (admin.makeBrickFor.mock.calls[0] as unknown as [string, string, { chatInstructions: string }])[2].chatInstructions;
+        expect(brief).toMatch(/^Brick made you on \d{1,2} \w+ \d{4}, when Alice asked for you in their chat with it\./);
+        expect(brief).toContain('What Alice already told you: Her mum cooks Kuwaiti dishes');
+        expect(brief).toContain('Do first: Ask which recipe to save first');
         expect(admin.answerBrickOffer).toHaveBeenCalledWith(BRICK, 'uuid-alice', 'recipes', 'made');
         expect(reply).toMatchObject({ text: 'Done. Recipe Brick is ready and knows its job. [Open its chat](#brick-chat=made-1), or find it in Chats any time.', bricks: [{ kind: 'made', id: 'made-1', name: 'Recipe Brick', made: true }] });
         reply!.keep!();
         reply!.keep!();
         expect(history()).toEqual([['person', 'Make Recipe Brick'], ['bot', brickMadeText('Recipe Brick')]]);
+    });
+
+    it('makes a suggestion that was sent before these fields existed as it always was, with its own words and no brief', async () => {
+        const { service, admin } = makeReplies(brickConfig);
+        await service.reply(BRICK, person, 'Make Recipe Brick', [], { roomId: ROOM, makeOffered: { topic: 'recipes', name: 'Recipe Brick', line: "Keeps your mum's recipes", instructions: 'You keep recipes.', known: '', first: '', show: '', hello: '' } });
+        expect(admin.makeBrickFor).toHaveBeenCalledWith(BRICK, 'uuid-alice', { name: 'Recipe Brick', description: "Keeps your mum's recipes", chatInstructions: 'You keep recipes.' });
     });
 
     it('says they already had it, without "Done", when "Make it" finds a Brick of that name', async () => {
@@ -779,7 +836,7 @@ describe("More Bricks in a Brick's chat", () => {
     });
 
     it('sends the suggestion as its own card after the answer, never before it and never without one', async () => {
-        const offer = { kind: 'offer', topic: 'recipes', ask: 'You cook a lot. Want a Brick just for recipes?', name: 'Recipe Brick', line: 'It keeps your recipes in one place', instructions: 'You keep recipes.' };
+        const offer = { kind: 'offer', topic: 'recipes', ask: 'You cook a lot. Want a Brick just for recipes?', name: 'Recipe Brick', job: JOB, hello: HELLO };
         const { bridge, client, deps } = makeBridge();
         const order: string[] = [];
         client.sendText.mockImplementation(async () => void order.push('answer'));
@@ -792,7 +849,7 @@ describe("More Bricks in a Brick's chat", () => {
 
         expect(order).toEqual(['answer', 'card']);
         expect(claimOffer).toHaveBeenCalledTimes(1);
-        const { kind: _kind, ...card } = offer;
+        const card = { topic: offer.topic, ask: offer.ask, name: offer.name, ...JOB, hello: HELLO };
         expect(client.sendMessage.mock.calls[0]).toEqual([BRICK_USER, ROOM, { msgtype: 'm.text', body: offer.ask, [BRICK_OFFER_KEY]: card, [NOTICE_TXN_KEY]: expect.any(String) }, expect.any(String)]);
 
         client.sendMessage.mockClear();
@@ -811,7 +868,7 @@ describe("More Bricks in a Brick's chat", () => {
     });
 
     it('sends one suggestion card when two devices race it: Orbit allows the topic once', async () => {
-        const offer = { kind: 'offer', topic: 'recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', line: 'Keeps recipes', instructions: 'You keep recipes.' };
+        const offer = { kind: 'offer', topic: 'recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', job: JOB, hello: '' };
         const one = makeBridge();
         const two = makeBridge();
         await one.bridge.onEvent(invite());
@@ -833,7 +890,7 @@ describe("More Bricks in a Brick's chat", () => {
     });
 
     it('tries the suggestion card once more when sending it fails, since Orbit already counted it as shown', async () => {
-        const offer = { kind: 'offer', topic: 'recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', line: 'Keeps recipes', instructions: 'You keep recipes.' };
+        const offer = { kind: 'offer', topic: 'recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', job: JOB, hello: '' };
         const { bridge, client, deps } = makeBridge();
         await bridge.onEvent(invite());
         client.sendMessage.mockRejectedValueOnce(new Error('homeserver busy'));
@@ -851,7 +908,7 @@ describe("More Bricks in a Brick's chat", () => {
 
     // GPT's fifth note (after release): Orbit counts a suggestion as shown when it allows it, so a card that never reached the person gives the claim back
     it('gives the suggestion back to Orbit when its card could not be sent even on the second try, and keeps it when the card got through', async () => {
-        const offer = { kind: 'offer', topic: 'recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', line: 'Keeps recipes', instructions: 'You keep recipes.' };
+        const offer = { kind: 'offer', topic: 'recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', job: JOB, hello: '' };
         const { bridge, client, deps } = makeBridge();
         await bridge.onEvent(invite());
         const releaseOffer = vi.fn(async () => undefined);
@@ -876,7 +933,7 @@ describe("More Bricks in a Brick's chat", () => {
     });
 
     it('does not give the suggestion back when both tries got no answer but the card is in the room, or the room cannot be read (Sentry on 3eed7eeb6)', async () => {
-        const offer = { kind: 'offer', topic: 'recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', line: 'Keeps recipes', instructions: 'You keep recipes.' };
+        const offer = { kind: 'offer', topic: 'recipes', ask: 'Want a Brick just for recipes?', name: 'Recipe Brick', job: JOB, hello: '' };
         const { bridge, client, deps } = makeBridge();
         await bridge.onEvent(invite());
         const releaseOffer = vi.fn(async () => undefined);
@@ -903,11 +960,11 @@ describe("More Bricks in a Brick's chat", () => {
         const { bridge, deps } = makeBridge();
         await bridge.onEvent(invite());
 
-        await bridge.onEvent(message('Make Recipe Brick', { [BRICK_MAKE_KEY]: { topic: ' recipes ', name: '  Recipe   Brick ', line: 'x'.repeat(300), instructions: 'You keep recipes.', owner: 'someone' } }));
+        await bridge.onEvent(message('Make Recipe Brick', { [BRICK_MAKE_KEY]: { topic: ' recipes ', name: '  Recipe   Brick ', line: 'x'.repeat(300), instructions: 'You keep recipes.', known: 'k'.repeat(2000), first: 'Ask  which\nrecipe', show: 'A list', hello: 'Hi.', owner: 'someone' } }));
         await bridge.onEvent(message('Make Recipe Brick'));
         await bridge.onEvent(message('Make Recipe Brick', { [BRICK_MAKE_KEY]: { topic: 'recipes' } }));
 
-        expect(deps.reply.mock.calls[0][4].makeOffered).toEqual({ topic: 'recipes', name: 'Recipe Brick', line: 'x'.repeat(120), instructions: 'You keep recipes.' });
+        expect(deps.reply.mock.calls[0][4].makeOffered).toEqual({ topic: 'recipes', name: 'Recipe Brick', line: 'x'.repeat(120), instructions: 'You keep recipes.', known: 'k'.repeat(1500), first: 'Ask which recipe', show: 'A list', hello: 'Hi.' });
         expect(deps.reply.mock.calls[1][4]).not.toHaveProperty('makeOffered');
         expect(deps.reply.mock.calls[2][4]).not.toHaveProperty('makeOffered');
     });

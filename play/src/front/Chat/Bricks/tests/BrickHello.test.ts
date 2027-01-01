@@ -4,10 +4,12 @@ import { loadLocale } from "../../../../i18n/i18n-util.sync";
 import {
     BRICK_IDEAS,
     BRICK_IDEAS_CARD,
+    BRICK_START_CARD,
     BRICK_STARTERS_CARD,
     brickHello,
     brickIdeaWords,
     brickIdeasCard,
+    brickStartCard,
     brickStartersCard,
 } from "../BrickHello";
 
@@ -50,6 +52,20 @@ describe("the fixed words of a person's own Brick", () => {
         expect(card.options).toEqual([]);
         expect(card.lines).toEqual([]);
         expect(card.expiresAt).toBeGreaterThan(Date.now() + 100 * 365 * 24 * 3600 * 1000);
+    });
+
+    it("gives a Brick that another Brick made one question, Start, instead of the list of ways to start", () => {
+        const LL = i18nObject("en-US");
+        const card = brickStartCard({ name: "Recipe Brick", description: "Keeps your mum's recipes" }, LL);
+        expect(card.id).toBe(BRICK_START_CARD);
+        expect(card.title).toBe("Start on “Keeps your mum's recipes”?");
+        expect(card.question).toEqual({ multiple: false, choices: [{ id: "start", label: "Start", line: "" }] });
+        expect(card.expiresAt).toBeGreaterThan(Date.now() + 100 * 365 * 24 * 3600 * 1000);
+        expect(LL.chat.brick.startGo()).toBe("Go ahead and start.");
+        expect(LL.chat.brick.readyHead({ name: "Recipe Brick" })).toBe("Recipe Brick is ready");
+        expect(LL.chat.brick.tellItFirst()).toBe("Or tell it something first");
+        // With no line of its own, its name stands in for the job
+        expect(brickStartCard({ name: "Recipe Brick", description: null }, LL).title).toBe("Start on “Recipe Brick”?");
     });
 
     it("lists the ideas a Brick can do today, each with the words a tap sends", () => {
