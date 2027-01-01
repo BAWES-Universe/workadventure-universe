@@ -189,6 +189,34 @@ describe("AIService: a reply holds its place while it is being made", () => {
         expect(h.adminApi.trackAIUsage).not.toHaveBeenCalled();
     });
 
+    it("shows the card at once for something said aloud nearby, signed in or not, and waits for the same line typed", async () => {
+        const h = await harness({ allowance: WAIT });
+        const service = h.service as any;
+        service.othersReading = () => undefined;
+        // The mark that a line was spoken is used up where a waiting card is looked for, as for any signed-in person
+        let spoken = true;
+        service.whileCardWaits = vi.fn(async () => {
+            spoken = false;
+            return false;
+        });
+        const botClient: any = { getBotId: () => "bot-1", getRoomUrl: () => undefined, releaseSpeech: vi.fn(), replyStarts: vi.fn(), saidOutLoud: () => spoken, isInSpace: () => true };
+        const said = async () => {
+            const stream = h.service.generateBotResponseStream("bot-1", 42, "hi", "You are a bot.", "test-provider", "space-1", "", botClient, undefined, undefined, undefined, "world", undefined, undefined, undefined, false, true);
+            const chunks = [];
+            for await (const chunk of stream) chunks.push(chunk);
+            return chunks;
+        };
+        const aloud = await said();
+        expect(h.askedWith()).toHaveLength(1);
+        expect(aloud.some((chunk) => chunk.replyLimit)).toBe(true);
+        vi.useFakeTimers();
+        const typed = said();
+        await vi.advanceTimersByTimeAsync(70_000);
+        await typed;
+        vi.useRealTimers();
+        expect(h.askedWith().length).toBeGreaterThan(15);
+    });
+
     it("stops waiting when the person stops it", async () => {
         const stopped = new AbortController();
         const h = await harness({ allowance: WAIT, person: { dmEventId: "$event-7" } });

@@ -177,7 +177,7 @@ import {
     runArtifactTool,
     type ArtifactCard,
 } from './ArtifactTools';
-import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia } from '../memory/ConversationMemory';
+import { MAX_OUTGOING_MEDIA_BYTES, type BotPlayerMemory, type PendingMedia, type ReplyTurn } from '../memory/ConversationMemory';
 import { FINISH_REVIEW_TOOL, KEEP_NOTE_TOOL, READ_REVIEW_TOOL, START_REVIEW_TOOL } from './FileReviewTools';
 import { FIND_FILES_TOOL, OPEN_FILE_TOOL, SEND_AGAIN_TOOL, fileToolDefinitions, formatFileResult, isFileTool, runFileTool } from './FileTools';
 import { MAKE_FILE_CUT_OFF_MESSAGE, MAKE_FILE_TOOL, formatMakeFileResult, isMakeFileTool, makeFileToolDefinition, runMakeFile, type BuiltFile } from './MakeFileTool';
@@ -1633,6 +1633,8 @@ export class AIService {
         const replyTurn = playerId !== undefined ? this.conversationMemory?.getMemory(botId, playerId)?.replyTurn : undefined;
         // Direct messages have no bot on the map: their first answer passes no client, and their second try (after a repeat) a null one
         const hearing = spaceName !== undefined && botClient ? { spaceName, botClient } : undefined;
+        // Said aloud nearby: read now, before looking for a waiting card uses the mark up
+        if (!isRetry && replyTurn && hearing && channel === 'world' && playerId !== undefined) replyTurn.saidAloud = hearing.botClient.saidOutLoud?.(hearing.spaceName, playerId) === true;
         // A new turn starts with nothing held, whatever an earlier one that was cut short left behind
         if (!isRetry) hearing?.botClient.releaseSpeech(hearing.spaceName, playerId);
         // Who else reads this reply (#1993). With other people in the bubble or meeting room it is built again from only
@@ -1974,7 +1976,7 @@ export class AIService {
         /** The emotion block of the first answer, which was made without anything private. */
         emotionBlock: string,
         /** This turn's holder of its reply's id. */
-        replyTurn: { replyId?: string } | undefined
+        replyTurn: ReplyTurn | undefined
     ): AsyncGenerator<AIStreamChunk> {
         const { botId, playerId, spaceName, botClient } = ask;
         const startTime = Date.now();
@@ -2112,7 +2114,7 @@ export class AIService {
         /** In a group (#1993): the answer everyone reads, or the one that goes to its person alone. */
         options?: TurnOptions,
         /** This turn's holder of its reply's id (`generateBotResponseStream` made it). */
-        replyTurn?: { replyId?: string }
+        replyTurn?: ReplyTurn
     ): AsyncGenerator<AIStreamChunk> {
         const startTime = Date.now();
         // What each call to the provider cost, priced as it finishes; the reply's cost is their sum (#1173). Two answers
@@ -2198,8 +2200,7 @@ export class AIService {
                 let allowance = await ask();
                 // Only replies still being made are in the way: a typed message waits a short while for one to end. Something
                 // said aloud gets the card at once
-                const saidAloud = channel === 'world' && spaceName !== undefined && botClient?.saidOutLoud?.(spaceName, playerId) === true;
-                if (!saidAloud) {
+                if (!replyTurn?.saidAloud) {
                     const { limits } = (resolved as Extract<ResolvedProvider, { resting: false }>).config;
                     const giveUpAt = Date.now() + (limits ?? BOT_LIMIT_DEFAULTS).waitSeconds * 1000;
                     while (allowance && 'limit' in allowance && allowance.waiting && Date.now() < giveUpAt) {

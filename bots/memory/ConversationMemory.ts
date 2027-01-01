@@ -175,6 +175,9 @@ export interface FeltChange {
     wounds: EmotionalWound[];
 }
 
+/** What one reply's turn keeps for itself: the id its place is held under, and whether its line was said aloud. */
+export type ReplyTurn = { replyId?: string; saidAloud?: boolean };
+
 export interface BotPlayerMemory {
     // UUID matching fields (for persistence across sessions)
     userUuid: string; // REQUIRED - WorkAdventure UUID
@@ -236,7 +239,7 @@ export interface BotPlayerMemory {
     /** The reply cards (`show_cards`) this turn made: they go out with the reply as its `universe.blocks` field. Runtime only. */
     pendingCards?: import('../ai/ReplyCards').PendingCards;
     /** The reply being made to this person's newest message: the id its place in their limits is held under. Runtime only. */
-    replyTurn?: { replyId?: string };
+    replyTurn?: ReplyTurn;
     /** The web addresses (by `linkKey`) this turn's own web lookups (page reading, a search) showed the Brick: a card's picture is looked for only at one of them. Runtime only. */
     linksSeen?: Set<string>;
     /**
