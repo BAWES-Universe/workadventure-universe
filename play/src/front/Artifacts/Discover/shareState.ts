@@ -93,15 +93,17 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
         set(current);
         if (publication) void read();
     }
-    async function save(change: { on: boolean } | { shelf: string } | { review: true }) {
+    async function save(change: DiscoverApi.DiscoverChange | { review: true }) {
         const status = current.status;
         if (!status || !publication || current.pending) return;
-        if ("on" in change && (change.on === status.on || (change.on && !canTurnOn(publication, true, false)))) return;
+        const listing = "review" in change ? undefined : change.on;
+        if (listing !== undefined && (listing === status.on || (listing && !canTurnOn(publication, true, false))))
+            return;
         if ("shelf" in change && status.shelf.lock) return;
         if ("review" in change && (!status.held || !status.itemId || current.requested)) return;
         const call = ++generation;
         reading = false;
-        const pending = "review" in change ? "review" : "shelf" in change ? "shelf" : change.on ? "on" : "off";
+        const pending = "review" in change ? "review" : listing === undefined ? "shelf" : listing ? "on" : "off";
         patch({ pending, problem: undefined });
         try {
             const client = await api();
@@ -114,7 +116,10 @@ export function discoverShare(id: string, api: () => Promise<Client> = () => imp
             if ("review" in change) return;
             const result = await client.setDiscover(id, change);
             if (call !== generation) return;
-            if (!forPublication(result.discover, publication) || ("on" in change && result.discover.on !== change.on))
+            if (
+                !forPublication(result.discover, publication) ||
+                (listing !== undefined && result.discover.on !== listing)
+            )
                 throw new Error("Unconfirmed choice");
             patch({ status: result.discover, delayed: false });
             const receipt = acknowledged(result);

@@ -68,5 +68,17 @@ const discover = {
     readInstructions: "Read instructions",
     createBrick: "Create Brick",
     back: "Back",
+    categories: "Categories",
+    similar: "Find more like this",
+    mainCategory: "Main category",
+    secondCategory: "Second category",
+    noSecond: "No second category",
+    none: "None",
+    tags: "Tags",
+    add: "Add",
+    removeTag: "Remove {tag}",
+    tagCount: "{count} of {max}",
+    done: "Done",
+    pickedForYou: "Picked for you. Change them any time.",
 };
 export default discover;

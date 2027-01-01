@@ -69,5 +69,17 @@ const discover: typeof en = {
     readInstructions: "Llegeix les instruccions",
     createBrick: "Crea el Brick",
     back: "Enrere",
+    categories: "Categories",
+    similar: "Troba'n més com aquest",
+    mainCategory: "Categoria principal",
+    secondCategory: "Segona categoria",
+    noSecond: "Sense segona categoria",
+    none: "Cap",
+    tags: "Etiquetes",
+    add: "Afegeix",
+    removeTag: "Treu {tag}",
+    tagCount: "{count} de {max}",
+    done: "Fet",
+    pickedForYou: "Triades per a tu. Canvia-les quan vulguis.",
 };
 export default discover;

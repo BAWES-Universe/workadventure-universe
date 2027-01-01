@@ -69,5 +69,17 @@ const discover: typeof en = {
     readInstructions: "阅读指令",
     createBrick: "创建 Brick",
     back: "返回",
+    categories: "分类",
+    similar: "查找类似内容",
+    mainCategory: "主分类",
+    secondCategory: "第二分类",
+    noSecond: "不设第二分类",
+    none: "无",
+    tags: "标签",
+    add: "添加",
+    removeTag: "移除{tag}",
+    tagCount: "{count}/{max}",
+    done: "完成",
+    pickedForYou: "已为你选好，可随时更改。",
 };
 export default discover;

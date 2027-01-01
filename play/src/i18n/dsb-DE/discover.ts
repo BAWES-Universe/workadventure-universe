@@ -69,5 +69,17 @@ const discover: typeof en = {
     readInstructions: "Pokazki cytaś",
     createBrick: "Brick napóraś",
     back: "Slědk",
+    categories: "Kategorije",
+    similar: "Wěcej takich namakaś",
+    mainCategory: "Głowna kategorija",
+    secondCategory: "Druga kategorija",
+    noSecond: "Žedna druga kategorija",
+    none: "Žedna",
+    tags: "Znacki",
+    add: "Pśidaś",
+    removeTag: "{tag} wótpóraś",
+    tagCount: "{count} z {max}",
+    done: "Gótowo",
+    pickedForYou: "Za tebje wubrane. Móžoš je kuždy cas změniś.",
 };
 export default discover;
