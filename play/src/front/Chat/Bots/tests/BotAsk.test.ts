@@ -483,7 +483,7 @@ describe("a question card (#1661)", () => {
         expect(readBotAsk(BOT_CHAT_ID, notice({ ...QUESTION, multiple: "yes" }), 0)?.question?.multiple).toBe(false);
     });
 
-    it("is not a card with fewer than 2 choices, nor a choice with no name, and keeps at most 4", () => {
+    it("is not a card with fewer than 2 choices, nor a choice with no name, and keeps at most 8", () => {
         expect(readBotAsk(BOT_CHAT_ID, notice({ ...QUESTION, choices: [QUESTION.choices[0]] }), 0)).toBeUndefined();
         expect(
             readBotAsk(
@@ -493,8 +493,11 @@ describe("a question card (#1661)", () => {
             )
         ).toBeUndefined();
         expect(readBotAsk(BOT_CHAT_ID, notice({ ...QUESTION, choices: undefined }), 0)).toBeUndefined();
-        const five = ["c1", "c2", "c3", "c4", "c5"].map((id) => ({ id, label: `Choice ${id}` }));
-        expect(readBotAsk(BOT_CHAT_ID, notice({ ...QUESTION, choices: five }), 0)?.question?.choices).toHaveLength(4);
+        const nine = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "c9"].map((id) => ({
+            id,
+            label: `Choice ${id}`,
+        }));
+        expect(readBotAsk(BOT_CHAT_ID, notice({ ...QUESTION, choices: nine }), 0)?.question?.choices).toHaveLength(8);
     });
 
     it("ignores choices that repeat an id", () => {

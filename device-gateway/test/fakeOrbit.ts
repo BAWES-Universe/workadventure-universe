@@ -35,6 +35,9 @@ export class FakeOrbit {
     seats = [{ seat: "seat-1", name: "Pip", look: "brick-orange" as string | null }];
     linkEnded = false;
     linkNumber = 1;
+    /** The apps this device has, as Orbit lists them, each with its text; and the number of the list. */
+    apps: (Record<string, unknown> & { id: string; revision: number; source: string })[] = [];
+    appsRev = 0;
     /** What `turn` says instead of a ticket, and whether a turn may still be told to the board. */
     turnReason?: string;
     longestSeconds = 60;
@@ -167,6 +170,7 @@ export class FakeOrbit {
                               name: this.name,
                               linkNumber: this.linkNumber,
                               seats: this.seats,
+                              appsRev: this.appsRev,
                           },
                       ];
             case "turn":
@@ -176,6 +180,19 @@ export class FakeOrbit {
                     : [200, { ticket: `bdu_ticket-${++this.tickets}`, longestSeconds: this.longestSeconds }];
             case "turn-live":
                 return this.linkEnded ? refused : [200, { live: this.live }];
+            case "apps":
+                if (this.tokens.get(String(body.token)) !== this.linkNumber) return refused;
+                return [200, { rev: this.appsRev, apps: this.apps.map(({ source: _, ...app }) => app) }];
+            case "app": {
+                const app = this.apps.find((one) => one.id === body.id && one.revision === body.revision);
+                return app ? [200, { source: app.source, sha256: app.sha256 }] : [404, { error: "Not found" }];
+            }
+            case "app-ended":
+            case "app-back":
+                return [200, {}];
+            case "apps-wiped":
+                if (body.signature === "stale") return [409, { error: "Conflict" }];
+                return body.signature === "signature" ? [200, {}] : refused;
             default:
                 return [404, { error: "no route" }];
         }

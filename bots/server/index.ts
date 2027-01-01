@@ -9,6 +9,9 @@
  * - Handles graceful shutdown
  */
 
+import { askDeviceAppCard } from '../mcp/DeviceAppCards';
+import { grantOf } from '../ai/MakeAskTool';
+import type { Asker } from '../mcp/ToolApprovals';
 import "./instrument";
 import { installAxiosErrorRedaction } from "./redactAxiosErrors";
 import { installEmailRedaction } from "./redactEmails";
@@ -275,7 +278,7 @@ const makes = new MakeAsks({
     },
     live: (turnId) => adminApiService.deviceTurnLive(turnId, 5000),
     fromCard: async (ask, person) => {
-        const grant = { kind: ask.kind, title: ask.title, ...(ask.artifactId ? { artifactId: ask.artifactId } : {}) };
+        const grant = grantOf(ask);
         if (!matrixBridge) throw new Error('Direct messages are off');
         await matrixBridge.makeFromCard(ask.roomId, person, ask.id, ask.words, grant);
     },
@@ -283,6 +286,7 @@ const makes = new MakeAsks({
 });
 approvals.useMakes(makes);
 aiService.setMakes(makes);
+aiService.setDeviceAppCards((where, card) => askDeviceAppCard({ cards: questions, orbit: () => adminApiService, say: (botId, roomId, text) => cardSurface.say(botId, roomId, text) }, { ...where, person: where.person as Asker }, card));
 approvals.clearPrivateWords();
 aiService.useNearbyAsks(nearbyAsks);
 let dmRoom: ((botId: string) => Promise<DmRoomLink | undefined>) | undefined;

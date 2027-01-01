@@ -6,6 +6,9 @@ export const MAX_FRAME_BYTES = 4096;
 export const NAME_MAX = 40;
 const FIELD_MAX = 200;
 
+const APP_END_REASONS = ["error", "too_slow", "too_much_memory", "bad_start", "old_engine"] as const;
+type AppEndReason = (typeof APP_END_REASONS)[number];
+
 export type DeviceMessage =
     | { t: "hello"; publicKey: string }
     | {
@@ -41,7 +44,15 @@ export type DeviceMessage =
     // `whole`: the voice played to its natural end on a working speaker. A board from before never says it
     | { t: "turn_done"; turn: string; whole?: 1 }
     // Their button under "shall I make it?": `later` is no button for half a minute
-    | { t: "turn_say"; turn: string; say: "yes" | "no" | "later" };
+    | { t: "turn_say"; turn: string; say: "yes" | "no" | "later" }
+    // Small apps (`apps.ts`): the board says which engine runs them, then asks for the text of the ones it hasn't
+    | { t: "apps_have"; engine: number }
+    | { t: "app_get"; id: string; revision: number }
+    // An app stopped: one of a fixed list of reasons and a line number, never words of the app's
+    | { t: "app_ended"; id: string; revision: number; reason: AppEndReason; line: number }
+    | { t: "app_back"; id: string; revision: number }
+    // A signed-out board erased its apps: it has no token then, so it signs a challenge
+    | { t: "apps_wiped"; challenge: string; signature: string };
 
 const FIELDS: Record<DeviceMessage["t"], string[]> = {
     hello: ["v", "publicKey"],
@@ -55,9 +66,14 @@ const FIELDS: Record<DeviceMessage["t"], string[]> = {
     turn_stop: ["turn"],
     turn_done: ["turn"],
     turn_say: ["turn", "say"],
+    apps_have: ["engine"],
+    app_get: ["id", "revision"],
+    app_ended: ["id", "revision", "reason", "line"],
+    app_back: ["id", "revision"],
+    apps_wiped: ["challenge", "signature"],
 };
-/** The fields that are whole numbers above zero; every other field is text. */
-const NUMBERS = new Set(["bytes", "seconds"]);
+/** The fields that are whole numbers above zero; every other field is text. `line` alone may be zero. */
+const NUMBERS = new Set(["bytes", "seconds", "engine", "revision", "line"]);
 /** A turn's name, made on the board: 16 random bytes in base64url. */
 const TURN = /^dev:[A-Za-z0-9_-]{22}$/;
 
@@ -83,12 +99,15 @@ export function readDeviceMessage(text: string): DeviceMessage | null {
         if (field === "v") {
             if (given !== 1) return null;
         } else if (NUMBERS.has(field)) {
-            if (typeof given !== "number" || !Number.isSafeInteger(given) || given < 1) return null;
+            if (typeof given !== "number" || !Number.isSafeInteger(given) || given < (field === "line" ? 0 : 1))
+                return null;
         } else if (typeof given !== "string" || given.length > FIELD_MAX) return null;
     }
     if (type === "answer" && message.answer !== "link" && message.answer !== "refuse") return null;
     if (typeof message.turn === "string" && !TURN.test(message.turn)) return null;
     if (type === "turn_say" && message.say !== "yes" && message.say !== "no" && message.say !== "later") return null;
+    if (typeof message.id === "string" && !message.id) return null;
+    if (type === "app_ended" && !(APP_END_REASONS as readonly unknown[]).includes(message.reason)) return null;
     if (type === "turn") {
         const { seat, sha256 } = message as { seat: string; sha256: string };
         if (!seat || seat.length > 64 || !/^[0-9a-f]{64}$/.test(sha256)) return null;
@@ -140,7 +159,7 @@ export const cleanBricks = (value: unknown): { name: string; look: string | null
  */
 export function frame(message: Record<string, unknown>): string {
     let text = JSON.stringify(message);
-    const key = Array.isArray(message.seats) ? "seats" : Array.isArray(message.bricks) ? "bricks" : null;
+    const key = ["seats", "bricks"].find((name) => Array.isArray(message[name]));
     if (!key) return text;
     const entries = [...(message[key] as unknown[])];
     let more = 0;

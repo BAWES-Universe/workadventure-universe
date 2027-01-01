@@ -4,6 +4,7 @@
  * This service tracks bot configuration and usage across rooms, worlds, and universes.
  */
 
+import type { DeviceAppList } from '../ai/DeviceAppTools';
 import type { RedeemedTurn } from '../devices/types';
 import { randomUUID } from 'crypto';
 import axios, { type AxiosResponse } from 'axios';
@@ -1626,6 +1627,26 @@ export class AdminApiService {
             after: typeof response.data?.after === 'number' && response.data.after >= 2 ? response.data.after : 3,
             topics: topics.map((one: unknown) => (one as { topic?: unknown } | null)?.topic).filter((topic: unknown): topic is string => typeof topic === 'string'),
         };
+    }
+
+    /** The apps a Brick made for its owner's linked devices, and the devices that have the Brick. Null when the Brick is not theirs. */
+    async deviceAppList(botId: string, userUuid: string): Promise<DeviceAppList | null> {
+        const list = await this.deviceAppCall<Partial<DeviceAppList>>('list', { botId, userUuid });
+        if (!list) return null;
+        if (!Array.isArray(list.apps) || !Array.isArray(list.devices)) throw new Error('Orbit answered without the list');
+        return { apps: list.apps, devices: list.devices };
+    }
+
+    /** One of Orbit's routes for a Brick's device apps (POST /api/devices/apps/*). Null when the Brick, app or device is not theirs; throws when Orbit can't be asked. */
+    async deviceAppCall<T>(op: 'list' | 'save' | 'source' | 'back' | 'place' | 'clear', body: Record<string, unknown>): Promise<T | null> {
+        try {
+            const response = await this.brickCall<T>('post', `api/devices/apps/${op}`, body);
+            if (!response.data || typeof response.data !== 'object') throw new Error('Orbit answered without a body');
+            return response.data;
+        } catch (error) {
+            if (axios.isAxiosError(error) && error.response?.status === 404) return null;
+            throw error;
+        }
     }
 
     /**

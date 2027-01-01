@@ -172,7 +172,8 @@ function parseOptions(value: unknown): BotAskOption[] {
     return options;
 }
 
-const CHOICES_MAX = 4;
+/** A question has 2 to 4 choices; the card for a full linked device lists its eight apps. */
+const CHOICES_MAX = 8;
 const CHOICE_LABEL_MAX = 60;
 const CHOICE_LINE_MAX = 100;
 

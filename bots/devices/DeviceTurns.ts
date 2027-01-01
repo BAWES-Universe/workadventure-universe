@@ -27,7 +27,7 @@ import type { TalkAnswer } from '../ai/AIService';
 import { parseEmotionsFromResponse } from '../ai/EmotionParser';
 import { SPOKEN_TURN } from '../ai/brickRules';
 import { instructionsFor, type DmReply } from '../server/DmReplyService';
-import type { Made } from '../ai/MakeAskTool';
+import { grantOf, type Made } from '../ai/MakeAskTool';
 import type { MakeAsk } from '../mcp/MakeAsks';
 import type { BotConfiguration } from '../server/AdminApiService';
 import { hideSecrets } from '../server/hideSecretsInChat';
@@ -555,7 +555,7 @@ export class DeviceTurns {
                 live: linked,
                 stillOn: async () => started || (started = await linked()),
                 started: () => started,
-                make: { kind: ask.kind, title: ask.title, ...(ask.artifactId ? { artifactId: ask.artifactId } : {}) },
+                make: grantOf(ask),
             });
         } catch (error) {
             clearTimeout(late);
@@ -892,7 +892,7 @@ export class DeviceTurns {
                 needsOk: needsOk || !!making,
                 ...(asked ? { asks: asked } : {}),
                 ...(tap ? { tap } : {}),
-                ...(making ? { ask: { title: making.title, place: 'universe' as const } } : {}),
+                ...(making ? { ask: { title: making.title, place: making.kind === 'device_app' ? ('here' as const) : ('universe' as const) } } : {}),
                 ...(making ? { open: { id: making.id, held, ...(readsForTapping(heard.language) ? {} : { tapJobs: true as const }) } } : {}),
                 ...(reply.made ? { made: reply.made } : {}),
             });
