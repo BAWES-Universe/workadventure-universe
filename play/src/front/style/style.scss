@@ -98,7 +98,7 @@ body {
     // to the right instead: names were drawn off the screen, and where the layer is wider than the screen before it is
     // scaled down (a 360px phone) the whole game slid sideways, taking the side buttons with it.
     > div:not([class]),
-    > div:not([class]) > div {
+    > div:not([class]) > * {
         left: 0;
     }
 }
