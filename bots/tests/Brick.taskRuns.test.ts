@@ -607,7 +607,7 @@ describe('the model of a check', () => {
     it('never says nothing new when the last step left something unread', async () => {
         const { runner } = modelWith(async (opts) => {
             await opts.runTool(READ_PAGE_TOOL, { url: 'https://example.com' });
-            opts.skipped();
+            opts.endRules.skipped();
             await opts.runTool(FINISH_CHECK_TOOL, { result: 'nothing_new' });
             return { ended: 'final' };
         });
@@ -851,6 +851,7 @@ describe('each model call of a run is on the books, one row each, under the runâ
             [
                 { content: '', done: false, toolCalls: [{ id: 'c1', name: 'finish_check', arguments: '{"result":"tell_them","message":"Price dropped"}' }] },
                 { content: '', done: false, toolCalls: [{ id: 'c2', name: 'finish_check', arguments: '{"result":"nothing_new"}' }] },
+                { content: '', done: false, toolCalls: [{ id: 'c3', name: 'read_web_page', arguments: '{}' }] },
                 done(100),
             ],
         ]);

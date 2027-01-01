@@ -92,7 +92,7 @@ describe("AIService – the last step of a goal or task", () => {
     });
     afterEach(() => vi.resetModules());
 
-    async function run(replies: Array<() => AsyncGenerator<any>>, runTool: (name: string, args: unknown, last?: boolean) => Promise<string>, maxSteps = 3, skipped?: () => void) {
+    async function run(replies: Array<() => AsyncGenerator<any>>, runTool: (name: string, args: unknown, last?: boolean) => Promise<string>, maxSteps = 3, skipped?: () => void, plain = false) {
         const { admin, memory } = buildMocks();
         const service = new AIService(memory, admin, "http://admin.local");
         for (const reply of replies) mockGenerateStream.mockImplementationOnce(reply);
@@ -107,7 +107,7 @@ describe("AIService – the last step of a goal or task", () => {
             permit: async () => true,
             runTool: ran,
             final: "finish_check",
-            skipped,
+            endRules: plain ? undefined : { skipped: skipped ?? (() => {}) },
             usage: { runId: "run-1", attempt: 1 },
         });
         return { ended, ran };
@@ -176,6 +176,14 @@ describe("AIService – the last step of a goal or task", () => {
         expect(ended).toEqual({ ended: "final" });
         expect(ran.mock.calls.map(([name]) => name)).toEqual(["finish_check"]);
         expect(skipped).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps none of this for a run that gives no rules for its ending, as a work card's job", async () => {
+        const { ended, ran } = await run([calls("read_web_page", "finish_check")], ok, 1, undefined, true);
+        expect(offered(0)).toEqual(["read_web_page", "finish_check"]);
+        expect(sent()[0]).not.toContain("This is the last step");
+        expect(ran.mock.calls.map(([name]) => name)).toEqual(["read_web_page", "finish_check"]);
+        expect(ended).toEqual({ ended: "final" });
     });
 
     it("still asks once for a tool call when the model answered in words before the last step", async () => {

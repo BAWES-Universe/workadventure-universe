@@ -114,8 +114,10 @@ export class ModelTaskRunner implements BrickTaskModel {
             runTool,
             final: FINISH_CHECK_TOOL,
             // Something it still wanted to read was not: like a read that failed, the check is not complete
-            skipped: () => {
-                reads.incomplete = true;
+            endRules: {
+                skipped: () => {
+                    reads.incomplete = true;
+                },
             },
             usage: { runId: run.runId, attempt: run.attempt, userId: run.userId },
         });
